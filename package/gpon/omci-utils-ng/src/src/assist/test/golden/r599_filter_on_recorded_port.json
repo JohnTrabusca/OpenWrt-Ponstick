@@ -1,0 +1,218 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "omci.other_refused",
+   "detail": "These do not affect the internet service. The OLT keeps requesting counters and features this module does not have, and the module declines each one.",
+   "evidence": [
+    {
+     "code": "ev.other_refused",
+     "facts": {
+      "class": 84,
+      "kind": "other",
+      "reads": 0,
+      "writes": 1
+     },
+     "text": "A feature this module does not keep (item 84): the module declined 1 set-up request."
+    }
+   ],
+   "facts": {
+    "classes": [
+     {
+      "class": 84,
+      "kind": "other",
+      "reads": 0,
+      "writes": 1
+     }
+    ],
+    "reads": 0,
+    "writes": 1
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "omci.other_refused",
+   "severity": "info",
+   "stage": "omci",
+   "text": "The OLT also requests data this module does not keep."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": null,
+  "known": false,
+  "vendor_id": null,
+  "vendor_name": null,
+  "version": null
+ },
+ "recording": {
+  "available": true,
+  "held": 256,
+  "reason": null,
+  "records": 256
+ },
+ "refusals": [
+  {
+   "action": 4,
+   "class": 84,
+   "clock_s": 9049,
+   "direction": "up",
+   "harmless": false,
+   "instance": 6145,
+   "meaning": "other",
+   "result": 3,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 8,
+   "class": 256,
+   "clock_s": 9047,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "identity",
+   "result": 9,
+   "source": "recording",
+   "text": "The OLT requested this module's identity, and the module refused. The service was set up anyway, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 256,
+   "clock_s": 9047,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "identity",
+   "result": 1,
+   "source": "counters",
+   "text": "The OLT requested this module's identity, and the module refused. The service was set up anyway, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 256,
+   "clock_s": 9047,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "identity",
+   "result": 1,
+   "source": "counters",
+   "text": "The OLT requested this module's identity, and the module refused. The service was set up anyway, so it had no effect."
+  }
+ ],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.ok",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": true,
+    "since_s": 1000,
+    "source": "events",
+    "state": 5
+   },
+   "id": "registered",
+   "state": "ok",
+   "text": "The OLT accepted this module."
+  },
+  {
+   "code": "omci.errors",
+   "facts": {
+    "error_classes": [
+     84,
+     256
+    ],
+    "errors": 4,
+    "harmless_refused": [],
+    "identity_reads": [],
+    "identity_refused": [],
+    "messages_down": 400,
+    "mib_uploads": 1,
+    "olt_known": false,
+    "recording": true,
+    "refused_shown": 1,
+    "silence_s": 5,
+    "since_o5_s": 1000,
+    "write_errors": 2
+   },
+   "id": "omci",
+   "state": "warn",
+   "text": "The OLT requested some things this module could not do. The findings below say what to try."
+  },
+  {
+   "code": "svc.ok",
+   "facts": {
+    "delivered": 1,
+    "multicast": 2,
+    "not_delivered": 0,
+    "router_point": {
+     "class": 329,
+     "inst": 257
+    },
+    "services": [
+     {
+      "delivered": "yes",
+      "ds": [],
+      "gems": [
+       540
+      ],
+      "id": "bp:6145",
+      "role": "unicast",
+      "us": [],
+      "why": ""
+     }
+    ],
+    "unclear": 0,
+    "unicast": 1,
+    "vids": []
+   },
+   "id": "service",
+   "state": "ok",
+   "text": "The OLT provisioned an internet service on this module."
+  },
+  {
+   "code": "traffic.unknown",
+   "facts": {
+    "age_s": null,
+    "programs": [
+     "omci_ngd"
+    ],
+    "reason": "no-sampler"
+   },
+   "id": "traffic",
+   "state": "unknown",
+   "text": "The module cannot count the traffic, because its traffic counter is not running."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

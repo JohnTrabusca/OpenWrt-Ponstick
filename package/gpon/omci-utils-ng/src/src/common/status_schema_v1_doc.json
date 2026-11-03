@@ -1,0 +1,438 @@
+{
+ "_doc": "status_schema_v1_doc.json — the DOCUMENTATION layer of status_schema_v1.json (W1004, TASKS #669): for every tool of the schema, where its document comes from (src: a file under /var/run/omci-ng, or the command that prints it), its writer (w), its refresh cadence (cad) and a one-line meaning (m); per field (by the path the agent reference prints: a.b, [] list item, {} map value) a unit (u), a value set (v) or a meaning (m) where the name and type do not say it. Units by name suffix are in `units` (the reference applies them to int / number / scalar fields). A separate file, not keys inside the schema: the schema ships to the unit and the logger's stripper compiles it at every start (omng_strip.c), so text an AI reader needs stays on the build host and reaches the unit only inside the generated reference (src/agent/GUIDE.md, written by src/agent/ref/gen_ref.py). Gate 2kt (port_scoping/scripts/agent_ref_check.py) fails a tool of the schema without an entry here, an entry for a tool the schema lacks, and a field note whose path the schema lacks. `retired`: schema tools no program on the image writes (older reports only).",
+ "units": {
+  "kbps": "kbit/s",
+  "pps": "packets/s",
+  "ps": "per_s",
+  "hz": "Hz",
+  "ms": "ms",
+  "us": "us",
+  "s": "s",
+  "kb": "KiB",
+  "bytes": "B",
+  "pm": "permille",
+  "permille": "permille",
+  "c100": "0.01C",
+  "x100": "0.01",
+  "nw": "nW",
+  "mw": "mW",
+  "uw": "uW",
+  "dbm": "dBm",
+  "ma": "mA",
+  "v": "V",
+  "c": "C"
+ },
+ "retired": {
+  "engine": "the compatibility engine's automatic tier (removed)",
+  "ngd_rules": "the rules language (removed)",
+  "recipe": "the VLAN recipe runner (removed)",
+  "model": "the service model (replaced by service_map)"
+ },
+ "tools": {
+  "cred_change": {
+   "src": "/var/run/omci-ng/cred_change.json",
+   "w": "config_onu",
+   "cad": "once per boot (omcid's first start)",
+   "m": "did a GPON credential change since the previous boot (booleans only, no value)"
+  },
+  "monitor": {
+   "src": "/var/run/omci-ng/monitor.json",
+   "w": "monitor",
+   "cad": "1 s tick, written on change; raw analog words at most every 5 s",
+   "m": "the line watchdog: PLOAM state, LOS, laser TX check, reboot policy counters",
+   "fields": {
+    "tick": {
+     "m": "tick phase 0-59"
+    },
+    "ploam.state": {
+     "v": "0-7",
+     "m": "PLOAM O-state now (5 = O5 working)"
+    },
+    "ploam.previous": {
+     "v": "0-7"
+    },
+    "optic.los": {
+     "m": "loss of signal (no light)"
+    },
+    "optic.rx_power_raw": {
+     "m": "raw 1490 nm receive-power word from the driver (dBm: state pon.rx_dbm, doc.live m[\"optic.rx_nw\"])"
+    },
+    "los.restore": {
+     "v": "off|idle|armed|confirm"
+    },
+    "tx_guard": {
+     "v": "off|tx_on|tx_unknown|hold_start|hold_deliberate|hold_unknown|wait_o7|wait_psm|wait_state|reenabling",
+     "m": "the TX check's last decision"
+    },
+    "olt_vendor": {
+     "m": "OLT vendor id, 8 hex digits, empty until known"
+    },
+    "last_env_write": {
+     "m": "name[+]@second"
+    },
+    "last_action": {
+     "m": "name@second"
+    }
+   }
+  },
+  "sfp_i2c": {
+   "src": "/var/run/omci-ng/sfp_i2c.json",
+   "w": "omci_ngd (its EEPROM module)",
+   "cad": "on host writes, saves, alarm changes; DDM at most every 5 s",
+   "m": "the SFP EEPROM the router reads (SFF-8472 A0h/A2h): identity, DDM, thresholds, host reads/writes",
+   "fields": {
+    "ploam_state": {
+     "v": "0-7"
+    },
+    "eeprom_addr[2]": {
+     "m": "I2C addresses A0h, A2h (255 = emulation off)"
+    },
+    "ddm.raw[5]": {
+     "m": "raw DDM words: temperature vcc bias tx rx"
+    }
+   }
+  },
+  "omci_ngd": {
+   "src": "/var/run/omci-ng/ngd.json",
+   "w": "omci_ngd",
+   "cad": "at most every 5 s, on change; also ubus call omci_ngd status",
+   "m": "the status daemon: driver handles, OLT identity, configuration it read, daemon health"
+  },
+  "ngd_events": {
+   "src": "/var/run/omci-ng/events.json",
+   "w": "omci_ngd",
+   "cad": "on a new ring entry at most every 5 s; counters within 60 s; also ubus call omci_ngd events",
+   "m": "PLOAM / alarm / link / optic event rings of this boot (omng agent events reads them)",
+   "fields": {
+    "ploam_state.current": {
+     "v": "0-7"
+    },
+    "ploam_state.previous": {
+     "v": "0-7"
+    },
+    "timeline[].state": {
+     "v": "0-7",
+     "m": "PLOAM O-state"
+    },
+    "timeline[].previous": {
+     "v": "0-7"
+    },
+    "timeline[].source": {
+     "v": "initial|event"
+    },
+    "timeline[].driver_ms": {
+     "m": "the driver's raw 32-bit ms clock (jiffies x 4) when the state was set: Linux starts it 300 s before the boot, so in the first 300 s of uptime it reads 4294667296 + uptime ms, and it wraps; driver_mono_ms is the same moment on the monotonic clock"
+    },
+    "alarms[].source": {
+     "v": "onu|optic"
+    },
+    "alarms[].kind": {
+     "v": "alarm|tx_fault|tx_disable_pin"
+    },
+    "alarms[].name": {
+     "m": "onu: signal_degrade signal_fail; optic: tx_p0_intraburst rogue_ont_p0 temperature_yellow temperature_red bias_overload tx_current_high tx_current_low rx_power_high rx_power_low loss_of_signal"
+    },
+    "alarms[].set": {
+     "m": "true raised, false cleared"
+    },
+    "link[].kind": {
+     "v": "link|lan_port_init|loop_detect|lan_tca|gpe_tca|bridge_tca|bridge_port_tca|gtc_tca|interval_end|gtc_status"
+    },
+    "optic_states[].name": {
+     "v": "boot|init|config|table_init|table_calc|nomode|reset|modechange|calibrate|run|measure|pll_error"
+    }
+   }
+  },
+  "live": {
+   "src": "/var/run/omci-ng/live_now.json",
+   "w": "omci_ngd (live sampler)",
+   "cad": "1 s while a page polls (FAST), else the SLOW tier; also ubus call omci_ngd live",
+   "m": "live samples: m[\"GROUP.METRIC\"][] = a series, newest last",
+   "fields": {
+    "m[\"optic.rx_nw\"][]": {
+     "m": "receive power; dBm = 10*log10(nW/1e6)"
+    }
+   }
+  },
+  "live_slow": {
+   "src": "ubus_call_omci_ngd_live",
+   "w": "omci_ngd",
+   "cad": "SLOW tier samples (minutes)",
+   "m": "the SLOW ring of the live sampler (not a file)"
+  },
+  "live_inv": {
+   "src": "/var/run/omci-ng/live_inv.json",
+   "w": "omci_ngd",
+   "cad": "at start, then when it changed",
+   "m": "what the live sampler can read (inventory)"
+  },
+  "qos_hw": {
+   "src": "omng qos_hw --json",
+   "w": "omng qos_hw",
+   "cad": "on demand",
+   "m": "queues, T-CONTs, GEM ports as programmed in the chip"
+  },
+  "vlan_hw": {
+   "src": "omng vlan_hw --json",
+   "w": "omng vlan_hw",
+   "cad": "on demand",
+   "m": "what the packet engine does to VLAN tags"
+  },
+  "slot_inspect": {
+   "src": "omng slot_inspect /dev/mtdN --json",
+   "w": "omng slot_inspect",
+   "cad": "on demand",
+   "m": "what a firmware slot holds"
+  },
+  "uboot_inspect": {
+   "src": "omng uboot_inspect --json",
+   "w": "omng uboot_inspect",
+   "cad": "on demand",
+   "m": "the boot loader: version, built-in vs in-use settings"
+  },
+  "mib": {
+   "src": "/var/run/omci-ng/mib.json",
+   "w": "omci_mib --build",
+   "cad": "on demand (LuCI MIB page, the logger)",
+   "m": "the whole MIB decoded with each ME's origin (omci_mib --json prints it)"
+  },
+  "qos_prov": {
+   "src": "omci_qos_prov --json",
+   "w": "omci_qos_prov",
+   "cad": "on demand",
+   "m": "QoS the OLT provisioned in OMCI"
+  },
+  "us_grant": {
+   "src": "omng us_grant --json",
+   "w": "omng us_grant",
+   "cad": "on demand (measure during an upload)",
+   "m": "upstream bandwidth the OLT really grants"
+  },
+  "mgmt_probe": {
+   "src": "omng mgmt_probe --json",
+   "w": "omng mgmt_probe",
+   "cad": "on demand",
+   "m": "does the management-VLAN IP host work"
+  },
+  "flash_health": {
+   "src": "omng flash_health --json",
+   "w": "omng flash_health",
+   "cad": "on demand",
+   "m": "the flash part, bit-rot, program/erase failures"
+  },
+  "flash_test": {
+   "src": "/var/run/omci-ng/flash_test.json",
+   "w": "omng flash_test",
+   "cad": "while a test runs",
+   "m": "a flash test of a free slot"
+  },
+  "flash_map": {
+   "src": "/var/run/omci-ng/flash_map.json",
+   "w": "omng flash_map",
+   "cad": "while a job runs; omng flash_map show --json for the map",
+   "m": "the flash layout and a running copy/backup job"
+  },
+  "service_map": {
+   "src": "/var/run/omci-ng/service_map.json",
+   "w": "omcid",
+   "cad": "every compile: 1 s after an OLT write burst, on a uvlan/tvlan/mgmt_vlan change; also ubus call omcid services",
+   "m": "the OLT's services decoded: GEM ports, T-CONTs, VLAN steps, whether each reaches the router",
+   "fields": {
+    "pid": {
+     "m": "the omcid process that compiled the map (null before the first compile)"
+    },
+    "updated_s": {
+     "m": "monotonic s of the compile that made the map (the age: /proc/uptime minus it; get doc: answers age_s)"
+    },
+    "services[].delivered": {
+     "v": "yes|no|unknown",
+     "m": "reaches the router point both ways (no: why says what)"
+    },
+    "services[].role": {
+     "v": "unicast|multicast|broadcast",
+     "m": "broadcast = downstream only"
+    },
+    "services[].us[].ethertype": {
+     "m": "the Ethertype the VLAN rule filters on"
+    },
+    "services[].us[].router_vid": {
+     "m": "VLAN id the router sends; any / untagged where frames cross unchanged"
+    },
+    "services[].absent_uni": {
+     "m": "a service of a UNI this module does not have"
+    },
+    "router_point": {
+     "m": "the ME the router meets (class.inst), e.g. VEIP 329 or PPTP 11"
+    },
+    "compiled_ms": {
+     "m": "monotonic time of the compile"
+    },
+    "local.untag.placed": {
+     "m": "the PVID's rule is in force on the router port (false: why says what stops it)"
+    },
+    "local.untag.carried": {
+     "v": "yes|no|unknown",
+     "m": "a service of the OLT passes the VLAN the PVID sends (null while not in force)"
+    },
+    "local.tvlan[].placed": {
+     "m": "this translation pair's rule is in force (false: why says what stops it)"
+    },
+    "local.tvlan[].carried": {
+     "v": "yes|no|unknown",
+     "m": "a service of the OLT passes the operator-side VLAN of the pair (null while not in force)"
+    },
+    "local.mgmt_placed": {
+     "m": "the management VLAN's port on the module is in force (null: no management VLAN set)"
+    },
+    "local.mgmt_why": {
+     "m": "where the management VLAN stands, in plain words"
+    },
+    "local.refused": {
+     "m": "parts of the PVID / translation / management VLAN texts not used (a bad value, a 17th pair)"
+    }
+   }
+  },
+  "slot_verify": {
+   "src": "/var/run/omci-ng/slot_verify.SLOT.json",
+   "w": "omng slot_verify",
+   "cad": "on demand (read with file:, the name has a dot)",
+   "m": "a slot's image verified against its checksums"
+  },
+  "omcid": {
+   "src": "/var/run/omci-ng/omcid.json",
+   "w": "omcid",
+   "cad": "at each start and after every MIB template load (start, OLT MIB reset)",
+   "m": "omcid's configuration, MIB template and edits, identity presented, OLT identity, MIB state, re-registrations",
+   "fields": {
+    "mib_state.resets.olt": {
+     "m": "MIB resets by the OLT since omcid started"
+    },
+    "olt.vendor_id": {
+     "m": "the OLT's maker code as hex (4 ASCII letters, e.g. HWTC Huawei, ALCL Nokia, ZTEG ZTE)"
+    }
+   }
+  },
+  "omci_stats": {
+   "src": "/var/run/omci-ng/omci_stats.json",
+   "w": "omcid",
+   "cad": "at most every 5 s while a counter moved",
+   "m": "OMCI message counters, newest refusals, the set-up's refusal tally"
+  },
+  "olt_requests": {
+   "src": "/var/run/omci-ng/olt_requests.json",
+   "w": "omcid",
+   "cad": "at start, at every ME 158 Set and software-download step",
+   "m": "what the OLT asked for beyond the MIB: software download (blocked by the firmware guard), LOID check, remote control"
+  },
+  "unit_env": {
+   "src": "omng unit_env plan --json",
+   "w": "omng unit_env",
+   "cad": "on demand; /etc/omci-ng/restore_report.json after a restore",
+   "m": "the U-Boot env restore plan"
+  },
+  "unit_env_vars": {
+   "src": "omng unit_env plan --json",
+   "w": "omng unit_env",
+   "cad": "on demand",
+   "m": "per-variable rows of a unit_env plan"
+  },
+  "unit_env_reset": {
+   "src": "/var/run/omci-ng/unit_env_reset.json",
+   "w": "omng unit_env reset",
+   "cad": "while a reset is planned or runs",
+   "m": "a U-Boot env reset (one-way door uboot)"
+  },
+  "unit_env_envtest": {
+   "src": "/var/run/omci-ng/unit_env_envtest.json",
+   "w": "omng unit_env envtest",
+   "cad": "while a test runs",
+   "m": "a U-Boot env write test"
+  },
+  "unit_env_calgate": {
+   "src": "omng unit_env calgate --json",
+   "w": "omng unit_env",
+   "cad": "on demand",
+   "m": "the calibration gate"
+  },
+  "stick_id": {
+   "src": "omng stick_id --json",
+   "w": "omng stick_id",
+   "cad": "on demand",
+   "m": "which stick: board, flash, firmware images, boot loader"
+  },
+  "boot": {
+   "src": "/var/run/omci-ng/boot.json",
+   "w": "config_onu boot",
+   "cad": "after every step of a start-up stage",
+   "m": "the start-up's steps and results",
+   "fields": {
+    "steps[].stage": {
+     "v": "early|chain|lan|ocal|stop"
+    },
+    "steps[].start_ms": {
+     "m": "monotonic ms at the step's start"
+    },
+    "refused[].key": {
+     "m": "a driver option of the start-up the option registry refused; refused[].used is the value the start-up gave the driver instead"
+    }
+   }
+  },
+  "assist": {
+   "src": "omci_assist --json",
+   "w": "omci_assist",
+   "cad": "computed on demand",
+   "m": "the Connection assistant's diagnosis (codes: help assist)"
+  },
+  "agent": {
+   "src": "/var/run/omci-ng/agent.json",
+   "w": "omng agent (write verbs)",
+   "cad": "after every journal change and at a boot with a journal",
+   "m": "the agent API's experiment log",
+   "fields": {
+    "open.state": {
+     "v": "applying|trial|reverting|kept"
+    },
+    "open.verdict": {
+     "v": "pending|held|better|worse|no-signal"
+    },
+    "open.started_s": {
+     "m": "wall clock (epoch s)"
+    },
+    "history[].kind": {
+     "v": "experiment|action|run"
+    },
+    "history[].outcome": {
+     "v": "kept|reverted|partly|revert-failed|apply-failed|done"
+    },
+    "history[].verdict": {
+     "v": "held|better|worse|no-signal|undecided|no-effect"
+    },
+    "history[].by_close": {
+     "v": "person|timer|boot|switch"
+    },
+    "history[].started_s": {
+     "m": "wall clock (epoch s)"
+    },
+    "history[].closed_s": {
+     "m": "wall clock (epoch s)"
+    }
+   }
+  }
+ },
+ "defs": {
+  "agent_change": {
+   "kind": {
+    "v": "uci|env|service|door"
+   },
+   "effect": {
+    "v": "reregister|live|next_boot|uboot|action|ui|none|unknown"
+   },
+   "outcome": {
+    "v": "restored|changed-since|revert-failed"
+   },
+   "door": {
+    "v": "goi_config|uboot|slot"
+   }
+  }
+ }
+}

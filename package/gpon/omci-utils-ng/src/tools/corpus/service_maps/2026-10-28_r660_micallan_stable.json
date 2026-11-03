@@ -1,0 +1,181 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "0c430465",
+  "run": "/home/pedro/ma5671a_scratch_keep/agents/W995/base/run",
+  "why": "W995 G12: the Service Map axis pinned from 0c430465's omcid (the corpus gate's whole run, before any W995 map change)"
+ },
+ "service_map": {
+  "conflicts": [
+   {
+    "rule": "R7",
+    "text": "uvlan / tvlan not placed: LAN 0's VLAN operation slot is held by ME 78 0x0101"
+   }
+  ],
+  "lan": {
+   "bridge": 0,
+   "port": 4,
+   "rule": "R1"
+  },
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_vid": null,
+   "tvlan": [
+    {
+     "olt_pcp": null,
+     "olt_vid": 307,
+     "placed": false,
+     "router_pcp": null,
+     "router_vid": 307
+    },
+    {
+     "olt_pcp": null,
+     "olt_vid": 3987,
+     "placed": false,
+     "router_pcp": null,
+     "router_vid": 3987
+    },
+    {
+     "olt_pcp": null,
+     "olt_vid": 3988,
+     "placed": false,
+     "router_pcp": null,
+     "router_vid": 3988
+    }
+   ],
+   "untag": null
+  },
+  "overlay": [],
+  "router_point": {
+   "class": 11,
+   "inst": 257
+  },
+  "services": [
+   {
+    "ani": {
+     "class": 266,
+     "inst": 1,
+     "me47": 1,
+     "port_num": 1
+    },
+    "bridge": 0,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 2,
+      "direction": "both",
+      "id": 397,
+      "pbits": [],
+      "queue": {
+       "inst": 32775,
+       "policy": "strict",
+       "priority": 7,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 269,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     397
+    ],
+    "id": "bp:0x0001",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [],
+    "why": "no row of the router point's ext-VLAN reaches it"
+   },
+   {
+    "ani": {
+     "class": 266,
+     "inst": 2,
+     "me47": 2,
+     "port_num": 2
+    },
+    "bridge": 0,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 3,
+      "direction": "both",
+      "id": 909,
+      "pbits": [],
+      "queue": {
+       "inst": 32783,
+       "policy": "strict",
+       "priority": 7,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 781,
+       "inst": 32769
+      }
+     }
+    ],
+    "gems": [
+     909
+    ],
+    "id": "bp:0x0002",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [],
+    "why": "no row of the router point's ext-VLAN reaches it"
+   },
+   {
+    "ani": {
+     "class": 266,
+     "inst": 3,
+     "me47": 3,
+     "port_num": 3
+    },
+    "bridge": 0,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 4,
+      "direction": "both",
+      "id": 1165,
+      "pbits": [],
+      "queue": {
+       "inst": 32791,
+       "policy": "strict",
+       "priority": 7,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 1037,
+       "inst": 32770
+      }
+     }
+    ],
+    "gems": [
+     1165
+    ],
+    "id": "bp:0x0003",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [],
+    "why": "no row of the router point's ext-VLAN reaches it"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "v": 1
+ },
+ "session": "2026-10-28_r660_micallan_stable"
+}

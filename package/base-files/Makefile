@@ -256,8 +256,17 @@ endif
 
 ifneq ($(CONFIG_USE_APK),)
 	mkdir -p $(1)/etc/apk/repositories.d
+ifeq ($(CONFIG_TARGET_lantiq_falcon),y)
+	# MA5671A port (user 2026-10-14, DECISIONS D33 / TASKS #609): packages here are arch mips_34kc_16k (16 KiB pages); no
+	# OpenWrt feed carries that arch and this build publishes none, so the image ships NO default feed (no URL to fail on)
+	( echo '# No default package feed: this image runs 16 KiB pages and its packages use the architecture mips_34kc_16k,'; \
+	  echo '# which the OpenWrt feeds do not carry (their mips_24kc packages would crash here).'; \
+	  echo '# Build a package with this image'"'"'s SDK and install it with: apk add --allow-untrusted <file>.apk'; \
+	  echo '# or list a feed of your own in /etc/apk/repositories.d/customfeeds.list' ) > $(1)/etc/apk/repositories.d/distfeeds.list
+else
 	$(call FeedSourcesAppendAPK,$(1)/etc/apk/repositories.d/distfeeds.list)
 	$(VERSION_SED_SCRIPT) $(1)/etc/apk/repositories.d/distfeeds.list
+endif
 
 	rm -f $(1)/etc/uci-defaults/13_fix-group-user
 	rm -f $(1)/sbin/pkg_check

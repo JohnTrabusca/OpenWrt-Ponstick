@@ -1,0 +1,603 @@
+{
+ "_source": {
+  "what": "TASKS #672 (W970 §2.2, W973, W979, W995): the Service Map omcid's placement compile WROTE for MEO / Nokia (jpatriarca, r660, 2026-10-28) — /var/run/omci-ng/service_map.json of the corpus gate's run of this session on 50beb3ae + W995's G1-G9 (W979's gem_ports[] / tconts[]; W995's absent_uni / igmp on every service, the multicast service described, the broadcast port judged downstream; corpus_gate.py run --repo <absolute>, corpus_run.py, its CHIP STATE, the session's recording cut at its last MIB reset). Regenerate it the same way when the compile's output changes.",
+  "differs_from_w972": "role is what the compile can establish (unicast / multicast / broadcast — 'internet' is the tester's word, W955, not in the MIB); the LOCAL ids are the compile's (0xF000-0xF0FF: R6's per-mapper ME 171 at 0xF010 + the row's index); the overlay lists every entry in force (the LOCAL creates, their attributes and rows, the filter overrides); mib_gen / compiled_ms are the run's (the harness: one MIB generation, the qemu monotonic clock)",
+  "personal_data": "none: ME / port / VID / GEM ids only (D12 'keep structure')"
+ },
+ "tool": "service_map",
+ "v": 1,
+ "pid": 1234,
+ "mib_gen": 1,
+ "compiled_ms": 137242241,
+ "router_point": {
+  "class": 11,
+  "inst": 257
+ },
+ "lan": {
+  "bridge": 257,
+  "port": 257,
+  "rule": "R1"
+ },
+ "services": [
+  {
+   "id": "bp:0x1102",
+   "bridge": 257,
+   "ani": {
+    "me47": 4354,
+    "port_num": 2,
+    "class": 130,
+    "inst": 4354
+   },
+   "gems": [
+    312,
+    313,
+    314,
+    315
+   ],
+   "gem_ports": [
+    {
+     "id": 312,
+     "ctp": 312,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 270
+     },
+     "pbits": [
+      6,
+      7
+     ],
+     "queue": {
+      "inst": 32768,
+      "priority": 0,
+      "weight": 1,
+      "policy": "weighted"
+     },
+     "rate_up": {
+      "cir": 8000,
+      "pir": 52500000
+     },
+     "rate_down": {
+      "cir": 8000,
+      "pir": 8000
+     }
+    },
+    {
+     "id": 313,
+     "ctp": 313,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 270
+     },
+     "pbits": [
+      4,
+      5
+     ],
+     "queue": {
+      "inst": 32769,
+      "priority": 1,
+      "weight": 1,
+      "policy": "weighted"
+     },
+     "rate_up": {
+      "cir": 8000,
+      "pir": 52500000
+     },
+     "rate_down": {
+      "cir": 8000,
+      "pir": 8000
+     }
+    },
+    {
+     "id": 314,
+     "ctp": 314,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 270
+     },
+     "pbits": [
+      2,
+      3
+     ],
+     "queue": {
+      "inst": 32770,
+      "priority": 2,
+      "weight": 1,
+      "policy": "weighted"
+     },
+     "rate_up": {
+      "cir": 8000,
+      "pir": 52500000
+     },
+     "rate_down": {
+      "cir": 8000,
+      "pir": 8000
+     }
+    },
+    {
+     "id": 315,
+     "ctp": 315,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 270
+     },
+     "pbits": [
+      0,
+      1
+     ],
+     "queue": {
+      "inst": 32771,
+      "priority": 3,
+      "weight": 1,
+      "policy": "weighted"
+     },
+     "rate_up": {
+      "cir": 8000,
+      "pir": 52500000
+     },
+     "rate_down": {
+      "cir": 8000,
+      "pir": 8000
+     }
+    }
+   ],
+   "mc": false,
+   "us": [
+    {
+     "router_vid": 10,
+     "olt_vid": 724,
+     "pcp": null
+    }
+   ],
+   "ds": [
+    {
+     "olt_vid": 724,
+     "router_vid": 10
+    }
+   ],
+   "role": "unicast",
+   "delivered": "yes",
+   "why": "R6: the router point's row names this port",
+   "rules": [
+    "R6"
+   ],
+   "absent_uni": false,
+   "igmp": null
+  },
+  {
+   "id": "bp:0x1103",
+   "bridge": 257,
+   "ani": {
+    "me47": 4355,
+    "port_num": 3,
+    "class": 130,
+    "inst": 4355
+   },
+   "gems": [
+    316,
+    317,
+    318,
+    319
+   ],
+   "gem_ports": [
+    {
+     "id": 316,
+     "ctp": 316,
+     "direction": "both",
+     "tcont": {
+      "inst": 32769,
+      "alloc_id": 271
+     },
+     "pbits": [
+      6,
+      7
+     ],
+     "queue": {
+      "inst": 32776,
+      "priority": 0,
+      "weight": 1,
+      "policy": "weighted"
+     },
+     "rate_up": {
+      "cir": 125000,
+      "pir": 62500000
+     },
+     "rate_down": {
+      "cir": 3250000,
+      "pir": 125000000
+     }
+    },
+    {
+     "id": 317,
+     "ctp": 317,
+     "direction": "both",
+     "tcont": {
+      "inst": 32769,
+      "alloc_id": 271
+     },
+     "pbits": [
+      4,
+      5
+     ],
+     "queue": {
+      "inst": 32777,
+      "priority": 1,
+      "weight": 1,
+      "policy": "weighted"
+     },
+     "rate_up": {
+      "cir": 125000,
+      "pir": 62500000
+     },
+     "rate_down": {
+      "cir": 3250000,
+      "pir": 125000000
+     }
+    },
+    {
+     "id": 318,
+     "ctp": 318,
+     "direction": "both",
+     "tcont": {
+      "inst": 32769,
+      "alloc_id": 271
+     },
+     "pbits": [
+      2,
+      3
+     ],
+     "queue": {
+      "inst": 32778,
+      "priority": 2,
+      "weight": 1,
+      "policy": "weighted"
+     },
+     "rate_up": {
+      "cir": 125000,
+      "pir": 62500000
+     },
+     "rate_down": {
+      "cir": 3250000,
+      "pir": 125000000
+     }
+    },
+    {
+     "id": 319,
+     "ctp": 319,
+     "direction": "both",
+     "tcont": {
+      "inst": 32769,
+      "alloc_id": 271
+     },
+     "pbits": [
+      0,
+      1
+     ],
+     "queue": {
+      "inst": 32779,
+      "priority": 3,
+      "weight": 1,
+      "policy": "weighted"
+     },
+     "rate_up": {
+      "cir": 125000,
+      "pir": 62500000
+     },
+     "rate_down": {
+      "cir": 3250000,
+      "pir": 125000000
+     }
+    }
+   ],
+   "mc": false,
+   "us": [
+    {
+     "router_vid": 12,
+     "olt_vid": 724,
+     "pcp": null
+    }
+   ],
+   "ds": [
+    {
+     "olt_vid": 724,
+     "router_vid": 12
+    }
+   ],
+   "role": "unicast",
+   "delivered": "yes",
+   "why": "R6: the router point's row names this port",
+   "rules": [
+    "R6"
+   ],
+   "absent_uni": false,
+   "igmp": null
+  },
+  {
+   "id": "bp:0x110a",
+   "bridge": 257,
+   "ani": {
+    "me47": 4362,
+    "port_num": 10,
+    "class": 281,
+    "inst": 1
+   },
+   "gems": [
+    2047
+   ],
+   "gem_ports": [
+    {
+     "id": 2047,
+     "ctp": 2047,
+     "direction": "down",
+     "tcont": null,
+     "pbits": [],
+     "queue": null,
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": true,
+   "us": [
+    {
+     "router_vid": "any",
+     "olt_vid": "any",
+     "pcp": null
+    }
+   ],
+   "ds": [
+    {
+     "olt_vid": "untagged",
+     "router_vid": 12
+    },
+    {
+     "olt_vid": 724,
+     "router_vid": 12
+    }
+   ],
+   "role": "multicast",
+   "delivered": "yes",
+   "why": "IGMPv2 (ME 309 0x0101); downstream: the tag replaced",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": {
+    "subscriber": 257,
+    "profile": {
+     "class": 309,
+     "inst": 257
+    },
+    "version": 2,
+    "us_ctrl": 0,
+    "ds_ctrl": 3,
+    "groups": 1
+   }
+  },
+  {
+   "id": "bp:0x110b",
+   "bridge": 257,
+   "ani": {
+    "me47": 4363,
+    "port_num": 11,
+    "class": 266,
+    "inst": 2046
+   },
+   "gems": [
+    2046
+   ],
+   "gem_ports": [
+    {
+     "id": 2046,
+     "ctp": 2046,
+     "direction": "down",
+     "tcont": null,
+     "pbits": [],
+     "queue": null,
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": false,
+   "us": [],
+   "ds": [],
+   "role": "broadcast",
+   "delivered": "no",
+   "why": "downstream only (a broadcast GEM port): its filter admits none of the router point's VLANs",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": null
+  }
+ ],
+ "tconts": [],
+ "local": {
+  "untag": null,
+  "tvlan": [],
+  "mgmt_vid": null,
+  "mgmt_delivered": null,
+  "mgmt_placed": null,
+  "mgmt_why": null,
+  "refused": []
+ },
+ "overlay": [
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 257,
+   "attr": 6,
+   "rule": "R6",
+   "note": "row VID 10 (padding 2): VID 10 kept at the router point"
+  },
+  {
+   "op": "local",
+   "class": 171,
+   "inst": 61458,
+   "attr": null,
+   "rule": "R6",
+   "note": "association 1 on p-mapper 0x1102: 10 <-> 724, DISCARD defaults"
+  },
+  {
+   "op": "attr",
+   "class": 171,
+   "inst": 61458,
+   "attr": 3,
+   "rule": "R6",
+   "note": "TPIDs and downstream mode"
+  },
+  {
+   "op": "attr",
+   "class": 171,
+   "inst": 61458,
+   "attr": 4,
+   "rule": "R6",
+   "note": "TPIDs and downstream mode"
+  },
+  {
+   "op": "attr",
+   "class": 171,
+   "inst": 61458,
+   "attr": 5,
+   "rule": "R6",
+   "note": "TPIDs and downstream mode"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 61458,
+   "attr": 6,
+   "rule": "R6",
+   "note": "the OLT's translation, at the GEMs"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 61458,
+   "attr": 6,
+   "rule": "R6",
+   "note": "DISCARD default"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 61458,
+   "attr": 6,
+   "rule": "R6",
+   "note": "DISCARD default"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 61458,
+   "attr": 6,
+   "rule": "R6",
+   "note": "DISCARD default"
+  },
+  {
+   "op": "attr",
+   "class": 84,
+   "inst": 4354,
+   "attr": 1,
+   "rule": "R6",
+   "note": "filter of bridge port 0x1102 admits VID 10"
+  },
+  {
+   "op": "attr",
+   "class": 84,
+   "inst": 4354,
+   "attr": 3,
+   "rule": "R6",
+   "note": "filter of bridge port 0x1102 admits VID 10"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 257,
+   "attr": 6,
+   "rule": "R6",
+   "note": "row VID 12 (padding 3): VID 12 kept at the router point"
+  },
+  {
+   "op": "local",
+   "class": 171,
+   "inst": 61459,
+   "attr": null,
+   "rule": "R6",
+   "note": "association 1 on p-mapper 0x1103: 12 <-> 724, DISCARD defaults"
+  },
+  {
+   "op": "attr",
+   "class": 171,
+   "inst": 61459,
+   "attr": 3,
+   "rule": "R6",
+   "note": "TPIDs and downstream mode"
+  },
+  {
+   "op": "attr",
+   "class": 171,
+   "inst": 61459,
+   "attr": 4,
+   "rule": "R6",
+   "note": "TPIDs and downstream mode"
+  },
+  {
+   "op": "attr",
+   "class": 171,
+   "inst": 61459,
+   "attr": 5,
+   "rule": "R6",
+   "note": "TPIDs and downstream mode"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 61459,
+   "attr": 6,
+   "rule": "R6",
+   "note": "the OLT's translation, at the GEMs"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 61459,
+   "attr": 6,
+   "rule": "R6",
+   "note": "DISCARD default"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 61459,
+   "attr": 6,
+   "rule": "R6",
+   "note": "DISCARD default"
+  },
+  {
+   "op": "row",
+   "class": 171,
+   "inst": 61459,
+   "attr": 6,
+   "rule": "R6",
+   "note": "DISCARD default"
+  },
+  {
+   "op": "attr",
+   "class": 84,
+   "inst": 4355,
+   "attr": 1,
+   "rule": "R6",
+   "note": "filter of bridge port 0x1103 admits VID 12"
+  },
+  {
+   "op": "attr",
+   "class": 84,
+   "inst": 4355,
+   "attr": 3,
+   "rule": "R6",
+   "note": "filter of bridge port 0x1103 admits VID 12"
+  }
+ ],
+ "conflicts": [],
+ "unknown": [],
+ "updated_s": 137242
+}

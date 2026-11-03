@@ -81,8 +81,10 @@ if (access(wireless_module, "r")) {
 	} catch (e) {
 		netifd.log(netifd.L_WARNING, `Error loading wireless module: ${e}\n${e.stacktrace[0].context}\n`);
 	}
-} else {
-	netifd.log(netifd.L_WARNING, `Wireless module not found\n`);
+} else if (access(wireless_module)) {
+	/* present but not readable: a broken install, worth a warning. A wireless.uc that is simply
+	   absent (no wifi-scripts: a device without Wi-Fi) is the normal case and says nothing. */
+	netifd.log(netifd.L_WARNING, `Wireless module ${wireless_module} is not readable\n`);
 }
 
 const proto_module = dirname(sourcepath()) + "/proto.uc";

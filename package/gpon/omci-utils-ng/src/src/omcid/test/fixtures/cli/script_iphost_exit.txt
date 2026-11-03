@@ -1,0 +1,8 @@
+# The OLT's ME 134 / 347 addressing in force when omcid stops (W1030 F5, OMCID-FIX(ip host via netifd)): ours must remove
+# omci_host / omci_host6 from netifd at its exit — netifd keeps a dynamic interface past its creator. Run from omci-utils-ng/
+# and read the `netifd at exit:` line (a failure when an interface is left):
+#   python3 src/omcid/test/cli_xdiff.py --script src/omcid/test/fixtures/cli/script_iphost_exit.txt --ours build/mips/omcid_xdiff
+# (the OLT's requests go in through rmr, 40-byte baseline frames, as script_uci.txt's)
+
+@label 134 static IP 192.168.7.2/24 gw 192.168.7.1 (attrs 1, 4, 5, 6), then SIGTERM
+rmr c1 01 48 0a 00 86 00 00 9c 00 00 c0 a8 07 02 ff ff ff 00 c0 a8 07 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00

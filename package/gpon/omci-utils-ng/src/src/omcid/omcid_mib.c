@@ -1,0 +1,1082 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* omcid_mib.c — the managed-entity database (PURE tier): a class array -> a per-class sorted instance list, the
+ * ONU-Data(2) MIB-data-sync counter, stock2's MIB reset / destroy / LCT ME, and the MIB-Upload snapshot.
+ *
+ * DATA (stock2 omcid md5 5a40144b, decoded 2026-10-13 — the framework agent of TASKS #375):
+ *   mib_create 0x40c83c   registers all 100 class-table entries (sorted by class id, qsort @0x40ca7a), then
+ *                         mib_reset(force=1) @0x40caa4; a failed reset fails omci_init (the daemon exits).
+ *   mib_reset  0x40c6cc   rebuilds iff force || data-sync != 0 || the snapshot is empty (@0x40c72c-0x40c75c);
+ *                         rebuild = mib_destroy, seq clear, cfg->mib_on_reset (the template, @0x40c776), the LCT ME when
+ *                         -g was given (@0x40c782, failure only logged), mib_copy under the list lock (@0x40c7b6).
+ *                         Returns mib_on_reset's result. ctx+1256 (in progress) set/cleared, never read; ctx+4420 = 10.
+ *   mib_destroy 0x40c2f0  deletes every ME class by class in the me_def table order (0x44f670), then the omci_api
+ *                         tail: mapper reset, FIO_GPE_FWD_TABLES_CLEANUP, ANI-exception-meter reset, UXC meter delete.
+ *   mib_lct_create 0x40c63c  ME 83 at the ME 11 instance whose low byte is (UNI index + 1) of the UNI mapped to LAN
+ *                         port (-g - 1); create flags 0x4000, no init data.
+ *   mib_copy 0x40bc9c + mib_me_copy 0x40b998: see mib_copy_ex.
+ *   seq inc/clear/get 0x40c3c8/0x40c444/0x40c4b8: the data sync is ONU data (2,0) data[0]; ++ wraps 255 -> 1.
+ * INFERENCE (our shape): a static node pool (no heap — the tools' convention); the data sync lives in struct mib and is mirrored
+ * into ONU data's data[0] for the snapshot (one source of truth: mib->mib_data_sync).
+ */
+#include "omcid.h"
+#include "omcid_overlay.h"   /* TASKS #672: the MIB upload is the OLT's view (W973) */
+#include "omcid_cli.h"   /* omcid_dbg_mib_reset: the debug levels around a MIB reset */
+#include "omcid_qos.h"     /* omcid_omcc_mask(ctx): the one OMCC bit (ctx->omcc_mask) */
+#include "omcid_table.h"   /* struct omci_tbl_class: a class's table attributes and its staged-data update */
+#include "omcid_equip.h"   /* omcid_equip_volatile_read: the equipment classes' get handlers */
+#include "omcid_uni.h"     /* omcid_uni_refresh: the UNI classes' get handlers */
+#include "omcid_alarm.h"   /* omcid_notify_format_reset: the ONE notification-format latch (ctx+4420) */
+#include "omcid_ubusapi.h" /* TASKS #632 N1.0: the generation pair (omcid_mib_built / omcid_mib_touch) and the ME origin */
+#include "omcid_pool.h"     /* W874: the nodes and upload entries past the static parts */
+#include "base/base.h"
+#include <stddef.h>
+#include <string.h>
+#include <sys/socket.h>
+
+/* ---- the node pool -------------------------------------------------------------------------------------- *
+ * W874 (port_scoping/a4_specs/W874_omcid_bounds.md §3.1): stock2's mib_me_create mallocs every ME (64 B @0x40bf00 + its data
+ * @0x40bf86; a failure -> -4, the create worker's 6) with NO count limit (DATA: no compare of an ME count in 0x40be20-0x40c0c0).
+ * Ours: the static pool[] of struct mib (OMCID_MIB_POOL nodes — every MIB that fitted before fits in the same memory and its
+ * template build is never refused), then nodes in omcid_pool.h chunks that never move (struct me pointers are held everywhere),
+ * each admitted under the memory floor; a refused one = stock2's failed malloc. The same for the MIB-upload snapshot past its
+ * static OMCID_MIB_COPY_MAX entries (stock2: a list entry malloc'd per entry, @0x40ba60), in a mapping (entries are read by
+ * index, never by pointer across a call).
+ * OMCID-FIX(mib nodes under the memory floor): where stock2's malloc grows until it fails, ours stops a growth that would take
+ * the unit under OMNG_MEM_FLOOR_KB.
+ * The growth bookkeeping lives HERE, keyed by the MIB's address, not in struct mib: mib_init_ex memsets the struct (a stack
+ * MIB in a test is garbage before it), so a pointer kept inside it could not be trusted to give the chunks back. */
+#define MIBX_N 8u   /* MIBs with grown parts at the same time (the daemon has one; the tests a few) — a 9th is refused (-4) */
+static struct mibx {
+	const struct mib *m;
+	struct omcid_pool nodes;     /* node OMCID_MIB_POOL + i = element i */
+	struct omcid_rows copies;    /* upload entry OMCID_MIB_COPY_MAX + i = element i */
+} g_mibx[MIBX_N];
+
+static struct mibx *mibx(const struct mib *m, bool make)
+{
+	struct mibx *fr = NULL;
+	for (u32 i = 0; i < MIBX_N; i++) {
+		if (g_mibx[i].m == m)
+			return &g_mibx[i];
+		if (!g_mibx[i].m && !fr)
+			fr = &g_mibx[i];
+	}
+	if (!make || !fr)
+		return NULL;
+	memset(fr, 0, sizeof *fr);
+	fr->m = m;
+	fr->nodes = (struct omcid_pool)OMCID_POOL_CHUNKS(struct mib_node, used, "MIB: an ME");
+	return fr;
+}
+
+/* the registry entry dropped once it holds nothing */
+static void mibx_tidy(struct mibx *x)
+{
+	if (x && !omcid_pool_chunks(&x->nodes) && !x->copies.bytes)
+		memset(x, 0, sizeof *x);
+}
+
+/* every grown part of m given back (the build's memset, mib_free) */
+static void mibx_release(const struct mib *m)
+{
+	struct mibx *x = mibx(m, false);
+	if (!x)
+		return;
+	omcid_pool_release(&x->nodes);
+	omcid_rows_free(&x->copies);
+	memset(x, 0, sizeof *x);
+}
+
+static struct mib_node *nd(const struct mib *m, int n)
+{
+	const struct mibx *x;
+	if ((u32)n < OMCID_MIB_POOL)
+		return (struct mib_node *)&m->pool[n];
+	x = mibx(m, false);
+	return x ? omcid_pool_at(&x->nodes, (u32)n - OMCID_MIB_POOL) : NULL;
+}
+
+u32 mib_node_cap(const struct mib *m)
+{
+	const struct mibx *x = mibx(m, false);
+	return OMCID_MIB_POOL + (x ? omcid_pool_cap(&x->nodes) : 0u);
+}
+
+struct mib_node *mib_node_at(struct mib *m, u32 n)
+{
+	return n < mib_node_cap(m) ? nd(m, (int)n) : NULL;
+}
+
+int mib_me_node(const struct mib *m, const struct me *me)
+{
+	const u8 *p = (const u8 *)me, *b = (const u8 *)m->pool;
+	const struct mibx *x;
+	int i;
+	if (!me)
+		return -1;
+	if (p >= b && p < b + sizeof m->pool) {
+		size_t off = (size_t)(p - b);
+		i = off % sizeof m->pool[0] == offsetof(struct mib_node, me) ? (int)(off / sizeof m->pool[0]) : -1;
+		return i >= 0 && m->pool[i].used ? i : -1;
+	}
+	x = mibx(m, false);
+	if (!x)
+		return -1;
+	i = omcid_pool_index(&x->nodes, p - offsetof(struct mib_node, me));
+	return i >= 0 && nd(m, (int)OMCID_MIB_POOL + i)->used ? (int)OMCID_MIB_POOL + i : -1;
+}
+
+u32 mib_nodes_grown(const struct mib *m)
+{
+	const struct mibx *x = mibx(m, false);
+	return x ? omcid_pool_cap(&x->nodes) : 0u;
+}
+
+void mib_free(struct mib *m)
+{
+	mibx_release(m);
+}
+
+static int pool_alloc(struct mib *m)
+{
+	struct mibx *x;
+	struct mib_node *e;
+	u32 i;
+	for (i = 0; i < OMCID_MIB_POOL; i++)
+		if (!m->pool[i].used) {
+			m->pool[i].used = true;
+			m->pool[i].next = -1;
+			return (int)i;
+		}
+	x = mibx(m, true);
+	if (!x || !(e = omcid_pool_take(&x->nodes, &i))) {   /* OMCID-FIX(mib nodes under the memory floor) */
+		mibx_tidy(x);
+		return -1;
+	}
+	e->used = true;
+	e->next = -1;
+	return (int)(OMCID_MIB_POOL + i);
+}
+
+/* a node given back. Its chunk is NOT unmapped here: a caller may still read the struct me it just deleted (harmless in a
+ * static pool, a fault in an unmapped page) — trailing chunks with no ME are given back when the MIB is destroyed
+ * (mib_destroy_ex, i.e. at every MIB reset and rebuild) and by mib_free / the next build. */
+static void pool_free(struct mib *m, int n)
+{
+	nd(m, n)->used = false;
+}
+
+/* the grown node chunks no ME uses given back (after a destroy) */
+static void pool_trim(struct mib *m)
+{
+	struct mibx *x = mibx(m, false);
+	if (!x)
+		return;
+	omcid_pool_trim(&x->nodes);
+	mibx_tidy(x);
+}
+
+static struct mib_class *class_slot(struct mib *m, u16 class_id)
+{
+	for (u32 i = 0; i < m->nclass; i++)
+		if (m->classes[i].class_id == class_id)
+			return &m->classes[i];
+	return NULL;
+}
+
+const struct me_class *mib_class_lookup(struct mib *m, u16 class_id)
+{
+	struct mib_class *c = class_slot(m, class_id);
+	return c ? c->cls : NULL;
+}
+
+/* ---- data sync (DATA: seq inc 0x40c3c8 — 255 -> 1, 0 -> 1; clear 0x40c444) ------------------------------------ */
+u8 mib_data_sync_get(const struct mib *m) { return m->mib_data_sync; }
+
+void mib_data_sync_set(struct mib *m, u8 v)
+{
+	struct me *od;
+	m->mib_data_sync = v;
+	od = mib_me_find(m, 2, 0);
+	if (od)
+		od->data[0] = v;   /* ONU data attr 1 = the counter (the snapshot and a Get read the same byte) */
+}
+
+void mib_data_sync_bump(struct mib *m)
+{
+	mib_data_sync_set(m, m->mib_data_sync == 255u ? 1u : (u8)(m->mib_data_sync + 1u));  /* wrap 1..255, skip 0 */
+}
+
+/* ---- the lock (skeleton: a depth guard; TODO: a real rw_lock in the daemon — omcid.h struct mib_lock) ------ */
+void mib_lock(struct mib *m)   { m->lock.depth++; }
+void mib_unlock(struct mib *m) { if (m->lock.depth > 0) m->lock.depth--; }
+
+/* ---- find / create / delete ------------------------------------------------------------------------------- */
+struct me *mib_me_find(struct mib *m, u16 class_id, u16 instance)
+{
+	struct mib_class *c = class_slot(m, class_id);
+	if (!c)
+		return NULL;
+	for (int n = c->head; n >= 0; n = nd(m, n)->next) {
+		if (nd(m, n)->me.instance == instance)
+			return &nd(m, n)->me;
+		if (nd(m, n)->me.instance > instance)
+			break;   /* sorted: past it */
+	}
+	return NULL;
+}
+
+/* a zeroed ME in a pool node, NOT yet in its class list (-1 + why: INSTANCE_EXISTS / DEVICE_BUSY when the pool is full).
+ * stock2's mib_me_create links the ME only after its init succeeded (DATA @0x40c02e-0x40c050: me+28 = 1, then the sorted
+ * insert into the class list): during its own init an ME is invisible to every find and walk — which is why, e.g., a
+ * circuit pack's init that re-runs the PPTP update does not see that circuit pack (the startup stream's GTC serial-number
+ * reads count on it). */
+static int me_alloc_node(struct mib *m, struct mib_class *c, u16 instance, enum omci_result *why)
+{
+	int node, cur;
+	struct me *me;
+	for (cur = c->head; cur >= 0; cur = nd(m, cur)->next) {
+		if (nd(m, cur)->me.instance == instance) {
+			if (why) *why = OMCI_MR_INSTANCE_EXISTS;
+			return -1;
+		}
+		if (nd(m, cur)->me.instance > instance)
+			break;
+	}
+	node = pool_alloc(m);
+	if (node < 0) {
+		if (why) *why = OMCI_MR_DEVICE_BUSY;   /* out of instance storage */
+		return -1;
+	}
+	me = &nd(m, node)->me;
+	memset(me, 0, sizeof *me);
+	me->class_id = c->class_id;
+	me->instance = instance;
+	me->cls = c->cls;
+	me->origin = m->origin;   /* TASKS #632 N1.0: who made it (the MIB's origin of the moment) */
+	if (why) *why = OMCI_MR_OK;
+	return node;
+}
+
+/* the sorted insert of an allocated node into its class list */
+static void me_link(struct mib *m, struct mib_class *c, int node)
+{
+	int prev = -1, cur;
+	u16 instance = nd(m, node)->me.instance;
+	for (cur = c->head; cur >= 0; prev = cur, cur = nd(m, cur)->next)
+		if (nd(m, cur)->me.instance > instance)
+			break;
+	if (prev < 0) {
+		nd(m, node)->next = c->head;
+		c->head = node;
+	} else {
+		nd(m, node)->next = nd(m, prev)->next;
+		nd(m, prev)->next = node;
+	}
+	m->me_count++;
+}
+
+/* allocate + link a zeroed ME (no init hook). why: OK / UNKNOWN_ME / INSTANCE_EXISTS / DEVICE_BUSY (pool full). */
+static struct me *me_alloc(struct mib *m, struct mib_class *c, u16 instance, enum omci_result *why)
+{
+	int node = me_alloc_node(m, c, instance, why);
+	if (node < 0)
+		return NULL;
+	me_link(m, c, node);
+	return &nd(m, node)->me;
+}
+
+/* unlink + free without the shutdown hook */
+static void me_free(struct mib *m, struct mib_class *c, int prev, int cur)
+{
+	if (prev < 0)
+		c->head = nd(m, cur)->next;
+	else
+		nd(m, prev)->next = nd(m, cur)->next;
+	pool_free(m, cur);
+	m->me_count--;
+}
+
+struct me *mib_me_create(struct mib *m, u16 class_id, u16 instance, enum omci_result *why)
+{
+	struct mib_class *c = class_slot(m, class_id);
+	struct me *me;
+	if (!c) {
+		if (why) *why = OMCI_MR_UNKNOWN_ME;
+		return NULL;
+	}
+	me = me_alloc(m, c, instance, why);
+	if (me && c->cls && c->cls->init)
+		c->cls->init(m, me);
+	return me;
+}
+
+enum omci_result mib_me_delete(struct mib *m, u16 class_id, u16 instance)
+{
+	return mib_me_delete_ex(m->ctx, m, class_id, instance);
+}
+
+/* the same with an explicit context for the shutdown hooks (a MIB built ctx-less by mib_init, a group's teardown) */
+enum omci_result mib_me_delete_ex(struct omci_ctx *ctx, struct mib *m, u16 class_id, u16 instance)
+{
+	struct mib_class *c = class_slot(m, class_id);
+	int prev = -1, cur;
+	if (!c)
+		return OMCI_MR_UNKNOWN_ME;
+	for (cur = c->head; cur >= 0; prev = cur, cur = nd(m, cur)->next) {
+		if (nd(m, cur)->me.instance == instance) {
+			struct me *me = &nd(m, cur)->me;
+			/* stock2 mib_me_delete 0x40c1fc: a class WITHOUT a shutdown handler (record +0x604 == 0) skips both arms;
+			 * else an ACTIVE ME runs the handler (its error only logged), an INACTIVE ('*') one omci_hook "shutdown"
+			 * ("skip shutdown handler"). The context is the one the MIB was built with (NULL for mib_init: no hook). */
+			if (!ctx)
+				ctx = m->ctx;
+			if (!(me->flags & OMCI_ME_F_INACTIVE)) {
+				omcid_me_shutdown(ctx, m, me);
+			} else {
+				const struct omcid_model_class *mc = omcid_model_find(class_id);
+				bool has = mc ? mc->stock_shutdown != 0
+					      : (me->cls && (me->cls->shutdown || me->cls->shutdown_ex));
+				if (has && ctx && ctx->run.hook)
+					ctx->run.hook(ctx, "shutdown", class_id, instance);
+			}
+			me_free(m, c, prev, cur);
+			return OMCI_MR_OK;
+		}
+		if (nd(m, cur)->me.instance > instance)
+			break;
+	}
+	return OMCI_MR_UNKNOWN_ME_INST;
+}
+
+/* drop an instance WITHOUT its shutdown hook or omci_hook: a Create the class refused BEFORE stock2 would have made the ME.
+ * stock2's create worker validates the parsed data first (0x429c9e-0x429caa) and calls mib_me_create (0x40be20) only on
+ * success, so a refused Create never reaches a shutdown handler; ours creates the instance in the dispatcher first. An
+ * init / update failure INSIDE mib_me_create runs the shutdown (0x40c0a6): that is mib_me_delete. */
+enum omci_result mib_me_discard(struct mib *m, u16 class_id, u16 instance)
+{
+	struct mib_class *c = class_slot(m, class_id);
+	int prev = -1, cur;
+	if (!c)
+		return OMCI_MR_UNKNOWN_ME;
+	for (cur = c->head; cur >= 0; prev = cur, cur = nd(m, cur)->next) {
+		if (nd(m, cur)->me.instance == instance) {
+			me_free(m, c, prev, cur);
+			return OMCI_MR_OK;
+		}
+		if (nd(m, cur)->me.instance > instance)
+			break;
+	}
+	return OMCI_MR_UNKNOWN_ME_INST;
+}
+
+struct me *mib_me_next(struct mib *m, u16 class_id, const struct me *prev)
+{
+	struct mib_class *c = class_slot(m, class_id);
+	if (!c)
+		return NULL;
+	for (int n = c->head; n >= 0; n = nd(m, n)->next)
+		if (!prev || nd(m, n)->me.instance > prev->instance)
+			return &nd(m, n)->me;   /* the list is sorted by instance: the first one past prev */
+	return NULL;
+}
+
+/* ---- the hook dispatchers (orchestrator item 3): the _ex form when the class has one ------------------------- */
+/* stock2 me_update(ctx, me, data, mask) + the commit (me_data_write @0x40afd8; the Set core @0x429ff2-0x42a03e): the
+ * hook sees the STAGED data with me->data still the old image, and the memcpy follows its success only. update_ex and
+ * the table framework's tbl->update have that shape; the old update(ctx, mib, me) reads me->data, so for it the commit
+ * comes first. new_data NULL = me->data is already current (nothing to commit). */
+static enum omci_result me_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *new_data, u16 attr_mask);
+
+/* TASKS #632 N1.0: bump site B5 (omcid_ubusapi.h) — a successful update may have stored, whoever ran it (inside a frame or
+ * a write core it is one more bump of an operation already counted; the ifup listener and power shedding have no other) */
+enum omci_result omcid_me_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *new_data, u16 attr_mask)
+{
+	enum omci_result r = me_update(ctx, mib, me, new_data, attr_mask);
+	if (r == OMCI_MR_OK && mib)
+		omcid_mib_touch(mib, OMCID_CHG_NONE, me->class_id, me->instance, attr_mask);
+	return r;
+}
+
+static enum omci_result me_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *new_data, u16 attr_mask)
+{
+	const struct me_class *cls = me->cls;
+	const u8 *d = new_data ? new_data : me->data;
+	u16 ds;
+	enum omci_result r;
+	if (!cls)
+		return OMCI_MR_OK;
+	ds = cls->data_size < OMCID_ME_DATA_MAX ? cls->data_size : (u16)OMCID_ME_DATA_MAX;
+	if (cls->update_ex || (cls->tbl && cls->tbl->update)) {
+		if (cls->update_ex)
+			r = cls->update_ex(ctx, mib, me, d, attr_mask);
+		else
+			r = cls->tbl->update(ctx, mib, me, d, attr_mask) ? OMCI_MR_PROC_ERR : OMCI_MR_OK;
+		if (r == OMCI_MR_OK && new_data && new_data != me->data)
+			memcpy(me->data, new_data, ds);
+		return r;
+	}
+	if (new_data && new_data != me->data) {
+		/* the old update reads me->data, so the image goes in first — and comes back out when the update fails:
+		 * stock2's me_data_write stores the image only AFTER a successful update (DATA: the update's error returns
+		 * @0x40b0ec before the memcpy @0x40b10c), so a refused Set / meads leaves the ME as it was (2026-10-14: the
+		 * command pipe's `meads 47 1 1 00 05` (bridge 5 missing) stored the bad pointer and broke every later write) */
+		u8 old[OMCID_ME_DATA_MAX];   /* on the stack: an update may itself update another ME */
+		memcpy(old, me->data, ds);
+		memcpy(me->data, new_data, ds);
+		r = cls->update ? cls->update(ctx, mib, me) : OMCI_MR_OK;
+		if (r != OMCI_MR_OK)
+			memcpy(me->data, old, ds);
+		return r;
+	}
+	return cls->update ? cls->update(ctx, mib, me) : OMCI_MR_OK;
+}
+
+enum omci_result omcid_me_validate(struct omci_ctx *ctx, struct mib *mib, const struct me *me, const u8 *data,
+				   u16 *exec_mask)
+{
+	const struct me_class *cls = me->cls;
+	if (!cls)
+		return OMCI_MR_OK;
+	if (cls->validate_ex)
+		return cls->validate_ex(ctx, mib, me, data, exec_mask);
+	return omcid_class_validate(cls) ? omcid_class_validate(cls)(mib, me, data, exec_mask) : OMCI_MR_OK;
+}
+
+void omcid_me_shutdown(struct omci_ctx *ctx, struct mib *mib, struct me *me)
+{
+	const struct me_class *cls = me->cls;
+	if (!cls)
+		return;
+	if (cls->shutdown_ex)
+		cls->shutdown_ex(ctx, mib, me);
+	else if (cls->shutdown)
+		cls->shutdown(mib, me);
+}
+
+/* stock2 me_refresh 0x40b6a0 = me_attr_refresh(ctx, me, every valid attribute) 0x40b620 (DATA): an ACTIVE ME re-runs its
+ * update on its OWN data; an inactive one calls omci_hook("update") and answers 0. What a lock/unlock walk does to the UNIs. */
+enum omci_result omcid_me_refresh(struct omci_ctx *ctx, struct mib *mib, struct me *me)
+{
+	if (me->flags & OMCI_ME_F_INACTIVE) {
+		if (ctx && ctx->run.hook)
+			ctx->run.hook(ctx, "update", me->class_id, me->instance);
+		return OMCI_MR_OK;
+	}
+	return omcid_me_update(ctx, mib, me, NULL, omcid_me_valid_mask(mib, me->cls));
+}
+
+/* stock2 me_attr_get 0x40ad70 -> me_attr_read_with_interval 0x40acc0 (DATA): me_data_read 0x40ab28 of the WHOLE ME — every
+ * attribute's get handler runs (the equipment group's getters, the UNI group's refresh, a class's data_read) — then the one
+ * attribute is copied out. Returns 0, -1 (no such attribute / size mismatch: stock2 asserts attr_size == buff_size). */
+int omcid_me_attr_get(struct omci_ctx *ctx, struct mib *mib, struct me *me, u8 attr, u8 *out, u32 size)
+{
+	const struct me_class *cls = me->cls;
+	u8 data[OMCID_ME_DATA_MAX];
+	if (!cls)
+		return -1;
+	for (u8 i = 0; i < cls->nattr; i++) {
+		const struct me_attr *at = &cls->attrs[i];
+		if (at->number != attr)
+			continue;
+		if (at->size != size)
+			return -1;
+		omcid_me_data_read(ctx, mib, me, data);
+		memcpy(out, data + at->offset, size);
+		return 0;
+	}
+	return -1;
+}
+
+/* stock2 me_data_read 0x40ab28 (DATA): the WHOLE ME into data (OMCID_ME_DATA_MAX bytes) through every getter — the UNI
+ * group's refresh, the equipment group's volatile reads, a class's data_read. omcid_me_attr_get is this + one attribute;
+ * the command pipe's meg / mda / meads read the whole image the same way (2026-10-14: extracted, no behaviour change). */
+void omcid_me_data_read(struct omci_ctx *ctx, struct mib *mib, struct me *me, u8 *data)
+{
+	const struct me_class *cls = me->cls;
+	if (ctx)
+		omcid_uni_refresh_me(ctx, mib, me);
+	memcpy(data, me->data, OMCID_ME_DATA_MAX);
+	if (!cls)
+		return;
+	(void)omcid_equip_volatile_read(ctx, me, data, 0xFFFFu, false);
+	if (cls->data_read)
+		cls->data_read(ctx, mib, me, data);
+}
+
+/* stock2 get_handle_helper 0x429aec (DATA): for every requested attribute, in number order, while the reply still has room
+ * (`sltu` @0x429b50: the first attribute whose size would pass the value budget ends the loop) one
+ * me_attr_read_with_interval 0x40acc0 = a me_data_read 0x40ab28 of the WHOLE ME — so a Get of N attributes runs every
+ * getter of the ME N times (a Get of ONU-G attrs 1+2 reads the GTC serial number twice: omcid_exec_diff --hand, k1). The
+ * number of whole-ME reads a Get of `mask` costs. An attribute the class lacks costs one too: its descriptor is all zero,
+ * size 0, so it always fits and the read runs (DATA, 2026-10-15: the live end state's Get 341 attr 7 — stock2's class has
+ * 6 — one GTC + GEM counter pair, answer 1; the earlier INFERENCE "skipped" was wrong. Ours has attribute 7 since TASKS #629). */
+u32 omcid_get_read_count(const struct me *me, u16 mask, bool extended)
+{
+	u32 n = 0, used = 0;
+	if (!me || !me->cls)
+		return 0;
+	for (u8 a = 1; a <= 16; a++) {
+		const struct me_attr *at = NULL;
+		if (!(mask & (0x8000u >> (a - 1))))
+			continue;
+		for (u8 i = 0; i < me->cls->nattr; i++)
+			if (me->cls->attrs[i].number == a)
+				at = &me->cls->attrs[i];
+		if (at && !extended && used + at->size > OMCI_BASELINE_GET_VALUES_MAX)
+			break;
+		used += at ? at->size : 0u;
+		n++;
+	}
+	return n;
+}
+
+u16 omcid_me_valid_mask(const struct mib *mib, const struct me_class *cls)
+{
+	const struct omcid_model_class *mc;
+	u16 mask = 0;
+	if (!cls)
+		return 0;
+	mc = omcid_model_find(cls->class_id);
+	for (u8 i = 0; i < cls->nattr; i++) {
+		const struct omcid_model_attr *ma = omcid_model_attr(mc, cls->attrs[i].number);
+		if (ma && !(ma->omcc_mask & omcid_omcc_mask(mib->ctx)))
+			continue;   /* unsupported at this OMCC version = invalid (mib_create @0x40c91e) */
+		mask |= (u16)(0x8000u >> (cls->attrs[i].number - 1));
+	}
+	/* ONU-G attributes 10-12 valid at every OMCC version — OMCID-FIX(onu-g logical at any omcc), omcid_me_equip.c (Get /
+	 * Set only: the MIB upload's own OMCC test, me_copy below, is stock2's) */
+	if (cls->class_id == 256 && omcid_onu_g_logical_any_omcc())
+		mask |= 0x0070u;
+	return mask;
+}
+
+/* DATA 0x40af44 (initialised ME): for attr bit 15..0 in attr_mask: a TABLE attribute (record prop & 0x40, @0x40af90 —
+ * the model's TABLE bit, or the class's own tbl_mask) always counts, otherwise memcmp(data + offset, me->data + offset,
+ * size) @0x40afa8 */
+u16 omcid_me_changed(const struct me *me, const u8 *data, u16 attr_mask)
+{
+	const struct me_class *cls = me->cls;
+	const struct omcid_model_class *mc;
+	u16 upd = 0;
+	if (!cls)
+		return 0;
+	mc = omcid_model_find(cls->class_id);
+	for (u8 i = 0; i < cls->nattr; i++) {
+		const struct me_attr *at = &cls->attrs[i];
+		const struct omcid_model_attr *ma = omcid_model_attr(mc, at->number);
+		u16 bit = (u16)(0x8000u >> (at->number - 1));
+		if (!(attr_mask & bit))
+			continue;
+		if ((ma && (ma->prop & OMCID_AP_TABLE)) || (cls->tbl && (cls->tbl->tbl_mask & bit)) ||
+		    memcmp(data + at->offset, me->data + at->offset, at->size))
+			upd |= bit;
+	}
+	return upd;
+}
+
+/* stock2 default_me_init 0x42ade0 -> me_data_write 0x40afd8 on a fresh ME: data = init_data (zeros if none); an ME in
+ * its init is ALWAYS "updated" (is_data_updated returns ~inv_mask while me+28 is 0 — DATA 0x40af4a-0x40af62), so the
+ * validate (exec mask & attr mask -> -7 INVALID_ME_ATTR @0x40b092; here PARAM_ERR) and the update (its failure is the
+ * error) ALWAYS run, all-zero image included; the update sees the staged image and the commit follows it
+ * (omcid_me_update). The ME is dropped on any error. */
+enum omci_result mib_me_default_init(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *init_data)
+{
+	static const u8 zero[OMCID_ME_DATA_MAX];
+	const struct me_class *cls = me->cls;
+	const u8 *img = init_data ? init_data : zero;
+	u16 mask;
+	if (!cls)
+		return OMCI_MR_OK;
+	mask = omcid_me_valid_mask(mib, cls);
+	{
+		u16 exec = 0;
+		enum omci_result v = omcid_me_validate(ctx, mib, me, img, &exec);
+		if (exec & mask)
+			return OMCI_MR_PARAM_ERR;
+		(void)v;   /* stock2 tests only the exec mask after validate (@0x40b06e) */
+	}
+	return omcid_me_update(ctx, mib, me, img, mask);   /* the commit (memcpy of the image) is the dispatcher's */
+}
+
+enum omci_result mib_me_init_patched(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *init_data,
+				     me_init_fn patch)
+{
+	const struct me_class *cls = me->cls;
+	u16 ds = cls ? (cls->data_size < OMCID_ME_DATA_MAX ? cls->data_size : (u16)OMCID_ME_DATA_MAX) : 0;
+	if (init_data)
+		memcpy(me->data, init_data, ds);
+	if (patch)
+		patch(mib, me);
+	return mib_me_default_init(ctx, mib, me, me->data);   /* validate + update the patched image (no second commit) */
+}
+
+struct me *mib_me_create_ex(struct omci_ctx *ctx, struct mib *m, u16 class_id, u16 instance, u32 flags,
+			    const u8 *init_data, int *err)
+{
+	struct mib_class *c = class_slot(m, class_id);
+	enum omci_result why = OMCI_MR_OK;
+	struct me *me;
+	int node;
+	if (err)
+		*err = 0;
+	if (!c) {
+		if (err) *err = -8;          /* OMCI_ERROR_ME_NOT_SUPPORTED (class_entry_find 0x40b7a0) */
+		return NULL;
+	}
+	node = me_alloc_node(m, c, instance, &why);
+	if (node < 0) {
+		if (err) *err = why == OMCI_MR_INSTANCE_EXISTS ? -10 : -4;   /* ME_EXISTS @0x40be9c / MEMORY */
+		return NULL;
+	}
+	me = &nd(m, node)->me;
+	if (flags & OMCID_MECREATE_HIDDEN)
+		me->flags |= OMCI_ME_F_NO_UPLOAD;
+	if (flags & OMCID_MECREATE_NO_IF)
+		me->flags |= OMCI_ME_F_NO_IF;   /* W866: before the init, which reads it (omcid_me_uni.c iph_ifname) */
+	if (!(flags & OMCID_MECREATE_ACTIVE)) {
+		/* stock2 @0x40c016: no init handler, omci_hook(ctx, "init", class, instance). The init handler is what
+		 * stores the template image, so an inactive ME keeps all-zero data (faithful quirk; no shipped template
+		 * has a '*' line — DATA, census of stock2's etc/mibs) */
+		me->flags |= OMCI_ME_F_INACTIVE | OMCI_ME_F_INITIALIZED;   /* me+28 = 1 on this path too (@0x40c02a) */
+		if (ctx && ctx->run.hook)
+			ctx->run.hook(ctx, "init", class_id, instance);
+		me_link(m, c, node);
+		return me;
+	}
+	if (me->cls) {
+		/* the class's own template-path init (init_ex), else stock2's default_me_init. A legacy init(mib, me) is NOT
+		 * run here: its stock2 counterpart may use the template image (OLT-G 0x41f618: the image, or blanks without one;
+		 * ME 336 0x427054: the image, -3 without one) or patch it (ME 7 0x422f68 ignores it; LOID 0x427554 patches it) —
+		 * a class whose template-path init differs from the default carries an init_ex (ME 7, 65530: 2026-10-14, found
+		 * by omcid_exec_diff phase 2 — a template-made ME 7 kept the template's zeros). */
+		enum omci_result r = me->cls->init_ex ? me->cls->init_ex(ctx, m, me, init_data)
+						      : mib_me_default_init(ctx, m, me, init_data);
+		if (r != OMCI_MR_OK) {
+			/* stock2 remove_lock path (@0x40c0a6): the shutdown handler runs for an ACTIVE ME, then it is freed
+			 * (it never reached the class list) */
+			omcid_me_shutdown(ctx ? ctx : m->ctx, m, me);
+			pool_free(m, node);
+			if (err) *err = r == OMCI_MR_PARAM_ERR ? -7 : -1;
+			return NULL;
+		}
+	}
+	me->flags |= OMCI_ME_F_INITIALIZED;   /* me+28 = 1 (@0x40c02e), the groups' "init done" test */
+	me_link(m, c, node);   /* initialised, now visible (@0x40c030-0x40c050) */
+	return me;
+}
+
+/* ---- register classes ---------------------------------------------------------------------------------------- */
+/* sorted insert by class id (stock2 qsorts its class array, @0x40ca7a); a duplicate keeps the FIRST registration */
+static void mib_register_class(struct mib *m, const struct me_class *cls)
+{
+	u32 at = 0;
+	if (!cls || m->nclass >= OMCID_MIB_CLASSES)
+		return;
+	while (at < m->nclass && m->classes[at].class_id < cls->class_id)
+		at++;
+	if (at < m->nclass && m->classes[at].class_id == cls->class_id)
+		return;
+	for (u32 i = m->nclass; i > at; i--)
+		m->classes[i] = m->classes[i - 1];
+	m->classes[at].class_id = cls->class_id;
+	m->classes[at].cls = cls;
+	m->classes[at].head = -1;
+	m->nclass++;
+}
+
+/* every handler group's classes first (they win), then the model fallback of every other stock2 class: the MIB holds
+ * stock2's whole class set (its 99 distinct classes) whatever groups have landed */
+static void mib_register_classes(struct mib *m)
+{
+	m->nclass = 0;
+	for (u32 g = 0; g < omcid_group_count(); g++) {
+		const struct omcid_group *grp = omcid_group_at(g);
+		for (u32 i = 0; i < grp->nclasses; i++)
+			mib_register_class(m, omcid_class_variant(grp->classes[i]));   /* ME 336's OMCC 0xA4 / 0xB4 layout */
+	}
+	for (u32 i = 0; i < omcid_model_nclasses; i++)
+		mib_register_class(m, omcid_model_classes[i].fallback);
+}
+
+/* no template: the handler groups' default singletons stand in (base: ONU-Data(2), ONU-G(256), ONU2-G(257)) */
+static void mib_create_defaults(struct mib *m)
+{
+	for (u32 g = 0; g < omcid_group_count(); g++) {
+		const struct omcid_group *grp = omcid_group_at(g);
+		for (u32 i = 0; i < grp->ndefault; i++)
+			mib_me_create(m, grp->default_ids[i], 0, NULL);
+	}
+}
+
+/* ---- destroy / LCT / reset (DATA: see the file head) --------------------------------------------------------- */
+/* every ME of one class; mib_me_delete_ex runs each one's shutdown (or omci_hook) under ctx */
+static void class_drop_all(struct omci_ctx *ctx, struct mib *m, struct mib_class *c)
+{
+	while (c->head >= 0) {
+		struct me *me = &nd(m, c->head)->me;
+		(void)mib_me_delete_ex(ctx, m, me->class_id, me->instance);
+	}
+}
+
+int mib_destroy_ex(struct omci_ctx *ctx, struct mib *m)
+{
+	/* the shutdown hooks run under the caller's context — the ones that delete a child (45 -> 46, 47 -> 79/48/49/50,
+	 * 302 -> 303/304) reach it through m->ctx, so it is the caller's for the walk (as the dispatcher does) */
+	struct omci_ctx *prev = m->ctx;
+	if (ctx)
+		m->ctx = ctx;
+	/* stock2's class-table order (a class it lists twice is simply empty the second time) */
+	for (u32 i = 0; i < omcid_stock2_class_order_n; i++) {
+		struct mib_class *c = class_slot(m, omcid_stock2_class_order[i]);
+		if (c)
+			class_drop_all(ctx, m, c);
+	}
+	/* a group class stock2 does not have (none today): after them, ascending */
+	for (u32 i = 0; i < m->nclass; i++)
+		class_drop_all(ctx, m, &m->classes[i]);
+	m->ctx = prev;
+	pool_trim(m);   /* W874: every ME gone — the grown node chunks given back */
+	/* the groups' private state (the base group's hook is omci_api_mapper_reset = stock2's first api-tail step) */
+	omcid_groups_reset(ctx);
+	return ctx ? omci_api_mib_destroy_tail(ctx) : 0;
+}
+
+/* the LCT ME (DATA 0x40c63c, the walker callback 0x40b704): lct_port 0 -> -1; find the UNI index i whose LAN port
+ * (portmap) is lct_port - 1; the LAST ME 11 instance (ascending) whose low byte is (i + 1) & 0xff gets an ME 83 */
+int mib_lct_create(struct omci_ctx *ctx, struct mib *m)
+{
+	u8 lct, n, i;
+	int inst = -1, err = 0;
+	struct me *me = NULL;
+	if (!ctx)
+		return -1;
+	lct = ctx->run.lct_port;
+	if (lct == 0)
+		return -1;
+	n = ctx->portmap.cnt_lport;
+	for (i = 0; i < n; i++) {
+		if (i >= sizeof ctx->portmap.map)
+			return -1;   /* OMCID-FIX(lct portmap bound): stock2 uni2port 0x4333b0 reads map[i] for any i < count */
+		if (ctx->portmap.map[i] == (u8)(lct - 1))
+			break;
+	}
+	if (i == n)
+		return -1;
+	for (me = mib_me_next(m, 11, NULL); me; me = mib_me_next(m, 11, me))
+		if ((me->instance & 0xffu) == (u8)(i + 1))
+			inst = me->instance;
+	if (inst < 0)
+		return -1;
+	(void)mib_me_create_ex(ctx, m, 83, (u16)inst, OMCID_MECREATE_ACTIVE, NULL, &err);
+	return err;
+}
+
+int mib_reset_ex(struct omci_ctx *ctx, struct mib *m, bool force)
+{
+	int rc = 0;
+	omcid_notify_format_reset();   /* stock2 sb 10 -> ctx+4420 @0x40c6fa, before the rebuild decision */
+	/* TASKS #632 N1.0: every MIB reset is noted (mib.state last_reset / quiet_ms), rebuilt or not */
+	omcid_mib_reset_noted(m, ctx && ctx->run.now_ms ? ctx->run.now_ms() : 0);
+	m->reset_in_progress = true;
+	omcid_retx_clear();            /* stock2 0x40c704 -> 0x40940c: both retransmission slots invalid, whatever follows */
+	omcid_dbg_mib_reset();         /* stock2 @0x40c70a / @0x40c7de: the debug levels saved and restored (omcid_cli.c) */
+	if (force || m->mib_data_sync != 0 || m->copy_num == 0) {
+		rc = mib_destroy_ex(ctx, m);
+		if (rc == 0) {
+			struct me *od;
+			u8 org;
+			mib_data_sync_set(m, 0);
+			m->copy_num = 0;
+			m->copy_expire_ms = 0;
+			org = omcid_mib_origin(m, OMCID_ORIGIN_TEMPLATE);   /* TASKS #632 N1.0: the template's MEs */
+			if (ctx && ctx->run.tmpl_load)
+				rc = ctx->run.tmpl_load(ctx, m);
+			else
+				mib_create_defaults(m);
+			od = mib_me_find(m, 2, 0);
+			if (od)
+				m->mib_data_sync = od->data[0];   /* the template's ONU data line ("2 0 0") */
+			(void)omcid_mib_origin(m, OMCID_ORIGIN_ONU);           /* the LCT ME is the ONU's own */
+			if (ctx && ctx->run.lct_port != 0xFFu)
+				(void)mib_lct_create(ctx, m);     /* stock2 only logs "LCT create failed" */
+			(void)omcid_mib_origin(m, org);
+			(void)mib_copy_ex(ctx, m);
+			omcid_mib_built(m);   /* TASKS #632 N1.0: bump site B2 — a new gen, seq 0, the mib.reset event */
+		}
+	} else {
+		omcid_mib_reset_kept(m);   /* TASKS #632 N2.7: the reset ran, the MIB kept — mib.reset {rebuilt: false} */
+	}
+	m->reset_hint = 0;
+	m->reset_in_progress = false;
+	return rc;
+}
+
+int mib_init_ex(struct omci_ctx *ctx, struct mib *m)
+{
+	/* the memset is also stock2's mib_copy_init 0x40bc0c (DATA: omci_init clears the snapshot's 48 B at ctx+1260 — count,
+	 * extended count, timeout id — and inits its list at ctx+1268): copy_num, copy_num_ext and copy_expire_ms start 0 */
+	u32 gen = m->gen;
+	mibx_release(m);   /* W874: a previous build's grown parts (by address: nothing is read from the struct itself) */
+	memset(m, 0, sizeof *m);
+	/* TASKS #632 N1.0: gen never goes back — the first build is the start's, a later one a re-registration's (omcid_reload.c
+	 * rebuilds through here) */
+	m->gen = gen;
+	m->reset_hint = gen ? OMCID_RESET_BY_REREGISTER : OMCID_RESET_BY_START;
+	m->ctx = ctx;
+	omcid_groups_reset(NULL);   /* drop every group's private state (ctx-held state is already empty at build) */
+	mib_register_classes(m);
+	return mib_reset_ex(ctx, m, true);
+}
+
+void mib_init(struct mib *m)
+{
+	(void)mib_init_ex(NULL, m);
+}
+
+void mib_reset(struct mib *m)
+{
+	(void)mib_reset_ex(NULL, m, true);
+}
+
+/* ---- the MIB-Upload snapshot ----------------------------------------------------------------------------------
+ * mib_me_copy 0x40b998 (per ME, DATA):
+ *   data = me_data_read (the volatile get handlers: our cls->data_read); entry = none; sum = 0
+ *   for attr 1..16 that exists: skip if prop & 0x160 (NOT_SUPPORTED | TABLE | NO_UPLOAD), if !(prop & RD), if the
+ *   attribute's OMCC mask lacks the current version bit (0x4086a0 @0x40ba10);
+ *     sum + size <= 26 -> (open an entry if none) else: sum == 0 -> skip (cannot fit alone) / else close the entry
+ *     (len = sum, ME total += sum, count++) and open a new one; then a still-not-fitting attribute -> "can't fit"
+ *     -1 (aborts the WHOLE snapshot); copy, mask |= 1 << (16 - n), sum += size
+ *   end: close the open entry, or (no attribute at all) add one empty entry {class, inst, mask 0}.
+ * mib_copy 0x40bc9c: for every class (ascending), every instance: skip class NO_UPLOAD, ME flags bit 0 ('?'), class
+ * PM|PM_INTERNAL (0x40fe60: prop & 0x18); after each ME: v = its value bytes + 6; if rem - v < 1 a new extended
+ * upload-next starts (count_ext++, rem = 1966); rem -= v. */
+/* upload entry i: the static copy[] first, then the grown mapping (W874; NULL past what is held) */
+static struct mib_copy_entry *cp(const struct mib *m, u32 i)
+{
+	const struct mibx *x;
+	if (i < OMCID_MIB_COPY_MAX)
+		return (struct mib_copy_entry *)&m->copy[i];
+	x = mibx(m, false);
+	i -= OMCID_MIB_COPY_MAX;
+	return x && (u64)(i + 1u) * sizeof(struct mib_copy_entry) <= x->copies.bytes ? (struct mib_copy_entry *)x->copies.p + i : NULL;
+}
+
+/* the grown upload entries given back (the snapshot cleared) */
+static void copy_trim(struct mib *m)
+{
+	struct mibx *x = mibx(m, false);
+	if (!x)
+		return;
+	omcid_rows_free(&x->copies);
+	mibx_tidy(x);
+}
+
+static int copy_new(struct mib *m, const struct me *me)
+{
+	struct mib_copy_entry *e;
+	if (m->copy_num >= OMCID_MIB_COPY_MAX) {
+		/* stock2 mallocs each entry (list_entry_alloc; a failure -> OMCI_ERROR_MEMORY -4 @0x40ba60) with no count limit:
+		 * ours grows the entries past copy[] in one mapping under the memory floor (W874)
+		 * OMCID-FIX(mib nodes under the memory floor) */
+		struct mibx *x = mibx(m, true);
+		u32 need = (m->copy_num - OMCID_MIB_COPY_MAX + 1u) * (u32)sizeof(struct mib_copy_entry);
+		if (!x || omcid_rows_fit(&x->copies, need, "MIB upload: an entry") != 0) {
+			mibx_tidy(x);
+			return -4;
+		}
+	}
+	e = cp(m, m->copy_num);
+	memset(e, 0, sizeof *e);
+	e->class_id = me->class_id;
+	e->instance = me->instance;
+	return (int)m->copy_num;
+}
+
+static const struct me_attr *cls_attr(const struct me_class *cls, u8 n)
+{
+	if (!cls)
+		return NULL;
+	for (u8 i = 0; i < cls->nattr; i++)
+		if (cls->attrs[i].number == n)
+			return &cls->attrs[i];
+	return NULL;
+}
+
+static int me_copy(struct omci_ctx *ctx, struct mib *m, const struct me *me, u32 *total)
+{
+	const struct me_class *cls = me->cls;
+	const struct omcid_model_class *mc = omcid_model_find(me->class_id);
+	u8 data[OMCID_ME_DATA_MAX];
+	int cur = -1;
+	u32 sum = 0;
+	*total = 0;
+	memcpy(data, me->data, sizeof data);
+	omcid_overlay_olt_image(me, data);   /* TASKS #672: the OLT's own values, never the overlay's (W973) */
+	if (me->class_id == 2)
+		data[0] = m->mib_data_sync;
+	/* me_data_read (@0x40b9c6; its result is NOT tested — DATA: v0 unused after the call): every attribute's get handler.
+	 * The equipment group's getters are one class-switched function (ONU-G / ONU2-G / ANI-G / circuit pack; upload = 1
+	 * as stock2's ctx+1304 during the latch); any other class's live values come from its data_read hook. */
+	(void)omcid_equip_volatile_read(ctx, me, data, 0xFFFFu, true);
+	if (cls && cls->data_read)
+		cls->data_read(ctx, m, me, data);
+	for (u8 n = 1; n <= 16; n++) {
+		const struct me_attr *at = cls_attr(cls, n);
+		const struct omcid_model_attr *ma = omcid_model_attr(mc, n);
+		u16 prop, omask;
+		if (!at)
+			continue;
+		prop = ma ? ma->prop : (u16)((at->readable ? OMCID_AP_RD : 0) | (at->writable ? OMCID_AP_WR : 0));
+		omask = ma ? ma->omcc_mask : 0xffffu;
+		if (prop & (OMCID_AP_NOT_SUPP | OMCID_AP_TABLE | OMCID_AP_NO_UPLOAD))
+			continue;
+		if (!(prop & OMCID_AP_RD))
+			continue;
+		if (!(omask & omcid_omcc_mask(m->ctx)))
+			continue;
+		if (cls->tbl && (cls->tbl->tbl_mask & omci_attr_bit(n)))
+			continue;   /* a table attribute (the VLAN group's tbl_mask; the model's TABLE bit is tested above) */
+		if (sum + at->size <= OMCID_MIB_COPY_VALUES) {
+			if (cur < 0 && (cur = copy_new(m, me)) < 0)
+				return cur;
+		} else {
+			if (sum == 0)
+				continue;   /* bigger than one upload-next on its own: never uploaded (stock2 @0x40ba20) */
+			cp(m, (u32)cur)->nvalues = (u8)sum;
+			*total += sum;
+			m->copy_num++;
+			if ((cur = copy_new(m, me)) < 0)
+				return cur;
+			sum = 0;
+		}
+		if (sum + at->size > OMCID_MIB_COPY_VALUES)
+			return -1;      /* "can't fit attribute #%u upload data for %u@%u" @0x40baa8 */
+		memcpy(cp(m, (u32)cur)->values + sum, data + at->offset, at->size);
+		cp(m, (u32)cur)->attr_mask |= (u16)(0x8000u >> (n - 1));
+		sum += at->size;
+	}
+	if (cur >= 0) {
+		cp(m, (u32)cur)->nvalues = (u8)sum;
+		*total += sum;
+	} else if (copy_new(m, me) < 0) {
+		return -4;
+	}
+	m->copy_num++;
+	return 0;
+}
+
+int mib_copy_ex(struct omci_ctx *ctx, struct mib *m)
+{
+	s32 rem = 0;
+	m->copy_num = 0;
+	m->copy_num_ext = 0;
+	m->copy_expire_ms = 0;
+	m->copy_failed = false;
+	for (u32 i = 0; i < m->nclass; i++) {
+		struct mib_class *c = &m->classes[i];
+		const struct omcid_model_class *mc = omcid_model_find(c->class_id);
+		u16 cflags = mc ? mc->flags : 0;
+		for (int node = c->head; node >= 0; node = nd(m, node)->next) {
+			struct me *me = &nd(m, node)->me;
+			u32 total = 0;
+			s32 v;
+			int rc;
+			if (cflags & OMCID_MP_NO_UPLOAD)
+				continue;
+			if (me->flags & OMCI_ME_F_NO_UPLOAD)
+				continue;
+			if (omcid_overlay_is_local(me->class_id, me->instance))
+				continue;   /* TASKS #672: a LOCAL instance of the overlay (and the children of a local ME 47) */
+			if (cflags & (OMCID_MP_PM | OMCID_MP_PM_INTERNAL))
+				continue;
+			/* the get handlers stock2 runs per ME inside the walk (me_data_read @0x40b9c6), in its order: the UNI
+			 * group's write their live values into me.data (its design), the equipment group's into me_copy's copy */
+			if (ctx)
+				omcid_uni_refresh_me(ctx, m, me);
+			rc = me_copy(ctx, m, me, &total);
+			if (rc) {
+				m->copy_failed = true;
+				return rc;
+			}
+			v = (s32)total + 6;
+			if (rem - v < 1) {
+				m->copy_num_ext++;
+				rem = OMCID_EXT_UPLOAD_BUDGET;
+			}
+			rem -= v;
+		}
+	}
+	return 0;
+}
+
+u32 mib_copy_latch(struct mib *m)
+{
+	(void)mib_copy_ex(NULL, m);
+	return m->copy_num;
+}
+
+const struct mib_copy_entry *mib_copy_at(const struct mib *m, u32 index)
+{
+	return index < m->copy_num ? cp(m, index) : NULL;
+}
+
+void mib_copy_arm(struct omci_ctx *ctx, struct mib *m)
+{
+	m->copy_expire_ms = ctx && ctx->run.now_ms ? ctx->run.now_ms() + OMCID_COPY_TIMEOUT_MS : 0;
+}
+
+/* stock2 mib_copy_clean_timeout_handle 0x41fbc8: clear the list, timeout id 0, count 0 (the extended count is left) */
+bool mib_copy_expire(struct mib *m, u64 now_ms)
+{
+	if (!m->copy_expire_ms || now_ms < m->copy_expire_ms)
+		return false;
+	m->copy_num = 0;
+	m->copy_expire_ms = 0;
+	copy_trim(m);   /* W874: the grown entries given back with the snapshot */
+	return true;
+}
+
+/* extended upload-next (DATA: mib_upload_next_action_handle 0x420190-0x4202b8): the snapshot's consecutive entries of
+ * one ME form ONE record {class(2), instance(2), OR of their masks(2), their values concatenated}; records are packed
+ * into messages of OMCID_EXT_UPLOAD_BUDGET bytes with the copy's own rule (a record starts a new message when
+ * rem - size < 1); message seq's records are written and its length (1966 - rem) returned; past the last message 0.
+ * INFERENCE (open question, not a reason to deviate): G.988's extended MIB upload next response may carry a per-record
+ * length field — stock2 writes none. */
+u32 mib_upload_next_ext(const struct mib *m, u16 seq, u8 *out, u32 cap)
+{
+	s32 rem = OMCID_EXT_UPLOAD_BUDGET;
+	u32 msg = 0, o = 0, i = 0;
+	if (m->copy_num == 0)
+		return 0;
+	while (i < m->copy_num) {
+		u16 cls = cp(m, i)->class_id, inst = cp(m, i)->instance;
+		u32 j = i, sum = 0;
+		s32 size;
+		while (j < m->copy_num && cp(m, j)->class_id == cls && cp(m, j)->instance == inst)
+			sum += cp(m, j++)->nvalues;
+		size = (s32)sum + 6;
+		if (rem - size < 1) {
+			if (msg == seq)
+				return (u32)(OMCID_EXT_UPLOAD_BUDGET - rem);
+			msg++;
+			rem = OMCID_EXT_UPLOAD_BUDGET;
+		}
+		rem -= size;
+		if (msg == seq && o + (u32)size <= cap) {
+			u16 mask = 0;
+			u32 vo = o + 6;
+			for (u32 k = i; k < j; k++) {
+				memcpy(out + vo, cp(m, k)->values, cp(m, k)->nvalues);
+				vo += cp(m, k)->nvalues;
+				mask |= cp(m, k)->attr_mask;
+			}
+			out[o] = (u8)(cls >> 8); out[o + 1] = (u8)cls;
+			out[o + 2] = (u8)(inst >> 8); out[o + 3] = (u8)inst;
+			out[o + 4] = (u8)(mask >> 8); out[o + 5] = (u8)mask;
+			o += (u32)size;
+		}
+		i = j;
+	}
+	return msg == seq ? (u32)(OMCID_EXT_UPLOAD_BUDGET - rem) : 0;
+}

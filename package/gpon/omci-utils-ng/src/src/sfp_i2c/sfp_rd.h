@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* sfp_rd.h — TASKS #546 PHASE 2 (W652): which EEPROM offsets the HOST read, and how busy the EEPROM engine was. PURE
+ * (host-testable).
+ *
+ * (1) The read-presence bitmap. mod_sfp_i2c's oracle ioctl i2c_eeprom_rd_get (0xc2845307, nr 7) drains — clear-on-read —
+ *     the per-instance rd_flags bitmap at +0x3A1 into one 0/1 byte per offset (the same reply shape as wr_get). The daemon
+ *     drains both minors once per DDM pass and folds the set bits into buckets (W638 §9, W647 PHASE 2):
+ *       A0 (minor 0):  identity [0,128) · vendor [128,256)
+ *       A2 (minor 1):  thresholds [0,96) · ddm_status [96,128) · upper [128,256)
+ *     A bit is PRESENCE (the offset was read at least once since the previous drain), never a count. The bit index is the
+ *     raw 8-bit cursor, so pages 0x70-0x72 share bits 128..255 with the flat upper half: `upper` = "upper half or a page".
+ *     The engine (sfp_i2c_tc.bin) sets one bit per byte the host reads (7.5.1's vendor firmware set none; not shipped since
+ *     W915).
+ * (2) /proc/driver/sfp_i2c/stats (mod_sfp_i2c, B37): the EEPROM engine's counters (sfp_i2c_tc.bin's header: busy_ticks / txn /
+ *     seq …); "state: not present" when the engine is not running. The daemon samples it at the status cadence and publishes
+ *     the deltas (the JSON key stays `vpe1`: the engine shares VPE1 with Linux). */
+#ifndef SFP_RD_H
+#define SFP_RD_H
+
+#include "base/base.h"
+
+#define SFP_RD_NB_MAX 3
+struct sfp_rd_bucket { const char *name; u16 lo, hi; };          /* offsets [lo, hi) */
+extern const struct sfp_rd_bucket sfp_rd_buckets[2][SFP_RD_NB_MAX];
+extern const u8 sfp_rd_nb[2];                                    /* buckets per minor: 2 (A0), 3 (A2) */
+
+struct sfp_rd_bstate {
+	u32 present;          /* offsets of this bucket set in the LAST successful drain */
+	u32 drains_seen;      /* successful drains that had >= 1 bit in this bucket */
+	u32 last_seen_s;      /* uptime second (the envelope's updated_s clock) of the last such drain; valid iff drains_seen */
+};
+struct sfp_rd_minor {
+	bool valid;           /* the LAST drain succeeded (false before the first one, and after a failed one: published null) */
+	u32 drains;           /* successful drains since start */
+	struct sfp_rd_bstate b[SFP_RD_NB_MAX];
+};
+
+/* One drain of `minor` (0 = A0, 1 = A2): rc = the ioctl's result (non-zero = failed: the minor becomes null, its history is
+ * kept), flags = the driver's 256 reply bytes (0/1 per offset; any non-zero byte counts as set), now_s = uptime second. */
+void sfp_rd_account(struct sfp_rd_minor *m, int minor, int rc, const u8 flags[256], u32 now_s);
+/* `"host_reads": { "a0": <minor 0 | null>, "a2": <minor 1 | null> }` (no newline, no comma). Returns the length, 0 if it did
+ * not fit (out is then not usable). */
+u32 sfp_rd_fmt(char *out, u32 cap, const struct sfp_rd_minor m[2]);
+
+/* ---- /proc/driver/sfp_i2c/stats ---- */
+struct sfp_vpe1 { bool present, consistent; u32 busy_ticks, txn, seq, count_hz; bool have_wp; u32 wp_refused; };
+/* have_wp / wp_refused (TASKS #624, SFP-TC-WP): the engine's `wp_refused:` line — host data bytes whose change wp[] blocked;
+ * absent (have_wp false) in an engine older than #624 */
+/* the view's text -> out. 0 = parsed (present or not), -1 = not the view's format (no `state:` line, or a present view
+ * without its five numbers). */
+int sfp_vpe1_parse(const char *txt, struct sfp_vpe1 *out);
+
+struct sfp_vpe1_track {
+	int state;            /* -1 = the view could not be read / parsed (published null), 0 = not present, 1 = present */
+	struct sfp_vpe1 cur;
+	bool have_prev;       /* a consistent present sample to take the next delta from */
+	u32 prev_busy, prev_txn;
+	u64 prev_ms;
+	bool have_delta;      /* the delta between the last two consistent present samples */
+	u32 d_ms, d_busy, d_txn;
+};
+/* One sample: rd = io_read_file's result (< 0: unreadable), txt = the text, now_ms = monotonic ms. busy_ticks deltas are
+ * modulo 2^32 (the engine's counter wraps after 2^32 Count ticks of BUSY time, ~21 s at a 200 MHz Count — exact as
+ * long as samples are closer than one wrap); a txn that went BACKWARDS (module or image reloaded) restarts the baseline. */
+void sfp_vpe1_update(struct sfp_vpe1_track *t, long rd, const char *txt, u64 now_ms);
+/* `"vpe1": null | { "present": …, "busy_ticks": …, "txn": …, "consistent": …, "count_hz": …, "delta": null | { "ms": …,
+ * "busy_ticks": …, "txn": …, "busy_permille": … } }` (no newline, no comma). Returns the length, 0 if it did not fit. */
+u32 sfp_vpe1_fmt(char *out, u32 cap, const struct sfp_vpe1_track *t);
+
+/* WHERE the engine runs (#535, W707): the view's `engine:` line — `engine: tc (TC2 on VPE1, shared with Linux CPU)` from our
+ * thread-context engine (drv_sfp_i2c.c sfp_tc_stats_show; ", shared …" only on an SMP kernel, where the VPE is a Linux
+ * CPU's). 0 = parsed, -1 = no `engine:` line, or not that format. */
+struct sfp_engine { char kind[4]; int tc, vpe; bool shared; };
+int sfp_engine_parse(const char *txt, struct sfp_engine *out);
+/* `"engine": null | { "kind": "tc", "tc": 2, "vpe": 1, "shared": true }` (no newline, no comma); have = a parsed sample.
+ * Returns the length, 0 if it did not fit. */
+u32 sfp_engine_fmt(char *out, u32 cap, const struct sfp_engine *e, bool have);
+
+#endif

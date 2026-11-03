@@ -1,0 +1,279 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* slog.c — the syslog client over /dev/log, its /dev/kmsg fallback, and a logger(1)-compatible entry point (SYS).
+ *
+ * WIRE FORMAT, and why each byte is there (DATA: ubox 2025.10.30 log/syslog.c, the logd BOTH images run — stock2
+ * ships /sbin/logd and procd too):
+ *   · logd binds /dev/log as AF_UNIX SOCK_DGRAM (usock USOCK_UNIX|USOCK_UDP) and recv()s at most 1023 bytes
+ *     (LOG_LINE_SIZE 1024) per message -> one datagram per line, capped at 1023.
+ *   · it strips "^<([0-9]*)>" as the priority, then — iff the remainder is longer than 16 bytes and its byte 15 is a
+ *     space — exactly SYSLOG_PADDING = 16 bytes of timestamp. So we always send the fixed 15-char RFC 3164 stamp
+ *     "Mmm dd hh:mm:ss" + ' '. Sending no stamp would make logd eat the first 16 bytes of the tag whenever byte 15
+ *     happened to be a space. busybox syslogd (the other /dev/log server this could meet) parses the same stamp.
+ *   · the stamp is UTC (no TZ database here); both daemons replace it with their own receive time.
+ *   · newlines inside a message are sent as-is; logd turns them into spaces.
+ * Never blocks (MSG_DONTWAIT), never queues, reconnects once per message if logd restarted. EAGAIN (logd up, its queue
+ * full) DROPS the line, as before.
+ *
+ * WHEN /dev/log CANNOT BE REACHED (TASKS #591, W767): no socket file, nobody bound to it (ECONNREFUSED), or the send
+ * failing again after one reconnect — the line goes to the KERNEL LOG instead, as one write() of "<PRI>TAG[PID]: MSG" to
+ * /dev/kmsg. Why there (DATA, W767 §3): logd (S12) reads /proc/kmsg from the oldest record still in the ring, so a line
+ * written at boot before it started (uci-defaults under S10boot, S11 scripts) shows in `logread` once it does, as
+ * "FAC.LVL kernel: [uptime] TAG: MSG" — the facility and level are the kernel record's, which keeps the "<PRI>" we
+ * write (devkmsg_write: level = PRI & 7, facility = PRI >> 3 unless 0, then user); and in `dmesg` and on the serial
+ * console at once. Same format as libubox's ulog_kmsg (what procd uses before logd).
+ *   · never blocks: O_NONBLOCK, one write, no retry; a failed open (not root, no /dev in a sandbox) drops the line.
+ *     O_APPEND is a no-op on the device and makes a sandbox's REGULAR-file /dev/kmsg grow instead of being overwritten.
+ *   · opened and closed per line: /dev/kmsg's rate limit (printk_devkmsg=ratelimit, 10 lines / 5 s) is per OPEN FILE
+ *     and DROPS rather than waits, so a fresh open per line lets a boot-time burst through.
+ *   · the stamp is left out (the kernel stamps the record), embedded newlines become spaces (logd's own rule for
+ *     /dev/log; in the ring each would print as a separate line) and the line is cut at 992 bytes (LOG_LINE_MAX on
+ *     3.10, which rejects a longer write whole; 6.12 takes 1024), a trailing newline included.
+ *   · no state: the next line tries /dev/log first again, so a long-running program falls back only while logd is
+ *     really unreachable (start of boot, a logd restart, after K89log at shutdown).
+ */
+#include "base/base.h"
+#include "slog/slog.h"
+#include "str/str.h"
+#include "parse/parse.h"
+#include "io/io.h"
+#include <string.h>
+#include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <syslog.h>
+#include <sys/socket.h>
+#include <time.h>
+
+static struct {
+	char tag[48];
+	int flags, facility, fd;
+	const char *sock, *kmsg;
+} L = { "rt", 0, LOG_USER, -1, "/dev/log", "/dev/kmsg" };
+
+/* TASKS #657 C6 (W933): the calling thread's own tag / socket / console, when it is a supervisor's module thread (slog.h) */
+static __thread struct slog_thread *T;
+static int *sock_fd(void) { return T ? &T->fd : &L.fd; }
+static const char *cur_tag(void) { return T ? T->tag : L.tag; }
+
+void slog_thread(struct slog_thread *t)
+{
+	if (t) { t->fd = -1; t->len[0] = t->len[1] = 0; }
+	T = t;
+}
+
+void slog_set_socket(const char *path) { slog_close(); L.sock = path; }
+void slog_set_kmsg(const char *path) { L.kmsg = path; }
+
+void slog_open(const char *tag, int flags, int facility)
+{
+	if (tag) strlcpy(L.tag, tag, sizeof L.tag);
+	L.flags = flags;
+	L.facility = facility & ~7;
+}
+
+void slog_close(void)
+{
+	int *fd = sock_fd();
+	if (*fd >= 0) close(*fd);
+	*fd = -1;
+}
+
+static int log_connect(void)
+{
+	int *sfd = sock_fd();
+	if (*sfd >= 0) return 0;
+	int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0) return -errno;
+	int r = io_unix_connect(fd, L.sock);
+	if (r) { close(fd); return r; }
+	*sfd = fd;
+	return 0;
+}
+
+static void stamp(char out[16])
+{
+	static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+	time_t t = time(NULL);
+	struct tm tm;
+	if (!gmtime_r(&t, &tm)) memset(&tm, 0, sizeof tm);     /* 64-bit time_t: never fails before year 2^31 */
+	snprintf(out, 16, "%.3s %2u %02u:%02u:%02u", mon + (unsigned)tm.tm_mon % 12u * 3, (unsigned)tm.tm_mday,
+		    (unsigned)tm.tm_hour, (unsigned)tm.tm_min, (unsigned)tm.tm_sec);
+}
+
+#define KMSG_LINE_MAX 992      /* LOG_LINE_MAX on 3.10 (1024 - PREFIX_MAX 32); 6.12's PRINTKRB_RECORD_MAX is 1024 */
+
+/* line = "<PRI>" (plen bytes) + 16 bytes of stamp + "TAG[PID]: MSG"; written as "<PRI>TAG[PID]: MSG" */
+static void log_kmsg(const char *line, u32 plen, u32 len)
+{
+	char k[KMSG_LINE_MAX];
+	u32 n = 0;
+	if (!L.kmsg || len < plen + 16) return;
+	for (u32 i = 0; i < len && n < sizeof k - 1; i++) {
+		if (i >= plen && i < plen + 16) continue;
+		k[n++] = line[i] == '\n' ? ' ' : line[i];
+	}
+	k[n++] = '\n';                                          /* the kernel drops it; a test's regular file keeps lines */
+	int fd = open(L.kmsg, O_WRONLY | O_APPEND | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, 0);
+	if (fd < 0) return;
+	(void)write(fd, k, n);
+	close(fd);
+}
+
+void vslog(int pri, const char *fmt, va_list ap)
+{
+	char line[1024];
+	char ts[16];
+	strbuf sb;
+	if (!(pri & ~7)) pri |= L.facility;
+	stamp(ts);
+	sb_init(&sb, line, sizeof line);
+	sb_printf(&sb, "<%d>", pri);
+	u32 plen = sb.len;
+	sb_printf(&sb, "%s %s", ts, cur_tag());
+	if (L.flags & SLOG_PID) sb_printf(&sb, "[%d]", getpid());
+	sb_puts(&sb, ": ");
+	u32 hdr = sb.len;
+	/* the message: formatted into the remaining room; truncation keeps the head (never fails) */
+	int n = vsnprintf(line + sb.len, sizeof line - sb.len, fmt, ap);
+	u32 len = sb.len + (u32)MIN((u32)n, (u32)(sizeof line - 1 - sb.len));
+	while (len > hdr && line[len - 1] == '\n') len--;
+	if (len > 1023) len = 1023;
+	if (L.flags & SLOG_STDERR) {
+		io_write_all(2, cur_tag(), strlen(cur_tag()));
+		io_write_all(2, ": ", 2);
+		io_write_all(2, line + hdr, len - hdr);
+		io_write_all(2, "\n", 1);
+	}
+	for (int attempt = 0; attempt < 2; attempt++) {
+		if (log_connect()) break;                        /* no /dev/log, or nobody bound to it */
+		long r = send(*sock_fd(), line, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+		if (r < 0) r = -errno;
+		if (r >= 0 || r == -EAGAIN) return;          /* EAGAIN: logd busy — drop, never block */
+		slog_close();                                   /* ECONNREFUSED/ENOTCONN: logd restarted */
+	}
+	log_kmsg(line, plen, len);                               /* logd unreachable: the kernel log (#591) */
+}
+
+void slog(int pri, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vslog(pri, fmt, ap);
+	va_end(ap);
+}
+
+/* the console of a to_log module thread: complete lines out, a partial one kept (procd's instance_stdio: one log line per '\n',
+ * a full buffer sent as it is) */
+static void con_lines(int s, int pri)
+{
+	char *b = T->buf[s];
+	u32 start = 0;
+	for (u32 i = 0; i < T->len[s]; i++) {
+		if (b[i] != '\n') continue;
+		slog(pri, "%.*s", (int)(i - start), b + start);
+		start = i + 1;
+	}
+	if (start == 0 && T->len[s] == sizeof T->buf[s]) {    /* no newline in a full buffer: send it as one line */
+		slog(pri, "%.*s", (int)T->len[s], b);
+		start = T->len[s];
+	}
+	memmove(b, b + start, T->len[s] - start);
+	T->len[s] -= start;
+}
+
+void slog_vcprintf(int fd, const char *fmt, va_list ap)
+{
+	if (!T || !T->to_log || (fd != 1 && fd != 2)) {
+		vdprintf(fd, fmt, ap);
+		return;
+	}
+	char tmp[1024];
+	int n = vsnprintf(tmp, sizeof tmp, fmt, ap);
+	if (n <= 0) return;
+	u32 left = MIN((u32)n, (u32)sizeof tmp - 1), off = 0;
+	int s = fd == 2;
+	while (left) {
+		u32 k = MIN(left, (u32)sizeof T->buf[s] - T->len[s]);
+		memcpy(T->buf[s] + T->len[s], tmp + off, k);
+		T->len[s] += k;
+		off += k;
+		left -= k;
+		con_lines(s, (s ? LOG_ERR : LOG_INFO));
+	}
+}
+
+bool slog_console_logs(void) { return T && T->to_log; }
+
+void slog_cprintf(int fd, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	slog_vcprintf(fd, fmt, ap);
+	va_end(ap);
+}
+
+static const struct { const char *n; int v; } facs[] = {
+	{ "kern", 0 }, { "user", 1 }, { "mail", 2 }, { "daemon", 3 }, { "auth", 4 }, { "syslog", 5 }, { "lpr", 6 },
+	{ "news", 7 }, { "uucp", 8 }, { "cron", 9 }, { "authpriv", 10 }, { "ftp", 11 }, { "local0", 16 },
+	{ "local1", 17 }, { "local2", 18 }, { "local3", 19 }, { "local4", 20 }, { "local5", 21 }, { "local6", 22 },
+	{ "local7", 23 },
+};
+static const struct { const char *n; int v; } sevs[] = {
+	{ "emerg", 0 }, { "panic", 0 }, { "alert", 1 }, { "crit", 2 }, { "err", 3 }, { "error", 3 }, { "warning", 4 },
+	{ "warn", 4 }, { "notice", 5 }, { "info", 6 }, { "debug", 7 },
+};
+
+static int lookup(const char *s, u32 n, int which)
+{
+	u32 cnt = which ? ARRAY_LEN(sevs) : ARRAY_LEN(facs);
+	for (u32 i = 0; i < cnt; i++) {
+		const char *name = which ? sevs[i].n : facs[i].n;
+		if (strlen(name) == n && strncmp(name, s, n) == 0) return which ? sevs[i].v : facs[i].v;
+	}
+	u32 v;
+	char tmp[12];
+	if (n == 0 || n >= sizeof tmp) return -1;
+	memcpy(tmp, s, n);
+	tmp[n] = 0;
+	return parse_u32_full(tmp, 10, &v) ? -1 : (int)v;
+}
+
+/* busybox logger -p: "facility.level" or "level" (facility user) or a number */
+int slog_parse_priority(const char *spec, int *pri)
+{
+	const char *dot = strchr(spec, '.');
+	int fac = 1, sev;
+	if (dot) {
+		fac = lookup(spec, (u32)(dot - spec), 0);
+		sev = lookup(dot + 1, (u32)strlen(dot + 1), 1);
+		if (fac < 0 || fac > 23 || sev < 0 || sev > 7) return -EINVAL;
+		*pri = fac << 3 | sev;
+		return 0;
+	}
+	u32 v;
+	if (!parse_u32_full(spec, 10, &v)) { *pri = (int)v; return 0; }
+	sev = lookup(spec, (u32)strlen(spec), 1);
+	if (sev < 0 || sev > 7) return -EINVAL;
+	*pri = fac << 3 | sev;
+	return 0;
+}
+
+int slog_logger(const char *tag, const char *prio_spec, const char *msg)
+{
+	int pri = LOG_USER | LOG_NOTICE;                 /* busybox logger default */
+	if (prio_spec && slog_parse_priority(prio_spec, &pri)) return -EINVAL;
+	char saved[48];
+	int flags = L.flags;
+	const char *ttag = T ? T->tag : NULL;                  /* a module thread logs under its own tag (W933) */
+	strlcpy(saved, L.tag, sizeof saved);
+	if (tag) strlcpy(L.tag, tag, sizeof L.tag);
+	if (T && tag) T->tag = L.tag;
+	L.flags &= ~SLOG_PID;      /* logger(1) without -i: no [pid], whatever the calling process opened its log with
+	                               * (TASKS #632 N2.2: the recipe executor's "[vlan_injector]" lines from inside omcid) */
+	slog(pri, "%s", msg);
+	L.flags = flags;
+	strlcpy(L.tag, saved, sizeof L.tag);
+	if (T) T->tag = ttag;
+	return 0;
+}

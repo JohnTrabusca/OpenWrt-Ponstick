@@ -394,12 +394,17 @@ endif
 	$(call Package/$(1)/install_lib,$(PKG_BUILD_DIR)/.pkgdir/$(1))
 	touch $$@
 
+    # MA5671A port (#556b, 2026-10-05): do NOT propagate an ABI_VERSION .version onto a package's @VIRTUAL provides.
+    # AddProvide emits a @virtual provide abi-LESS (bare name), but this .version copy made GetABISuffix append the ABI to
+    # every DEPENDS on that virtual name — so the dependent required `<guard>-<abi>` while the provide stayed `<guard>` →
+    # `unable to select packages` on a from-scratch build (the ucode-bytecode-2r1 guard, W682). Incremental builds hid it
+    # (dependents packed before the .version existed). `filter-out @%` keeps real provides abi'd, virtual ones abi-less.
     $(STAGING_DIR_ROOT)/stamp/.$(1)_installed: $(PKG_BUILD_DIR)/.pkgdir/$(1).installed
 	mkdir -p $(STAGING_DIR_ROOT)/stamp
 	$(if $(ABI_VERSION),echo '$(ABI_VERSION)' | cmp -s - $(PKG_INFO_DIR)/$(1).version || { \
 		mkdir -p $(PKG_INFO_DIR); \
 		echo '$(ABI_VERSION)' > $(PKG_INFO_DIR)/$(1).version; \
-		$(foreach pkg,$(call SanitizeProvides,$(1),$(PROVIDES)), \
+		$(foreach pkg,$(call SanitizeProvides,$(1),$(filter-out @%,$(PROVIDES))), \
 			cp $(PKG_INFO_DIR)/$(1).version $(PKG_INFO_DIR)/$(pkg).version; \
 		) \
 	} )

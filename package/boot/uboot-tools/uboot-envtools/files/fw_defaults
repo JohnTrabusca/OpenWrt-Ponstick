@@ -14,4 +14,10 @@ board_config_update
 
 board_config_flush
 
+# MA5671A (TASKS #636, W822): the copy of the whole U-Boot environment fw_loadenv made above is read by the lines above and by
+# nothing else, and on this 16 KiB-page tmpfs its one-value-per-file layout held 1,296 kB of RAM for the life of the boot
+# (the live unit, 2026-10-19: /tmp/run/uboot-env) — beside a readable copy of the unit's calibration (goi_config) and PLOAM
+# password. Removed once read; a later board_detect run loads it again (fw_loadenv), and fw_printenv stays the reader.
+rm -rf /var/run/uboot-env
+
 exit 0

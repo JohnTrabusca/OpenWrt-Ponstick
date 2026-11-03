@@ -1,0 +1,97 @@
+mono_ms	last_ms	count	dir	id	name	onu_id	info
+92827	92827	2	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+92827	92827	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+92855	92855	1	us	1	Serial_Number_ONU	255	gem=1 power=2
+92888	92888	3	ds	6	Disable_Serial_Number	255	ctrl=enable_one target=self
+92915	92915	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+92915	92915	1	ds	3	Assign_ONU-ID	255	assign=13 target=self
+92915	92915	2	ds	3	Assign_ONU-ID	255	assign=13 target=self
+92915	92915	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+92915	92915	1	us	1	Serial_Number_ONU	13	gem=1 power=2
+92946	93009	2	us	1	Serial_Number_ONU	13	gem=1 power=2
+93009	93009	3	ds	4	Ranging_Time	13	path=0 eqd=243434
+93053	93053	1	ds	9	Request_Password	13	
+93053	93053	1	ds	14	Configure_Port-ID	13	port=13 enable=1
+93053	93053	3	us	2	Password	None	<redacted at source>
+93053	93053	1	us	9	Acknowledge	13	ack=Configure_Port-ID
+93060	93060	1	ds	10	Assign_Alloc-ID	13	alloc=832 type=1
+93060	93060	1	ds	18	BER_Interval	13	interval=40000
+93060	93060	1	us	9	Acknowledge	13	ack=Assign_Alloc-ID
+93060	93060	1	us	9	Acknowledge	13	ack=BER_Interval
+93082	93082	1	ds	8	Encrypted_Port-ID	13	port=13 encrypt=0
+93082	93082	1	ds	8	Encrypted_Port-ID	13	port=540 encrypt=0
+93082	93082	1	us	9	Acknowledge	13	ack=Encrypted_Port-ID
+97817	97817	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+97817	97817	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+102637	102637	1	us	8	REI	13	errors=0 seq=0
+102824	102824	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+102824	102824	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+107636	107636	1	us	8	REI	13	errors=0 seq=1
+107820	107820	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+107820	107820	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+112640	112640	1	us	8	REI	13	errors=0 seq=2
+112818	112819	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+112819	112819	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+117636	117636	1	us	8	REI	13	errors=0 seq=3
+117819	117820	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+117820	117820	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+122636	122636	1	us	8	REI	13	errors=0 seq=4
+122819	122820	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+122820	122820	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+127636	127636	1	us	8	REI	13	errors=0 seq=5
+127819	127819	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+127819	127819	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+132636	132636	1	us	8	REI	13	errors=0 seq=6
+132819	132820	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+132820	132820	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+137636	137636	1	us	8	REI	13	errors=0 seq=7
+137820	137821	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+137821	137821	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+142636	142636	1	us	8	REI	13	errors=0 seq=8
+142820	142821	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+142821	142821	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+147636	147636	1	us	8	REI	13	errors=0 seq=9
+147821	147821	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+147821	147822	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+152636	152636	1	us	8	REI	13	errors=0 seq=10
+152822	152822	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+152822	152822	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+157636	157636	1	us	8	REI	13	errors=0 seq=11
+157822	157822	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+157822	157823	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+162636	162636	1	us	8	REI	13	errors=0 seq=12
+162822	162823	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+162823	162823	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+167636	167636	1	us	8	REI	13	errors=0 seq=13
+167822	167823	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+167823	167823	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+172636	172636	1	us	8	REI	13	errors=0 seq=14
+172823	172823	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+172823	172823	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+177636	177636	1	us	8	REI	13	errors=0 seq=15
+177823	177824	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+177824	177824	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+182636	182636	1	us	8	REI	13	errors=0 seq=0
+182823	182823	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+182823	182823	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+187636	187636	1	us	8	REI	13	errors=0 seq=1
+187829	187829	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+187829	187829	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+192636	192636	1	us	8	REI	13	errors=0 seq=2
+192824	192824	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+192824	192828	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+197636	197636	1	us	8	REI	13	errors=0 seq=3
+197824	197824	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+197824	197824	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+202636	202636	1	us	8	REI	13	errors=0 seq=4
+202824	202828	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+202828	202828	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+207636	207636	1	us	8	REI	13	errors=0 seq=5
+207824	207824	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+207824	207825	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+212635	212635	1	us	8	REI	13	errors=0 seq=6
+212824	212824	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+212824	212824	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+217635	217635	1	us	8	REI	13	errors=0 seq=7
+217825	217826	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+217826	217826	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120

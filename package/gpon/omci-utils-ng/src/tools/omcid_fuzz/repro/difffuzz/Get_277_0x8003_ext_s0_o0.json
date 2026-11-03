@@ -1,0 +1,26 @@
+{
+ "frames": [
+  {
+   "frame": "00014f0a0002000000000000000000000000000000000000000000000000000000000000000000000000002809127329",
+   "tci": 1,
+   "expect_reply": true,
+   "label": "MIBReset"
+  },
+  {
+   "frame": "0118490b0115800300024000c09a2799",
+   "tci": 280,
+   "expect_reply": true,
+   "label": "Get 277/0x8003 ext"
+  }
+ ],
+ "target": {
+  "label": "Get 277/0x8003 ext",
+  "act": 9,
+  "cls": 277,
+  "inst": 32771,
+  "stock2_result": 0,
+  "ours_result": 0,
+  "reply_differs": true,
+  "ioctls_differ": true
+ }
+}

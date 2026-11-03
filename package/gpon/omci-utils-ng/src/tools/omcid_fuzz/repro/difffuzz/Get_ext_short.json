@@ -1,0 +1,22 @@
+{
+ "frames": [
+  {
+   "frame": "00014f0a0002000000000000000000000000000000000000000000000000000000000000000000000000002809127329",
+   "tci": 1,
+   "expect_reply": true,
+   "label": "MIBReset"
+  },
+  {
+   "frame": "0100490b000200000001000f50c353",
+   "tci": 256,
+   "expect_reply": true,
+   "label": "Get 2/0 ext 1 byte"
+  },
+  {
+   "frame": "0101480b000200000001007dc0c952",
+   "tci": 257,
+   "expect_reply": true,
+   "label": "Set 2/0 ext 1 byte"
+  }
+ ]
+}

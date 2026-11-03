@@ -1,0 +1,26 @@
+{
+ "frames": [
+  {
+   "frame": "00014f0a0002000000000000000000000000000000000000000000000000000000000000000000000000002809127329",
+   "tci": 1,
+   "expect_reply": true,
+   "label": "MIBReset"
+  },
+  {
+   "frame": "011c490b00050180000201006d8701ee",
+   "tci": 284,
+   "expect_reply": true,
+   "label": "Get 5/0x180 ext"
+  }
+ ],
+ "target": {
+  "label": "Get 5/0x180 ext",
+  "act": 9,
+  "cls": 5,
+  "inst": 384,
+  "stock2_result": 0,
+  "ours_result": 0,
+  "reply_differs": true,
+  "ioctls_differ": false
+ }
+}

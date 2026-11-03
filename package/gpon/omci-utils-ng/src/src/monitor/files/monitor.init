@@ -1,0 +1,37 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+# monitor — the omci-utils-ng watchdog daemon (/usr/libexec/omci-ng/monitor: a symlink to the applet in /usr/sbin/omng, TASKS #492;
+# an internal program since TASKS #657 D1 — only procd runs it),
+# procd-managed.
+#
+# Shipped ENABLED by our OpenWrt image's omci-utils-ng package (D16, TASKS #463, 2026-09-25). stock2 has its own
+# /etc/init.d/monitor (START=97, no rc.d link). Same START slot and the same procd shape as stock2's script; the one difference is the reload: stock2's stops and
+# starts the daemon on a gpon change, ours only signals it (SIGHUP = re-read /etc/config/gpon now; it also notices a
+# changed file within 1 s on its own), so the tick counters and the kmsg reader are not reset by a LuCI Save & Apply.
+#
+# What it does by default on our image (every action option is opt-in and absent from our /etc/config/gpon):
+# reads PLOAM state / LOS / TX status once a second, writes /var/run/omci-ng/monitor.json, and in O5 writes env
+# `reboottry=0` only if it is not already 0. tryreboot, los_restore, cop_reboot, the LCT restart and the TX
+# re-enable all stay off until set (port_scoping/omci_utils/IMPL_MONITOR.md §3, §4).
+
+START=97
+USE_PROCD=1
+
+PROG=/usr/libexec/omci-ng/monitor
+
+start_service() {
+	procd_open_instance
+	procd_set_param command "$PROG"
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+reload_service() {
+	procd_send_signal monitor '*' HUP
+}
+
+service_triggers() {
+	procd_add_reload_trigger "gpon"
+}

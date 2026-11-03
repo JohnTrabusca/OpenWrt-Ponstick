@@ -1,0 +1,95 @@
+{
+ "format": 1,
+ "about": "W961 (TASKS #672 step 0): per tester, what the line needed and what worked, every row with its source. `sessions` is a regular expression over the corpus session names (port_scoping/tester_logs/<dir>, household:<dir>); the first matching row applies. `olt_vendor` is the OLT-G vendor id the scrub masks in every recording (fed as XXXX otherwise) — the corpus runner puts it back into the OLT-G Set, because omcid's ALCL arms key on it. DATA = read in the cited source; INFERENCE = derived, said why.",
+ "testers": [
+  {
+   "tester": "MEO (jpatriarca), Portugal",
+   "sessions": "meo",
+   "olt_vendor": "ALCL",
+   "olt_vendor_source": "memory tester-meo-nokia-portugal.md: 'a NOKIA OLT' (user 2026-10-23) + 'A Nokia (ALCL) OLT exercises the ALCL-specific paths' (DATA); corroborated by the unit's own read-back: every OLT ME 84 filter reads [724, 0] — omcid's ALCL arm (src/omcid/omcid_me_vlan.c vtfd_update) appends the TCI 0 only for an ALCL OLT (INFERENCE)",
+   "needed": "internet on the operator's VLAN 12 (mapper 4355, bridge port 3; GEMs 316-319); a 64 kbit/s service on mapper 4354",
+   "needed_source": "a4_specs/W955_meo_jpatriarca_report.md:26 F1 (DATA: 'the internet is VLAN 12 (mapper 4355, port 3)'); TASKS #672 / W959 §6.1",
+   "worked": "router WAN on VLAN 10 today, internet works (traffic on GEM 319 / the 1 Gbit/s service)",
+   "worked_source": "a4_specs/W955_meo_jpatriarca_report.md:37 answer 1 ('traffic enters the router tagged VLAN 10'); :13 (GEMs 316-319, 94.8 GB down) (DATA)",
+   "expected_change": "the ALCL per-rule ANI bridge-port binding (ME 171 word 3 bits 29-20) realised: VLAN 12 to mapper 4355 only; the duplicate upstream copy gone (W955 F1, F2)"
+  },
+  {
+   "tester": "anime4000",
+   "sessions": "anime4000",
+   "olt_vendor": "ALCL",
+   "olt_vendor_source": "port_scoping/ISSUE_ANIME4000_VEIP_MULTIVLAN.md:33 [F1] 'OLT vendor = ALCL (Nokia/Alcatel). Source: ngd.json olt.hex=414c434c' (DATA)",
+   "needed": "VEIP: TR-069 209, voice 400 (DHCP), internet 500 (PPPoE), several ME 171 per service",
+   "needed_source": "memory anime4000-veip-alcl-ext-vlan.md (VLAN 500 PPPoE + VoIP 400 + TR-069 209; ALCL programs a separate ME 171 per service) (DATA)",
+   "worked": "voice AND internet both on the VEIP stack (10-16/10-17 runs; the assistant's multi_ext_vlan rule file on 10-13)",
+   "worked_source": "port_scoping/ISSUE_ANIME4000_VEIP_MULTIVLAN.md:97 [F17] (DATA, tester-reported + per-GEM counters)",
+   "open": "H6, the ~4-min PPPoE delay (memory anime4000-veip-alcl-ext-vlan.md: attempt #3 confirmed, H6 open)"
+  },
+  {
+   "tester": "Wacke (Wake / Wacke Cao)",
+   "sessions": "wacke|wake",
+   "olt_vendor": "ZTEG",
+   "olt_vendor_source": "port_scoping/ISSUE_604_WACKE_MGMT_VLAN.md:33 [F1] 'OLT vendor = ZTE (\"ZTEG\", 0x5a544547)' (DATA)",
+   "needed": "internet VLAN 6 from the OLT translated to 47 at the router (tvlan '6:47'); management VLAN 4015 terminated on the module",
+   "needed_source": "W959 §0 (uci tvlan='6:47' x14, mgmt_vlan='4015' x8, counted per report from BUILD) — re-checked: the r660 BUILD uci of 2026-10-23_r660_wacke_* (DATA)",
+   "worked": "the management VLAN 4015 got its DHCP lease on the stick (r653, 2026-10-16)",
+   "worked_source": "port_scoping/ISSUE_604_WACKE_MGMT_VLAN.md:3 + §10 (DATA)"
+  },
+  {
+   "tester": "Daniil (tester2), Russia",
+   "sessions": "daniil(?!_friend)|tester2",
+   "olt_vendor": null,
+   "olt_vendor_source": "a4_specs/W956_tester_problem_census.md:11 'OLT vendor never identified: olt.known=false' (DATA) — nothing to put back",
+   "needed": "IPoE: DHCP on VLAN 2007 at the Keenetic host; the module tags untagged traffic with 2007 (uci uvlan='2007')",
+   "needed_source": "memory tester-daniil-ipoe.md ('the Keenetic router gets DHCP on VLAN 2007') (DATA); W959 §0 uvlan='2007' x6",
+   "worked": "O5 stable, IPoE works (r582 B, r660)",
+   "worked_source": "memory tester-daniil-ipoe.md (B: 'O5 22 min, IPoE works'); W956:11 (O5 stable every run) (DATA)"
+  },
+  {
+   "tester": "Daniil's friend, China (CTC OLT)",
+   "sessions": "daniil_friend",
+   "olt_vendor": null,
+   "olt_vendor_source": "W956:42 'CN, CTC OLT (ME 65530 LOID auth)' — the vendor id is not in any source read (DATA: absent)",
+   "needed": "LOID authentication (ME 65530)",
+   "needed_source": "a4_specs/W956_tester_problem_census.md:42 (DATA)",
+   "worked": "not established in the sources read",
+   "worked_source": "-"
+  },
+  {
+   "tester": "sudo (CIG / Nokia-family plant)",
+   "sessions": "sudo",
+   "olt_vendor": "ALCL",
+   "olt_vendor_source": "port_scoping/ISSUE_SUDO_CIG_OLT.md:39 [F4] 'The OLT is ALCL-identified (vlan_injector --type 414c434c)' (DATA)",
+   "needed": "untagged internet at his router",
+   "needed_source": "port_scoping/ISSUE_SUDO_CIG_OLT.md:127 [F33] ('Internet through the OpenWRT router is working though without having to configure vlan') (DATA)",
+   "worked": "internet works on r660, untagged",
+   "worked_source": "port_scoping/ISSUE_SUDO_CIG_OLT.md:127 [F33] (DATA)"
+  },
+  {
+   "tester": "Micallan (Huawei OLT)",
+   "sessions": "micallan",
+   "olt_vendor": "HWTC",
+   "olt_vendor_source": "memory tester-micallan-huawei.md ('Huawei (HWTC) OLTs') (DATA); his 10-26 report's documents carry olt_vendor 48575443 = 'HWTC' (DATA, grep of the scrubbed report)",
+   "needed": "stop the MIB-reset loop: the OLT resets after reading ONU2-G's OMCC version (0x86) and the proprietary MEs 350/373",
+   "needed_source": "a4_specs/W946_micallan_me308_278.md:21 (DATA)",
+   "worked": "stable O5 with his own answer rule OMCC 0x86 -> 0x80 (30-user.rules)",
+   "worked_source": "a4_specs/W946_micallan_me308_278.md:33,42; a4_specs/W956_tester_problem_census.md:120 (DATA)"
+  },
+  {
+   "tester": "household (the live unit, Huawei OLT)",
+   "sessions": "pedro-live|household",
+   "olt_vendor": "HWTC",
+   "olt_vendor_source": "memory MEMORY.md 'our live OLT is HUAWEI, not PTIN; internet VLAN 12 carries' (DATA); the vendor-id code HWTC is INFERENCE (Huawei's GPON vendor id)",
+   "needed": "internet on VLAN 12, tagged by the router",
+   "needed_source": "memory MEMORY.md (meo-ptin-xgspon-bypass-article line: 'internet VLAN 12 carries'); W959 §6.1 (DATA)",
+   "worked": "working (the household gateway)",
+   "worked_source": "CLAUDE.md 'Our image carries the household internet on the live unit' (DATA)"
+  },
+  {
+   "tester": "fs (FS.com stick, r647 report)",
+   "sessions": "fs_r647",
+   "olt_vendor": null,
+   "olt_vendor_source": "not established in the sources read",
+   "needed": "-", "needed_source": "-", "worked": "-", "worked_source": "-"
+  }
+ ]
+}

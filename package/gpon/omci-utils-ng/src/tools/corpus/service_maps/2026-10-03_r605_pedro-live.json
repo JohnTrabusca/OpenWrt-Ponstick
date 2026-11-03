@@ -1,0 +1,129 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "0c430465",
+  "run": "/home/pedro/ma5671a_scratch_keep/agents/W995/base/run",
+  "why": "W995 G12: the Service Map axis pinned from 0c430465's omcid (the corpus gate's whole run, before any W995 map change)"
+ },
+ "service_map": {
+  "conflicts": [],
+  "lan": {
+   "bridge": 1,
+   "port": 1,
+   "rule": "R1"
+  },
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_vid": null,
+   "tvlan": [],
+   "untag": null
+  },
+  "overlay": [],
+  "router_point": {
+   "class": 11,
+   "inst": 257
+  },
+  "services": [
+   {
+    "ani": {
+     "class": 130,
+     "inst": 1,
+     "me47": 2,
+     "port_num": 2
+    },
+    "bridge": 1,
+    "delivered": "yes",
+    "ds": [
+     {
+      "olt_vid": 12,
+      "router_vid": 12
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 2,
+      "direction": "both",
+      "id": 391,
+      "pbits": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "queue": {
+       "inst": 32768,
+       "policy": "strict",
+       "priority": 0,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": {
+       "cir": 125000000,
+       "pir": 125000000
+      },
+      "tcont": {
+       "alloc_id": 519,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     391
+    ],
+    "id": "bp:0x0002",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [
+     {
+      "olt_vid": 12,
+      "pcp": null,
+      "router_vid": 12
+     }
+    ],
+    "why": "reachable from the router point both ways"
+   },
+   {
+    "ani": {
+     "class": 281,
+     "inst": 1,
+     "me47": 65535,
+     "port_num": 255
+    },
+    "bridge": 1,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 1,
+      "direction": "down",
+      "id": 4095,
+      "pbits": [],
+      "queue": null,
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": null
+     }
+    ],
+    "gems": [
+     4095
+    ],
+    "id": "bp:0xffff",
+    "mc": true,
+    "role": "multicast",
+    "rules": [],
+    "us": [],
+    "why": "multicast forwarding is not placed by R1-R7"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "v": 1
+ },
+ "session": "2026-10-03_r605_pedro-live"
+}

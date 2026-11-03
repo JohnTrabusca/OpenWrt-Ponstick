@@ -1,0 +1,294 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "omci.reset_loop",
+   "detail": "Each time, the OLT reads item 350 (attribute 7), and the module answers that it does not have it. It is a Huawei-specific item. Download the message recording and send it with a report, so support for it can be added.",
+   "evidence": [
+    {
+     "code": "ev.reset_loop",
+     "facts": {
+      "resets": 3,
+      "source": "recording",
+      "window_s": 600
+     },
+     "text": "The OLT restarted the set-up 3 times in the last 10 minutes."
+    },
+    {
+     "code": "ev.reset_trigger",
+     "facts": {
+      "action": "get",
+      "answer": "unknown_me",
+      "answers": null,
+      "before_resets": 2,
+      "class": 350,
+      "mask": 512,
+      "sends": 1
+     },
+     "text": "It came right before 2 of the recorded restarts."
+    }
+   ],
+   "facts": {
+    "action": "get",
+    "answer": "unknown_me",
+    "answers": null,
+    "attributes": [
+     7
+    ],
+    "before_resets": 2,
+    "class": 350,
+    "g988_name": null,
+    "instance": 0,
+    "mask": 512,
+    "mib_resets": 1,
+    "owner": "Huawei",
+    "resets": 3,
+    "result": 4,
+    "sends": 1,
+    "source": "recording",
+    "window_s": 600
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "omci.reset_loop",
+   "severity": "warn",
+   "stage": "omci",
+   "text": "The OLT keeps restarting this module's set-up because it rejects one of its answers."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "MA5800-X7",
+  "known": true,
+  "vendor_id": "HWTC",
+  "vendor_name": "Huawei",
+  "version": "V100R019"
+ },
+ "recording": {
+  "available": true,
+  "held": 1500,
+  "reason": null,
+  "records": 1500
+ },
+ "refusals": [
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9982,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "outside",
+   "result": 4,
+   "source": "recording",
+   "text": "The OLT requested something that is not part of its services on this module. The services were set up anyway, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9982,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "outside",
+   "result": 4,
+   "source": "recording",
+   "text": "The OLT requested something that is not part of its services on this module. The services were set up anyway, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 373,
+   "clock_s": 9982,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "outside",
+   "result": 4,
+   "source": "recording",
+   "text": "The OLT requested something that is not part of its services on this module. The services were set up anyway, so it had no effect."
+  },
+  {
+   "action": 4,
+   "class": 334,
+   "clock_s": 9868,
+   "direction": "up",
+   "harmless": true,
+   "instance": 4,
+   "meaning": "pm",
+   "result": 1,
+   "source": "recording",
+   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+  },
+  {
+   "action": 4,
+   "class": 334,
+   "clock_s": 9868,
+   "direction": "up",
+   "harmless": true,
+   "instance": 3,
+   "meaning": "pm",
+   "result": 1,
+   "source": "recording",
+   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+  },
+  {
+   "action": 4,
+   "class": 292,
+   "clock_s": 9868,
+   "direction": "up",
+   "harmless": true,
+   "instance": 257,
+   "meaning": "pm",
+   "result": 4,
+   "source": "recording",
+   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9866,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "outside",
+   "result": 4,
+   "source": "recording",
+   "text": "The OLT requested something that is not part of its services on this module. The services were set up anyway, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9866,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "outside",
+   "result": 4,
+   "source": "recording",
+   "text": "The OLT requested something that is not part of its services on this module. The services were set up anyway, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 373,
+   "clock_s": 9866,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "outside",
+   "result": 4,
+   "source": "recording",
+   "text": "The OLT requested something that is not part of its services on this module. The services were set up anyway, so it had no effect."
+  },
+  {
+   "action": 4,
+   "class": 334,
+   "clock_s": 9838,
+   "direction": "up",
+   "harmless": true,
+   "instance": 4,
+   "meaning": "pm",
+   "result": 1,
+   "source": "recording",
+   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+  },
+  {
+   "action": 4,
+   "class": 334,
+   "clock_s": 9838,
+   "direction": "up",
+   "harmless": true,
+   "instance": 3,
+   "meaning": "pm",
+   "result": 1,
+   "source": "recording",
+   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+  },
+  {
+   "action": 4,
+   "class": 292,
+   "clock_s": 9838,
+   "direction": "up",
+   "harmless": true,
+   "instance": 257,
+   "meaning": "pm",
+   "result": 4,
+   "source": "recording",
+   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+  }
+ ],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.reset_loop",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 15,
+    "onu_id": 3,
+    "resets": 3,
+    "serial_sent": true,
+    "since_s": 1,
+    "source": "events",
+    "state": 5
+   },
+   "id": "registered",
+   "state": "warn",
+   "text": "The OLT accepts this module, then keeps restarting its set-up. The finding below names the answer it rejects."
+  },
+  {
+   "code": "omci.in_progress",
+   "facts": {
+    "messages_down": 400,
+    "mib_uploads": 1,
+    "olt_known": true,
+    "silence_s": 5,
+    "since_o5_s": 2
+   },
+   "id": "omci",
+   "state": "wait",
+   "text": "The operator is setting up this module. This can take a minute or two."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

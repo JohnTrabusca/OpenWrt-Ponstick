@@ -1,0 +1,397 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "0c430465",
+  "run": "/home/pedro/ma5671a_scratch_keep/agents/W995/base/run",
+  "why": "W995 G12: the Service Map axis pinned from 0c430465's omcid (the corpus gate's whole run, before any W995 map change)"
+ },
+ "service_map": {
+  "conflicts": [
+   {
+    "rule": "R5",
+    "text": "bridge 0x0e01 (UNI-side port 0x0e01) carries VID 400 on port 0xe103, which the router point's bridge 0x0101 lacks: R5 (merge) i"
+   }
+  ],
+  "lan": {
+   "bridge": 257,
+   "port": 257,
+   "rule": "R1"
+  },
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_vid": null,
+   "tvlan": [],
+   "untag": null
+  },
+  "overlay": [],
+  "router_point": {
+   "class": 329,
+   "inst": 3585
+  },
+  "services": [
+   {
+    "ani": {
+     "class": 130,
+     "inst": 4354,
+     "me47": 4354,
+     "port_num": 2
+    },
+    "bridge": 257,
+    "delivered": "yes",
+    "ds": [
+     {
+      "olt_vid": 500,
+      "router_vid": 500
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 263,
+      "direction": "both",
+      "id": 263,
+      "pbits": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "queue": {
+       "inst": 32768,
+       "policy": "weighted",
+       "priority": 0,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 263,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     263
+    ],
+    "id": "bp:0x1102",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [
+     {
+      "olt_vid": 500,
+      "pcp": null,
+      "router_vid": 500
+     }
+    ],
+    "why": "reachable from the router point both ways"
+   },
+   {
+    "ani": {
+     "class": 130,
+     "inst": 4355,
+     "me47": 4355,
+     "port_num": 3
+    },
+    "bridge": 257,
+    "delivered": "yes",
+    "ds": [
+     {
+      "olt_vid": 209,
+      "router_vid": 209
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 284,
+      "direction": "both",
+      "id": 284,
+      "pbits": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "queue": {
+       "inst": 32804,
+       "policy": "weighted",
+       "priority": 4,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 285,
+       "inst": 32772
+      }
+     }
+    ],
+    "gems": [
+     284
+    ],
+    "id": "bp:0x1103",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [
+     {
+      "olt_vid": 209,
+      "pcp": null,
+      "router_vid": 209
+     }
+    ],
+    "why": "reachable from the router point both ways"
+   },
+   {
+    "ani": {
+     "class": 266,
+     "inst": 2046,
+     "me47": 4363,
+     "port_num": 11
+    },
+    "bridge": 257,
+    "delivered": "unknown",
+    "ds": [
+     {
+      "olt_vid": 209,
+      "router_vid": 209
+     },
+     {
+      "olt_vid": 500,
+      "router_vid": 500
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 2046,
+      "direction": "down",
+      "id": 2046,
+      "pbits": [],
+      "queue": null,
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": null
+     }
+    ],
+    "gems": [
+     2046
+    ],
+    "id": "bp:0x110b",
+    "mc": false,
+    "role": "broadcast",
+    "rules": [],
+    "us": [
+     {
+      "olt_vid": 209,
+      "pcp": null,
+      "router_vid": 209
+     },
+     {
+      "olt_vid": 500,
+      "pcp": null,
+      "router_vid": 500
+     }
+    ],
+    "why": "broadcast forwarding is not placed by R1-R7"
+   },
+   {
+    "ani": {
+     "class": 130,
+     "inst": 57602,
+     "me47": 57602,
+     "port_num": 2
+    },
+    "bridge": 3585,
+    "delivered": "no",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 264,
+      "direction": "both",
+      "id": 264,
+      "pbits": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "queue": {
+       "inst": 32776,
+       "policy": "weighted",
+       "priority": 0,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 264,
+       "inst": 32769
+      }
+     }
+    ],
+    "gems": [
+     264
+    ],
+    "id": "bp:0xe102",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [],
+    "why": "its bridge 0x0e01 holds no port at the router point"
+   },
+   {
+    "ani": {
+     "class": 130,
+     "inst": 57603,
+     "me47": 57603,
+     "port_num": 3
+    },
+    "bridge": 3585,
+    "delivered": "no",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 283,
+      "direction": "both",
+      "id": 283,
+      "pbits": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "queue": {
+       "inst": 32798,
+       "policy": "weighted",
+       "priority": 6,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 284,
+       "inst": 32771
+      }
+     }
+    ],
+    "gems": [
+     283
+    ],
+    "id": "bp:0xe103",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [],
+    "why": "its bridge 0x0e01 holds no port at the router point"
+   },
+   {
+    "ani": {
+     "class": 130,
+     "inst": 57604,
+     "me47": 57604,
+     "port_num": 4
+    },
+    "bridge": 3585,
+    "delivered": "no",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 285,
+      "direction": "both",
+      "id": 285,
+      "pbits": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "queue": {
+       "inst": 32812,
+       "policy": "weighted",
+       "priority": 4,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 286,
+       "inst": 32773
+      }
+     }
+    ],
+    "gems": [
+     285
+    ],
+    "id": "bp:0xe104",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [],
+    "why": "its bridge 0x0e01 holds no port at the router point"
+   },
+   {
+    "ani": {
+     "class": 266,
+     "inst": 2046,
+     "me47": 57611,
+     "port_num": 11
+    },
+    "bridge": 3585,
+    "delivered": "no",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 2046,
+      "direction": "down",
+      "id": 2046,
+      "pbits": [],
+      "queue": null,
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": null
+     }
+    ],
+    "gems": [
+     2046
+    ],
+    "id": "bp:0xe10b",
+    "mc": false,
+    "role": "broadcast",
+    "rules": [],
+    "us": [],
+    "why": "its bridge 0x0e01 holds no port at the router point"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [
+   {
+    "class": 171,
+    "field": "row padding",
+    "inst": 3585,
+    "raw": 4
+   }
+  ],
+  "v": 1
+ },
+ "session": "2026-10-13_anime4000_veip_multivlan"
+}

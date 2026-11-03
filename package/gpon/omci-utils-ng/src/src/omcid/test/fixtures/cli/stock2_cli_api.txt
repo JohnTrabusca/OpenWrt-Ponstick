@@ -1,0 +1,325 @@
+### 24 696d670a b'img\n'
+errorcode=0 iop_mask=0 
+
+### 103 696d67202d680a b'img -h\n'
+Long Form: iop_mask_get
+Short Form: img
+
+Output Parameter
+- enum omci_error error
+- uint32_t iop_mask
+
+
+### 13 696d73203078313020300a b'ims 0x10 0\n'
+errorcode=0 
+
+### 25 696d670a b'img\n'
+errorcode=0 iop_mask=16 
+
+### 13 696d73203020307831300a b'ims 0 0x10\n'
+errorcode=0 
+
+### 24 696d670a b'img\n'
+errorcode=0 iop_mask=0 
+
+### 140 696d7320350a b'ims 5\n'
+Long Form: iop_mask_set
+Short Form: ims
+
+Input Parameter
+- uint32_t mask_set
+- uint32_t mask_clr
+
+Output Parameter
+- enum omci_error error
+
+
+### 20 6d70730a b'mps\n'
+errorcode=0 size=0 
+
+### 19 6d6e670a b'mng\n'
+errorcode=0 num=0 
+
+### 13 61736e720a b'asnr\n'
+errorcode=0 
+
+### 142 6665202d680a b'fe -h\n'
+Long Form: failsafe_enable
+Short Form: fe
+
+Input Parameter
+- bool enable 
+   false = 0
+   true = 1
+
+Output Parameter
+- enum omci_error error
+
+
+### 13 666520310a b'fe 1\n'
+errorcode=0 
+
+### 13 666520780a b'fe x\n'
+errorcode=0 
+
+### 13 666520300a b'fe 0\n'
+errorcode=0 
+
+### 144 70650a b'pe\n'
+Long Form: processing_enable
+Short Form: pe
+
+Input Parameter
+- bool enable 
+   false = 0
+   true = 1
+
+Output Parameter
+- enum omci_error error
+
+
+### 13 706520300a b'pe 0\n'
+errorcode=0 
+
+### 12 726d722030302032302030382030612030302038352030302030302032302030302030302030352030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030300a b'rmr 00 20 08 0a 00 85 00 00 20 00 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n'
+errorcode=0
+
+### 19 6d6e670a b'mng\n'
+errorcode=0 num=1 
+
+### 20 6d70730a b'mps\n'
+errorcode=0 size=1 
+
+### 29 6d6561646720313333203020330a b'meadg 133 0 3\n'
+errorcode=0 attr_data=00 00 
+
+### 13 706520310a b'pe 1\n'
+errorcode=0 
+
+### 19 6d6e670a b'mng\n'
+errorcode=0 num=0 
+
+### 29 6d6561646720313333203020330a b'meadg 133 0 3\n'
+errorcode=0 attr_data=00 05 
+
+### 13 666520310a b'fe 1\n'
+errorcode=0 
+
+### 12 726d722030302033302034392030612030332065372030302030302038302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030300a b'rmr 00 30 49 0a 03 e7 00 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n'
+errorcode=0
+
+#tx 0030290a03e70000000000000000000000000000000000000000000000000000000000000000000000000028
+### 13 666520300a b'fe 0\n'
+errorcode=0 
+
+### 12 726d722030302033312034392030612030332065372030302030302038302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030300a b'rmr 00 31 49 0a 03 e7 00 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n'
+errorcode=0
+
+#tx 0031290a03e70000040000000000000000000000000000000000000000000000000000000000000000000028
+### 20 6d70730a b'mps\n'
+errorcode=0 size=1 
+
+### 13 706520300a b'pe 0\n'
+errorcode=0 
+
+### 13 61617320323536203020310a b'aas 256 0 1\n'
+errorcode=0 
+
+### 13 706520310a b'pe 1\n'
+errorcode=0 
+
+### 13 61617320323536203020310a b'aas 256 0 1\n'
+errorcode=0 
+
+#tx 0000110a01000000800053504741000000000000000000000000000000000000000000000000000000000028
+### 14 6161732032353620302031370a b'aas 256 0 17\n'
+errorcode=-7 
+
+### 14 61617320323536203020300a b'aas 256 0 0\n'
+errorcode=-7 
+
+### 14 616173203235362030203235370a b'aas 256 0 257\n'
+errorcode=-7 
+
+### 15 61617320393939203020310a b'aas 999 0 1\n'
+errorcode=-11 
+
+### 13 6161732031312032353720360a b'aas 11 257 6\n'
+errorcode=0 
+
+#tx 0000110a000b0101040000000000000000000000000000000000000000000000000000000000000000000028
+### 14 616320323536203020310a b'ac 256 0 1\n'
+errorcode=-1 
+
+### 14 616320313333203020310a b'ac 133 0 1\n'
+errorcode=-1 
+
+### 13 61632031312032353720360a b'ac 11 257 6\n'
+errorcode=0 
+
+#tx 0000110a000b0101040000000000000000000000000000000000000000000000000000000000000000000028
+### 13 61632031312032353720320a b'ac 11 257 2\n'
+errorcode=0 
+
+#tx 0000110a000b010140002f000000000000000000000000000000000000000000000000000000000000000028
+### 15 616320393939203020310a b'ac 999 0 1\n'
+errorcode=-11 
+
+### 14 6163203131203235372031370a b'ac 11 257 17\n'
+errorcode=-7 
+
+### 22 6d6561672031312032353720300a b'meag 11 257 0\n'
+errorcode=0 active=0 
+
+### 13 6d656173203235362030203620310a b'meas 256 0 6 1\n'
+errorcode=0 
+
+#tx 0000100a01000000020000000000000000000000000000000000000000000000000000000000000100000028
+### 22 6d65616720323536203020360a b'meag 256 0 6\n'
+errorcode=0 active=1 
+
+### 22 6d656167203235362030203236320a b'meag 256 0 262\n'
+errorcode=0 active=1 
+
+### 24 6d656167203235362030203232340a b'meag 256 0 224\n'
+errorcode=-2 active=43 
+
+### 13 6d656173203235362030203620300a b'meas 256 0 6 0\n'
+errorcode=0 
+
+#tx 0000100a01000000000000000000000000000000000000000000000000000000000000000000000200000028
+### 22 6d65616720323536203020360a b'meag 256 0 6\n'
+errorcode=0 active=0 
+
+### 24 6d6561672032203020310a b'meag 2 0 1\n'
+errorcode=-3 active=43 
+
+### 25 6d65616720393939203020310a b'meag 999 0 1\n'
+errorcode=-11 active=43 
+
+### 217 6d656167203131203235370a b'meag 11 257\n'
+Long Form: managed_entity_alarm_get
+Short Form: meag
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- unsigned int alarm
+
+Output Parameter
+- enum omci_error error
+- bool active 
+   false = 0
+   true = 1
+
+
+### 13 616c6d640a b'almd\n'
+errorcode=0 
+
+### 89 616c6d64202d680a b'almd -h\n'
+Long Form: AL_MapperDump
+Short Form: almd
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 13 73776975203120302030202f746d702f737769752e696d670a b'swiu 1 0 0 /tmp/swiu.img\n'
+errorcode=-9
+
+### 13 73776975203120302030202f746d702f6e6f737563682e696d670a b'swiu 1 0 0 /tmp/nosuch.img\n'
+errorcode=-1
+
+### 226 737769752031203020300a b'swiu 1 0 0\n'
+Long Form: sw_image_upgrade
+Short Form: swiu
+
+Input Parameter
+- uint16_t image_id
+- bool commit
+   false = 0
+   true = 1
+- bool activate
+   false = 0
+   true = 1
+- char[256] path
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 13 73776975203020312031202f746d702f737769752e696d670a b'swiu 0 1 1 /tmp/swiu.img\n'
+errorcode=-9
+
+### 13 73776975203120312031202f746d702f737769752e696d670a b'swiu 1 1 1 /tmp/swiu.img\n'
+errorcode=-9
+
+### 13 6d720a b'mr\n'
+errorcode=0 
+
+### 26 6d656164672032203020310a b'meadg 2 0 1\n'
+errorcode=0 attr_data=00 
+
+### 1845 68656c700a b'help\n'
+== Group: <CLI commands (misc)> ===
+   aas,           attr_avc_send
+   ac,            attr_change
+   acoff,         ac_power_off
+   acon,          ac_power_on
+   almd,          al_mapper_dump
+   asnr,          alarm_seq_num_reset
+   atg,           action_timeout_get
+   ats,           action_timeout_set
+   cda,           class_dump_all
+   cdx,           class_dump_xml
+   cg,            class_get
+   cpg,           class_prop_get
+   dlg,           dbg_level_get
+   dls,           dbg_level_set
+   dmlg,          dbg_module_level_get
+   dmls,          dbg_module_level_set
+   fe,            failsafe_enable
+   ie,            interval_end
+   img,           iop_mask_get
+   ims,           iop_mask_set
+   md,            mib_dump
+   mda,           mib_dump_all
+   mdx,           mib_dump_xml
+   meadg,         managed_entity_attr_data_get
+   meads,         managed_entity_attr_data_set
+   meag,          managed_entity_alarm_get
+   meaog,         managed_entity_attr_offset_get
+   meapg,         managed_entity_attr_prop_get
+   meas,          managed_entity_alarm_set
+   measg,         managed_entity_attr_size_get
+   meatg,         managed_entity_attr_type_get
+   meavg,         managed_entity_attr_version_get
+   mec,           managed_entity_create
+   mecg,          managed_entity_count_get
+   med,           managed_entity_delete
+   meg,           managed_entity_get
+   meis,          managed_entity_is_supported
+   mng,           msg_num_get
+   mps,           msg_pool_size
+   mr,            mib_reset
+   omcivg,        omci_current_version_get
+   pe,            processing_enable
+   rmr,           raw_message_recv
+   rms,           raw_message_send
+   swiu,          sw_image_upgrade
+   vig,           version_information_get
+== Group: <CLI built-in commands> ===
+   help,          Help
+   quit,          Quit
+   what,          what_string
+
+### 85 68656c70202d680a b'help -h\n'
+Long Form: Help
+Short Form: help
+
+Input Parameter
+
+Output Parameter
+- int errorcode
+
+

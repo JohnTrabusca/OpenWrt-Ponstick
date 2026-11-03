@@ -1,0 +1,3 @@
+The configuration files r660 (the 2026-10-23 tester release) SHIPPED — package defaults, no unit's data: gpon / nmea / synce /
+sfp_eeprom from openwrt-build/openwrt be439706 (gpon-stack-config files/etc/config), omci_rules from the omci-utils-ng tree of
+that day (src/rules/files/omci_rules.config). migrate_test.py's t_r660_shipped runs THE migration table on them (W1036, R2 #7).

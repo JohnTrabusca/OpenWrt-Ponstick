@@ -1,0 +1,205 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "me.unknown_class",
+   "detail": "The OLT asked for the module's restart history (item 441). The operator's own device does not have it either and answers the same way, so this has no effect.",
+   "evidence": [
+    {
+     "code": "ev.unknown_me",
+     "facts": {
+      "actions": [
+       "get"
+      ],
+      "answers": 2,
+      "class": 441
+     },
+     "text": "The module answered \"unknown item\" 2 times."
+    }
+   ],
+   "facts": {
+    "actions": [
+     "get"
+    ],
+    "answers": 2,
+    "class": 441,
+    "g988_name": null,
+    "harmless": true,
+    "maker_refuses": true,
+    "owner": null
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "me.unknown_class_441",
+   "severity": "info",
+   "stage": "omci",
+   "text": "The OLT requests a feature this module does not have."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "",
+  "known": true,
+  "vendor_id": "ALCL",
+  "vendor_name": "Nokia",
+  "version": ""
+ },
+ "recording": {
+  "available": true,
+  "held": 14,
+  "reason": null,
+  "records": 14
+ },
+ "refusals": [
+  {
+   "action": 9,
+   "class": 441,
+   "clock_s": 9980,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "maker_too": true,
+   "meaning": "maker_refuses",
+   "result": 4,
+   "source": "counters",
+   "text": "The OLT asked for the module's restart history (item 441). The operator's own device does not have it either and answers the same way, so this has no effect."
+  },
+  {
+   "action": 9,
+   "class": 441,
+   "clock_s": 9769,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "maker_too": true,
+   "meaning": "maker_refuses",
+   "result": 4,
+   "source": "counters",
+   "text": "The OLT asked for the module's restart history (item 441). The operator's own device does not have it either and answers the same way, so this has no effect."
+  }
+ ],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.ok",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": true,
+    "since_s": 1000,
+    "source": "events",
+    "state": 5
+   },
+   "id": "registered",
+   "state": "ok",
+   "text": "The OLT accepted this module."
+  },
+  {
+   "code": "omci.ok",
+   "facts": {
+    "error_classes": [],
+    "errors": 2,
+    "harmless_refused": [],
+    "identity_reads": [
+     256
+    ],
+    "identity_refused": [],
+    "messages_down": 400,
+    "mib_uploads": 1,
+    "olt_known": true,
+    "recording": true,
+    "silence_s": 5,
+    "since_o5_s": 1000,
+    "write_errors": 0
+   },
+   "id": "omci",
+   "state": "ok",
+   "text": "The OLT is communicating with this module."
+  },
+  {
+   "code": "svc.ok",
+   "facts": {
+    "delivered": 1,
+    "multicast": 1,
+    "not_delivered": 0,
+    "router_point": {
+     "class": 11,
+     "inst": 257
+    },
+    "services": [
+     {
+      "delivered": "yes",
+      "ds": [
+       {
+        "olt_vid": null,
+        "router_vid": "untagged"
+       }
+      ],
+      "gems": [
+       1101
+      ],
+      "id": "bp:0x0002",
+      "role": "unicast",
+      "us": [
+       {
+        "olt_vid": null,
+        "pcp": null,
+        "router_vid": "untagged"
+       }
+      ],
+      "why": "the router's untagged frames reach it both ways"
+     }
+    ],
+    "unclear": 0,
+    "unicast": 1,
+    "vids": []
+   },
+   "id": "service",
+   "state": "ok",
+   "text": "The OLT provisioned an internet service on this module."
+  },
+  {
+   "code": "traffic.unknown",
+   "facts": {
+    "age_s": null,
+    "programs": [
+     "omci_ngd"
+    ],
+    "reason": "no-sampler"
+   },
+   "id": "traffic",
+   "state": "unknown",
+   "text": "The module cannot count the traffic, because its traffic counter is not running."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

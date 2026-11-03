@@ -1,0 +1,3 @@
+# build output, incl. the test scratch dirs (synthetic data only: the runtime tests READ the spare mtd1 dump in place
+# from device_backup/ and never copy it — DECISIONS D12(4), REVIEW_RT_ENV D2)
+build/

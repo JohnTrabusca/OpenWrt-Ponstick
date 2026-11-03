@@ -1,0 +1,167 @@
+{
+  "sticks": 1,
+  "about": "The reference table of `omng stick_id` (TASKS #640, W847; design port_scoping/STICK_IDENTIFICATION.md §5): which BOARD a Lantiq FALC ON SFP stick is (its U-Boot bytes and U-Boot's flash map), and which FACTORY marks in the U-Boot environment name a maker. NOT kb.json: kb.json is the OLT makers and their ME classes; this file is the sticks. Maker NAMES come from kb.json's `vendors` (a mark names a vendor id, never a name of its own). gen_sticks.py compiles this file + those names into sticks_gen.h; sticks_check.py is its gate (make test-stick_id). Every row carries `src`: DATA (a named file or unit) or INFERENCE.",
+  "boards": [
+    {
+      "id": "sps",
+      "name": "Source Photonics SPS-34-24T-HP-TDFO",
+      "models": [
+        {
+          "name": "Huawei MA5671A",
+          "eeprom": "emulated"
+        },
+        {
+          "name": "Nokia G-010S-P",
+          "eeprom": "chip"
+        },
+        {
+          "name": "FS GPON-ONU-34-20BI",
+          "eeprom": "emulated"
+        }
+      ],
+      "uboot_sha256": [
+        "01e9bd915148c8f4ad80f7dffc63b5c4421e9f26da37cc123b20b87433c2e193"
+      ],
+      "uboot_release": "2011.12-lantiq-gpon-1.2.24",
+      "mtdparts_k": [
+        [
+          256,
+          512,
+          7424,
+          8192
+        ]
+      ],
+      "src": "DATA: sha256 of the whole 256 KiB U-Boot partition — device_backup/mtd0_uboot.bin (live MA5671A), every device_backup/spare/spare_mtd0*.bin (spare MA5671A) and external_repos/*_alcatel_lucent-lantiq_falcon/mtd/mtd0 (the G-010S-P dump): one hash (W847, sha256sum). mtdparts: addmtdparts0/1 of both our units' env, the G-010S-P dump's env and every tester's BUILD.scrubbed.txt (FS tester included). The ODM name and the three models: PON.wiki's device table (MrLenin_8311/include/gpon_onu.yml, REFERENCE) + STICK_IDENTIFICATION.md §2 (identical U-Boot, DTB, pins)"
+    },
+    {
+      "id": "tw",
+      "name": "T&W (Zyxel PMG3000-D20B)",
+      "models": [
+        {
+          "name": "Zyxel PMG3000-D20B",
+          "eeprom": "unknown"
+        }
+      ],
+      "uboot_sha256": [
+        "60102688269c84da4e1a0d890f131ea533d5fb4aca0f29c6a7c26243508f556d"
+      ],
+      "uboot_release": "2011.12-lantiq-gpon-1.2.16-svn24575",
+      "mtdparts_k": [
+        [
+          384,
+          64,
+          3648,
+          3648,
+          384,
+          64,
+          2624
+        ]
+      ],
+      "src": "DATA: fw_zyxel.bin (an 8 MiB flash image): its env's addmtdparts0/1 = 384k(Boot)ro,64k(Env),3648k(ImageA),3648k(ImageB),0x60000(Config),0x10000(SECTION_EGIS),2624k@…(rootfs); the sha256 is of its first 384 KiB = that Boot partition (W847). Never run on a unit of ours"
+    },
+    {
+      "id": "cig",
+      "name": "CIG (Nokia G-010S-A)",
+      "models": [
+        {
+          "name": "Nokia G-010S-A",
+          "eeprom": "chip"
+        }
+      ],
+      "uboot_sha256": [],
+      "uboot_release": null,
+      "mtdparts_k": [
+        [
+          256,
+          512,
+          6144,
+          6144,
+          1024,
+          2112,
+          64,
+          64,
+          64
+        ]
+      ],
+      "src": "DATA: the G-010S-A images' DTB partition table (3FE46398*: uboot 0x40000, uboot_env 0x80000, image0/image1 0x600000, configfs 0x100000, logfs 0x210000, ri/sfp/ribackup 0x10000; STICK_IDENTIFICATION.md §1.3). INFERENCE: that its U-Boot passes this map as mtdparts= — UNMEASURED, and no G-010S-A U-Boot is in the project (no hash: the board reads `likely` at best)"
+    }
+  ],
+  "marks": [
+    {
+      "id": "gserial",
+      "vendor": "HWTC",
+      "kind": "key_vendor",
+      "key": "gSerial",
+      "text": "the factory serial key gSerial",
+      "src": "DATA: gSerial is present with vendor code HWTC on both our units and on every Huawei-history tester unit (port_scoping/tester_logs/*/BUILD.scrubbed.txt, 2026-10-02..17); absent on the G-010S-P dump and on the FS tester's unit. Only Huawei's official omcid and sfp_i2c read it (strings; STICK_IDENTIFICATION.md §1.5). A gSerial whose readable vendor code is not HWTC does not count (it is listed)"
+    },
+    {
+      "id": "swlog",
+      "vendor": "HWTC",
+      "kind": "key_prefix_version",
+      "key": "swlog_",
+      "marker": "Source version: ",
+      "text": "the factory firmware's upgrade log swlog",
+      "src": "DATA: swlog_N = '<date> Software successfully upgraded. Source version: V8R017C00S20x. Target version: …' on the spare and on 4 testers' units, never on the G-010S-P dump or the FS tester's unit; written by Huawei's official omcid only (swlog_%d / recordPointer in its strings; STICK_IDENTIFICATION.md §1.5). One mark however many swlog_N there are (one writer); the version must read V<digits>R<digits>"
+    },
+    {
+      "id": "omci_loid",
+      "vendor": "ALCL",
+      "kind": "any_key",
+      "keys": [
+        "omci_loid",
+        "omci_lpwd"
+      ],
+      "text": "the LOID keys omci_loid / omci_lpwd in an environment with no stored A0h image",
+      "src": "DATA: present in the G-010S-P dump's env (external_repos/*_alcatel_lucent-lantiq_falcon/mtd/mtd1), which has NO sfp_a0_low_128 (its A0h is the physical chip); absent on both our units and every tester's unit (STICK_IDENTIFICATION.md §1.5: Nokia/ALU firmware). ⚠ The keys ALONE are user-writable: `sfp_i2c -g` (stock2's and ours, omci-utils-ng src/sfp_i2c/sfp_i2c.c get_gpon_sn, auth mode 1) writes them on ANY unit whose user set a LOID — so the mark counts only WITHOUT sfp_a0_low_128, which every emulated-A0h unit carries (DATA: both our units, every tester's BUILD.scrubbed.txt incl. the FS tester's). One G-010S-P sample only (§6)",
+      "without": "sfp_a0_low_128"
+    }
+  ],
+  "preboot": [
+    {
+      "id": "sps_a",
+      "value": "gpio input 105;gpio input 106;gpio input 107;gpio input 108;gpio set 3;gpio set 109;gpio set 110;gpio clear 423;gpio clear 422;gpio clear 325;gpio clear 402;gpio clear 424",
+      "src": "DATA: both our units' env"
+    },
+    {
+      "id": "sps_b",
+      "value": "gpio set 3;gpio input 2;gpio input 105;gpio input 106;gpio input 107;gpio input 108",
+      "src": "DATA: the FS tester's, Daniil's and anime4000's BUILD.scrubbed.txt"
+    },
+    {
+      "id": "sps_c",
+      "value": "gpio set 3; gpio clear 103; gpio clear 105; gpio input 106; gpio input 107; gpio input 108;",
+      "src": "DATA: Wacke's BUILD.scrubbed.txt"
+    },
+    {
+      "id": "g010sp",
+      "value": "gpio intput 100;gpio input 105;gpio input 106;gpio input 107;gpio input 108;gpio set 3",
+      "src": "DATA: the G-010S-P dump's env (sic: intput)"
+    }
+  ],
+  "preboot_src": "INFERENCE (STICK_IDENTIFICATION.md §5 rule 3): the preboot variant does NOT follow the maker — Huawei-history units carry the FS tester's variant too. Shown, never weighed",
+  "ouis": [
+    {
+      "oui": "E8:68:19",
+      "vendor": "HWTC",
+      "src": "DATA: the spare's ethaddr; IEEE registry (Huawei)"
+    },
+    {
+      "oui": "F8:98:EF",
+      "vendor": "HWTC",
+      "src": "DATA: anime4000's ethaddr (BUILD.scrubbed.txt); IEEE registry (Huawei)"
+    },
+    {
+      "oui": "00:06:B5",
+      "name": "Source Photonics",
+      "src": "DATA: the G-010S-P dump's ethaddr and the MrAndeos boot log; IEEE registry (Source Photonics)"
+    },
+    {
+      "oui": "AC:9A:96",
+      "name": "Lantiq (U-Boot's default MAC)",
+      "src": "DATA: the live unit's ethaddr = U-Boot's built-in default ac:9a:96:00:00:00 (STICK_IDENTIFICATION.md §1.5)"
+    }
+  ],
+  "ouis_src": "DATA (STICK_IDENTIFICATION.md §1.5): ethaddr is USER class — changed by users and cloning guides (the live unit's is U-Boot's default), so the maker of the MAC prefix is shown, never weighed",
+  "models_src": "DATA (STICK_IDENTIFICATION.md §1.4): `eeprom` = what each model's EEPROM is — the MA5671A and the FS stick emulate A0h (every log of ours, five testers' and the FS tester's: `no hardware EEPROM at i2c-0 0x50`), the G-010S-P boot log shows the emulated A0h off beside its chip (`EEPROM[0]@0xFF`), the G-010S-A's own scripts move A0h off (a physical A0h by design); the Zyxel's is not measured (`unknown` = consistent with either). The detector's `fits` = the board's models whose EEPROM matches the measured one"
+}

@@ -1,0 +1,21 @@
+Class ID    = 160 (Equipment extension pkg)
+Instance ID = 0
+Upload      = yes
+Alarms      = 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+              0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+-------------------------------------------------------------------------------
+ 0 Environmental sense           2b BF   RW--O----E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 1 Contact closure output        2b BF   RW--O----E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0

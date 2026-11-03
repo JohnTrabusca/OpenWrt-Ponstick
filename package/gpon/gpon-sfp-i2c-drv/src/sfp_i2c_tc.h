@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * sfp_i2c_tc.h — the contract between mod_sfp_i2c (the host) and sfp_i2c_tc.bin, OUR SFP EEPROM engine, which replaces the
+ * vendor's closed sfp_i2c_vpe.bin (W705, TASKS #535 blocker a).
+ *
+ * WHY A HARDWARE THREAD: the engine bit-bangs the host's I2C (GPIO 39/40) and must see a START within the master's
+ * tHD;STA (~4.5 us at 100 kHz). A Linux interrupt arrives too late ~3% of the time (W705 §5); a thread context parked in
+ * WAIT wakes 0.3-0.7 us after the edge (measured, tc2poll, 2026-10-07). The 34Kc has 4 TCs and 2 VPEs; SMP Linux needs one
+ * TC per VPE, so the engine runs on TC2 — the vendor ran on VPE1's own TC, which SMP Linux needs for CPU1.
+ *
+ * THE IMAGE: linked at SFP_TC_LINK (vpe1_load_addr, KSEG0: no TLB), entered at offset 0, this header at SFP_TC_HDR_OFF.
+ * The engine never takes an exception by construction (KSEG0/KSEG1 only, no CP0 write — the blob gate checks the disassembly), so
+ * it can share a VPE with a Linux CPU: the VPE's CP0 state belongs to Linux.
+ * The shared region (EEPROM data, flags, doorbell) is unchanged: drv_sfp_i2c.h's struct sfp_i2c_region at 0x9F200200, so
+ * the daemon and the 14 ioctls do not change.
+ */
+#ifndef SFP_I2C_TC_H
+#define SFP_I2C_TC_H
+
+#define SFP_TC_FW_NAME		"sfp_i2c_tc.bin"
+#define SFP_TC_LINK		0x83F00000u	/* = vpe1_load_addr on our cmdline; the host refuses any other */
+#define SFP_TC_WINDOW		0x2000u		/* RAM still hidden from Linux there (DEVIATIONS F-VPE1-RAM): 16 KiB with 16 KiB pages,
+						 * 8 KiB with 4 KiB — the smaller bounds mem_size; the rest of vpe1_mem is Linux's */
+#define SFP_TC_HDR_OFF		0x20u
+#define SFP_TC_MAGIC		0x53465054u	/* 'SFPT' */
+#define SFP_TC_VERSION		1u
+#define SFP_TC_TC		2		/* the thread context */
+#define SFP_TC_VPE		1		/* UP: the VPE it is bound to, its own. SMP: the VPE whose ICU carries GPIO1 (CPU0's),
+						 * shared with that Linux CPU — mod_sfp_i2c reads it off the ICUs (W707 §3) */
+
+/* engine states (hdr.state) — the SMP handshake (W707 §3) reads them: a Linux CPU sharing the VPE takes the same interrupt,
+ * masks the pin, and unmasks it again only while it reads IDLE */
+#define SFP_TC_ST_BOOT		0	/* not started yet (the host zeroed the header) */
+#define SFP_TC_ST_IDLE		1	/* about to re-arm the pin and WAIT (published before the re-arm) */
+#define SFP_TC_ST_BUSY		2	/* awake: looking at the bus or following a transaction (published right after WAIT) */
+
+struct sfp_tc_hdr {
+	/* written by the build */
+	u32 magic;		/* SFP_TC_MAGIC */
+	u32 version;		/* SFP_TC_VERSION */
+	u32 hdr_size;		/* sizeof(struct sfp_tc_hdr) */
+	u32 link;		/* SFP_TC_LINK — the address the image runs at */
+	u32 image_size;		/* bytes the host copies (the file) */
+	u32 mem_size;		/* bytes the engine uses from link: image + bss + stack (the host zeroes past the file) */
+	/* written by the engine */
+	u32 state;		/* SFP_TC_ST_* */
+	u32 seq;		/* +1 after every counter update — the host re-reads until two reads agree */
+	u32 wakes;		/* WAIT returns */
+	u32 starts;		/* START conditions followed */
+	u32 txn;		/* address bytes that matched one of the two banks */
+	u32 nomatch;		/* address bytes for someone else (seen whole, from the START) */
+	u32 rd_bytes;
+	u32 wr_bytes;
+	u32 timeouts;		/* a bus edge that never came (the transaction was abandoned) */
+	u32 joined_late;	/* START already past when the engine looked (join.h, bit-7 alignment) */
+	u32 refused;		/* entered too late to decode the address byte: the host saw a NAK (a miss) */
+	u32 busy_ticks;		/* Count ticks (CPU/2) spent following transactions */
+	u32 busy_max;		/* the longest one */
+	u32 isa0write;		/* the A0 write level (the firmware's load+0xFDC, the host copy's .bss.isa0write) */
+	u32 wp_refused;		/* SFP-TC-WP (TASKS #624): host data bytes whose change wp[] blocked, in whole or in part */
+	u32 spare[3];
+};
+
+#endif

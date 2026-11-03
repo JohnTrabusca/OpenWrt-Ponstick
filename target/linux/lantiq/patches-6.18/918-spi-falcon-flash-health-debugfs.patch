@@ -1,0 +1,564 @@
+From: MA5671A port <pedroteixeira@metric4.io>
+Subject: spi: falcon: read-only flash_health debugfs door (ECC status, error latches, unique ID)
+
+MA5671A TASKS #607 (design: port_scoping/FLASH_ECC_607_DESIGN.md, registers
+W795). The flash part's own health registers, read-only by construction, in
+/sys/kernel/debug/spi-falcon/flash_health/:
+
+ - status: "key value" lines - part (spi-nor's partname for the JEDEC ID),
+   jedec, the part's status/configuration registers (S25FL128S: sr1 sr2
+   cr1; W25Q128: sr1 sr2 sr3), err_latch (S25FL128S SR1 P_ERR/E_ERR;
+   W25Q128: unsupported) and ecc (supported / unsupported).
+ - unique_id: the factory-programmed ID in hex - S25FL128S: OTP bytes
+   0x0-0xF (128-bit random number, OTPR 4Bh, 3 address bytes + 1 dummy
+   byte, 001-98283 §9.7.2/§8.1); W25Q128: Read Unique ID 4Bh, 4 dummy
+   bytes, 64 bits (W25Q128FV §8.2.28). One opcode, two operations: keyed
+   off the part, never issued to a part not in the table.
+ - eccsr: binary, byte p = ECCSR[2:0] (EECC, EECCD, ECCDI) of the 16-byte
+   ECC unit at flash address 0xC0000 + 16 * p (S25FL128S ECCRD 18h: 4
+   address bytes, 8 dummy clocks, the status shifted out 16 times per unit
+   and streaming on while CS# is held, §9.3.11; ECCSR[7:3] undefined). A
+   unit whose 16 copies disagree fails the read (-EIO) instead of being
+   reported. W25Q128 (no internal ECC): -EOPNOTSUPP.
+
+Read-only by construction: 0444 files whose file_operations have no write
+path (userland supplies only a file position); every command comes from a
+static const table of read-class opcodes, DATA_IN by initialiser, always
+with a data phase, re-checked against an allowlist at run time; WREN is
+never issued; ECCRD is bounded to [0xC0000, 16 MiB), so mtd0 and mtd1
+(U-Boot, its environment, this unit's goi_config) are never addressed.
+Serialised with spi-mem's own bus_lock_mutex + io_mutex across an SR1.WIP
+check and the read (busy: -EBUSY), through falcon_sflash_run_op(), which
+ends a direct-read stream first and holds ebu_lock.
+
+Gate 2js clause I (port_scoping/scripts/spi_falcon_clock_check.py) proves
+the above on the source and runs it on the host model; DEVIATIONS §F
+F-FLASH-HEALTH.
+
+--- a/drivers/spi/spi-falcon.c
++++ b/drivers/spi/spi-falcon.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/module.h>
++#include <linux/debugfs.h>
+ #include <linux/device.h>
+ #include <linux/io.h>
+ #include <linux/minmax.h>
+@@ -16,7 +17,10 @@
+ #include <linux/delay.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
++#include <linux/sched.h>
++#include <linux/seq_file.h>
+ #include <linux/swab.h>
++#include <linux/uaccess.h>
+ #include <linux/unaligned.h>
+ 
+ #include <asm/addrspace.h>
+@@ -1064,6 +1068,488 @@
+ 	.dirmap_read	= falcon_sflash_dirmap_read,
+ };
+ 
++/*
++ * flash_health (MA5671A TASKS #607): the flash part's own health registers -
++ * the S25FL128S's ECC status and program/erase error latches, each part's
++ * status registers and factory unique ID - READ-ONLY by construction, in
++ * debugfs (/sys/kernel/debug/spi-falcon/flash_health/):
++ *
++ *   status     text, "key value" lines: part, jedec, the part's status and
++ *              configuration registers, err_latch, ecc
++ *   unique_id  text: the part's factory-programmed ID in hex
++ *   eccsr      binary, 999424 bytes: byte p = ECCSR[2:0] of the 16-byte ECC
++ *              unit at flash address 0xC0000 + 16 * p (S25FL128S only)
++ *
++ * Read-only by construction:
++ *  - every file is 0444 and its file_operations have no .write: userland
++ *    supplies no opcode, address, direction or data - only a file position.
++ *  - every SFCMD this feature sends is built by falcon_sflash_hop_run() from
++ *    ONE entry of the static const falcon_sflash_hops[] table, whose opcodes
++ *    are all read-class (falcon_sflash_hop_is_read() re-checks every one at
++ *    run time); the op is DATA_IN by its initialiser and never reassigned,
++ *    and it always has a data phase (a command without one is the shape of
++ *    WREN and the erases).
++ *  - WREN 06h is never issued, so even a stray program or erase opcode would
++ *    find SR1.WEL clear and be ignored by the part.
++ *  - the one array-addressed read, ECCRD 18h, is bounded to [0xC0000,
++ *    16 MiB): mtd0 (U-Boot) and mtd1 (its environment, holding this unit's
++ *    only goi_config calibration) are never addressed - the file position
++ *    cannot express an address below 0xC0000, and falcon_sflash_hop_run()
++ *    refuses one anyway.
++ * Gate 2js clause I proves this on the source and runs it on the host model.
++ *
++ * Per part, keyed off the JEDEC ID that RDID 9Fh returns, matched exactly as
++ * spi-nor matches it (the names are spi-nor's partname for those IDs): 4Bh
++ * is OTP Read - three address bytes, one dummy byte - on the S25FL128S
++ * (datasheet 001-98283 §9.7.2) but Read Unique ID - no address, four dummy
++ * bytes - on the W25Q128 (W25Q128FV §8.2.28), so one opcode byte is two
++ * different operations; a part not in falcon_sflash_hparts[] gets RDSR1 and
++ * RDID only. ECCRD (§9.3.11): a 32-bit address with the four low bits zero,
++ * eight dummy clocks, then the unit's ECCSR shifted out 16 times, and the
++ * next unit's while CS# stays low; ECCSR[7:3] are undefined ("don't care"),
++ * so only [2:0] are compared and reported. The W25Q128 has no internal ECC
++ * and no program/erase error latch: reported as unsupported, never as 0.
++ *
++ * Serialisation: spi-mem's own locks in its order (bus_lock_mutex, then
++ * io_mutex: spi_mem_access_start()), held across an RDSR1 busy check and
++ * the read it guards. Every spi-nor command and every direct-window read
++ * takes them, so nothing interleaves with a health read. spi-nor drops them
++ * between the commands of a program or erase (WREN, the operation, its
++ * status polls), so a health read can land in between: inside the embedded
++ * operation it finds SR1.WIP set and returns -EBUSY (both parts ignore all
++ * but status reads then); before it, it reads normally. spi-nor's own
++ * nor->lock belongs to the flash driver above this controller and is not
++ * taken here. falcon_sflash_run_op() ends a direct-read stream first and
++ * holds ebu_lock, as for every other command (W734).
++ */
++#define FALCON_SFLASH_HOP_RDID		0x9F	/* both parts: JEDEC ID */
++#define FALCON_SFLASH_HOP_RDSR1		0x05	/* both parts: status register 1 */
++#define FALCON_SFLASH_HOP_FL_RDSR2	0x07	/* S25FL128S: status register 2 */
++#define FALCON_SFLASH_HOP_FL_RDCR	0x35	/* S25FL128S: configuration register 1 */
++#define FALCON_SFLASH_HOP_FL_ECCRD	0x18	/* S25FL128S: ECC status read */
++#define FALCON_SFLASH_HOP_FL_OTPR	0x4B	/* S25FL128S: OTP read */
++#define FALCON_SFLASH_HOP_W_RDSR2	0x35	/* W25Q128: status register 2 */
++#define FALCON_SFLASH_HOP_W_RDSR3	0x15	/* W25Q128: status register 3 */
++#define FALCON_SFLASH_HOP_W_RUID	0x4B	/* W25Q128: read unique ID */
++
++#define FALCON_SFLASH_SR1_WIP		0x01	/* both parts: WIP / BUSY */
++#define FALCON_SFLASH_SR1_P_ERR		0x40	/* S25FL128S only */
++#define FALCON_SFLASH_SR1_E_ERR		0x20	/* S25FL128S only */
++
++/* ECCRD: 16-byte units, from image0 on (mtd0 + mtd1 = the first 0xC0000) */
++#define FALCON_SFLASH_ECC_UNIT		16
++#define FALCON_SFLASH_ECC_MIN		0x000C0000
++#define FALCON_SFLASH_ECC_UNITS		((FALCON_SFLASH_WIN_SIZE - FALCON_SFLASH_ECC_MIN) / FALCON_SFLASH_ECC_UNIT)
++#define FALCON_SFLASH_ECC_CHUNK		(FALCON_SFLASH_MAX_DATA / FALCON_SFLASH_ECC_UNIT)
++#define FALCON_SFLASH_ECC_READ_MAX	4096	/* units per read() */
++#define FALCON_SFLASH_ECCSR_MASK	0x07	/* EECC[2] EECCD[1] ECCDI[0]; [7:3] undefined */
++#define FALCON_SFLASH_OTP_SIZE		1024
++#define FALCON_SFLASH_HEALTH_ID_LEN	6
++#define FALCON_SFLASH_HEALTH_UID_MAX	16
++
++struct falcon_sflash_hop {
++	const char *name;	/* its key in the status file */
++	u8 opcode;
++	u8 alen;		/* address bytes */
++	u8 dumlen;		/* dummy bytes */
++	u8 dlen;		/* data bytes (ECCRD: one unit's 16 copies) */
++	u32 addr;		/* the fixed address (ECCRD: computed, bounded) */
++};
++
++enum falcon_sflash_hop_id {
++	FH_RDID,
++	FH_RDSR1,
++	FH_FL_RDSR2,
++	FH_FL_RDCR,
++	FH_FL_ECCRD,
++	FH_FL_OTPR,
++	FH_W_RDSR2,
++	FH_W_RDSR3,
++	FH_W_RUID,
++	FH_NUM
++};
++
++/* every operation flash_health can issue: read-class opcodes, data in */
++static const struct falcon_sflash_hop falcon_sflash_hops[FH_NUM] = {
++	[FH_RDID]	= { "jedec", FALCON_SFLASH_HOP_RDID, 0, 0, FALCON_SFLASH_HEALTH_ID_LEN, 0 },
++	[FH_RDSR1]	= { "sr1", FALCON_SFLASH_HOP_RDSR1, 0, 0, 1, 0 },
++	[FH_FL_RDSR2]	= { "sr2", FALCON_SFLASH_HOP_FL_RDSR2, 0, 0, 1, 0 },
++	[FH_FL_RDCR]	= { "cr1", FALCON_SFLASH_HOP_FL_RDCR, 0, 0, 1, 0 },
++	/* §9.3.11: 32-bit address, eight dummy clocks */
++	[FH_FL_ECCRD]	= { "eccsr", FALCON_SFLASH_HOP_FL_ECCRD, 4, 1, FALCON_SFLASH_ECC_UNIT, 0 },
++	/* §9.7.2 + §8.1: OTP bytes 0x0-0xF = the 128-bit random number, one dummy byte */
++	[FH_FL_OTPR]	= { "unique_id", FALCON_SFLASH_HOP_FL_OTPR, 3, 1, 16, 0 },
++	[FH_W_RDSR2]	= { "sr2", FALCON_SFLASH_HOP_W_RDSR2, 0, 0, 1, 0 },
++	[FH_W_RDSR3]	= { "sr3", FALCON_SFLASH_HOP_W_RDSR3, 0, 0, 1, 0 },
++	/* W25Q128FV §8.2.28: four dummy bytes, the 64-bit ID */
++	[FH_W_RUID]	= { "unique_id", FALCON_SFLASH_HOP_W_RUID, 0, 4, 8, 0 },
++};
++
++struct falcon_sflash_hpart {
++	const char *name;	/* spi-nor's partname for this ID */
++	u8 id[FALCON_SFLASH_HEALTH_ID_LEN];
++	u8 id_len;
++	u8 regs[3];		/* the status/config registers, in print order */
++	s8 ecc;			/* the ECCRD hop, or -1: no internal ECC */
++	s8 uid;			/* the unique-ID hop, or -1 */
++	bool err_latch;		/* SR1 has P_ERR/E_ERR */
++};
++
++static const struct falcon_sflash_hpart falcon_sflash_hparts[] = {
++	{ "s25fl128s0", { 0x01, 0x20, 0x18, 0x4d, 0x00, 0x80 }, 6,
++	  { FH_RDSR1, FH_FL_RDSR2, FH_FL_RDCR }, FH_FL_ECCRD, FH_FL_OTPR, true },
++	{ "s25fl128s1", { 0x01, 0x20, 0x18, 0x4d, 0x01, 0x80 }, 6,
++	  { FH_RDSR1, FH_FL_RDSR2, FH_FL_RDCR }, FH_FL_ECCRD, FH_FL_OTPR, true },
++	{ "w25q128", { 0xef, 0x40, 0x18 }, 3,
++	  { FH_RDSR1, FH_W_RDSR2, FH_W_RDSR3 }, -1, FH_W_RUID, false },
++};
++
++/* the read-class opcodes: nothing else ever reaches SFCMD from here */
++static bool falcon_sflash_hop_is_read(u8 opcode)
++{
++	switch (opcode) {
++	case FALCON_SFLASH_HOP_RDID:
++	case FALCON_SFLASH_HOP_RDSR1:
++	case FALCON_SFLASH_HOP_FL_RDSR2:
++	case FALCON_SFLASH_HOP_FL_RDCR:		/* = W25Q128 RDSR2 */
++	case FALCON_SFLASH_HOP_FL_ECCRD:
++	case FALCON_SFLASH_HOP_FL_OTPR:		/* = W25Q128 read unique ID */
++	case FALCON_SFLASH_HOP_W_RDSR3:
++		return true;
++	default:
++		return false;
++	}
++}
++
++/*
++ * One health read: hop idx of falcon_sflash_hops[], len bytes into buf. The
++ * caller holds bus_lock_mutex + io_mutex (falcon_sflash_health_begin()).
++ */
++static int falcon_sflash_hop_run(struct falcon_sflash *priv, unsigned int idx,
++				 u32 addr, u8 *buf, unsigned int len)
++{
++	const struct falcon_sflash_hop *h;
++
++	if (idx >= FH_NUM)
++		return -EINVAL;
++	h = &falcon_sflash_hops[idx];
++	if (!falcon_sflash_hop_is_read(h->opcode))
++		return -EPERM;
++	/* always a data phase, never past one command stream */
++	if (!len || len > FALCON_SFLASH_MAX_DATA)
++		return -EINVAL;
++	if (h->opcode == FALCON_SFLASH_HOP_FL_ECCRD) {
++		/* image0 on, whole aligned units, inside the 16 MiB part */
++		if (addr < FALCON_SFLASH_ECC_MIN || addr >= FALCON_SFLASH_WIN_SIZE ||
++		    addr % FALCON_SFLASH_ECC_UNIT || len % FALCON_SFLASH_ECC_UNIT ||
++		    len > FALCON_SFLASH_WIN_SIZE - addr)
++			return -EINVAL;
++	} else if (addr != h->addr || len > h->dlen ||
++		   addr + len > FALCON_SFLASH_OTP_SIZE) {
++		return -EINVAL;
++	}
++	if (!priv->fast.div)		/* no ->setup() yet: no rate, no device */
++		return -ENODEV;
++
++	{
++		struct spi_mem_op op = SPI_MEM_OP(SPI_MEM_OP_CMD(h->opcode, 1),
++						  SPI_MEM_OP_ADDR(h->alen, addr, 1),
++						  SPI_MEM_OP_DUMMY(h->dumlen, 1),
++						  SPI_MEM_OP_DATA_IN(len, buf, 1));
++
++		return falcon_sflash_run_op(priv, &priv->host->dev, 0, &op,
++					    falcon_sflash_op_fast(&op) ?
++					    priv->fast : priv->base);
++	}
++}
++
++/*
++ * Take the bus (spi-mem's order), refuse while the part is busy, identify
++ * it. *part = NULL: a part this table does not know (only RDSR1 and RDID
++ * were issued). falcon_sflash_health_end() follows in every case.
++ */
++static int falcon_sflash_health_begin(struct falcon_sflash *priv, u8 *id,
++				      const struct falcon_sflash_hpart **part)
++{
++	unsigned int i;
++	u8 sr1;
++	int ret;
++
++	*part = NULL;
++	mutex_lock(&priv->host->bus_lock_mutex);
++	mutex_lock(&priv->host->io_mutex);
++
++	ret = falcon_sflash_hop_run(priv, FH_RDSR1, 0, &sr1, 1);
++	if (ret)
++		return ret;
++	if (sr1 & FALCON_SFLASH_SR1_WIP)
++		return -EBUSY;
++	ret = falcon_sflash_hop_run(priv, FH_RDID, 0, id,
++				    FALCON_SFLASH_HEALTH_ID_LEN);
++	if (ret)
++		return ret;
++	for (i = 0; i < ARRAY_SIZE(falcon_sflash_hparts); i++) {
++		if (!memcmp(id, falcon_sflash_hparts[i].id,
++			    falcon_sflash_hparts[i].id_len)) {
++			*part = &falcon_sflash_hparts[i];
++			break;
++		}
++	}
++	return 0;
++}
++
++static void falcon_sflash_health_end(struct falcon_sflash *priv)
++{
++	mutex_unlock(&priv->host->io_mutex);
++	mutex_unlock(&priv->host->bus_lock_mutex);
++}
++
++/* the status file: returns its length, or -errno */
++static int falcon_sflash_health_status(struct falcon_sflash *priv, char *buf,
++				       size_t size)
++{
++	const struct falcon_sflash_hpart *p;
++	u8 id[FALCON_SFLASH_HEALTH_ID_LEN], v, sr1 = 0;
++	unsigned int i;
++	size_t n = 0;
++	int ret;
++
++	ret = falcon_sflash_health_begin(priv, id, &p);
++	if (ret)
++		goto out;
++	n += scnprintf(buf + n, size - n, "part %s\njedec ",
++		       p ? p->name : "unknown");
++	for (i = 0; i < (p ? p->id_len : FALCON_SFLASH_HEALTH_ID_LEN); i++)
++		n += scnprintf(buf + n, size - n, "%02x", id[i]);
++	n += scnprintf(buf + n, size - n, "\n");
++	if (!p) {
++		n += scnprintf(buf + n, size - n,
++			       "err_latch unsupported (part not recognised)\n"
++			       "ecc unsupported (part not recognised)\n");
++		goto out;
++	}
++	for (i = 0; i < ARRAY_SIZE(p->regs); i++) {
++		ret = falcon_sflash_hop_run(priv, p->regs[i], 0, &v, 1);
++		if (ret)
++			goto out;
++		if (p->regs[i] == FH_RDSR1)
++			sr1 = v;
++		n += scnprintf(buf + n, size - n, "%s 0x%02x\n",
++			       falcon_sflash_hops[p->regs[i]].name, v);
++	}
++	if (p->err_latch)
++		n += scnprintf(buf + n, size - n, "err_latch p_err=%u e_err=%u\n",
++			       !!(sr1 & FALCON_SFLASH_SR1_P_ERR),
++			       !!(sr1 & FALCON_SFLASH_SR1_E_ERR));
++	else
++		n += scnprintf(buf + n, size - n,
++			       "err_latch unsupported (no program/erase error latch on this part)\n");
++	n += scnprintf(buf + n, size - n, "%s\n", p->ecc >= 0 ? "ecc supported" :
++		       "ecc unsupported (no internal ECC on this part)");
++out:
++	falcon_sflash_health_end(priv);
++	return ret ? ret : n;
++}
++
++/* the unique_id file: returns its length, or -errno */
++static int falcon_sflash_health_uid(struct falcon_sflash *priv, char *buf,
++				    size_t size)
++{
++	const struct falcon_sflash_hpart *p;
++	u8 id[FALCON_SFLASH_HEALTH_ID_LEN], uid[FALCON_SFLASH_HEALTH_UID_MAX];
++	unsigned int i, len = 0;
++	size_t n = 0;
++	int ret;
++
++	ret = falcon_sflash_health_begin(priv, id, &p);
++	if (!ret && (!p || p->uid < 0))
++		ret = -EOPNOTSUPP;
++	if (!ret) {
++		len = min_t(unsigned int, falcon_sflash_hops[p->uid].dlen,
++			    sizeof(uid));
++		ret = falcon_sflash_hop_run(priv, p->uid,
++					    falcon_sflash_hops[p->uid].addr,
++					    uid, len);
++	}
++	falcon_sflash_health_end(priv);
++	if (ret)
++		return ret;
++	for (i = 0; i < len; i++)
++		n += scnprintf(buf + n, size - n, "%02x", uid[i]);
++	n += scnprintf(buf + n, size - n, "\n");
++	return n;
++}
++
++/*
++ * The eccsr file: n bytes for the units from unit on (unit 0 = flash address
++ * FALCON_SFLASH_ECC_MIN) into out; wire holds FALCON_SFLASH_MAX_DATA bytes.
++ * Each command stream reads up to 256 units, the bus released in between.
++ * Returns the bytes read (short at the end or before a bad unit), 0 at the
++ * end, or -errno: -EOPNOTSUPP on a part without ECC, -EBUSY while it
++ * programs or erases, -EIO when a unit's 16 copies of ECCSR[2:0] disagree.
++ */
++static ssize_t falcon_sflash_health_ecc(struct falcon_sflash *priv, u32 unit,
++					u8 *out, size_t n, u8 *wire)
++{
++	const struct falcon_sflash_hpart *p;
++	u8 id[FALCON_SFLASH_HEALTH_ID_LEN];
++	size_t done = 0, chunk, i, j;
++	u32 addr;
++	int ret = 0;
++
++	if (unit >= FALCON_SFLASH_ECC_UNITS)
++		return 0;
++	n = min_t(size_t, n, FALCON_SFLASH_ECC_UNITS - unit);
++	n = min_t(size_t, n, FALCON_SFLASH_ECC_READ_MAX);
++	while (done < n) {
++		chunk = min_t(size_t, n - done, FALCON_SFLASH_ECC_CHUNK);
++		addr = FALCON_SFLASH_ECC_MIN + (unit + done) * FALCON_SFLASH_ECC_UNIT;
++		ret = falcon_sflash_health_begin(priv, id, &p);
++		if (!ret && (!p || p->ecc < 0))
++			ret = -EOPNOTSUPP;
++		if (!ret)
++			ret = falcon_sflash_hop_run(priv, p->ecc, addr, wire,
++						    chunk * FALCON_SFLASH_ECC_UNIT);
++		falcon_sflash_health_end(priv);
++		if (ret)
++			break;
++		for (i = 0; i < chunk; i++) {
++			const u8 *u = wire + i * FALCON_SFLASH_ECC_UNIT;
++
++			for (j = 1; j < FALCON_SFLASH_ECC_UNIT; j++)
++				if ((u[j] ^ u[0]) & FALCON_SFLASH_ECCSR_MASK)
++					break;
++			if (j < FALCON_SFLASH_ECC_UNIT) {
++				dev_warn_ratelimited(&priv->host->dev,
++						     "flash_health: the 16 ECCSR copies of the unit at 0x%06x disagree\n",
++						     (unsigned int)(addr + i * FALCON_SFLASH_ECC_UNIT));
++				ret = -EIO;
++				break;
++			}
++			out[done + i] = u[0] & FALCON_SFLASH_ECCSR_MASK;
++		}
++		done += i;
++		if (ret)
++			break;
++		cond_resched();
++	}
++	if (done)
++		return done;
++	return ret;
++}
++
++static int falcon_sflash_health_status_show(struct seq_file *s, void *unused)
++{
++	char buf[256];
++	int n = falcon_sflash_health_status(s->private, buf, sizeof(buf));
++
++	if (n < 0)
++		return n;
++	seq_write(s, buf, n);
++	return 0;
++}
++
++static int falcon_sflash_health_status_open(struct inode *inode,
++					    struct file *file)
++{
++	return single_open(file, falcon_sflash_health_status_show,
++			   inode->i_private);
++}
++
++static int falcon_sflash_health_uid_show(struct seq_file *s, void *unused)
++{
++	char buf[2 * FALCON_SFLASH_HEALTH_UID_MAX + 2];
++	int n = falcon_sflash_health_uid(s->private, buf, sizeof(buf));
++
++	if (n < 0)
++		return n;
++	seq_write(s, buf, n);
++	return 0;
++}
++
++static int falcon_sflash_health_uid_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, falcon_sflash_health_uid_show,
++			   inode->i_private);
++}
++
++static ssize_t falcon_sflash_health_ecc_read(struct file *file,
++					     char __user *ubuf, size_t count,
++					     loff_t *ppos)
++{
++	struct falcon_sflash *priv = file->private_data;
++	ssize_t ret;
++	u8 *wire;
++
++	if (*ppos < 0)
++		return -EINVAL;
++	if (*ppos >= FALCON_SFLASH_ECC_UNITS || !count)
++		return 0;
++	count = min_t(size_t, count, FALCON_SFLASH_ECC_READ_MAX);
++	wire = kmalloc(FALCON_SFLASH_MAX_DATA + FALCON_SFLASH_ECC_READ_MAX,
++		       GFP_KERNEL);
++	if (!wire)
++		return -ENOMEM;
++	ret = falcon_sflash_health_ecc(priv, (u32)*ppos,
++				       wire + FALCON_SFLASH_MAX_DATA, count, wire);
++	if (ret > 0) {
++		if (copy_to_user(ubuf, wire + FALCON_SFLASH_MAX_DATA, ret))
++			ret = -EFAULT;
++		else
++			*ppos += ret;
++	}
++	kfree(wire);
++	return ret;
++}
++
++/* read-only: no .write anywhere (gate 2js clause I) */
++static const struct file_operations falcon_sflash_health_status_fops = {
++	.owner		= THIS_MODULE,
++	.open		= falcon_sflash_health_status_open,
++	.read		= seq_read,
++	.llseek		= seq_lseek,
++	.release	= single_release,
++};
++
++static const struct file_operations falcon_sflash_health_uid_fops = {
++	.owner		= THIS_MODULE,
++	.open		= falcon_sflash_health_uid_open,
++	.read		= seq_read,
++	.llseek		= seq_lseek,
++	.release	= single_release,
++};
++
++static const struct file_operations falcon_sflash_health_ecc_fops = {
++	.owner		= THIS_MODULE,
++	.open		= simple_open,
++	.read		= falcon_sflash_health_ecc_read,
++	.llseek		= default_llseek,
++};
++
++static void falcon_sflash_health_remove(void *root)
++{
++	debugfs_remove(root);
++}
++
++static void falcon_sflash_health_register(struct platform_device *pdev,
++					  struct falcon_sflash *priv)
++{
++	struct dentry *root, *d;
++
++	root = debugfs_create_dir("spi-falcon", NULL);
++	d = debugfs_create_dir("flash_health", root);
++	debugfs_create_file("status", 0444, d, priv,
++			    &falcon_sflash_health_status_fops);
++	debugfs_create_file("unique_id", 0444, d, priv,
++			    &falcon_sflash_health_uid_fops);
++	debugfs_create_file_size("eccsr", 0444, d, priv,
++				 &falcon_sflash_health_ecc_fops,
++				 FALCON_SFLASH_ECC_UNITS);
++	if (devm_add_action_or_reset(&pdev->dev, falcon_sflash_health_remove,
++				     root))
++		dev_warn(&pdev->dev, "flash_health: no debugfs\n");
++}
++
+ static int falcon_sflash_probe(struct platform_device *pdev)
+ {
+ 	struct falcon_sflash *priv;
+@@ -1121,9 +1607,14 @@
+ 	platform_set_drvdata(pdev, host);
+ 
+ 	ret = devm_spi_register_controller(&pdev->dev, host);
+-	if (ret)
++	if (ret) {
+ 		spi_controller_put(host);
+-	return ret;
++		return ret;
++	}
++
++	/* the flash part's own health registers, read-only (TASKS #607) */
++	falcon_sflash_health_register(pdev, priv);
++	return 0;
+ }
+ 
+ /*

@@ -1,0 +1,871 @@
+{
+ "format": 1,
+ "about": "TASKS #672 (W970 §3, W974): the DECLARED differences of the corpus gate (corpus_gate.py). One row per intended change: {rule, sessions (exact names; never a household session), axes (what it may alter: canon.gem_ports canon.lan_ports canon.bridge_ports canon.tagging_filters canon.ext_vlans bridges tables_other api tconts answers upload_missing service_map), label (a frame_walk --expect document, or the repo-relative path of one: the services that must be delivered; a row whose only axis is service_map needs none), answers ({classes, results} - only with the axis answers), map ([{path, is | absent | present}] - required with the axis service_map: what omcid's Service Map must now say, W995), why (the reason and its source)}. A session no row names must come out SAME; a named one may differ only on its rows' axes and must meet every row's label.",
+ "changes": [
+  {
+   "rule": "F6 (OMCID-FIX(me310 a6 empty table))",
+   "sessions": [
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-26_r660_sudo_c"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     310
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-10-24_r660_sudo_cig__0132.json",
+   "why": "TASKS #672 Part 2 (W975; W955 F6, W970 §1.2): a Get of ME 310 attribute 6 (service package table) outside its OMCC version answers the empty table (result 0, size 0) where stock2 answers 1 — G.988 9.3.28 makes it a plain R/W table; the canon is unchanged (the same OLT and unit as the sudo_cig label: untagged internet on GEM 268)"
+  },
+  {
+   "rule": "F6 (OMCID-FIX(me310 a6 empty table))",
+   "sessions": [
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_sudo_b"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     310
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "sudo r660 sessions a / b (W975): the end state of these recordings as the golden holds it (canon unchanged) — VID 100 both ways on GEM 268, as the frame walk of the run reads it; no label file of its own (the sudo_cig label is the later, untagged state)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 100",
+      "reaches": [
+       268
+      ],
+      "paths": 1,
+      "gem_frame": "100"
+     }
+    ],
+    "down": [
+     {
+      "gem": 268,
+      "frame": "vid 100",
+      "lan": 0,
+      "lan_frame": "100",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ]
+   },
+   "why": "TASKS #672 Part 2 (W975; W955 F6, W970 §1.2): a Get of ME 310 attribute 6 (service package table) outside its OMCC version answers the empty table (result 0, size 0) where stock2 answers 1 — G.988 9.3.28 makes it a plain R/W table; the canon is unchanged (their end state: VID 100 both ways on GEM 268)"
+  },
+  {
+   "rule": "F6 (OMCID-FIX(me310 a6 empty table))",
+   "sessions": [
+    "2026-10-28_r660_meo_jpatriarca"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     310
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 10",
+      "reaches": [
+       315
+      ],
+      "not_reaches": [
+       319
+      ],
+      "paths": 1,
+      "gem_frame": "724"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 12",
+      "reaches": [
+       319
+      ],
+      "not_reaches": [
+       315
+      ],
+      "paths": 1,
+      "gem_frame": "724"
+     }
+    ],
+    "down": [
+     {
+      "gem": 315,
+      "frame": "vid 724",
+      "lan": 0,
+      "lan_frame": "10",
+      "only": true
+     },
+     {
+      "gem": 319,
+      "frame": "vid 724",
+      "lan": 0,
+      "lan_frame": "12",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "UNREACHABLE_RULE",
+     "NO_RETURN_PATH"
+    ]
+   },
+   "why": "TASKS #672 Part 2 (W975; W955 F6 — MEO's Nokia OLT Gets ME 310 attribute 6 at every set-up and read a refusal): the empty table now; the canon is unchanged (R6, Part 1, is the change that moves MEO's services) (W973: the label is R6's — with R6 placed, MEO's VID 10 / 12 each reach their own mapper; the r660 read-back's two-path walk this row first carried no longer holds)"
+  },
+  {
+   "rule": "deleted mocks (W970 §1.2: mock_mibs / answer mock-listed)",
+   "sessions": [
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     278,
+     351
+    ],
+    "results": [
+     "04",
+     "09"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-10-28_r660_micallan_stable__0000.json",
+   "why": "TASKS #672 Part 2 (W975; W970 §1.2, D2): the report's gpon.onu.mock_mibs '278 351' rewrote omcid's refusals to success through the deleted mock-listed rule — omcid's own answers now: the Create of ME 351 (no such class: a Huawei vendor ME) 4, the Sets of ME 278 (traffic scheduler, refused by omcid's handler) 9; the canon is unchanged"
+  },
+  {
+   "rule": "R6",
+   "sessions": [
+    "2026-10-28_r660_meo_jpatriarca"
+   ],
+   "axes": [
+    "canon.gem_ports",
+    "canon.lan_ports",
+    "canon.bridge_ports",
+    "canon.tagging_filters",
+    "canon.ext_vlans"
+   ],
+   "label": {
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 10",
+      "reaches": [
+       315
+      ],
+      "not_reaches": [
+       319
+      ],
+      "paths": 1,
+      "gem_frame": "724"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 12",
+      "reaches": [
+       319
+      ],
+      "not_reaches": [
+       315
+      ],
+      "paths": 1,
+      "gem_frame": "724"
+     }
+    ],
+    "down": [
+     {
+      "gem": 315,
+      "frame": "vid 724",
+      "lan": 0,
+      "lan_frame": "10",
+      "only": true
+     },
+     {
+      "gem": 319,
+      "frame": "vid 724",
+      "lan": 0,
+      "lan_frame": "12",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "UNREACHABLE_RULE",
+     "NO_RETURN_PATH"
+    ]
+   },
+   "why": "R6 per-row ANI binding (W970 §1.1 / §3, W964 §A, W973): ME 171 0x0101's rows f800000080055000402f... (VID 10 -> 724, padding 2) and f800000080065000403f... (VID 12 -> 724, padding 3) name bridge ports 0x1102 (port 2) / 0x1103 (port 3). P's rows keep VID 10 / 12 (lan_ports' ext-VLAN sets), a LOCAL ME 171 (association 1) on mappers 0x1102 / 0x1103 translates per GEM with DISCARD defaults (gem_ports' US / DS ext-VLAN, ext_vlans), and the ports' ME 84 lists become {10, 724} / {12, 724} (tagging_filters, the bridge ports' filter references) - the programming W966 measured on the spare (case A: F1 / F2 hold, one upstream copy per service, per-source VID downstream). The r660 read-back's DUP_UPSTREAM / UNREACHABLE_RULE / NO_RETURN_PATH are gone; answers, upload, api, tables_other unchanged."
+  },
+  {
+   "rule": "D3",
+   "sessions": [
+    "2026-10-03_r605_pedro-live"
+   ],
+   "axes": [
+    "canon.lan_ports",
+    "canon.ext_vlans"
+   ],
+   "label": {
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 12",
+      "reaches": [
+       391
+      ],
+      "paths": 1,
+      "gem_frame": "12"
+     }
+    ],
+    "down": [
+     {
+      "gem": 391,
+      "frame": "vid 12",
+      "lan": 0,
+      "lan_frame": "12",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ]
+   },
+   "why": "W970 §4 D3 (SETTLED: delete): the Huawei recipe's ext-vlan-defaults step wrote PASS over the OLT's single- and double-tagged default DISCARD rows of ME 171 0x0001 (its recorded writes `meads 171 1 6 f8000000e8000000000f…` / `e8000000e8000000000f…`); with no recipe the OLT's own rows stand (spec-first). Only the LAN port's two ext-VLAN sets change; VID 12 (the household's internet) still goes both ways through GEM 391, the untagged rows are unchanged (frame walk of the build's end state = the golden's SERVICES). The r660 / r662 household sessions carry no such write and are SAME."
+  },
+  {
+   "rule": "R3+R7",
+   "sessions": [
+    "2026-10-26_r660_wacke_hostdown"
+   ],
+   "axes": [
+    "canon.lan_ports",
+    "canon.bridge_ports",
+    "canon.tagging_filters",
+    "canon.ext_vlans",
+    "bridges",
+    "tables_other",
+    "api"
+   ],
+   "label": {
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     },
+     {
+      "lan": 4,
+      "frame": "untagged",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "4015"
+     }
+    ],
+    "down": [
+     {
+      "gem": 261,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4015",
+      "lan": 4,
+      "lan_frame": "untagged"
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ]
+   },
+   "why": "TIMING, not a new behaviour (W961 R9; W970 §1.1 'when it runs'): this golden ran with the recipe OFF because the report's only read-back (tick 0, 30 s) predates the unit's recipe run (its syslog: 3 min later). The compile runs 1 s after the OLT's last write, so the build's end state carries R3 (a LOCAL ME 47 at the VEIP in bridge 1: the OLT made no UNI-side port) and R7 (tvlan 6:47 on a LOCAL ME 171 at P; mgmt_vlan 4015's IP-host port, ME 84 {4015} / 0x16, ME 171 association 3, ME 79) — the end state every other Wacke r660 VEIP session's golden holds: its frame walk equals 2026-10-23_r660_wacke_veip's golden walk line for line, and meets Wacke's working label (port_scoping/frame_walk/labels/2026-10-16_wacke_tr069_omcid__0252.json: VID 6 <-> 47, management 4015 terminated on LAN 4)."
+  },
+  {
+   "rule": "W995 G1 (multicast: subscriber, profile, delivered)",
+   "sessions": [
+    "2026-10-03_r605_pedro-live",
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-26_r660_sudo_c",
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_meo_jpatriarca"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[role=multicast].delivered",
+     "is": "yes"
+    },
+    {
+     "path": "services[role=multicast].igmp.profile",
+     "present": true
+    },
+    {
+     "path": "services[role=multicast].ds",
+     "present": true
+    }
+   ],
+   "why": "G.988 9.3.27 / 9.3.28 as omcid's msc_update realises them: the router's bridge port has a multicast subscriber (ME 310) whose profile exists and its handler bound a LAN port — the map now describes the multicast service (igmp{}, the ACL / filter VIDs downstream with the router side the profile's downstream control gives, the joins upstream) and judges it `yes` instead of the fixed `unknown`. Description only: msc_update programs the same either way. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G1"
+  },
+  {
+   "rule": "W995 G1 (multicast: no subscriber on the router's port)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-07_r621_wacke_veip",
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-26_r660_wacke_hostdown"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[role=multicast].delivered",
+     "is": "no"
+    },
+    {
+     "path": "services[role=multicast].igmp.subscriber",
+     "is": null
+    }
+   ],
+   "why": "The OLT set up no multicast subscriber (ME 310) for the router's bridge port, so no IGMP join is admitted: the map says `no` with that why, where the fixed `unknown` hid it (every ZTE line and Daniil's / tester2's). Description only. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G1"
+  },
+  {
+   "rule": "W995 G1 (multicast: a subscriber naming no profile)",
+   "sessions": [
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_sudo_b"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[role=multicast].delivered",
+     "is": "no"
+    },
+    {
+     "path": "services[role=multicast].igmp.profile",
+     "is": null
+    },
+    {
+     "path": "services[role=multicast].igmp.subscriber",
+     "present": true
+    }
+   ],
+   "why": "sudo's scrubbed reports: the replayed MIB holds the ME 310 but not the ME 309 its pointer names (mib2rec rebuilt it from a document without it), so msc_update has no profile to program — the map says so. Description only. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G1"
+  },
+  {
+   "rule": "W995 G1 (multicast: a multicast GEM port on no bridge)",
+   "sessions": [
+    "2026-10-11_anime4000_veip_2",
+    "2026-10-13_anime4000_veip_multivlan",
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-26_r660_anime4000_veip",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[bridge=null].delivered",
+     "is": "unknown"
+    },
+    {
+     "path": "services[bridge=null].igmp",
+     "present": true
+    },
+    {
+     "path": "services[bridge=null].ani.class",
+     "is": 281
+    }
+   ],
+   "why": "A multicast GEM IW TP (ME 281) that no bridge port names (anime4000's ALCL OLT, Micallan's stable session): listed as its own service mc:0x<281 instance>, `unknown` — before it was in no service at all. Description only. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G1"
+  },
+  {
+   "rule": "W995 G2 (downstream broadcast GEM port)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-11_anime4000_veip_2",
+    "2026-10-13_anime4000_veip_multivlan",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_anime4000_veip",
+    "2026-10-26_r660_sudo_b",
+    "2026-10-26_r660_sudo_c",
+    "2026-10-28_r660_meo_jpatriarca"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[role=broadcast].us",
+     "is": []
+    }
+   ],
+   "why": "A GEM IW TP of interworking option 6 is downstream only (G.988 9.2.4): no upstream VIDs; judged downstream against P's rows in force and its own filter (yes / no / unknown with no VLAN row), never the old fixed `unknown`. The assistant no longer counts it as an internet service. Description only. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G2"
+  },
+  {
+   "rule": "W995 G3 (a service of a UNI the module lacks)",
+   "sessions": [
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-26_r660_anime4000_veip"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[absent_uni=true].delivered",
+     "is": "no"
+    }
+   ],
+   "why": "anime4000's ALCL OLT builds bridge 0x0101 for UNI-1 = PPTP 0x0101, which this VEIP-layout module does not have: its services are marked absent_uni (the assistant raises no warning on them). Description only. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G3"
+  },
+  {
+   "rule": "W995 G4 (R6 single-port test before the shape test)",
+   "sessions": [
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-26_r660_sudo_c"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "conflicts",
+     "is": []
+    }
+   ],
+   "why": "sudo's CIG rows (untagged by ethertype -> VID 100, priority from DSCP, padding 2) name the only unicast port, which carries VID 100: R6 now tests that first and leaves the OLT's provisioning standing, without the five false conflicts the shape test reported. Nothing was placed before or after (canon SAME). W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G4"
+  },
+  {
+   "rule": "W998 G11 (a ME 78 holds the router point: decoded)",
+   "sessions": [
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[id=bp:0x0001].delivered",
+     "is": "yes"
+    },
+    {
+     "path": "services[id=bp:0x0001].us",
+     "is": [
+      {
+       "router_vid": 307,
+       "olt_vid": 307,
+       "pcp": null
+      }
+     ]
+    },
+    {
+     "path": "services[id=bp:0x0002].us",
+     "is": [
+      {
+       "router_vid": 3987,
+       "olt_vid": 3987,
+       "pcp": null
+      }
+     ]
+    },
+    {
+     "path": "services[id=bp:0x0003].us",
+     "is": [
+      {
+       "router_vid": 3988,
+       "olt_vid": 3988,
+       "pcp": null
+      }
+     ]
+    },
+    {
+     "path": "services[id=bp:0x0003].ds",
+     "is": [
+      {
+       "olt_vid": 3988,
+       "router_vid": 3988
+      }
+     ]
+    },
+    {
+     "path": "services[id=bp:0x0002].delivered",
+     "is": "yes"
+    },
+    {
+     "path": "services[id=bp:0x0003].delivered",
+     "is": "yes"
+    }
+   ],
+   "why": "Micallan's Huawei line: no ME 171, a ME 78 0x0101 at the router point holding LAN 0's VLAN operation slot. The replay feeds it all-zero (its body is in no recording: association 0 = PPTP 0x0101, upstream and downstream 'as is', G.988 9.3.12), so frames cross P unchanged: each GEM port's own VID (307 / 3987 / 3988, op 4: untagged discarded) that P's bridge port {307, 3987, 3988} also admits, yes - before: unknown, 'no row of the router point's ext-VLAN reaches it'. Description only. Why r660 refused the OLT's real body (result 3) stays open (G11 c). W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W998 G11"
+  },
+  {
+   "rule": "W998 G10 (Ethertype-filtered rows are one entry each)",
+   "sessions": [
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-26_r660_sudo_c"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[id=bp:0x1102].us[ethertype=ipv4].olt_vid",
+     "is": 100
+    },
+    {
+     "path": "services[id=bp:0x1102].us[ethertype=pppoe].olt_vid",
+     "is": 100
+    },
+    {
+     "path": "services[id=bp:0x1102].us[ethertype=arp].olt_vid",
+     "is": 100
+    },
+    {
+     "path": "services[id=bp:0x1102].us[ethertype=ipv6].olt_vid",
+     "is": 100
+    }
+   ],
+   "why": "sudo's CIG rows tag untagged IPoE / PPPoE / ARP / IPv6 frames (G.988 9.3.13 filter Ethertype 1-4) with VID 100: the map listed one 'untagged > 100'; each row is now its own us[] entry naming its Ethertype. Description only. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W998 G10"
+  },
+  {
+   "rule": "W998 G7 (P's passing single-tagged default: tester2 / Daniil's VEIP lines)",
+   "sessions": [
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-15_daniil_run2",
+    "2026-10-23_r660_daniil_veip"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[id=bp:0x1801].us[router_vid=untagged].olt_vid",
+     "is": 2007
+    },
+    {
+     "path": "services[id=bp:0x1801].us[router_vid=2007].olt_vid",
+     "is": 2007
+    },
+    {
+     "path": "services[id=bp:0x1801].ds",
+     "is": [
+      {
+       "olt_vid": 2007,
+       "router_vid": "untagged"
+      }
+     ]
+    },
+    {
+     "path": "services[id=bp:0x2820].ds[olt_vid=any].router_vid",
+     "is": "any"
+    }
+   ],
+   "why": "P's default rule for single-tagged frames ends as a PASS on these VEIP lines (f8000000e8000000000f0000000f0000; on the PPTP twins the OLT overrides it with a discard): a router frame tagged 2007 crosses P unchanged and the mapper's filter takes it - the map adds 2007 > 2007 upstream (downstream 2007 stays the untagged row's: its inverse takes it back); the broadcast port, with no filter, gets 'any' downstream. Description only. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W998 G7"
+  },
+  {
+   "rule": "W998 G7 (P's passing single-tagged default: sudo's scrubbed reports)",
+   "sessions": [
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_sudo_b"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[id=bp:0x1102].delivered",
+     "is": "yes"
+    },
+    {
+     "path": "services[id=bp:0x1102].us",
+     "is": [
+      {
+       "router_vid": 100,
+       "olt_vid": 100,
+       "pcp": null
+      }
+     ]
+    },
+    {
+     "path": "services[id=bp:0x110b].delivered",
+     "is": "yes"
+    },
+    {
+     "path": "services[id=bp:0x110b].us",
+     "is": []
+    }
+   ],
+   "why": "sudo's scrubbed reports leave P's ME 171 with its three default rows only (the replayed MIB: the OLT's rows were scrubbed, W961 limit 3), and the single-tagged default passes: tagged 100 crosses P unchanged to the port that filters 100 - yes, where it was unknown; the broadcast port downstream likewise. Description of the replayed MIB, not of sudo's real line. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W998 G7"
+  },
+  {
+   "rule": "W1010 (Service Map local: where each setting stands)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-03_r605_pedro-live",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-07_r621_wacke_veip",
+    "2026-10-11_anime4000_veip_2",
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-12_fs_r647",
+    "2026-10-13_anime4000_veip_multivlan",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-24_daniil_friend_cn",
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_anime4000_veip",
+    "2026-10-26_r660_sudo_b",
+    "2026-10-26_r660_sudo_c",
+    "2026-10-26_r660_wacke_hostdown",
+    "2026-10-27_r660_anime4000_oltstick",
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_meo_jpatriarca",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "local.refused",
+     "is": []
+    },
+    {
+     "path": "local.mgmt_placed",
+     "present": true
+    },
+    {
+     "path": "local.mgmt_why",
+     "present": true
+    }
+   ],
+   "why": "W1010 (W1009 CONFLICT rows uvlan / tvlan / mgmt_vlan): the Service Map's local section says per setting whether it is IN FORCE and why (untag / tvlan[] gain why + carried; mgmt_placed, mgmt_why and refused[] are new members of every map - null / [] where nothing is set). Description only: no programming moves for a session without a local setting"
+  },
+  {
+   "rule": "W1010 (PVID in force and carried)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "local.untag.placed",
+     "is": true
+    },
+    {
+     "path": "local.untag.carried",
+     "is": "yes"
+    },
+    {
+     "path": "local.untag.why",
+     "present": true
+    }
+   ],
+   "why": "W1010: the PVID 2007 row is in force on the OLT's own ME 171 at the router point and service bp:0x1801 (GEM 540) carries VLAN 2007 (its golden's services: untagged -> 2007 delivered yes); the OLT's ME 171 is kept, no programming moves"
+  },
+  {
+   "rule": "W1010 OMCID-FIX(local ext-vlan untagged default)",
+   "sessions": [
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-07_r621_wacke_veip"
+   ],
+   "axes": [
+    "canon.lan_ports",
+    "canon.ext_vlans",
+    "service_map"
+   ],
+   "label": {
+    "_label": "Wacke's internet: router VLAN 6 <-> provider 47 on GEM 261 (the end state every Wacke golden holds; ISSUE_604)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     }
+    ],
+    "down": [
+     {
+      "gem": 261,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ]
+   },
+   "map": [
+    {
+     "path": "local.tvlan[0].placed",
+     "is": true
+    },
+    {
+     "path": "local.tvlan[0].carried",
+     "is": "yes"
+    },
+    {
+     "path": "services[id=bp:0x0101].delivered",
+     "is": "yes"
+    }
+   ],
+   "why": "W1010 (G.988 9.3.13; W1009's INFERENCE confirmed from omcid_place.c place_intent_rows): the OLT made no ME 171 at the router point, so the translation 6:47 lives on the module's LOCAL ME 171, whose untagged default vi_core.c's template had overwritten with a DISCARD - the router's untagged frames, which crossed the point unchanged before the setting, were dropped. Now the three defaults stand (untagged frames pass unchanged; no PVID is set): only the LOCAL ext-VLAN's untagged rule changes (canon.ext_vlans), the Service Map's model holds the defaults; VID 6 <-> 47 on GEM 261 is unchanged (label) — canon.lan_ports moves with it only by NAME: the LAN port's ingress names its ext-VLAN entry by content (corpus_run canon), and that entry's untagged rule changed (gate run W1010 corpus1: [0].ingress.index ev:396033ec85 -> ev:b6cb5813ed, nothing else of the port)"
+  },
+  {
+   "rule": "W1010 OMCID-FIX(local ext-vlan untagged default) + management VLAN",
+   "sessions": [
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-26_r660_wacke_hostdown"
+   ],
+   "axes": [
+    "canon.lan_ports",
+    "canon.ext_vlans",
+    "service_map"
+   ],
+   "label": "port_scoping/frame_walk/labels/2026-10-16_wacke_tr069_omcid__0252.json",
+   "map": [
+    {
+     "path": "local.tvlan[0].placed",
+     "is": true
+    },
+    {
+     "path": "local.tvlan[0].carried",
+     "is": "yes"
+    },
+    {
+     "path": "local.mgmt_placed",
+     "is": true
+    },
+    {
+     "path": "local.mgmt_delivered",
+     "is": true
+    }
+   ],
+   "why": "W1010: as the row above (the LOCAL ME 171 at the router point keeps G.988 9.3.13's untagged default: the router's untagged frames pass, tvlan 6:47 only), on Wacke's sessions with management VLAN 4015; the management port's own LOCAL ME 171 (association 3) is unchanged - its untagged row is the 4015 rule. Wacke's working label: VID 6 <-> 47, 4015 terminated on LAN 4 — canon.lan_ports moves with it only by NAME: the LAN port's ingress names its ext-VLAN entry by content (corpus_run canon), and that entry's untagged rule changed (gate run W1010 corpus1: [0].ingress.index ev:396033ec85 -> ev:b6cb5813ed, nothing else of the port)"
+  },
+  {
+   "rule": "W1010 (translation not in force: ME 78)",
+   "sessions": [
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "local.tvlan[0].placed",
+     "is": false
+    },
+    {
+     "path": "local.tvlan[0].carried",
+     "is": null
+    },
+    {
+     "path": "local.tvlan[2].placed",
+     "is": false
+    }
+   ],
+   "why": "W1010: Micallan's three translation pairs are not in force (the OLT's ME 78 holds LAN 0's VLAN slot): each says so in why, carried null; nothing placed, nothing moves"
+  }
+ ]
+}

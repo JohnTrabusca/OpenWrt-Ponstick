@@ -1,0 +1,125 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* omcid_fwver.h — the VERSION of an OLT-pushed software image, read from a format stock2's store does not know (TASKS #622
+ * follow-up 2026-10-17, DECISIONS D36: "allow the download to run, to analize the firmware sent and for instance fake the
+ * firmware version on the next boot"). PURE tier (host + mips): no file, no syscall — every byte comes through a read callback:
+ * the STREAM's (omcid_fwver_stream_*, below: the bytes held as the download passes, W850 2026-10-22) or the daemon's read-only
+ * pread of the kept RAM capture (omcid_sys_swdl.c).
+ *
+ * The readers, in the order omcid_me_swimage.c tries them at End (PRETEND mode only):
+ *   1. a MIPS uImage (magic 0x27051956, arch 5) — stock2's own store rule, its version the 14 bytes at size - 142
+ *      (omcid_me_swimage.c store_check: unchanged, it needs no capture);
+ *   2. a CRAMFS (this file): the superblock magic 0x28cd3d45 in EITHER byte order, at any 4-aligned offset of the image's
+ *      first 4 KiB (a bare filesystem, or one inside a container: a tar member, a uImage, a vendor header — the rule of the
+ *      tester's own extractor, unpacked/fw_compat/sudo_swver_extractor, read not run), then the path /etc/sys.cfg, its
+ *      zlib blocks inflated (config_onu's co_inflate), then its first `SWVER=` line — the version a CIG / Nokia-ALU ONT
+ *      reports in ME 7 (port_scoping/isp_compat/SUDO_REALTEK_FIRMWARE_2026-10-17.md §1, §3);
+ *   3. anything else: the format is unknown and no version is read.
+ *
+ * ⛔ THE INPUT IS THE OLT'S. Every offset, size and name length below is bounded before it is used; no recursion (the path
+ * is two fixed components; a symlink is not followed); at most OMCID_FWVER_CFG_MAX inflated bytes, OMCID_FWVER_DIR_MAX
+ * directory entries per directory and OMCID_FWVER_READ_MAX bytes fetched in all; every failure is a value (`why`), never a
+ * crash — a malformed or truncated cramfs reads as "no version". Nothing here writes or executes anything (poisoned in the .c).
+ */
+#ifndef OMCID_FWVER_H
+#define OMCID_FWVER_H
+
+#include "omcid.h"
+#include "base/base.h"
+
+#define OMCID_FWVER_SCAN       4096u          /* the cramfs magic is looked for in the image's first 4 KiB, 4-aligned */
+#define OMCID_FWVER_BLOCK      4096u          /* cramfs's data block (mkcramfs's PAGE_SIZE) */
+#define OMCID_FWVER_COMP_MAX   8192u          /* one compressed block, at most (zlib's worst case for 4 KiB is ~4.1 KiB) */
+#define OMCID_FWVER_CFG_MAX    (128u * 1024u) /* /etc/sys.cfg, inflated, at most (the tester's image: 16,296 bytes) */
+#define OMCID_FWVER_DIR_MAX    4096u          /* entries looked at per directory */
+#define OMCID_FWVER_READ_MAX   (4u * 1024u * 1024u)   /* bytes fetched through the callback, in all */
+#define OMCID_FWVER_LEN        14u            /* ME 7's version attribute: a longer SWVER is not used */
+
+/* the format the End recognised (sw_download.image_format) */
+#define OMCID_FWVER_FMT_NONE    0u   /* not looked at yet */
+#define OMCID_FWVER_FMT_UIMAGE  1u   /* "uimage": a MIPS uImage, stock2's store check passes */
+#define OMCID_FWVER_FMT_CRAMFS  2u   /* "cramfs": a cramfs superblock (magic + "Compressed ROMFS") in the first 4 KiB */
+#define OMCID_FWVER_FMT_UNKNOWN 3u   /* "unknown": neither (a uImage of another arch included: its header is in `uimage`) */
+/* where the version came from (sw_download.version_source) */
+#define OMCID_FWVER_SRC_NONE           0u
+#define OMCID_FWVER_SRC_UIMAGE_TRAILER 1u   /* "uimage_trailer": the 14 bytes at size - 142 (stock2 0x440e04) */
+#define OMCID_FWVER_SRC_CRAMFS_SYSCFG  2u   /* "cramfs_sys_cfg": /etc/sys.cfg's SWVER= line */
+/* why no version was read (sw_download.version_why; the words: omcid_fwver_why_name / _text) */
+#define OMCID_FWVER_WHY_NONE       0u
+#define OMCID_FWVER_WHY_NOT_KEPT   1u   /* "not_kept": the bytes are not in RAM, a cramfs cannot be read */
+#define OMCID_FWVER_WHY_NO_FORMAT  2u   /* "no_known_format": neither a MIPS uImage nor a cramfs */
+#define OMCID_FWVER_WHY_CRAMFS_BAD 3u   /* "cramfs_malformed": a superblock, inode or block pointer out of rule */
+#define OMCID_FWVER_WHY_TRUNCATED  4u   /* "truncated": the cramfs reaches past the image's end */
+#define OMCID_FWVER_WHY_NO_SYSCFG  5u   /* "no_sys_cfg": /etc/sys.cfg absent (or /etc, sys.cfg not a directory / file) */
+#define OMCID_FWVER_WHY_SYSCFG_BAD 6u   /* "sys_cfg_unreadable": too large, or a block that does not inflate to its size */
+#define OMCID_FWVER_WHY_NO_SWVER   7u   /* "no_swver": no SWVER= line */
+#define OMCID_FWVER_WHY_SWVER_LONG 8u   /* "swver_too_long": its value is longer than ME 7's 14 bytes */
+#define OMCID_FWVER_WHY_READ_ERROR 9u   /* "read_error": the capture file could not be read */
+#define OMCID_FWVER_WHY_LIMIT      10u  /* "limit": a bound was hit (entries, bytes fetched, the stream's ranges) */
+#define OMCID_FWVER_WHY_PASSED     11u  /* "stream_passed": on the stream, a byte the reader needed had gone by unheld (a cramfs
+                                           whose sys.cfg lies before the directory naming it, past the head) — and no copy */
+
+struct omcid_fwver {
+	u8   format;                  /* OMCID_FWVER_FMT_* */
+	u8   source;                  /* OMCID_FWVER_SRC_* (NONE: no version) */
+	u8   why;                     /* OMCID_FWVER_WHY_* (NONE when a version was read) */
+	bool cramfs;                  /* a cramfs superblock was found: the four fields below */
+	bool big_endian;
+	u32  offset;                  /* the superblock's offset in the image */
+	u32  fs_size;                 /* its size field (the filesystem's length: > the image's = a truncated push) */
+	u32  files;                   /* its fsid.files */
+	u8   version[OMCID_FWVER_LEN];   /* NUL-padded */
+};
+
+/* the bytes of the image: up to n at offset off into buf; returns the count (short only at the image's end), < 0 an error */
+typedef long (*omcid_fwver_read_fn)(void *user, u32 off, u8 *buf, u32 n);
+
+/* reader 2: look for a cramfs in an image of `size` bytes and read /etc/sys.cfg's SWVER. Fills *r (format CRAMFS or
+ * UNKNOWN, source CRAMFS_SYSCFG with the version, or the why); true when a version was read. rd NULL = WHY_NOT_KEPT. */
+bool omcid_fwver_cramfs(omcid_fwver_read_fn rd, void *user, u32 size, struct omcid_fwver *r);
+
+/* ================================================================================ reader 2 ON THE STREAM (W850, 2026-10-22)
+ * The version is read while the download runs, from a bounded window — not from the kept copy, which the memory rule may refuse
+ * at the Start or drop mid-way (omcid_swimage.h): the same reader as omcid_fwver_cramfs (byte for byte the same checks and
+ * bounds), its reads served from
+ *   · the HEAD: the image's first OMCID_FWVER_HEAD bytes, always held — the superblock scan (4 KiB + 76) and, in mkcramfs's
+ *     layout, the root directory (the tester's image: every directory entry in its first 15,300 bytes);
+ *   · RANGES, held from the moment the reader asks for them, as they pass: a directory's entries, sys.cfg's block-pointer table,
+ *     its compressed blocks (the tester's image: 16 + 6,929 bytes at 3,379,464) — at most OMCID_FWVER_RANGES of them and
+ *     OMCID_FWVER_ARENA bytes in all.
+ * mkcramfs writes every directory's entries after its parent's and every file's data after all directories, so each range the
+ * reader asks for lies AHEAD of the stream when it asks; a layout that points back past the head ends in why "stream_passed"
+ * (the End then tries the kept copy, when there is one). Memory: this struct, ~48 KiB, whatever the image size; its two buffers
+ * are touched only when a download runs. */
+#define OMCID_FWVER_HEAD    (16u * 1024u)
+#define OMCID_FWVER_ARENA   (32u * 1024u)
+#define OMCID_FWVER_RANGES  16u
+#define OMCID_FWVER_STREAM_READ   1u    /* done: a version */
+#define OMCID_FWVER_STREAM_FAILED 2u    /* done: no version (res.why) */
+struct omcid_fwver_stream {
+	u32  size;                    /* the image's declared size */
+	u32  pos;                     /* bytes fed */
+	u32  run_at;                  /* the reader runs again when pos reaches it */
+	u8   done;                    /* 0 running, OMCID_FWVER_STREAM_READ / _FAILED */
+	bool pending, passed, limit;  /* the last run: waited for bytes not yet fed / needed bytes gone / out of room */
+	u32  need;                    /* the last run: the end of the bytes it waits for */
+	u32  runs;                    /* runs of the reader (information) */
+	u32  nr, used;                /* ranges held, arena bytes used */
+	struct { u32 off, len, at; } r[OMCID_FWVER_RANGES];
+	struct omcid_fwver res;       /* the last run's result */
+	u8   head[OMCID_FWVER_HEAD];
+	u8   arena[OMCID_FWVER_ARENA];
+};
+/* a new download of `size` bytes */
+void omcid_fwver_stream_init(struct omcid_fwver_stream *s, u32 size);
+/* the download's next n bytes, in order (bytes past the declared size are ignored) */
+void omcid_fwver_stream_feed(struct omcid_fwver_stream *s, const u8 *p, u32 n);
+/* at the End: fills *r as omcid_fwver_cramfs does over the same bytes; true when a version was read */
+bool omcid_fwver_stream_result(struct omcid_fwver_stream *s, struct omcid_fwver *r);
+
+/* the format / source / why as the document's words (NULL for NONE) and the why in words for a log line */
+const char *omcid_fwver_format_name(u8 f);
+const char *omcid_fwver_source_name(u8 s);
+const char *omcid_fwver_why_name(u8 w);
+const char *omcid_fwver_why_text(u8 w);
+
+#endif /* OMCID_FWVER_H */

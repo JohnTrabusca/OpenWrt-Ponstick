@@ -1,0 +1,191 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "0c430465",
+  "run": "/home/pedro/ma5671a_scratch_keep/agents/W995/base/run",
+  "why": "W995 G12: the Service Map axis pinned from 0c430465's omcid (the corpus gate's whole run, before any W995 map change)"
+ },
+ "service_map": {
+  "conflicts": [],
+  "lan": {
+   "bridge": 1,
+   "port": 2305,
+   "rule": "R1"
+  },
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_vid": null,
+   "tvlan": [],
+   "untag": {
+    "olt_vid": 2007,
+    "placed": true,
+    "router_vid": "untagged"
+   }
+  },
+  "overlay": [
+   {
+    "attr": 6,
+    "class": 171,
+    "inst": 2305,
+    "note": "uvlan",
+    "op": "row",
+    "rule": "R7"
+   }
+  ],
+  "router_point": {
+   "class": 11,
+   "inst": 257
+  },
+  "services": [
+   {
+    "ani": {
+     "class": 130,
+     "inst": 1,
+     "me47": 6145,
+     "port_num": 4
+    },
+    "bridge": 1,
+    "delivered": "yes",
+    "ds": [
+     {
+      "olt_vid": 2007,
+      "router_vid": "untagged"
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 1,
+      "direction": "both",
+      "id": 540,
+      "pbits": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "queue": {
+       "inst": 32782,
+       "policy": "weighted",
+       "priority": 6,
+       "weight": 1
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 308,
+       "inst": 32769
+      }
+     }
+    ],
+    "gems": [
+     540
+    ],
+    "id": "bp:0x1801",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [
+     {
+      "olt_vid": 2007,
+      "pcp": 0,
+      "router_vid": "untagged"
+     }
+    ],
+    "why": "reachable from the router point both ways"
+   },
+   {
+    "ani": {
+     "class": 266,
+     "inst": 32,
+     "me47": 10272,
+     "port_num": 2
+    },
+    "bridge": 1,
+    "delivered": "unknown",
+    "ds": [
+     {
+      "olt_vid": 1,
+      "router_vid": 1
+     },
+     {
+      "olt_vid": 2007,
+      "router_vid": "untagged"
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 32,
+      "direction": "down",
+      "id": 4094,
+      "pbits": [],
+      "queue": null,
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": null
+     }
+    ],
+    "gems": [
+     4094
+    ],
+    "id": "bp:0x2820",
+    "mc": false,
+    "role": "broadcast",
+    "rules": [],
+    "us": [
+     {
+      "olt_vid": 1,
+      "pcp": null,
+      "router_vid": 1
+     },
+     {
+      "olt_vid": 2007,
+      "pcp": 0,
+      "router_vid": "untagged"
+     }
+    ],
+    "why": "broadcast forwarding is not placed by R1-R7"
+   },
+   {
+    "ani": {
+     "class": 281,
+     "inst": 31,
+     "me47": 12319,
+     "port_num": 3
+    },
+    "bridge": 1,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 31,
+      "direction": "down",
+      "id": 4095,
+      "pbits": [],
+      "queue": null,
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": null
+     }
+    ],
+    "gems": [
+     4095
+    ],
+    "id": "bp:0x301f",
+    "mc": true,
+    "role": "multicast",
+    "rules": [],
+    "us": [],
+    "why": "multicast forwarding is not placed by R1-R7"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "v": 1
+ },
+ "session": "2026-10-15_daniil_run1"
+}

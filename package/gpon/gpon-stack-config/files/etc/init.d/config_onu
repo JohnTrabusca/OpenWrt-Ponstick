@@ -1,0 +1,51 @@
+#!/bin/sh /etc/rc.common
+
+START=23
+STOP=15
+USE_PROCD=1
+
+# ⭐ #CLONE-DELTA(one Save & Apply transaction) TASKS #621 Step 4 (W798; DESIGN_NATIVE_CONFIG §5 Step 4; DEVIATIONS §G
+#    "one Save & Apply transaction"): a LuCI Save & Apply is ONE config_onu run. This service carries its OWN procd triggers —
+#    a config.change of gpon, network or sfp_pins runs `config_onu reload` (procd folds the events of one Save into one run:
+#    the command is keyed by its argv) — and the reload RECONCILES in a fixed order: persist (the U-Boot env / EEPROM anchors)
+#    -> the driver knobs (rx_los both halves and the LOS / TX pins, ignore_rx_loss, the O1 / LAN watchdogs, the LAN policer,
+#    the LCT MAC filter, the LCT VLAN) -> ONE `ubus call omcid reload` (the VLAN recipe request after it went with the recipe executor,
+#    TASKS #672) (omci-utils-ng src/config_onu/config_onu.c, co_knobs.c).
+#    Retired with it: stock2's baseline (`uci show gpon; uci show network` into /tmp/config.orig at start and after every
+#    reload, `diff -u` against it — reconcile compares with the TARGET, never with an earlier copy of the file), the triggers
+#    /etc/init.d/lan_link_mode registered for this script since W534 (its own reload went too), /etc/init.d/iop (the recipe
+#    run, now phase 4) and onu.sh's three extra commands (phase 2). stock2's dead `service_triggers` (a non-procd script's,
+#    never registered: W535 C1) is this one now, alive.
+#    The other triggers of a gpon commit stay independent and their order is free (config_onu.c, the reload's phases): omci_ngd's
+#    and the monitor's HUP (their own scripts), and omci_ngd's sfp_reload on sfp_eeprom (the EEPROM monitor's reload, TASKS #657
+#    C6). Phase 4 asks omcid (`ubus call omcid recipe.request`, TASKS #632 N2.3), not omci_ngd, so no HUP has to run first.
+
+# #CLONE-DELTA(native bring-up) (TASKS #657 step B, W888 / W898 F9; DEVIATIONS §G "native bring-up"): the service stays (S23,
+#    K15): its triggers, its reload (the Save & Apply transaction) and its stop are unchanged; only `config_onu init` left
+#    start_service — /etc/init.d/gpon's chain (`config_onu boot chain`, S21) runs it at its old place (after recover_goi /
+#    omci_memory, before optic / onu). Stopping or disabling /etc/init.d/gpon therefore never removes Save & Apply.
+start_service() {
+	return 0
+}
+
+stop_service() {
+	config_onu init
+	local update_goi=`uci -q get gpon.goi.overwrite`
+	if [ "$update_goi" == "1" ]; then
+		config_onu update
+	fi
+}
+
+reload_service() {
+	config_onu reload
+}
+
+restart() {
+	reload_service
+}
+
+service_triggers() {
+	procd_add_config_trigger "config.change" "gpon" /etc/init.d/config_onu reload
+	procd_add_config_trigger "config.change" "network" /etc/init.d/config_onu reload
+	procd_add_config_trigger "config.change" "sfp_pins" /etc/init.d/config_onu reload
+}

@@ -1,0 +1,26 @@
+{
+ "about": "W860: the attribute names stock2's omcid CUT at its name field, with the full name the MIB page and omci_mib --text show instead (me751.json `g988_attrs`, gen_me_table.py). omcid's own names stay as they are everywhere else: its meg prints them, mib.uc's layout.table check compares them, assist_test.py and the rules loader key on them.",
+ "width": 25,
+ "width_src": "DATA: the longest attribute name and the longest class name in stock2's omcid tables are both 25 characters (omcid751_me.json, every record medesc.py reads: 698 attribute names, 99 class names); Lantiq omcid 4.5.0 src/omci_self_desc.h `#define DESC_MAX_NAME_LEN 25` (\"A 25 byte mnemonic tag for the attribute\", `char name[DESC_MAX_NAME_LEN]` in struct me_attr_desc and struct me_desc). A name cut by that width is therefore exactly 25 characters long, and every such name must be in `cut`, `whole` or `unsourced` below (gen_me_table.py refuses otherwise).",
+ "cut": {
+  "5": {"2": {"omcid": "Expected plug-in unit typ", "full": "Expected plug-in unit type",
+   "src": "DATA: Lantiq omcid 4.5.0 src/me/omci_cardholder.c (md5 d177b54b8e9f83406e0bc11d7ad91451, external_repos/MrLenin_8311-lantiq-firmware and binlex-ar_openwrt-falcon-gpon identical) line 98, the comment `/* 2. Expected plug-in unit type */` on the very ATTR_ENUM(\"Expected plug-in unit typ\", …) literal; Realtek mib_Cardholder.so (unpacked/fw_compat/rtl/M110-M110_sfp_ODI_240408, md5 83c4fd2917aae3d185b7e527f78b54c3) \"Expected Plug-in unit Type\""}},
+  "133": {"1": {"omcid": "Restore power timer reset", "full": "Restore power timer reset interval",
+   "src": "DATA: Realtek mib_OnuPwrShedding.so (unpacked/fw_compat/rtl/M110-M110_sfp_ODI_240408, md5 4bcbd3f0d1c194f409ec77ec40300074) \"Restore power timer reset interval\"; Lantiq omcid 4.5.0 src/me/omci_onu_power_shedding.c (md5 6ea14350037e5abbb44ffd7bae4e291e) line 430, `/* 1. Restore Power Timer Reset Interval */` on ATTR_UINT(\"Restore power timer reset\", …)"}},
+  "296": {"16": {"omcid": "Packets 1024 - 1518 octet", "full": "Packets 1024 - 1518 octets",
+   "src": "DATA: omcid's own text with its last letter restored, in the style of its sibling attribute 15 \"Packets 512 - 1023 octets\" (the orchestrator's call: one panel, one style); the plural from Lantiq omcid 4.5.0 gpon_omci_api-4.5.0/include/me/omci_api_ethernet_pmhd3.h (md5 69a1d3e2cfdfa1b08f99f149a050f60b) `\\param[out] cnt1518_octets_packets Packets 1024 to 1518 octets`"}},
+  "321": {"16": {"omcid": "Packets 1024 - 1518 octet", "full": "Packets 1024 - 1518 octets",
+   "src": "DATA: omcid's own text with its last letter restored, in the style of its sibling attribute 15 \"Packets 512 - 1023 octets\" (the orchestrator's call: one panel, one style); the plural from Lantiq omcid 4.5.0 gpon_omci_api-4.5.0/include/me/omci_api_ethernet_ds_pmhd.h (md5 ba6acae339140fa47901741f06d10523) `\\param[out] cnt1518_octets_packets Packets 1024 to 1518 octets`"}},
+  "322": {"16": {"omcid": "Packets 1024 - 1518 octet", "full": "Packets 1024 - 1518 octets",
+   "src": "DATA: omcid's own text with its last letter restored, in the style of its sibling attribute 15 \"Packets 512 - 1023 octets\" (the orchestrator's call: one panel, one style); the plural from Lantiq omcid 4.5.0 gpon_omci_api-4.5.0/include/me/omci_api_ethernet_us_pmhd.h (md5 91db52851275023081fe8bbd6de05a7c) `\\param[out] cnt1518_octets_packets Packets 1024 to 1518 octets`"}}
+ },
+ "whole": {
+  "296": {"15": {"omcid": "Packets 512 - 1023 octets", "src": "DATA: omci_api_ethernet_pmhd3.h (above) `Packets 512 to 1023 octets` — the same words; nothing cut"}},
+  "321": {"15": {"omcid": "Packets 512 - 1023 octets", "src": "DATA: omci_api_ethernet_ds_pmhd.h (above) `Packets 512 to 1023 octets` — the same words; nothing cut"}},
+  "322": {"15": {"omcid": "Packets 512 - 1023 octets", "src": "DATA: omci_api_ethernet_us_pmhd.h (above) `Packets 512 to 1023 octets` — the same words; nothing cut"}},
+  "341": {"6": {"omcid": "Transmitted payload bytes", "src": "DATA: Lantiq omcid 4.5.0 src/me/omci_gem_port_network_ctp_pmhd.c (md5 c53c943990070abf023d3d99f1a8ab5c) line 180 `/* 6. Transmitted payload bytes */`; Realtek mib_GemPortNetworkCtpPMHD.so \"Transmitted payload bytes\""}}
+ },
+ "unsourced": {
+  "349": {"7": {"omcid": "Invalid signature counter", "why": "INFERENCE: ends on a whole word; no source in the tree gives ME 349's attribute 7 a longer name (G.988's text is not in the tree; hw_official_me.json and the sc_me tables are the same 25-character Lantiq table) — kept as omcid has it"}}
+ }
+}

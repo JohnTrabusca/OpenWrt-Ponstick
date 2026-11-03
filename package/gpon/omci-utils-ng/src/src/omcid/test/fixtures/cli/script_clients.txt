@@ -1,0 +1,30 @@
+# The command line's CLIENTS against the REAL daemon (TASKS #375, the external interfaces): each @run executes a MIPS client
+# inside the daemon's chroot (PPTP template, -o 160 -g1, cli_xdiff's set-up). W914 (TASKS #658 D3: omcid has ONE transport): a
+# client stock2 ships runs as stock2's OWN ELF on stock2's side (its FIFO pipe) and as OURS on ours (omcid's ubus method `cli`
+# through the image's ubus CLI), so each step compares the vendor's command line AND daemon with ours.
+# Run from omci-utils-ng/ after `make TOOLCHAIN=…`:
+#   python3 src/omcid/test/cli_xdiff.py --script src/omcid/test/fixtures/cli/script_clients.txt --ours build/mips/omcid_xdiff
+# Every step must be equal: the client's exit code and output, the OMCI frames and the driver calls the daemon made.
+
+# ---- omci_pipe (a person; the monitor's debug script: md / mda)
+@run build/mips/omci_pipe md
+@run build/mips/omci_pipe 0 md
+@run build/mips/omci_pipe meadg 256 0 1
+@run build/mips/omci_pipe meadg 2 0 1
+@run build/mips/omci_pipe meg 2 0
+@run build/mips/omci_pipe managed_entity_attr_data_get 257 0 1
+@run build/mips/omci_pipe action_timeout_get
+@run build/mips/omci_pipe meadg 131 0 1
+@run build/mips/omci_pipe meadg 45 1 1
+@run build/mips/omci_pipe mda
+
+# ---- omci_simulate: a replay log of two OLT Gets (ONU data attr 1 = the MIB data sync; ONU-G attr 5) — the frames reach
+# the daemon through rmr, its responses go upstream
+@put /tmp/onu_control.log b"rx|0|0|0|0|0|0|b3 e1 49 0a 00 02 00 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\nrx|0|0|0|0|0|0|b3 e2 49 0a 01 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n"
+@run build/mips/omci_simulate /tmp/onu_control.log
+meadg 2 0 1
+action_timeout_get
+
+# (W914: omci_simulate_sh left with W908, and vlan_injector is since TASKS #647 / N2.2 a front end of omcid's own recipe
+#  executor — stock2's omcid cannot answer it; the executor's comparison with stock2's vlan_injector is
+#  src/vlan_me/sbx/vlan_sbx.py and tools/omcid_exec_diff/recipe_xdiff.py.)

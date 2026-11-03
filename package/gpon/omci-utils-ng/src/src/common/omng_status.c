@@ -1,0 +1,212 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* omng_status.c — the common status envelope (omng_status.h). */
+#include "omng_status.h"
+#include "str/str.h"
+#include "io/io.h"
+#include "mono/mono.h"
+#include <string.h>
+#include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+static void json_u4(strbuf *sb, u32 v)
+{
+	static const char hx[] = "0123456789abcdef";
+	char e[6] = { '\\', 'u', hx[(v >> 12) & 15], hx[(v >> 8) & 15], hx[(v >> 4) & 15], hx[v & 15] };
+	sb_putn(sb, e, 6);
+}
+
+/* A JSON string, always printable ASCII (the D12 strippers and the golden files rely on it). TASKS #501, 2026-09-30: a
+ * well-formed UTF-8 sequence becomes the \u escape of its CODE POINT (a surrogate pair above U+FFFF) — before, every byte
+ * >= 0x7f was escaped on its own as \u00XX (Latin-1), so an em-dash reached every consumer as "â\x80\x94". A byte that is
+ * not part of a well-formed sequence (overlong, surrogate, beyond U+10FFFF, truncated, a stray continuation byte) keeps the
+ * old \u00XX, so binary junk reads exactly as before. */
+static inline bool json_plain(u8 c)
+{
+	return c >= 0x20 && c < 0x7f && c != '"' && c != '\\';
+}
+
+void omng_json_strn(strbuf *sb, const char *s, u32 n)
+{
+	sb_putc(sb, '"');
+	for (u32 i = 0; i < n && s[i]; ) {
+		u8 c = (u8)s[i];
+		if (json_plain(c)) {                     /* r626 (W713 P5): a run of plain bytes in ONE append */
+			u32 j = i + 1;
+			while (j < n && json_plain((u8)s[j])) j++;
+			if (!sb->overflow && j - i <= sb->cap - 1 - sb->len) {
+				sb_putn(sb, s + i, j - i);
+				i = j;
+				continue;
+			}
+			/* it does not fit: byte by byte, so even a cut document holds exactly what it held before r626 */
+			for (; i < j; i++) sb_putc(sb, s[i]);
+			continue;
+		}
+		if (c == '"' || c == '\\') {
+			sb_putc(sb, '\\');
+			sb_putc(sb, (char)c);
+			i++;
+			continue;
+		}
+		if (c >= 0x20 && c < 0x7f) {
+			sb_putc(sb, (char)c);
+			i++;
+			continue;
+		}
+		u32 cp = c, len = 1;
+		if (c >= 0xc2 && c <= 0xf4) {
+			u32 need = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3, v = c & (0x3fu >> need), k = 1;
+			for (; k <= need && i + k < n; k++) {
+				u8 d = (u8)s[i + k];
+				if ((d & 0xc0) != 0x80) break;
+				v = (v << 6) | (d & 0x3fu);
+			}
+			if (k == need + 1 && !(need == 2 && v < 0x800) && !(need == 3 && (v < 0x10000 || v > 0x10ffff)) &&
+			    !(v >= 0xd800 && v <= 0xdfff)) {
+				cp = v;
+				len = need + 1;
+			}
+		}
+		if (cp >= 0x10000) {
+			json_u4(sb, 0xd800 + ((cp - 0x10000) >> 10));
+			json_u4(sb, 0xdc00 + ((cp - 0x10000) & 0x3ff));
+		} else {
+			json_u4(sb, cp);
+		}
+		i += len;
+	}
+	sb_putc(sb, '"');
+}
+
+void omng_json_str(strbuf *sb, const char *s)
+{
+	omng_json_strn(sb, s, (u32)strlen(s));
+}
+
+void omng_json_key(strbuf *sb, const char *key)
+{
+	omng_json_str(sb, key);
+	sb_putc(sb, ':');
+}
+
+void omng_env_open(strbuf *sb, const char *tool, const char *version, s32 pid)
+{
+	sb_puts(sb, "{\"schema\":\"" OMNG_SCHEMA "\",\"tool\":");
+	omng_json_str(sb, tool);
+	sb_puts(sb, ",\"version\":");
+	omng_json_str(sb, version);
+	sb_printf(sb, ",\"pid\":%d", (int)pid);
+}
+
+void omng_env_close(strbuf *sb, u32 uptime_s, u32 updated_s)
+{
+	sb_printf(sb, ",\"uptime_s\":%u,\"updated_s\":%u}\n", uptime_s, updated_s);
+}
+
+#if defined(__mips__)
+static int mkdir_parents(const char *path)
+{
+	char b[256];
+	size_t n = strlcpy(b, path, sizeof b);
+	char *slash;
+	if (n >= sizeof b) return -ENAMETOOLONG;
+	slash = strrchr(b, '/');
+	if (!slash || slash == b) return -ENOENT;
+	*slash = 0;                                     /* b = the parent directory */
+	n = (size_t)(slash - b);
+	for (size_t i = 1; i <= n; i++) {
+		if (b[i] != '/' && b[i] != 0) continue;
+		char c = b[i];
+		b[i] = 0;
+		if (!(b[0] == '.' && b[1] == 0)) {
+			int r = mkdir(b, 0755);
+			if (r < 0) r = -errno;
+			if (r && r != -EEXIST) return r;
+		}
+		b[i] = c;
+	}
+	return 0;
+}
+
+static int write_once(const char *path, const char *tmp, const char *buf, u32 len, u32 mode)
+{
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, mode);
+	if (fd < 0) fd = -errno;
+	long w;
+	int r;
+	if (fd < 0) return fd;
+	if (fchmod(fd, mode)) {                               /* an existing temp keeps its mode through O_TRUNC (W1038) */
+		r = -errno;
+		close(fd);
+		unlink(tmp);
+		return r;
+	}
+	w = io_write_all(fd, buf, len);
+	close(fd);
+	if (w != (long)len) {
+		unlink(tmp);
+		return w < 0 ? (int)w : -EIO;
+	}
+	r = rename(tmp, path);
+	if (r < 0) r = -errno;
+	if (r) unlink(tmp);
+	return r;
+}
+
+int omng_status_write_mode(const char *path, const char *buf, u32 len, u32 mode)
+{
+	char tmp[264];
+	int r;
+	if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return -ENAMETOOLONG;
+	r = write_once(path, tmp, buf, len, mode);
+	if (r == -ENOENT && mkdir_parents(path) == 0)
+		r = write_once(path, tmp, buf, len, mode);
+	return r;
+}
+
+int omng_status_write(const char *path, const char *buf, u32 len)
+{
+	return omng_status_write_mode(path, buf, len, OMNG_STATUS_MODE);
+}
+
+int omng_publish(struct omng_pub *p, strbuf *doc, bool force)
+{
+	u32 body = doc->len;
+	u64 now;
+	int r;
+	if (!sb_ok(doc)) { p->failures++; return -ENOBUFS; }
+	if (!force && p->valid && p->len == body && memcmp(p->last, doc->buf, body) == 0) {
+		p->skipped++;
+		return 0;
+	}
+	now = mono_ms();
+	omng_env_close(doc, (u32)((now - p->t0_ms) / (p->uptime_div_ms ? p->uptime_div_ms : 1000u)), (u32)(now / 1000u));
+	if (!sb_ok(doc)) {
+		doc->len = body; doc->buf[body] = 0; doc->overflow = false;
+		p->failures++;
+		return -ENOBUFS;
+	}
+	if (doc->len - body < sizeof p->tail) {              /* W895: the tail as written (,"uptime_s":N,"updated_s":N}\n) */
+		memcpy(p->tail, doc->buf + body, doc->len - body);
+		p->tail_len = doc->len - body;
+	} else {
+		p->tail_len = 0;
+	}
+	r = omng_status_write_mode(p->path, doc->buf, doc->len, p->mode ? p->mode : OMNG_STATUS_MODE);
+	doc->len = body;
+	doc->buf[body] = 0;
+	if (r) { p->failures++; p->valid = false; return r; }
+	p->writes++;
+	if (body <= p->cap) {
+		memcpy(p->last, doc->buf, body);
+		p->len = body;
+		p->valid = true;
+	} else {
+		p->valid = false;
+	}
+	return 1;
+}
+#endif

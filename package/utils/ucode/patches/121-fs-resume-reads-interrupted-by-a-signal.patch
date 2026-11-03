@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: MA5671A port <noreply@localhost>
+Date: Wed, 7 Oct 2026 23:10:00 +0100
+Subject: [PATCH] fs: resume reads interrupted by a signal
+
+uloop installs its SIGCHLD handler without SA_RESTART, so in rpcd,
+uhttpd and every other program running uloop a blocking read() fails
+with EINTR whenever a child of the process exits. stdio reports that as
+a read error with nothing read, and both fs read("all") and read(N) took
+it for the end of the stream: the output of a popen()ed command ended
+early, silently, whenever another child exited while it was being read.
+
+Seen in rpcd: a ucode plugin started one command with popen() and,
+while it ran, read the whole output of a second one; the first exiting
+in the middle left the second's output empty.
+
+Resume fread() after EINTR. stdio has consumed nothing when the
+underlying read() fails, so the retry loses no data. read("line") and
+read(<delimiter>) are left as they are: getdelim() discards the bytes it
+had read when the read fails, so they cannot be resumed exactly.
+
+--- a/lib/fs.c
++++ b/lib/fs.c
+@@ -147,6 +147,30 @@
+ 	return ucv_string_new(strerror(last_error));
+ }
+ 
++/*
++ * fread() that resumes after a signal. A handler installed without
++ * SA_RESTART - uloop's SIGCHLD handler in rpcd, uhttpd and any other
++ * program running uloop - makes the read() under stdio fail with EINTR
++ * whenever a child exits, which stdio reports as a read error with no
++ * data. Reading a pipe from popen() then ended early, as if at EOF.
++ */
++static size_t
++fread_retry(void *buf, size_t len, FILE *fp)
++{
++	size_t n = 0;
++
++	while (n < len) {
++		n += fread((char *)buf + n, 1, len - n, fp);
++
++		if (n == len || !ferror(fp) || errno != EINTR)
++			break;
++
++		clearerr(fp);
++	}
++
++	return n;
++}
++
+ static uc_value_t *
+ uc_fs_read_common(uc_vm_t *vm, size_t nargs, const char *type)
+ {
+@@ -179,7 +203,7 @@
+ 		}
+ 		else if (llen == 3 && !strcmp(lstr, "all")) {
+ 			while (true) {
+-				rlen = fread(buf, 1, sizeof(buf), *fp);
++				rlen = fread_retry(buf, sizeof(buf), *fp);
+ 
+ 				tmp = realloc(p, len + rlen);
+ 
+@@ -222,7 +246,7 @@
+ 		if (!p)
+ 			err_return(ENOMEM);
+ 
+-		len = fread(p, 1, lsize, *fp);
++		len = fread_retry(p, lsize, *fp);
+ 
+ 		if (ferror(*fp)) {
+ 			free(p);

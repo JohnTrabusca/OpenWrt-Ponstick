@@ -1,0 +1,86 @@
+
+config gpon 'ploam'
+	option nPassword '0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30'
+	option nT01 '11000'
+	option nT02 '100'
+	option nRogueMsgIdUpstreamReset '255'
+	option nRogueMsgRepeatUpstreamReset '3'
+	option nRogueMsgIdDeviceReset '255'
+	option nRogueMsgRepeatDeviceReset '3'
+	option nRogueEnable '0'
+
+config gpon 'gtc'
+	option bDlosEnable '0'
+	option bDlosInversion '0'
+	option nDlosWindowSize '0'
+	option nDlosTriggerThreshold '0'
+	option ePower '0'
+	option nLaserGap '0'
+	option nLaserOffset '0'
+	option nLaserEnEndExt '0'
+	option nLaserEnStartExt '0'
+	# #CLONE-DELTA(dead dying-gasp options) TASKS #620 / DEVIATIONS §G: stock2's nDyingGaspHyst / nDyingGaspMsg / nDyingGaspEnable
+	# are not shipped — nothing consumes them (onu.sh read two into locals no verb receives; it writes the U-Boot
+	# nDyingGaspEnable 0 itself, unconditionally). uci-defaults/96_gpon_native_config removes them from an upgraded config.
+
+config gpon 'ethernet'
+	option bUNI_PortEnable0 '1'
+	option bUNI_PortEnable1 '1'
+	option bUNI_PortEnable2 '1'
+	option bUNI_PortEnable3 '1'
+
+config gpon 'gpe'
+	# #CLONE-DELTA(six packet engines) TASKS #540 (user, 2026-10-03): all six PEs of the FALC ON GPE run (stock2 and
+	# Huawei's stock: '4'). The Nokia/Alcatel G-010S-P/G-010S-A official firmwares and the Zyxel PMG3000 run '6' on the
+	# same SoC; gpe_init accepts 1..6. /etc/uci-defaults/98_gpon_six_pe moves an untouched '4' to '6' on upgrade.
+	option nPeNumber '6'
+
+config gpon 'onu'
+	option iopmask '1'
+	option igmp_version '3'
+	# 🔴 #CLONE-DELTA(user: D17 identity truthfulness) TASKS #462 — USER DECISION 2026-09-25: "the user configures
+	# something and the system send something else and the user doesn't even know" / "we keep sending the values we
+	# have been sending and make that the default on the luci page". vendor_id / equipment_id ARE what the OLT receives:
+	# config_onu writes them into the emulated EEPROM (omcid reads them there when it starts); lib_hook.so writes
+	# ont_version into omcid's answers and (with mod_omcid '1') omcid_version into ME 7; "\0" = a zero byte, "\xHH" = any byte.
+	# #CLONE-DELTA(user, confirmed 2026-10-06; TASKS #559; DEVIATIONS §G "identity anchor, no fresh default"): the config
+	# ships with NO identity at all — like the GPON serial. The earlier r617 fresh-flash default (vendor_id HWTC /
+	# equipment_id HG8240H5 / ont_version 168D.A / omcid_version V5R020C10S202 / mod_omcid 1) was a REGRESSION: on a fresh
+	# flash config_onu id_apply() wrote HG8240H5 into the EEPROM and lib_hook sent the trio, and MEO's OLT deactivated the
+	# ONU ~87 min later (r611/r616, which shipped NO default and let omcid present its own identity, held for a day+).
+	# THE ANCHOR is the U-Boot env / stored EEPROM, synced BOTH ways by config_onu (cmd_init copies env -> this config at
+	# boot so a fresh flash is never blank; a LuCI change writes the env back: vendor/equipment via the EEPROM, ont/omcid
+	# via nOntVersion / nOmcidVersion). With these unset and the env empty, omcid presents its OWN built-in identity.
+	# ⛔ Do NOT re-add an HG8240H5 (or any) identity default here.
+	# 🔴 #CLONE-DELTA(user: lan-link-mode) #369 / DEVIATIONS §G — USER DECISION 2026-09-09:
+	# "make it so it defaults to lan enabled regardless of fiber status". The VENDOR's own key and
+	# polarity: 1 = do not report RX_LOS toward the SFP host = the LAN link stays up whatever the
+	# fibre does. stock2 ships it ABSENT (and implements it by binary-patching its drivers); ours
+	# applies it through mod_optic's rx_los_host_disable parameter + the LOS pin, from config_onu's
+	# pins (its ONE owner since TASKS #621 Step 4), at boot and on every Save & Apply — so LuCI's Save & Apply is enough.
+	# ⇒ To restore 7.5.1 behaviour, uncheck "LAN always enabled" in LuCI (the key is DELETED — never
+	#   write '0': the LOS half tests for an empty value, as stock2's did). One of the two differences from stock2's /etc/config/gpon.
+	option disable_rx_los_status '1'
+	# #CLONE-DELTA(user: o1 watchdog option) W446 / DEVIATIONS §G: 1 = reboot cleanly when light is present but the ONU stays in O1 ~2 min (config_onu's knob phase); default 0 (user, 2026-09-24).
+	option o1_watchdog '0'
+	# #CLONE-DELTA(user: lan watchdog option) W448 / DEVIATIONS §G: 1 = reboot cleanly when the driver's LAN traffic watchdog finds the LAN upstream path stuck (config_onu's knob phase); 0 = only log it; default 0 (user, 2026-09-24).
+	option lan_watchdog '0'
+	# #CLONE-DELTA(user: lan policer option) TASKS #567 / DEVIATIONS §G: 1 = police the LAN port's path to the CPU at lan_policer_cir / lan_policer_cbs (absent: omcid's 8000000 / 240000; config_onu's knob phase); default 0 = not policed (user, 2026-10-07).
+	option lan_policer '0'
+	# #CLONE-DELTA(veip_layout) TASKS #517 / DEVIATIONS §G (ours, 2026-10-01): with uni_type 'veip' and no mib_file, omcid (it
+	# reads this file itself since TASKS #619) builds data_1v_8q.ini as shipped (VEIP 0x0101) unless `option veip_layout 'prx126'`: the 8311 / PRX126 shape
+	# (VEIP + its hidden PPTP 0x0e01, VEIP cardholder / circuit pack 0x010e, queues related to 0x0e01, TCP/UDP pointer
+	# 0xffff; pon_slot, when set, gives the slot instead of 14). Absent = 'stock'. LuCI: ONU Configuration → VLAN → VEIP Layout.
+	# #CLONE-DELTA(olt_fw_download) TASKS #622 / DEVIATIONS §G (DECISIONS D36, user 2026-10-15): what omcid does with a software
+	# image the OLT pushes (ME 7). 'pretend' (absent = the same): the download runs, the image is kept in RAM for you
+	# (/tmp/olt_fw/olt_image.bin while memory allows) and NEVER installed; after the OLT's Activate, ME 7 reports that image
+	# as running (a pretence, kept in /etc/omci-ng/olt_fw.state) and the ONU re-registers in place of the vendor's reboot.
+	# 'refuse': the answers of stock2's omcid on this kernel (the store fails, Activate / Commit refused), nothing kept.
+	# Either way no flash slot and no U-Boot variable is ever written. omcid reads it at its start and at every Save & Apply (a
+	# change is applied by an in-process re-registration, TASKS #620). LuCI: ONU Configuration (Expert).
+	# (TASKS #600's olt_remote_debug is retired by D35: an OLT's ME 158 command is answered, never run, always logged —
+	# uci-defaults 96_gpon_olt_requests removes the option from an upgraded configuration.)
+	option olt_fw_download 'pretend'
+
+config gpon 'goi'
+

@@ -1,0 +1,29 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "cbabae2c",
+  "run": "/home/pedro/ma5671a_scratch_keep/agents/W995/base_friend/run",
+  "why": "W995 G12: the Service Map axis pinned from cbabae2c's omcid (= 0c430465's omcid source; the session's golden came with cbabae2c, after the whole run)"
+ },
+ "service_map": {
+  "conflicts": [],
+  "lan": null,
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_vid": null,
+   "tvlan": [],
+   "untag": null
+  },
+  "overlay": [],
+  "router_point": {
+   "class": 11,
+   "inst": 257
+  },
+  "services": [],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "v": 1
+ },
+ "session": "2026-10-24_daniil_friend_cn"
+}

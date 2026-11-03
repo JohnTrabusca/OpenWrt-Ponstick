@@ -1,0 +1,43 @@
+{
+	"admin/status/realtime": {
+		"action": {
+			"type": "view",
+			"path": "gpon/realtime"
+		},
+		"depends": {
+			"acl": [ "luci-mod-status-realtime", "luci-app-gpon" ]
+		}
+	},
+
+	"admin/status/realtime/load": {
+		"depends": {
+			"fs": {
+				"/usr/share/luci/menu.d/luci-peterpon-realtime.json": "absent"
+			}
+		}
+	},
+
+	"admin/status/realtime/bandwidth": {
+		"depends": {
+			"fs": {
+				"/usr/share/luci/menu.d/luci-peterpon-realtime.json": "absent"
+			}
+		}
+	},
+
+	"admin/status/realtime/wireless": {
+		"depends": {
+			"fs": {
+				"/usr/share/luci/menu.d/luci-peterpon-realtime.json": "absent"
+			}
+		}
+	},
+
+	"admin/status/realtime/connections": {
+		"depends": {
+			"fs": {
+				"/usr/share/luci/menu.d/luci-peterpon-realtime.json": "absent"
+			}
+		}
+	}
+}

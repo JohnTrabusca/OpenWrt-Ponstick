@@ -1,0 +1,274 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* trace_mkring.c — TEST ONLY: writes a recording file for trace_cli_test.py / trace_equiv.py, in either format: the version-2
+ * ring with lib_hook's own writer (omio.c omio_trace_put — an older image's ring, which omci_trace keeps reading), or with
+ * --v3 OUR omcid's log (TASKS #632 N2.6) with omcid's own writer (src/common/omci_log.h olog_put; the EXT flag and the origin
+ * set as omcid_sys_log.c sets them). Built for MIPS (both files are native big-endian, as omcid writes them) and run under qemu.
+ *
+ *   trace_mkring [--v3] <out> golden | off | badmagic | small | wrap
+ *   trace_mkring [--v3] <out> text FILE FILL   (W714 P1) the messages of a RECORDING — omci_trace text as pon_watch /
+ *                                          tester_report keep it, or --raw — rebuilt by the recording parser
+ *                                          (rp_parse), every byte the recording does not hold = FILL (hex, e.g. 00 / ff / 5a),
+ *                                          written in order with their recorded clock (the recording's seq is its own: 1..n)
+ * --v3 golden: the same 26 messages; the answer a rule rewrote also carries its before-image (the message as omcid made it).
+ * changed  (TASKS #632 N2.6) what format 3 adds, with canaries: an ONU-G Get answer a rule rewrote whose BEFORE-image holds the
+ *          serial (CANARYSN), an extended ONU-G Set of 300 bytes whose canary (CANARYTAIL) sits past byte 48, an extended
+ *          OLT-G Get answer of 300 bytes (no credential: shown whole); format 2 records the same three as it can
+ *
+ * golden    a session of 26 messages both ways: MIB reset / upload / upload next (ONU-G with a canary serial number,
+ *           ONU2-G, OLT-G), OLT-G and T-CONT Sets, a GEM port create, an ME 171 VLAN row, errors (instance exists,
+ *           unknown ME, an unknown class), an ME 148 password (kept, marked), an AVC, an extended and truncated Get, an answer
+ *           the rules changed, a short message, a foreign device id
+ * off       3 records, then recording turned off (enabled 0) and 2 more messages offered (not recorded)
+ * badmagic  a valid ring whose magic is wrong;  small  32 bytes;  wrap  2 x 1023 + 5 records
+ * The canaries (CANARYSN, CANARYLPWD12, CANARYAUTH) are KEPT in the ring (version 2, TASKS #521): omci_trace prints them
+ * only on lines / in records marked secret, and never with --mask or in a default --pcap. rc 0 written, 2 usage/IO. */
+#include "ring2_writer.h"
+#include "omci_cred.h"
+#include "omci_log.h"
+#include "rec_parse.h"
+#include "str/str.h"
+#include "parse/parse.h"
+#include "io/io.h"
+#include <string.h>
+#include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+static struct omio_trace ring;
+static struct omio_stats page;
+static bool v3;                                          /* --v3: OUR omcid's log (omci_log.h) instead of the ring */
+static u8 lg[OLOG_FILE_BYTES] __attribute__((aligned(8)));
+
+/* one message into the chosen format, at the page's clock: format 3 as omcid_sys_log.c writes it (EXT from the device id,
+ * origin "olt", ms 0); before = a CHANGED record's before-image (format 3 only) */
+static void put(u32 dir, const u8 *m, u32 len, u32 flags, const u8 *before, u32 blen)
+{
+	if (!v3) {
+		omio_trace_put(&ring, dir, m, len, flags, &page);
+		return;
+	}
+	if (len >= 4u && m[3] == OMIO_DEV_EXT) flags |= OLOG_F_EXT;
+	(void)olog_put(lg, dir, flags, 3, page.clock_s, 0, m, len, (flags & OMIO_TRF_CHANGED) ? before : NULL, blen);
+}
+
+static void hdr(u32 enabled)
+{
+	olog_init(lg, sizeof lg, 100, enabled);
+	memset(&ring, 0, sizeof ring);
+	ring.hdr.magic = OMIO_MAGIC_TRACE;
+	ring.hdr.version = OMIO_TRACE_VERSION;
+	ring.hdr.bytes = OMIO_TRACE_BYTES;
+	ring.hdr.slot_bytes = OMIO_TRACE_SLOT;
+	ring.hdr.slots = OMIO_TRACE_SLOTS;
+	ring.hdr.created_s = 100;
+	ring.hdr.enabled = enabled;
+}
+
+static u16 tci = 0x8000;
+
+/* a baseline message (downstream 48 bytes with the trailer, upstream 44 = 40 + 00 00 00 28), content as a hex string */
+static void one(u32 dir, u32 mt, u32 cls, u32 inst, const char *hex, u32 flags, bool keep_tci)
+{
+	u8 m[48];
+	u32 n = 0;
+	memset(m, 0, sizeof m);
+	if (!keep_tci) tci++;
+	m[0] = (u8)(tci >> 8); m[1] = (u8)tci;
+	m[2] = (u8)mt; m[3] = OMIO_DEV_BASE;
+	m[4] = (u8)(cls >> 8); m[5] = (u8)cls; m[6] = (u8)(inst >> 8); m[7] = (u8)inst;
+	for (const char *p = hex; p[0] && p[1] && n < 32u; p += 2) {
+		char t[3] = { p[0], p[1], 0 };
+		u32 v = 0;
+		parse_u32_full(t, 16, &v);
+		m[8 + n++] = (u8)v;
+	}
+	m[43] = 0x28;
+	if (dir == OMIO_DIR_DOWN) { m[44] = 0x12; m[45] = 0x34; m[46] = 0x56; m[47] = 0x78; }
+	{
+		u8 b[48];                                  /* a CHANGED answer's before-image: result 3 (parameter error) */
+		memcpy(b, m, sizeof b);
+		b[8] = 0x03;
+		put(dir, m, dir == OMIO_DIR_DOWN ? 48u : 44u, flags, b, dir == OMIO_DIR_DOWN ? 48u : 44u);
+	}
+	page.clock_s += 1;
+}
+
+static void hexs(char *out, const char *ascii, u32 n)      /* ascii (n bytes, zero-padded) as hex */
+{
+	u32 k = strlen(ascii);
+	for (u32 i = 0; i < n; i++) {
+		u8 c = i < k ? (u8)ascii[i] : 0;
+		out[2 * i] = "0123456789abcdef"[c >> 4];
+		out[2 * i + 1] = "0123456789abcdef"[c & 15];
+	}
+	out[2 * n] = 0;
+}
+
+static void golden(void)
+{
+	char h[80], v[80], s[80];
+	u8 e[80];
+	u32 D = OMIO_DIR_DOWN, U = OMIO_DIR_UP, AR = OMIO_MT_AR, AK = OMIO_MT_AK;
+	hdr(1);
+	page.clock_s = 200;
+	one(D, AR | 15, 2, 0, "", 0, false);                                     /* MIB reset */
+	one(U, AK | 15, 2, 0, "00", 0, true);
+	one(D, AR | 13, 2, 0, "", 0, false);                                     /* MIB upload */
+	one(U, AK | 13, 2, 0, "0003", 0, true);                                  /* 3 upload next commands */
+	one(D, AR | 14, 2, 0, "0000", 0, false);
+	hexs(v, "HWTC", 4); hexs(h, "V1.0-SYNTH", 14); hexs(s, "CANARYSN", 8);
+	{
+		char c[80];
+		snprintf(c, sizeof c, "01000000e000%s%s%s", v, h, s);         /* ONU-G uploaded: vendor, version, serial */
+		one(U, AK | 14, 2, 0, c, 0, true);
+	}
+	one(D, AR | 14, 2, 0, "0001", 0, false);
+	hexs(h, "SYNTH-EQUIPMENT-ID", 20);
+	{
+		char c[80];
+		snprintf(c, sizeof c, "01010000c000%sa0", h);                 /* ONU2-G uploaded: equipment id, OMCC 0xa0 */
+		one(U, AK | 14, 2, 0, c, 0, true);
+	}
+	one(D, AR | 14, 2, 0, "0002", 0, false);
+	one(U, AK | 14, 2, 0, "00830000800048575443", 0, true);                  /* OLT-G uploaded: vendor id HWTC */
+	hexs(h, "MA5800-SYNTH", 20);
+	{
+		char c[80];
+		snprintf(c, sizeof c, "c00048575443%s", h);                   /* OLT-G Set: vendor id + equipment id */
+		one(D, AR | 8, 131, 0, c, 0, false);
+	}
+	one(U, AK | 8, 131, 0, "00", 0, true);
+	one(D, AR | 9, 256, 0, "e000", 0, false);                                /* Get ONU-G: vendor, version, serial */
+	hexs(v, "HWTC", 4); hexs(h, "V1.0-SYNTH", 14); hexs(s, "CANARYS", 7);
+	{
+		char c[80];
+		snprintf(c, sizeof c, "00e000%s%s%s", v, h, s);
+		one(U, AK | 9, 256, 0, c, 0, true);
+	}
+	one(D, AR | 8, 262, 0x8001, "80000400", 0, false);                        /* T-CONT alloc-id 1024 */
+	one(U, AK | 8, 262, 0x8001, "00", 0, true);
+	one(D, AR | 4, 268, 0x044d, "044d80010300000000", 0, false);              /* GEM port create (set-by-create values) */
+	one(U, AK | 4, 268, 0x044d, "07", 0, true);                              /* instance exists */
+	one(D, AR | 8, 171, 0x0101, "0400f8000000f8000000000f800000000324", 0, false);   /* untagged -> VID 100 */
+	one(U, AK | 8, 171, 0x0101, "00", 0, true);
+	hexs(h, "CANARYAUTH", 12);
+	{
+		char c[80];
+		snprintf(c, sizeof c, "6000%s", h);                           /* ME 148: username/password */
+		one(D, AR | 8, 148, 1, c, 0, false);
+	}
+	one(U, AK | 8, 148, 1, "00", 0, true);
+	one(U, 17, 256, 0, "010001", 0, false);                                  /* AVC: operational state 1 */
+	one(D, AR | 9, 999, 1, "8000", 0, false);
+	one(U, AK | 9, 999, 1, "04", 0, true);                                   /* unknown ME */
+	one(U, AK | 8, 309, 1, "00", OMIO_TRF_CHANGED, false);                   /* an answer a rule rewrote */
+	/* an extended Get of ONU2-G, 60 bytes: truncated to the first 48 */
+	memset(e, 0, sizeof e);
+	e[0] = 0x81; e[1] = 0x00; e[2] = OMIO_MT_AR | 9; e[3] = OMIO_DEV_EXT; e[4] = 0x01; e[5] = 0x01; e[9] = 46;
+	e[10] = 0x80; e[11] = 0x00;
+	for (u32 i = 12; i < 60u; i++) e[i] = (u8)i;
+	put(D, e, 60, 0, NULL, 0);
+	/* a 5-byte message, a foreign device id */
+	put(U, (const u8 *)"\x81\x01\x29\x0a\x00", 5, 0, NULL, 0);
+	e[3] = 0x0C;
+	put(D, e, 48, 0, NULL, 0);
+}
+
+/* TASKS #632 N2.6: the records format 3 adds information to (see the header) */
+static void changed(void)
+{
+	u8 m[300], b[48];
+	hdr(1);
+	page.clock_s = 300;
+	memset(b, 0, sizeof b);
+	b[0] = 0x90; b[1] = 0x01; b[2] = OMIO_MT_AK | 9; b[3] = OMIO_DEV_BASE; b[4] = 0x01; b[5] = 0x00;
+	b[9] = 0x20; memcpy(b + 11, "CANARYSN", 8); b[43] = 0x28;               /* Get answer, mask 0x2000: the serial */
+	memcpy(m, b, 48);
+	memcpy(m + 11, "HWTC0001", 8);                                       /* the rule answered another serial */
+	put(OMIO_DIR_UP, m, 44, OMIO_TRF_CHANGED, b, 44);
+	page.clock_s++;
+	memset(m, 0, sizeof m);
+	m[0] = 0x90; m[1] = 0x02; m[2] = OMIO_MT_AR | 8; m[3] = OMIO_DEV_EXT; m[4] = 0x01; m[5] = 0x00;
+	m[8] = 0x01; m[9] = 0x22;                                                 /* 290 content bytes */
+	m[10] = 0x00; m[11] = 0x40;
+	for (u32 i = 12; i < 300u; i++) m[i] = (u8)('a' + i % 26);
+	memcpy(m + 280, "CANARYTAIL", 10);
+	put(OMIO_DIR_DOWN, m, 300, 0, NULL, 0);
+	page.clock_s++;
+	m[1] = 0x03; m[2] = OMIO_MT_AK | 9; m[4] = 0x00; m[5] = 0x83;          /* OLT-G Get answer: nothing secret */
+	memcpy(m + 280, "OLTGVISIBL", 10);
+	put(OMIO_DIR_UP, m, 300, 0, NULL, 0);
+}
+
+static char text[2u << 20];
+static struct rp_rec rrec[4096];
+static u8 big[65536];
+
+/* a recording -> the ring: rp_parse's records, unknown bits = fill; 0 ok, 2 unreadable / nothing parsed */
+static int from_text(const char *path, u32 fill)
+{
+	u32 lines = 0, unp = 0, vunp = 0;
+	const char *fmt = NULL;
+	int fd = open(path, O_RDONLY, 0);
+	long n;
+	s32 k;
+	if (fd < 0) return 2;
+	n = io_read_full(fd, text, sizeof text - 1u);
+	close(fd);
+	if (n <= 0) return 2;
+	k = rp_parse(text, (u32)n, rrec, ARRAY_LEN(rrec), &lines, &unp, &vunp, &fmt);
+	if (k <= 0) return 2;
+	hdr(1);
+	for (s32 i = 0; i < k; i++) {
+		const struct rp_rec *r = &rrec[i];
+		u32 len = r->len ? r->len : OMIO_TRACE_MSG;
+		memset(big, 0, sizeof big);
+		for (u32 b = 0; b < RP_MSG; b++)
+			big[b] = (u8)((r->msg[b] & r->known[b]) | (fill & (u32)(u8)~r->known[b]));
+		page.clock_s = r->clock_s;
+		put(r->dir, big, len, r->flags & (OMIO_TRF_CHANGED | OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL), NULL, 0);
+	}
+	return 0;
+}
+
+int main(int argc, char **argv, char **envp)
+{
+	int fd;
+	long w;
+	(void)envp;
+	if (argc > 1 && str_eq(argv[1], "--v3")) {
+		v3 = true;
+		argv++;
+		argc--;
+	}
+	if (argc == 5 && str_eq(argv[2], "text")) {
+		u32 fill = 0;
+		if (parse_u32_full(argv[4], 16, &fill) || fill > 0xffu || from_text(argv[3], fill)) return 2;
+	} else if (argc != 3) return 2;
+	else if (str_eq(argv[2], "golden")) golden();
+	else if (str_eq(argv[2], "changed")) changed();
+	else if (str_eq(argv[2], "off")) {
+		hdr(1);
+		page.clock_s = 50;
+		for (u32 k = 0; k < 3u; k++) one(OMIO_DIR_DOWN, OMIO_MT_AR | 9, 262, k, "8000", 0, false);
+		ring.hdr.enabled = 0;
+		((struct olog_hdr *)(void *)lg)->enabled = 0;
+		for (u32 k = 0; k < 2u; k++) one(OMIO_DIR_DOWN, OMIO_MT_AR | 9, 262, 10 + k, "8000", 0, false);
+	} else if (str_eq(argv[2], "badmagic")) {
+		hdr(1);
+		ring.hdr.magic = 0x4F4D5453u;
+		((struct olog_hdr *)(void *)lg)->magic = 0x4F4D4C48u;
+	} else if (str_eq(argv[2], "wrap")) {
+		/* format 2: 2 laps + 5; format 3: as many messages (~1.1 laps of 128 KiB of 64-68-byte records) */
+		hdr(1);
+		for (u32 k = 0; k < 2u * OMIO_TRACE_SLOTS + 5u; k++) one(k & 1u, OMIO_MT_AR | 9, 262, k & 0xffffu, "8000", 0, false);
+	} else if (!str_eq(argv[2], "small")) return 2;
+	fd = open(argv[1], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0) return 2;
+	if (v3)
+		w = io_write_all(fd, lg, str_eq(argv[2], "small") ? 32u : sizeof lg);
+	else
+		w = io_write_all(fd, &ring, str_eq(argv[2], "small") ? 32u : sizeof ring);
+	close(fd);
+	return w > 0 ? 0 : 2;
+}

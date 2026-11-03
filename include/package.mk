@@ -69,6 +69,13 @@ endif
 ifeq ($(ARCH),loongarch64)
   TARGET_CFLAGS += -Wl,-z,max-page-size=16384
   TARGET_LDFLAGS += -zmax-page-size=16384
+else ifeq ($(CONFIG_TARGET_lantiq_falcon),y)
+  # 16 KiB pages on the 34Kc (#553, 2026-10-05: kills the D-cache aliasing flush; KEPT by the user 2026-10-14, DECISIONS D33).
+  # Every ELF must be linked max-page-size=16384 or a 16 KiB-page kernel cannot run it — a 4096-linked program was measured
+  # crashing on the spare (SIGFPE). Packages built for this target carry their own arch, mips_34kc_16k (falcon/target.mk),
+  # so upstream's 4096-linked mips_24kc packages are refused by apk instead of installed. DEVIATIONS §G "own package arch".
+  TARGET_CFLAGS += -Wl,-z,max-page-size=16384
+  TARGET_LDFLAGS += -zmax-page-size=16384
 else
   TARGET_CFLAGS += -Wl,-z,max-page-size=4096
   TARGET_LDFLAGS += -zmax-page-size=4096
@@ -183,6 +190,8 @@ include $(INCLUDE_DIR)/package-defaults.mk
 include $(INCLUDE_DIR)/package-dumpinfo.mk
 include $(INCLUDE_DIR)/package-pack.mk
 include $(INCLUDE_DIR)/package-bin.mk
+# MA5671A port (TASKS #534, W657): ucode programs of the listed packages ship as precompiled bytecode
+include $(INCLUDE_DIR)/ucode-bytecode.mk
 include $(INCLUDE_DIR)/autotools.mk
 
 _pkg_target:=$(if $(QUILT),,.)
@@ -347,6 +356,7 @@ endef
 define BuildPackage
   $(eval $(Package/Default))
   $(eval $(Package/$(1)))
+  $(eval $(call UcodeBytecode/BuildPackage,$(1)))
 
   # Add an implicit self-provide. apk can't handle self provides, be it
   # versioned or virtual, so opt for a suffix instead. This allows several
