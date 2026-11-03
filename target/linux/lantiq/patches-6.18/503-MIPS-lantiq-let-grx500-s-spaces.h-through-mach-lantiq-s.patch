@@ -1,0 +1,27 @@
+From: wackejohn <cao88yu@gmail.com>
+Subject: [PATCH] MIPS: lantiq: let GRX500's spaces.h through mach-lantiq's
+
+042 adds mach-lantiq/spaces.h, and -I mach-lantiq comes before
+-I mach-lantiq/grx500, so <spaces.h> finds it first: a GRX500 kernel
+then builds with the generic layout (PHYS_OFFSET 0, PAGE_OFFSET
+0x80000000) while it is linked at 0x60020000 and runs under EVA, and
+bootmem_init() panics with "Incorrect memory mapping !!!". Include the
+GRX500 one from here.
+
+Signed-off-by: wackejohn <cao88yu@gmail.com>
+---
+ arch/mips/include/asm/mach-lantiq/spaces.h | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+--- a/arch/mips/include/asm/mach-lantiq/spaces.h
++++ b/arch/mips/include/asm/mach-lantiq/spaces.h
+@@ -4,5 +4,9 @@
+
+ #define IO_SPACE_LIMIT  0xffffffff
+
++#ifdef CONFIG_SOC_GRX500
++#include <asm/mach-lantiq/grx500/spaces.h>
++#else
+ #include <asm/mach-generic/spaces.h>
++#endif
+ #endif
