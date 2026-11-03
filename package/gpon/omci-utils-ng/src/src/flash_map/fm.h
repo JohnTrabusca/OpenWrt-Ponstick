@@ -20,8 +20,12 @@
  *   — or the SINGLE-SLOT layout (user, 2026-10-28): addmtdparts0 = addmtdparts1 = "…,15616k(linux)", kernel1_offs = 0xC0000,
  *   image1_addr = 0xB00C0000 (both slot definitions name the one partition: whichever slot U-Boot picks boots the one image)
  *   and in both: max_kernel_size 1-8 hex digits; boot_image0/1, kernel0/1_from_sf[_std] in config_onu's templates (co_uboot.h);
- *   bootcmd "run flash_flash", flash_flash "run select_image boot_image", boot_image "run boot_image${c_img};", and a select_image
- *   that reads committed_image, image0_is_valid and image1_is_valid.
+ *   bootcmd "run flash_flash", flash_flash "run select_image boot_image", boot_image "run boot_image${c_img};" (the Nokia
+ *   G-010S-A's U-Boot 2015.04: "setenv boot_fail;run boot_image${c_img};", DATA: NOKIA-16MB), and a select_image that reads
+ *   committed_image, image0_is_valid and image1_is_valid.
+ *   THE SLOT U-BOOT STARTS NEXT (fm_next_slot): committed_image — except under the select_image a vendor 19.07 mod writes on a
+ *   G-010S-A (it reads $next_active; install.sh v5.1 SELECT_NA), where next_active decides and only -1 defers to committed_image.
+ *   Every rule on "committed" (committed_other, committed) reads that slot.
  *
  * FIT (flash_headroom.py's rule, gate 2jt): a slot must hold the running image's span L (kernel + rootfs, up to rootfs_data) and
  * FM_OVERLAY_MIN_BLOCKS erase blocks of overlay. Boundaries move in 64 KiB erase blocks.
@@ -77,6 +81,8 @@ struct fm_layout {
 typedef const char *(*fm_get_fn)(const void *ctx, const char *name);
 /* env -> the layout; kind FM_L_UNSUPPORTED with why = "<variable>" naming the first one not in its form */
 void fm_layout_parse(fm_get_fn get, const void *ctx, struct fm_layout *l);
+/* the slot U-Boot starts next, 0 / 1, or -1 when the env does not say (see THE SLOT U-BOOT STARTS NEXT) */
+s32 fm_next_slot(fm_get_fn get, const void *ctx);
 static inline u32 fm_slot_off(const struct fm_layout *l, int s) { return s ? l->b : FM_SLOT0_OFF; }
 static inline u32 fm_slot_size(const struct fm_layout *l, int s) { return s ? FM_FLASH_SIZE - l->b : l->b - FM_SLOT0_OFF; }
 static inline const char *fm_kind_name(u8 k) { return k == FM_L_TWO ? "two" : k == FM_L_SINGLE ? "single" : "unsupported"; }
@@ -102,7 +108,7 @@ struct fm_facts {
 	bool env_read;
 	char env_why[160];
 	struct fm_layout lay;
-	s32 committed, valid[2];
+	s32 committed, valid[2];                   /* committed: the slot U-Boot starts next (fm_next_slot), -1 unknown */
 	bool marker, reset_marker;                 /* pp_layout / pp_reset present */
 	char marker_v[96];
 	bool flash_bad[2];                         /* flash_bad names the slot (retired) */

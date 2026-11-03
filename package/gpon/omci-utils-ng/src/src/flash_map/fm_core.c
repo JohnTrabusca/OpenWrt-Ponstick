@@ -81,7 +81,8 @@ void fm_layout_parse(fm_get_fn get, const void *ctx, struct fm_layout *l)
 	u32 v;
 	if (!str_eq(G("bootcmd"), "run flash_flash")) BAD("bootcmd");
 	if (!str_eq(G("flash_flash"), "run select_image boot_image")) BAD("flash_flash");
-	if (!str_eq(G("boot_image"), "run boot_image${c_img};")) BAD("boot_image");
+	if (!str_eq(G("boot_image"), "run boot_image${c_img};") && !str_eq(G("boot_image"), "setenv boot_fail;run boot_image${c_img};"))
+		BAD("boot_image");
 	const char *si = G("select_image");
 	if (!si || !strstr(si, "$committed_image") || !strstr(si, "image0_is_valid") || !strstr(si, "image1_is_valid"))
 		BAD("select_image");
@@ -118,6 +119,19 @@ void fm_layout_parse(fm_get_fn get, const void *ctx, struct fm_layout *l)
 	l->kind = FM_L_TWO;
 #undef G
 #undef BAD
+}
+
+s32 fm_next_slot(fm_get_fn get, const void *ctx)
+{
+	const char *si = get(ctx, "select_image"), *c = get(ctx, "committed_image");
+	if (si && strstr(si, "$next_active")) {
+		/* the 19.07 mod's select_image: c_img = next_active unless it is -1 (an unset one makes c_img empty: nothing boots) */
+		const char *na = get(ctx, "next_active");
+		if (str_eq(na, "0")) return 0;
+		if (str_eq(na, "1")) return 1;
+		if (!str_eq(na, "-1")) return -1;
+	}
+	return str_eq(c, "0") ? 0 : str_eq(c, "1") ? 1 : -1;
 }
 
 int fm_mtdparts_text(bool single, u32 b, int slot, char *out, u32 cap)

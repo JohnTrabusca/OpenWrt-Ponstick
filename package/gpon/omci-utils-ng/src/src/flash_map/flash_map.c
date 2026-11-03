@@ -217,8 +217,8 @@ static void env_facts(struct fm_facts *f)
 	if (omng_uenv_safety(&x, why, sizeof why) != OMNG_ENVSAFE_OK) {
 		strlcpy(f->env_why, why, sizeof f->env_why);
 	} else {
-		const char *c = uget(&x, "committed_image");
-		f->committed = str_eq(c, "0") ? 0 : str_eq(c, "1") ? 1 : -1;
+		/* the slot U-Boot starts next: committed_image, or next_active under a 19.07 mod's select_image (fm.h) */
+		f->committed = fm_next_slot(uget, &x);
 		for (int s = 0; s < 2; s++) {
 			const char *v = uget(&x, s ? "image1_is_valid" : "image0_is_valid");
 			f->valid[s] = str_eq(v, "0") ? 0 : str_eq(v, "1") ? 1 : -1;

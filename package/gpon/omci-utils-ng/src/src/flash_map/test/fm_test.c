@@ -126,6 +126,50 @@ static void t_layout(void)
 	tset(&e, "kernel1_from_sf_std", "");
 	fm_layout_parse(tget, &e, &l);
 	expect(l.kind == FM_L_TWO, "fm:layout.std_absent");
+	/* the Nokia G-010S-A's U-Boot 2015.04 clears boot_fail first (DATA: NOKIA-16MB); another prefix is still not ours */
+	spare_env(&e);
+	tset(&e, "boot_image", "setenv boot_fail;run boot_image${c_img};");
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_TWO && l.b == 0x800000, "fm:layout.nokia_boot_image");
+	tset(&e, "boot_image", "setenv boot_fail 1;run boot_image${c_img};");
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_UNSUPPORTED && str_eq(l.why, "boot_image"), "fm:layout.nokia_boot_image_other");
+}
+
+/* the select_image a vendor 19.07 mod's /lib/upgrade/common.sh writes on a G-010S-A (install.sh v5.1 SELECT_NA, byte for byte) */
+static const char SEL_NA[] = "if test -n $committed_image ; then else setenv committed_image 0;saveenv;fi;if test -n $image0_is_valid ; "
+	"then else setenv image0_is_valid 1;saveenv;fi;if test -n $image1_is_valid ; then else setenv image1_is_valid 0;saveenv;fi;if "
+	"itest *${magic_addr} == ${magic_val} ; then if itest *${act_img_addr} == 0 ; then setenv next_active 0;fi;if itest "
+	"*${act_img_addr} == 1 ; then setenv next_active 1;fi;mw ${magic_addr} 0x0;mw ${act_img_addr} 0x0;fi;if test $next_active = -1 "
+	"; then setenv c_img $committed_image;else setenv c_img $next_active;if test $next_active != $committed_image ;then if test "
+	"$next_active = 0 ;then setenv next_active 1;setenv committed_image 1;else setenv next_active 0;setenv committed_image 0;fi;"
+	"saveenv;fi;fi;setenv boot_fail 0;exit 0";
+
+static void t_next_slot(void)
+{
+	struct tenv e;
+	struct fm_layout l;
+	spare_env(&e);
+	/* the SPS select_image: committed_image alone; next_active is read by nothing */
+	tset(&e, "committed_image", "1");
+	tset(&e, "next_active", "0");
+	expect(fm_next_slot(tget, &e) == 1, "fm:next.std_committed");
+	tset(&e, "committed_image", "x");
+	expect(fm_next_slot(tget, &e) == -1, "fm:next.std_unknown");
+	/* the 19.07 mod's: still a supported layout, but next_active decides */
+	spare_env(&e);
+	tset(&e, "select_image", SEL_NA);
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_TWO, "fm:next.na_layout");
+	tset(&e, "committed_image", "0");
+	tset(&e, "next_active", "1");
+	expect(fm_next_slot(tget, &e) == 1, "fm:next.na_overrides");
+	tset(&e, "next_active", "-1");
+	expect(fm_next_slot(tget, &e) == 0, "fm:next.na_defers");
+	tset(&e, "next_active", "");
+	expect(fm_next_slot(tget, &e) == -1, "fm:next.na_unset");
+	tset(&e, "next_active", "2");
+	expect(fm_next_slot(tget, &e) == -1, "fm:next.na_other");
 }
 
 static void apply(struct tenv *e, const char **n, const char **v, int k)
@@ -512,6 +556,7 @@ static void t_dump(const char *path, const char *tag)
 int main(int argc, char **argv)
 {
 	t_layout();
+	t_next_slot();
 	t_compose();
 	t_decide();
 	t_jffs2();
