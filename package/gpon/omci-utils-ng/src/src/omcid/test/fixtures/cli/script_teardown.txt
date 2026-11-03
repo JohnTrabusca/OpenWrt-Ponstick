@@ -1,0 +1,15 @@
+# A provisioned MIB at SIGTERM (TASKS #375): does each ME's teardown reach the driver as stock2's does? The bridge, a bridge
+# port, a VLAN filter, an extended VLAN rule (through rmr), a multicast operations profile + subscriber config, then SIGTERM.
+# Run from omci-utils-ng/ and read the `teardown:` lines (the driver calls each daemon made after SIGTERM):
+#   python3 src/omcid/test/cli_xdiff.py --script src/omcid/test/fixtures/cli/script_teardown.txt --ours build/mips/omcid_xdiff \
+#           --ioctl --teardown
+mec 45 1
+mec 47 1 1 1 1 257 0 1 01 1 1
+mec 84 1
+meads 84 1 1 00 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+meads 84 1 3 01
+rmr b3 dd 44 0a 00 ab 00 01 02 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+mec 309 5 2 0 1 0 0 32
+mec 47 5 1 2 1 257 0 1 01 1 1
+mec 310 5 0 5 64 0 1
+md

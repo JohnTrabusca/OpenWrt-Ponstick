@@ -1,10 +1,235 @@
-CONFIG_MTD_NAND_CORE=y
-CONFIG_MTD_NAND_ECC=y
-CONFIG_MTD_NAND_ECC_SW_HAMMING=y
-CONFIG_MTD_RAW_NAND=y
+# ── VPE1's RAM back to Linux but one page (USER DECISION 2026-10-02, TASKS #534, DEVIATIONS §F F-VPE1-RAM) ──
+# U-Boot's addmisc (every unit captured: 109/109) passes `vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M`, hiding the top
+# 1 MiB for stock's VPE1 firmware. Ours, the SFP EEPROM engine sfp_i2c_tc.bin (mod_sfp_i2c, thread context 2), is linked at
+# that address and uses mem_size bytes of it (its header; gate 2jn bounds it at 8 KiB; its EEPROM data is on-chip at
+# 0x9F200200). MIPS `mem=` ADDS a region (arch/mips/kernel/setup.c early_parse_mem: only the FIRST occurrence clears the
+# map), so appending `mem=1008K@0x3f04000` returns [0x03f04000, 0x04000000) and keeps [0x03f00000, 0x03f04000) hidden —
+# 16 KiB, one 16 KiB page (#553; 8 KiB `mem=1016K@0x3f02000` with 4 KiB pages). `mem=63M` is repeated so an env without
+# any `mem=` still yields 64 MiB - 16 KiB instead of a 1 MiB kernel. ⚠ Assumes the window at 0x83f00000 — a unit whose env
+# moves it must not run this kernel (mod_sfp_i2c refuses another load address). The LuCI U-Boot page mirrors this string
+# (luci.gpon UBOOT_KERNEL_APPEND). The two bootargs are read by patches-6.18/919 (W915), not by an APRP loader.
+# ⚠ NO `maxvpes=1 maxtcs=1`: they reserved VPE1 / TC1 for the APRP loader, which this kernel does not build (W915; block
+#   below). A U-Boot env that still passes them (stock's do) sets two ints in mips-mt.c that nothing reads.
+CONFIG_CMDLINE="rootfstype=erofs mem=63M mem=1008K@0x3f04000"
+CONFIG_CMDLINE_BOOL=y
+# CONFIG_CMDLINE_OVERRIDE is not set
+# CONFIG_MIPS_CMDLINE_BUILTIN_EXTEND is not set
+# ── footprint (2026-09-23, user: "performance and space reduction", within OpenWrt's own options) ──────────
+# Built-in features OpenWrt's generic/lantiq configs enable that this board has no use for. Every one was
+# checked for a user first (the vendor userland's 829 dynamic imports, the rootfs's init scripts and packages):
+#   · NAND: the only device this tree builds, lantiq_falcon-sfp, is 16 MB SPI-NOR (the same reason target.mk
+#     dropped FEATURES:=nand). ⚠ Re-enable these four for lantiq_easy98000-nand.
+#   · BPF_SYSCALL / BPF_JIT (generic config-6.12): no package here loads an eBPF program (no qosify, no ujail —
+#     procd-ujail went with KERNEL_NAMESPACES). Classic socket filters still work through the interpreter.
+#   · BRIDGE (generic config-6.12): board.d/02_network declares lct0 and host with no bridge, and no kmod
+#     here depends on it.
+#   · LEDS_GPIO (lantiq config-6.12, built in; 2026-10-02, user): the stick's DT has no gpio-leds node, so the
+#     driver bound nothing (~2.7 KB of code). LEDS_CLASS + LEDS_TRIGGERS stay: mod_onu_led_trigger imports
+#     led_trigger_register/unregister + led_set_brightness. falcon.mk drops the (empty) kmod-leds-gpio with it.
+# ⚠ None of these is in any GPON driver's import set (the five oracle modules and ours).
+# CONFIG_MTD_NAND_CORE is not set
+# CONFIG_MTD_RAW_NAND is not set
+# CONFIG_BPF_SYSCALL is not set
+# CONFIG_BPF_JIT is not set
+# CONFIG_BRIDGE is not set
+# CONFIG_LEDS_GPIO is not set
 CONFIG_MTD_SPLIT_FIRMWARE_NAME="linux"
+# ── EROFS rootfs (W548, 2026-09-26; port_scoping/EROFS_TRIAL_W548.md) ─────────────────────────────────
+#   · MTD_SPLIT_EROFS_ROOT: patches-6.12/904 — mtdsplit_uimage finds an EROFS rootfs (magic at +1024) and
+#     "erofs-split" puts rootfs_data at the first erase block after it, as squashfs-split does for squashfs.
+#   · CMDLINE rootfstype=: U-Boot's flashargs on this board pass "rootfstype=squashfs,jffs2" (spare env,
+#     and the r560 flash-boot log); CONFIG_CMDLINE is APPENDED after it (bootcmdline_init, gate 7e) and
+#     fs_names_setup() keeps the LAST rootfstype=, so this value is the one mount_root uses. Without it
+#     the kernel never tries erofs and a flashed EROFS image cannot mount its root.
+#   · EROFS_FS itself comes from menuconfig (TARGET_ROOTFS_EROFS selects KERNEL_EROFS_FS).
+#   · SQUASHFS off: nothing mounts a squashfs once the rootfs is EROFS (the stock slot is never mounted);
+#     EROFS needs only lib/xz (XZ_DEC, shared) from the squashfs xz path.
+CONFIG_MTD_SPLIT_EROFS_ROOT=y
+# CONFIG_MTD_SPLIT_SQUASHFS_ROOT is not set
+# CONFIG_SQUASHFS is not set
 # CONFIG_NET_SWITCHDEV is not set
+CONFIG_GPIO_FALCON=y
 CONFIG_PINCTRL_FALCON=y
 CONFIG_SOC_FALCON=y
 # CONFIG_SOC_XWAY is not set
 CONFIG_SPI_FALCON=y
+# ── NO VPE loader (APRP) — W915, TASKS #658 D3 (user 2026-10-25: "We only ship one thing") ─────────────────────────────
+# The loader (arch/mips/kernel/vpe.c + vpe-mt.c, ~10 KB of kernel text and data: vpe.o 5,761 B + vpe-mt.o 4,368 B measured
+# on r661's build) existed here for ONE user: mod_sfp_i2c's vendor path, which started 7.5.1's sfp_i2c_vpe.bin on VPE1
+# through vpe1_sw_start / vpe1_sw_stop (the IFX extension, patch 152, CONFIG_IFX_VPE_EXT). That path is gone: the EEPROM
+# engine is OURS (sfp_i2c_tc.bin on thread context 2, started by mod_sfp_i2c's own TC sequence, no loader call), and the
+# vendor blob is not shipped. On the SMP kernel the loader never initialised anyway (our patch 156 refused beside a second
+# CPU, because a stock env's `maxvpes=1 maxtcs=1` would have made it halt TC1 and deactivate VPE1 under the running CPU1);
+# with the loader not built, 156 and 905 (its VPE1 I-cache split inside vpe_run) patch nothing and are gone too.
+# mod_sfp_i2c still imports the oracle's two bootarg readers, vpe1_get_load_addr / vpe1_get_max_mem: patches-6.18/919
+# provides them in arch/mips/lantiq/falcon/vpe1_window.c (same parsing, same defaults).
+# ⛔ Gate 2jm (gate_up_nonpreempt.py) fails a kernel with CONFIG_MIPS_VPE_LOADER=y: on SMP that is the TC1/CPU1 hazard above.
+# MIPS_MT, CPU_MIPSR2_IRQ_VI/EI stay — MIPS_MT_SMP selects them (the SMP block below lists them for a stable .config diff).
+# Generic config-6.18 already says `# CONFIG_MIPS_VPE_LOADER is not set`; it is repeated here because lantiq's config sets
+# SYS_SUPPORTS_VPE_LOADER and this is the board's decision. With it off, IFX_VPE_EXT / MIPS_VPE_LOADER_MT / _TOM /
+# MIPS_VPE_APSP_API are invisible (each depends on it), so no prompt appears.
+# CONFIG_MIPS_VPE_LOADER is not set
+
+# ── SMP: VPE1 is Linux's CPU1 (TASKS #535, W707; user 2026-10-07: "our firmware goes to eleven. this means SMP") ──
+# The 34Kc has 2 VPEs and 4 TCs: MIPS_MT_SMP runs one TC per VPE (TC0 = CPU0, TC1 = CPU1); TC2 runs our SFP EEPROM
+# engine (mod_sfp_i2c, bound to the VPE whose ICU carries GPIO1: VPE1, beside CPU1, W707 §3) and TC3 stays halted. What makes it safe, each in its own place:
+#   · the GPON drivers run ONLY on CPU0 (patches-6.12/909 gpon_island; their exclusion is 7.5.1's, exact on one CPU) —
+#     gate 2jm now asserts PREEMPT_NONE plus that island, not "no SMP";
+#   · CPU1's DSP ASE enable at smp_bootstrap (903), or a -mdsp kernel hangs in start_secondary();
+#   · both ICUs in the board DTS (icu_of_init maps one per possible CPU);
+#   · no VPE loader (block above, W915), the engine's interrupt left to its owner (107).
+# SCHED_SMT: the two CPUs share one pipeline (SMT siblings). FPAFF: no FPU on a 34Kc. PCRYPT (generic =y, invisible
+# until SMP): nothing here uses parallel crypto. NR_CPUS 2 = the VPEs. HOTPLUG_CPU stays off (generic).
+CONFIG_SMP=y
+CONFIG_MIPS_MT_SMP=y
+CONFIG_MIPS_MT=y
+CONFIG_CPU_MIPSR2_IRQ_EI=y
+CONFIG_CPU_MIPSR2_IRQ_VI=y
+CONFIG_NR_CPUS=2
+CONFIG_SCHED_SMT=y
+# CONFIG_MIPS_MT_FPAFF is not set
+# CONFIG_CRYPTO_PCRYPT is not set
+# Prompted symbols SMP makes visible (syncconfig aborts on a NEW one — listnewconfig, 2026-10-07): SCHED_CORE (core
+# scheduling is a side-channel defence for untrusted co-tenants, none here); RPS kept (upstream's default: lets the
+# stack's receive work be steered to CPU1 from sysfs, off until rps_cpus is set); RFS_ACCEL (needs NIC flow steering:
+# none); NET_FLOW_LIMIT (per-flow backlog limits for busy servers: not this).
+# CONFIG_SCHED_CORE is not set
+CONFIG_RPS=y
+# CONFIG_RFS_ACCEL is not set
+# CONFIG_NET_FLOW_LIMIT is not set
+
+# ── HZ = 250, matching stock 7.5.1 — added 2026-08-20 ────────────────────────────────────────
+# READ OFF THE STOCK BINARY, not inferred. Two independent witnesses in the oracle drv_ifxos.ko
+# (port_scoping/oracle_751/ko/drv_ifxos.ko), both one-instruction proofs:
+#   IFXOS_ElapsedTimeMSecGet @0x1a14  `sll $2, jiffies, 2`         => 1 jiffy == 4 ms  => HZ 250
+#   IFXOS_MSecSleep          @0x1a54  ms<<7 - ms<<2 + ms, <<1      => 250*ms, then /1000 via the
+#                                     0x10624dd3 multiply-high     => msecs_to_jiffies at HZ 250
+# We were building CONFIG_HZ=100 (Kconfig's default; lantiq/config-6.12 sets only HZ_PERIODIC),
+# so EVERY jiffie-quantised timeout in the whole GPON stack was 2.5x COARSER than stock, and every
+# jiffie-derived elapsed-time reading was quantised 2.5x more coarsely. That is not a driver bug we
+# could ever have found by reading driver source: the divergence is in the kernel config.
+# ⚠ Blast radius is wide but shallow: it changes the RESOLUTION of every timeout, not any logic.
+#   The paths most likely to notice are the ones with the least margin — the optic measurement
+#   thread's timer, the PLOAM/ranging waits, and the ~4.5-minute optic_ll_mpd_* busy-waits.
+# ⚠ HZ_100 must be explicitly unset: HZ is a Kconfig `choice`, and leaving HZ_100 selected while
+#   also selecting HZ_250 is not a merge Kconfig resolves in our favour.
+# ⚠ CONFIG_HZ_PERIODIC=y stays (it is in lantiq/config-6.12) — this changes the tick RATE, not the
+#   periodic-vs-dynticks mode. Stock's own tick mode was not measured here and is not being changed.
+# CONFIG_HZ_100 is not set
+CONFIG_HZ_250=y
+CONFIG_HZ=250
+
+# ── #482 (2026-09-28): built-ins this SPI-NOR, radio-less SFP never uses (kernel-prims §9 "V2"; -39 KB lzma, -127 KB raw).
+#    No CFI/parallel NOR (MTD_LANTIQ is the xway EBU NOR map; our flash is spi-nor), no block partition tables (MTD +
+#    mtdblock only; MTD_OF_PARTS stays), no TP-Link/Broadcom/EVA firmware layouts, no radio, no in-kernel AEAD user (none of
+#    the 43 shipped modules imports crypto_*/ieee80211; no IPsec/WireGuard).
+#    ⚠ Re-enable MTD_LANTIQ/MTD_CFI* if this file ever serves the xway NOR boards.
+# CONFIG_MTD_CFI is not set
+# CONFIG_MTD_COMPLEX_MAPPINGS is not set
+# CONFIG_MTD_JEDECPROBE is not set
+# CONFIG_MTD_LANTIQ is not set
+# CONFIG_MTD_SPLIT_BRNIMAGE_FW is not set
+# CONFIG_MTD_SPLIT_EVA_FW is not set
+# CONFIG_MTD_SPLIT_TPLINK_FW is not set
+# CONFIG_MSDOS_PARTITION is not set
+# CONFIG_EFI_PARTITION is not set
+# CONFIG_OF_PARTITION is not set
+# CONFIG_WIRELESS is not set
+# CONFIG_WLAN is not set
+# CONFIG_CRYPTO_AES is not set
+# CONFIG_CRYPTO_CCM is not set
+# CONFIG_CRYPTO_CTR is not set
+# CONFIG_CRYPTO_GCM is not set
+# CONFIG_CRYPTO_GHASH is not set
+# CONFIG_CRYPTO_NULL is not set
+
+# ── Kernel hardening OFF (user, 2026-10-02: "the likelihood of someone launching such a sophisticated attack against a gpon
+#    is nil and any performance is welcome"; kernel-prims §9 "V1", fork/pipe/exec -1..-3 % INFERENCE, -22 KB lzma measured).
+#    Stock2's 3.10 had none of these and the five 7.5.1 oracle modules import none of their hooks (__stack_chk_*,
+#    __check_object_size, __fortify_panic), so our drivers' codegen moves TOWARD the oracle. DEVIATIONS §G.
+#    ⚠ The stack protector is not a line here: it is OpenWrt's CONFIG_KERNEL_CC_STACKPROTECTOR_NONE in the top-level .config
+#    (kernel-defaults.mk maps CONFIG_KERNEL_* onto the kernel config and would override a line in this file).
+# CONFIG_HARDENED_USERCOPY is not set
+# CONFIG_FORTIFY_SOURCE is not set
+# CONFIG_LIST_HARDENED is not set
+# CONFIG_SCHED_STACK_END_CHECK is not set
+# CONFIG_SLAB_BUCKETS is not set
+# CONFIG_SLAB_FREELIST_HARDENED is not set
+# CONFIG_SLAB_FREELIST_RANDOM is not set
+# CONFIG_PAGE_SIZE_4KB is not set  (#553 trial)
+CONFIG_PAGE_SIZE_16KB=y
+
+# #553 — netfilter built-in (=y) instead of loadable (=m). Under 16 KiB pages each
+# loadable module pays 3 separately-page-aligned regions (text/rodata/data), so the
+# ~20 small nft_* modules each round 12 KiB (4 KiB pages) -> 48 KiB (16 KiB pages):
+# ~0.7 MB of pure page-rounding padding. Built-in packs them into vmlinux with no
+# per-module rounding, recovering most of it; flash is ~neutral (code moves from the
+# compressed .ko in squashfs to compressed text in vmlinux). OpenWrt ships the matching
+# kmod-* packages EMPTY once the symbol is in modules.builtin (include/kernel.mk:241),
+# so firewall4's package deps stay satisfied. The whole nftables dependency closure is
+# flipped together — a built-in may not depend on a module. DEVIATIONS §G "netfilter builtin".
+CONFIG_NETFILTER_NETLINK=y
+CONFIG_NF_CONNTRACK=y
+CONFIG_NF_DEFRAG_IPV4=y
+CONFIG_NF_DEFRAG_IPV6=y
+CONFIG_NF_FLOW_TABLE=y
+CONFIG_NF_FLOW_TABLE_INET=y
+CONFIG_NF_LOG_IPV4=y
+CONFIG_NF_LOG_IPV6=y
+CONFIG_NF_LOG_SYSLOG=y
+CONFIG_NF_NAT=y
+CONFIG_NF_REJECT_IPV4=y
+CONFIG_NF_REJECT_IPV6=y
+CONFIG_NF_TABLES=y
+CONFIG_NFT_CT=y
+CONFIG_NFT_FIB=y
+CONFIG_NFT_FIB_INET=y
+CONFIG_NFT_FIB_IPV4=y
+CONFIG_NFT_FIB_IPV6=y
+CONFIG_NFT_FLOW_OFFLOAD=y
+CONFIG_NFT_HASH=y
+CONFIG_NFT_LIMIT=y
+CONFIG_NFT_LOG=y
+CONFIG_NFT_MASQ=y
+CONFIG_NFT_NAT=y
+CONFIG_NFT_NUMGEN=y
+CONFIG_NFT_QUOTA=y
+CONFIG_NFT_REDIR=y
+CONFIG_NFT_REJECT=y
+CONFIG_NFT_REJECT_INET=y
+CONFIG_NFT_REJECT_IPV4=y
+CONFIG_NFT_REJECT_IPV6=y
+
+# #553 — CRYPTO_LIB_ARC4 is dead weight here: its only Kconfig selectors are wifi /
+# PPP-MPPE / CIFS / CRYPTO_ARC4, all off on this device. (SHA1/BLAKE2S/CRC32C stay — SHA1
+# is pulled by IPv6, BLAKE2S feeds random.c's RNG, CRC32C by erofs.) DEVIATIONS §G "arc4 off".
+# CONFIG_CRYPTO_LIB_ARC4 is not set
+
+# #553/r614 — I2C stack built-in (=y), not loadable. Same 16 KiB-page rounding logic as netfilter:
+# each loadable module pays 3 page-aligned regions (~48 KiB floor under 16 KiB pages), so the 4 small
+# I2C modules were pure rounding overhead. They ARE used (not droppable): the DTS `i2c-gpio-0` node
+# (GPIO 37/38) gives /dev/i2c-0 so sfp_i2c's check_hw_eeprom can probe for a HW EEPROM (none here —
+# mod_sfp_i2c's engine emulates it) and optic.sh's `i2cdetect -l | grep gpio` branch works. Built-in = the bus + char
+# device exist at boot (earlier than the old S10 module-load); the vendor scripts' `insmod i2c-dev`
+# then no-ops harmlessly, exactly as `insmod i2c-gpio-custom` already does on 6.12. DEVIATIONS §G "i2c builtin".
+CONFIG_I2C=y
+CONFIG_I2C_CHARDEV=y
+CONFIG_I2C_ALGOBIT=y
+CONFIG_I2C_GPIO=y
+
+# #553 — kallsyms kept UNCOMPRESSED (considered and REJECTED, 2026-10-05). A "# ... is not set"
+# here is INERT: include/kernel-defaults.mk:119 force-appends CONFIG_KALLSYMS_UNCOMPRESSED=y after
+# every fragment. And we WANT uncompressed: compressing saves ~300 KiB resident RAM but GROWS the
+# flashed kernel (raw ASCII LZMA-compresses better than the token table — the reason OpenWrt forces
+# it, patch 203). On this device flash (448 KiB free in image0) is scarcer than RAM (6 MiB floor,
+# 0 OOM after netfilter=y), so trading flash for RAM here is backwards. Do not re-try it.
+# TASKS #565 (W725, 2026-10-07): RAMOOPS — the previous boot's last kernel messages survive a watchdog reset (DRAM survives it:
+# measured, 10 of 16 tagged pages read back by U-Boot after a 31-s watchdog reset). The region is the DT reserved-memory node
+# ramoops@3800000 (64 KiB) in falcon_huawei_ma5671a.dts; base-files' boot mounts /sys/fs/pstore. No compression (flash: the
+# kernel is what grows), no pmsg/ftrace; REED_SOLOMON is selected by PSTORE_RAM (ECC stays off in the DT: ecc-size 0).
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_REED_SOLOMON=y
+CONFIG_REED_SOLOMON_DEC8=y
+CONFIG_REED_SOLOMON_ENC8=y

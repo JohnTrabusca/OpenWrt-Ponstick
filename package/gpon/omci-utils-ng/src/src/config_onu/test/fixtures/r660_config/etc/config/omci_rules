@@ -1,0 +1,55 @@
+# /etc/config/omci_rules — WHICH ISP/OLT rules take part (omci-utils-ng; rule files are "format 1").
+#
+# The rules themselves are text files:
+#   /usr/share/omci-ng/rules.d/*.rules   shipped: the standard behaviour; replaced by every software upgrade
+#   /etc/omci-ng/rules.d/*.rules         yours: kept across firmware upgrades. A file of yours with the same name as a
+#                                        shipped one REPLACES it. /etc/omci-ng/rules.d/README explains how to write one.
+# This file only says which of them take part, and can switch single rules on and off without editing any file.
+#
+# After a change:   uci commit omci_rules && /etc/init.d/omci_ngd reload
+#                   (omci_ngd also notices a change of this file or of a rules file within 2 seconds)
+# To check:         omci_rules check     every file and this one, exactly as omci_ngd loads them
+#                   omci_rules show      which rules are active now and why
+# On an error:      NOTHING of the new set is loaded: the rules that were loaded before stay active (after a reboot:
+#                   the shipped rules alone). omci_rules check, LuCI and /var/run/omci-ng/rules.json say what and where.
+# omcid is never restarted by a rules change and the OLT connection is not touched.
+#
+# Every commented "list" line below is an example: remove the "# " in front of it (keep it inside the section) to use it.
+
+config rules 'main'
+	# 1 = the rules are on (the default). 0 = no rules at all: the library inside omcid falls back to its built-in
+	#     behaviour, which is exactly what the shipped rules reproduce. A way back if you suspect the rules themselves.
+	#     (The identity this ONU tells the OLT — vendor id, model, versions — is omcid's own and comes from the ONU
+	#     settings either way: it is not a rule.)
+	option enabled '1'
+
+	# 1 = your files in /etc/omci-ng/rules.d are read (the default). 0 = the shipped rules alone.
+	option user_rules '1'
+
+	# --- example: switch ONE rule off by its name ("omci_rules show" lists every name; several lines are fine)
+	# list disable 'mock-listed'
+	# --- end of example
+
+	# --- example: switch ON a rule that its file ships "enabled no" (here: Wake's ten mock classes)
+	# list enable 'mock-wake-ten'
+	# --- end of example
+
+	# WATCH MODE: an answer, notification or virtual ME rule in "list observe" is on, but only counts what it would change
+	# (as its "mode observe"); the Connection Assistant puts a provider profile's switches the provider can see here first.
+	# "list disable" wins over it; a recipe has no watch mode.
+	# --- example: switch ON a rule in watch mode (it changes nothing the provider sees yet)
+	# list observe 'me7-both-valid'
+	# --- end of example
+
+	# --- example: switch off a recipe (see 10-vlan.rules; vlan_injector then tries the next one)
+	# list disable 'huawei'
+	# --- end of example
+
+	# --- example: leave a whole rules file out, shipped or yours (by its file name)
+	# list skip_file '10-vlan.rules'
+	# --- end of example
+
+	# --- example: override a "setting" of the rule files (mib-quiet up to 600s, mib-give-up up to 3600s)
+	# list setting 'mib-quiet 20s'
+	# list setting 'mib-give-up 300s'
+	# --- end of example

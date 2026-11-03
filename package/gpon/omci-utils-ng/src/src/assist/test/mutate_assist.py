@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""mutate_assist.py — every signature and every safety rule of the Connection Assistant is load-bearing: each mutant below
+changes ONE of them in a copy of src/assist/*.uc, and assist_test.py (run on that copy with --lib) must FAIL. The
+unmutated copy runs first and must pass (else BROKEN PROBE: a test that fails anyway catches nothing).
+
+usage: mutate_assist.py [--only NAME,…] [--work DIR] [-v]     rc 0 every mutant caught · 1 a mutant survived · 2 broken
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSIST = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(ASSIST)), "tools"))
+import test_slots                # noqa: E402  (#512: the machine-wide case pool)
+FILES = ("diagnose.uc", "fixes.uc", "omci_assist.uc", "mem_admit.uc")
+# E4 (W676): the knowledge base beside them, as installed (/usr/share/omci-ng/assist/kb.uc + kb.json); a mutant may name it
+KB_DIR = os.path.join(os.path.dirname(ASSIST), "kb")
+KB_FILES = ("kb.uc", "kb.json")
+
+
+def src_of(f):
+    return os.path.join(KB_DIR if f in KB_FILES else ASSIST, f)
+
+# (name, file, old text (must occur exactly once), new text, test groups that must catch it)
+MUTANTS = [
+    # ---- W1024: THE attempt rule (one copy, fixes.uc; the agent API calls it too — agent_test.py group costs has its own mutants)
+    ("attempt-o1-counted", "fixes.uc", "function olt_sees(line) {\n\treturn line.ploam == null || line.ploam != 1;",
+     "function olt_sees(line) {\n\treturn true;", "fixes"),
+    ("attempt-apply-past-rule", "fixes.uc", "\tconst pushed = rereg && attempt_apply(P, st, id, mark);",
+     "\tconst pushed = rereg && (push(st.attempts, { time_s: time(), id: id, what: 'apply' }) || true);", "fixes"),
+    ("attempt-undo-past-rule", "fixes.uc", "\t\tif (attempt_undo(P, st, id, rec) && attempts_24h(st) >= ATTEMPT_WARN)",
+     "\t\tif ((push(st.attempts, { time_s: time(), id: id, what: 'undo' }) || true) && attempts_24h(st) >= ATTEMPT_WARN)", "fixes"),
+    ("attempt-deferred-lost", "fixes.uc", "\tif (rec && rec.apply_uncounted) {", "\tif (false) {", "fixes"),
+    # ---- TASKS #656 (W992): the OLT's LOID verdict (olt_requests.json logical_id_check) — scenarios loid_unknown / _password /
+    # _clash / _accepted
+    ("loid-not-outranking", "diagnose.uc", "\t\tconst lr = loid_rejection(inp);\n\t\tif (lr) {", "\t\tconst lr = loid_rejection(inp);\n\t\tif (false) {",
+     "scenarios"),
+    ("loid-accepted-refused", "diagnose.uc", "return (st == 2 || st == 3 || st == 4) ? { status: st,", "return (st >= 1) ? { status: st,",
+     "scenarios"),
+    ("loid-stage-text-one", "diagnose.uc", "\t\t\t\tlr.status == 3 ? 'The OLT refused this module", "\t\t\t\tfalse ? 'The OLT refused this module",
+     "scenarios"),
+    ("loid-clash-asks", "diagnose.uc", "\tif (lr.status == 4) {\n\t\tpush(out, finding('id.loid'", "\tif (false) {\n\t\tpush(out, finding('id.loid'",
+     "scenarios"),
+    ("loid-password-asks-loid", "diagnose.uc", "\t\tlr.status == 2\n\t\t\t? { tier: 2, kind: 'ask', label_code: 'fix.enter_loid',",
+     "\t\tlr.status >= 2\n\t\t\t? { tier: 2, kind: 'ask', label_code: 'fix.enter_loid',", "scenarios"),
+    # ---- W995 (TASKS #672, W991 G2 / G3 / G8): what the service stage judges — scenarios svc_absent_uni / svc_broadcast_no /
+    # mgmt_not_delivered
+    ("svc-absent-uni-counted", "diagnose.uc", "(x) => x.role != 'broadcast' && x.absent_uni !== true", "(x) => x.role != 'broadcast'",
+     "scenarios"),
+    ("svc-broadcast-counted", "diagnose.uc", "(x) => x.role != 'broadcast' && x.absent_uni !== true", "(x) => x.absent_uni !== true",
+     "scenarios"),
+    ("mgmt-string-compare", "diagnose.uc", "l.mgmt_delivered === false)", "l.mgmt_delivered == 'no')", "scenarios"),
+    ("mgmt-null-fires", "diagnose.uc", "l.mgmt_delivered === false)", "l.mgmt_delivered !== true)", "scenarios"),
+    # ---- W943: omci.reset_loop — the loop and its trigger
+    ("loop-min", "diagnose.uc", "const RESET_LOOP_MIN = FLAP_MIN;", "const RESET_LOOP_MIN = FLAP_MIN + 10;", "scenarios"),
+    ("loop-trigger-window", "diagnose.uc", "const RESET_TRIGGER_S = 30;", "const RESET_TRIGGER_S = -1;", "scenarios"),
+    ("loop-burst-counted", "diagnose.uc", "const burst = r.type == ACT.mib_reset && last_down != null && last_down.type == ACT.mib_reset;",
+     "const burst = false;", "scenarios"),
+    ("loop-resend-ignored", "diagnose.uc", "\t\t\tif (res != null || sends > 1)\n", "\t\t\tif (res != null)\n", "scenarios"),
+    ("loop-counters-trigger-off", "diagnose.uc", "\tif (!trig && ct && ct.answers >= RESET_LOOP_MIN)", "\tif (false)", "scenarios"),
+    ("loop-counters-one-refusal", "diagnose.uc", "\tif (!trig && ct && ct.answers >= RESET_LOOP_MIN)", "\tif (!trig && ct && ct.answers >= 1)", "scenarios"),
+    ("loop-reg-flap-text", "diagnose.uc", "\tif (leaves >= FLAP_MIN && rl) {", "\tif (false) {", "scenarios"),
+    ("loop-shallow-read", "diagnose.uc", "deep ? TRACE_LAST_LOOP : TRACE_LAST", "TRACE_LAST", "scenarios"),
+    ("loop-trace-no-tci", "diagnose.uc", "\to.tci = first_int(r, [ 'tci', 'tid' ]);", "\to.tci = null;", "scenarios"),
+    # ---- TASKS #605 (W872): the O3 stall's discovery power stepping offer — never automatic (tier 2), only while it is off
+    ("power-stepping-tier0", "diagnose.uc", "on ? null : { tier: 2, kind: 'uci', label_code: 'fix.sn_power_cycling',",
+     "on ? null : { tier: 0, kind: 'uci', label_code: 'fix.sn_power_cycling',", "scenarios"),
+    ("power-stepping-offered-when-on", "diagnose.uc", "\t\t\ton ? null : { tier: 2, kind: 'uci', label_code: 'fix.sn_power_cycling',",
+     "\t\t\tfalse ? null : { tier: 2, kind: 'uci', label_code: 'fix.sn_power_cycling',", "scenarios"),
+    ("power-stepping-counts-attempts", "diagnose.uc", "\t\t\t  counts_attempts: false, risk: 'launch_power' }));",
+     "\t\t\t  risk: 'launch_power' }));", "scenarios,fixes"),
+    # ---- light
+    ("light-low-threshold", "diagnose.uc", "const LIGHT_LOW_DBM = -27;", "const LIGHT_LOW_DBM = -37;", "scenarios"),
+    ("light-los-ignored", "diagnose.uc", "if (los === true)\n", "if (los === 'never')\n", "scenarios"),
+    ("light-raw-zero-is-dark", "diagnose.uc", "else if (raw != null && raw > 0) {", "else if (raw != null && raw >= 0) {", "scenarios"),
+    ("light-rssi-conversion", "diagnose.uc", "const RSSI_MW_DIV = 131072.0;", "const RSSI_MW_DIV = 16384.0;", "scenarios"),
+    # ---- registration
+    ("reg-password-window", "diagnose.uc", "const PASSWORD_WINDOW_MS = 30000;", "const PASSWORD_WINDOW_MS = 0;", "scenarios"),
+    ("reg-password-kept-ignored", "diagnose.uc", "for (let k in [ 'ploam', 'ploam_kept' ])", "for (let k in [ 'ploam' ])",
+     "scenarios"),   # TASKS #538 b: the refusal's Deactivate in omci_ngd's ploam_kept
+    ("reg-password-window-large", "diagnose.uc", "const PASSWORD_WINDOW_MS = 30000;", "const PASSWORD_WINDOW_MS = 3000000;", "scenarios"),
+    ("reg-stop-any-onu", "diagnose.uc", "return e.onu_id == 255 || onu_id == null || e.onu_id == onu_id;", "return true;", "scenarios"),
+    ("reg-password-o5-between", "diagnose.uc", "\t\t\tif (!o5)\n\t\t\t\treturn {", "\t\t\tif (true)\n\t\t\t\treturn {", "scenarios"),
+    ("reg-stop-not-ours", "diagnose.uc", "return e.onu_id == 255 || onu_id == null || e.onu_id == onu_id;", "return false;", "scenarios"),
+    ("reg-flap-min", "diagnose.uc", "const FLAP_MIN = 3;", "const FLAP_MIN = 4;", "scenarios"),
+    ("reg-settle", "diagnose.uc", "const SETTLE_S = 60;", "const SETTLE_S = 6000;", "scenarios"),
+    ("reg-no-id-assigned", "diagnose.uc", "if (st == 3 && pf.sn_sent && !pf.assigned)", "if (st == 3 && pf.sn_sent && pf.assigned)", "scenarios"),
+    ("reg-assign-self", "diagnose.uc", "e.name == 'Assign_ONU-ID' && match(e.info ?? '', /target=self/)", "e.name == 'Assign_ONU-ID'", "scenarios"),
+    # TASKS #496 (a), W722: the O2<->O3 cycle on the r582 refused run's real rings (assist_test.py group `replay`)
+    ("reg-cycle-to1-min", "diagnose.uc", "const CYCLE_TO1_MIN = 2;", "const CYCLE_TO1_MIN = 200;", "replay"),
+    ("reg-cycle-known-ignored", "diagnose.uc", "\t\tif (k.known) {", "\t\tif (false) {", "replay"),
+    ("reg-cycle-no-id-dropped", "diagnose.uc", "\t\tif (pf.sn_sent)\n\t\t\treturn stage('registered', 'err', 'reg.no_id'",
+     "\t\tif (false)\n\t\t\treturn stage('registered', 'err', 'reg.no_id'", "replay"),
+    ("reg-cycle-o4-not-cycle", "diagnose.uc", "(t.state != 2 && t.state != 3 && t.state != 4)", "(t.state != 2 && t.state != 3)", "replay"),
+    # ---- omci
+    ("omci-silent-threshold", "diagnose.uc", "const OMCI_SILENT_S = 60;", "const OMCI_SILENT_S = 6000;", "scenarios"),
+    ("omci-get-not-looking", "diagnose.uc", "if (r.type == ACT.get || r.type == ACT.get_all_alarms", "if (r.type == 99 || r.type == ACT.get_all_alarms", "scenarios"),
+    ("omci-identity-classes", "diagnose.uc", "const IDENTITY_CLASSES = { '7': true, '256': true, '257': true };", "const IDENTITY_CLASSES = { '7': true, '256': true };", "scenarios"),
+    ("omci-stall-counters", "diagnose.uc", "stalled = created == 0 && uploads > 0;", "stalled = false;", "scenarios"),
+    ("omci-busy-counted", "diagnose.uc", "e.result == 0 || e.result == RES.busy) continue;", "e.result == 0) continue;", "scenarios"),
+    ("omci-down-errors-counted", "diagnose.uc", "if (type(e) != 'object' || e.direction != 'up' ||", "if (type(e) != 'object' ||", "scenarios"),
+    # ---- ME findings
+    ("trace-read-before-o5", "diagnose.uc", "const want_trace = !(type(st5) == 'int' && st5 != 5 && !opts.trace);",
+     "const want_trace = true;", "scenarios"),
+    ("trace-keeps-nothing-up", "diagnose.uc", "if (dir == 'up' && !uni_create && (res == null || res == 0 || res == RES.busy))", "if (dir == 'up')", "scenarios"),
+    ("me-errors-no-dedup", "diagnose.uc", "return [ ...recorded, ...filter(counters, (e) => !seen[key(e)]) ];", "return [ ...recorded, ...counters ];", "scenarios"),
+    ("me-errors-no-trace", "diagnose.uc", "const answers = merge_errors(errors_of(inp), trace_errors(inp.trace));", "const answers = errors_of(inp);", "scenarios"),
+    ("me-class-repeat", "diagnose.uc", "if (b.n < 2 && b.writes < 1) continue;", "if (b.n < 3) continue;", "scenarios"),
+    ("me-class-7-mocked", "diagnose.uc", "if (e.result != RES.unknown_me || e.class == 2 || e.class == 7) continue;", "if (e.result != RES.unknown_me || e.class == 2) continue;", "scenarios"),
+    ("me-instance-slot", "diagnose.uc", "if ((e.instance & 0xff) != 1 || unis['' + e.instance]) continue;", "if ((e.instance & 0xff) != 2) continue;", "scenarios"),
+    ("me-instance-ours", "diagnose.uc", "if ((e.instance & 0xff) != 1 || unis['' + e.instance]) continue;", "if ((e.instance & 0xff) != 1) continue;", "scenarios"),
+    ("me-uni-veip-code", "diagnose.uc", "(a == 11 ? 'veip' : a == 1 ? 'pptp' : null)", "(a == 12 ? 'veip' : a == 1 ? 'pptp' : null)", "scenarios"),
+    ("me-uni-accepted", "diagnose.uc", "if (failed == 0) return;", "if (false) return;", "scenarios"),
+    # ---- the firmware guard, the remote-control record, the liveness of the producers
+    ("guard-off", "diagnose.uc", "if (g.olt_fw_guard == '0')\n", "if (g.olt_fw_guard == '1')\n", "scenarios"),
+    ("guard-log", "diagnose.uc", "if (type(log) == 'array' && length(log)) {", "if (type(log) == 'array' && length(log) > 99) {", "scenarios"),
+    # (re-aimed 2026-10-16, TASKS #620's run: #622 rebuilt find_remote_control around omcid's ME 158 record and the old needle
+    # was gone — the mutant was BROKEN on master 2ee75e22)
+    ("remote-control", "diagnose.uc", "\tif (!length(rc.items))\n\t\treturn;", "\tif (true)\n\t\treturn;", "scenarios"),
+    ("liveness", "diagnose.uc", "return type(pid) == 'int' && pid > 0 && fs.stat(P.proc + '/' + pid) != null;", "return true;", "scenarios"),
+    # ---- robustness (junk inputs)
+    ("robust-timeline", "diagnose.uc", "const timeline = filter((ev && type(ev.s.timeline) == 'array') ? ev.s.timeline : [], (t) => type(t) == 'object');", "const timeline = (ev && type(ev.s.timeline) == 'array') ? ev.s.timeline : [];", "robust"),
+    # ---- fixes: safety
+    ("fix-attempt-refuse", "fixes.uc", "const ATTEMPT_WARN = 2, ATTEMPT_REFUSE = 3;", "const ATTEMPT_WARN = 2, ATTEMPT_REFUSE = 4;", "fixes"),
+    ("fix-attempt-warn", "fixes.uc", "const ATTEMPT_WARN = 2, ATTEMPT_REFUSE = 3;", "const ATTEMPT_WARN = 3, ATTEMPT_REFUSE = 3;", "fixes"),
+    ("fix-window", "fixes.uc", "(t > now || now - t < DAY_S)", "(now - t < DAY_S * 3)", "fixes"),
+    ("fix-future-attempt", "fixes.uc", "(t > now || now - t < DAY_S)", "(t <= now && now - t < DAY_S)", "fixes"),
+    ("fix-undo-restores-new", "fixes.uc", "const w = uci_write(P, map(rec.uci, (c) => [ c[0], c[1], c[2], c[3] ]));", "const w = uci_write(P, map(rec.uci, (c) => [ c[0], c[1], c[2], c[4] ]));", "fixes"),
+    ("fix-changed-since", "fixes.uc", "if (length(changed) && !opts.force)", "if (false)", "fixes"),
+    ("fix-credential-shown", "fixes.uc", "return CREDENTIAL[opt] ? '(hidden)' : v;", "return v;", "fixes"),
+    ("fix-no-event", "fixes.uc", "bus_call(P, 'service', 'event', { type: 'config.change', data: { package: p } })",
+     "bus_call(P, 'service', 'event', { type: 'none', data: { package: p } })", "fixes"),
+    # ---- W1026: the asks are judged by THE option validator (config_onu key_check, the registry's gk_check), never a copy
+    ("fix-validator-skipped", "fixes.uc", "\t\tconst bad = length(typed) ? ask_refusal(P, typed) : null;", "\t\tconst bad = null;", "fixes"),
+    ("fix-validator-preset-skipped", "fixes.uc", "\t\t\tpush(typed, [ k, v ]);\n\t\t\tpush(pairs, [ 'gpon', 'onu', k,",
+     "\t\t\tif (index(fix.ask, k) >= 0) push(typed, [ k, v ]);\n\t\t\tpush(pairs, [ 'gpon', 'onu', k,", "fixes"),
+    ("fix-validator-refusal-ignored", "fixes.uc", "\t\tif (r.refused[k])\n\t\t\treturn { option: x[0], error: r.refused[k] };",
+     "\t\tif (false)\n\t\t\treturn { option: x[0], error: r.refused[k] };", "fixes"),
+    ("fix-validator-ploam-format", "fixes.uc", "unshift(pairs, [ 'gpon', 'onu', 'ploam_password_fmt', 'text' ]);",
+     "unshift(pairs, [ 'gpon', 'onu', 'ploam_password_fmt', 'hex' ]);", "fixes"),
+    ("fix-validator-error-passes", "fixes.uc", "\tif (r.rc != 0 && r.rc != 1) {", "\tif (false) {", "fixes"),
+    ("fix-already-applied", "fixes.uc", "\tif (rec)\n\t\treturn refuse(id, 'already-applied'", "\tif (false)\n\t\treturn refuse(id, 'already-applied'", "fixes"),
+    ("fix-state-perm", "fixes.uc", "write_atomic(P.state, sprintf('%J\\n', st), 0600)", "write_atomic(P.state, sprintf('%J\\n', st), 0644)", "fixes"),
+    # ---- TASKS #486 P5: the software version in the identity ask
+    ("p5-ident-no-software-version", "diagnose.uc", "ask: [ 'vendor_id', 'equipment_id', 'ont_version', 'omcid_version' ]",
+     "ask: [ 'vendor_id', 'equipment_id', 'ont_version' ]", "scenarios"),
+    ("p5-ident-no-mod-omcid", "fixes.uc", "\t\t\tpush(pairs, [ 'gpon', 'onu', 'mod_omcid', '1' ]);", "\t\t\t;", "fixes"),
+    ("p5-optional-ignored", "fixes.uc", "if ((v == null || v === '') && optional[k])", "if (false)", "fixes"),
+    # ---- E1 (W669, harvest AF4): a preset's other fields are taken with the identity
+    ("e1-preset-ignored", "fixes.uc", "for (let k in [ ...fix.ask, ...(fix.preset ?? []) ]) {", "for (let k in [ ...fix.ask ]) {", "fixes"),
+    ("e1-preset-v2-not-offered", "diagnose.uc", "preset: [ 'omcc_version', 'uni_type', 'omcid_version2' ],",
+     "preset: [ 'omcc_version', 'uni_type' ],", "fixes"),
+    ("e1-preset-v2-no-mod-omcid", "fixes.uc", "k == 'omcid_version' || k == 'omcid_version2'", "k == 'omcid_version'", "fixes"),
+    # ---- the integration round (BENCH_r585 wording): blocked writes per kind, the ring's held count
+    ("int-guard-count-lost", "diagnose.uc", "\t\tby[k].count++;", "\t\tby[k].count = 1;", "scenarios"),
+    ("int-guard-kind-calibration", "diagnose.uc", "if (w[1] == 'goi_config') return 'calibration';", "if (w[1] == 'goi_config') return 'other';",
+     "scenarios"),
+    ("int-guard-no-age", "diagnose.uc", "const when = ago_text(ago);", "const when = null;", "scenarios"),
+    ("int-held-not-read-before-o5", "diagnose.uc", "held: opts.no_trace ? null : read_ring_held(P) };", "held: null };", "scenarios"),
+    ("int-held-is-records", "diagnose.uc", "held: ring_held(d) ?? length(recs),", "held: used,", "scenarios"),
+    ("int-cli-held-dropped", "omci_assist.uc", "const held = (type(r.held) == 'int') ?", "const held = false ?", "cli"),
+    # ---- a fix's own risk and its attempts (reg.power_stepping: launch_power, nothing reaches the OLT — counts_attempts false)
+    ("ds-risk-not-named", "diagnose.uc", "\tif (RISK[fix.risk]) return fix.risk;", "\tif (false) return fix.risk;", "scenarios"),
+    ("ds-attempts-counted", "fixes.uc", "const rereg = fix.tier == 2 && fix.counts_attempts !== false;", "const rereg = fix.tier == 2;", "fixes"),
+    ("ds-undo-counted", "fixes.uc", "if (rec.tier == 2 && rec.counts_attempts !== false) {", "if (rec.tier == 2) {", "fixes"),
+    # ---- TASKS #660 (W934): observed two-way traffic on a service outranks a configuration inference (service stage)
+    ("observed-never-outranks", "diagnose.uc", "\tconst o = observed_two_way(inp, traffic);\n\tif (!o)\n\t\treturn svc;",
+     "\tconst o = null;\n\tif (!o)\n\t\treturn svc;", "scenarios"),
+    ("observed-findings-hidden", "diagnose.uc", "\t\t\tpush(f.evidence, ev);", "\t\t\tf.severity = 'info';", "scenarios"),
+    # ---- TASKS #503: the traffic stage from the live counters (CODES.md §1 traffic)
+    ("live-stale-read", "diagnose.uc", "const LIVE_FRESH_S = 10;", "const LIVE_FRESH_S = 100;", "scenarios"),
+    ("live-dead-sampler-read", "diagnose.uc", "type(s.m) != 'object' || !alive(P, d.pid))", "type(s.m) != 'object')", "scenarios"),
+    ("live-no-span-rule", "diagnose.uc", "const LIVE_MIN_SPAN_MS = 5000;", "const LIVE_MIN_SPAN_MS = 0;", "scenarios"),
+    ("live-window-unbounded", "diagnose.uc", "const LIVE_WINDOW_MS = 20000;", "const LIVE_WINDOW_MS = 2000000;", "scenarios"),
+    ("live-one-direction-counts", "diagnose.uc", "\t\tif (down[i] == null || up[i] == null)\n\t\t\tcontinue;", "\t\tif (false)\n\t\t\tcontinue;", "scenarios"),
+    ("live-idle-in-use", "diagnose.uc", "index(L.gem_in_use, idx) < 0 && port_read", "index(L.gem_in_use, idx) >= 0 && port_read", "scenarios"),
+    ("live-idle-without-port", "diagnose.uc", "index(L.gem_in_use, idx) < 0 && port_read", "index(L.gem_in_use, idx) < 0", "scenarios"),
+    ("live-omci-followed", "diagnose.uc", "g.idx < 0 || g.is_omci == 1)", "g.idx < 0)", "scenarios"),
+    ("live-ambiguous-followed", "diagnose.uc", "\t\t\tbad[k] = true;", "\t\t\t;", "scenarios"),
+    ("live-port-swapped", "diagnose.uc", "const dk = L.m['uni.tx_kbps'], uk = L.m['uni.rx_kbps']", "const dk = L.m['uni.rx_kbps'], uk = L.m['uni.tx_kbps']", "scenarios"),
+    ("live-gem-swapped", "diagnose.uc", "const dn = L.m[sprintf('gem.%d.rx_kbps', idx)], up = L.m[sprintf('gem.%d.tx_kbps', idx)];",
+     "const dn = L.m[sprintf('gem.%d.tx_kbps', idx)], up = L.m[sprintf('gem.%d.rx_kbps', idx)];", "scenarios"),
+    ("live-pps-only", "diagnose.uc", "(p ?? 0) + (kbps[i] ?? 0)", "(p ?? 0)", "scenarios"),
+    ("live-port-not-page", "diagnose.uc", "? 'Traffic passes between the router and the module in both directions. This page\\'s own traffic counts too.'",
+     "? 'Traffic passes in both directions.'", "scenarios"),
+    # ---- r599: every refused answer explained, and a harmless one does not warn (CODES.md §7)
+    ("refusal-identity-off", "diagnose.uc", "if (IDENTITY_CLASSES['' + c] && e.result != RES.unknown_me)\n\t\t\twhy = 'identity';",
+     "if (false)\n\t\t\twhy = 'identity';", "scenarios"),
+    ("refusal-no-port-any-port", "diagnose.uc", "ctx.ports_known && !ctx.ports['' + inst])", "ctx.ports_known)", "scenarios"),
+    ("refusal-no-port-off", "diagnose.uc", "else if (c == 84 && e.action == ACT.create", "else if (c == 85 && e.action == ACT.create", "scenarios"),
+    ("refusal-trace-ports-ignored", "diagnose.uc", "if (r.dir == 'up' && r.type == ACT.create && r.cls == 47 && r.result == 0) port(r.inst);",
+     "if (false) port(r.inst);", "scenarios"),
+    ("refusal-vendor-off", "diagnose.uc", "else if (e.result == RES.unknown_instance && vendor_class(c))", "else if (e.result == RES.unknown_instance && false)", "scenarios"),
+    ("refusal-uni-own-port", "diagnose.uc", "type(inst) == 'int' && !ctx.unis[c + '/' + inst] &&", "type(inst) == 'int' &&", "scenarios"),
+    ("refusal-uni-slot", "diagnose.uc", "!((inst & 0xff) == 1 && (inst >> 8) >= 1 && (inst >> 8) <= 0xfe))", "true)", "scenarios"),
+    ("refusal-served-ignored", "diagnose.uc", "if (ctx.served && (e.direction == null", "if ((e.direction == null", "scenarios"),
+    ("refusal-stage-ignores-meaning", "diagnose.uc", "const harmless = (e) => explain_refusal(e, rctx).harmless || (IDENTITY_CLASSES['' + e.class] && e.result != RES.unknown_me);\n\tconst absorbed", "const harmless = (e) => false || (IDENTITY_CLASSES['' + e.class] && e.result != RES.unknown_me);\n\tconst absorbed", "scenarios"),
+    ("refusal-order", "diagnose.uc", "|| (a.n - b.n));", "|| (b.n - a.n));", "scenarios"),
+    # ---- TASKS #632 N2.7: the counters are omcid's omci_stats.json; ngd.json's only from an omci_ngd before N2.7
+    ("n27-stats-not-read", "diagnose.uc", "\tif (o)\n\t\treturn o.s;\n", "\tif (false)\n\t\treturn o.s;\n", "scenarios"),
+    ("n27-ngd-neutral-read", "diagnose.uc", "if (inp.omci_stats || !n || type(n.s.ubus) == 'object')\n\t\treturn null;",
+     "if (!n)\n\t\treturn null;", "scenarios"),
+    ("n27-stats-missing-silent", "diagnose.uc", "\t\telse if (inp.ngd && type(inp.ngd.s.ubus) == 'object')\n\t\t\tpush(inp.missing, 'omci_stats');",
+     "\t\telse if (false)\n\t\t\tpush(inp.missing, 'omci_stats');", "scenarios"),
+    # ---- TASKS #592 (W768): the verdict is the SET-UP's (omci_ngd's tally), and a performance-monitoring refusal is harmless
+    ("w768-verdict-from-ring", "diagnose.uc", "const errs = setup_errors(inp) ?? answers;", "const errs = answers;", "scenarios"),
+    ("w768-tally-not-read", "diagnose.uc", "if (type(tl) != 'object' || type(tl.items) != 'array')\n\t\treturn null;",
+     "if (true)\n\t\treturn null;", "scenarios"),
+    ("w768-pm-not-harmless", "diagnose.uc", "\t\telse if (pm_class(c))\n\t\t\twhy = 'pm';", "\t\telse if (false)\n\t\t\twhy = 'pm';", "scenarios"),
+    ("w768-pm-rule-old", "diagnose.uc", "const PM_NAME = /\\bPM\\b|performance[ -]monitoring|monitoring (history )?data/;",
+     "const PM_NAME = /performance[ -]monitoring|\\bPM\\b/;", "scenarios"),
+    ("w768-pm-rule-any-monitor", "diagnose.uc", "const PM_NAME = /\\bPM\\b|performance[ -]monitoring|monitoring (history )?data/;",
+     "const PM_NAME = /\\bPM\\b|performance[ -]monitoring|monitor|Threshold/;", "scenarios"),
+    ("w768-pm-not-listed-on-ok", "diagnose.uc", "(omci_code == 'omci.errors' || omci_code == 'omci.ok') ? errs : []",
+     "(omci_code == 'omci.errors') ? errs : []", "scenarios"),
+    ("w768-count-not-n", "diagnose.uc", "return (type(e.n) == 'int' && e.n > 0) ? e.n : 1;", "return 1;", "scenarios"),
+    ("w768-partial-not-completed", "diagnose.uc", "if (!(tl.partial === true ||", "if (true || !(tl.partial === true ||", "scenarios"),
+    ("w768-partial-old-writes", "diagnose.uc", "\t\tif (WRITE_ACT['' + r.type] && i < start) continue;\n", "", "scenarios"),
+    ("w768-refusals-from-setup", "diagnose.uc", "explain_refusals([ ...reverse(filter(answers, (e) => e.source == 'recording')), ...filter(answers,",
+     "explain_refusals([ ...reverse(filter(errs, (e) => e.source == 'recording')), ...filter(errs,", "scenarios"),
+    ("refusal-cli-dropped", "omci_assist.uc", "const rf = (type(doc.refusals) == 'array') ? doc.refusals : [];", "const rf = [];", "cli"),
+    # ---- E4 (W676): one knowledge base
+    ("e4-kb-fd12-huawei-range", "kb.json", "{ \"from\": 350, \"to\": 377, \"vendor\": \"HWTC\"", "{ \"from\": 351, \"to\": 377, \"vendor\": \"HWTC\"",
+     "scenarios"),
+    ("e4-kb-vendor-name", "kb.uc", "\treturn v ? v.name : null;", "\treturn null;", "scenarios"),
+    ("e4-kb-owner-range", "kb.uc", "if (type(o) != 'object' || c < o.from || c > o.to)", "if (type(o) != 'object' || c != o.from)", "scenarios"),
+    ("e4-kb-owner-by-class-alone", "kb.uc", "if (keyed && !(type(o.vendor) == 'string' && same_maker(o.vendor, olt_vendor)))", "if (false)", "scenarios"),
+    ("e4-owner-sentence-vendor-specific", "diagnose.uc", "return (o == null || o == 'vendor-specific') ? null : o;", "return o;", "scenarios"),
+    # ---- W681 (#526 content): the VEIP pointer refusal
+    ("w681-veip-pointer-ours", "diagnose.uc", "slot > 0xfe || veips['' + ptr]) continue;", "slot > 0xfe || !veips['' + ptr]) continue;",
+     "scenarios"),
+    # W784: the management VLAN stays on the module — information
+    ("w784-mgmt-vlan-severity", "diagnose.uc", "finding('mgmt.vlan_local', 'info'", "finding('mgmt.vlan_local', 'warn'", "scenarios"),
+    # ---- E5 FD13 (W685): the identity the OLT read vs the settings
+    ("fd13-since-ignored", "diagnose.uc", "type(r.t) == 'int' &&\n\t\t\t    r.t >= since &&", "type(r.t) == 'int' &&\n\t\t\t    true &&", "scenarios"),
+    ("fd13-no-custom-compared", "diagnose.uc", "\t\t\tif (g.mod_omcid != '1') continue;\n", "", "scenarios"),
+    ("fd13-oldest-read", "diagnose.uc", "(rd == null || r.seq > rd.seq)", "(rd == null)", "scenarios"),
+    ("fd13-padding-counts", "diagnose.uc", "if (ident_trim(sent) == ident_trim(ident_decode(val))) continue;", "if (sent == ident_decode(val)) continue;", "scenarios"),
+    ("fd13-image1-own-option-ignored", "diagnose.uc", "if (w.inst == 1 && trim(g.omcid_version2 ?? '') == '') opt = 'omcid_version';", "if (w.inst == 1) opt = 'omcid_version';", "scenarios"),
+    ("fd13-upload-ignored", "diagnose.uc", "if (dir == 'up' && (ty == ACT.get || ty == ACT.mib_upload_next) && (res == null || res == 0)) {", "if (dir == 'up' && ty == ACT.get && (res == null || res == 0)) {", "scenarios"),
+    # ---- TASKS #642 (W873): classes below 65280 that collide are keyed to the OLT's maker (kb.json olt_keyed_classes)
+    ("w873-kb-250-unkeyed", "kb.json", '    { "from": 250, "to": 250, "src": "DATA: three MEs', '    { "from": 1250, "to": 1250, "src": "DATA: three MEs',
+     "scenarios"),
+    ("w873-kb-253-unkeyed", "kb.json", '    { "from": 253, "to": 254, "src": "DATA: two MEs each', '    { "from": 1253, "to": 1254, "src": "DATA: two MEs each',
+     "scenarios"),
+    ("w873-kb-ericsson-row", "kb.json", '{ "from": 250, "to": 250, "vendor": "ENTR",', '{ "from": 1250, "to": 1250, "vendor": "ENTR",', "scenarios"),
+    ("w873-kb-owner-unkeyed", "kb.uc", "if (keyed && !(type(o.vendor) == 'string'", "if (false && !(type(o.vendor) == 'string'", "scenarios"),
+    ("w873-kb-list-ignored", "kb.uc", "\tfor (let r in KEYED_ALSO)\n", "\tfor (let r in [])\n", "scenarios"),
+    ("w873-maker-article", "diagnose.uc", "match(m, /^[AEIOU]/) ? 'an' : 'a'", "'a'", "scenarios"),
+    # ---- W714 P1 (r626): the recording read through omci_trace --assist; trace_norm the reference
+    ("e1-assist-key-kept", "diagnose.uc", "\tdelete d.assist;\n", "\n", "trace"),
+    # (e1-no-fallback retired, #658 W910 D1: the --json fallback for an omci_trace without --assist is gone; trace_equiv's
+    # collect now holds that a refusing omci_trace is NOT read again)
+    ("e1-json-again", "diagnose.uc", "'timeout %d %s --assist --last %d 2>/dev/null', secs", "'timeout %d %s --json --last %d 2>/dev/null', secs",
+     "scenarios"),
+    ("e1-assist-doc-unchecked", "diagnose.uc", "\tif (type(d) != 'object' || d.assist !== 1 || type(d.records) != 'array')\n\t\treturn null;",
+     "\tif (type(d) != 'object')\n\t\treturn null;", "scenarios"),
+    # ---- W695: WHAT the provider asked for (the G.988 name)
+    ("w695-g988-name-dropped", "diagnose.uc", "\n\t\tconst g988 = kb().g988_name(cls);", "\n\t\tconst g988 = null;", "scenarios"),
+    ("w695-kb-g988-names-off", "kb.uc", "const NAMES = (D && type(D.g988_names) == 'object') ? D.g988_names : {};", "const NAMES = {};",
+     "scenarios"),
+    ("w695-kb-292-name", "kb.json", "\"292\": \"Dot1X performance monitoring history data\"", "\"292\": \"Dot1X\"", "scenarios"),
+    # ---- the PLOAM password's notations (config_onu co_pure.h, gpon.onu.ploam_password_fmt): the ask's text validator and the
+    #      unit's notation kept
+    ("ploam-notation-ignored", "fixes.uc", "\tif (f != 'hex')\n\t\treturn v;", "\tif (true)\n\t\treturn v;", "fixes"),
+    # ---- TASKS #583: omcid does not answer — the finding, and rpcd's back-off keeping it up
+    ("omcid-finding-dropped", "diagnose.uc", "\tif (inp.omcid_answering !== false)\n\t\treturn;",
+     "\tif (true)\n\t\treturn;", "scenarios"),
+    # TASKS #664 (W936): the ALCL ONU3-G poll is the OEM's own refusal — harmless, information, no imitation offered
+    ('664-onu3g-not-oem', "diagnose.uc", "if (c == 441 && e.result == RES.unknown_me && ctx.olt_vendor == 'ALCL'", "if (false && c == 441", 'scenarios'),
+    # ---- W771 (#597 FD3 id.host_serial, Z12-05)
+    # TASKS #619: omcid's own document (omcid.json) counts only for ITS pid; and it is read at all
+    ('w771-trace-262-attrs', "diagnose.uc", '\t\tconst tcont_set = ty == ACT.set && cls == 262;', '\t\tconst tcont_set = ty == ACT.set && cls == 263;', 'scenarios,trace'),
+    ('w771-serial-luci', "diagnose.uc", '\tif (eeprom == null || setting == null || eeprom == setting || sn_usable(eeprom))',
+     '\tif (eeprom == null || setting == null || sn_usable(eeprom))', 'scenarios'),
+    # W922 (TASKS #657 D2 step 3): a usable host serial becomes the setting (config_onu host_identity) — only a refused one is raised
+    ('w922-serial-usable-raised', "diagnose.uc", ' || eeprom == setting || sn_usable(eeprom))', ' || eeprom == setting)', 'scenarios'),
+    ('w922-serial-usable-any-text', "diagnose.uc", "!match(s, /^[!-~]{4}[0-9A-F]{8}$/)", "!match(s, /^[!-~]{12}$/)", 'scenarios'),
+    ('w771-serial-sent', "diagnose.uc", '\tif (!sent || sent.sn == null || sent.sn == eeprom)', '\tif (!sent || sent.sn == null)', 'scenarios'),
+    ('w771-serial-d12', "diagnose.uc", '{ setting_used: sent.sn == setting }', '{ setting_used: sent.sn == setting, sn: eeprom }', 'scenarios'),
+    ('w771-fd4-stick-item', "diagnose.uc", "const own = kind == 'other' && OMCID_VENDOR_CLASSES['' + cls] == true;", 'const own = false;', 'scenarios'),
+    ('w771-fd4-table', "diagnose.uc", "\t'65282': true, '65528': true,", "\t'65528': true,", 'scenarios'),
+    ('w771-z1205-any-olt', "diagnose.uc", "e.action == ACT.test && ctx.olt_vendor == 'ZTEG')", 'e.action == ACT.test)', 'scenarios'),
+    ('w771-z1205-any-action', "diagnose.uc", 'c == 247 && e.action == ACT.test && ctx.olt_vendor', 'c == 247 && ctx.olt_vendor', 'scenarios'),
+    # ---- W774 (#599 FD5): the ranging-loop finding (reg.ranging_loop) and its nT01 offer
+    ('w774-ranging-loop-min', "diagnose.uc", 'const RANGING_LOOP_MIN = 2;', 'const RANGING_LOOP_MIN = 99;', 'scenarios'),
+    ('w774-ranging-loop-raise', "diagnose.uc", '\tconst raised = cur * 2;', '\tconst raised = cur * 1;', 'scenarios'),
+    ('w774-ranging-loop-stop-guard', "diagnose.uc", '\tif (cycle_known(pf, cyc).stop != null) return;', '\tif (false) return;', 'scenarios'),
+    # ---- W774 (#599 MT1): the ZTE extra-IP-hosts finding (me.ip_hosts)
+    ('w774-ip-hosts-vendor', "diagnose.uc", "\tif (olt_vendor == 'ZTEG')\n\t\tfor (let e in errs) {", "\tif (true)\n\t\tfor (let e in errs) {", 'scenarios'),
+    ('w774-ip-hosts-inst', "diagnose.uc", '|| e.class != 134 || type(e.instance) != \'int\' || e.instance < 1) continue;', '|| e.class != 134 || type(e.instance) != \'int\' || e.instance < 99) continue;', 'scenarios'),
+    # ---- W866 (TASKS #633 MT1): the offer of gpon.onu.ip_hosts
+    ('w866-ip-hosts-no-offer', "diagnose.uc", "\t\t\t(ip_want > ip_now) ? { tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts'", "\t\t\t(false) ? { tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts'", 'scenarios'),
+    ('w866-ip-hosts-no-cap', "diagnose.uc", "ip_want = (ip_max + 1 > IP_HOSTS_MAX) ? IP_HOSTS_MAX : ip_max + 1;", "ip_want = ip_max + 1;", 'scenarios'),
+    ('w866-ip-hosts-ignore-setting', "diagnose.uc", "const ip_now = ip_hosts_setting(gpon.ip_hosts),", "const ip_now = 1,", 'scenarios'),
+    ('w866-ip-hosts-tier1', "diagnose.uc", "{ tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts'", "{ tier: 0, kind: 'uci', label_code: 'fix.set_ip_hosts'", 'scenarios'),
+    # ---- W773 §4.8 (#599): the upstream burst-preamble budget finding (us.header_clip)
+    ('w773-header-clip-cap', "diagnose.uc", '\tif (bits <= 1024) return;', '\tif (bits <= 9999) return;', 'scenarios'),
+    ('w773-header-clip-t3-bits', "diagnose.uc", '\tconst bits = g + t1 + t2 + 8 * t3 + 24;', '\tconst bits = g + t1 + t2 + t3 + 24;', 'scenarios'),
+    # ---- W773 §5 (#599): the Alloc-ID re-ranging reorder detector (ploam.alloc_reorder)
+    ('w773-alloc-reorder-min', "diagnose.uc", '\t\tif (length(a) < 2 || length(a) != length(b)) continue;', '\t\tif (length(a) < 99 || length(a) != length(b)) continue;', 'scenarios'),
+    ('w773-alloc-reorder-always', "diagnose.uc", '\t\tlet same_set = true, reordered = false;', '\t\tlet same_set = true, reordered = true;', 'scenarios'),
+    # ---- W_sn_same (2026-10-15): every refusal carries its reason — the static half (group refusals reads the sources) and the
+    #      run-time half (refusal_runtime_check, each on its own: the static sweep cannot see the last two) — and a value equal
+    #      to the stored one is `unchanged`
+    ('sn-sweep-refuse-empty', "fixes.uc", "return refuse(id, 'not-applied', 'this fix is not applied');",
+     "return refuse(id, 'not-applied', '');", 'refusals'),
+    ('sn-runtime-fixes-no-error', "fixes.uc", "\tconst r = { ok: false, id: id, code: code, error: error };",
+     "\tconst r = { ok: false, id: id, code: code, error: (code == 'needs-values') ? '' : error };", 'fixes'),
+    ('sn-ask-unchanged', "fixes.uc", "if (length(pairs) && unchanged(P, pairs))", "if (false && unchanged(P, pairs))", 'fixes'),
+    ('sn-unchanged-compare', "fixes.uc", "\t\tif (uci_get(cu.c, p[0], p[1], p[2]) !== p[3])\n\t\t\tsame = false;",
+     "\t\tif (uci_get(cu.c, p[0], p[1], p[2]) === p[3])\n\t\t\tsame = false;", 'fixes'),
+    ('sn-ask-applied-unchanged', "fixes.uc", "if (rec && rec.kind == 'ask' && same_values(P, rec, opts.values))",
+     "if (false)", 'fixes'),
+    ('sn-ask-applied-any-value', "fixes.uc", "\treturn length(pairs) > 0 && ask_refusal(P, typed) == null && unchanged(P, pairs);",
+     "\treturn length(pairs) > 0 && ask_refusal(P, typed) == null;",
+     'fixes'),
+]
+
+
+# The budget is WALL time, and under `make test-mutants` (parallel targets, #512) assist_test's cases wait for slots of the
+# machine-wide pool (tools/test_slots.py) that mutate_rules/mutate_replay/... hold: measured 2026-10-09, the unmutated control
+# takes 81 s alone and passed 900 s in the r636 overlay zip's suite (a false BROKEN PROBE). 1800 s = mutate_rules/mutate_replay's.
+RUN_TIMEOUT_S = 1800
+
+
+def run_test(lib, groups, work, verbose):
+    cmd = [sys.executable, os.path.join(HERE, "assist_test.py"), "--lib", lib, "--only", groups, "--work", work]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
+    last = (p.stdout.strip().splitlines() or ["(no output)"])[-1]
+    if verbose:
+        print(p.stdout[-3000:], p.stderr[-2000:])
+    return p.returncode, last, [l for l in p.stdout.splitlines() if l.startswith("FAIL")]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", default="")
+    ap.add_argument("--work", default=None)
+    ap.add_argument("-v", "--verbose", action="store_true")
+    a = ap.parse_args()
+    only = set(x for x in a.only.split(",") if x)
+    work = a.work or tempfile.mkdtemp(prefix="assist_mut.")
+    lib = os.path.join(work, "lib")
+    os.makedirs(lib, exist_ok=True)
+
+    def fresh():
+        for f in FILES + KB_FILES:
+            shutil.copy(src_of(f), os.path.join(lib, f))
+
+    fresh()
+    rc, last, _ = run_test(lib, "refusals,scenarios,cli,robust,fixes,trace,replay", os.path.join(work, "t"),
+                           a.verbose)
+    if rc != 0:
+        print("BROKEN PROBE: the unmutated copy does not pass (%s)" % last)
+        return 2
+    print("unmutated copy: %s" % last)
+    # #512: every mutant gets its own copy of the sources and its own work dir and runs as one test_slots case; the lines
+    # are printed afterwards in MUTANTS order, so the output is the serial run's whatever order they finish in
+    todo = []
+    for name, f, old, new, groups in MUTANTS:
+        if only and name not in only:
+            continue
+        src = open(src_of(f)).read()
+        if src.count(old) != 1:
+            print("BROKEN PROBE: mutant %s: the text occurs %d times in %s" % (name, src.count(old), f))
+            return 2
+        todo.append((name, f, old, new, groups))
+
+    def one(m):
+        name, f, old, new, groups = m
+        mlib = os.path.join(work, "m", name, "lib")
+        os.makedirs(mlib, exist_ok=True)
+        for x in FILES + KB_FILES:
+            shutil.copy(src_of(x), os.path.join(mlib, x))
+        p = os.path.join(mlib, f)
+        text = open(p).read()
+        open(p, "w").write(text.replace(old, new))
+        r = run_test(mlib, groups, os.path.join(work, "m", name, "t"), a.verbose)
+        shutil.rmtree(os.path.join(work, "m", name), ignore_errors=True)
+        return r
+
+    survived = []
+    n = len(todo)
+    for (name, f, old, new, groups), (rc, last, fails) in zip(todo, test_slots.pmap(one, todo, label="mutate_assist")):
+        if rc == 1:
+            print("caught    %-26s %s" % (name, fails[0][5:] if fails else last))
+        else:
+            print("SURVIVED  %-26s rc %d %s" % (name, rc, last))
+            survived.append(name)
+    fresh()
+    if not a.work:
+        shutil.rmtree(work, ignore_errors=True)
+    print("MUTANTS %d, caught %d, survived %d%s" % (n, n - len(survived), len(survived),
+                                                    (": " + ", ".join(survived)) if survived else ""))
+    return 1 if survived else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

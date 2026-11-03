@@ -1,0 +1,30 @@
+#
+# 05_compat-version — the settings-layout version this image writes into a FRESH /etc/config/system (TASKS #467, W528).
+#
+# WHY: sysupgrade (/lib/upgrade/fwtool.sh fwtool_check_image) compares the running unit's
+#   `system.@system[0].compat_version` with the new image's metadata `compat_version` (DEVICE_COMPAT_VERSION in
+#   target/linux/lantiq/image/falcon.mk). config_generate writes the unit's value from board.json `system.compat_version`
+#   and from nowhere else — measured in the r565 rootfs: our board.json had no `system` object, so a fresh config carried
+#   no compat_version at all (fwtool then reads it as "1.0"). Declaring it here is the upstream mechanism
+#   (xrx200/base-files/etc/board.d/05_compat-version) and makes the unit's value follow the image's.
+#
+# ⛔ THIS VALUE AND falcon.mk's DEVICE_COMPAT_VERSION MOVE TOGETHER (gate 2ik). Bump only one and every fresh unit reads
+#   the old value, so each later keep-settings upgrade is refused. A kept config is NOT restamped on purpose: its value
+#   (or its absence = "1.0") says which layout the kept settings really have; a future bump that ships a migration of the
+#   kept settings must stamp the new value in that migration itself.
+#
+. /lib/functions.sh
+. /lib/functions/uci-defaults.sh
+
+board_config_update
+
+case "$(board_name)" in
+huawei,ma5671a|\
+lantiq,falcon-sfp)
+	ucidef_set_compat_version "1.0"
+	;;
+esac
+
+board_config_flush
+
+exit 0

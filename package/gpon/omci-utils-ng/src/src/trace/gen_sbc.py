@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""gen_sbc.py — the set-by-create layouts the OMCI recording's decoder prints a Create request's body with (W996, W991 G13):
+src/trace/trace_sbc.h.
+
+    gen_sbc.py [--check | --selftest]     (--check: rc 1 when the committed trace_sbc.h is not what the sources give)
+
+A G.988 Create request carries no attribute mask: its content is the class's SET-BY-CREATE attributes, in attribute order, at
+their sizes (G.988 A.2.4 / A.3.4). The layout is the one OUR omcid parses a Create with (omcid_me_datapath.c dp_sbc_parse:
+the attributes whose model property has an 'S', in number order), so the recording shows exactly what omcid read.
+
+SOURCES (no hand-typed table):
+  · src/omcid/me_desc/omcid751_me.json — stock2's omcid's own compiled ME tables (medesc.py): per attribute its number, size,
+    format and property string 'RWSAOUTPNEY' (index 2 'S' = set-by-create) — gen_model.py builds omcid's sbc_mask from it;
+  · src/omcid/me_desc/omcid819_later.json — TASKS #629: the later-G.988 attributes OUR omcid appends (`append` rows; e.g.
+    ME 268 attribute 10, set-by-create in 8.19.3), as gen_model.py merges them;
+  · src/trace/trace_dec.c — the decoder's OWN attribute tables (trc_attr_table: name and value type, the classes it already
+    decodes for a Set / Get): where a set-by-create attribute is in one of them, its row is taken (so a Create prints the same
+    name and value format as a Set of that attribute) — REFUSED (rc 1) when its size differs from omcid's;
+  · src/mib/attr_names.json — W860: the full G.988 name of an attribute omcid's 25-character field CUT.
+  Every other set-by-create attribute: omcid's name, its type from omcid's format — PTR of 2 bytes -> TRC_P (0x%04x), UINT /
+  ENUM / BF / SINT of at most 4 bytes -> TRC_U (decimal, unsigned), anything else (STR, wider numbers) -> TRC_H (hex: lossless,
+  and src/trace/rec_parse.c reads it back byte for byte).
+REFUSES (rc 1): attribute numbers that are not 1..n; a trace_dec.c row whose size differs from omcid's; a HAND-WRITTEN omcid
+class (src/omcid/omcid_me_*.c: `.class_id = N … .sbc_mask = M` in one initializer) whose sbc_mask is not the generated mask —
+those classes replace the model's fallback in omcid, so they are what dp_sbc_parse really uses — or fewer than 15 of them found
+(the cross-check would be reading nothing). A class whose set-by-create sizes sum past 32 bytes is still written (an extended
+Create carries it) and listed on stderr.
+  --selftest: each refusal must fire on a mutated copy of the inputs (rc 1 when one does not).
+"""
+import hashlib, json, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DESC = os.path.join(HERE, '..', 'omcid', 'me_desc', 'omcid751_me.json')
+LATER = os.path.join(HERE, '..', 'omcid', 'me_desc', 'omcid819_later.json')
+TRACE = os.path.join(HERE, 'trace_dec.c')
+NAMES = os.path.join(HERE, '..', 'mib', 'attr_names.json')
+OUT = os.path.join(HERE, 'trace_sbc.h')
+
+
+class Refused(Exception):
+    pass
+
+
+def trace_tables(src):
+    """{class: [(size, type, name)]} from trace_dec.c's `static const struct trc_attr aNNN[] = { … };` tables"""
+    out = {}
+    for m in re.finditer(r"static const struct trc_attr a(\d+)\[\] = \{(.*?)\};", src, re.S):
+        rows = re.findall(r"\{\s*(\d+),\s*(TRC_[A-Z]+),\s*\"((?:[^\"\\]|\\.)*)\"\s*\}", m.group(2))
+        out[int(m.group(1))] = [(int(s), t, n) for s, t, n in rows]
+    return out
+
+
+def omcid_masks(srcs):
+    """{class: sbc_mask} of omcid's hand-written classes (a numeric .class_id and .sbc_mask in one initializer)"""
+    out = {}
+    for s in srcs:
+        for m in re.finditer(r"\.class_id\s*=\s*(\d+)\b((?:(?!\};).)*?)\.sbc_mask\s*=\s*(0x[0-9a-fA-F]+|0)\b", s, re.S):
+            out[int(m.group(1))] = int(m.group(3), 16) if m.group(3) != '0' else 0
+    return out
+
+
+def cross_check(text, srcs):
+    """the generated masks vs omcid's hand-written classes; returns how many were compared"""
+    gen = {int(c): int(v, 16) for c, v in re.findall(r"\{ (\d+), 0x([0-9a-f]{4}), \d+, sbc_\d+ \}", text)}
+    hand = omcid_masks(srcs)
+    if len(hand) < 15:
+        raise Refused('only %d hand-written omcid classes found in src/omcid/omcid_me_*.c: the cross-check reads nothing' % len(hand))
+    for c, v in sorted(hand.items()):
+        if gen.get(c, 0) != v:
+            raise Refused('class %d: omcid\'s hand-written sbc_mask 0x%04x, the model gives 0x%04x' % (c, v, gen.get(c, 0)))
+    return len(hand)
+
+
+def cstr(s):
+    return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def generate(desc_raw, later_raw, trace_src, names_raw):
+    desc = json.loads(desc_raw)['classes']
+    later = json.loads(later_raw).get('append', {})
+    cut = json.loads(names_raw).get('cut', {})
+    tt = trace_tables(trace_src)
+    L, big = [], []
+    w = L.append
+    w('/* SPDX-License-Identifier: GPL-2.0-only */')
+    w('/* trace_sbc.h — GENERATED by src/trace/gen_sbc.py: do not edit (`python3 src/trace/gen_sbc.py`; `make test-trace` runs')
+    w(' * --check). The set-by-create attributes of every class OUR omcid lets the OLT create, in attribute order: what a Create')
+    w(' * request\'s content holds (G.988 A.2.4 / A.3.4: no mask) and what omcid\'s dp_sbc_parse reads from it. Index = attribute - 1;')
+    w(' * an attribute that is not set-by-create has size 0. Sources (md5): omcid751_me.json %s, omcid819_later.json %s,'
+      % (hashlib.md5(desc_raw).hexdigest(), hashlib.md5(later_raw).hexdigest()))
+    w(' * attr_names.json %s; names / value types of the classes trace_dec.c already decodes are its own rows. */'
+      % hashlib.md5(names_raw).hexdigest())
+    w('#ifndef TRACE_SBC_H')
+    w('#define TRACE_SBC_H')
+    w('')
+    rows = []
+    for cid in sorted(desc, key=int):
+        c = desc[cid]
+        attrs = list(c['attrs']) + list(later.get(cid, []))
+        if [a['n'] for a in attrs] != list(range(1, len(attrs) + 1)):
+            raise Refused('class %s: attribute numbers (stock2 + omcid819_later.json) are not 1..n' % cid)
+        sbc = [a for a in attrs if a['prop'][2] == 'S']
+        if not sbc:
+            continue
+        n = max(a['n'] for a in sbc)
+        mask = 0
+        ent = []
+        own = tt.get(int(cid), [])
+        for k in range(1, n + 1):
+            a = attrs[k - 1]
+            if a['prop'][2] != 'S':
+                ent.append('\t{ 0, 0, NULL },')
+                continue
+            mask |= 0x8000 >> (k - 1)
+            if k <= len(own):
+                sz, ty, nm = own[k - 1]
+                if sz != a['size']:
+                    raise Refused('class %s attr %d: trace_dec.c says %d bytes, omcid %d' % (cid, k, sz, a['size']))
+                ent.append('\t{ %d, %s, %s },   /* trace_dec.c */' % (sz, ty, cstr(nm)))
+                continue
+            nm = (cut.get(cid, {}).get(str(k)) or {}).get('full') or a['name']
+            if a['fmt'] == 'PTR' and a['size'] == 2:
+                ty = 'TRC_P'
+            elif a['fmt'] in ('UINT', 'ENUM', 'BF', 'SINT') and a['size'] <= 4:
+                ty = 'TRC_U'
+            else:
+                ty = 'TRC_H'
+            ent.append('\t{ %d, %s, %s },' % (a['size'], ty, cstr(nm)))
+        tot = sum(a['size'] for a in sbc)
+        if tot > 32:
+            big.append('class %s: set-by-create %d bytes (more than a baseline Create holds)' % (cid, tot))
+        w('static const struct trc_attr sbc_%s[] = {' % cid)
+        L.extend(ent)
+        w('};')
+        rows.append((int(cid), mask, n))
+    w('')
+    w('/* class, set-by-create mask (bit 15 = attribute 1), attributes in the table, the table — sorted by class */')
+    w('static const struct trc_sbc { u16 cls, mask; u8 n; const struct trc_attr *a; } trc_sbc_tab[] = {')
+    for cid, mask, n in rows:
+        w('\t{ %d, 0x%04x, %d, sbc_%d },' % (cid, mask, n, cid))
+    w('};')
+    w('')
+    w('#endif')
+    return '\n'.join(L) + '\n', big
+
+
+def omcid_srcs():
+    import glob
+    return [open(f, encoding='utf-8').read() for f in sorted(glob.glob(os.path.join(HERE, '..', 'omcid', 'omcid_me_*.c')))]
+
+
+def inputs():
+    return (open(DESC, 'rb').read(), open(LATER, 'rb').read(), open(TRACE, encoding='utf-8').read(), open(NAMES, 'rb').read())
+
+
+def selftest():
+    d, l, t, nm = inputs()
+    fails = 0
+    try:
+        generate(d, l, t, nm)
+    except Refused as e:
+        print('gen_sbc selftest: the real inputs are refused: %s' % e)
+        return 1
+    # 1: a trace_dec.c row of another size than omcid's (ME 47 attr 1: 2 bytes)
+    t2 = t.replace('static const struct trc_attr a47[] = {', 'static const struct trc_attr a47[] = {\n\t{ 3, TRC_P, "x" },', 1)
+    # 2: attribute numbers with a hole
+    j = json.loads(d)
+    j['classes']['47']['attrs'][1]['n'] = 99
+    d2 = json.dumps(j).encode()
+    text, _ = generate(d, l, t, nm)
+    srcs = omcid_srcs()
+    s3 = [x.replace('.sbc_mask = 0x8200,', '.sbc_mask = 0x8000,') for x in srcs]   # 3: ME 171's hand-written mask moved
+    if s3 == srcs:
+        print('gen_sbc selftest: FAIL — the ME 171 mutation did not apply')
+        fails += 1
+    s4 = [re.sub(r'\.class_id\s*=', '.class_idX =', x) for x in srcs]              # 4: the cross-check finds nothing
+    for name, args in (('trace_dec size', (d, l, t2, nm)), ('attribute numbers', (d2, l, t, nm)),
+                       ('omcid hand-written mask', (text, s3)), ('cross-check reads nothing', (text, s4))):
+        try:
+            if len(args) == 2:
+                cross_check(*args)
+            else:
+                generate(*args)
+            print('gen_sbc selftest: FAIL — %s: not refused' % name)
+            fails += 1
+        except Refused:
+            print('gen_sbc selftest: ok — %s refused' % name)
+    return 1 if fails else 0
+
+
+def main():
+    a = sys.argv[1:]
+    if '--help' in a or '-h' in a:
+        print(__doc__)
+        return 0
+    if '--selftest' in a:
+        return selftest()
+    bad = [x for x in a if x != '--check']
+    if bad:
+        print('gen_sbc: unknown argument %s' % bad[0], file=sys.stderr)
+        return 2
+    try:
+        text, big = generate(*inputs())
+        nx = cross_check(text, omcid_srcs())
+    except Refused as e:
+        print('gen_sbc: REFUSED: %s' % e, file=sys.stderr)
+        return 1
+    for b in big:
+        print('gen_sbc: note: %s' % b, file=sys.stderr)
+    if '--check' in a:
+        cur = open(OUT, encoding='utf-8').read() if os.path.exists(OUT) else ''
+        if cur != text:
+            print('gen_sbc: %s is STALE — run python3 src/trace/gen_sbc.py' % OUT)
+            return 1
+        print('gen_sbc: trace_sbc.h is current (%d hand-written omcid classes agree)' % nx)
+        return 0
+    open(OUT, 'w', encoding='utf-8').write(text)
+    print('gen_sbc: wrote %s' % OUT)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

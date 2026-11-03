@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# 96_gpon_config_migrate — once per image (uci-defaults): a kept GPON configuration through THE migration table,
+# /usr/libexec/omci-ng/gpon_config_migrate (options retired, renamed, values moved: W922 TASKS #657 D2 step 4, W927 D3) — the
+# same table `omng unit_env restore` runs after a restore, which uci-defaults do not see.
+[ -x /usr/libexec/omci-ng/gpon_config_migrate ] && /usr/libexec/omci-ng/gpon_config_migrate
+exit 0

@@ -29,6 +29,13 @@ include $(INCLUDE_DIR)/cmake.mk
 CMAKE_OPTIONS += \
 	-DSOVERSION=$(PKG_ABI_VERSION)
 
+# MA5671A (#534, 2026-10-08): the interpreter and its modules at -O2 (MIPS16 kept). ucode's own BUILD_OPTIMIZE_SIZE appends -Os
+# after the package flags, so it is switched off. Measured on the 400 MHz unit: interpreter operations 8-28 % faster (index -28 %,
+# int() -22 %, call -18 %), LuCI's dispatcher time -5 %; MIPS32 builds executed MORE instructions (+13..21 %) and were not kept.
+# libucode +34 KB stripped. DEVIATIONS §G "ucode -O2".
+TARGET_CFLAGS += -O2
+CMAKE_OPTIONS += -DBUILD_OPTIMIZE_SIZE=OFF
+
 CMAKE_HOST_OPTIONS += \
 	-DCMAKE_SKIP_RPATH=FALSE \
 	-DCMAKE_INSTALL_RPATH="${STAGING_DIR_HOSTPKG}/lib"
@@ -86,6 +93,10 @@ define Package/libucode
   TITLE+= (library)
   ABI_VERSION:=$(PKG_ABI_VERSION)
   DEPENDS:=+libjson-c
+  # MA5671A port (TASKS #534, W657; W682): the bytecode version this VM loads, and its loader revision (include/ucode-bytecode.mk).
+  # Packages that ship precompiled ucode depend on the revision, so apk cannot replace this libucode with one that would refuse
+  # or misrun their bytecode. ucode-bytecode-2 (revision 0) stays provided: r1 runs every r0 program unchanged (W682 §2).
+  PROVIDES:=@ucode-bytecode-$(UCODE_BYTECODE_VERSION) @$(UCODE_BYTECODE_GUARD)
 endef
 
 define Package/libucode/description
@@ -117,6 +128,22 @@ define UcodeModule
  endef
 endef
 
+
+# MA5671A port (TASKS #534, W657): the version the bytecode packages declare must be the one this source writes and loads.
+# W682: and the loader revision it provides must be one this source implements — revision 1 = patch 120's export binding
+# (lib.c uc_require_imports skips the exports of modules compiled into the loaded one; its comment is the marker).
+define UcodeBytecode/CheckVersion
+	grep -Eqx '#define UCODE_BYTECODE_VERSION 0x0*$(UCODE_BYTECODE_VERSION)' $(1)/include/ucode/vm.h || { \
+		echo "ucode: include/ucode/vm.h UCODE_BYTECODE_VERSION is not $(UCODE_BYTECODE_VERSION) (include/ucode-bytecode.mk):" \
+		     "update UCODE_BYTECODE_VERSION there, then rebuild every package in UCODE_BYTECODE_PACKAGES" >&2; exit 1; }
+	[ "$(UCODE_BYTECODE_LOADER)" = 1 ] && grep -q 'skip those of embedded modules' $(1)/lib.c || { \
+		echo "ucode: UCODE_BYTECODE_LOADER=$(UCODE_BYTECODE_LOADER) (include/ucode-bytecode.mk) is not implemented by this source:" \
+		     "revision 1 needs patches/120-lib-bind-a-module-s-own-exports-not-those-of-embedded.patch" >&2; exit 1; }
+endef
+Hooks/Prepare/Post += UcodeBytecode/CheckVersion/Target
+Hooks/HostPrepare/Post += UcodeBytecode/CheckVersion/Host
+UcodeBytecode/CheckVersion/Target = $(call UcodeBytecode/CheckVersion,$(PKG_BUILD_DIR))
+UcodeBytecode/CheckVersion/Host = $(call UcodeBytecode/CheckVersion,$(HOST_BUILD_DIR))
 
 define Build/InstallDev
 	$(INSTALL_DIR) $(1)/usr/lib $(1)/usr/include/ucode

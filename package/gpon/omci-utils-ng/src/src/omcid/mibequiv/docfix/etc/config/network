@@ -1,0 +1,3 @@
+config interface 'lct'
+	option device 'lct0'
+	option proto 'static'

@@ -1,0 +1,485 @@
+{
+ "complete": true,
+ "counts": {
+  "applied": 16,
+  "descriptors": 4,
+  "from_omci": 0,
+  "objects": 0,
+  "uses": 16
+ },
+ "descriptors": [
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 125000,
+   "color_mode": 0,
+   "created": {
+    "seq": 2277,
+    "t": 12450
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 4354,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 62500000,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 124983,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 62484741
+     },
+     "gem_port": 316,
+     "hw": null,
+     "inst": 316,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4354,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 124983,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 62484741
+     },
+     "gem_port": 317,
+     "hw": null,
+     "inst": 317,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4354,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 124983,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 62484741
+     },
+     "gem_port": 318,
+     "hw": null,
+     "inst": 318,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4354,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 124983,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 62484741
+     },
+     "gem_port": 319,
+     "hw": null,
+     "inst": 319,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4354,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 8000,
+   "color_mode": 0,
+   "created": {
+    "seq": 2327,
+    "t": 12451
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 4370,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 52500000,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 7997,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 52490234
+     },
+     "gem_port": 312,
+     "hw": null,
+     "inst": 312,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4370,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 7997,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 52490234
+     },
+     "gem_port": 313,
+     "hw": null,
+     "inst": 313,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4370,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 7997,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 52490234
+     },
+     "gem_port": 314,
+     "hw": null,
+     "inst": 314,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4370,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 7997,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 52490234
+     },
+     "gem_port": 315,
+     "hw": null,
+     "inst": 315,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4370,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 3250000,
+   "color_mode": 0,
+   "created": {
+    "seq": 2279,
+    "t": 12450
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 4482,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 125000000,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 9,
+     "candidates": [],
+     "class": 268,
+     "dir": "ds",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 3249645,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 124969482
+     },
+     "gem_port": 316,
+     "hw": null,
+     "inst": 316,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4482,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 9,
+     "candidates": [],
+     "class": 268,
+     "dir": "ds",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 3249645,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 124969482
+     },
+     "gem_port": 317,
+     "hw": null,
+     "inst": 317,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4482,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 9,
+     "candidates": [],
+     "class": 268,
+     "dir": "ds",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 3249645,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 124969482
+     },
+     "gem_port": 318,
+     "hw": null,
+     "inst": 318,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4482,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 9,
+     "candidates": [],
+     "class": 268,
+     "dir": "ds",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 3249645,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 124969482
+     },
+     "gem_port": 319,
+     "hw": null,
+     "inst": 319,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4482,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 8000,
+   "color_mode": 0,
+   "created": {
+    "seq": 2329,
+    "t": 12451
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 4498,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 8000,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 9,
+     "candidates": [],
+     "class": 268,
+     "dir": "ds",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 7997,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 7997
+     },
+     "gem_port": 312,
+     "hw": null,
+     "inst": 312,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4498,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 9,
+     "candidates": [],
+     "class": 268,
+     "dir": "ds",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 7997,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 7997
+     },
+     "gem_port": 313,
+     "hw": null,
+     "inst": 313,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4498,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 9,
+     "candidates": [],
+     "class": 268,
+     "dir": "ds",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 7997,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 7997
+     },
+     "gem_port": 314,
+     "hw": null,
+     "inst": 314,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4498,
+     "why_not": null
+    },
+    {
+     "applied": "yes",
+     "attr": 9,
+     "candidates": [],
+     "class": 268,
+     "dir": "ds",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 7997,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 7997
+     },
+     "gem_port": 315,
+     "hw": null,
+     "inst": 315,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 4498,
+     "why_not": null
+    }
+   ]
+  }
+ ],
+ "errors": [
+  "iop:unknown"
+ ],
+ "iop_known": false,
+ "iop_mask": null,
+ "objects": [],
+ "source": {
+  "hardware": false,
+  "mib": "log",
+  "mib_built_s": 962,
+  "mib_sync": 66,
+  "recording": true,
+  "recording_complete": true
+ },
+ "td_target": "meter",
+ "tm_option": 2,
+ "version": 1
+}

@@ -1,7 +1,13 @@
 #!/bin/sh /etc/rc.common
 # Copyright (C) 2007-2012 OpenWrt.org
 
-START=19
+# MA5671A (W684 P3, 2026-10-04): START 19 -> 60, after the GPON chain (S21-S34: recover_goi .. omcid, load_ocal) and after
+# uhttpd (S50), so neither waits behind dnsmasq's 2.5-2.8 s start (r610, init_debug=2). Measured with START=35 first: the chain
+# and omcid's LAN enable came 1.2-1.4 s earlier but LuCI's :80 answered 2 s LATER (S50 behind dnsmasq) — hence 60. Nothing
+# before S60 resolves a name (grep of S20-S50: no nslookup/wget/uclient/ntpd/resolv use); the first DNS user is sysntpd (S98);
+# odhcpd is not installed. The configuration (pristine defaults, #370) is unchanged; dnsmasq follows interfaces that came up
+# before it as on a restart.
+START=60
 
 USE_PROCD=1
 PROG=/usr/sbin/dnsmasq

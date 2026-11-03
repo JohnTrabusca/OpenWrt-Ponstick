@@ -1,0 +1,224 @@
+--- trees/head/omci-utils-ng/tools/omcid_exec_diff/omcidev_core.h	2026-10-28 21:44:47.000000000 +0000
++++ stage/omci-utils-ng/tools/omcid_exec_diff/omcidev_core.h	2026-10-28 22:01:32.962449708 +0000
+@@ -943,6 +943,178 @@
+ 	if (fd >= 0) { sc3(NR_write, fd, (sl)b, n); sc3(NR_close, fd, 0, 0); }
+ }
+ 
++/* THE CHIP STATE (W961, TASKS #672 step 0 — the corpus runner; OPT-IN: only when /fix/state/chip exists, so every established
++ * result of this harness, measured without it, is unchanged). The two VLAN objects the driver builds in the GPE's COP tables
++ * from an API request — rows a later `gpetr` / `gpevtfg` reads back (omng vlan_hw's walk) — are written into the table store
++ * (g_tbl, keyed (id, index), DATA order: data[k] = the entry's data word k, what `gpetr` prints word-reversed for a COP table):
++ *   - FIO_GPE_EXT_VLAN_SET 0x84120509 -> gpe_ext_vlan_set 0x33584 (OUR drv_onu_gpe_tables.c gpe_ext_vlan_set, r660; its
++ *     #FAITHFUL comments cite the oracle): index >= 128, max_vlans > 64, num_valid_rules > max_vlans -> -5; the rule pointer
++ *     (word 1 bits 29..16) must start a 2-row block (vlan_rule entry_width 64: `divu 4, ew` @0x336c8) else -0x10a0, and
++ *     ptr + max_vlans <= 1024 (DEVIATIONS §A `ext vlan rule ptr bound`) else -5. Then row 0x29[index] = extended_vlan_tbl
++ *     (2 words); for v < max_vlans row 0x2a[ptr+v] = the rule (valid bit w1[31] set, end bit w1[30] = v >= num_valid_rules-1)
++ *     or zeros past num_valid_rules (end still set), row 0x2b[ptr+v] = the treatment (valid w1[31] set) or zeros
++ *     (ONU_COP_BUGFIX: each row written at ptr + v); when ptr + max_vlans is odd one more 0x2a row at ptr + max_vlans holds the
++ *     last treatment's words with w1[31:30] cleared (the union reuse after the loop). The API copy (EXT-VLAN STATE) is kept as
++ *     well: GET still answers it.
++ *   - FIO_GPE_VLAN_TAGGING_FILTER_CREATE 0xc118055b -> gpe_vlan_tagging_filter_create (ORACLE .text 0x39bb0..0x39dc8, read for
++ *     W961: count >= 0x40 -> -5 @0x39be4; the first header row 0x11[0..0x7f] whose w1[31] is clear @0x39c20-0x39c64, none ->
++ *     -0xbc3 @0x39c70; gpe_vlan_segment_create(count) @0x39d94; gpe_vlan_entry_add(seg, in[2+k]) for each key @0x39c8c-0x39cfc,
++ *     a failure returns it with no header written; the header RMW @0x39d04-0x39d50: w0 [15:0] = in[0x108/4], b19/b18/b17 =
++ *     bit 0 of in[0x10c/4] / in[0x110/4] / in[0x114/4]; w1 b31 = 1, [29:16] = seg; written with cmd 0; out[0] = the header
++ *     index only when that write returned 0 @0x39d78). Its helpers as OUR driver has them (drv_onu_gpe.c, each citing the
++ *     oracle): gpe_vlan_segment_create @0x3957c (1 <= size <= 64, rounded up to 4 rows because the VLAN table 0x12 is 32 bits
++ *     wide; first fit over vlan_seg_array[row >> 2] — a marked block is hopped by its size — with every row's w0[31] clear,
++ *     else -0xfa3; the rows written zero), vlan_lookup @0x38dbc (a valid row whose w0[15:0] == the FULL key: duplicate ->
++ *     -0xfa4), vlan_entry_write @0x39768 (the first row without w0[31]: w0 = b31 | (old & 0x7fff0000) | key & 0xffff),
++ *     vlan_recompute_last @0x39888 (w0[30] on the last valid row of the segment only).
++ *   - FIO_GPE_VLAN_TAGGING_FILTER_DELETE 0x8004055c -> gpe_vlan_tagging_filter_delete @0x34bb8: index >= 0x80 -> -5; w1[31]
++ *     clear -> -0xbc3; gpe_vlan_segment_delete @0x33cc4 (each row of the segment written zero, the block freed); the header
++ *     written zero.
++ * MODEL LIMITS (INFERENCE): every COP write succeeds (result 8); the tables start all-zero (cop_table_init) — rows the driver's
++ * own init or the bring-up writes before omcid are NOT here; the PE tables (bridge port 0x41, LAN port 0x43) are what omcid's
++ * TABLE_ENTRY_SET wrote, the firmware's own changes to them are not modelled. */
++#define ST_TF_CREATE 0xc118055bu
++#define ST_TF_DELETE 0x8004055cu
++static int g_chip_on = -1;
++static unsigned char g_vseg[256];         /* vlan_seg_array (oracle ctrl+0x13408): a block's size at row >> 2, 0 = free */
++static int st_chip_on(void)
++{
++	if (g_chip_on < 0) {
++		char t[4];
++		g_chip_on = rd("/fix/state/chip", t, sizeof t) >= 0;
++	}
++	return g_chip_on;
++}
++
++static u32 ch_rd(u32 id, u32 idx, u32 w)
++{
++	u32 s = st_tbl_slot(id, idx, 0);
++	return s == 0xffffffffu ? 0u : g_tbl[s].data[w];
++}
++
++static void ch_wr(u32 id, u32 idx, const u32 *d, u32 n)  /* one COP entry write: the words given, the rest of the entry 0 */
++{
++	u32 s = st_tbl_slot(id, idx, 1);
++	if (s == 0xffffffffu) return;
++	for (u32 w = 0; w < 8u; w++) g_tbl[s].data[w] = w < n ? d[w] : 0u;
++}
++
++static int ch_seg_create(u32 size, u32 *out)
++{
++	if (size - 1u >= 64u) return ST_EPARAM;
++	if (size & 3u) size = (size & ~3u) + 4u;
++	for (u32 pos = 0; pos < 0x400u; ) {
++		if (g_vseg[pos >> 2]) { pos += g_vseg[pos >> 2]; continue; }
++		int ok = 1;
++		for (u32 k = 0; k < size; k++) {
++			if (pos + k >= 0x400u) return -0xfa3;
++			if (ch_rd(0x12, pos + k, 0) & 0x80000000u) { ok = 0; break; }
++		}
++		if (!ok) { pos += 4; continue; }
++		g_vseg[pos >> 2] = (unsigned char)size;
++		for (u32 k = 0; k < size; k++) { u32 z = 0; ch_wr(0x12, pos + k, &z, 1); }
++		*out = pos;
++		return 0;
++	}
++	return -0xfa3;
++}
++
++static int ch_entry_add(u32 seg, u32 key)
++{
++	u32 count = g_vseg[(seg >> 2) & 0xffu], last = 0xffffffffu;
++	if (seg >= 0x400u) return ST_EPARAM;
++	if (!count) return ST_ENOTAV;
++	for (u32 i = seg; i < seg + count; i++) {               /* vlan_lookup */
++		u32 d = ch_rd(0x12, i, 0);
++		if ((d & 0x80000000u) && (d & 0xffffu) == key) return -0xfa4;
++	}
++	u32 i = seg;
++	for (; i < seg + count; i++) {                          /* vlan_entry_write */
++		u32 d = ch_rd(0x12, i, 0);
++		if (!(d & 0x80000000u)) {
++			u32 v = 0x80000000u | (d & 0x7fff0000u) | (key & 0xffffu);
++			ch_wr(0x12, i, &v, 1);
++			break;
++		}
++	}
++	if (i >= seg + count) return -0xfa3;
++	for (i = seg; i < seg + count; i++)                     /* vlan_recompute_last */
++		if (ch_rd(0x12, i, 0) & 0x80000000u) last = i;
++	for (i = seg; i < seg + count; i++) {
++		u32 d = ch_rd(0x12, i, 0);
++		d = i == last ? (d | 0x40000000u) : (d & ~0x40000000u);
++		ch_wr(0x12, i, &d, 1);
++	}
++	return 0;
++}
++
++static int ch_tf_create(const unsigned char *in, u32 got, u32 *out_idx)
++{
++	u32 iw[70], idx, seg = 0;
++	int rc;
++	for (u32 k = 0; k < 70u; k++) iw[k] = 4u * k + 4u <= got ? be32(in + 4 * k) : 0u;
++	if (iw[1] >= 0x40u) return ST_EPARAM;
++	for (idx = 0; idx < 0x80u; idx++)
++		if (!(ch_rd(0x11, idx, 1) & 0x80000000u)) break;
++	if (idx >= 0x80u) return ST_ENOTAV;
++	rc = ch_seg_create(iw[1], &seg);
++	if (rc) return rc;
++	for (u32 k = 0; k < iw[1]; k++) {
++		rc = ch_entry_add(seg, iw[2 + k]);
++		if (rc) return rc;
++	}
++	u32 d[2] = { ch_rd(0x11, idx, 0), ch_rd(0x11, idx, 1) };
++	d[0] = (d[0] & ~((1u << 19) | (1u << 18) | (1u << 17) | 0xffffu)) | (iw[66] & 0xffffu) | ((iw[67] & 1u) << 19) |
++	       ((iw[68] & 1u) << 18) | ((iw[69] & 1u) << 17);
++	d[1] = (d[1] & ~(0x80000000u | (0x3fffu << 16))) | 0x80000000u | ((seg & 0x3fffu) << 16);
++	ch_wr(0x11, idx, d, 2);
++	*out_idx = idx;
++	return 0;
++}
++
++static int ch_tf_delete(u32 idx)
++{
++	if (idx >= 0x80u) return ST_EPARAM;
++	u32 d1 = ch_rd(0x11, idx, 1);
++	if (!(d1 & 0x80000000u)) return ST_ENOTAV;
++	u32 seg = (d1 >> 16) & 0x3fffu;
++	if (seg >= 0x400u) return ST_EPARAM;
++	if (seg & 3u) return -0x10a0;
++	u32 count = g_vseg[seg >> 2];
++	if (!count) return ST_ENOTAV;
++	for (u32 k = 0; k < count; k++) { u32 z = 0; ch_wr(0x12, seg + k, &z, 1); }
++	g_vseg[seg >> 2] = 0;
++	u32 z2[2] = { 0, 0 };
++	ch_wr(0x11, idx, z2, 2);
++	return 0;
++}
++
++/* the ext-VLAN SET's rows (eb = the request's 1042 bytes, zero beyond what was copied in); returns the handler's result */
++static int ch_ext_vlan_rows(const unsigned char *eb)
++{
++	u32 idx = be32(eb), maxv = be32(eb + 4), num = (u32)eb[0x410] << 8 | eb[0x411];
++	u32 e0 = be32(eb + 8), e1 = be32(eb + 12), ptr = (e1 >> 16) & 0x3fffu, v, t[2] = { 0, 0 };
++	if (idx >= 128u || maxv > 64u || num > maxv) return ST_EPARAM;
++	if (ptr % 2u) return -0x10a0;
++	if (ptr >= 1024u || ptr + maxv > 1024u) return ST_EPARAM;
++	u32 row[2] = { e0, e1 };
++	ch_wr(0x29, idx, row, 2);
++	for (v = 0; v < maxv; v++) {
++		u32 r[2] = { 0, 0 };
++		if (v < num) { r[0] = be32(eb + 16 + 8 * v); r[1] = (be32(eb + 20 + 8 * v) | 0x80000000u) & ~0x40000000u; }
++		if ((int)v >= (int)num - 1) r[1] |= 0x40000000u;
++		ch_wr(0x2a, ptr + v, r, 2);
++		t[0] = t[1] = 0;
++		if (v < num) { t[0] = be32(eb + 0x210 + 8 * v); t[1] = be32(eb + 0x214 + 8 * v) | 0x80000000u; }
++		ch_wr(0x2b, ptr + v, t, 2);
++	}
++	if (maxv && ((ptr + maxv) & 1u)) {                      /* the padding row: the union after the loop holds the treatment */
++		u32 p[2] = { t[0], t[1] & ~0xc0000000u };
++		ch_wr(0x2a, ptr + maxv, p, 2);
++	}
++	return 0;
++}
++
+ /* the driver's ioctl entry for a GPON fd: rc 0 or -errno (the caller maps it to its ABI) */
+ static int core_ioctl(int fd, u32 req, void *uarg)
+ {
+@@ -1047,7 +1219,10 @@
+ 		if (idx >= 128u) {
+ 			rc = ST_EPARAM;
+ 		} else if ((u32)req == ST_EV_SET) {
+-			for (u32 i = 0; i < ST_EV_SZ; i++) g_ev[idx][i] = i < got ? eb[i] : g_ev[idx][i];
++			if (st_chip_on())             /* THE CHIP STATE (W961): the driver's checks and its rows; stored only on success */
++				rc = ch_ext_vlan_rows(eb);
++			if (rc == 0)
++				for (u32 i = 0; i < ST_EV_SZ; i++) g_ev[idx][i] = i < got ? eb[i] : g_ev[idx][i];
+ 		} else {
+ 			for (u32 i = 4; i < ST_EV_SZ; i++) eb[i] = g_ev[idx][i];
+ 		}
+@@ -1056,6 +1231,30 @@
+ 		x[0] = (u32)rc;
+ 		if (uarg) UCOPY_OUT(uarg, x, 12);
+ 		return 0;
++	}
++
++	/* the tagging-filter arms of THE CHIP STATE (W961, opt-in, above): min(hdr.length, 280) in; CREATE answers the header index
++	 * (size_out 4) whatever the result, as the dispatcher copies size_out back for a READ id (0x4c11c) */
++	if (dev == DEV_ONU && ((u32)req == ST_TF_CREATE || (u32)req == ST_TF_DELETE) && !g_fuzz && st_chip_on()) {
++		static unsigned char tb[280];
++		u32 got = (u32)req == ST_TF_CREATE ? 280u : 4u, oi = 0;
++		int rc;
++		if (xlen < got) got = xlen;
++		for (u32 i = 0; i < sizeof tb; i++) tb[i] = 0;
++		if (!(got && p && !UCOPY_IN(tb, p, got))) got = 0;
++		while (__atomic_exchange_n(&g_st_lock, 1, __ATOMIC_ACQUIRE))
++			sleep_ms(0);
++		if (!g_st_ready) st_init();
++		rc = (u32)req == ST_TF_CREATE ? ch_tf_create(tb, got, &oi) : ch_tf_delete(got >= 4 ? be32(tb) : 0u);
++		__atomic_store_n(&g_st_lock, 0, __ATOMIC_RELEASE);
++		if ((u32)req == ST_TF_CREATE && p) {
++			unsigned char ob[4];
++			put_be32(ob, rc == 0 ? oi : be32(tb));      /* out[0] untouched unless the header write succeeded (@0x39d78) */
++			UCOPY_OUT(p, ob, 4);
++		}
++		x[0] = (u32)rc;
++		if (uarg) UCOPY_OUT(uarg, x, 12);
++		return 0;
+ 	}
+ 
+ 	/* the LINE arms (opt-in, above) */

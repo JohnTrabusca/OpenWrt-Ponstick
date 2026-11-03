@@ -1,0 +1,1112 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* trace_dec.c — the reader and decoder of the OMCI recording ring (trace_dec.h). PURE tier.
+ *
+ * Name sources (IMPL_P1_RECORDER.md §4): message types and result codes G.988 §11.2 (INFERENCE: from the standard as
+ * recalled, cross-checked against omio.h's OMIO_RESULT_ACTIONS list); class names from the enum of Lantiq's omcid 4.5.0
+ * (external_repos/MrLenin_8311-lantiq-firmware/.../include/omci_types.h, DATA), with B-PON/ATM/xDSL-only classes left out
+ * and 318, 340 added from G.988 (INFERENCE); attribute layouts from the same omcid's ME structs where it declares them
+ * (DATA), the rest G.988 (INFERENCE) — each table below says which. */
+#include "trace_dec.h"
+#include "str/str.h"
+#include <string.h>
+
+/* ------------------------------------------------------------------------------------------------ reader */
+/* TEST ONLY: trace_test.c defines it (before #including this file) to play a writer that claims the slot during the copy */
+#ifndef TRC_AFTER_COPY
+#define TRC_AFTER_COPY(n) ((void)0)
+#endif
+
+_Static_assert(OLOG_F_EXT == OMIO_TRF_EXT && OLOG_F_CHANGED == OMIO_TRF_CHANGED && OLOG_F_DROPPED == OMIO_TRF_DROPPED &&
+		 OLOG_F_INTERNAL == OMIO_TRF_INTERNAL && OLOG_F_TRUNC == OMIO_TRF_TRUNC, "one set of record flags, both formats");
+
+int trc_check(const void *map, u64 size, struct trc_info *inf)
+{
+	const struct omio_trace_hdr *h = map;
+	if (!map || size < sizeof *h) return -1;
+	if (h->magic != OMIO_MAGIC_TRACE) return -2;
+	if (h->version != OMIO_TRACE_VERSION) return -3;
+	if (h->bytes != OMIO_TRACE_BYTES || h->slot_bytes != OMIO_TRACE_SLOT || h->slots != OMIO_TRACE_SLOTS ||
+	    size < OMIO_TRACE_BYTES)
+		return -4;
+	if (inf) {
+		memset(inf, 0, sizeof *inf);
+		inf->fmt = 2;
+		inf->head = __atomic_load_n(&h->head, __ATOMIC_ACQUIRE);
+		inf->slots = h->slots;
+		inf->held = inf->head < inf->slots ? inf->head : inf->slots;
+		inf->created_s = h->created_s;
+		inf->enabled = __atomic_load_n(&h->enabled, __ATOMIC_RELAXED);
+		inf->bytes = h->bytes;
+	}
+	return 0;
+}
+
+/* a format-2 slot into r (the bytes as the ring holds them: 48, zero past len) */
+static void v2_rec(const struct omio_trace_rec *s, u32 seq, struct trc_rec *r)
+{
+	r->seq = seq;
+	r->clock_s = s->clock_s;
+	r->ms = 0;
+	r->len = s->len;
+	r->dir = s->dir;
+	r->flags = s->flags;
+	r->fmt = 2;
+	r->origin = 0;
+	r->n = OMIO_TRACE_MSG;
+	memcpy(r->msg, s->msg, OMIO_TRACE_MSG);
+	r->bn = 0;
+}
+
+u32 trc_collect(const struct omio_trace *t, bool since_set, u32 since, u32 last, struct trc_rec *out, u32 cap, u32 *skipped)
+{
+	u32 head = __atomic_load_n(&t->hdr.head, __ATOMIC_ACQUIRE);
+	u32 avail = head < OMIO_TRACE_SLOTS ? head : OMIO_TRACE_SLOTS;
+	u32 start = head - avail, n, got = 0, skip = 0;
+
+	if (since_set) {                                     /* records with seq > since, i.e. n >= since (head never wraps
+	                                                      * in practice: 2^32 messages) */
+		if (since >= head) start = head;
+		else if (since > start) start = since;
+	}
+	if (last && head - start > last) start = head - last;
+	for (n = start; n != head; n++) {
+		const struct omio_trace_rec *s = &t->rec[n % OMIO_TRACE_SLOTS];
+		static struct trc_rec r;
+		u32 s1 = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE), s2;
+		if (s1 != n + 1u) { skip++; continue; }
+		v2_rec(s, s1, &r);
+		TRC_AFTER_COPY(n);
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		s2 = __atomic_load_n(&s->seq, __ATOMIC_RELAXED);
+		if (s2 != s1) { skip++; continue; }
+		if (got < cap) {
+			trc_prepare(&r);
+			out[got++] = r;
+		}
+	}
+	if (skipped) *skipped = skip;
+	return got;
+}
+
+/* ---- the snapshot reader (both formats) */
+u32 trc_work_bytes(const void *map, u64 size)
+{
+	const u32 *w = map;
+	if (!map || size < 8u) return 0;
+	if (w[0] == OMIO_MAGIC_TRACE)                        /* the ring's copy + one index pair per slot */
+		return OMIO_TRACE_BYTES + 8u * OMIO_TRACE_SLOTS;
+	if (w[0] == OLOG_MAGIC && size >= OLOG_HDR_BYTES) {
+		const struct olog_hdr *h = map;
+		u32 D = h->data_size;
+		if (D > (64u << 20)) return 0;
+		return D + 8u * (D / OLOG_REC_HDR + 1u) + 8u;     /* the data's copy + one index pair per possible record */
+	}
+	return 0;
+}
+
+int trc_load(const void *map, u64 size, void *work, u32 work_bytes, struct trc_src *s, struct trc_info *inf)
+{
+	const u32 *w = map;
+	int r;
+	memset(s, 0, sizeof *s);
+	memset(inf, 0, sizeof *inf);
+	if (!map || size < 8u) return -1;
+	if (w[0] == OMIO_MAGIC_TRACE) {
+		const struct omio_trace *live = map;
+		struct omio_trace *snap = work;
+		u32 head, avail, n;
+		if ((r = trc_check(map, size, inf))) return r;
+		if (work_bytes < trc_work_bytes(map, size)) return -5;
+		head = __atomic_load_n(&live->hdr.head, __ATOMIC_ACQUIRE);
+		memcpy(snap, live, OMIO_TRACE_BYTES);
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		s->fmt = 2;
+		s->t = snap;
+		s->ix = (u32 *)(void *)((u8 *)work + OMIO_TRACE_BYTES);
+		avail = head < OMIO_TRACE_SLOTS ? head : OMIO_TRACE_SLOTS;
+		s->w0 = head - avail;
+		s->w1 = head;
+		/* slot n % 1023 holds record n when its seq read n + 1 in the copy AND still does in the live ring after it (a
+		 * slot the writer claimed during the copy fails one of the two: omio.h's protocol, applied to the whole copy) */
+		for (n = s->w0; n != head; n++) {
+			u32 k = n % OMIO_TRACE_SLOTS;
+			TRC_AFTER_COPY(n);
+			if (snap->rec[k].seq != n + 1u || __atomic_load_n(&live->rec[k].seq, __ATOMIC_ACQUIRE) != n + 1u)
+				continue;
+			s->ix[2u * s->count] = n;
+			s->ix[2u * s->count + 1u] = k;
+			s->count++;
+		}
+		inf->head = head;
+		inf->held = avail;
+	} else if (w[0] == OLOG_MAGIC) {
+		struct olog_entry e;
+		u32 cur = 0, prev = 0, wb = trc_work_bytes(map, size);
+		const struct olog_hdr *h = map;
+		if ((r = olog_check(map, size))) return r;
+		if (!wb || work_bytes < wb) return -5;
+		if ((r = olog_snapshot(map, size, work, h->data_size, &s->v))) return r;
+		s->fmt = 3;
+		s->ix = (u32 *)(void *)((u8 *)work + ((h->data_size + 7u) & ~7u));
+		/* every record the copy holds, in order, while the headers hold and the seqs run on by one */
+		for (;;) {
+			u32 at = cur;
+			int k = olog_next(&s->v, &cur, &e);
+			if (k <= 0) break;
+			if (prev && e.seq != prev + 1u) break;
+			prev = e.seq;
+			s->ix[2u * s->count] = e.seq - 1u;
+			s->ix[2u * s->count + 1u] = at;
+			s->count++;
+		}
+		s->w1 = s->v.head;
+		if (s->count && (s32)(s->ix[2u * (s->count - 1u)] + 1u - s->w1) > 0)
+			s->w1 = s->ix[2u * (s->count - 1u)] + 1u;           /* (records written after head was read) */
+		s->w0 = s->v.tseq ? s->v.tseq - 1u : 0u;
+		if ((u32)(s->w1 - s->w0) > s->w1) s->w0 = 0;
+		inf->fmt = 3;
+		inf->head = s->v.head;
+		inf->held = s->w1 - s->w0;
+		inf->slots = inf->held;
+		inf->created_s = s->v.created_s;
+		inf->enabled = s->v.enabled;
+		inf->bytes = s->v.bytes;
+	} else {
+		return -2;
+	}
+	trc_select(s, false, 0, 0);
+	return 0;
+}
+
+void trc_select(struct trc_src *s, bool since_set, u32 since, u32 last)
+{
+	u32 start = s->w0, i;
+	if (since_set) {
+		if (since >= s->w1) start = s->w1;
+		else if (since > start) start = since;
+	}
+	if (last && s->w1 - start > last) start = s->w1 - last;
+	for (i = 0; i < s->count && s->ix[2u * i] < start; i++) {}
+	s->lo = i;
+	s->hi = s->count;
+	s->skipped = (s->w1 - start) - (s->hi - s->lo);
+}
+
+void trc_get(const struct trc_src *s, u32 i, struct trc_rec *r)
+{
+	if (s->fmt == 2) {
+		const struct omio_trace_rec *q = &s->t->rec[s->ix[2u * i + 1u]];
+		v2_rec(q, s->ix[2u * i] + 1u, r);
+	} else {
+		struct olog_entry e;
+		u32 cur = s->ix[2u * i + 1u];
+		(void)olog_next(&s->v, &cur, &e);                /* (trc_load walked it: it holds) */
+		r->seq = e.seq;
+		r->clock_s = e.sec;
+		r->ms = e.ms;
+		r->len = (u16)e.len;
+		r->dir = (u8)e.dir;
+		r->flags = (u8)(e.flags & ~OMIO_TRF_SECRET);
+		r->fmt = 3;
+		r->origin = (u8)e.origin;
+		r->n = e.len > OMIO_TRACE_MSG ? e.len : OMIO_TRACE_MSG;
+		memcpy(r->msg, e.msg, e.len);
+		memset(r->msg + e.len, 0, r->n - e.len);
+		r->bn = e.before ? e.blen : 0u;
+		if (r->bn) {
+			memcpy(r->before, e.before, r->bn);
+			if (r->bn < OMIO_TRACE_MSG) memset(r->before + r->bn, 0, OMIO_TRACE_MSG - r->bn);
+		}
+	}
+	trc_prepare(r);
+}
+
+/* the marks of n bytes of b held (zero past the message's len): 1 = a credential */
+static u8 marks(const u8 *b, u32 len, u32 n, u8 *map)
+{
+	memset(map, 0, n);
+	return (u8)(omio_trace_secret_map_n(b, len, n, map) != 0u);
+}
+
+void trc_prepare(struct trc_rec *r)
+{
+	u32 any = 0, bn;
+	if (!r->n) r->n = OMIO_TRACE_MSG;
+	r->masked = 0;
+	r->secret = marks(r->msg, r->len, r->n, r->smap);
+	for (u32 i = 0; i < r->n; i++) any |= r->smap[i];
+	if ((r->flags & OMIO_TRF_SECRET) && !any)         /* fail closed: the writer says secret, this rule finds nothing */
+		for (u32 i = 8; i < r->n; i++) r->smap[i] = 1;
+	if (r->flags & OMIO_TRF_SECRET) r->secret = 1;
+	if (!r->secret) memset(r->smap, 0, r->n);       /* zero padding alone is not a secret: nothing to mark */
+	r->bsecret = 0;
+	if (r->bn) {
+		bn = r->bn > OMIO_TRACE_MSG ? r->bn : OMIO_TRACE_MSG;
+		r->bsecret = marks(r->before, r->bn, bn, r->bsmap);
+		if (!r->bsecret) memset(r->bsmap, 0, bn);
+		r->secret |= r->bsecret;
+	}
+}
+
+void trc_mask(struct trc_rec *r)
+{
+	for (u32 i = 0; i < r->n; i++)
+		if (r->smap[i]) r->msg[i] = 0;
+	for (u32 i = 0; i < r->bn; i++)
+		if (r->bsmap[i]) r->before[i] = 0;
+	r->masked = 1;
+}
+
+/* the bytes of r->msg a renderer shows: format 2 48, format 3 max(len, 48) (a record built by hand, n 0: 48) */
+static u32 held(const struct trc_rec *r)
+{
+	return r->n ? r->n : OMIO_TRACE_MSG;
+}
+
+/* does msg[lo..hi) hold a marked byte? */
+static bool marked(const struct trc_rec *r, u32 lo, u32 hi)
+{
+	for (u32 i = lo; i < hi && i < held(r); i++)
+		if (r->smap[i]) return true;
+	return false;
+}
+
+/* ------------------------------------------------------------------------------------------------ names */
+static const char *const type_names[32] = {
+	[4] = "Create", [6] = "Delete", [8] = "Set", [9] = "Get", [11] = "Get all alarms", [12] = "Get all alarms next",
+	[13] = "MIB upload", [14] = "MIB upload next", [15] = "MIB reset", [16] = "Alarm", [17] = "Attribute value change",
+	[18] = "Test", [19] = "Start software download", [20] = "Download section", [21] = "End software download",
+	[22] = "Activate software", [23] = "Commit software", [24] = "Synchronize time", [25] = "Reboot", [26] = "Get next",
+	[27] = "Test result", [28] = "Get current data", [29] = "Set table",
+};
+
+const char *trc_type_name(u32 action)
+{
+	return action < 32u ? type_names[action] : NULL;
+}
+
+static const char *const result_names[16] = {
+	"success", "processing error", "not supported", "parameter error", "unknown ME", "unknown ME instance",
+	"device busy", "instance exists", NULL, "attribute(s) failed or unknown",
+};
+
+const char *trc_result_name(u32 result)
+{
+	return result < 16u ? result_names[result] : NULL;
+}
+
+static const struct { u16 cls; const char *name; } class_names[] = {
+	{ 2, "ONU data" },
+	{ 5, "Cardholder" },
+	{ 6, "Circuit pack" },
+	{ 7, "Software image" },
+	{ 11, "Physical path termination point Ethernet UNI" },
+	{ 24, "Ethernet performance monitoring history data" },
+	{ 43, "Operator specific" },
+	{ 44, "Vendor specific" },
+	{ 45, "MAC bridge service profile" },
+	{ 46, "MAC bridge configuration data" },
+	{ 47, "MAC bridge port configuration data" },
+	{ 48, "MAC bridge port designation data" },
+	{ 49, "MAC bridge port filter table data" },
+	{ 50, "MAC bridge port bridge table data" },
+	{ 51, "MAC bridge PM history data" },
+	{ 52, "MAC bridge port PM history data" },
+	{ 53, "Physical path termination point POTS UNI" },
+	{ 78, "VLAN tagging operation configuration data" },
+	{ 79, "MAC bridge port filter preassign table" },
+	{ 82, "Physical path termination point video UNI" },
+	{ 83, "Physical path termination point LCT UNI" },
+	{ 84, "VLAN tagging filter data" },
+	{ 89, "Ethernet performance monitoring history data 2" },
+	{ 90, "Physical path termination point video ANI" },
+	{ 128, "Video return path service profile" },
+	{ 129, "Video return path statistics" },
+	{ 130, "802.1p mapper service profile" },
+	{ 131, "OLT-G" },
+	{ 133, "ONU power shedding" },
+	{ 134, "IP host config data" },
+	{ 135, "IP host monitoring data" },
+	{ 136, "TCP/UDP config data" },
+	{ 137, "Network address" },
+	{ 138, "VoIP config data" },
+	{ 140, "Call control PM history data" },
+	{ 141, "VoIP line status" },
+	{ 142, "VoIP media profile" },
+	{ 143, "RTP profile data" },
+	{ 144, "RTP monitoring data" },
+	{ 145, "Network dial plan table" },
+	{ 146, "VoIP application service profile" },
+	{ 148, "Authentication security method" },
+	{ 149, "SIP config portal" },
+	{ 150, "SIP agent config data" },
+	{ 151, "SIP agent monitoring data" },
+	{ 152, "SIP call initiation performance monitoring history data" },
+	{ 153, "SIP user data" },
+	{ 154, "MGC config portal" },
+	{ 155, "MGC config data" },
+	{ 156, "MGC monitoring data" },
+	{ 157, "Large string" },
+	{ 158, "ONU remote debug" },
+	{ 159, "Equipment protection profile" },
+	{ 160, "Equipment extension package" },
+	{ 161, "Port mapping package" },
+	{ 162, "PPTP MoCA UNI" },
+	{ 171, "Extended VLAN tagging operation configuration data" },
+	{ 256, "ONU-G" },
+	{ 257, "ONU2-G" },
+	{ 258, "ONU-G (deprecated in G.988)" },
+	{ 259, "ONU2-G (deprecated in G.988)" },
+	{ 261, "PON TC adapter-G" },
+	{ 262, "T-CONT" },
+	{ 263, "ANI-G" },
+	{ 264, "UNI-G" },
+	{ 266, "GEM interworking termination point" },
+	{ 267, "GEM port protocol monitoring history data" },
+	{ 268, "GEM port network CTP" },
+	{ 272, "GAL Ethernet profile" },
+	{ 273, "Threshold data 1" },
+	{ 274, "Threshold data 2" },
+	{ 276, "GAL Ethernet protocol monitoring history data" },
+	{ 277, "Priority queue" },
+	{ 278, "Traffic scheduler" },
+	{ 279, "Protection data" },
+	{ 281, "Multicast GEM interworking termination point" },
+	{ 286, "Ethernet flow termination point" },
+	{ 287, "OMCI" },
+	{ 288, "Managed Entity" },
+	{ 289, "Attribute" },
+	{ 290, "Dot1X port extension package" },
+	{ 291, "Dot1X configuration profile" },
+	{ 292, "Dot1X performance monitoring history data" },
+	{ 293, "Radius performance monitoring history data" },
+	{ 296, "Ethernet performance monitoring history data 3" },
+	{ 297, "Port mapping package" },
+	{ 298, "Dot1 rate limiter" },
+	{ 299, "Dot1ag maintenance domain" },
+	{ 300, "Dot1ag maintenance association" },
+	{ 301, "Dot1ag default MD level" },
+	{ 302, "Dot1ag MEP" },
+	{ 303, "Dot1ag MEP status" },
+	{ 304, "Dot1ag MEP CCM database" },
+	{ 305, "Dot1ag CFM stack" },
+	{ 306, "Dot1ag chassis-management info" },
+	{ 307, "Octet string" },
+	{ 308, "General purpose buffer" },
+	{ 309, "Multicast operations profile" },
+	{ 310, "Multicast subscriber config info" },
+	{ 311, "Multicast subscriber monitor" },
+	{ 312, "FEC performance monitoring history data" },
+	{ 318, "File transfer controller" },
+	{ 321, "Ethernet frame PM history data downstream" },
+	{ 322, "Ethernet frame PM history data upstream" },
+	{ 329, "Virtual Ethernet interface point" },
+	{ 332, "Enhanced security control" },
+	{ 334, "Ethernet frame extended PM" },
+	{ 336, "ONU dynamic power management control" },
+	{ 340, "BBF TR-069 management server" },
+	{ 341, "GEM port network CTP PM history data" },
+	{ 343, "Energy consumption PM history data" },
+	{ 347, "IPv6 host config data" },
+	{ 349, "PoE control" },
+	{ 425, "Ethernet frame extended PM 64-bit" },
+	{ 65282, "ZTE extended multicast operations profile (vendor-specific)" },
+	{ 65528, "ONU loop detection (vendor-specific)" },
+	{ 65529, "vendor-specific ME 65529" },
+	{ 65530, "CTC LOID authentication (vendor-specific)" },
+	{ 65531, "Extended multicast operations profile (vendor-specific)" },
+};
+
+const char *trc_class_name(u32 cls)
+{
+	u32 lo = 0, hi = ARRAY_LEN(class_names);
+	while (lo < hi) {                                    /* the table is sorted by class id */
+		u32 mid = (lo + hi) / 2;
+		if (class_names[mid].cls == cls) return class_names[mid].name;
+		if (class_names[mid].cls < cls) lo = mid + 1;
+		else hi = mid;
+	}
+	return NULL;
+}
+
+/* ------------------------------------------------------------------------------------------------ attribute layouts
+ * DATA = the size is in Lantiq omcid 4.5.0's struct omci_me_<name> (the include/me/ headers of the 8311 tree); G = G.988 only
+ * (INFERENCE). A table stops at the last attribute this decoder knows: a mask bit past it ends the decode with a note. */
+static const struct trc_attr a2[] = { { 1, TRC_U, "MIB data sync" } };                                      /* DATA */
+static const struct trc_attr a7[] = {                                                                        /* 1-4 DATA, 5-6 G */
+	{ 14, TRC_S, "Version" }, { 1, TRC_U, "Is committed" }, { 1, TRC_U, "Is active" }, { 1, TRC_U, "Is valid" },
+	{ 25, TRC_S, "Product code" }, { 16, TRC_H, "Image hash" } };
+static const struct trc_attr a11[] = {                                                                       /* DATA */
+	{ 1, TRC_U, "Expected type" }, { 1, TRC_U, "Sensed type" }, { 1, TRC_U, "Auto detection configuration" },
+	{ 1, TRC_U, "Ethernet loopback configuration" }, { 1, TRC_U, "Administrative state" },
+	{ 1, TRC_U, "Operational state" }, { 1, TRC_U, "Configuration ind" }, { 2, TRC_U, "Max frame size" },
+	{ 1, TRC_U, "DTE or DCE ind" }, { 2, TRC_U, "Pause time" }, { 1, TRC_U, "Bridged or IP ind" }, { 1, TRC_U, "ARC" },
+	{ 1, TRC_U, "ARC interval" }, { 1, TRC_U, "PPPoE filter" }, { 1, TRC_U, "Power control" } };
+static const struct trc_attr a47[] = {                                                                       /* DATA */
+	{ 2, TRC_P, "Bridge id pointer" }, { 1, TRC_U, "Port num" }, { 1, TRC_U, "TP type" }, { 2, TRC_P, "TP pointer" },
+	{ 2, TRC_U, "Port priority" }, { 2, TRC_U, "Port path cost" }, { 1, TRC_U, "Port spanning tree ind" },
+	{ 1, TRC_U, "Encapsulation method" }, { 1, TRC_U, "LAN FCS ind" }, { 6, TRC_H, "Port MAC address" },
+	{ 2, TRC_P, "Outbound TD pointer" }, { 2, TRC_P, "Inbound TD pointer" }, { 1, TRC_U, "MAC learning depth" } };
+static const struct trc_attr a84[] = {                                                                       /* DATA */
+	{ 24, TRC_VF, "VLAN filter list" }, { 1, TRC_U, "Forward operation" }, { 1, TRC_U, "Number of entries" } };
+static const struct trc_attr a130[] = {                                                                      /* G */
+	{ 2, TRC_P, "TP pointer" }, { 2, TRC_P, "Interwork TP pointer for P-bit 0" },
+	{ 2, TRC_P, "Interwork TP pointer for P-bit 1" }, { 2, TRC_P, "Interwork TP pointer for P-bit 2" },
+	{ 2, TRC_P, "Interwork TP pointer for P-bit 3" }, { 2, TRC_P, "Interwork TP pointer for P-bit 4" },
+	{ 2, TRC_P, "Interwork TP pointer for P-bit 5" }, { 2, TRC_P, "Interwork TP pointer for P-bit 6" },
+	{ 2, TRC_P, "Interwork TP pointer for P-bit 7" }, { 1, TRC_U, "Unmarked frame option" },
+	{ 24, TRC_H, "DSCP to P-bit mapping" }, { 1, TRC_U, "Default P-bit assumption" }, { 1, TRC_U, "TP type" } };
+static const struct trc_attr a131[] = {                                                                      /* DATA */
+	{ 4, TRC_S, "OLT vendor id" }, { 20, TRC_S, "Equipment id" }, { 14, TRC_S, "OLT version" },
+	{ 14, TRC_H, "Time of day information" } };
+static const struct trc_attr a171[] = {                                                                      /* 1-5, 7-8 DATA; 6 G */
+	{ 1, TRC_U, "Association type" }, { 2, TRC_U, "Received frame VLAN tagging operation table max size" },
+	{ 2, TRC_H, "Input TPID" }, { 2, TRC_H, "Output TPID" }, { 1, TRC_U, "Downstream mode" },
+	{ 16, TRC_XV, "Received frame VLAN tagging operation table" }, { 2, TRC_P, "Associated ME pointer" },
+	{ 24, TRC_H, "DSCP to P-bit mapping" } };
+static const struct trc_attr a256[] = {                                                                      /* 1-9 DATA, 10-13 G */
+	{ 4, TRC_S, "Vendor id" }, { 14, TRC_S, "Version" }, { 8, TRC_H, "Serial number" },
+	{ 1, TRC_U, "Traffic management option" }, { 1, TRC_U, "Deprecated" }, { 1, TRC_U, "Battery backup" },
+	{ 1, TRC_U, "Administrative state" }, { 1, TRC_U, "Operational state" }, { 1, TRC_U, "ONU survival time" },
+	{ 24, TRC_S, "Logical ONU ID" }, { 12, TRC_S, "Logical password" }, { 1, TRC_U, "Credentials status" },
+	{ 2, TRC_H, "Extended TC-layer options" } };
+static const struct trc_attr a257[] = {                                                                      /* DATA */
+	{ 20, TRC_S, "Equipment id" }, { 1, TRC_H, "OMCC version" }, { 2, TRC_U, "Vendor product code" },
+	{ 1, TRC_U, "Security capability" }, { 1, TRC_U, "Security mode" }, { 2, TRC_U, "Total priority queue number" },
+	{ 1, TRC_U, "Total traffic scheduler number" }, { 1, TRC_U, "Deprecated" }, { 2, TRC_U, "Total GEM port-ID number" },
+	{ 4, TRC_U, "SysUpTime" }, { 2, TRC_H, "Connectivity capability" }, { 1, TRC_U, "Current connectivity mode" },
+	{ 2, TRC_H, "QoS configuration flexibility" }, { 2, TRC_U, "Priority queue scale factor" } };
+static const struct trc_attr a262[] = {                                                                      /* DATA */
+	{ 2, TRC_U, "Alloc-ID" }, { 1, TRC_U, "Deprecated" }, { 1, TRC_U, "Policy" } };
+static const struct trc_attr a268[] = {                                                                      /* 1-9 DATA, 10 G */
+	{ 2, TRC_U, "Port-ID" }, { 2, TRC_P, "T-CONT pointer" }, { 1, TRC_U, "Direction" },
+	{ 2, TRC_P, "Traffic management pointer for upstream" }, { 2, TRC_P, "Traffic descriptor profile pointer" },
+	{ 1, TRC_U, "UNI counter" }, { 2, TRC_P, "Priority queue pointer for downstream" }, { 1, TRC_U, "Encryption state" },
+	{ 2, TRC_P, "Traffic descriptor profile pointer for downstream" }, { 1, TRC_U, "Encryption key ring" } };
+static const struct trc_attr a309[] = {                                                                      /* DATA (tables: G) */
+	{ 1, TRC_U, "IGMP version" }, { 1, TRC_U, "IGMP function" }, { 1, TRC_U, "Immediate leave" },
+	{ 2, TRC_H, "Upstream IGMP TCI" }, { 1, TRC_U, "Upstream IGMP tag control" }, { 4, TRC_U, "Upstream IGMP rate" },
+	{ 24, TRC_H, "Dynamic access control list table" }, { 24, TRC_H, "Static access control list table" },
+	{ 10, TRC_H, "Lost groups list table" }, { 1, TRC_U, "Robustness" }, { 4, TRC_H, "Querier IP address" },
+	{ 4, TRC_U, "Query interval" }, { 4, TRC_U, "Query max response time" }, { 4, TRC_U, "Last member query interval" },
+	{ 1, TRC_U, "Unauthorized join request behaviour" }, { 3, TRC_H, "Downstream IGMP and multicast TCI" } };
+static const struct trc_attr a329[] = {                                                                      /* DATA */
+	{ 1, TRC_U, "Administrative state" }, { 1, TRC_U, "Operational state" }, { 25, TRC_S, "Interdomain name" },
+	{ 2, TRC_P, "TCP/UDP pointer" }, { 2, TRC_U, "IANA assigned port" } };
+
+const struct trc_attr *trc_attr_table(u32 cls, u32 *n)
+{
+#define T(c, a) case c: *n = ARRAY_LEN(a); return a
+	switch (cls) {
+	T(2, a2); T(7, a7); T(11, a11); T(47, a47); T(84, a84); T(130, a130); T(131, a131); T(171, a171); T(256, a256);
+	T(257, a257); T(262, a262); T(268, a268); T(309, a309); T(329, a329);
+	}
+#undef T
+	*n = 0;
+	return NULL;
+}
+
+/* W996 (W991 G13): a Create request's body — the set-by-create attributes in attribute order, no mask (G.988 A.2.4 / A.3.4).
+ * The layouts are OUR omcid's (trace_sbc.h, generated by gen_sbc.py from its descriptor tables: the attributes dp_sbc_parse
+ * reads), with this decoder's own name and value type where trc_attr_table has the attribute (the generator checks the sizes
+ * agree). A class omcid does not let the OLT create has no layout: its Create prints no attribute line, as before. */
+#include "trace_sbc.h"
+
+const struct trc_attr *trc_sbc_table(u32 cls, u32 *n, u32 *mask)
+{
+	for (u32 i = 0; i < ARRAY_LEN(trc_sbc_tab); i++)
+		if (trc_sbc_tab[i].cls == cls) {
+			*n = trc_sbc_tab[i].n;
+			*mask = trc_sbc_tab[i].mask;
+			return trc_sbc_tab[i].a;
+		}
+	*n = 0;
+	*mask = 0;
+	return NULL;
+}
+
+/* ------------------------------------------------------------------------------------------------ message layout */
+/* where a record's parts are (DESIGN §2.3): the class and instance the message is ABOUT (for a MIB upload next response,
+ * the uploaded ME), the result byte, the attribute mask and the value bytes */
+struct trc_lay {
+	u32 tci, mt, action, dev, ext, cls, inst, hdr_cls;
+	bool ar, ak, has_result, has_mask, has_values, upload;
+	bool create;                 /* a Create request: values = the set-by-create attributes (trc_sbc_table), no mask */
+	u32 result, mask, v0, v1;    /* values in msg[v0..v1) (clipped to what was recorded) */
+	u32 count;                   /* MIB upload response: the number of upload next commands; 0xffffffff = none */
+};
+
+static void layout(const struct trc_rec *r, struct trc_lay *L)
+{
+	const u8 *m = r->msg;
+	u32 n = r->len < held(r) ? r->len : held(r), c0, cend;
+	memset(L, 0, sizeof *L);
+	L->count = 0xffffffffu;
+	if (n < 8u) return;
+	L->tci = get_be16(m);
+	L->mt = m[2];
+	L->action = m[2] & OMIO_MT_ACTION;
+	L->ar = (m[2] & OMIO_MT_AR) != 0;
+	L->ak = (m[2] & OMIO_MT_AK) != 0;
+	L->dev = m[3];
+	L->cls = L->hdr_cls = get_be16(m + 4);
+	L->inst = get_be16(m + 6);
+	if (L->dev != OMIO_DEV_BASE && L->dev != OMIO_DEV_EXT) return;
+	L->ext = L->dev == OMIO_DEV_EXT;
+	c0 = L->ext ? 10u : 8u;
+	/* the content's end: baseline 40 (the trailer follows); extended 10 + its length field, clipped to the record */
+	cend = L->ext ? (n >= 10u ? 10u + get_be16(m + 8) : n) : 40u;
+	if (cend > n) cend = n;
+	if (c0 >= cend) return;
+	if (L->ak && !L->ar && ((OMIO_RESULT_ACTIONS >> L->action) & 1u)) {
+		L->has_result = true;
+		L->result = m[c0] & 15u;
+	}
+	if (L->ar && !L->ak && (L->action == OMIO_ACT_SET || L->action == OMIO_ACT_GET || L->action == 29u ||
+				L->action == 28u)) {
+		if (c0 + 2u <= cend) { L->has_mask = true; L->mask = get_be16(m + c0); }
+		if (L->action == OMIO_ACT_SET || L->action == 29u) { L->has_values = true; L->v0 = c0 + 2u; L->v1 = cend; }
+	} else if (L->ar && !L->ak && L->action == OMIO_ACT_CREATE) {   /* W996: the set-by-create values, from the content's start */
+		L->create = true;
+		L->has_values = true; L->v0 = c0; L->v1 = cend;
+	} else if (L->ak && !L->ar && L->action == OMIO_ACT_GET) {
+		if (c0 + 3u <= cend) { L->has_mask = true; L->mask = get_be16(m + c0 + 1u); }
+		/* baseline: 25 value bytes, then the optional-attribute and attribute-execution masks (content 28..31) */
+		L->has_values = true; L->v0 = c0 + 3u; L->v1 = L->ext ? cend : c0 + 28u;
+	} else if (!L->ar && !L->ak && L->action == 17u) {  /* AVC */
+		if (c0 + 2u <= cend) { L->has_mask = true; L->mask = get_be16(m + c0); }
+		L->has_values = true; L->v0 = c0 + 2u; L->v1 = cend;
+	} else if (L->ak && !L->ar && L->action == OMIO_ACT_MIB_UPLOAD_NEXT && L->hdr_cls == OMIO_CLASS_DATA && !L->ext) {
+		if (c0 + 6u <= cend) {
+			L->upload = true;
+			L->cls = get_be16(m + c0);
+			L->inst = get_be16(m + c0 + 2u);
+			L->has_mask = true;
+			L->mask = get_be16(m + c0 + 4u);
+			L->has_values = true; L->v0 = c0 + 6u; L->v1 = cend;
+		}
+	} else if (L->ak && !L->ar && L->action == OMIO_ACT_MIB_UPLOAD && c0 + 2u <= cend) {
+		L->count = get_be16(m + c0);
+	}
+	if (L->v1 > n) L->v1 = n;
+	if (L->v0 > L->v1) L->v0 = L->v1;
+}
+
+/* ------------------------------------------------------------------------------------------------ value text */
+static void put_hex(strbuf *sb, const u8 *p, u32 n)
+{
+	for (u32 i = 0; i < n; i++) sb_printf(sb, "%02x", p[i]);
+}
+
+/* printable text: trailing NULs dropped, other bytes outside 0x20..0x7e and '\' as \xNN (ngd.json's escaping) */
+static void put_text(strbuf *sb, const u8 *p, u32 n)
+{
+	while (n && p[n - 1] == 0) n--;
+	for (u32 i = 0; i < n; i++) {
+		if (p[i] >= 0x20 && p[i] < 0x7f && p[i] != '\\') sb_putc(sb, (char)p[i]);
+		else sb_printf(sb, "\\x%02x", p[i]);
+	}
+}
+
+static u32 be_n(const u8 *p, u32 n)
+{
+	u32 v = 0;
+	for (u32 i = 0; i < n; i++) v = v << 8 | p[i];
+	return v;
+}
+
+/* one ME 171 received-frame VLAN tagging operation table row (G.988 9.3.13, INFERENCE): four words — filter outer
+ * (priority 4 bits, VID 13, TPID/DEI 3), filter inner (the same + an ethertype 4 bits), treatment (tags to remove 2,
+ * outer priority 4, VID 13, TPID/DEI 3), treatment inner (priority 4, VID 13, TPID/DEI 3) */
+struct xv { u32 fo_p, fo_v, fo_t, fi_p, fi_v, fi_t, eth, rm, to_p, to_v, to_t, ti_p, ti_v, ti_t; };
+static void xv_split(const u8 *p, struct xv *x)
+{
+	u32 w1 = get_be32(p), w2 = get_be32(p + 4), w3 = get_be32(p + 8), w4 = get_be32(p + 12);
+	x->fo_p = w1 >> 28; x->fo_v = (w1 >> 15) & 0x1fffu; x->fo_t = (w1 >> 12) & 7u;
+	x->fi_p = w2 >> 28; x->fi_v = (w2 >> 15) & 0x1fffu; x->fi_t = (w2 >> 12) & 7u; x->eth = w2 & 15u;
+	x->rm = w3 >> 30; x->to_p = (w3 >> 16) & 15u; x->to_v = (w3 >> 3) & 0x1fffu; x->to_t = w3 & 7u;
+	x->ti_p = (w4 >> 16) & 15u; x->ti_v = (w4 >> 3) & 0x1fffu; x->ti_t = w4 & 7u;
+}
+
+/* the three default rows G.988 names: the filter fields at their "do not filter" values with outer/inner priority
+ * 15/15 (untagged), 15/14 (single-tagged), 14/14 (double-tagged) */
+static const char *xv_default(const struct xv *x)
+{
+	if (x->fo_v != 4096u || x->fi_v != 4096u || x->fo_t || x->fi_t || x->eth) return NULL;
+	if (x->fo_p == 15u && x->fi_p == 15u) return "default rule for untagged frames";
+	if (x->fo_p == 15u && x->fi_p == 14u) return "default rule for single-tagged frames";
+	if (x->fo_p == 14u && x->fi_p == 14u) return "default rule for double-tagged frames";
+	return NULL;
+}
+
+static void xv_text(strbuf *sb, const u8 *p)
+{
+	struct xv x;
+	const char *d;
+	xv_split(p, &x);
+	sb_printf(sb, "filter outer prio %u vid %u tpid/dei %u, inner prio %u vid %u tpid/dei %u, ethertype %u; "
+		     "treatment remove %u, outer prio %u vid %u tpid/dei %u, inner prio %u vid %u tpid/dei %u",
+		     x.fo_p, x.fo_v, x.fo_t, x.fi_p, x.fi_v, x.fi_t, x.eth, x.rm, x.to_p, x.to_v, x.to_t, x.ti_p, x.ti_v, x.ti_t);
+	d = xv_default(&x);
+	if (d) sb_printf(sb, " (%s)", d);
+}
+
+static void xv_json(strbuf *sb, const u8 *p)
+{
+	struct xv x;
+	const char *d;
+	xv_split(p, &x);
+	sb_printf(sb, "{\"filter_outer\":{\"prio\":%u,\"vid\":%u,\"tpid_dei\":%u},\"filter_inner\":{\"prio\":%u,\"vid\":%u,"
+		     "\"tpid_dei\":%u},\"ethertype\":%u,\"remove\":%u,\"treat_outer\":{\"prio\":%u,\"vid\":%u,\"tpid_dei\":%u},"
+		     "\"treat_inner\":{\"prio\":%u,\"vid\":%u,\"tpid_dei\":%u},\"default\":",
+		     x.fo_p, x.fo_v, x.fo_t, x.fi_p, x.fi_v, x.fi_t, x.eth, x.rm, x.to_p, x.to_v, x.to_t, x.ti_p, x.ti_v, x.ti_t);
+	d = xv_default(&x);
+	if (d) omng_json_str(sb, d);
+	else sb_puts(sb, "null");
+	sb_puts(sb, ",\"raw\":\"");           /* W782: the 16-byte row verbatim, so a harvest can re-emit it (diagnose.uc trace_attrs reads v.raw) */
+	put_hex(sb, p, 16);
+	sb_putc(sb, '"');
+	sb_putc(sb, '}');
+}
+
+/* the attribute-by-attribute walk shared by the text and JSON renderers. cb gets each attribute (index 1-based, its
+ * layout, its bytes, secret?, masked?) or, once, the reason the walk stopped early (stop != NULL; p NULL; a = the layout
+ * when the attribute is known but its value is cut, else NULL; secret = a marked byte in what is left). */
+typedef void (*attr_cb)(strbuf *sb, u32 idx, const struct trc_attr *a, const u8 *p, bool secret, bool masked, const char *stop,
+			u32 k);
+static u32 walk(strbuf *sb, const struct trc_rec *r, const struct trc_lay *L, attr_cb cb)
+{
+	u32 na, off = L->v0, k = 0, mask = L->mask;
+	const struct trc_attr *tab;
+	if (!L->has_values) return 0;
+	if (L->create) tab = trc_sbc_table(L->cls, &na, &mask);   /* W996: a Create walks its class's set-by-create mask */
+	else if (!L->has_mask) return 0;
+	else tab = trc_attr_table(L->cls, &na);
+	if (!tab || !mask) return 0;
+	for (u32 a = 0; a < 16u; a++) {
+		u32 bit = 0x8000u >> a;
+		if (!(mask & bit)) continue;
+		bool msk = r->masked != 0;
+		if (a >= na) {
+			cb(sb, a + 1u, NULL, NULL, marked(r, off, L->v1), msk, "attribute layout not known to this decoder", k++);
+			break;
+		}
+		if (off + tab[a].size > L->v1) {
+			cb(sb, a + 1u, &tab[a], NULL, marked(r, off, L->v1), msk,
+			   off >= L->v1 ? "not in this message (the values end before it)" : "value cut at the end of the value bytes", k++);
+			break;
+		}
+		cb(sb, a + 1u, &tab[a], r->msg + off, marked(r, off, off + tab[a].size), msk, NULL, k++);
+		off += tab[a].size;
+	}
+	return k;
+}
+
+static void attr_value_text(strbuf *sb, const struct trc_attr *a, const u8 *p)
+{
+	switch (a->type) {
+	case TRC_U: sb_printf(sb, "%u", be_n(p, a->size)); break;
+	case TRC_P: sb_printf(sb, "0x%04x", be_n(p, a->size)); break;
+	case TRC_S: sb_putc(sb, '"'); put_text(sb, p, a->size); sb_putc(sb, '"'); break;
+	case TRC_VF:
+		for (u32 i = 0; i < a->size / 2u; i++) {
+			u32 tci = get_be16(p + 2u * i);
+			sb_printf(sb, "%s%u/%u", i ? " " : "", tci & 0xfffu, tci >> 13);
+		}
+		sb_puts(sb, " (vid/prio of the 12 slots)");
+		break;
+	case TRC_XV: put_hex(sb, p, a->size); sb_puts(sb, " = "); xv_text(sb, p); break;
+	default: put_hex(sb, p, a->size); break;
+	}
+}
+
+static void cb_text(strbuf *sb, u32 idx, const struct trc_attr *a, const u8 *p, bool secret, bool masked, const char *stop,
+		    u32 k)
+{
+	(void)k;
+	if (stop) {
+		sb_printf(sb, "      attr %u", idx);
+		if (a) sb_printf(sb, " %s", a->name);
+		sb_printf(sb, ": %s%s\n", stop, secret ? TRC_SECRET_TAG : "");
+		return;
+	}
+	sb_printf(sb, "      attr %u %s = ", idx, a->name);
+	if (secret && masked) sb_puts(sb, "[masked]");
+	else attr_value_text(sb, a, p);
+	if (secret) sb_puts(sb, TRC_SECRET_TAG);      /* the LAST thing on the line (the marker contract, trace_dec.h) */
+	sb_putc(sb, '\n');
+}
+
+/* an attribute's decoded value as JSON ("value" of trc_json's attribute objects; --assist's attrs) */
+static void json_value(strbuf *sb, const struct trc_attr *a, const u8 *p)
+{
+	switch (a->type) {
+	case TRC_U: case TRC_P: sb_printf(sb, "%u", be_n(p, a->size)); break;
+	case TRC_S: {
+		char t[4 * 25 + 1];
+		strbuf ts;
+		sb_init(&ts, t, sizeof t);
+		put_text(&ts, p, a->size);
+		omng_json_str(sb, t);
+		break;
+	}
+	case TRC_VF:
+		sb_putc(sb, '[');
+		for (u32 i = 0; i < a->size / 2u; i++) {
+			u32 tci = get_be16(p + 2u * i);
+			sb_printf(sb, "%s{\"vid\":%u,\"prio\":%u,\"cfi\":%u}", i ? "," : "", tci & 0xfffu, tci >> 13, (tci >> 12) & 1u);
+		}
+		sb_putc(sb, ']');
+		break;
+	case TRC_XV: xv_json(sb, p); break;
+	default: sb_puts(sb, "\""); put_hex(sb, p, a->size); sb_puts(sb, "\""); break;
+	}
+}
+
+static void cb_json(strbuf *sb, u32 idx, const struct trc_attr *a, const u8 *p, bool secret, bool masked, const char *stop,
+		    u32 k)
+{
+	bool hide = secret && masked;
+	if (k) sb_putc(sb, ',');
+	sb_printf(sb, "{\"index\":%u,\"name\":", idx);
+	if (stop) {
+		if (a) omng_json_str(sb, a->name);
+		else sb_puts(sb, "null");
+		sb_puts(sb, ",\"secret\":");
+		omng_json_bool(sb, secret);
+		sb_puts(sb, ",\"value\":null,\"error\":");
+		omng_json_str(sb, stop);
+		sb_putc(sb, '}');
+		return;
+	}
+	omng_json_str(sb, a->name);
+	sb_puts(sb, ",\"raw\":");
+	if (hide) sb_puts(sb, "null");
+	else {
+		sb_putc(sb, '"');
+		put_hex(sb, p, a->size);
+		sb_putc(sb, '"');
+	}
+	sb_puts(sb, ",\"secret\":");
+	omng_json_bool(sb, secret);
+	sb_puts(sb, ",\"value\":");
+	if (hide) sb_puts(sb, "null");
+	else json_value(sb, a, p);
+	sb_putc(sb, '}');
+}
+
+/* ------------------------------------------------------------------------------------------------ renderers */
+static const char *dir_name(u32 d) { return d ? "up" : "down"; }
+
+void trc_text(strbuf *sb, const struct trc_rec *r)
+{
+	struct trc_lay L;
+	const char *tn, *cn;
+	layout(r, &L);
+	sb_printf(sb, "#%u t=%us %s %s", r->seq, r->clock_s, dir_name(r->dir), r->dir ? "ONU>OLT" : "OLT>ONU");
+	if (r->len < 8u) {
+		sb_printf(sb, " short message (%u bytes)%s\n", r->len, r->secret ? TRC_SECRET_TAG : "");
+		return;
+	}
+	if (L.dev != OMIO_DEV_BASE && L.dev != OMIO_DEV_EXT) {
+		sb_printf(sb, " device id 0x%02x (not OMCI baseline/extended), %u bytes%s%s\n", L.dev, r->len,
+			     r->secret && r->masked ? " [masked]" : "", r->secret ? TRC_SECRET_TAG : "");
+		return;
+	}
+	tn = trc_type_name(L.action);
+	sb_printf(sb, " tci=0x%04x ", L.tci);
+	if (tn) sb_puts(sb, tn);
+	else sb_printf(sb, "type %u", L.action);
+	sb_puts(sb, L.ar && !L.ak ? " request" : L.ak && !L.ar ? " response" : L.ar && L.ak ? " (AR+AK)" : "");
+	cn = trc_class_name(L.hdr_cls);
+	sb_printf(sb, " class %u", L.hdr_cls);
+	if (cn) sb_printf(sb, " (%s)", cn);
+	sb_printf(sb, " inst 0x%04x", get_be16(r->msg + 6));
+	if (L.upload) {
+		sb_printf(sb, " uploads ME %u", L.cls);
+		if ((cn = trc_class_name(L.cls))) sb_printf(sb, " (%s)", cn);
+		sb_printf(sb, " inst 0x%04x", L.inst);
+	}
+	if (L.has_result) {
+		const char *rn = trc_result_name(L.result);
+		sb_printf(sb, " result %u", L.result);
+		if (rn) sb_printf(sb, " (%s)", rn);
+	}
+	if (L.has_mask) sb_printf(sb, " mask 0x%04x", L.mask);
+	if (L.count != 0xffffffffu) sb_printf(sb, " upload commands %u", L.count);
+	if (r->flags & OMIO_TRF_EXT) sb_puts(sb, " [extended]");
+	if (r->flags & OMIO_TRF_TRUNC) sb_printf(sb, " [%u bytes, first 48 kept]", r->len);
+	if (r->flags & OMIO_TRF_CHANGED) sb_puts(sb, " [changed by a rule: as sent]");
+	if (r->flags & OMIO_TRF_INTERNAL) sb_puts(sb, " [not sent: the answer to a message the OLT did not send]");
+	else if (r->flags & OMIO_TRF_DROPPED) sb_puts(sb, " [not sent: dropped by a notification rule]");
+	if (r->secret && r->masked) sb_puts(sb, " [masked]");
+	if (r->secret) sb_puts(sb, TRC_SECRET_TAG);   /* the LAST thing on the line (the marker contract, trace_dec.h) */
+	sb_putc(sb, '\n');
+	walk(sb, r, &L, cb_text);
+	if (r->bn) {                                     /* TASKS #632 N2.6: the message as omcid made it, before the rule */
+		sb_puts(sb, "      [before: ");
+		put_hex(sb, r->before, r->bn);
+		sb_putc(sb, ']');
+		if (r->bsecret) sb_puts(sb, TRC_SECRET_TAG);
+		sb_putc(sb, '\n');
+	}
+}
+
+void trc_json(strbuf *sb, const struct trc_rec *r)
+{
+	struct trc_lay L;
+	const char *s;
+	u32 n = r->len < held(r) ? r->len : held(r);
+	layout(r, &L);
+	sb_printf(sb, "{\"seq\":%u,\"clock_s\":%u,\"dir\":\"%s\",\"len\":%u,\"truncated\":", r->seq, r->clock_s,
+		     dir_name(r->dir), r->len);
+	omng_json_bool(sb, r->flags & OMIO_TRF_TRUNC);
+	sb_puts(sb, ",\"secret\":");
+	omng_json_bool(sb, r->secret);
+	sb_puts(sb, ",\"masked\":");
+	omng_json_bool(sb, r->secret && r->masked);
+	sb_puts(sb, ",\"extended\":");
+	omng_json_bool(sb, r->flags & OMIO_TRF_EXT);
+	sb_puts(sb, ",\"changed\":");
+	omng_json_bool(sb, r->flags & OMIO_TRF_CHANGED);
+	sb_puts(sb, ",\"sent\":");                  /* false: held back by the library (DROPPED; INTERNAL = an injected answer) */
+	omng_json_bool(sb, !(r->flags & OMIO_TRF_DROPPED));
+	sb_puts(sb, ",\"injected_answer\":");
+	omng_json_bool(sb, r->flags & OMIO_TRF_INTERNAL);
+	if (r->len >= 8u) {
+		sb_printf(sb, ",\"tci\":%u,\"type\":%u,\"type_name\":", L.tci, L.action);
+		s = trc_type_name(L.action);
+		if (s) omng_json_str(sb, s);
+		else sb_puts(sb, "null");
+		sb_puts(sb, ",\"ar\":");
+		omng_json_bool(sb, L.ar);
+		sb_puts(sb, ",\"ak\":");
+		omng_json_bool(sb, L.ak);
+		sb_printf(sb, ",\"dev\":%u,\"class\":%u,\"class_name\":", L.dev, L.hdr_cls);
+		s = trc_class_name(L.hdr_cls);
+		if (s) omng_json_str(sb, s);
+		else sb_puts(sb, "null");
+		sb_printf(sb, ",\"inst\":%u", get_be16(r->msg + 6));
+		if (L.upload) {
+			sb_printf(sb, ",\"uploaded\":{\"class\":%u,\"class_name\":", L.cls);
+			s = trc_class_name(L.cls);
+			if (s) omng_json_str(sb, s);
+			else sb_puts(sb, "null");
+			sb_printf(sb, ",\"inst\":%u}", L.inst);
+		} else {
+			sb_puts(sb, ",\"uploaded\":null");
+		}
+		if (L.has_result) {
+			sb_printf(sb, ",\"result\":%u,\"result_name\":", L.result);
+			s = trc_result_name(L.result);
+			if (s) omng_json_str(sb, s);
+			else sb_puts(sb, "null");
+		} else {
+			sb_puts(sb, ",\"result\":null,\"result_name\":null");
+		}
+		if (L.has_mask) sb_printf(sb, ",\"mask\":%u", L.mask);
+		else sb_puts(sb, ",\"mask\":null");
+		if (L.count != 0xffffffffu) sb_printf(sb, ",\"upload_commands\":%u", L.count);
+		sb_puts(sb, ",\"attrs\":[");
+		walk(sb, r, &L, cb_json);
+		sb_putc(sb, ']');
+	}
+	sb_puts(sb, ",\"hex\":\"");
+	put_hex(sb, r->msg, n);
+	sb_puts(sb, "\",\"secret_mask\":");          /* "ff" at every byte of hex to mask (the marker contract) */
+	if (!r->secret) sb_puts(sb, "null");
+	else {
+		sb_putc(sb, '"');
+		for (u32 i = 0; i < n; i++) sb_puts(sb, r->smap[i] ? "ff" : "00");
+		sb_putc(sb, '"');
+	}
+	if (r->fmt == 3) {                               /* TASKS #632 N2.6: omcid's log — the time in ms, who made it */
+		const char *o = olog_origin_name(r->origin);
+		sb_printf(sb, ",\"mono_ms\":%llu,\"origin\":", (unsigned long long)r->clock_s * 1000ull + r->ms);
+		if (o) omng_json_str(sb, o);
+		else sb_puts(sb, "null");
+		if (r->bn) {                             /* the message before the rule, and its marks */
+			sb_puts(sb, ",\"before\":\"");
+			put_hex(sb, r->before, r->bn);
+			sb_puts(sb, "\",\"before_secret_mask\":");
+			if (!r->bsecret) sb_puts(sb, "null");
+			else {
+				sb_putc(sb, '"');
+				for (u32 i = 0; i < r->bn; i++) sb_puts(sb, r->bsmap[i] ? "ff" : "00");
+				sb_putc(sb, '"');
+			}
+		}
+	}
+	sb_putc(sb, '}');
+}
+
+/* ------------------------------------------------------------------------------------------------ --assist (W714 P1)
+ * diagnose.uc trace_norm's selection and normalisation, here, so the assistant parses ~14 KB instead of ~150 KB of --json and
+ * runs no per-record ucode (one tick: ~86 M guest instructions -> ~6 M, W714 §1.2). The RULE (trace_norm over this reader's
+ * own --json records, which always carry dir, and type + class when len >= 8):
+ *   used       len >= 8 (count)
+ *   identity   upstream, a Get (9) or MIB upload next (14) answer, result absent or 0: the class read (the uploaded one for
+ *              an upload next that carries one, else the header's) is ONU-G 256 (attributes 1, 2), ONU2-G 257 (1) or software
+ *              image 7 (1); each such attribute the decoder printed with its raw bytes -> raw[index] = hex; kept when any
+ *   records    every downstream record, and upstream: a refused answer (result not 0 / 6) or the answer to a Create of
+ *              ME 47 / 171; attrs = { index: value } for a downstream Create of 47 / 171 and (#526 FX1, W771) a downstream
+ *              Set of the T-CONT, ME 262 (its Alloc-ID write: IOP 0x02) — the decoder's values, null where none —, else {};
+ *              then (W943) tci = the transaction id, and on a downstream Get mask = its attribute mask (null when the
+ *              message is too short to hold one)
+ * The differential test (src/assist/test/assist_test.py group `trace`) holds this to trace_norm on rings of every tester
+ * recording, the golden session, a wrapped ring and the assistant's fixtures: the same document, field for field. */
+struct asel {
+	struct trc_lay L;
+	bool used, up, has_res, uni_create, tcont_set, set171;
+	u32 ty, cls, res;
+};
+
+static void assist_sel(const struct trc_rec *r, struct asel *x)
+{
+	memset(x, 0, sizeof *x);
+	layout(r, &x->L);
+	x->used = r->len >= 8u;
+	x->up = r->dir != 0;
+	x->ty = x->L.action;
+	x->cls = x->L.hdr_cls;
+	x->has_res = x->L.has_result;
+	x->res = x->L.result;
+	x->uni_create = x->ty == OMIO_ACT_CREATE && (x->cls == 47u || x->cls == 171u);
+	x->tcont_set = x->ty == OMIO_ACT_SET && x->cls == 262u;      /* W771: the Alloc-ID the OLT writes (IOP 0x02) */
+	x->set171 = x->ty == OMIO_ACT_SET && x->cls == 171u;         /* W782: the ext-VLAN tagging rows the OLT SETs — harvested for the ALCL multi-ME consolidation */
+}
+
+bool trc_assist_keep(const struct trc_rec *r)
+{
+	struct asel x;
+	assist_sel(r, &x);
+	if (!x.used) return false;
+	return !(x.up && !x.uni_create && (!x.has_res || x.res == 0u || x.res == 6u));
+}
+
+/* attrs of a downstream Create of 47 / 171 or Set of 262: "<index>":<value | null>, in the decoder's order */
+static void cb_assist_attr(strbuf *sb, u32 idx, const struct trc_attr *a, const u8 *p, bool secret, bool masked, const char *stop,
+			   u32 k)
+{
+	if (k) sb_putc(sb, ',');
+	sb_printf(sb, "\"%u\":", idx);
+	if (stop || (secret && masked)) sb_puts(sb, "null");
+	else json_value(sb, a, p);
+}
+
+bool trc_assist_rec(strbuf *sb, const struct trc_rec *r, bool comma)
+{
+	struct asel x;
+	if (!trc_assist_keep(r)) return false;
+	assist_sel(r, &x);
+	if (comma) sb_putc(sb, ',');
+	sb_printf(sb, "\n{\"seq\":%u,\"t\":%u,\"dir\":\"%s\",\"type\":%u,\"cls\":%u,\"inst\":%u,\"result\":", r->seq,
+		     r->clock_s, dir_name(r->dir), x.ty, x.cls, get_be16(r->msg + 6));
+	if (x.has_res) sb_printf(sb, "%u", x.res);
+	else sb_puts(sb, "null");
+	sb_puts(sb, ",\"attrs\":{");
+	if (!x.up && (x.uni_create || x.tcont_set || x.set171)) walk(sb, r, &x.L, cb_assist_attr);
+	/* W943: the transaction id (a request the OLT sends again with the same one = our answer was not taken), and a
+	 * downstream Get's attribute mask (which attributes the OLT read) — the assistant's MIB-reset-loop trigger */
+	sb_printf(sb, "},\"tci\":%u", x.L.tci);
+	if (!x.up && x.ty == OMIO_ACT_GET) {
+		if (x.L.has_mask) sb_printf(sb, ",\"mask\":%u", x.L.mask);
+		else sb_puts(sb, ",\"mask\":null");
+	}
+	sb_putc(sb, '}');
+	return true;
+}
+
+/* the identity attributes of a class (attribute indexes), 0 = none */
+static u32 ident_mask(u32 cls)
+{
+	return cls == 256u ? (1u << 1) | (1u << 2) : (cls == 257u || cls == 7u) ? (1u << 1) : 0u;
+}
+
+struct ident_ctx { u32 want; u32 n; };
+static struct ident_ctx ictx;
+
+static bool ident_attr(u32 idx, const char *stop, bool secret, bool masked)
+{
+	return !stop && !(secret && masked) && idx < 32u && (ictx.want & (1u << idx));
+}
+
+static void cb_ident_count(strbuf *sb, u32 idx, const struct trc_attr *a, const u8 *p, bool secret, bool masked,
+			   const char *stop, u32 k)
+{
+	(void)sb; (void)a; (void)p; (void)k;
+	if (ident_attr(idx, stop, secret, masked)) ictx.n++;
+}
+
+static void cb_ident(strbuf *sb, u32 idx, const struct trc_attr *a, const u8 *p, bool secret, bool masked, const char *stop,
+		     u32 k)
+{
+	(void)k;
+	if (!ident_attr(idx, stop, secret, masked)) return;
+	if (ictx.n++) sb_putc(sb, ',');
+	sb_printf(sb, "\"%u\":\"", idx);
+	put_hex(sb, p, a->size);
+	sb_putc(sb, '"');
+}
+
+bool trc_assist_ident(strbuf *sb, const struct trc_rec *r, bool comma)
+{
+	struct asel x;
+	u32 icls, inst;
+	assist_sel(r, &x);
+	if (!x.used || !x.up || (x.ty != OMIO_ACT_GET && x.ty != OMIO_ACT_MIB_UPLOAD_NEXT) || (x.has_res && x.res != 0u))
+		return false;
+	if (x.ty == OMIO_ACT_MIB_UPLOAD_NEXT && x.L.upload) { icls = x.L.cls; inst = x.L.inst; }
+	else { icls = x.L.hdr_cls; inst = get_be16(r->msg + 6); }
+	ictx.want = ident_mask(icls);
+	if (!ictx.want || x.L.cls != icls) return false;        /* (the walk decodes x.L.cls: the same class by construction) */
+	ictx.n = 0;
+	walk(sb, r, &x.L, cb_ident_count);                      /* writes nothing: is there an identity attribute at all? */
+	if (!ictx.n) return false;
+	ictx.n = 0;
+	if (comma) sb_putc(sb, ',');
+	sb_printf(sb, "\n{\"seq\":%u,\"t\":%u,\"cls\":%u,\"inst\":%u,\"raw\":{", r->seq, r->clock_s, icls, inst);
+	walk(sb, r, &x.L, cb_ident);
+	sb_puts(sb, "}}");
+	return true;
+}
+
+void trc_raw(strbuf *sb, const struct trc_rec *r)
+{
+	sb_printf(sb, "%u %u %s %u 0x%02x ", r->seq, r->clock_s, dir_name(r->dir), r->len, r->flags);
+	put_hex(sb, r->msg, held(r));                    /* format 3: the whole message (48 bytes at least, zero past len) */
+	if (r->secret) sb_puts(sb, TRC_SECRET_TAG);   /* the LAST thing on the line (the marker contract, trace_dec.h) */
+	sb_putc(sb, '\n');
+}
+
+/* libpcap classic format, written big-endian (magic a1b2c3d4 in file order; readers take either byte order), version
+ * 2.4, snaplen 65535, link type 1 (Ethernet) */
+void trc_pcap_header(u8 out[TRC_PCAP_HDR])
+{
+	memset(out, 0, TRC_PCAP_HDR);
+	set_be32(out, 0xa1b2c3d4u);
+	set_be16(out + 4, 2);
+	set_be16(out + 6, 4);
+	set_be32(out + 16, 65535u);
+	set_be32(out + 20, 1u);
+}
+
+/* one frame: dst/src = the ONU / the OLT by direction (locally administered 02:00:00 + "ONU" / "OLT", so a filter
+ * `eth.src == 02:00:00:4f:4c:54` selects downstream), ethertype 0x88B5, the recorded bytes (format 2: 48; format 3: the
+ * whole message, 48 at least); orig_len = the message's real length + 14 when it was longer than what is recorded (format 2
+ * past 48 bytes: Wireshark then marks the frame truncated). ts = clock_s; microseconds = format 3's milliseconds (format 2:
+ * 0, its clock has a 2-s resolution). Returns the frame's bytes. */
+u32 trc_pcap_rec(u8 *out, const struct trc_rec *r)
+{
+	static const u8 olt[6] = { 0x02, 0x00, 0x00, 'O', 'L', 'T' }, onu[6] = { 0x02, 0x00, 0x00, 'O', 'N', 'U' };
+	u32 n = held(r), cap = 14u + n, orig = r->len > n ? 14u + r->len : cap;
+	set_be32(out, r->clock_s);
+	set_be32(out + 4, r->fmt == 3 ? r->ms * 1000u : 0u);
+	set_be32(out + 8, cap);
+	set_be32(out + 12, orig);
+	memcpy(out + 16, r->dir ? olt : onu, 6);          /* destination */
+	memcpy(out + 22, r->dir ? onu : olt, 6);          /* source */
+	set_be16(out + 28, TRC_ETHERTYPE);
+	memcpy(out + 30, r->msg, n);
+	return 16u + cap;
+}

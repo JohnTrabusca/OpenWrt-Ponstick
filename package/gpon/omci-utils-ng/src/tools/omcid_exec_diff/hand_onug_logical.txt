@@ -1,0 +1,20 @@
+# hand_onug_logical.txt — the exec-diff feed for ONU-G (256) attributes 10-13: Logical ONU ID, Logical password, Credentials
+# status, Extended TC-layer options (G.988 9.1.1). Daniil's Huawei-plant OLT Gets attr 10 then attr 11 right after ranging
+# (tester logs 2026-10-02_r604_tester2_* k4/k5 and 2026-10-15_daniil_run1 #10-#13: stock2 AND ours answer 1, masks 0 at
+# -o 160), then falls back to the CTC LOID ME 65530. Run it at the default --omcc 160 and at --omcc 161 / 162, with
+#   --env omci_loid=TESTLOID0001 --env omci_lpwd=TESTPW01
+# (synthetic values: never a tester's) so the LOID pair the env holds is visible in the replies. Template: one that carries
+# ME 65530 (data_1g_8q_us1280_ds512.ini, the default).
+# TCI ACTION CLASS INSTANCE [CONTENT-HEX]   (actions: 8 Set, 9 Get)
+0x6001  9   256 0x0000 0040  # Get attr 10 Logical ONU ID (the OLT's first ask)
+0x6002  9   256 0x0000 0020  # Get attr 11 Logical password (the OLT's second ask)
+0x6003  9   256 0x0000 0010  # Get attr 12 Credentials status
+0x6004  9   256 0x0000 0008  # Get attr 13 Extended TC-layer options
+0x6005  9   256 0x0000 0030  # Get attrs 11 + 12 (13 B)
+0x6006  8   256 0x0000 001002  # Set attr 12 = 2 (G.988: LOID error)
+0x6007  9   256 0x0000 0010  # Get attr 12 back
+0x6008  8   256 0x0000 001005  # Set attr 12 = 5 (outside the code points 0..4)
+0x6009  8   256 0x0000 0040544553544c4f4944303030310000000000000000000000000000  # Set attr 10 (read-only)
+0x600a  9   256 0x0000 ff80  # Get attrs 1-9 (the attributes every OMCC version has)
+0x600b  9 65530 0x0000 4000  # Get CTC LOID attr 2 (the OLT's fallback)
+0x600c  9 65530 0x0000 2000  # Get CTC LOID attr 3

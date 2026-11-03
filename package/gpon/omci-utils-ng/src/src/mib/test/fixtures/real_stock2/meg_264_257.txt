@@ -1,0 +1,26 @@
+Class ID    = 264 (UNI-G)
+Instance ID = 257
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 Config option status          2b BF   RW-------E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 1 Administrative state          1b UINT RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 2 Management capability         1b UINT R---O------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 3 Non-OMCI management id        2b UINT RW--O----E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0

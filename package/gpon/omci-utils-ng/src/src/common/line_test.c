@@ -1,0 +1,117 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* line_test.c — omng_line_leave's decision table on a fake driver (TASKS #672 (3)): which driver calls each leave makes, in
+ * which order, with which bytes. `make test-line` runs it on the host and on MIPS under qemu. Each check names the rule it
+ * pins (omng_line.h); a mutant of the source that breaks a rule fails the check that names it (line_mutants in tool.mk). */
+#include "base/base.h"
+#include <stdio.h>
+#include <string.h>
+#include "omng_line.h"
+
+struct fake {
+	u32 o_state, onu_id;
+	int fail_req;          /* a request answered -1 (0 = none) */
+	u32 line;              /* the line flag the driver holds */
+	bool stuck_on;         /* LINE_ENABLE_SET 0 answers 0 but the flag stays 1 */
+	char log[512];         /* the calls, in order */
+	u8 sent[13];
+	u32 slept;
+};
+
+static int fk_ioctl(void *user, u32 req, void *buf, u32 len)
+{
+	struct fake *f = user;
+	char t[48];
+	snprintf(t, sizeof t, "%08x ", req);
+	strncat(f->log, t, sizeof f->log - strlen(f->log) - 1);
+	if ((int)req == f->fail_req) return -1;
+	switch (req) {
+	case OMNG_LINE_FIO_PLOAM_STATE_GET: { u32 *s = buf; s[0] = f->o_state; s[1] = 4; s[2] = 9; return len == 12 ? 0 : -22; }
+	case OMNG_LINE_FIO_GTC_STATUS_GET: {
+		u8 *b = buf;
+		if (len != OMNG_LINE_GTC_STATUS_SIZE) return -22;
+		memset(b, 0xaa, len);                            /* every other field non-zero: the offset must be the one */
+		b[28] = (u8)(f->onu_id >> 24); b[29] = (u8)(f->onu_id >> 16); b[30] = (u8)(f->onu_id >> 8); b[31] = (u8)f->onu_id;
+		return 0;
+	}
+	case OMNG_LINE_FIO_GTC_PLOAM_SEND: if (len != 13) return -22; memcpy(f->sent, buf, 13); return 0;
+	case OMNG_LINE_FIO_LINE_ENABLE_SET: if (len != 4) return -22; if (!f->stuck_on) f->line = *(u32 *)buf; return 0;
+	case OMNG_LINE_FIO_LINE_ENABLE_GET: *(u32 *)buf = f->line; return len == 4 ? 0 : -22;
+	}
+	return -22;
+}
+
+static void fk_sleep(void *user, u32 ms) { ((struct fake *)user)->slept += ms; }
+
+static int fails;
+static void expect(bool ok, const char *what)
+{
+	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+	if (!ok) fails++;
+}
+
+static struct omng_line_res run(struct fake *f, enum omng_line_why why, bool dg)
+{
+	struct omng_line_ops ops = { fk_ioctl, fk_sleep, f };
+	struct omng_line_res r;
+	f->line = f->line ? f->line : 1;
+	omng_line_leave(&ops, why, dg, &r);
+	return r;
+}
+
+int main(void)
+{
+	char want[256];
+	/* 1. default (no Dying_Gasp) = 7.5.1: a re-registration switches the line off and reads it back, nothing else */
+	struct fake f = { .o_state = 5, .onu_id = 7 };
+	struct omng_line_res r = run(&f, OMNG_LINE_REREGISTER, OMNG_LINE_DYING_GASP_DEFAULT);
+	snprintf(want, sizeof want, "%08x %08x ", OMNG_LINE_FIO_LINE_ENABLE_SET, OMNG_LINE_FIO_LINE_ENABLE_GET);
+	expect(!strcmp(f.log, want) && r.line_off && f.line == 0 && !r.gasp_sent && r.rc == 0 && f.slept == 0,
+	       "default re-registration: line off + read back, no PLOAM, no wait (W967 Q2)");
+	/* 2. default reboot / upgrade: no driver call at all (the SoC reset stops the light, as on stock) */
+	for (int w = OMNG_LINE_REBOOT; w <= OMNG_LINE_UPGRADE; w++) {
+		struct fake g = { .o_state = 5, .onu_id = 7 };
+		r = run(&g, (enum omng_line_why)w, false);
+		expect(g.log[0] == 0 && g.line == 1 && r.rc == 0, w == OMNG_LINE_REBOOT ? "default reboot: no driver call"
+										 : "default upgrade: no driver call");
+	}
+	expect(OMNG_LINE_DYING_GASP_DEFAULT == false, "Dying_Gasp is OFF by default (D6 open)");
+	/* 3. Dying_Gasp on, in O5: state, ONU-ID, ONE send {id, 3, 0 x10, repeat 3}, the grace, then the line off — every why */
+	for (int w = OMNG_LINE_REREGISTER; w <= OMNG_LINE_UPGRADE; w++) {
+		struct fake g = { .o_state = 5, .onu_id = 0x2a };
+		r = run(&g, (enum omng_line_why)w, true);
+		snprintf(want, sizeof want, "%08x %08x %08x %08x %08x ", OMNG_LINE_FIO_PLOAM_STATE_GET, OMNG_LINE_FIO_GTC_STATUS_GET,
+			 OMNG_LINE_FIO_GTC_PLOAM_SEND, OMNG_LINE_FIO_LINE_ENABLE_SET, OMNG_LINE_FIO_LINE_ENABLE_GET);
+		u8 msg[13] = { 0x2a, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3 };
+		char what[96];
+		snprintf(what, sizeof what, "Dying_Gasp in O5 (%s): send x3, %u ms, line off", omng_line_why_name((enum omng_line_why)w),
+			 OMNG_LINE_DG_GRACE_MS);
+		expect(!strcmp(g.log, want) && !memcmp(g.sent, msg, 13) && g.slept == OMNG_LINE_DG_GRACE_MS && r.gasp_sent &&
+		       r.onu_id == 0x2a && r.line_off && r.rc == 0, what);
+	}
+	/* 4. Dying_Gasp on, not in O5: nothing is sent; a re-registration still goes off, a reboot does nothing more */
+	struct fake g = { .o_state = 3, .onu_id = 0x2a };
+	r = run(&g, OMNG_LINE_REREGISTER, true);
+	expect(!r.gasp_sent && g.slept == 0 && r.line_off && strstr(g.log, "800d030d") == NULL,
+	       "Dying_Gasp outside O5: not sent (it would never reach the OLT, W967 §1.3)");
+	struct fake h = { .o_state = 1, .onu_id = 0x2a };
+	r = run(&h, OMNG_LINE_REBOOT, true);
+	expect(!r.gasp_sent && h.line == 1 && r.rc == 0, "reboot with Dying_Gasp on, not in O5: line untouched");
+	/* 5. no ONU-ID (255): nothing sent */
+	struct fake k = { .o_state = 5, .onu_id = 255 };
+	r = run(&k, OMNG_LINE_REBOOT, true);
+	expect(!r.gasp_sent && k.line == 1, "ONU-ID 255 (unassigned): no Dying_Gasp");
+	/* 6. failures are reported, never hidden */
+	struct fake m = { .o_state = 5, .onu_id = 1, .stuck_on = true };
+	r = run(&m, OMNG_LINE_REREGISTER, false);
+	expect(r.line_asked && !r.line_off && r.rc < 0, "the line reads back ON: reported (rc < 0, line_off false)");
+	struct fake n = { .o_state = 5, .onu_id = 1, .fail_req = (int)OMNG_LINE_FIO_LINE_ENABLE_SET };
+	r = run(&n, OMNG_LINE_REREGISTER, false);
+	expect(!r.line_asked && r.rc == -1, "LINE_ENABLE_SET refused: rc carries the driver's answer");
+	struct fake p = { .o_state = 5, .onu_id = 1, .fail_req = (int)OMNG_LINE_FIO_GTC_PLOAM_SEND };
+	r = run(&p, OMNG_LINE_REREGISTER, true);
+	expect(!r.gasp_sent && r.line_off && r.rc == -1 && p.slept == 0, "send refused: no wait, the line still goes off");
+	struct omng_line_res z;
+	expect(omng_line_leave(NULL, OMNG_LINE_REREGISTER, false, &z) < 0, "no ops: refused");
+	printf("line_test: %s (%d failed)\n", fails ? "FAIL" : "PASS", fails);
+	return fails ? 1 : 0;
+}

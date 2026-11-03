@@ -1,0 +1,207 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "0c430465",
+  "run": "/home/pedro/ma5671a_scratch_keep/agents/W995/base/run",
+  "why": "W995 G12: the Service Map axis pinned from 0c430465's omcid (the corpus gate's whole run, before any W995 map change)"
+ },
+ "service_map": {
+  "conflicts": [],
+  "lan": {
+   "bridge": 257,
+   "port": 257,
+   "rule": "R1"
+  },
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_vid": null,
+   "tvlan": [],
+   "untag": null
+  },
+  "overlay": [],
+  "router_point": {
+   "class": 11,
+   "inst": 257
+  },
+  "services": [
+   {
+    "ani": {
+     "class": 130,
+     "inst": 4354,
+     "me47": 4354,
+     "port_num": 2
+    },
+    "bridge": 257,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 268,
+      "direction": "both",
+      "id": 268,
+      "pbits": [
+       0,
+       4,
+       6,
+       7
+      ],
+      "queue": {
+       "inst": 32771,
+       "policy": "weighted",
+       "priority": 3,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 259,
+       "inst": 32768
+      }
+     },
+     {
+      "ctp": 269,
+      "direction": "both",
+      "id": 269,
+      "pbits": [
+       1,
+       2
+      ],
+      "queue": {
+       "inst": 32770,
+       "policy": "weighted",
+       "priority": 2,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 259,
+       "inst": 32768
+      }
+     },
+     {
+      "ctp": 270,
+      "direction": "both",
+      "id": 270,
+      "pbits": [
+       3
+      ],
+      "queue": {
+       "inst": 32769,
+       "policy": "weighted",
+       "priority": 1,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 259,
+       "inst": 32768
+      }
+     },
+     {
+      "ctp": 271,
+      "direction": "both",
+      "id": 271,
+      "pbits": [
+       5
+      ],
+      "queue": {
+       "inst": 32768,
+       "policy": "weighted",
+       "priority": 0,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 259,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     268,
+     269,
+     270,
+     271
+    ],
+    "id": "bp:0x1102",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [],
+    "why": "no row of the router point's ext-VLAN reaches it"
+   },
+   {
+    "ani": {
+     "class": 281,
+     "inst": 1,
+     "me47": 4362,
+     "port_num": 10
+    },
+    "bridge": 257,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 2047,
+      "direction": "down",
+      "id": 2047,
+      "pbits": [],
+      "queue": null,
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": null
+     }
+    ],
+    "gems": [
+     2047
+    ],
+    "id": "bp:0x110a",
+    "mc": true,
+    "role": "multicast",
+    "rules": [],
+    "us": [],
+    "why": "multicast forwarding is not placed by R1-R7"
+   },
+   {
+    "ani": {
+     "class": 266,
+     "inst": 2046,
+     "me47": 4363,
+     "port_num": 11
+    },
+    "bridge": 257,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 2046,
+      "direction": "down",
+      "id": 2046,
+      "pbits": [],
+      "queue": null,
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": null
+     }
+    ],
+    "gems": [
+     2046
+    ],
+    "id": "bp:0x110b",
+    "mc": false,
+    "role": "broadcast",
+    "rules": [],
+    "us": [],
+    "why": "broadcast forwarding is not placed by R1-R7"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "v": 1
+ },
+ "session": "2026-10-26_r660_sudo_b"
+}

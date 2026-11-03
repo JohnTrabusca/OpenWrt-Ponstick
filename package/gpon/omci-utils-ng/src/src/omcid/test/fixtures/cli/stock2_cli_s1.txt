@@ -1,0 +1,1710 @@
+### 89 636461202d680a b'cda -h\n'
+Long Form: class_dump_all
+Short Form: cda
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 89 636478202d680a b'cdx -h\n'
+Long Form: class_dump_xml
+Short Form: cdx
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 87 6d6478202d680a b'mdx -h\n'
+Long Form: mib_dump_xml
+Short Form: mdx
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 120 6367202d680a b'cg -h\n'
+Long Form: class_get
+Short Form: cg
+
+Input Parameter
+- uint16_t class_id
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 459 637067202d680a b'cpg -h\n'
+Long Form: class_prop_get
+Short Form: cpg
+
+Input Parameter
+- uint16_t class_id
+
+Output Parameter
+- enum omci_error error
+- enum omci_me_prop me_prop
+   OMCI_ME_PROP_NONE = 0x0000
+   OMCI_ME_PROP_NO_UPLOAD = 0x0001
+   OMCI_ME_PROP_HAS_ALARMS = 0x0002
+   OMCI_ME_PROP_HAS_ARC = 0x0004
+   OMCI_ME_PROP_PM_EXTERNAL = 0x0008
+   OMCI_ME_PROP_PM_INTERNAL = 0x0010
+   OMCI_ME_PROP_ACTIVE = 0x4000
+   OMCI_ME_PROP_REVIEW = 0x8000
+   OMCI_ME_PROP_ADMIN_LOCK = 0x10000
+
+
+### 88 646c67202d680a b'dlg -h\n'
+Long Form: dbg_level_get
+Short Form: dlg
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 223 646c73202d680a b'dls -h\n'
+Long Form: dbg_level_set
+Short Form: dls
+
+Input Parameter
+- enum omci_dbg level
+   OMCI_DBG_MSG = 0
+   OMCI_DBG_PRN = 1
+   OMCI_DBG_WRN = 2
+   OMCI_DBG_ERR = 3
+   OMCI_DBG_OFF = 4
+
+Output Parameter
+- enum omci_error error
+
+
+### 571 646d6c67202d680a b'dmlg -h\n'
+Long Form: dbg_module_level_get
+Short Form: dmlg
+
+Input Parameter
+- enum omci_dbg_module module
+   OMCI_DBG_MODULE_NO = 0
+   OMCI_DBG_MODULE_CORE = 1
+   OMCI_DBG_MODULE_API = 2
+   OMCI_DBG_MODULE_MIB = 3
+   OMCI_DBG_MODULE_ME = 4
+   OMCI_DBG_MODULE_MSG_DUMP = 5
+   OMCI_DBG_MODULE_PM = 6
+   OMCI_DBG_MODULE_MIB_RESET = 7
+   OMCI_DBG_MODULE_IFXOS = 8
+   OMCI_DBG_MODULE_VOIP = 9
+   OMCI_DBG_MODULE_MCC = 10
+
+Output Parameter
+- enum omci_error error
+- enum omci_dbg level
+   OMCI_DBG_MSG = 0
+   OMCI_DBG_PRN = 1
+   OMCI_DBG_WRN = 2
+   OMCI_DBG_ERR = 3
+   OMCI_DBG_OFF = 4
+
+
+### 571 646d6c73202d680a b'dmls -h\n'
+Long Form: dbg_module_level_set
+Short Form: dmls
+
+Input Parameter
+- enum omci_dbg_module module
+   OMCI_DBG_MODULE_NO = 0
+   OMCI_DBG_MODULE_CORE = 1
+   OMCI_DBG_MODULE_API = 2
+   OMCI_DBG_MODULE_MIB = 3
+   OMCI_DBG_MODULE_ME = 4
+   OMCI_DBG_MODULE_MSG_DUMP = 5
+   OMCI_DBG_MODULE_PM = 6
+   OMCI_DBG_MODULE_MIB_RESET = 7
+   OMCI_DBG_MODULE_IFXOS = 8
+   OMCI_DBG_MODULE_VOIP = 9
+   OMCI_DBG_MODULE_MCC = 10
+- enum omci_dbg level
+   OMCI_DBG_MSG = 0
+   OMCI_DBG_PRN = 1
+   OMCI_DBG_WRN = 2
+   OMCI_DBG_ERR = 3
+   OMCI_DBG_OFF = 4
+
+Output Parameter
+- enum omci_error error
+
+
+### 181 6d65616f67202d680a b'meaog -h\n'
+Long Form: managed_entity_attr_offset_get
+Short Form: meaog
+
+Input Parameter
+- uint16_t class_id
+- unsigned int attr
+
+Output Parameter
+- enum omci_error error
+- size_t attr_offset
+
+
+### 596 6d65617067202d680a b'meapg -h\n'
+Long Form: managed_entity_attr_prop_get
+Short Form: meapg
+
+Input Parameter
+- uint16_t class_id
+- unsigned int attr
+
+Output Parameter
+- enum omci_error error
+- enum omci_attr_prop attr_prop
+   OMCI_ATTR_PROP_NONE = 0x0000
+   OMCI_ATTR_PROP_RD = 0x0001
+   OMCI_ATTR_PROP_WR = 0x0002
+   OMCI_ATTR_PROP_SBC = 0x0004
+   OMCI_ATTR_PROP_AVC = 0x0008
+   OMCI_ATTR_PROP_OPTIONAL = 0x0010
+   OMCI_ATTR_PROP_NO_UPLOAD = 0x0020
+   OMCI_ATTR_PROP_TABLE = 0x0040
+   OMCI_ATTR_PROP_NO_SWAP = 0x0080
+   OMCI_ATTR_PROP_NOT_SUPPORTED = 0x0100
+   OMCI_ATTR_PROP_TEMPLATE = 0x0200
+   OMCI_ATTR_PROP_PARTLY = 0x0400
+
+
+### 177 6d65617367202d680a b'measg -h\n'
+Long Form: managed_entity_attr_size_get
+Short Form: measg
+
+Input Parameter
+- uint16_t class_id
+- unsigned int attr
+
+Output Parameter
+- enum omci_error error
+- size_t attr_size
+
+
+### 403 6d65617467202d680a b'meatg -h\n'
+Long Form: managed_entity_attr_type_get
+Short Form: meatg
+
+Input Parameter
+- uint16_t class_id
+- unsigned int attr
+
+Output Parameter
+- enum omci_error error
+- enum omci_attr_type attr_type
+   OMCI_ATTR_TYPE_UNKNOWN = 0
+   OMCI_ATTR_TYPE_PTR = 1
+   OMCI_ATTR_TYPE_BF = 2
+   OMCI_ATTR_TYPE_INT = 3
+   OMCI_ATTR_TYPE_UINT = 4
+   OMCI_ATTR_TYPE_STR = 5
+   OMCI_ATTR_TYPE_ENUM = 6
+   OMCI_ATTR_TYPE_TBL = 7
+
+
+### 177 6d65617667202d680a b'meavg -h\n'
+Long Form: managed_entity_attr_version_get
+Short Form: meavg
+
+Input Parameter
+- uint16_t class_id
+- unsigned int attr
+
+Output Parameter
+- enum omci_error error
+- uint32_t mask
+
+
+### 111 6d656367202d680a b'mecg -h\n'
+Long Form: managed_entity_count_get
+Short Form: mecg
+
+Output Parameter
+- enum omci_error error
+- size_t count
+
+
+### 136 6d656973202d680a b'meis -h\n'
+Long Form: managed_entity_is_supported
+Short Form: meis
+
+Input Parameter
+- uint16_t class_id
+
+Output Parameter
+- enum omci_error error
+
+
+### 222 766967202d680a b'vig -h\n'
+Long Form: version_information_get
+Short Form: vig
+
+Output Parameter
+- enum omci_error error
+- char omci_version[80]
+- char ifxos_version[80]
+- char onu_version[80]
+- char firmware_version[80]
+- char omci_api_version[80]
+
+
+### 131 6f6d63697667202d680a b'omcivg -h\n'
+Long Form: omci_current_version_get
+Short Form: omcicvg
+
+Output Parameter
+- enum omci_error error
+- char omci_current_version[80]
+
+
+### 185 726d73202d680a b'rms -h\n'
+Note: This function is not implemented!
+Long Form: raw_message_send
+Short Form: rms
+
+Input Parameter
+- uint8_t omci_msg msg[1-1976] (hex)
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 92 77686174202d680a b'what -h\n'
+Long Form: what_string
+Short Form: what
+
+Input Parameter
+
+Output Parameter
+- int errorcode
+
+
+### 85 71756974202d680a b'quit -h\n'
+Long Form: Quit
+Short Form: quit
+
+Input Parameter
+
+Output Parameter
+- int errorcode
+
+
+### 120 636c6173735f676574202d680a b'class_get -h\n'
+Long Form: class_get
+Short Form: cg
+
+Input Parameter
+- uint16_t class_id
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 222 76657273696f6e5f696e666f726d6174696f6e5f676574202d2d68656c700a b'version_information_get --help\n'
+Long Form: version_information_get
+Short Form: vig
+
+Output Parameter
+- enum omci_error error
+- char omci_version[80]
+- char ifxos_version[80]
+- char onu_version[80]
+- char firmware_version[80]
+- char omci_api_version[80]
+
+
+### 459 6370670a b'cpg\n'
+Long Form: class_prop_get
+Short Form: cpg
+
+Input Parameter
+- uint16_t class_id
+
+Output Parameter
+- enum omci_error error
+- enum omci_me_prop me_prop
+   OMCI_ME_PROP_NONE = 0x0000
+   OMCI_ME_PROP_NO_UPLOAD = 0x0001
+   OMCI_ME_PROP_HAS_ALARMS = 0x0002
+   OMCI_ME_PROP_HAS_ARC = 0x0004
+   OMCI_ME_PROP_PM_EXTERNAL = 0x0008
+   OMCI_ME_PROP_PM_INTERNAL = 0x0010
+   OMCI_ME_PROP_ACTIVE = 0x4000
+   OMCI_ME_PROP_REVIEW = 0x8000
+   OMCI_ME_PROP_ADMIN_LOCK = 0x10000
+
+
+### 27 637067203220330a b'cpg 2 3\n'
+errorcode=0 me_prop=32768 
+
+### 136 6d6569730a b'meis\n'
+Long Form: managed_entity_is_supported
+Short Form: meis
+
+Input Parameter
+- uint16_t class_id
+
+Output Parameter
+- enum omci_error error
+
+
+### 181 6d65616f67203235360a b'meaog 256\n'
+Long Form: managed_entity_attr_offset_get
+Short Form: meaog
+
+Input Parameter
+- uint16_t class_id
+- unsigned int attr
+
+Output Parameter
+- enum omci_error error
+- size_t attr_offset
+
+
+### 27 6d65616f6720323536203120320a b'meaog 256 1 2\n'
+errorcode=0 attr_offset=0 
+
+### 571 646d6c7320310a b'dmls 1\n'
+Long Form: dbg_module_level_set
+Short Form: dmls
+
+Input Parameter
+- enum omci_dbg_module module
+   OMCI_DBG_MODULE_NO = 0
+   OMCI_DBG_MODULE_CORE = 1
+   OMCI_DBG_MODULE_API = 2
+   OMCI_DBG_MODULE_MIB = 3
+   OMCI_DBG_MODULE_ME = 4
+   OMCI_DBG_MODULE_MSG_DUMP = 5
+   OMCI_DBG_MODULE_PM = 6
+   OMCI_DBG_MODULE_MIB_RESET = 7
+   OMCI_DBG_MODULE_IFXOS = 8
+   OMCI_DBG_MODULE_VOIP = 9
+   OMCI_DBG_MODULE_MCC = 10
+- enum omci_dbg level
+   OMCI_DBG_MSG = 0
+   OMCI_DBG_PRN = 1
+   OMCI_DBG_WRN = 2
+   OMCI_DBG_ERR = 3
+   OMCI_DBG_OFF = 4
+
+Output Parameter
+- enum omci_error error
+
+
+### 223 646c730a b'dls\n'
+Long Form: dbg_level_set
+Short Form: dls
+
+Input Parameter
+- enum omci_dbg level
+   OMCI_DBG_MSG = 0
+   OMCI_DBG_PRN = 1
+   OMCI_DBG_WRN = 2
+   OMCI_DBG_ERR = 3
+   OMCI_DBG_OFF = 4
+
+Output Parameter
+- enum omci_error error
+
+
+### 571 646d6c670a b'dmlg\n'
+Long Form: dbg_module_level_get
+Short Form: dmlg
+
+Input Parameter
+- enum omci_dbg_module module
+   OMCI_DBG_MODULE_NO = 0
+   OMCI_DBG_MODULE_CORE = 1
+   OMCI_DBG_MODULE_API = 2
+   OMCI_DBG_MODULE_MIB = 3
+   OMCI_DBG_MODULE_ME = 4
+   OMCI_DBG_MODULE_MSG_DUMP = 5
+   OMCI_DBG_MODULE_PM = 6
+   OMCI_DBG_MODULE_MIB_RESET = 7
+   OMCI_DBG_MODULE_IFXOS = 8
+   OMCI_DBG_MODULE_VOIP = 9
+   OMCI_DBG_MODULE_MCC = 10
+
+Output Parameter
+- enum omci_error error
+- enum omci_dbg level
+   OMCI_DBG_MSG = 0
+   OMCI_DBG_PRN = 1
+   OMCI_DBG_WRN = 2
+   OMCI_DBG_ERR = 3
+   OMCI_DBG_OFF = 4
+
+
+### 13 63670a b'cg\n'
+errorcode=-1
+
+### 92 6367203220330a b'cg 2 3\n'
+Class ID    = 2 (ONU data)
+ 0 MIB data sync                 1b UINT RW---------
+errorcode=0
+
+### 727 63672032353620780a b'cg 256 x\n'
+Class ID    = 256 (ONU-G)
+ 0 Vendor id                     4b STR  R--A---P---
+ 1 Version                      14b STR  R--A---P---
+ 2 Serial number                 8b STR  R--A---P---
+ 3 Traffic management opt        1b ENUM R----------
+ 4 VP/VC cc function option      1b UINT R---O------
+ 5 Battery backup                1b UINT RW-------E-
+ 6 Administrative state          1b UINT RW-------E-
+ 7 Operational state             1b UINT R--A-----E-
+ 8 ONU survival time             1b UINT R--------E-
+ 9 Logical ONU ID               24b STR  R--A---P---
+10 Logical password             12b STR  R--A---P---
+11 Credentials status            1b ENUM RW---------
+12 Ext TC options                2b UINT R---O------
+errorcode=0
+
+### 727 63672030783130300a b'cg 0x100\n'
+Class ID    = 256 (ONU-G)
+ 0 Vendor id                     4b STR  R--A---P---
+ 1 Version                      14b STR  R--A---P---
+ 2 Serial number                 8b STR  R--A---P---
+ 3 Traffic management opt        1b ENUM R----------
+ 4 VP/VC cc function option      1b UINT R---O------
+ 5 Battery backup                1b UINT RW-------E-
+ 6 Administrative state          1b UINT RW-------E-
+ 7 Operational state             1b UINT R--A-----E-
+ 8 ONU survival time             1b UINT R--------E-
+ 9 Logical ONU ID               24b STR  R--A---P---
+10 Logical password             12b STR  R--A---P---
+11 Credentials status            1b ENUM RW---------
+12 Ext TC options                2b UINT R---O------
+errorcode=0
+
+### 31 6f6d63696376670a b'omcicvg\n'
+errorcode=-1 (unknown command)
+
+### 27 63706720320a b'cpg 2\n'
+errorcode=0 me_prop=32768 
+
+### 27 637067203235360a b'cpg 256\n'
+errorcode=0 me_prop=32770 
+
+### 27 6370672031310a b'cpg 11\n'
+errorcode=0 me_prop=32774 
+
+### 27 637067203236330a b'cpg 263\n'
+errorcode=0 me_prop=32774 
+
+### 27 63706720370a b'cpg 7\n'
+errorcode=0 me_prop=32768 
+
+### 27 637067203133330a b'cpg 133\n'
+errorcode=0 me_prop=32768 
+
+### 13 6d65697320320a b'meis 2\n'
+errorcode=0 
+
+### 14 6d65697320330a b'meis 3\n'
+errorcode=-8 
+
+### 13 6d656973203235360a b'meis 256\n'
+errorcode=0 
+
+### 13 6d6569732031310a b'meis 11\n'
+errorcode=0 
+
+### 14 6d6569732036353533350a b'meis 65535\n'
+errorcode=-8 
+
+### 23 6d6563670a b'mecg\n'
+errorcode=0 count=112 
+
+### 23 6d616e616765645f656e746974795f636f756e745f6765740a b'managed_entity_count_get\n'
+errorcode=0 count=112 
+
+### 27 6d65616f672032353620310a b'meaog 256 1\n'
+errorcode=0 attr_offset=0 
+
+### 27 6d65616f672032353620320a b'meaog 256 2\n'
+errorcode=0 attr_offset=4 
+
+### 28 6d65616f67203235362031330a b'meaog 256 13\n'
+errorcode=0 attr_offset=69 
+
+### 27 6d65616f6720313120310a b'meaog 11 1\n'
+errorcode=0 attr_offset=0 
+
+### 28 6d65616f672031312031320a b'meaog 11 12\n'
+errorcode=0 attr_offset=13 
+
+### 25 6d656174672032353620310a b'meatg 256 1\n'
+errorcode=0 attr_type=5 
+
+### 25 6d656174672032353620340a b'meatg 256 4\n'
+errorcode=0 attr_type=6 
+
+### 25 6d656174672032363320310a b'meatg 263 1\n'
+errorcode=0 attr_type=4 
+
+### 25 6d65617467203235362031330a b'meatg 256 13\n'
+errorcode=0 attr_type=4 
+
+### 23 6d656176672032353620310a b'meavg 256 1\n'
+errorcode=0 mask=1023 
+
+### 22 6d65617667203235362031330a b'meavg 256 13\n'
+errorcode=0 mask=512 
+
+### 20 6d65617667203235362031340a b'meavg 256 14\n'
+errorcode=0 mask=0 
+
+### 27 6d656170672032353620310a b'meapg 256 1\n'
+errorcode=0 attr_prop=137 
+
+### 27 6d656170672032353620330a b'meapg 256 3\n'
+errorcode=0 attr_prop=137 
+
+### 25 6d656170672032363320340a b'meapg 263 4\n'
+errorcode=0 attr_prop=1 
+
+### 25 6d656173672032353620310a b'measg 256 1\n'
+errorcode=0 attr_size=4 
+
+### 25 6d65617367203220310a b'measg 2 1\n'
+errorcode=0 attr_size=1 
+
+### 26 6d65617367203720310a b'measg 7 1\n'
+errorcode=0 attr_size=14 
+
+### 92 636720320a b'cg 2\n'
+Class ID    = 2 (ONU data)
+ 0 MIB data sync                 1b UINT RW---------
+errorcode=0
+
+### 727 6367203235360a b'cg 256\n'
+Class ID    = 256 (ONU-G)
+ 0 Vendor id                     4b STR  R--A---P---
+ 1 Version                      14b STR  R--A---P---
+ 2 Serial number                 8b STR  R--A---P---
+ 3 Traffic management opt        1b ENUM R----------
+ 4 VP/VC cc function option      1b UINT R---O------
+ 5 Battery backup                1b UINT RW-------E-
+ 6 Administrative state          1b UINT RW-------E-
+ 7 Operational state             1b UINT R--A-----E-
+ 8 ONU survival time             1b UINT R--------E-
+ 9 Logical ONU ID               24b STR  R--A---P---
+10 Logical password             12b STR  R--A---P---
+11 Credentials status            1b ENUM RW---------
+12 Ext TC options                2b UINT R---O------
+errorcode=0
+
+### 13 636720330a b'cg 3\n'
+errorcode=-8
+
+### 257 636720370a b'cg 7\n'
+Class ID    = 7 (Software image)
+ 0 Version                      14b STR  R------P---
+ 1 Is committed                  1b UINT R----------
+ 2 Is active                     1b UINT R----------
+ 3 Is valid                      1b UINT R----------
+errorcode=0
+
+### 634 6367203133330a b'cg 133\n'
+Class ID    = 133 (ONU power shedding)
+ 0 Restore power timer reset     2b UINT RW---------
+ 1 Data shedding interval        2b UINT RW---------
+ 2 Voice shedding interval       2b UINT RW---------
+ 3 Video overlay shedding        2b UINT RW-------E-
+ 4 Video return shedding         2b UINT RW-------E-
+ 5 DSL shedding interval         2b UINT RW-------E-
+ 6 ATM shedding interval         2b UINT RW-------E-
+ 7 CES shedding interval         2b UINT RW-------E-
+ 8 Frame shedding interval       2b UINT RW-------E-
+ 9 Sonet shedding interval       2b UINT RW-------E-
+10 Shedding status               2b BF   RW-AO------
+errorcode=0
+
+### 208 6367203135380a b'cg 158\n'
+Class ID    = 158 (ONU remote debug)
+ 0 Command format                1b ENUM R----------
+ 1 Command                      25b STR  -W-----P---
+ 2 Reply table                   1b TBL  R----UTP---
+errorcode=0
+
+### 886 6367203236330a b'cg 263\n'
+Class ID    = 263 (ANI-G)
+ 0 SR indication                 1b UINT R----------
+ 1 Total T-CONT number           2b UINT R----------
+ 2 GEM block length              2b UINT RW---------
+ 3 Piggyback DBA reporting       1b ENUM R----------
+ 4 Whole ONT DBA reporting       1b UINT R----------
+ 5 SF threshold                  1b UINT RW---------
+ 6 SD threshold                  1b UINT RW---------
+ 7 ARC                           1b UINT RW-AO------
+ 8 ARC interval                  1b UINT RW--O------
+ 9 Optical signal level          2b SINT R---O------
+10 Lower optical threshold       1b UINT RW--O-----Y
+11 Upper optical threshold       1b UINT RW--O-----Y
+12 ONT response time             2b UINT R---O------
+13 Transmit optical level        2b SINT R---O------
+14 Lower transmit power thr      1b SINT RW--O-----Y
+15 Upper transmit power thr      1b SINT RW--O-----Y
+errorcode=0
+
+### 687 6367203239300a b'cg 290\n'
+Class ID    = 290 (Dot1X port ext pkg)
+ 0 Dot1x enable                  1b UINT RW---------
+ 1 Action register               1b ENUM -W---------
+ 2 Auth PAE state                1b UINT R---O---NE-
+ 3 Backend auth state            1b UINT R---O---NE-
+ 4 Admin ctrled dirs             1b UINT RW--O---NE-
+ 5 Oper ctrled dirs              1b UINT R---O---NE-
+ 6 Auth ctrled port status       1b UINT R---O------
+ 7 Quiet period                  2b UINT RW--O---NE-
+ 8 Server timeout period         2b UINT RW--O---NE-
+ 9 Re-auth period                2b UINT R---O---NE-
+10 Re-auth enabled               1b UINT R---O---NE-
+11 Key Tx enabled                1b UINT RW--O---NE-
+errorcode=0
+
+### 41424 6364610a b'cda\n'
+Class ID    = 2 (ONU data)
+ 0 MIB data sync                 1b UINT RW---------
+Class ID    = 5 (Cardholder)
+ 0 Actual plug-in unit type      1b ENUM R--A-------
+ 1 Expected plug-in unit typ     1b ENUM RW---------
+ 2 Expected port count           1b UINT R---O------
+ 3 Expected equipment id        20b STR  R---O--P---
+ 4 Actual equipment id          20b STR  R--AO--P---
+ 5 Protection profile ptr        1b PTR  R---O----E-
+ 6 Invoke protection switch      1b ENUM RW--O----E-
+ 7 ARC                           1b UINT RW-AO------
+ 8 ARC interval                  1b UINT RW--O------
+Class ID    = 6 (Circuit pack)
+ 0 Type                          1b ENUM R-S--------
+ 1 Number of ports               1b UINT R---O------
+ 2 Serial number                 8b STR  R------P---
+ 3 Version                      14b STR  R------P---
+ 4 Vendor id                     4b STR  R---O--P---
+ 5 Administrative state          1b UINT RWS--------
+ 6 Operational state             1b UINT R--AO------
+ 7 Bridged or IP ind             1b ENUM RW--O----E-
+ 8 Equipment id                 20b STR  R---O--P---
+ 9 Card configuration            1b UINT RWS------E-
+10 Total T-CONT buffer num       1b UINT R----------
+11 Total priority queue num      1b UINT R----------
+12 Total traffic sched num       1b UINT R----------
+13 Power shed override           4b UINT RW--O----E-
+Class ID    = 7 (Software image)
+ 0 Version                      14b STR  R------P---
+ 1 Is committed                  1b UINT R----------
+ 2 Is active                     1b UINT R----------
+ 3 Is valid                      1b UINT R----------
+Class ID    = 11 (PPTP Ethernet UNI)
+ 0 Expected type                 1b ENUM RW-------E-
+ 1 Sensed type                   1b ENUM R--A-------
+ 2 Auto detection config         1b ENUM RW---------
+ 3 Ethernet loopback config      1b ENUM RW---------
+ 4 Administrative state          1b UINT RW---------
+ 5 Operational state             1b UINT R--AO----E-
+ 6 Configuration ind             1b ENUM R--------E-
+ 7 Max frame size                2b UINT RW---------
+ 8 DTE or DCE ind                1b ENUM RW-------E-
+ 9 Pause time                    2b UINT RW--O----E-
+10 Bridged or IP ind             1b ENUM RW--O----E-
+11 ARC                           1b UINT RW-AO------
+12 ARC interval                  1b UINT RW--O------
+13 PPPoE filter                  1b UINT RW--O------
+14 Power control                 1b UINT RW--O----E-
+Class ID    = 24 (Ethernet PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 FCS errors                    4b UINT R----------
+ 3 Excessive collision           4b UINT R----------
+ 4 Late collision counter        4b UINT R----------
+ 5 Frames too long               4b UINT R----------
+ 6 Buffer overflows on RX        4b UINT R----------
+ 7 Buffer overflows on TX        4b UINT R----------
+ 8 Single collision frame        4b UINT R----------
+ 9 Multiple collision frame      4b UINT R----------
+10 SQE counter                   4b UINT R----------
+11 Deferred TX counter           4b UINT R----------
+12 Internal MAC TX error         4b UINT R----------
+13 Carrier sense error           4b UINT R----------
+14 Alignment error counter       4b UINT R----------
+15 Internal MAX RX error         4b UINT R----------
+Class ID    = 45 (Bridge service profile)
+ 0 Spanning tree ind             1b UINT RWS------E-
+ 1 Learning ind                  1b UINT RWS--------
+ 2 Port bridging ind             1b UINT RWS--------
+ 3 Priority                      2b UINT RWS--------
+ 4 Max age                       2b UINT RWS------E-
+ 5 Hello time                    2b UINT RWS------E-
+ 6 Forward delay                 2b UINT RWS------E-
+ 7 Unknown MAC addr discard      1b UINT RWS--------
+ 8 MAC learning depth            1b UINT RWS-O------
+ 9 MAC aging time                4b UINT RWS-O------
+Class ID    = 46 (Bridge config data)
+ 0 Bridge MAC address            6b STR  R------P-E-
+ 1 Bridge priority               2b UINT R----------
+ 2 Designated root               8b STR  R------P-E-
+ 3 Root path cost                4b UINT R--------E-
+ 4 Bridge port count             1b UINT R----------
+ 5 Root port num                 2b UINT R--------E-
+ 6 Hello time                    2b UINT R---O----E-
+ 7 Forward delay                 2b UINT R---O----E-
+Class ID    = 47 (Bridge port config data)
+ 0 Bridge id ptr                 2b PTR  RWS--------
+ 1 Port num                      1b UINT RWS--------
+ 2 TP type                       1b ENUM RWS-------Y
+ 3 TP ptr                        2b PTR  RWS--------
+ 4 Port priority                 2b UINT RWS-O----E-
+ 5 Port path cost                2b UINT RWS------E-
+ 6 Port spanning tree ind        1b UINT RWS------E-
+ 7 Encapsulation method          1b UINT RWS-O------
+ 8 LAN FCS ind                   1b UINT RWS-O------
+ 9 Port MAC address              6b STR  R---O--P-E-
+10 Outbound TD ptr               2b PTR  RW--O----E-
+11 Inbound TD ptr                2b PTR  RW--O----E-
+12 MAC learning depth            1b UINT RWS-O------
+Class ID    = 48 (Bridge port design data)
+ 0 Bridge root cost port        24b STR  R------P-E-
+ 1 Port state                    1b ENUM R--------E-
+Class ID    = 49 (Bridge port filter table)
+ 0 MAC filter table              8b TBL  RW---UTP---
+Class ID    = 50 (Bridge port table data)
+ 0 Bridge table                  8b TBL  R----UTP---
+Class ID    = 51 (Bridge PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Learning entry discard        4b UINT R----------
+Class ID    = 52 (Bridge port PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Forwarded frame counter       4b UINT R--------E-
+ 3 Delay exceeded discard        4b UINT R--------E-
+ 4 MTU exceeded discard          4b UINT R--------E-
+ 5 Received frame counter        4b UINT R--------E-
+ 6 Received and discarded        4b UINT R--------E-
+Class ID    = 53 (PPTP POTS UNI)
+ 0 Administrative state          1b UINT RW-A-------
+ 1 Interworking TP pointer       2b PTR  RW--O------
+ 2 ARC                           1b UINT RW-AO------
+ 3 ARC interval                  1b UINT RW--O------
+ 4 Impedance                     1b ENUM RW--O----E-
+ 5 Transmission path             1b UINT RW--O----E-
+ 6 Rx gain                       1b SINT RW--O----E-
+ 7 Tx gain                       1b SINT RW--O----E-
+ 8 Operational state             1b UINT R--A-------
+ 9 Hook state                    1b UINT R---O------
+10 POTS holdover time            2b UINT RW-------E-
+11 Nominal feed voltage          1b UINT RW--O----E-
+Class ID    = 78 (VLAN tagging op config)
+ 0 US VLAN tagging op mode       1b ENUM RWS--------
+ 1 US VLAN tag TCI value         2b UINT RWS--------
+ 2 DS VLAN tagging op mode       1b ENUM RWS--------
+ 3 Association type              1b ENUM RWS-O------
+ 4 Associated ME ptr             2b PTR  RWS-O------
+Class ID    = 79 (Bridge port filter pre)
+ 0 IPv4 multicast filtering      1b UINT RW---------
+ 1 IPv6 multicast filtering      1b UINT RW---------
+ 2 IPv4 broadcast filtering      1b UINT RW---------
+ 3 RARP filtering                1b UINT RW---------
+ 4 IPX filtering                 1b UINT RW---------
+ 5 NetBEUI filtering             1b UINT RW---------
+ 6 AppleTalk filtering           1b UINT RW---------
+ 7 Bridge MI filtering           1b UINT RW---------
+ 8 ARP filtering                 1b UINT RW---------
+ 9 PPPoE filtering               1b UINT RW---------
+Class ID    = 83 (PPTP LCT UNI)
+ 0 Administrative state          1b UINT RW-------E-
+Class ID    = 84 (VLAN tagging filter data)
+ 0 VLAN filter list             24b STR  RWS----P---
+ 1 Forward operation             1b ENUM RWS--------
+ 2 Number of entries             1b UINT RWS--------
+Class ID    = 89 (Ethernet PMHD 2)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 PPPoE filtered frame          4b UINT R----------
+Class ID    = 130 (802.1p mapper service pro)
+ 0 TP ptr                        2b PTR  RWS--------
+ 1 Interwork TP ptr prio 0       2b PTR  RWS--------
+ 2 Interwork TP ptr prio 1       2b PTR  RWS--------
+ 3 Interwork TP ptr prio 2       2b PTR  RWS--------
+ 4 Interwork TP ptr prio 3       2b PTR  RWS--------
+ 5 Interwork TP ptr prio 4       2b PTR  RWS--------
+ 6 Interwork TP ptr prio 5       2b PTR  RWS--------
+ 7 Interwork TP ptr prio 6       2b PTR  RWS--------
+ 8 Interwork TP ptr prio 7       2b PTR  RWS--------
+ 9 Unmarked frame option         1b ENUM RWS--------
+10 DSCP to P-bit mapping        24b STR  RW-----P---
+11 Default P-bit marking         1b UINT RWS--------
+12 TP type                       1b ENUM RWS-O-----Y
+Class ID    = 131 (OLT-G)
+ 0 OLT vendor id                 4b STR  RW-----P---
+ 1 Equipment id                 20b STR  RW-----P---
+ 2 Version                      14b STR  RW-----P---
+ 3 Time of day information      14b STR  RW--O--P---
+Class ID    = 133 (ONU power shedding)
+ 0 Restore power timer reset     2b UINT RW---------
+ 1 Data shedding interval        2b UINT RW---------
+ 2 Voice shedding interval       2b UINT RW---------
+ 3 Video overlay shedding        2b UINT RW-------E-
+ 4 Video return shedding         2b UINT RW-------E-
+ 5 DSL shedding interval         2b UINT RW-------E-
+ 6 ATM shedding interval         2b UINT RW-------E-
+ 7 CES shedding interval         2b UINT RW-------E-
+ 8 Frame shedding interval       2b UINT RW-------E-
+ 9 Sonet shedding interval       2b UINT RW-------E-
+10 Shedding status               2b BF   RW-AO------
+Class ID    = 134 (IP host config data)
+ 0 IP options                    1b BF   RW--------Y
+ 1 MAC address                   6b STR  RW-----P---
+ 2 ONT identifier               25b STR  RW-----P---
+ 3 IP address                    4b STR  RW-----P---
+ 4 Mask                          4b STR  RW-----P---
+ 5 Gateway                       4b STR  RW-----P---
+ 6 Primary DNS                   4b STR  RW-----P-E-
+ 7 Secondary DNS                 4b STR  RW-----P-E-
+ 8 Current address               4b STR  R--AO--P---
+ 9 Current mask                  4b STR  R--AO--P---
+10 Current gateway               4b STR  R--AO--P---
+11 Current primary DNS           4b STR  R--AO--P-E-
+12 Current secondary DNS         4b STR  R--AO--P-E-
+13 Domain name                  25b STR  R--A---P-E-
+14 Host name                    25b STR  R--A---P-E-
+Class ID    = 135 (IP host monitoring data)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data                2b UINT RWS--------
+ 2 ICMP errors                   4b UINT R----------
+ 3 DNS errors                    4b UINT R----------
+ 4 DHCP timeouts                 2b UINT R----------
+ 5 IP address conflict           2b UINT R----------
+ 6 Out of memory                 2b UINT R----------
+ 7 Internal error                2b UINT R----------
+Class ID    = 136 (TCP/UDP config data)
+ 0 Port id                       2b UINT RWS------E-
+ 1 Protocol                      1b UINT RWS------E-
+ 2 TOS/diffserv                  1b UINT RWS------E-
+ 3 IP host pointer               2b UINT RWS--------
+Class ID    = 137 (Network Address)
+ 0 Security pointer              2b PTR  RWS--------
+ 1 Address pointer               2b PTR  RWS--------
+Class ID    = 138 (VOIP config data)
+ 0 Avail. protocols              1b UINT R----------
+ 1 Protocol used                 1b UINT RW---------
+ 2 Avail. config methods         4b UINT R----------
+ 3 Config. method used           1b UINT RW---------
+ 4 Config. address pointer       2b UINT RW---------
+ 5 Config state                  1b UINT R----------
+ 6 Retrieve profile              1b UINT -W---------
+ 7 Provile version              25b STR  -W-----P---
+Class ID    = 148 (Authentication security)
+ 0 Validation scheme             1b UINT RWS--------
+ 1 Username 1                   25b STR  RW-----P---
+ 2 Password                     25b STR  RW-----P---
+ 3 Realm                        25b STR  RW-----P---
+ 4 Username 2                   25b STR  RW--O--P---
+Class ID    = 157 (Large string)
+ 0 Number of parts               1b UINT RW---------
+ 1 Part 1                       25b STR  RW-----P---
+ 2 Part 2                       25b STR  RW-----P---
+ 3 Part 3                       25b STR  RW-----P---
+ 4 Part 4                       25b STR  RW-----P---
+ 5 Part 5                       25b STR  RW-----P---
+ 6 Part 6                       25b STR  RW-----P---
+ 7 Part 7                       25b STR  RW-----P---
+ 8 Part 8                       25b STR  RW-----P---
+ 9 Part 9                       25b STR  RW-----P---
+10 Part 10                      25b STR  RW-----P---
+11 Part 11                      25b STR  RW-----P---
+12 Part 12                      25b STR  RW-----P---
+13 Part 13                      25b STR  RW-----P---
+14 Part 14                      25b STR  RW-----P---
+15 Part 15                      25b STR  RW-----P---
+Class ID    = 157 (Large string)
+ 0 Number of parts               1b UINT RW---------
+ 1 Part 1                       25b STR  RW-----P---
+ 2 Part 2                       25b STR  RW-----P---
+ 3 Part 3                       25b STR  RW-----P---
+ 4 Part 4                       25b STR  RW-----P---
+ 5 Part 5                       25b STR  RW-----P---
+ 6 Part 6                       25b STR  RW-----P---
+ 7 Part 7                       25b STR  RW-----P---
+ 8 Part 8                       25b STR  RW-----P---
+ 9 Part 9                       25b STR  RW-----P---
+10 Part 10                      25b STR  RW-----P---
+11 Part 11                      25b STR  RW-----P---
+12 Part 12                      25b STR  RW-----P---
+13 Part 13                      25b STR  RW-----P---
+14 Part 14                      25b STR  RW-----P---
+15 Part 15                      25b STR  RW-----P---
+Class ID    = 158 (ONU remote debug)
+ 0 Command format                1b ENUM R----------
+ 1 Command                      25b STR  -W-----P---
+ 2 Reply table                   1b TBL  R----UTP---
+Class ID    = 160 (Equipment extension pkg)
+ 0 Environmental sense           2b BF   RW--O----E-
+ 1 Contact closure output        2b BF   RW--O----E-
+Class ID    = 171 (Extended VLAN conf data)
+ 0 Association type              1b ENUM RWS--------
+ 1 RX frame VLAN table max       2b UINT R----------
+ 2 Input TPID                    2b UINT RW---------
+ 3 Output TPID                   2b UINT RW---------
+ 4 Downstream mode               1b ENUM RW---------
+ 5 RX frame VLAN table          16b TBL  RW---UTP---
+ 6 Associated ME ptr             2b PTR  RWS--------
+ 7 DSCP to P-bit mapping        24b STR  RW--O--P---
+Class ID    = 240 (Bridge port extension)
+ 0 MAC switching mode            1b UINT RW-------E-
+Class ID    = 241 (ME241_0)
+ 0 time_of_day                   7b STR  RW-----P---
+ 1 start_of_ipvid                2b UINT RW---------
+Class ID    = 242 (ME242)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 243 (ME243)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 244 (ME244)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 245 (ME245)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 246 (ME246)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 247 (ME247)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 248 (ME248)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 249 (ME249)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 250 (ME250)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 251 (ME251)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 252 (ME252)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 253 (ME253)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 254 (ME254)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 255 (ME255)
+ 0 dummy                        30b STR  RW-----P---
+Class ID    = 256 (ONU-G)
+ 0 Vendor id                     4b STR  R--A---P---
+ 1 Version                      14b STR  R--A---P---
+ 2 Serial number                 8b STR  R--A---P---
+ 3 Traffic management opt        1b ENUM R----------
+ 4 VP/VC cc function option      1b UINT R---O------
+ 5 Battery backup                1b UINT RW-------E-
+ 6 Administrative state          1b UINT RW-------E-
+ 7 Operational state             1b UINT R--A-----E-
+ 8 ONU survival time             1b UINT R--------E-
+ 9 Logical ONU ID               24b STR  R--A---P---
+10 Logical password             12b STR  R--A---P---
+11 Credentials status            1b ENUM RW---------
+12 Ext TC options                2b UINT R---O------
+Class ID    = 257 (ONU2-G)
+ 0 Equipment id                 20b STR  R------P---
+ 1 OMCC version                  1b ENUM R--A-------
+ 2 Vendor product code           2b UINT R---O------
+ 3 Security capability           1b ENUM R----------
+ 4 Security mode                 1b ENUM RW---------
+ 5 Total priority queue num      2b UINT R----------
+ 6 Total traffic scheduler       1b UINT R----------
+ 7 Mode                          1b ENUM R----------
+ 8 Total GEM port-ID number      2b UINT R---O------
+ 9 SysUpTime                     4b UINT R---O------
+10 Connectivity capability       2b UINT R---O------
+11 Current connect. mode         1b UINT RW--O------
+12 QoS configuration flex        2b UINT R---O------
+13 Prio queue scale factor       2b UINT RW--O------
+Class ID    = 262 (T-CONT)
+ 0 Alloc-id                      2b UINT RW---------
+ 1 Mode indicator                1b ENUM R----------
+ 2 Policy                        1b ENUM RW---------
+Class ID    = 263 (ANI-G)
+ 0 SR indication                 1b UINT R----------
+ 1 Total T-CONT number           2b UINT R----------
+ 2 GEM block length              2b UINT RW---------
+ 3 Piggyback DBA reporting       1b ENUM R----------
+ 4 Whole ONT DBA reporting       1b UINT R----------
+ 5 SF threshold                  1b UINT RW---------
+ 6 SD threshold                  1b UINT RW---------
+ 7 ARC                           1b UINT RW-AO------
+ 8 ARC interval                  1b UINT RW--O------
+ 9 Optical signal level          2b SINT R---O------
+10 Lower optical threshold       1b UINT RW--O-----Y
+11 Upper optical threshold       1b UINT RW--O-----Y
+12 ONT response time             2b UINT R---O------
+13 Transmit optical level        2b SINT R---O------
+14 Lower transmit power thr      1b SINT RW--O-----Y
+15 Upper transmit power thr      1b SINT RW--O-----Y
+Class ID    = 264 (UNI-G)
+ 0 Config option status          2b BF   RW-------E-
+ 1 Administrative state          1b UINT RW---------
+ 2 Management capability         1b UINT R---O------
+ 3 Non-OMCI management id        2b UINT RW--O----E-
+Class ID    = 266 (GEM interworking TP)
+ 0 GEM port network CTP ptr      2b PTR  RWS--------
+ 1 Interworking option           1b ENUM RWS--------
+ 2 Service profile ptr           2b PTR  RWS--------
+ 3 Interworking TP ptr           2b PTR  RWS--------
+ 4 PPTP counter                  1b UINT R---O----E-
+ 5 Operational state             1b UINT R---O------
+ 6 GAL profile ptr               2b PTR  RWS------E-
+ 7 GAL loopback config           1b ENUM RW---------
+Class ID    = 267 (GEM port PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Lost packets                  4b UINT R----------
+ 3 Misinserted packets           4b UINT R--------E-
+ 4 Received packets              5b UINT R----------
+ 5 Received block                5b UINT R----------
+ 6 Transmitted blocks            5b UINT R----------
+ 7 Impaired blocks               4b UINT R--------E-
+Class ID    = 268 (GEM port network CTP)
+ 0 Port id value                 2b UINT RWS--------
+ 1 T-CONT ptr                    2b PTR  RWS--------
+ 2 Direction                     1b ENUM RWS--------
+ 3 Traffic manage ptr US         2b PTR  RWS--------
+ 4 Traffic desc prof ptr US      2b PTR  RWS-O----E-
+ 5 UNI counter                   1b UINT R---O---NE-
+ 6 Priority queue ptr DS         2b PTR  RWS--------
+ 7 Encryption state              1b UINT R---O---NE-
+ 8 Traffic desc prof ptr DS      2b PTR  RWS-O------
+Class ID    = 272 (GAL Ethernet profile)
+ 0 Maximum GEM payload size      2b UINT RWS--------
+Class ID    = 273 (Threshold data 1)
+ 0 Threshold value 1             4b UINT RWS--------
+ 1 Threshold value 2             4b UINT RWS--------
+ 2 Threshold value 3             4b UINT RWS--------
+ 3 Threshold value 4             4b UINT RWS--------
+ 4 Threshold value 5             4b UINT RWS--------
+ 5 Threshold value 6             4b UINT RWS--------
+ 6 Threshold value 7             4b UINT RWS--------
+Class ID    = 274 (Threshold data 2)
+ 0 Threshold value 8             4b UINT RWS--------
+ 1 Threshold value 9             4b UINT RWS--------
+ 2 Threshold value 10            4b UINT RWS--------
+ 3 Threshold value 11            4b UINT RWS--------
+ 4 Threshold value 12            4b UINT RWS--------
+ 5 Threshold value 13            4b UINT RWS--------
+ 6 Threshold value 14            4b UINT RWS--------
+Class ID    = 276 (GAL Ethernet PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Discarded frames              4b UINT R----------
+Class ID    = 277 (Priority queue)
+ 0 Queue config option           1b UINT R--------E-
+ 1 Maximum queue size            2b UINT R----------
+ 2 Allocated queue size          2b UINT RW---------
+ 3 Discard-block cntr reset      2b UINT RW--O----E-
+ 4 Discarded-block thr           2b UINT RW--O----E-
+ 5 Related port                  4b UINT RW---------
+ 6 Traffic scheduler ptr         2b PTR  RW---------
+ 7 Weight                        1b UINT RW---------
+ 8 Back pressure operation       2b UINT RW-------E-
+ 9 Back pressure time            4b UINT RW-------E-
+10 Back pressure occur thr       2b UINT RW-------E-
+11 Back pressure clear thr       2b UINT RW-------E-
+12 Packet drop queue thr         8b STR  RW--O--P---
+13 Packet drop max_p             2b STR  RW--O--P---
+14 Queue drop w_q                1b UINT RW--O------
+15 Drop precedence marking       1b ENUM RW--O------
+Class ID    = 278 (Traffic scheduler)
+ 0 T-CONT ptr                    2b PTR  R----------
+ 1 Traffic scheduler ptr         2b PTR  R----------
+ 2 Policy                        1b ENUM R----------
+ 3 Priority/weight               1b UINT RW---------
+Class ID    = 280 (Traffic descriptor)
+ 0 CIR                           4b UINT RWS-O----E-
+ 1 PIR                           4b UINT RWS-O----E-
+ 2 CBS                           4b UINT RWS--------
+ 3 PBS                           4b UINT RWS-O----E-
+ 4 Color mode                    1b ENUM RWS-O----E-
+ 5 Ingress color marking         1b ENUM RWS-O----E-
+ 6 Egress color marking          1b ENUM RWS-O----E-
+ 7 Meter type                    1b ENUM RWS-O----E-
+Class ID    = 281 (Multicast GEM TP)
+ 0 GEM port network CTP ptr      2b PTR  RWS--------
+ 1 Interworking option           1b ENUM RWS--------
+ 2 Service profile ptr           2b PTR  RWS------E-
+ 3 Interworking TP ptr           2b PTR  RWS------E-
+ 4 PPTP counter                  1b UINT R---O----E-
+ 5 Operational state             1b UINT R--AO----E-
+ 6 GAL profile ptr               2b UINT RWS------E-
+ 7 GAL loopback config           1b UINT RWS------E-
+ 8 IPv4 MC address table        12b TBL  RW---UTP---
+ 9 IPv6 MC address table        24b TBL  RW--OUTP---
+Class ID    = 287 (OMCI)
+ 0 ME type table                 2b TBL  R----UTP---
+ 1 Message type table            1b TBL  R----UTP---
+Class ID    = 288 (Managed Entity)
+ 0 Name                         25b STR  R------P---
+ 1 Attributes table              2b TBL  R----UTP---
+ 2 Access                        1b ENUM R----------
+ 3 Alarms table                  1b TBL  R----UTP---
+ 4 AVCs table                    1b TBL  R----UTP---
+ 5 Actions                       4b BF   R----------
+ 6 Instances table               2b TBL  R----UTP---
+ 7 Support                       1b ENUM R----------
+Class ID    = 289 (Attribute)
+ 0 Name                         25b STR  R------P---
+ 1 Size                          2b UINT R----------
+ 2 Access                        1b ENUM R----------
+ 3 Format                        1b ENUM R----------
+ 4 Lower limit                   4b UINT R----------
+ 5 Upper limit                   4b UINT R----------
+ 6 Bit field                     4b BF   R----------
+ 7 Code points table             2b TBL  R----UTP---
+ 8 Support                       1b ENUM R----------
+Class ID    = 290 (Dot1X port ext pkg)
+ 0 Dot1x enable                  1b UINT RW---------
+ 1 Action register               1b ENUM -W---------
+ 2 Auth PAE state                1b UINT R---O---NE-
+ 3 Backend auth state            1b UINT R---O---NE-
+ 4 Admin ctrled dirs             1b UINT RW--O---NE-
+ 5 Oper ctrled dirs              1b UINT R---O---NE-
+ 6 Auth ctrled port status       1b UINT R---O------
+ 7 Quiet period                  2b UINT RW--O---NE-
+ 8 Server timeout period         2b UINT RW--O---NE-
+ 9 Re-auth period                2b UINT R---O---NE-
+10 Re-auth enabled               1b UINT R---O---NE-
+11 Key Tx enabled                1b UINT RW--O---NE-
+Class ID    = 296 (Ethernet PMHD 3)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Drop events                   4b UINT R--------E-
+ 3 Octets                        4b UINT R----------
+ 4 Packets                       4b UINT R----------
+ 5 Broadcast packets             4b UINT R----------
+ 6 Multicast packets             4b UINT R----------
+ 7 Undersize packets             4b UINT R----------
+ 8 Fragments                     4b UINT R----------
+ 9 Jabbers                       4b UINT R----------
+10 Packets 64 octets             4b UINT R----------
+11 Packets 65 - 127 octets       4b UINT R----------
+12 Packets 128 - 256 octets      4b UINT R----------
+13 Packets 257 - 511 octets      4b UINT R----------
+14 Packets 512 - 1023 octets     4b UINT R----------
+15 Packets 1024 - 1518 octet     4b UINT R----------
+Class ID    = 297 (Port mapping pkg)
+ 0 Max ports                     1b UINT R----------
+ 1 Port list 1                  16b STR  R------P---
+ 2 Port list 2                  16b STR  R---O--P---
+ 3 Port list 3                  16b STR  R---O--P---
+ 4 Port list 4                  16b STR  R---O--P---
+ 5 Port list 5                  16b STR  R---O--P---
+ 6 Port list 6                  16b STR  R---O--P---
+ 7 Port list 7                  16b STR  R---O--P---
+ 8 Port list 8                  16b STR  R---O--P---
+Class ID    = 298 (Dot1 rate limiter)
+ 0 Parent ME ptr                 2b PTR  RWS--------
+ 1 TP type                       1b ENUM RWS--------
+ 2 US unicast flood ptr          2b PTR  RWS-O------
+ 3 US broadcast rate ptr         2b PTR  RWS-O-----Y
+ 4 US multicast payload ptr      2b PTR  RWS-O-----Y
+Class ID    = 299 (Dot1ag maintenance domain)
+ 0 MD level                      1b UINT RWS------E-
+ 1 MD name format                1b ENUM RWS------E-
+ 2 MD name 1                    25b STR  RW-----P-E-
+ 3 MD name 2                    25b STR  RW-----P-E-
+ 4 MHF creation                  1b ENUM RWS------E-
+ 5 Sender ID permission          1b ENUM RWS------E-
+Class ID    = 300 (Dot1ag maint association)
+ 0 Associated ME ptr             2b PTR  RWS------E-
+ 1 MA name format                1b ENUM RWS------E-
+ 2 MA name 1                    25b STR  RW-----P-E-
+ 3 MA name 2                    25b STR  RW-----P-E-
+ 4 CCM interval                  1b ENUM RWS------E-
+ 5 Associated VLANs             24b STR  RW-----P-E-
+ 6 MHF creation                  1b ENUM RWS------E-
+ 7 Sender ID permission          1b ENUM RWS------E-
+Class ID    = 301 (Dot1ag def MD level)
+ 0 L2 type                       1b UINT R----------
+ 1 CH level                      1b UINT RW-------E-
+ 2 CH MHF creation               1b ENUM RW-------E-
+ 3 CH Snd ID perm                1b ENUM RW-------E-
+ 4 Def MD lvl table             29b TBL  RW---UTP-E-
+Class ID    = 302 (Dot1ag MEP)
+ 0 L2 pointer                    2b PTR  RWS------E-
+ 1 Layer 2 type                  1b ENUM RWS------E-
+ 2 MA pointer                    2b PTR  RWS------E-
+ 3 MEP ID                        2b UINT RWS------E-
+ 4 MEP control                   1b BF   RWS------E-
+ 5 Primary VLAN                  2b UINT RWS------E-
+ 6 Administrative state          1b UINT RW-------E-
+ 7 CCM & LTM prio                1b UINT RWS------E-
+ 8 Egr ID                        8b STR  RWS----P-E-
+ 9 Peer MEP IDs                 24b STR  RW-----P-E-
+10 ETH AIS control               1b BF   RWS------E-
+11 Fault alarm thr               1b ENUM RWS------E-
+12 Alarm decl time               2b UINT RW-------E-
+13 Alarm clear time              2b UINT RW-------E-
+Class ID    = 303 (Dot1ag MEP Status)
+ 0 MEP MAC addr                  6b STR  R------P-E-
+ 1 Fault state                   1b UINT R--------E-
+ 2 HP Defect observed            1b UINT R--------E-
+ 3 Current defects               1b BF   R--------E-
+ 4 Err CCM table                 1b TBL  R----UTP-E-
+ 5 Xcon CCM table                1b TBL  R----UTP-E-
+ 6 CCM OOS cnt                   4b UINT R--------E-
+ 7 CCM Tx cnt                    4b UINT R--------E-
+ 8 Unexp LTRs cnt                4b UINT R--------E-
+ 9 LBRs Tx cnt                   4b UINT R--------E-
+10 Next lb TXS ID                4b UINT R--------E-
+11 Next lt TXS ID                4b UINT R--------E-
+Class ID    = 304 (Dot1ag MEP CCM DB)
+ 0 RMEP 1 db table              17b TBL  R----UTP-E-
+ 1 RMEP 2 db table              17b TBL  R----UTP-E-
+ 2 RMEP 3 db table              17b TBL  R----UTP-E-
+ 3 RMEP 4 db table              17b TBL  R----UTP-E-
+ 4 RMEP 5 db table              17b TBL  R----UTP-E-
+ 5 RMEP 6 db table              17b TBL  R----UTP-E-
+ 6 RMEP 7 db table              17b TBL  R----UTP-E-
+ 7 RMEP 8 db table              17b TBL  R----UTP-E-
+ 8 RMEP 9 db table              17b TBL  R----UTP-E-
+ 9 RMEP 10 db table             17b TBL  R----UTP-E-
+10 RMEP 11 db table             17b TBL  R----UTP-E-
+11 RMEP 12 db table             17b TBL  R----UTP-E-
+Class ID    = 305 (Dot1ag CFM stack)
+ 0 L2 type                       1b ENUM R--------E-
+ 1 MP status table              18b TBL  R----UTP-E-
+ 2 Cfg err list table            5b TBL  R----UTP-E-
+Class ID    = 306 (Dot1ag CMI)
+ 0 CID length                    1b UINT RW-------E-
+ 1 CID subtype                   1b ENUM RW-------E-
+ 2 CID part 1                   25b STR  RW-----P-E-
+ 3 CID part 2                   25b STR  RW-----P-E-
+ 4 MA domain len                 1b UINT RW-------E-
+ 5 MA domain 1                  25b STR  RW-----P-E-
+ 6 MA domain 2                  25b STR  RW-----P-E-
+ 7 MA len                        1b UINT RW-------E-
+ 8 MA 1                         25b STR  RW-----P-E-
+ 9 MA 2                         25b STR  RW-----P-E-
+Class ID    = 309 (Multicast oper profile)
+ 0 IGMP version                  1b ENUM RWS--------
+ 1 IGMP function                 1b UINT RWS--------
+ 2 Immediate leave               1b UINT RWS--------
+ 3 Upstream IGMP TCI             2b UINT RWS-O------
+ 4 Upstream IGMP tag ctrl        1b ENUM RWS-O------
+ 5 Upstream IGMP rate            4b UINT RWS-O------
+ 6 Dynamic ACL table            24b TBL  RW---UTP---
+ 7 Static ACL table             24b TBL  RW---UTP---
+ 8 Lost groups list table       10b TBL  R---OUTP---
+ 9 Robustness                    1b UINT RWS-O----E-
+10 Querier IP address            4b STR  RWS-O--P-E-
+11 Query interval                4b UINT RWS-O----E-
+12 Query max response time       4b UINT RWS-O----E-
+13 Last member query int         4b UINT RW--O----E-
+14 Unauth. join req. beh.        1b UINT RW--O----E-
+15 Downstream IGMP/MC TCI        3b STR  RWS-O--P---
+Class ID    = 310 (Multicast subscriber conf)
+ 0 ME type                       1b ENUM RWS-------Y
+ 1 Multicast oper prof ptr       2b PTR  RWS--------
+ 2 Max simultaneous groups       2b UINT RWS-O------
+ 3 Max multicast bandwidth       4b UINT RWS-O----E-
+ 4 Bandwidth enforcement         1b UINT RWS-O----E-
+ 5 Service package table        20b TBL  RW--OUTP-E-
+Class ID    = 311 (Multicast subscriber mon)
+ 0 ME type                       1b ENUM RWS-------Y
+ 1 Current MC bandwidth          4b UINT R---O------
+ 2 Join msg counter              4b UINT R---O------
+ 3 Bandwidth exc counter         4b UINT R---O------
+ 4 IPv4 Active group list       24b TBL  R----UTP---
+ 5 IPv6 Active group list       58b TBL  R---OUTP---
+Class ID    = 312 (FEC PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Corrected bytes               4b UINT R----------
+ 3 Corrected code words          4b UINT R----------
+ 4 Uncorrectable code words      4b UINT R----------
+ 5 Total code words              4b UINT R----------
+ 6 FEC seconds                   2b UINT R--------E-
+Class ID    = 321 (Ethernet frame PMHD DS)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Drop events                   4b UINT R----------
+ 3 Octets                        4b UINT R----------
+ 4 Packets                       4b UINT R----------
+ 5 Broadcast packets             4b UINT R--------E-
+ 6 Multicast packets             4b UINT R--------E-
+ 7 CRC errored packets           4b UINT R--------E-
+ 8 Undersize packets             4b UINT R--------E-
+ 9 Oversize packets              4b UINT R--------E-
+10 Packets 64 octets             4b UINT R----------
+11 Packets 65 - 127 octets       4b UINT R----------
+12 Packets 128 - 255 octets      4b UINT R----------
+13 Packets 256 - 511 octets      4b UINT R----------
+14 Packets 512 - 1023 octets     4b UINT R----------
+15 Packets 1024 - 1518 octet     4b UINT R----------
+Class ID    = 322 (Ethernet frame PMHD US)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Drop events                   4b UINT R----------
+ 3 Octets                        4b UINT R----------
+ 4 Packets                       4b UINT R----------
+ 5 Broadcast packets             4b UINT R----------
+ 6 Multicast packets             4b UINT R----------
+ 7 CRC errored packets           4b UINT R----------
+ 8 Undersize packets             4b UINT R----------
+ 9 Oversize packets              4b UINT R----------
+10 Packets 64 octets             4b UINT R----------
+11 Packets 65 - 127 octets       4b UINT R----------
+12 Packets 128 - 255 octets      4b UINT R----------
+13 Packets 256 - 511 octets      4b UINT R----------
+14 Packets 512 - 1023 octets     4b UINT R----------
+15 Packets 1024 - 1518 octet     4b UINT R----------
+Class ID    = 329 (Virtual Eth i/f point)
+ 0 Administrative state          1b UINT RW---------
+ 1 Operational state             1b UINT R--AO----E-
+ 2 Interdomain name             25b STR  RW--O--P-E-
+ 3 TCP/UDP pointer               2b PTR  RW--O----E-
+ 4 IANA assigned port            2b PTR  R--------E-
+Class ID    = 334 (Ethernet Extended PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Control Block                16b STR  RWS----P---
+ 2 Drop events                   4b UINT R----------
+ 3 Octets                        4b UINT R----------
+ 4 Frames                        4b UINT R----------
+ 5 Broadcast frames              4b UINT R----------
+ 6 Multicast frames              4b UINT R----------
+ 7 CRC errored frames            4b UINT R----------
+ 8 Undersize frames              4b UINT R----------
+ 9 Oversize frames               4b UINT R----------
+10 Frames 64 octets              4b UINT R----------
+11 Frames 65-127 octets          4b UINT R----------
+12 Frames 128-255 octets         4b UINT R----------
+13 Frames 256-511 octets         4b UINT R----------
+14 Frames 512-1023 octets        4b UINT R----------
+15 Frames 1024-1518 octets       4b UINT R----------
+Class ID    = 336 (ONU dyn pwr mngmt ctrl)
+ 0 Pwr reduction mngmt cap       1b BF   R----------
+ 1 Pwr reduction mngmt mode      1b ENUM RW---------
+ 2 Itransinit                    2b UINT R----------
+ 3 Itxinit                       2b UINT R----------
+ 4 Max sleep interval            4b UINT RW---------
+ 5 Min aware interval            4b UINT RW---------
+ 6 Min active held interval      2b UINT RW---------
+ 7 Max sleep interval ext        8b UINT RW---------
+Class ID    = 341 (GEM port network CTP PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Transmitted GEM frames        4b UINT R----------
+ 3 Received GEM frames           4b UINT R----------
+ 4 Received payload bytes        8b UINT R----------
+ 5 Transmitted payload bytes     8b UINT R----------
+Class ID    = 343 (Energy consumption PMHD)
+ 0 Interval end time             1b UINT R----------
+ 1 Threshold data 1/2 id         2b PTR  RWS--------
+ 2 Doze time                     4b UINT R--------E-
+ 3 Cyclic sleep time             4b UINT R--------E-
+ 4 Energy consumed               4b UINT R--------E-
+Class ID    = 347 (IPv6 Host Config data)
+ 0 IP options                    1b UINT RW--------Y
+ 1 MAC address                   6b STR  R------P---
+ 2 ONU identifier               25b STR  RW-----P---
+ 3 IPv6 link local address      16b STR  R------P---
+ 4 IPv6 address                 16b STR  RW-----P---
+ 5 Default router               16b STR  RW-----P---
+ 6 Primary DNS                  16b STR  RW-----P---
+ 7 Secondary DNS                16b STR  RW-----P---
+ 8 Current address table        24b TBL  R----UTP-E-
+ 9 Current def router table     16b TBL  R----UTP-E-
+10 Current DNS table            16b TBL  R----UTP-E-
+11 DUID                         25b STR  R------P---
+12 On-link prefix               17b STR  RW-----P---
+13 Curr on-link prfx tbl        26b TBL  R----UTP-E-
+Class ID    = 349 (PoE Control)
+ 0 PoE capabilities              2b UINT R----------
+ 1 Power pair pinout ctrl        1b UINT RW---------
+ 2 Operational state             1b UINT R----------
+ 3 Power detection status        1b UINT R----------
+ 4 Power class. status           1b UINT R----------
+ 5 Power priority                1b UINT RW---------
+ 6 Invalid signature counter     2b UINT R----------
+ 7 Power denied counter          2b UINT R----------
+ 8 Overload counter              2b UINT R----------
+ 9 Short counter                 2b UINT R----------
+10 MPS absent cnt.               2b UINT R----------
+11 PsE class ctrl                1b UINT RW---------
+Class ID    = 425 (Ethernet Extended PMHD 64)
+ 0 Interval end time             1b UINT R----------
+ 1 Control Block                16b STR  RWS----P---
+ 2 Drop events                   8b UINT R----------
+ 3 Octets                        8b UINT R----------
+ 4 Frames                        8b UINT R----------
+ 5 Broadcast frames              8b UINT R----------
+ 6 Multicast frames              8b UINT R----------
+ 7 CRC errored frames            8b UINT R----------
+ 8 Undersize frames              8b UINT R----------
+ 9 Oversize frames               8b UINT R----------
+10 Frames 64 octets              8b UINT R----------
+11 Frames 65-127 octets          8b UINT R----------
+12 Frames 128-255 octets         8b UINT R----------
+13 Frames 256-511 octets         8b UINT R----------
+14 Frames 512-1023 octets        8b UINT R----------
+15 Frames 1024-1518 octets       8b UINT R----------
+Class ID    = 65282 (ZTE EMOP)
+ 0 Control Mode                  1b ENUM RWS--------
+ 1 Number of Trans Entries       1b UINT RWS--------
+ 2 VLAN Trans Table             24b STR  RWS----P---
+Class ID    = 65528 (ONU Loop Detection)
+ 0 Operator ID                   4b STR  R-S----P---
+ 1 Loop Det Mgmt                 2b ENUM RWS--------
+ 2 Loop Port Down                2b ENUM RWS--------
+ 3 Loop Det Msg Freq             2b UINT RWS--------
+ 4 Loop Recovery Interval        2b UINT RWS--------
+ 5 Port/VLAN table               7b TBL  RW---UTP---
+Class ID    = 65529 (Capability)
+ 0 Operator ID                   4b STR  R------P---
+ 1 Specification version         1b UINT R----------
+ 2 ONU type                      1b UINT R----------
+ 3 Tx Power Supply Controls      1b UINT R----------
+Class ID    = 65530 (LOID)
+ 0 Operator ID                   4b STR  RW-----P---
+ 1 Logical ONU ID               24b STR  R--A---P---
+ 2 Logical password             12b STR  R--A---P---
+ 3 Credentials status            1b ENUM RW---------
+Class ID    = 65531 (Ext MC Oper Profile)
+ 0 IGMP version                  1b ENUM RWS--------
+ 1 IGMP function                 1b UINT RWS--------
+ 2 Immediate leave               1b UINT RWS--------
+ 3 Upstream IGMP TCI             2b UINT RWS-O------
+ 4 Upstream IGMP tag ctrl        1b ENUM RWS-O------
+ 5 Upstream IGMP rate            4b UINT RWS-O------
+ 6 Dynamic ACL table            30b TBL  RW---UTP---
+ 7 Static ACL table             30b TBL  RW---UTP---
+ 8 Lost groups list table       16b TBL  R---OUTP---
+ 9 Robustness                    1b UINT RWS-O----E-
+10 Querier IP address           16b STR  RW--O--P-E-
+11 Query interval                4b UINT RWS-O----E-
+12 Query max response time       4b UINT RWS-O----E-
+13 Last member query int         4b UINT RW--O----E-
+14 Unauth. join req. beh.        1b UINT RW--O----E-
+15 Downstream IGMP/MC TCI        3b STR  RWS-O--P---
+errorcode=0
+
+### 968 646c670a b'dlg\n'
++----+-------+---------+---------+---------+---------+---------+---------------
+| No | name  | MSG (0) | PRN (1) | WRN (2) | ERR (3) | OFF (4) |
++----+-------+---------+---------+---------+---------+---------+---------------
+|  1 | CORE  |         |         |         |   (+)   |         |
+|  2 | API   |         |         |         |   (+)   |         |
+|  3 | MIB   |         |         |         |   (+)   |         |
+|  4 | ME    |         |         |         |   (+)   |         |
+|  5 | MSG   |         |         |         |   (+)   |         |
+|  6 | PM    |         |         |         |   (+)   |         |
+|  7 | MIBRS |         |         |         |   (+)   |         |
+|  8 | IFXOS |         |         |         |   (+)   |         |
+|  9 | VoIP  |         |         |         |         |   (+)   |
+| 10 | MCC   |         |         |         |   (+)   |         |
++----+-------+---------+---------+---------+---------+---------+---------------
+errorcode=0 
+
+### 21 646d6c6720300a b'dmlg 0\n'
+errorcode=0 level=3 
+
+### 21 646d6c6720310a b'dmlg 1\n'
+errorcode=0 level=3 
+
+### 21 646d6c6720320a b'dmlg 2\n'
+errorcode=0 level=3 
+
+### 21 646d6c6720390a b'dmlg 9\n'
+errorcode=0 level=4 
+
+### 22 646d6c67203130300a b'dmlg 100\n'
+errorcode=-2 level=0 
+
+### 13 646d6c73203820300a b'dmls 8 0\n'
+errorcode=0 
+
+### 21 646d6c6720380a b'dmlg 8\n'
+errorcode=0 level=1 
+
+### 13 646d6c73203220300a b'dmls 2 0\n'
+errorcode=0 
+
+### 21 646d6c6720320a b'dmlg 2\n'
+errorcode=0 level=0 
+
+### 968 646c670a b'dlg\n'
++----+-------+---------+---------+---------+---------+---------+---------------
+| No | name  | MSG (0) | PRN (1) | WRN (2) | ERR (3) | OFF (4) |
++----+-------+---------+---------+---------+---------+---------+---------------
+|  1 | CORE  |         |         |         |   (+)   |         |
+|  2 | API   |   (+)   |         |         |         |         |
+|  3 | MIB   |         |         |         |   (+)   |         |
+|  4 | ME    |         |         |         |   (+)   |         |
+|  5 | MSG   |         |         |         |   (+)   |         |
+|  6 | PM    |         |         |         |   (+)   |         |
+|  7 | MIBRS |         |         |         |   (+)   |         |
+|  8 | IFXOS |         |   (+)   |         |         |         |
+|  9 | VoIP  |         |         |         |         |   (+)   |
+| 10 | MCC   |         |         |         |   (+)   |         |
++----+-------+---------+---------+---------+---------+---------+---------------
+errorcode=0 
+
+### 13 646d6c73203920300a b'dmls 9 0\n'
+errorcode=0 
+
+### 21 646d6c6720390a b'dmlg 9\n'
+errorcode=0 level=4 
+
+### 13 646d6c73203020320a b'dmls 0 2\n'
+errorcode=0 
+
+### 21 646d6c6720300a b'dmlg 0\n'
+errorcode=0 level=2 
+
+### 14 646d6c7320313120310a b'dmls 11 1\n'
+errorcode=-2 
+
+### 14 646d6c73203520350a b'dmls 5 5\n'
+errorcode=-2 
+
+### 14 646c7320370a b'dls 7\n'
+errorcode=-2 
+
+### 13 646c7320320a b'dls 2\n'
+errorcode=0 
+
+### 968 646c670a b'dlg\n'
++----+-------+---------+---------+---------+---------+---------+---------------
+| No | name  | MSG (0) | PRN (1) | WRN (2) | ERR (3) | OFF (4) |
++----+-------+---------+---------+---------+---------+---------+---------------
+|  1 | CORE  |         |         |   (+)   |         |         |
+|  2 | API   |         |         |   (+)   |         |         |
+|  3 | MIB   |         |         |   (+)   |         |         |
+|  4 | ME    |         |         |   (+)   |         |         |
+|  5 | MSG   |         |         |   (+)   |         |         |
+|  6 | PM    |         |         |   (+)   |         |         |
+|  7 | MIBRS |         |         |   (+)   |         |         |
+|  8 | IFXOS |         |         |   (+)   |         |         |
+|  9 | VoIP  |         |         |         |         |   (+)   |
+| 10 | MCC   |         |         |   (+)   |         |         |
++----+-------+---------+---------+---------+---------+---------+---------------
+errorcode=0 
+
+### 13 646c7320330a b'dls 3\n'
+errorcode=0 
+
+### 21 646d6c6720320a b'dmlg 2\n'
+errorcode=0 level=3 
+
+### 968 6462675f6c6576656c5f6765740a b'dbg_level_get\n'
++----+-------+---------+---------+---------+---------+---------+---------------
+| No | name  | MSG (0) | PRN (1) | WRN (2) | ERR (3) | OFF (4) |
++----+-------+---------+---------+---------+---------+---------+---------------
+|  1 | CORE  |         |         |         |   (+)   |         |
+|  2 | API   |         |         |         |   (+)   |         |
+|  3 | MIB   |         |         |         |   (+)   |         |
+|  4 | ME    |         |         |         |   (+)   |         |
+|  5 | MSG   |         |         |         |   (+)   |         |
+|  6 | PM    |         |         |         |   (+)   |         |
+|  7 | MIBRS |         |         |         |   (+)   |         |
+|  8 | IFXOS |         |         |         |   (+)   |         |
+|  9 | VoIP  |         |         |         |         |   (+)   |
+| 10 | MCC   |         |         |         |   (+)   |         |
++----+-------+---------+---------+---------+---------+---------+---------------
+errorcode=0 
+
+### 127 6965202d680a b'ie -h\n'
+Long Form: interval_end
+Short Form: ie
+
+Input Parameter
+- uint8_t interval_end_time
+
+Output Parameter
+- enum omci_error error
+
+
+### 127 69650a b'ie\n'
+Long Form: interval_end
+Short Form: ie
+
+Input Parameter
+- uint8_t interval_end_time
+
+Output Parameter
+- enum omci_error error
+
+
+### 13 696520330a b'ie 3\n'
+errorcode=0 
+
+### 13 6965203330300a b'ie 300\n'
+errorcode=0 
+
+### 13 696e74657276616c5f656e6420300a b'interval_end 0\n'
+errorcode=0 
+
+### 89 61636f6666202d680a b'acoff -h\n'
+Long Form: ac_power_off
+Short Form: acoff
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 87 61636f6e202d680a b'acon -h\n'
+Long Form: ac_power_on
+Short Form: acon
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 12 61636f66660a b'acoff\n'
+errorcode=0
+
+### 12 61636f6e0a b'acon\n'
+errorcode=0
+
+### 12 61635f706f7765725f6f6e0a b'ac_power_on\n'
+errorcode=0
+
+### 89 6f6d636976670a b'omcivg\n'
+errorcode=0 software_Version=6BA1896SPE2C05, internal_version = 1620-00802-05-00-000D-01
+
+### 89 6f6d63695f63757272656e745f76657273696f6e5f6765740a b'omci_current_version_get\n'
+errorcode=0 software_Version=6BA1896SPE2C05, internal_version = 1620-00802-05-00-000D-01
+
+### 119 7669670a b'vig\n'
+errorcode=0 omci_version="7.5.1" ifxos_version="1.6.6" onu_version="" firmware_version="n/a" omci_api_version="7.5.1" 
+
+### 28 776861740a b'what\n'
+CLI Library, Version 2.7.2.
+
+### 28 7768617420780a b'what x\n'
+CLI Library, Version 2.7.2.
+
+### 13 726d732030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030300a b'rms 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n'
+errorcode=-1
+
+### 13 726d732038302030312034392030612030302030322030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302032380a b'rms 80 01 49 0a 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 28\n'
+errorcode=-1
+
+### 12 726d732038302030322034392030612030302030322030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030300a b'rms 80 02 49 0a 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n'
+errorcode=0
+
+#tx 8002490a00020000000000000000000000000000000000000000000000000000000000000000000000000028
+### 12 726d732038302030332034392030622030302030322030302030302030302030342030312030322030332030340a b'rms 80 03 49 0b 00 02 00 00 00 04 01 02 03 04\n'
+errorcode=0
+
+#tx 8003490b00020000000401020304
+### 185 726d730a b'rms\n'
+Note: This function is not implemented!
+Long Form: raw_message_send
+Short Form: rms
+
+Input Parameter
+- uint8_t omci_msg msg[1-1976] (hex)
+
+Output Parameter
+- enum omci_error errorcode
+
+

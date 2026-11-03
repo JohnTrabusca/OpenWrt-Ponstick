@@ -23,6 +23,11 @@ HOST_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/host-build.mk
 
+# MA5671A (2026-10-06, TASKS #566): configure caps the block size at the BUILD HOST's page size (4 KiB on x86, written into
+# config.h — a -D cannot override it), so `mkfs.erofs -b16384` was refused. 16 KiB is the falcon kernel's page size; the cap
+# only allows it — the default block size stays min(host page size, cap) for every image that does not pass -b.
+HOST_CONFIGURE_VARS += MAX_BLOCK_SIZE=16384
+
 HOST_CONFIGURE_ARGS=\
 	--enable-multithreading \
 	--enable-lzma \

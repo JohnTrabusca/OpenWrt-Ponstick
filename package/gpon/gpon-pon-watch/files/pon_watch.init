@@ -1,0 +1,117 @@
+#!/bin/sh /etc/rc.common
+# procd init for pon_watch — the fibre-day PON diagnostics logger (TASKS #371; C since r543).
+#
+# ⭐ START=98 IS THE WHOLE ORDERING ARGUMENT: after every GPON bring-up script (gpon_early 11 · gpon 21 — the
+#    native bring-up, `config_onu boot`, in place of stock's optic.sh / onu.sh / sfp_eeprom.sh / pin_cfg.sh / lan.sh /
+#    lct.sh · config_onu 23 · omcid.sh 33 · load_ocal.sh 34), so the CLI verbs answer with real state
+#    from the first snapshot. If the driver is not up yet the snapshot records
+#    `MISSING <verb>` rows, which is itself evidence, not a crash.
+# ✅ ENABLED AT IMAGE BUILD by OpenWrt's default_postinst — the user's decision (2026-09-15): the tester types
+#    nothing; `uci set pon_watch.main.enabled=0` is the off-switch.
+# Every uci option below maps to ONE command-line option of /usr/sbin/pon_watch (`pon_watch --help`).
+# ⭐ TWO SWITCHES, and the LuCI page (GPON -> PON Logger, W427) drives both on purpose:
+#    · "start at boot" = the rc.d link (`/etc/init.d/pon_watch enable|disable`), the same switch System -> Startup shows;
+#    · `pon_watch.main.enabled=0` = the master off-switch: start_service refuses even a manual start while it is 0.
+#    The page's Start and "enable at boot" set it back to 1 (a click is the user's explicit choice); its "disable at
+#    boot" removes the rc.d link only. The image ships the link (gate 2hs-b) and enabled=1.
+# The daemon's state for the page is /var/run/pon_watch.json (pon_watch --status), outside the snapshot tree.
+
+START=98
+STOP=10
+
+USE_PROCD=1
+
+start_service() {
+	# ONE uci read for the whole start (W531, TASKS #468): config_load + config_get is the OpenWrt idiom. The previous form ran
+	# `uci -q get` once per test and once per value — 20-22 uci processes per start (each also in a $( ) subshell) at S98, on a
+	# CPU where the boot tail competes with the user's first LuCI load; this form runs 2. The command line built below is the
+	# same for every config (port_scoping/scripts/pon_watch_init_test.py runs old and new under qemu against 7 configs).
+	local en interval slow_divisor dir cap_kb alarm_latch collect_personal dmesg_delta logread_delta proc_dumps
+	local pack_file pack_level pack_every plan_file mem_yield_kb
+	config_load pon_watch
+	config_get en main enabled
+	[ "${en:-1}" = "0" ] && return 0
+
+	config_get interval main interval
+	config_get slow_divisor main slow_divisor
+	config_get dir main dir
+	config_get cap_kb main cap_kb
+	config_get alarm_latch main alarm_latch
+	config_get collect_personal main collect_personal
+	config_get dmesg_delta main dmesg_delta
+	config_get logread_delta main logread_delta
+	config_get proc_dumps main proc_dumps
+	config_get pack_level main pack_level
+	config_get pack_every main pack_every
+	config_get plan_file main plan_file
+	config_get mem_yield_kb main mem_yield_kb
+	procd_open_instance
+	procd_set_param command /usr/sbin/pon_watch --daemon
+	[ -n "$interval" ]          && procd_append_param command --interval "$interval"
+	[ -n "$slow_divisor" ]      && procd_append_param command --slow-every "$slow_divisor"
+	[ -n "$dir" ]               && procd_append_param command --dir "$dir"
+	[ -n "$cap_kb" ]            && procd_append_param command --cap-kb "$cap_kb"
+	[ "$alarm_latch" = "1" ]    && procd_append_param command --latch
+	# the user's CONSENT to personal data in the log (D12, #453): anything but '1' — unset included — keeps it masked
+	[ "$collect_personal" = "1" ] && procd_append_param command --collect-personal
+	[ "$dmesg_delta" = "0" ]    && procd_append_param command --no-dmesg
+	[ "$logread_delta" = "0" ]  && procd_append_param command --no-logread
+	[ "$proc_dumps" = "0" ]     && procd_append_param command --no-proc
+	# pack_file '' (set but empty) disables the archive; unset keeps the built-in /tmp/pon_report.tgz. config_get cannot tell
+	# "set to ''" from "unset", so this one option keeps its own uci read (its exit status is the difference).
+	pack_file=$(uci -q get pon_watch.main.pack_file) && procd_append_param command --pack "$pack_file"
+	[ -n "$pack_level" ]        && procd_append_param command --pack-level "$pack_level"
+	[ -n "$pack_every" ]        && procd_append_param command --pack-every "$pack_every"
+	[ -n "$plan_file" ]         && procd_append_param command --plan-file "$plan_file"
+	# under this MemAvailable (kB) the logger gives its history back (unset = the built-in value, 0 = off — TASKS #636, #643)
+	[ -n "$mem_yield_kb" ]      && procd_append_param command --mem-yield-kb "$mem_yield_kb"
+	# respawn: if the logger ever dies, come back rather than leaving the fibre attempt unobserved.
+	# threshold 60 s · timeout 5 s · retry forever. A value it cannot use (interval 0, pack_level 99, an unsafe plan_file) does
+	# NOT end the daemon: it logs one line and runs with its built-in value (W854) — on r659 such a value exited 3 and procd
+	# respawned the same command line every 5 s. What still exits (no /dev/onu0; a logger already running, pon_watch.c
+	# pw_lock) is retried, and reload_service below replaces it with the new command line.
+	procd_set_param respawn 60 5 0
+	# a clean stop RE-PACKS the whole tree ("last word" in pon_watch.c) — BUILD.txt first when the logger is stopped in its first
+	# minute. procd's default of 5 s before SIGKILL (procd instance.c) is too close; on r659 even 20 s was not enough (the stop
+	# had no bound: a tick's children ran to their deadlines, BUILD.txt's commands had 30 s each). Since W854 the daemon ends
+	# within its own STOP_BUDGET_MS (15 s: the running child stopped at once, BUILD.txt cut to what is left, then the pack),
+	# so 20 s is a 5 s margin. The archive is renamed into place, so a kill mid-pack leaves the PREVIOUS archive, never a torso.
+	procd_set_param term_timeout 20
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger "pon_watch"
+}
+
+# Is the logger STARTED in procd — running, or between two respawns (an instance that exited and is started again with the
+# command line it was given)? W854: on r659 reload_service tested service_running alone, so a logger that kept exiting was
+# "stopped" for the reload, which left it alone, and procd kept respawning the OLD command line after the setting was fixed.
+pw_started() {
+	json_init
+	json_add_string name pon_watch
+	[ -n "$(_procd_ubus_call list | jsonfilter -l 1 -e "@['pon_watch'].instances[*]")" ]
+}
+
+# A commit of /etc/config/pon_watch (LuCI's PON Logger page saves with LuCI's own Save & Apply since D39, W816 — this reload is
+# the only path that applies the consent switch) restarts a STARTED logger with the new options (pw_started: running, or one
+# procd keeps respawning): its first tick re-packs the report in the new mode. A STOPPED logger stays stopped — a Save & Apply is
+# not a Start — and when consent is withdrawn its report on disk is re-packed without the runs recorded with it
+# (pon_watch --pack-only: consent_purge).
+reload_service() {
+	if service_running || pw_started; then
+		stop
+		start
+		return 0
+	fi
+	local cp dir pack
+	config_load pon_watch
+	config_get cp main collect_personal
+	[ "$cp" = "1" ] && return 0
+	config_get dir main dir /tmp/pon_watch
+	pack=$(uci -q get pon_watch.main.pack_file) || pack=/tmp/pon_report.tgz
+	[ -n "$pack" ] && [ -d "$dir" ] && /usr/sbin/pon_watch --pack-only --dir "$dir" --pack "$pack" >/dev/null 2>&1
+	return 0
+}

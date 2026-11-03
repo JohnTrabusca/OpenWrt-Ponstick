@@ -48,9 +48,9 @@ _PROCD_SERVICE=
 
 procd_lock() {
 	local basescript=$(readlink "$initscript")
-	local service_name="$(basename ${basescript:-$initscript})"
+	local service_name; if type __rc_basename >/dev/null 2>&1; then __rc_basename ${basescript:-$initscript} || true; service_name="$__rc_bn"; else service_name="$(basename ${basescript:-$initscript})"; fi
 
-	flock -n 1000 &> /dev/null
+	if { true >&1000; } 2>/dev/null; then flock -n 1000 &> /dev/null; else false; fi
 	if [ "$?" != "0" ]; then
 		exec 1000>"$IPKG_INSTROOT/var/lock/procd_${service_name}.lock"
 		flock 1000
@@ -303,7 +303,7 @@ _procd_add_interface_trigger() {
 
 _procd_add_reload_interface_trigger() {
 	local script=$(readlink "$initscript")
-	local name=$(basename ${script:-$initscript})
+	local name; if type __rc_basename >/dev/null 2>&1; then __rc_basename ${script:-$initscript} || true; name="$__rc_bn"; else name=$(basename ${script:-$initscript}); fi
 
 	_procd_open_trigger
 	_procd_add_interface_trigger "interface.*" $1 /etc/init.d/$name reload
@@ -333,7 +333,7 @@ _procd_add_data_trigger() {
 
 _procd_add_reload_data_trigger() {
 	local script=$(readlink "$initscript")
-	local name=$(basename ${script:-$initscript})
+	local name; if type __rc_basename >/dev/null 2>&1; then __rc_basename ${script:-$initscript} || true; name="$__rc_bn"; else name=$(basename ${script:-$initscript}); fi
 
 	_procd_open_trigger
 	for t in "$@"; do
@@ -404,7 +404,7 @@ _procd_add_action_mount_trigger() {
 	local mountpoints="$(procd_get_mountpoints "$@")"
 	[ "${mountpoints//[[:space:]]}" ] || return 0
 	local script=$(readlink "$initscript")
-	local name=$(basename ${script:-$initscript})
+	local name; if type __rc_basename >/dev/null 2>&1; then __rc_basename ${script:-$initscript} || true; name="$__rc_bn"; else name=$(basename ${script:-$initscript}); fi
 
 	_procd_open_trigger
 	_procd_add_mount_trigger mount.add $action "$mountpoints"
@@ -457,7 +457,7 @@ _procd_add_raw_trigger() {
 
 _procd_add_reload_trigger() {
 	local script=$(readlink "$initscript")
-	local name=$(basename ${script:-$initscript})
+	local name; if type __rc_basename >/dev/null 2>&1; then __rc_basename ${script:-$initscript} || true; name="$__rc_bn"; else name=$(basename ${script:-$initscript}); fi
 	local file
 
 	_procd_open_trigger

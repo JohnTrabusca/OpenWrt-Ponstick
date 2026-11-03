@@ -1,0 +1,174 @@
+# The command-pipe golden script (TASKS #375, the external interfaces). One daemon, in order, on the PPTP template
+# (data_1g_8q_us1280_ds512.ini, -o 160 -g1, the omcid_exec_diff driver fixtures). Regenerate the golden file with:
+#   python3 src/omcid/test/cli_xdiff.py --script src/omcid/test/fixtures/cli/script_pptp.txt \
+#           --golden-out src/omcid/test/fixtures/cli/stock2_cli_pptp.txt
+# and compare OUR daemon with stock2's on it with --ours build/mips/omcid_xdiff (cli_xdiff.py's head). The unit test
+# (test/omcid_test_cli.c) replays the same requests through omcid_cli_request and compares every reply with the golden.
+# The script is cli_xdiff's grammar: a line = one request + "\n"; @raw = exactly those bytes.
+
+# ---- lib_cli's request handling (libcli 2.7.2)
+@raw b"meadg 2 0 1\nmeadg 256 0 1\n"
+@raw b"meadg 2 0 1"
+@raw b"\n\n   \nmeadg 2 0 1\n"
+@raw b"   meadg    2   0    1   \n"
+@raw b"meadg\t2\t0\t1\n"
+@raw b"MD\n"
+@raw b"managed_entity_attr_data_get 2 0 1\n"
+@raw b"md --help\n"
+@raw b"md /h\n"
+@raw b"md -?\n"
+@raw b"md x -h\n"
+@raw b"md x-h -h\n"
+@raw b"meadg 2 0 1 -h\n"
+@raw b"md x --help y\n"
+@raw b"md\t-h\n"
+@raw b"md x\t-h\n"
+@raw b"xyz\n"
+@raw b"xyz 1 2\nmeadg 2 0 1\n"
+
+# ---- the reads LuCI's rpcd (identity), pon_watch (data sync), the monitor (OLT-G, bridge) send
+meadg 256 0 1
+meadg 256 0 2
+meadg 257 0 1
+meadg 7 0 1
+meadg 7 1 1
+meadg 131 0 1
+meadg 45 1 1
+meadg 2 0 1
+
+# ---- meadg argument parsing (lib_cli cli_sscanf "%hi %hi %i") and its errors
+meadg 0x0002 0 0x1
+meadg abc 0 1
+meadg 2 0 1 junk
+meadg 2 0 01
+meadg -1 0 1
+meadg 65536 0 1
+meadg 2 0 17
+meadg 2 0 0
+meadg 999 0 1
+meadg 11 5 1
+meadg 256 0 10
+meadg 256 0 2 2>/dev/null
+meadg
+meadg 2 0
+
+# ---- meg (model.uc / mib.uc / vlan_injector) — one ME's dump; md, the MIB list
+meg 2 0
+meg 256 0
+meg 7 0
+meg 7 1
+meg 11 257
+meg 134 0
+meg 131 0
+meg 6 384
+meg 277 128
+meg 278 65280
+meg 999 0
+meg 11 5
+meg 256 0 3
+meg 256 0 1
+meg 2 0 x
+meg
+meg 2
+md
+mib_dump x y
+
+# ---- vlan_injector's writes: mec / meads / med, the ME 171 replay through rmr
+mec 45 1
+mec 45 1
+mec 47 1 1 1 1 257 0 1 01 1 1
+meg 47 1
+meads 47 1 3 01
+meads 47 1 4 01 01
+meads 47 1 4 0101
+meads 47 1 4 01 01 01
+meads 47 1 1 00 05
+meads 47 1 2 ff
+meads 47 1 99 00
+meads 47 99 3 01
+meadg 47 1 3
+meadg 47 1 4
+mec 84 1 0x0064 16 1
+meg 84 1
+mec 84 2
+mec 171 1
+mec 999 1
+mec 47 3 77
+rmr b3 dd 44 0a 00 ab 00 01 02 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+rmr b3 de 48 0a 00 ab 00 01 38 00 81 00 81 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+rmr b3 df 48 0a 00 ab 00 01 04 00 f8 00 00 00 f8 00 00 00 c0 0f 00 00 00 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+meg 171 1
+meadg 171 1 6
+meads 171 1 6 f8 00 00 00 f8 00 00 00 00 0f 80 00 00 00 03 24
+meg 171 1
+meadg 2 0 1
+meads 2 0 1 05
+meadg 2 0 1
+md
+med 171 1
+med 84 1
+med 47 1
+med 45 1
+md
+mec 309 5 2 0 1 0 0 32
+meads 309 5 10 02
+meads 309 5 12 00 00 00 7d
+meadg 309 5 16
+mec 310 5 0 5 64 0 1
+mec 311 5 0
+meg 309 5
+meg 310 5
+med 311 5
+med 310 5
+med 309 5
+mec 329 257 1 1 0
+meg 329 257
+med 329 257
+meadg 2 0 1
+
+# ---- the monitor's alarm (meas 256 0 6 1 before a reboot) and meas's errors
+meas 256 0 6 1
+meas 256 0 6 0
+meas 999 0 1 1
+meas 256 9 1 1
+meas 2 0 1 1
+meas 256 0 300 1
+meas 256 0 224 1
+meas 256 0 6
+# W923: me_alarm_set on a PPTP UNI and the ANI-G — a RAISE reads ARC and ARC interval through the getters (stock2 me_attr_get
+# 0x40ad70: a PPTP UNI's four FIO_LAN_PORT_CFG_GET, ANI-G's BOSA / GTC reads twice), a clear reads none; ARC on with interval 0
+# switches ARC off through the internal write (the PPTP update re-run, the ARC AVC) and sends no alarm. --ioctl shows the calls.
+meas 11 257 0 1
+meas 11 257 0 0
+meads 11 257 12 01
+meas 11 257 1 1
+meas 11 257 1 0
+meas 263 32769 2 1
+meas 263 32769 2 0
+
+# ---- omci_simulate's verbs (long forms) and their short forms
+action_timeout_get
+atg x
+ats
+ats abc
+ats 4294967295
+action_timeout_set 10000
+atg
+ats 900
+msg_num_get
+mng 5
+raw_message_recv
+rmr
+rmr zz
+
+# ---- the usage texts of every implemented command
+mda -h
+mec -h
+med -h
+meads -h
+meas -h
+ats -h
+atg -h
+mng -h
+rmr -h
+help -h

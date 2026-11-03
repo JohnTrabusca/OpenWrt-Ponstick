@@ -1,0 +1,27 @@
+# src/omcid/hooktest — OUR omcid's OMCI hook (TASKS #608, #375; #632 step 3)
+
+The vendor omcid got `lib_hook.so` injected as its first DT_NEEDED. OUR omcid carried the same source in process (TASKS #608);
+since TASKS #632 step 3 (W830) the hook is omcid's OWN code — `src/omci_io/` and the library are deleted. Since TASKS #672 (W975)
+it rewrites nothing: the policy stage (P2's answer rules, P0's virtual MEs) went with the rules engine, and with it the
+comparisons against the pinned `lib_hook.so` (`test-omcid-hook-equiv`, `test-omcid-pol-load`, `tools/n2ref.mk`).
+
+| piece | what |
+|---|---|
+| `src/omcid/omcid_hook.h` | the ONE routing predicate (`OMIO_HOOK_BYPASS` / `omio_hook_id`: FIO_GPE_OMCI_SEND 0x87c00424 and FIO_ONU_EVENT_FIFO 0x400802c8) and the entry: `omio_init()`, `omio_hook(fd, req, arg, next)` (`src/omci_io/omio_hook.h` until step 3) |
+| `src/omcid/omcid_hook.c` · `src/omcid/omcid_sys_hook.c` | the hook (omio_entry.c's in-process `OMIO_POL` arm until step 3, unifdef'd; TASKS #658 F19 split it: `omcid_hook.c` the pure routing below, `omcid_sys_hook.c` only `omio_init` — the crash fail-fast, then the hook's clock and send buffer): the record points, omcid.json's `omci` counts; the OMCI counters (the stats page's counting, omio.c verbatim; since TASKS #632 W832 a struct of omcid's — `src/common/omci_counters.h` — with no file: the page, its mapping and `hook/step3_page.{c,h}` are gone); the two sandboxes (replay, the policy entry test) LINK `omcid_hook.c` with their own owner entries (no `#include` of a .c, no `OMCID_HOOK_SANDBOX` since F19) |
+| `src/omcid/omcid_sys_crash.c` | W756's fail-fast handler and the start-time line cycle (omio_crash.c's in-process build until step 3; OMIO-FAILFAST) |
+| `src/common/omci_wire.h` · `omci_cred.h` · `src/trace/trace_ring2.h` · `src/common/omio.h` | the wire constants; the credential rule (`omio_secret_attr` / the trace marks); the format-2 recording's layout (its writer is test-only: `src/trace/test/ring2_writer.c`); (`src/common/omio.h`, the step-3 umbrella, is gone since W832: its cfg / table structs live in `src/rules/omio_rules.h`) |
+| `src/omcid/omcid_api.c` `dev_ioctl()` | every ioctl of the daemon: the two ids to `omio_hook(…, dev_next)` (`dev_next` = musl's `ioctl`, -errno), everything else through `dev_next`. Used by `dev_ctl` (TX through `omci_tx`) and `omci_rx_event` (RX) |
+| `src/omcid/omcid_main.c` | `omio_init()` is main's FIRST statement (the .so: DT_INIT) — before the options, before any device is opened; `omio_start_cycle()` (TASKS #620) right after the options, before any device: a start that is not the boot's first (omcid.json exists, or a crash marker was consumed) switches the PON line off and on |
+
+The tests (each links the daemon's own objects):
+
+| target | file | proves |
+|---|---|---|
+| `make test-omcid-hook` | `hook_test.c` | (92 checks, 2026-10-29) `omio_init` counts this omcid (attaches 1; since TASKS #632 W832 no stats page to map — N2.3 no cfg page, N2.6 omcid's own log, no ring) and installs the fail-fast; `omci_tx` and `omci_rx_event` go through the hook (count, record — no rewrite since TASKS #672 — since TASKS #632 N2.4 no K40 hold: an injection-id answer reaches the driver, omcid holds an `rmr` frame's answer itself before omci_tx; since N2.3 no event datagram — P0's facts go to omcid's recipe triggers in process) with the vendor's exchange headers ({0, 4+n, p}, {0, 1992, p}); the optic FIFO, reads and writes of other ids bypass it (counters and log byte-identical); since step 3 (W830) omcid.json's `omci` counts after each case (`counts.*`) and the OMCI counters' counting (`page.*`: omio_test.c's count / ring cases); since W832 the restore rule an omcid applies to the previous omcid's counters (`page.restore*`), the loop's clock word (`page.clock*`) and the detectors' seed after a restart (`page.seed*`) |
+| `make test-omcid-hook-crash` | `crash_inproc.py`, `crash_fake_inproc.c` | W756 in-process: SIGSEGV / SIGFPE / SIGABRT die by the signal with ONE `omcid: fatal signal …` line (pc / ra mapped; `lib_hook: ` until W906), the marker (mono_s = now), the respawn's line cycle with its 200 ms gap; `restart` (TASKS #620): a start with omcid.json present and no marker cycles the line the same way (no crash line), a disabled line is left alone, no document = the boot's first start; and the REAL `build/mips/omcid`: a SIGSEGV while it blocks in its log open → one line, death by the signal; a marker + `omcid -h` → nothing touched (the cycle runs AFTER the options), then a start past the options → the respawn ran, the marker consumed, omcid.json `start.kind` respawn, the next start `restart`; no marker → nothing |
+| `make test-omcid-hook-mutants` | `mutate_hook.py` | the routing (a third id, every id, TX skipped, RX skipped, the shared predicate), the init (absent), the start-time cycle (before the options, absent, blind to omcid.json — TASKS #620), the handler install and the 32-bit timespec of the raw time syscalls are load-bearing; since step 3 also mutate_omio.py's W756 mutants on the code omcid kept (the re-raise, the maps evidence, the marker's consumption, a disabled line) — 17 mutants; mutate_omio.py's other 27 are RETIRED in `RETIRED_OMIO` with their verdicts |
+
+Limits: the harness (`tools/omcid_exec_diff`) builds the hook into ours; with no rewrite left, "no change with the hook present"
+is the whole of its effect on the wire. A crash inside musl's start-up (before main) is not covered in-process (the .so: covered
+from DT_INIT).

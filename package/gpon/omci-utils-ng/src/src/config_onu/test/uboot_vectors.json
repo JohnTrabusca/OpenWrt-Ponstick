@@ -1,0 +1,2137 @@
+{
+ "format": 1,
+ "note": "TASKS #497: SHARED by omci-utils-ng config_onu (test/uboot_test.c via uboot_vec.py) and luci-app-gpon tools/gpon_uboot.js (port_scoping/scripts/luci_uboot_check.py). SYNTHETIC values only (D12). Findings are 'level code[:arg]' sorted; diff maps name -> new value, null = delete. The expand strings and line_long entries were computed by an independent Python interpreter of the same U-Boot subset. W735 (2026-10-08): the kernelN_from_sf template (W729's, kept), kernelN_from_sf_std (absent or the stock text; allow class 3 = set or delete) and the boot_imageN retry half (finding sf_fallback / sf_fallback_now); both base hashes re-pinned by Python zlib over the 21 names; the C-only 'sf' section = config_onu uboot_sf's composer. W729's spi_hz_value, sf_differ and 'clock' section are gone with the Clocks page.",
+ "known_good_len": 301,
+ "envs": {
+  "spare": {
+   "ver": "U-Boot 2011.12-lantiq-gpon-1.2.24",
+   "bootcmd": "run flash_flash",
+   "flash_flash": "run select_image boot_image",
+   "boot_image": "run boot_image${c_img};",
+   "bootdelay": "3",
+   "baudrate": "115200",
+   "committed_image": "1",
+   "image0_is_valid": "1",
+   "image1_is_valid": "1",
+   "max_kernel_size": "300000",
+   "ram_addr": "80F00000",
+   "kernel0_offs": "0xC0000",
+   "kernel1_offs": "0x800000",
+   "kernel0_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+   "kernel1_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+   "flashargs": "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1",
+   "addip": "setenv bootargs ${bootargs} ip=${ipaddr}:${serverip}:${gatewayip}:${netmask}:${hostname}:${netdev}:off",
+   "addmisc": "setenv bootargs ${bootargs} ethaddr=${ethaddr} machtype=${machtype} ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M ${mtdparts}",
+   "addmtdparts0": "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+   "addmtdparts1": "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)",
+   "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+   "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}",
+   "ethaddr": "02:00:00:00:00:01",
+   "machtype": "SFP",
+   "ipaddr": "192.168.1.10",
+   "serverip": "192.168.1.2",
+   "gatewayip": "192.168.2.0",
+   "netmask": "255.255.255.0",
+   "asc0": "1",
+   "nSerial": "SYNT00000001",
+   "nPassword": "0x41 0x42 0x43 0x44 0x45 0x46 0x47 0x48 0x49 0x4a"
+  },
+  "live": {
+   "ver": "U-Boot 2011.12-lantiq-gpon-1.2.24",
+   "bootcmd": "run flash_flash",
+   "flash_flash": "run select_image boot_image",
+   "boot_image": "run boot_image${c_img};",
+   "bootdelay": "3",
+   "baudrate": "115200",
+   "committed_image": "0",
+   "image0_is_valid": "1",
+   "image1_is_valid": "0",
+   "max_kernel_size": "180000",
+   "ram_addr": "80F00000",
+   "kernel0_offs": "0xC0000",
+   "kernel1_offs": "0x800000",
+   "kernel0_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+   "kernel1_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+   "flashargs": "setenv bootargs rootfstype=squashfs,jffs2",
+   "addip": "setenv bootargs ${bootargs} ip=${ipaddr}:${serverip}:${gatewayip}:${netmask}:${hostname}:${netdev}:off",
+   "addmisc": "setenv bootargs ${bootargs} ethaddr=${ethaddr} machtype=${machtype} ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M ${mtdparts}",
+   "addmtdparts0": "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+   "addmtdparts1": "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)",
+   "boot_image0": "run kernel0_from_sf flashargs addip addmtdparts0 addmisc && bootm ${ram_addr}",
+   "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}",
+   "ethaddr": "02:00:00:00:00:01",
+   "machtype": "SFP",
+   "ipaddr": "10.0.0.2",
+   "serverip": "192.168.1.2",
+   "gatewayip": "10.0.0.1",
+   "netmask": "255.255.255.0",
+   "asc0": "0",
+   "nSerial": "SYNT00000001",
+   "nPassword": "0x41 0x42 0x43 0x44 0x45 0x46 0x47 0x48 0x49 0x4a"
+  }
+ },
+ "facts": {
+  "spare": {
+   "slots": [
+    {
+     "present": true,
+     "ok": true,
+     "size": 7602176,
+     "kernel": 2617863,
+     "kind": "ours"
+    },
+    {
+     "present": true,
+     "ok": true,
+     "size": 8388608,
+     "kernel": 1212297,
+     "kind": "stock"
+    }
+   ],
+   "identical": true,
+   "luci": {
+    "mib_file": null,
+    "omci_iop_mask": null
+   }
+  },
+  "live": {
+   "slots": [
+    {
+     "present": true,
+     "ok": true,
+     "size": 7602176,
+     "kernel": 2617863,
+     "kind": "ours"
+    },
+    {
+     "present": true,
+     "ok": false,
+     "size": 8388608,
+     "kernel": 0,
+     "kind": "empty"
+    }
+   ],
+   "identical": true,
+   "luci": {
+    "mib_file": null,
+    "omci_iop_mask": null
+   }
+  }
+ },
+ "cases": [
+  {
+   "name": "spare_as_is",
+   "why": "the spare-like env untouched: stock committed, console on unused serial pins",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ],
+    "parse": {
+     "flash": {
+      "ok": true,
+      "tokens": [
+       "console=ttyLTQ0,115200",
+       "rootfstype=squashfs,jffs2",
+       "maxvpes=1",
+       "maxtcs=1"
+      ]
+     },
+     "misc": {
+      "ok": true,
+      "tokens": [
+       "ignore_loglevel",
+       "vpe1_load_addr=0x83f00000",
+       "vpe1_mem=1M",
+       "mem=63M"
+      ]
+     },
+     "addip": [
+      0,
+      1
+     ]
+    },
+    "expand": {
+     "0": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+     "1": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ip=192.168.1.10:192.168.1.2:192.168.2.0:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)"
+    }
+   }
+  },
+  {
+   "name": "spare_same_draft",
+   "why": "a draft equal to the env composes to NO change",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1"
+    ],
+    "addmisc": [
+     "ignore_loglevel",
+     "vpe1_load_addr=0x83f00000",
+     "vpe1_mem=1M",
+     "mem=63M"
+    ],
+    "addip0": false,
+    "addip1": true,
+    "set": {
+     "bootdelay": "3"
+    }
+   },
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "live_as_is",
+   "why": "live-like: our kernel in slot 0 and max_kernel_size 180000 (the #497 item-2 case)",
+   "env": "live",
+   "facts": "live",
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution console_off",
+     "error mks_small:0"
+    ],
+    "parse": {
+     "flash": {
+      "ok": true,
+      "tokens": [
+       "rootfstype=squashfs,jffs2"
+      ]
+     },
+     "misc": {
+      "ok": true,
+      "tokens": [
+       "ignore_loglevel",
+       "vpe1_load_addr=0x83f00000",
+       "vpe1_mem=1M",
+       "mem=63M"
+      ]
+     },
+     "addip": [
+      1,
+      1
+     ]
+    },
+    "expand": {
+     "0": "rootfstype=squashfs,jffs2 ip=10.0.0.2:192.168.1.2:10.0.0.1:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+     "1": "rootfstype=squashfs,jffs2 ip=10.0.0.2:192.168.1.2:10.0.0.1:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)"
+    }
+   }
+  },
+  {
+   "name": "live_fit",
+   "why": "Fit both slots: 0x280000 is the smallest multiple of 64 KiB >= 0x27f207",
+   "env": "live",
+   "facts": "live",
+   "draft": {
+    "set": {
+     "max_kernel_size": "280000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "280000"
+    },
+    "findings": [
+     "caution console_off"
+    ]
+   }
+  },
+  {
+   "name": "mks_format_0x",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "0x300000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "0x300000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error mks_format"
+    ]
+   }
+  },
+  {
+   "name": "mks_format_long",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "123456789"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "123456789"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error mks_format"
+    ]
+   }
+  },
+  {
+   "name": "mks_big_slow",
+   "why": "0x800000 > slot 0's 0x740000; > the largest kernel + 4 MiB",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "800000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "800000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error mks_big:0",
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "mks_slow_quarter",
+   "why": "0x330000 > (2617863 + 2617863/4) rounded up to 64 KiB = 0x320000 (#534); the 4 MiB rule called it fine",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "330000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "330000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "mks_slow_bound",
+   "why": "0x320000 is exactly the bound: not slow",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "320000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "320000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "mks_small_both",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "100000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "100000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error mks_small:0",
+     "error mks_small:1"
+    ]
+   }
+  },
+  {
+   "name": "mks_vpe1",
+   "why": "ram_addr + max_kernel_size runs into VPE1's memory at 0x83F00000",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "ram_addr": "0x83D00000"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error mks_vpe1"
+    ]
+   }
+  },
+  {
+   "name": "valid_none",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "image0_is_valid": "0",
+     "image1_is_valid": "0"
+    }
+   },
+   "expect": {
+    "diff": {
+     "image0_is_valid": "0",
+     "image1_is_valid": "0"
+    },
+    "findings": [
+     "caution console_unused",
+     "error committed_invalid",
+     "error valid_none"
+    ]
+   }
+  },
+  {
+   "name": "valid_format",
+   "why": "slot 0 not bootable: the largest kernel is stock2's 1,212,297 B, so 0x300000 > its (k + k/4) bound 0x180000 (#534)",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "image0_is_valid": "2"
+    }
+   },
+   "expect": {
+    "diff": {
+     "image0_is_valid": "2"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error valid_format:0",
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "valid_absent",
+   "why": "slot 0 not bootable: the largest kernel is stock2's 1,212,297 B, so 0x300000 > its (k + k/4) bound 0x180000 (#534)",
+   "env": "spare",
+   "facts": "spare",
+   "env_del": [
+    "image0_is_valid"
+   ],
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error valid_format:0",
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "valid_bad_change",
+   "why": "slot 0 not bootable: the largest kernel is stock2's 1,212,297 B, so 0x300000 > its (k + k/4) bound 0x180000 (#534)",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "image0_is_valid": "0"
+   },
+   "facts_set": {
+    "slot0": {
+     "present": true,
+     "ok": false,
+     "size": 7602176,
+     "kernel": 0,
+     "kind": "bad"
+    }
+   },
+   "draft": {
+    "set": {
+     "image0_is_valid": "1"
+    }
+   },
+   "expect": {
+    "diff": {
+     "image0_is_valid": "1"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error valid_bad:0",
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "valid_bad_kept",
+   "why": "slot 0 not bootable: the largest kernel is stock2's 1,212,297 B, so 0x300000 > its (k + k/4) bound 0x180000 (#534)",
+   "env": "spare",
+   "facts": "spare",
+   "facts_set": {
+    "slot0": {
+     "present": true,
+     "ok": false,
+     "size": 7602176,
+     "kernel": 0,
+     "kind": "bad"
+    }
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution valid_bad_now:0",
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "committed_bad",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "facts_set": {
+    "slot1": {
+     "present": true,
+     "ok": false,
+     "size": 8388608,
+     "kernel": 0,
+     "kind": "empty"
+    }
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution console_unused",
+     "caution valid_bad_now:1",
+     "error committed_bad:1"
+    ]
+   }
+  },
+  {
+   "name": "committed_format",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "committed_image": "2"
+    }
+   },
+   "expect": {
+    "diff": {
+     "committed_image": "2"
+    },
+    "findings": [
+     "caution console_unused",
+     "error committed_format"
+    ]
+   }
+  },
+  {
+   "name": "committed_invalid",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "image1_is_valid": "0"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution console_unused",
+     "error committed_invalid"
+    ]
+   }
+  },
+  {
+   "name": "commit_ours",
+   "why": "committing the slot with our image: no stock caution",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "committed_image": "0"
+    }
+   },
+   "expect": {
+    "diff": {
+     "committed_image": "0"
+    },
+    "findings": [
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "slot_unknown",
+   "why": "slot 0 not bootable: the largest kernel is stock2's 1,212,297 B, so 0x300000 > its (k + k/4) bound 0x180000 (#534)",
+   "env": "spare",
+   "facts": "spare",
+   "facts_set": {
+    "slot0": {
+     "present": false,
+     "ok": false,
+     "size": 0,
+     "kernel": 0,
+     "kind": null
+    }
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution slot_unknown:0",
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "bootdelay_zero",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "bootdelay": "0"
+    }
+   },
+   "expect": {
+    "diff": {
+     "bootdelay": "0"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "danger bootdelay_zero"
+    ]
+   }
+  },
+  {
+   "name": "bootdelay_zero_noconsole",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1"
+    ],
+    "set": {
+     "bootdelay": "0"
+    }
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1",
+     "bootdelay": "0"
+    },
+    "findings": [
+     "caution committed_stock",
+     "danger bootdelay_zero",
+     "danger no_recovery"
+    ]
+   }
+  },
+  {
+   "name": "bootdelay_negative",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "bootdelay": "-1"
+    }
+   },
+   "expect": {
+    "diff": {
+     "bootdelay": "-1"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error bootdelay_negative"
+    ]
+   }
+  },
+  {
+   "name": "bootdelay_format",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "bootdelay": "3s"
+    }
+   },
+   "expect": {
+    "diff": {
+     "bootdelay": "3s"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error bootdelay_format"
+    ]
+   }
+  },
+  {
+   "name": "bootdelay_long",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "bootdelay": "30"
+    }
+   },
+   "expect": {
+    "diff": {
+     "bootdelay": "30"
+    },
+    "findings": [
+     "caution bootdelay_long",
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "baud_change_console_mismatch",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "baudrate": "57600"
+    }
+   },
+   "expect": {
+    "diff": {
+     "baudrate": "57600"
+    },
+    "findings": [
+     "caution baud_change",
+     "caution committed_stock",
+     "caution console_unused",
+     "error console_baud"
+    ]
+   }
+  },
+  {
+   "name": "baud_change_console_follows",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,57600",
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1"
+    ],
+    "set": {
+     "baudrate": "57600"
+    }
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs console=ttyLTQ0,57600 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1",
+     "baudrate": "57600"
+    },
+    "findings": [
+     "caution baud_change",
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "baud_value",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "baudrate": "12345"
+    }
+   },
+   "expect": {
+    "diff": {
+     "baudrate": "12345"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error baud_value",
+     "error console_baud"
+    ]
+   }
+  },
+  {
+   "name": "mem_dup",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1",
+     "mem=62M"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 mem=62M"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution line_long:1",
+     "danger mem_value",
+     "error token_dup:mem"
+    ]
+   }
+  },
+  {
+   "name": "mem_other_no_trio",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "addmisc": [
+     "ignore_loglevel",
+     "mem=62M"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "addmisc": "setenv bootargs ${bootargs} ethaddr=${ethaddr} machtype=${machtype} ignore_loglevel mem=62M ${mtdparts}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "danger mem_value",
+     "danger vpe1_removed"
+    ]
+   }
+  },
+  {
+   "name": "rootfstype_extra",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1",
+     "rootfstype=erofs"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 rootfstype=erofs"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution line_long:1",
+     "error token_dup:rootfstype"
+    ]
+   }
+  },
+  {
+   "name": "maxvpes_extra_alone",
+   "why": "an EXTRA token with a key the kernel appends, no other token of that key",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "maxvpes=2"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs console=ttyLTQ0,115200 maxvpes=2"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error token_dup:maxvpes"
+    ]
+   }
+  },
+  {
+   "name": "kdup_removed",
+   "why": "maxvpes/maxtcs removed from flashargs: the kernel appends them anyway",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "rootfstype=squashfs,jffs2"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "ip_dup",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1",
+     "ip=dhcp"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ip=dhcp"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution line_long:1",
+     "error token_dup:ip"
+    ]
+   }
+  },
+  {
+   "name": "ethaddr_dup",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "addmisc": [
+     "ignore_loglevel",
+     "vpe1_load_addr=0x83f00000",
+     "vpe1_mem=1M",
+     "mem=63M",
+     "ethaddr=02:00:00:00:00:02"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "addmisc": "setenv bootargs ${bootargs} ethaddr=${ethaddr} machtype=${machtype} ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M ethaddr=02:00:00:00:00:02 ${mtdparts}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution line_long:1",
+     "error token_dup:ethaddr"
+    ]
+   }
+  },
+  {
+   "name": "console_twice",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "addmisc": [
+     "ignore_loglevel",
+     "vpe1_load_addr=0x83f00000",
+     "vpe1_mem=1M",
+     "mem=63M",
+     "console=ttyLTQ0,115200"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "addmisc": "setenv bootargs ${bootargs} ethaddr=${ethaddr} machtype=${machtype} ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M console=ttyLTQ0,115200 ${mtdparts}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution line_long:1",
+     "error token_dup:console"
+    ]
+   }
+  },
+  {
+   "name": "vpe1_removed",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "addmisc": [
+     "ignore_loglevel"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "addmisc": "setenv bootargs ${bootargs} ethaddr=${ethaddr} machtype=${machtype} ignore_loglevel ${mtdparts}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "danger vpe1_removed"
+    ]
+   }
+  },
+  {
+   "name": "no_gpei_init_debug",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1",
+     "init_debug=2",
+     "no_gpei"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 init_debug=2 no_gpei"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution line_long:1",
+     "danger no_gpei"
+    ],
+    "expand": {
+     "0": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 init_debug=2 no_gpei ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+     "1": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 init_debug=2 no_gpei ip=192.168.1.10:192.168.1.2:192.168.2.0:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)"
+    }
+   }
+  },
+  {
+   "name": "sf_erase_refused",
+   "why": "script text outside the template (U-Boot would run `sf erase 0 40000`): refused, and no absence claim is made",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1",
+     ";sf",
+     "erase",
+     "0",
+     "40000"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ;sf erase 0 40000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "error script_template:flashargs"
+    ]
+   }
+  },
+  {
+   "name": "dollar_token",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "addmisc": [
+     "ignore_loglevel",
+     "vpe1_load_addr=0x83f00000",
+     "vpe1_mem=1M",
+     "mem=63M",
+     "x=${ethaddr}"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "addmisc": "setenv bootargs ${bootargs} ethaddr=${ethaddr} machtype=${machtype} ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M x=${ethaddr} ${mtdparts}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution line_long:1",
+     "error script_template:addmisc"
+    ]
+   }
+  },
+  {
+   "name": "custom_kept",
+   "why": "a custom flashargs is shown read-only and never rewritten; its tokens are unknown, so no console claim",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "flashargs": "setenv bootargs ${foo} console=ttyLTQ0,115200"
+   },
+   "draft": {
+    "flashargs": [
+     "console=ttyLTQ0,115200",
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1"
+    ]
+   },
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "info custom_script:flashargs"
+    ],
+    "parse": {
+     "flash": {
+      "ok": false,
+      "tokens": []
+     },
+     "misc": {
+      "ok": true,
+      "tokens": [
+       "ignore_loglevel",
+       "vpe1_load_addr=0x83f00000",
+       "vpe1_mem=1M",
+       "mem=63M"
+      ]
+     },
+     "addip": [
+      0,
+      1
+     ]
+    }
+   }
+  },
+  {
+   "name": "custom_boot_chain",
+   "why": "the interpreter follows ; and && and a later setenv of bootargs",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc;setenv bootargs ${bootargs} extra=1 && bootm ${ram_addr}"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "info custom_script:boot_image0"
+    ],
+    "expand": {
+     "0": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1) extra=1",
+     "1": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ip=192.168.1.10:192.168.1.2:192.168.2.0:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)"
+    }
+   }
+  },
+  {
+   "name": "empty_flashargs",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "flashargs": "setenv bootargs"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock"
+    ],
+    "parse": {
+     "flash": {
+      "ok": true,
+      "tokens": []
+     },
+     "misc": {
+      "ok": true,
+      "tokens": [
+       "ignore_loglevel",
+       "vpe1_load_addr=0x83f00000",
+       "vpe1_mem=1M",
+       "mem=63M"
+      ]
+     },
+     "addip": [
+      0,
+      1
+     ]
+    },
+    "expand": {
+     "0": "ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+     "1": "ip=192.168.1.10:192.168.1.2:192.168.2.0:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)"
+    }
+   }
+  },
+  {
+   "name": "double_space_custom",
+   "why": "two spaces: not the template shape",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "flashargs": "setenv bootargs  console=ttyLTQ0,115200"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "info custom_script:flashargs"
+    ]
+   }
+  },
+  {
+   "name": "addip_toggle",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "addip0": true,
+    "addip1": false
+   },
+   "expect": {
+    "diff": {
+     "boot_image0": "run kernel0_from_sf flashargs addip addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addmtdparts1 addmisc && bootm ${ram_addr}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ],
+    "expand": {
+     "0": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ip=192.168.1.10:192.168.1.2:192.168.2.0:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+     "1": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)"
+    }
+   }
+  },
+  {
+   "name": "override_mib_remove",
+   "why": "the env's mib_file removed; omci_iop_mask equals LuCI's",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "mib_file": "data_1v_8q.ini",
+    "omci_iop_mask": "16"
+   },
+   "facts_set": {
+    "luci": {
+     "mib_file": null,
+     "omci_iop_mask": "16"
+    }
+   },
+   "draft": {
+    "delete": [
+     "mib_file"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "mib_file": null
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "override_kept",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "mib_file": "data_1v_8q.ini",
+    "omci_iop_mask": "16"
+   },
+   "facts_set": {
+    "luci": {
+     "mib_file": "auto.ini",
+     "omci_iop_mask": "0"
+    }
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution override_iop",
+     "caution override_mib"
+    ]
+   }
+  },
+  {
+   "name": "emergency_stop",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "ploam_emergency_stop_state": "1"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "danger emergency_stop"
+    ]
+   }
+  },
+  {
+   "name": "emergency_stop_zero",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "ploam_emergency_stop_state": "0"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "copies_differ",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "facts_set": {
+    "identical": false
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "info copies_differ"
+    ]
+   }
+  },
+  {
+   "name": "identical_unknown",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "facts_set": {
+    "identical": null
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "console_off",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "asc0": "0"
+   },
+   "draft": {
+    "flashargs": [
+     "rootfstype=squashfs,jffs2",
+     "maxvpes=1",
+     "maxtcs=1"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "flashargs": "setenv bootargs rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_off"
+    ]
+   }
+  },
+  {
+   "name": "line_long_both",
+   "why": "",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "addmisc": [
+     "ignore_loglevel",
+     "vpe1_load_addr=0x83f00000",
+     "vpe1_mem=1M",
+     "mem=63M",
+     "x00=abcdefghij",
+     "x01=abcdefghij",
+     "x02=abcdefghij",
+     "x03=abcdefghij",
+     "x04=abcdefghij",
+     "x05=abcdefghij"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "addmisc": "setenv bootargs ${bootargs} ethaddr=${ethaddr} machtype=${machtype} ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M x00=abcdefghij x01=abcdefghij x02=abcdefghij x03=abcdefghij x04=abcdefghij x05=abcdefghij ${mtdparts}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "caution line_long:0",
+     "caution line_long:1"
+    ]
+   }
+  },
+  {
+   "name": "baud_absent",
+   "why": "absent bootdelay / baudrate: U-Boot's built-in defaults apply, no finding",
+   "env": "spare",
+   "facts": "spare",
+   "env_del": [
+    "baudrate",
+    "bootdelay"
+   ],
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "sf_custom_change",
+   "why": "kernel0_from_sf changed to a value outside its template (a different read size) is refused",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "kernel0_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} 400000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "kernel0_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} 400000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error script_template:kernel0_from_sf"
+    ]
+   }
+  },
+  {
+   "name": "sf_leading_zero",
+   "why": "an hz with a leading 0 is outside the template (U-Boot parses base 0: 010400000 would be OCTAL, 2228224 Hz)",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "kernel1_from_sf": "sf probe 0 010400000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    }
+   },
+   "expect": {
+    "diff": {
+     "kernel1_from_sf": "sf probe 0 010400000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error script_template:kernel1_from_sf"
+    ]
+   }
+  },
+  {
+   "name": "sf_ten_digits",
+   "why": "more than 9 digits is outside the template",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "kernel1_from_sf": "sf probe 0 1040000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    }
+   },
+   "expect": {
+    "diff": {
+     "kernel1_from_sf": "sf probe 0 1040000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error script_template:kernel1_from_sf"
+    ]
+   }
+  },
+  {
+   "name": "sf_custom_unchanged",
+   "why": "a custom kernel0_from_sf that this change does not touch has no finding (the page does not manage it)",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "kernel0_from_sf": "sf probe 0:0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "sf_fast_written",
+   "why": "W735: what config_onu uboot_sf fast writes (the 100 MHz read, the stock read kept as kernelN_from_sf_std, boot_imageN with the stock-speed retry half): no finding of its own, and the U-Boot-built line is unchanged (the retry half rebuilds bootargs from flashargs, it does not append)",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   },
+   "expect": {
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ],
+    "expand": {
+     "0": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+     "1": "console=ttyLTQ0,115200 rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1 ip=192.168.1.10:192.168.1.2:192.168.2.0:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)"
+    }
+   }
+  },
+  {
+   "name": "sf_one_slot_fast",
+   "why": "only slot 0 reads at 100 MHz: allowed, no finding (the rate model and sf_differ went with the Clocks page, W735)",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+    }
+   },
+   "expect": {
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "sf_retry_without_std",
+   "why": "boot_image1 given the retry half while kernel1_from_sf_std is absent: U-Boot's retry would stop at '## Error: \"kernel1_from_sf_std\" not defined'",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   },
+   "expect": {
+    "diff": {
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error sf_fallback:1"
+    ]
+   }
+  },
+  {
+   "name": "sf_std_deleted",
+   "why": "deleting kernel1_from_sf_std while boot_image1 still retries with it",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+    "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+    "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+    "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+    "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+    "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+   },
+   "draft": {
+    "delete": [
+     "kernel1_from_sf_std"
+    ]
+   },
+   "expect": {
+    "diff": {
+     "kernel1_from_sf_std": null
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error sf_fallback:1"
+    ]
+   }
+  },
+  {
+   "name": "sf_fallback_now",
+   "why": "the env already retries without the stock script (edited by hand): danger, the change is not blamed",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "danger sf_fallback_now:0"
+    ]
+   }
+  },
+  {
+   "name": "sf_std_custom_change",
+   "why": "kernel0_from_sf_std set to anything but the stock text (here the 100 MHz one: the retry would repeat the failed read)",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "kernel0_from_sf_std": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+    }
+   },
+   "expect": {
+    "diff": {
+     "kernel0_from_sf_std": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error script_template:kernel0_from_sf_std"
+    ]
+   }
+  },
+  {
+   "name": "sf_std_custom_unchanged",
+   "why": "a custom kernel0_from_sf_std this change does not touch has no finding (no retry uses it)",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} 400000"
+   },
+   "draft": {},
+   "expect": {
+    "diff": {},
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "sf_std_wrong_slot",
+   "why": "kernel1_from_sf_std reading slot 0's offset is not slot 1's stock text",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+    "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+    "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+    "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+    "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+    "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+   },
+   "draft": {
+    "set": {
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+    }
+   },
+   "expect": {
+    "diff": {
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error script_template:kernel1_from_sf_std",
+     "error sf_fallback:1"
+    ]
+   }
+  },
+  {
+   "name": "sf_addip_keeps_retry",
+   "why": "the page's addip switch on a slot with the retry half: both halves get addip, the retry stays",
+   "env": "spare",
+   "facts": "spare",
+   "env_set": {
+    "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+    "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+    "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+    "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+    "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+    "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+   },
+   "draft": {
+    "addip0": true
+   },
+   "expect": {
+    "diff": {
+     "boot_image0": "run kernel0_from_sf flashargs addip addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addip addmtdparts0 addmisc && bootm ${ram_addr}"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "sf_live_fast_written",
+   "why": "W735: the same on the live-like env (addip on both slots; its max_kernel_size is below its kernel: that error is the env's own); the expansion of both slots unchanged",
+   "env": "live",
+   "facts": "live",
+   "draft": {
+    "set": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addip addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addip addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   },
+   "expect": {
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addip addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addip addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    },
+    "findings": [
+     "caution console_off",
+     "error mks_small:0"
+    ],
+    "expand": {
+     "0": "rootfstype=squashfs,jffs2 ip=10.0.0.2:192.168.1.2:10.0.0.1:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)",
+     "1": "rootfstype=squashfs,jffs2 ip=10.0.0.2:192.168.1.2:10.0.0.1:255.255.255.0:::off ethaddr=02:00:00:00:00:01 machtype=SFP ignore_loglevel vpe1_load_addr=0x83f00000 vpe1_mem=1M mem=63M mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)"
+    }
+   }
+  }
+ ],
+ "batches": [
+  {
+   "name": "two_sets",
+   "text": "bootdelay=4\nflashargs=setenv bootargs a=b\n",
+   "ok": true,
+   "items": [
+    "bootdelay=4",
+    "flashargs=setenv bootargs a=b"
+   ]
+  },
+  {
+   "name": "delete_and_comment",
+   "text": "# c\n\nmib_file\r\nomci_iop_mask=\n",
+   "ok": true,
+   "items": [
+    "mib_file",
+    "omci_iop_mask"
+   ]
+  },
+  {
+   "name": "dup",
+   "text": "bootdelay=1\nbootdelay=2\n",
+   "ok": false
+  },
+  {
+   "name": "bad_name",
+   "text": "boot delay=1\n",
+   "ok": false
+  },
+  {
+   "name": "ctl_char",
+   "text": "bootdelay=1\u0001\n",
+   "ok": false
+  },
+  {
+   "name": "too_many",
+   "text": "a0=1\na1=1\na2=1\na3=1\na4=1\na5=1\na6=1\na7=1\na8=1\na9=1\na10=1\na11=1\na12=1\na13=1\na14=1\na15=1\na16=1\na17=1\na18=1\na19=1\na20=1\n",
+   "ok": false
+  },
+  {
+   "name": "value_with_eq",
+   "text": "addmisc=setenv bootargs x=y=z",
+   "ok": true,
+   "items": [
+    "addmisc=setenv bootargs x=y=z"
+   ]
+  }
+ ],
+ "allowed": {
+  "bootdelay": 1,
+  "baudrate": 1,
+  "committed_image": 1,
+  "image0_is_valid": 1,
+  "image1_is_valid": 1,
+  "max_kernel_size": 1,
+  "flashargs": 1,
+  "addmisc": 1,
+  "boot_image0": 1,
+  "boot_image1": 1,
+  "mib_file": 2,
+  "omci_iop_mask": 2,
+  "ploam_emergency_stop_state": 2,
+  "nPassword": 0,
+  "nSerial": 0,
+  "goi_config": 0,
+  "ethaddr": 0,
+  "bootcmd": 0,
+  "select_image": 0,
+  "addip": 0,
+  "ipaddr": 0,
+  "asc0": 0,
+  "reboottry": 0,
+  "sfp_a2_info": 0,
+  "Bootdelay": 0,
+  "": 0,
+  "kernel0_from_sf": 1,
+  "kernel1_from_sf": 1,
+  "kernel0_from_sf_std": 3,
+  "kernel1_from_sf_std": 3
+ },
+ "base": [
+  {
+   "env": "spare",
+   "hash": "f3746a32"
+  },
+  {
+   "env": "live",
+   "hash": "7612b28d"
+  }
+ ],
+ "sf": {
+  "note": "W735: config_onu uboot_sf's composer (co_uboot.c cu_sf_compose), C-only (the browser composes none of it): env + mode -> refused (why substring) or the exact diff (null = delete), which must add no validation error or danger and which, composed again on its own result, must change nothing. Expected texts are written out here by hand from the templates in W735 section 1 (not produced by the C).",
+  "cases": [
+   {
+    "name": "s_spare_fast",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast",
+    "ok": true,
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   },
+   {
+    "name": "s_live_fast",
+    "env": "live",
+    "facts": "live",
+    "mode": "fast",
+    "ok": true,
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addip addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addip addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   },
+   {
+    "name": "s_spare_fast_only",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast-only",
+    "ok": true,
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    }
+   },
+   {
+    "name": "s_stock_noop",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "stock",
+    "ok": true,
+    "diff": {}
+   },
+   {
+    "name": "s_fast_noop",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast",
+    "ok": true,
+    "env_set": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    },
+    "diff": {}
+   },
+   {
+    "name": "s_fast_to_stock",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "stock",
+    "ok": true,
+    "env_set": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    },
+    "diff": {
+     "kernel0_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": null,
+     "kernel1_from_sf_std": null,
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   },
+   {
+    "name": "s_fast_to_fast_only",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast-only",
+    "ok": true,
+    "env_set": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    },
+    "diff": {
+     "kernel0_from_sf_std": null,
+     "kernel1_from_sf_std": null,
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   },
+   {
+    "name": "s_w729_50mhz",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast",
+    "ok": true,
+    "env_set": {
+     "kernel0_from_sf": "sf probe 0 100000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 100000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    },
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   },
+   {
+    "name": "s_stale_std_removed",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast-only",
+    "ok": true,
+    "env_set": {
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+    },
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": null
+    }
+   },
+   {
+    "name": "s_refuse_custom_kernel",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast",
+    "ok": false,
+    "env_set": {
+     "kernel0_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} 300000"
+    },
+    "why": "kernel0_from_sf is not the stock script"
+   },
+   {
+    "name": "s_refuse_wrong_offset",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast",
+    "ok": false,
+    "env_set": {
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}"
+    },
+    "why": "kernel1_from_sf is not the stock script"
+   },
+   {
+    "name": "s_refuse_custom_std",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "stock",
+    "ok": false,
+    "env_set": {
+     "kernel1_from_sf_std": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    },
+    "why": "kernel1_from_sf_std is not the stock script"
+   },
+   {
+    "name": "s_refuse_custom_boot",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast",
+    "ok": false,
+    "env_set": {
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr} && echo x"
+    },
+    "why": "boot_image0 is not the stock script"
+   },
+   {
+    "name": "s_refuse_absent_boot",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "stock",
+    "ok": false,
+    "why": "boot_image1 is not the stock script",
+    "env_del": [
+     "boot_image1"
+    ]
+   },
+   {
+    "name": "s_refuse_verify_off",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast",
+    "ok": false,
+    "env_set": {
+     "verify": "n"
+    },
+    "why": "verify is off"
+   },
+   {
+    "name": "s_refuse_verify_no_fast_only",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast-only",
+    "ok": false,
+    "env_set": {
+     "verify": "no"
+    },
+    "why": "verify is off"
+   },
+   {
+    "name": "s_verify_off_stock_ok",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "stock",
+    "ok": true,
+    "env_set": {
+     "verify": "n",
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    },
+    "diff": {
+     "kernel0_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}"
+    }
+   },
+   {
+    "name": "s_verify_yes_fast",
+    "env": "spare",
+    "facts": "spare",
+    "mode": "fast",
+    "ok": true,
+    "env_set": {
+     "verify": "yes"
+    },
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    }
+   }
+  ]
+ }
+}

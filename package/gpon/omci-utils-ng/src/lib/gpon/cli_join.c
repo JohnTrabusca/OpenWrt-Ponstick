@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* cli_join.c — the vendor CLIs' argument join (PURE: host and MIPS). The rule and its bounds: gpon.h "the CLI text". */
+#include "base/base.h"
+#include "gpon/gpon.h"
+#include <string.h>
+
+void gpon_join_init(struct gpon_join *j, char *buf, u32 cap, u32 bound)
+{
+	j->buf = buf;
+	j->cap = cap;
+	j->bound = bound < cap ? bound : cap - 1u;
+	j->len = j->total = j->words = 0;
+	buf[0] = 0;
+}
+
+void gpon_join_word(struct gpon_join *j, const char *w, u32 n)
+{
+	j->words++;
+	j->total += n + 1u;                     /* the +1 is the trailing space, counted for a dropped word too */
+	if (j->total >= j->bound || j->len + n + 2u > j->cap)
+		return;                         /* past the bound: this word and (the total only grows) every later one */
+	memcpy(j->buf + j->len, w, n);
+	j->len += n;
+#ifndef GPON_MUTANT_JOIN_NO_SPACE
+	j->buf[j->len++] = ' ';
+#endif  /* MUTANT (W761 §11.5 M1, W792 §5.2, W888 cb_mutate; one switch since W917): the trailing space dropped — vexd onu /
+	 * optic mut1, gpon_boot_xdiff m1, cb_mutate and lib_test's mutant build MUST fail on it */
+	j->buf[j->len] = 0;
+}
+
+u32 gpon_cli_args(char *buf, u32 cap, u32 bound, int n, char *const *words)
+{
+	if (n <= 0) {
+		memcpy(buf, "help", 5);         /* vendor: strcat(buf, "help"), no trailing space */
+		return 4;
+	}
+	struct gpon_join j;
+	gpon_join_init(&j, buf, cap, bound);
+	for (int i = 0; i < n; i++)
+		gpon_join_word(&j, words[i], (u32)strlen(words[i]));
+	return j.len;
+}

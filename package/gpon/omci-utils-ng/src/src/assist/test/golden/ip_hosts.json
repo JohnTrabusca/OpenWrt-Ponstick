@@ -1,0 +1,205 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "me.ip_hosts",
+   "detail": "This module passes the operator's connections through to the router, which handles them. The extra ones are not needed here.",
+   "evidence": [
+    {
+     "code": "ev.ip_hosts",
+     "facts": {
+      "answers": 2,
+      "max_instance": 2
+     },
+     "text": "The module answered \"unknown\" to 2 requests for another internet connection."
+    }
+   ],
+   "facts": {
+    "answers": 2,
+    "current": 1,
+    "max_instance": 2,
+    "offer": 3
+   },
+   "fix": {
+    "effect": "reregister",
+    "kind": "uci",
+    "label": "Offer 3 connections",
+    "label_code": "fix.set_ip_hosts",
+    "observe_first": false,
+    "risk": "reconnects",
+    "tier": 2,
+    "tier_label": "Visible to the OLT \u2014 the module re-registers",
+    "uci": [
+     [
+      "gpon",
+      "onu",
+      "ip_hosts",
+      "3"
+     ]
+    ]
+   },
+   "id": "me.ip_hosts",
+   "severity": "info",
+   "stage": "omci",
+   "text": "The OLT provisions more internet connections on this module than it offers."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "C320",
+  "known": true,
+  "vendor_id": "ZTEG",
+  "vendor_name": "ZTE",
+  "version": "V100R019"
+ },
+ "recording": {
+  "available": true,
+  "held": 14,
+  "reason": null,
+  "records": 14
+ },
+ "refusals": [
+  {
+   "action": 9,
+   "class": 134,
+   "clock_s": 9980,
+   "direction": "up",
+   "harmless": false,
+   "instance": 1,
+   "meaning": "other",
+   "result": 5,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 134,
+   "clock_s": 9978,
+   "direction": "up",
+   "harmless": false,
+   "instance": 2,
+   "meaning": "other",
+   "result": 5,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  }
+ ],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.ok",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": true,
+    "since_s": 1000,
+    "source": "events",
+    "state": 5
+   },
+   "id": "registered",
+   "state": "ok",
+   "text": "The OLT accepted this module."
+  },
+  {
+   "code": "omci.ok",
+   "facts": {
+    "error_classes": [],
+    "errors": 2,
+    "harmless_refused": [],
+    "identity_reads": [
+     256
+    ],
+    "identity_refused": [],
+    "messages_down": 400,
+    "mib_uploads": 1,
+    "olt_known": true,
+    "recording": true,
+    "silence_s": 5,
+    "since_o5_s": 1000,
+    "write_errors": 0
+   },
+   "id": "omci",
+   "state": "ok",
+   "text": "The OLT is communicating with this module."
+  },
+  {
+   "code": "svc.ok",
+   "facts": {
+    "delivered": 1,
+    "multicast": 1,
+    "not_delivered": 0,
+    "router_point": {
+     "class": 11,
+     "inst": 257
+    },
+    "services": [
+     {
+      "delivered": "yes",
+      "ds": [
+       {
+        "olt_vid": null,
+        "router_vid": "untagged"
+       }
+      ],
+      "gems": [
+       1101
+      ],
+      "id": "bp:0x0002",
+      "role": "unicast",
+      "us": [
+       {
+        "olt_vid": null,
+        "pcp": null,
+        "router_vid": "untagged"
+       }
+      ],
+      "why": "the router's untagged frames reach it both ways"
+     }
+    ],
+    "unclear": 0,
+    "unicast": 1,
+    "vids": []
+   },
+   "id": "service",
+   "state": "ok",
+   "text": "The OLT provisioned an internet service on this module."
+  },
+  {
+   "code": "traffic.unknown",
+   "facts": {
+    "age_s": null,
+    "programs": [
+     "omci_ngd"
+    ],
+    "reason": "no-sampler"
+   },
+   "id": "traffic",
+   "state": "unknown",
+   "text": "The module cannot count the traffic, because its traffic counter is not running."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

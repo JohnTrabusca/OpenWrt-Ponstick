@@ -1,0 +1,696 @@
+'use strict';
+'require baseclass';
+
+/*
+ * Peter-Pon — the THEME ADAPTER and the ONE place a colour comes from (TASKS #498 phase 3b; DESIGN_LIVE_PAGES_498.md §5,
+ * port_scoping/omci_utils/THEME_BASELINE_498.md §5).
+ *
+ * Our CSS (tools/gpon.js, tools/gpon_svg.js, tools/pp_*.js, the views' own style blocks) reads bootstrap's design tokens
+ * (--background-color-high, --text-color-*, --border-color-*, --primary/success/warn/error-color-high, --on-*-color) plus the
+ * adapter's own --pp-* colours. adapt() makes both exist on every theme:
+ *   · a theme that DEFINES a bootstrap token (bootstrap, footstrap; material's two --on-* ones) keeps it — nothing of it is
+ *     overridden, so bootstrap and footstrap look exactly as they did;
+ *   · a token the theme lacks (material, openwrt-2020, the legacy openwrt: 0 of them) is DERIVED from the page's computed
+ *     colours: the background under #view (walked up to the first opaque layer, translucent ones composited), the text colour
+ *     of #view, the colour of a link (primary); borders are the text colour at 20 % / 35 %; ok / warn / err come from a light or a
+ *     dark set chosen by the background's luminance (the "dark" flag), each with an --on-* ink that reads on it;
+ *   · on EVERY theme the adapter sets --pp-muted-fg = color-mix(in srgb, var(--text-color-high) K%, transparent): the theme's own
+ *     text colour faded over whatever it is drawn on, K (55-100) the most fading that keeps 5.4:1 on the background — pure CSS, so
+ *     muted text can never come out in the background's colour, whatever a colour read returned; --pp-ok-fg / --pp-warn-fg /
+ *     --pp-err-fg / --pp-info-fg, the semantic colour moved toward black on a light background, white on a dark one, until it is
+ *     >= 5.0:1 on it (bootstrap's --warn-color-high #efbd0b is a background colour: 1.76:1 as text); --pp-fg = var(--text-color-high);
+ *     --pp-bg / --pp-dark (1 or 0) and --pp-pole (black on a light page, white on a dark one: what a fill is pulled toward so
+ *     page-background text reads on it).
+ * The values go into ONE <style id="pp-theme-adapter" data-reliable="1|0"> rule on `#view, #modal_overlay` (the view root, and
+ * LuCI's modal, which ui.showModal() puts outside it), so CSS, gpon_svg.js and the canvas code (tokens() below) read the same
+ * values. They are recomputed on a theme change (data-darkmode / data-theme / class on <html> — footstrap's toggle, material's
+ * media script — and prefers-color-scheme).
+ * READING COLOURS — what the second tester's r599 browser taught (his 2026-10-01 Overview / Connection screenshots;
+ * port_scoping/scripts/hostile_colour.py reproduces it): (1) a token is read from its own substituted text when that parses
+ * (`getPropertyValue('--x')`: a hex, an rgb(), an hsl() chain), else through a probe element; (2) a probe is a FRESH element per
+ * read, removed at once — r599 re-coloured ONE probe for every read, and a recolouring extension that locks inline colours
+ * asynchronously (Dark Reader's inline-style design) made every read return the previous batch's colour: the Overview card came
+ * out in a light theme's text colour on footstrap's dark panel with every mark one red; (3) before probe reads, a known-answer test
+ * (two colours on one element, read back exactly) — a dishonest probe is not used; (4) colours are parsed in JS (rgb/hex/hsl/hwb,
+ * color(srgb|srgb-linear|display-p3|rec2020|xyz…), lab/lch, oklab/oklch, `none`, alpha) — no canvas read-back, which
+ * anti-fingerprinting extensions blank or randomise; (5) when nothing can be read with confidence (the theme's text below 3:1 on
+ * its background, or unparseable) the adapter writes CSS that needs no read (currentColor / the theme's variables mixed) and the
+ * light/dark flag comes from <html>'s data-darkmode / data-theme or prefers-color-scheme.
+ *
+ *   adapt()        -> the adapted values (idempotent; the first call installs the style element and the theme watcher)
+ *   tokens(el?)    -> { bg, bg2, fg, fg2, muted, faint, grid, border, primary, ok, warn, err, info, onPrimary, dark, reliable,
+ *                       okFg, warnFg, errFg, infoFg, mutedFg (== muted: every muted colour is a TEXT colour, --pp-muted-fg),
+ *                       series: [8 colours], state: { 0..7: colour }, alpha(c, a), ink(c, under) -> text colour on c }
+ *                     every value an 'rgb(…)'/'rgba(…)' string a canvas takes, resolved at DRAW time inside el (default #view);
+ *                     reliable false = the theme-independent set (no background known, or the text does not read on it)
+ *   watch(fn, {global}?) -> stop()   calls fn when the theme's tokens may have changed; the charts redraw from tokens() on it.
+ *                     Bound to the page it was made on (footstrap's SPA router keeps this module): it stops itself once another page
+ *                     is shown, unless global
+ *   reducedMotion() -> bool    prefers-reduced-motion: reduce
+ *   contrast(a, b) -> the WCAG 2.x ratio of two colours     safeText(c, bg, ratio?) -> c moved until it reads on bg
+ *   parse(c)       -> [r, g, b, a] or null   the colour parser above
+ * ⚠ LIMITATIONS: the derived background is ONE colour for the whole view (a themed card inside #view with another background
+ * gets the view's halos); a theme that paints the content with a gradient or an image is read as its background-color; "primary"
+ * on a token-less theme is its link colour, which may be a poor FILL; the light/dark set switch is at relative luminance 0.2; a
+ * theme changed by a stylesheet swap without touching <html>'s attributes is not seen until reload. TEXT that our CSS colours
+ * through --pp-muted-fg / --pp-fg / the theme's own variables is read-independent; what tokens() returns (canvas, SVG fills, marks,
+ * the semantic --pp-*-fg) still rests on reads — guarded by (1)-(5), but a browser whose every read lies CONSISTENTLY (a plausible
+ * wrong palette, not one constant) is not detectable from JS. The parser rejects a98-rgb / prophoto-rgb, system colours and named
+ * colours other than black / white / transparent (a computed value is never one).
+ */
+
+/* [3] and [6] are also TEXT (the stick's 1310 / 1490 nm labels, the Overview card's ↑ / ↓): amber-700 / cyan-700, >= 5:1 on white
+ * (#498; amber-600 #d97706 was 3.19:1, cyan-600 #0891b2 3.68:1) */
+const SERIES_LIGHT = [ '#2563eb', '#db2777', '#0d9488', '#b45309', '#7c3aed', '#16a34a', '#0e7490', '#dc2626' ];
+const SERIES_DARK = [ '#60a5fa', '#f472b6', '#2dd4bf', '#fbbf24', '#a78bfa', '#4ade80', '#22d3ee', '#f87171' ];
+const SEM_LIGHT = { ok: '#2e7d32', warn: '#ef6c00', err: '#c62828', primary: '#1976d2' };
+const SEM_DARK = { ok: '#81c995', warn: '#fdd663', err: '#f28b82', primary: '#8ab4f8' };
+/* the bootstrap tokens our CSS reads (grep var(--…) over luci-app-gpon's htdocs) */
+const TOKENS = [ 'background-color-high', 'background-color-medium', 'text-color-highest', 'text-color-high', 'text-color-medium',
+	'text-color-low', 'border-color-low', 'border-color-medium', 'primary-color-high', 'success-color-high', 'warn-color-high',
+	'error-color-high', 'on-primary-color', 'on-success-color', 'on-warn-color', 'on-error-color' ];
+/* WCAG AA is 4.5:1; the margins absorb the 8-bit rounding and the light tints (7-12 %) our cards and panels lay under text */
+const TEXT_RATIO = 5.0, MUTED_RATIO = 5.4;
+
+let styleEl = null, adapted = null, watching = false;
+
+/* ---------------------------------------------------------------- colour parsing (no canvas)
+ * Any colour string a browser hands back (getComputedStyle serialises a colour computed from a non-legacy function as
+ * color(srgb …), oklch(), oklab(), lab(), lch() — footstrap's color-mix() and hue axes produce them) or that this library writes
+ * -> [r, g, b, a] (sRGB 0-255, clamped; a 0-1), or null when it is not a colour this parser knows (a98-rgb, prophoto-rgb, a
+ * system colour, currentColor, a keyword other than black / white / transparent). Pure arithmetic: a canvas read-back (what
+ * r599 used) is blanked or randomised by anti-fingerprinting extensions, so none is taken. */
+const rgbaCache = {};
+const D50_D65 = [ [ 0.9554734527, -0.0230985368, 0.0632593086 ], [ -0.0283697069, 1.0099954580, 0.0210413989 ],
+	[ 0.0123140016, -0.0205076964, 1.3303659366 ] ];
+const XYZ_SRGB = [ [ 3.2409699419, -1.5373831776, -0.4986107603 ], [ -0.9692436363, 1.8759675015, 0.0415550574 ],
+	[ 0.0556300797, -0.2039769589, 1.0569715142 ] ];
+const P3_XYZ = [ [ 0.4865709486, 0.2656676932, 0.1982172852 ], [ 0.2289745641, 0.6917385218, 0.0792869141 ],
+	[ 0, 0.0451133819, 1.0439443689 ] ];
+const R2020_XYZ = [ [ 0.6369580484, 0.1446169036, 0.1688809752 ], [ 0.2627002120, 0.6779980715, 0.0593017165 ],
+	[ 0, 0.0280726930, 1.0609850577 ] ];
+
+function mul(M, v) { return M.map(function(r) { return r[0] * v[0] + r[1] * v[1] + r[2] * v[2]; }); }
+function srgbDecode(v) { const s = v < 0 ? -1 : 1, a = Math.abs(v); return s * (a <= 0.04045 ? a / 12.92 : Math.pow((a + 0.055) / 1.055, 2.4)); }
+function srgbEncode(v) { const s = v < 0 ? -1 : 1, a = Math.abs(v); return s * (a <= 0.0031308 ? 12.92 * a : 1.055 * Math.pow(a, 1 / 2.4) - 0.055); }
+function r2020Decode(v) { const A = 1.09929682680944, B = 0.018053968510807; return v < B * 4.5 ? v / 4.5 : Math.pow((v + A - 1) / A, 1 / 0.45); }
+function fromLinear(l) { return l.map(function(x) { return srgbEncode(x) * 255; }); }
+function fromXyz65(x) { return fromLinear(mul(XYZ_SRGB, x)); }
+function fromOklab(L, a, b) {
+	const l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3), m = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3),
+		s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * b, 3);
+	return fromLinear([ 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+		-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s ]);
+}
+function fromLab(L, a, b) {             /* CIE Lab, D50 (CSS Color 4) */
+	const e = 216 / 24389, k = 24389 / 27, fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+	const x = Math.pow(fx, 3) > e ? Math.pow(fx, 3) : (116 * fx - 16) / k, y = L > k * e ? Math.pow(fy, 3) : L / k,
+		z = Math.pow(fz, 3) > e ? Math.pow(fz, 3) : (116 * fz - 16) / k;
+	return fromXyz65(mul(D50_D65, [ x * 0.3457 / 0.3585, y, z * (1 - 0.3457 - 0.3585) / 0.3585 ]));
+}
+function hue(s) {
+	const m = String(s).match(/^(-?[\d.]+(?:e-?\d+)?)(deg|grad|rad|turn)?$/);
+	if (!m) return s === 'none' ? 0 : NaN;
+	const v = +m[1];
+	return m[2] === 'rad' ? v * 180 / Math.PI : m[2] === 'grad' ? v * 0.9 : m[2] === 'turn' ? v * 360 : v;
+}
+function hslRgb(h, s, l) {
+	h = ((h % 360) + 360) % 360;
+	const f = function(n) { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+	return [ f(0) * 255, f(8) * 255, f(4) * 255 ];
+}
+
+function parse(c) {
+	c = String(c == null ? '' : c).trim().toLowerCase();
+	if (c === 'transparent') return [ 0, 0, 0, 0 ];
+	if (c === 'black') return [ 0, 0, 0, 1 ];
+	if (c === 'white') return [ 255, 255, 255, 1 ];
+	let m = c.match(/^#([0-9a-f]{3,8})$/);
+	if (m) {
+		let h = m[1];
+		if (h.length === 3 || h.length === 4) h = h.split('').map(function(x) { return x + x; }).join('');
+		if (h.length !== 6 && h.length !== 8) return null;
+		return [ parseInt(h.substr(0, 2), 16), parseInt(h.substr(2, 2), 16), parseInt(h.substr(4, 2), 16), h.length === 8 ? parseInt(h.substr(6, 2), 16) / 255 : 1 ];
+	}
+	m = c.match(/^([a-z0-9-]+)\(\s*([^()]*)\)$/);
+	if (!m) return null;
+	const fn = m[1], body = m[2].split('/');
+	if (body.length > 2) return null;
+	let comps = body[0].trim().split(/\s*,\s*|\s+/).filter(function(x) { return x !== ''; });
+	let al = body.length === 2 ? body[1].trim() : null;
+	let space = null;
+	if (fn === 'color') {
+		space = comps.shift();
+		if (/^(srgb|srgb-linear|display-p3|rec2020|xyz|xyz-d50|xyz-d65)$/.test(space || '') === false) return null;
+	}
+	if (al === null && comps.length === 4 && /^(rgba?|hsla?)$/.test(fn))
+		al = comps.pop();
+	if (comps.length !== 3) return null;
+	/* a component: 'none' = 0, a percentage scaled by pct (the 100 % value), else the number */
+	const num = function(s, pct) {
+		if (s === 'none') return 0;
+		const p = /%$/.test(s), v = parseFloat(s);
+		if (!/^-?[\d.]+(?:e-?\d+)?%?$/.test(s) || !isFinite(v)) return NaN;
+		return p ? v / 100 * pct : v;
+	};
+	const a = al === null ? 1 : num(al, 1);
+	let rgb;
+	switch (fn) {
+	case 'rgb': case 'rgba':
+		rgb = comps.map(function(x) { return num(x, 255); });
+		break;
+	case 'hsl': case 'hsla':
+		rgb = hslRgb(hue(comps[0]), num(comps[1], 100) / 100, num(comps[2], 100) / 100);
+		break;
+	case 'hwb': {
+		let w = num(comps[1], 100) / 100, b = num(comps[2], 100) / 100;
+		if (w + b >= 1) { const g = w / (w + b) * 255; rgb = [ g, g, g ]; break; }
+		rgb = hslRgb(hue(comps[0]), 1, 0.5).map(function(x) { return (x / 255 * (1 - w - b) + w) * 255; });
+		break;
+	}
+	case 'color': {
+		const v = comps.map(function(x) { return num(x, 1); });
+		if (space === 'srgb') rgb = v.map(function(x) { return x * 255; });
+		else if (space === 'srgb-linear') rgb = fromLinear(v);
+		else if (space === 'display-p3') rgb = fromXyz65(mul(P3_XYZ, v.map(srgbDecode)));
+		else if (space === 'rec2020') rgb = fromXyz65(mul(R2020_XYZ, v.map(r2020Decode)));
+		else if (space === 'xyz-d50') rgb = fromXyz65(mul(D50_D65, v));
+		else rgb = fromXyz65(v);
+		break;
+	}
+	case 'lab':
+		rgb = fromLab(num(comps[0], 100), num(comps[1], 125), num(comps[2], 125));
+		break;
+	case 'lch': {
+		const h = hue(comps[2]) * Math.PI / 180, C = num(comps[1], 150);
+		rgb = fromLab(num(comps[0], 100), C * Math.cos(h), C * Math.sin(h));
+		break;
+	}
+	case 'oklab':
+		rgb = fromOklab(num(comps[0], 1), num(comps[1], 0.4), num(comps[2], 0.4));
+		break;
+	case 'oklch': {
+		const h = hue(comps[2]) * Math.PI / 180, C = num(comps[1], 0.4);
+		rgb = fromOklab(num(comps[0], 1), C * Math.cos(h), C * Math.sin(h));
+		break;
+	}
+	default:
+		return null;
+	}
+	if (rgb.concat([ a ]).some(function(x) { return typeof x !== 'number' || !isFinite(x); }))
+		return null;
+	return rgb.map(function(x) { return Math.max(0, Math.min(255, x)); }).concat([ Math.max(0, Math.min(1, a)) ]);
+}
+
+function rgba(c) {
+	const k = String(c == null ? '' : c);
+	if (!(k in rgbaCache))
+		rgbaCache[k] = parse(k);
+	return rgbaCache[k];
+}
+
+/* [r, g, b, a] -> the string getComputedStyle() gives for a legacy colour ('rgb(1, 2, 3)' / 'rgba(1, 2, 3, 0.5)') */
+function str(v) {
+	return (v[3] === undefined || v[3] >= 1) ? 'rgb(' + Math.round(v[0]) + ', ' + Math.round(v[1]) + ', ' + Math.round(v[2]) + ')' :
+		'rgba(' + Math.round(v[0]) + ', ' + Math.round(v[1]) + ', ' + Math.round(v[2]) + ', ' + (+v[3].toFixed(3)) + ')';
+}
+
+/* a over b (b taken opaque); an unparseable a is no layer, an unparseable b is white */
+function over(a, b) {
+	const x = rgba(a), y = rgba(b) || [ 255, 255, 255, 1 ];
+	if (!x)
+		return str(y.slice(0, 3));
+	return str([ 0, 1, 2 ].map(function(i) { return x[i] * x[3] + y[i] * (1 - x[3]); }));
+}
+
+function mix(a, b, t) {                /* t of b into a */
+	const x = rgba(a) || rgba(b), y = rgba(b) || x;
+	return str([ 0, 1, 2 ].map(function(i) { return x[i] * (1 - t) + y[i] * t; }));
+}
+
+function lum(c) {
+	const v = (rgba(c) || [ 255, 255, 255 ]).slice(0, 3).map(function(x) {
+		x = x / 255;
+		return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+	});
+	return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+}
+
+function contrast(a, b) {
+	const x = lum(a), y = lum(b);
+	return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/* c as TEXT on bg: unchanged when it already reads (>= ratio), else moved toward black (light bg) / white (dark bg) in 4 % steps */
+function safeText(c, bg, ratio) {
+	ratio = ratio || TEXT_RATIO;
+	c = over(c, bg);
+	if (contrast(c, bg) >= ratio)
+		return c;
+	const to = lum(bg) > 0.18 ? 'rgb(0,0,0)' : 'rgb(255,255,255)';
+	for (let t = 0.04; t < 1; t += 0.04) {
+		const m = mix(c, to, t);
+		if (contrast(m, bg) >= ratio)
+			return m;
+	}
+	return to;
+}
+
+/* how much of the text colour muted text keeps (percent): fg faded toward bg as far as MUTED_RATIO allows, at most 45 % */
+function mutedKeep(fg, bg) {
+	let keep = 100;
+	for (let t = 0.05; t <= 0.451; t += 0.05) {
+		if (contrast(mix(fg, bg, t), bg) < MUTED_RATIO)
+			break;
+		keep = Math.round((1 - t) * 100);
+	}
+	return keep;
+}
+
+/* muted TEXT in CSS: the theme's own text colour (--text-color-high: the theme's variable on bootstrap / footstrap, the derived
+ * one on a theme without it, currentColor when nothing could be read), partly transparent over whatever it is drawn on — no
+ * colour READ picks the colour, a read only picks how much of it to keep (>= 55 %), so muted text can never come out in the
+ * background's own colour. An absolute base, not currentColor: muted text inside muted text is not faded twice. */
+function mutedCss(keep) {
+	return 'color-mix(in srgb, var(--text-color-high, currentColor) ' + keep + '%, transparent)';
+}
+
+function alpha(c, a) {
+	const v = rgba(c);
+	if (!v)
+		return c;
+	return 'rgba(' + Math.round(v[0]) + ',' + Math.round(v[1]) + ',' + Math.round(v[2]) + ',' + a + ')';
+}
+
+function viewRoot() {
+	return (typeof document !== 'undefined') ? (document.getElementById('view') || document.body) : null;
+}
+
+/* the effective opaque background under el: translucent layers composited over the first opaque ancestor; null when no layer
+ * could be read (every background unparseable) */
+function pageBg(el) {
+	const layers = [];
+	let base = null, read = 0;
+	for (let n = (el && el.isConnected) ? el : document.body; n && n.nodeType === 1; n = n.parentNode) {
+		const c = rgba(getComputedStyle(n).backgroundColor);
+		if (!c)
+			continue;
+		read++;
+		if (c[3] >= 0.999) {
+			base = str(c);
+			break;
+		}
+		if (c[3] > 0)
+			layers.push(str(c));
+	}
+	if (!read)
+		return null;
+	base = base || 'rgb(255, 255, 255)';
+	for (let i = layers.length - 1; i >= 0; i--)
+		base = over(layers[i], base);
+	return base;
+}
+
+/* the page's light/dark state WITHOUT a colour read: the theme's own attribute on <html> (bootstrap and footstrap:
+ * data-darkmode; data-bs-theme / data-theme), else the browser's prefers-color-scheme */
+function darkHint() {
+	const h = document.documentElement;
+	const dm = h.getAttribute('data-darkmode');
+	if (dm === 'true' || dm === 'false')
+		return dm === 'true';
+	const th = h.getAttribute('data-bs-theme') || h.getAttribute('data-theme');
+	if (th === 'dark' || th === 'light')
+		return th === 'dark';
+	return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
+/* ---------------------------------------------------------------- reading a CSS expression's colour
+ * A FRESH probe element per read, removed at once. r599 kept ONE probe and re-coloured it for every expression: a
+ * recolouring extension that locks inline colours asynchronously (a MutationObserver tagging the element + an !important
+ * rule — Dark Reader's design for inline styles) made every later read return the colour of the PREVIOUS batch, and the
+ * Overview card painted its values in a light theme's text colour on a dark panel (the second tester's r599 screenshot;
+ * port_scoping/scripts/hostile_colour.py stale-inline reproduces it colour for colour). A fresh element has no history. */
+const PROBE_CSS = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none';
+
+function hostOf(el) {
+	return (el && el.isConnected) ? el : (viewRoot() || document.body);
+}
+
+function readColor(host, expr) {
+	const p = document.createElement('span');
+	p.setAttribute('aria-hidden', 'true');
+	p.style.cssText = PROBE_CSS;
+	p.style.color = expr;
+	if (!p.style.color)
+		return null;
+	host.appendChild(p);
+	const v = rgba(getComputedStyle(p).color);
+	p.remove();
+	return v ? str(v) : null;
+}
+
+/* does a read return what was written? Two known colours on ONE element, read back exactly — a probe whose colour is
+ * overridden (an !important rule, a stale copy, a lying getComputedStyle) fails; then no probe read is trusted this pass */
+function probeHonest(host) {
+	const p = document.createElement('span');
+	p.setAttribute('aria-hidden', 'true');
+	p.style.cssText = PROBE_CSS;
+	host.appendChild(p);
+	let ok = true;
+	[ [ 1, 2, 3 ], [ 4, 5, 6 ] ].forEach(function(want) {
+		p.style.color = 'rgb(' + want.join(', ') + ')';
+		const got = rgba(getComputedStyle(p).color);
+		if (!got || got[3] !== 1 || want.some(function(x, i) { return Math.abs(got[i] - x) > 0.5; }))
+			ok = false;
+	});
+	p.remove();
+	return ok;
+}
+
+/* the theme's own value of a token, read OUTSIDE our rule (on #view's parent), '' when the theme does not define it */
+function themeToken(name) {
+	const root = viewRoot();
+	const host = (root && root.parentElement) || document.documentElement;
+	return getComputedStyle(host).getPropertyValue('--' + name).trim();
+}
+
+function ink(c, bg) {
+	const x = over(c, bg || 'rgb(255, 255, 255)');
+	return contrast(x, 'rgb(255, 255, 255)') >= contrast(x, 'rgb(24, 26, 30)') ? 'rgb(255, 255, 255)' : 'rgb(24, 26, 30)';
+}
+
+/* the adapted values: { set: { token: value } for the tokens the theme lacks, pp: { --pp-*: value }, dark, reliable } */
+function derive() {
+	const root = viewRoot();
+	const has = {};
+	TOKENS.forEach(function(k) { has[k] = themeToken(k) !== ''; });
+	const outside = (root && root.parentElement) || document.body;
+	const honest = probeHonest(outside);
+	/* a token as a colour: its substituted text when that parses (a plain hex / rgb chain), else the probe (color-mix(),
+	 * relative colours) — only when the probe is honest */
+	const tok = function(k) {
+		const v = rgba(themeToken(k));
+		if (v)
+			return str(v);
+		return honest ? readColor(outside, 'var(--' + k + ')') : null;
+	};
+	let bg = has['background-color-high'] ? tok('background-color-high') : null;
+	if (!bg || rgba(bg)[3] < 0.5)
+		bg = pageBg(root);
+	let fg = has['text-color-high'] ? tok('text-color-high') : null;
+	if (!fg) {
+		const c = rgba(getComputedStyle(root).color);
+		fg = c && bg ? over(str(c), bg) : null;
+	}
+	/* RELIABLE: both read, and the theme's text reads on the theme's background (a theme's own text below 3:1 on its own
+	 * surface is a broken read, not a design) */
+	const reliable = !!(bg && fg && contrast(over(fg, bg), bg) >= 3);
+	const dark = reliable ? lum(bg) < 0.2 : darkHint();
+	const S = dark ? SEM_DARK : SEM_LIGHT;
+	if (!reliable)
+		return unreliable(has, S, dark);
+	fg = over(fg, bg);
+	let link = null;
+	if (!has['primary-color-high']) {
+		const a = document.createElement('a');
+		a.href = '#';
+		a.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+		root.appendChild(a);
+		link = rgba(getComputedStyle(a).color) ? over(getComputedStyle(a).color, bg) : null;
+		a.remove();
+		/* a link colour too close to the text colour (an unstyled link) or too weak to be seen as a line: the set's own */
+		if (!link || contrast(link, bg) < 3 || contrast(link, fg) < 1.3)
+			link = S.primary;
+	}
+	const set = {};
+	const val = {
+		'background-color-high': bg,
+		'background-color-medium': mix(bg, fg, 0.04),
+		'text-color-highest': fg,
+		'text-color-high': fg,
+		'text-color-medium': mix(fg, bg, 1 - mutedKeep(fg, bg) / 100),
+		'text-color-low': mix(fg, bg, 0.55),
+		'border-color-low': alpha(fg, 0.2),
+		'border-color-medium': alpha(fg, 0.35),
+		'primary-color-high': link || S.primary,
+		'success-color-high': S.ok,
+		'warn-color-high': S.warn,
+		'error-color-high': S.err
+	};
+	val['on-primary-color'] = ink(val['primary-color-high'], bg);
+	val['on-success-color'] = ink(val['success-color-high'], bg);
+	val['on-warn-color'] = ink(val['warn-color-high'], bg);
+	val['on-error-color'] = ink(val['error-color-high'], bg);
+	TOKENS.forEach(function(k) {
+		if (!has[k])
+			set[k] = val[k];
+	});
+	/* the text-safe colours, from the EFFECTIVE tokens (the theme's where it has them and they can be read) */
+	const eff = function(k) { return (has[k] && tok(k)) || val[k]; };
+	const pp = {
+		'pp-bg': bg,
+		'pp-fg': 'var(--text-color-high, currentColor)',
+		'pp-dark': dark ? '1' : '0',
+		'pp-pole': dark ? 'rgb(255,255,255)' : 'rgb(0,0,0)',
+		'pp-ok-fg': safeText(eff('success-color-high'), bg),
+		'pp-warn-fg': safeText(eff('warn-color-high'), bg),
+		'pp-err-fg': safeText(eff('error-color-high'), bg),
+		'pp-info-fg': safeText(eff('primary-color-high'), bg),
+		'pp-muted-fg': mutedCss(mutedKeep(fg, bg))
+	};
+	return { set: set, pp: pp, dark: dark, bg: bg, fg: fg, reliable: true };
+}
+
+/* nothing could be read with confidence: CSS that needs no read — text in the colour it inherits (currentColor) or a mix of a
+ * semantic colour INTO it, so every text colour stays on the readable side of the theme's own text */
+function unreliable(has, S, dark) {
+	const cur = function(p) { return p >= 100 ? 'currentColor' : 'color-mix(in srgb, currentColor ' + p + '%, transparent)'; };
+	const sem = function(k, d) { return 'color-mix(in srgb, var(--' + k + ', ' + d + ') 60%, currentColor)'; };
+	const val = {
+		'background-color-high': 'transparent',
+		'background-color-medium': cur(4),
+		'text-color-highest': 'currentColor',
+		'text-color-high': 'currentColor',
+		'text-color-medium': cur(78),
+		'text-color-low': cur(45),
+		'border-color-low': cur(20),
+		'border-color-medium': cur(35),
+		'primary-color-high': S.primary,
+		'success-color-high': S.ok,
+		'warn-color-high': S.warn,
+		'error-color-high': S.err,
+		'on-primary-color': ink(S.primary, dark ? 'rgb(24,26,30)' : 'rgb(255,255,255)'),
+		'on-success-color': ink(S.ok, dark ? 'rgb(24,26,30)' : 'rgb(255,255,255)'),
+		'on-warn-color': ink(S.warn, dark ? 'rgb(24,26,30)' : 'rgb(255,255,255)'),
+		'on-error-color': ink(S.err, dark ? 'rgb(24,26,30)' : 'rgb(255,255,255)')
+	};
+	const set = {};
+	TOKENS.forEach(function(k) {
+		if (!has[k])
+			set[k] = val[k];
+	});
+	const pp = {
+		'pp-bg': has['background-color-high'] ? 'var(--background-color-high)' : (dark ? 'rgb(24,26,30)' : 'rgb(255,255,255)'),
+		'pp-fg': 'var(--text-color-high, currentColor)',
+		'pp-dark': dark ? '1' : '0',
+		'pp-pole': dark ? 'rgb(255,255,255)' : 'rgb(0,0,0)',
+		'pp-ok-fg': sem('success-color-high', S.ok),
+		'pp-warn-fg': sem('warn-color-high', S.warn),
+		'pp-err-fg': sem('error-color-high', S.err),
+		'pp-info-fg': sem('primary-color-high', S.primary),
+		'pp-muted-fg': mutedCss(78)
+	};
+	return { set: set, pp: pp, dark: dark, bg: null, fg: null, reliable: false };
+}
+
+/* a module's CSS, added ONCE: the first css(key, rules[, first]) appends <style> with the rules (first() runs just before — the
+ * adapter's adapt(), say), every later call with the same key does nothing; -> true the first time. One copy of the once-only
+ * style injection every view and tool carried (W909, W903 F19: 18 private injectStyle()s) */
+const cssKeys = {};
+function css(key, rules, first) {
+	if (cssKeys[key] || typeof document === 'undefined')
+		return false;
+	cssKeys[key] = true;
+	if (first)
+		first();
+	document.querySelector('head').appendChild(E('style', { 'type': 'text/css' }, rules));
+	return true;
+}
+
+function adapt() {
+	if (typeof document === 'undefined' || !document.head || !viewRoot())
+		return null;
+	if (!styleEl) {
+		styleEl = document.createElement('style');
+		styleEl.id = 'pp-theme-adapter';
+		styleEl.setAttribute('type', 'text/css');
+	}
+	/* measure with our rule OUT of the cascade, so a re-adaptation after a theme change never reads its own values */
+	if (styleEl.parentNode)
+		styleEl.parentNode.removeChild(styleEl);
+	const d = derive();
+	const decl = [];
+	Object.keys(d.set).forEach(function(k) { decl.push('--' + k + ':' + d.set[k]); });
+	Object.keys(d.pp).forEach(function(k) { decl.push('--' + k + ':' + d.pp[k]); });
+	styleEl.textContent = '#view, #modal_overlay { ' + decl.join('; ') + ' }';
+	styleEl.setAttribute('data-reliable', d.reliable ? '1' : '0');
+	document.head.appendChild(styleEl);
+	adapted = d;
+	if (!watching) {
+		watching = true;
+		watch(function() { adapt(); }, { global: true });
+	}
+	return d;
+}
+
+/* W739 (2026-10-09): the tokens of one page section (#view, the modal) are computed ONCE per task, not once per widget. Every
+ * call reads ~25 custom properties from getComputedStyle — a forced style recalculation right after the previous widget wrote
+ * its texts — and, for a token that does not parse (footstrap's color-mix()), appends a probe <span> into the widget: on the
+ * bench ~50 such calls per poll answer on Under the hood, which with footstrap's fs-fit observer froze the page 100-450 ms.
+ * The themes define these variables on :root only (bootstrap, footstrap: checked 2026-10-09) and our pages never redefine them,
+ * so every widget of a section reads the same values. Not memoised: a call without an element, or one whose background had
+ * to be read from the element's own ancestors (pageBg: the theme's background token unusable and no reliable adapter value).
+ * The memo is dropped at the next task (a theme switch is a later task: ppt.watch). */
+let tokMemo = null, tokPerEl = false;
+function tokens(el) {
+	const root = (el && el.isConnected && el.closest) ? (el.closest('#view, #modal_overlay') || document.body) : null;
+	if (root && tokMemo && tokMemo.has(root))
+		return tokMemo.get(root);
+	tokPerEl = false;
+	const t = tokensAt(el);
+	if (root && !tokPerEl) {
+		if (!tokMemo) {
+			tokMemo = new Map();
+			window.setTimeout(function() { tokMemo = null; }, 0);
+		}
+		tokMemo.set(root, t);
+	}
+	return t;
+}
+
+function tokensAt(el) {
+	if (!adapted)
+		adapt();
+	const t = {};
+	const host = hostOf(el);
+	const cs = getComputedStyle(host);
+	let honest = null;
+	/* a token's colour inside el: its substituted text when that parses (what the theme and our adapter rule mostly hold: a hex,
+	 * an rgb()), else a probe read (color-mix(), relative colours, currentColor) when the probe is honest; null when unknown */
+	const val = function(name) {
+		const raw = cs.getPropertyValue('--' + name).trim();
+		if (!raw)
+			return null;
+		const v = rgba(raw);
+		if (v)
+			return str(v);
+		if (honest === null)
+			honest = probeHonest(host);
+		return honest ? readColor(host, 'var(--' + name + ')') : null;
+	};
+	t.bg = val('background-color-high');
+	if (!t.bg || rgba(t.bg)[3] < 0.5) {
+		tokPerEl = !(adapted && adapted.reliable);
+		t.bg = tokPerEl ? pageBg(el) : adapted.bg;
+	}
+	const bgKnown = !!t.bg;
+	t.dark = bgKnown ? lum(t.bg) < 0.2 : darkHint();
+	const F = t.dark ?
+		{ fg: '#e8eaed', fg2: '#c4c7cc', muted: '#9aa0a6', faint: '#5f6368', border: '#3c4043', primary: '#8ab4f8', ok: '#81c995', warn: '#fdd663', err: '#f28b82' } :
+		{ fg: '#1f2328', fg2: '#3c4043', muted: '#5f6368', faint: '#9aa0a6', border: '#d0d7de', primary: '#1976d2', ok: '#2e7d32', warn: '#ef6c00', err: '#c62828' };
+	if (!bgKnown)
+		t.bg = t.dark ? 'rgb(24, 26, 30)' : 'rgb(255, 255, 255)';
+	const get = function(name, d) { return val(name) || str(rgba(d)); };
+	t.bg2 = over(get('background-color-medium', t.bg), t.bg);
+	t.fg = get('text-color-highest', F.fg);
+	t.fg2 = get('text-color-high', F.fg2);
+	/* muted TEXT (axis labels, gauge ends, the card's labels): the adapter's text-safe muted colour (currentColor faded, read
+	 * here as it renders inside el), composited over the background so a canvas gets an opaque colour (bootstrap's
+	 * --text-color-medium #808080 is 3.95:1 on white, #498) */
+	t.muted = val('pp-muted-fg') || val('text-color-medium');
+	t.muted = t.muted ? over(t.muted, t.bg) : str(rgba(F.muted));
+	t.faint = get('text-color-low', F.faint);
+	t.border = get('border-color-medium', F.border);
+	t.primary = get('primary-color-high', F.primary);
+	t.onPrimary = get('on-primary-color', '#fff');
+	t.ok = get('success-color-high', F.ok);
+	t.warn = get('warn-color-high', F.warn);
+	t.err = get('error-color-high', F.err);
+	t.info = t.primary;
+	t.okFg = val('pp-ok-fg') || safeText(t.ok, t.bg);
+	t.warnFg = val('pp-warn-fg') || safeText(t.warn, t.bg);
+	t.errFg = val('pp-err-fg') || safeText(t.err, t.bg);
+	t.infoFg = val('pp-info-fg') || safeText(t.primary, t.bg);
+	/* the last guard: page text that does not read on the page background (contrast < 3), or no background known, is a broken
+	 * input, not a design — the theme-independent set takes over for everything drawn as text, line or mark, so a diagram can
+	 * never come out in the background's own colour; t.reliable says which it was */
+	t.reliable = bgKnown && contrast(over(t.fg, t.bg), t.bg) >= 3 && contrast(t.muted, t.bg) >= 3;
+	if (!t.reliable) {
+		t.fg = F.fg; t.fg2 = F.fg2; t.muted = F.muted; t.faint = F.faint; t.border = F.border;
+		t.primary = t.info = F.primary; t.ok = F.ok; t.warn = F.warn; t.err = F.err;
+		t.okFg = safeText(F.ok, t.bg); t.warnFg = safeText(F.warn, t.bg); t.errFg = safeText(F.err, t.bg); t.infoFg = safeText(F.primary, t.bg);
+	}
+	t.mutedFg = t.muted;
+	const def = t.dark ? SERIES_DARK : SERIES_LIGHT;
+	t.series = def.map(function(c, i) { return (t.reliable && val('pp-series-' + i)) || str(rgba(c)); });
+	/* O-states, as pp_metrics' pon.state bands: O5 ok, O6/O7 error, O1-O4 the way there (a ramp of the primary), O0 faint */
+	t.state = { 0: t.faint, 1: alpha(t.primary, 0.30), 2: alpha(t.primary, 0.45), 3: alpha(t.primary, 0.60), 4: alpha(t.primary, 0.78),
+		5: t.ok, 6: t.err, 7: t.err };
+	t.alpha = alpha;
+	/* text on a filled colour c (an rgba over the page background `under`): near-black or near-white, whichever reads better */
+	t.ink = function(c, under) {
+		const x = over(c, under || t.bg);
+		return lum(x) > 0.36 ? 'rgb(24,26,30)' : 'rgb(255,255,255)';
+	};
+	return t;
+}
+
+function reducedMotion() {
+	return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+/* the page now on screen: footstrap's SPA router keeps this module across navigations and re-points L.env.dispatchpath */
+function pageKey() {
+	return (typeof L !== 'undefined' && L.env && L.env.dispatchpath || []).join('/');
+}
+
+/* opts.global: the watcher lives as long as the document (the adapter's own; the Overview card, built once). Otherwise it belongs
+ * to the page it was made on and disconnects itself at its first call after another page is shown (see pp_live.js: a dead
+ * page's watchers used to pile up on <html> with every SPA visit). */
+function watch(fn, opts) {
+	const key = (opts && opts.global) ? null : pageKey();
+	let stop = null;
+	const run = function() {
+		if (key !== null && key !== pageKey()) {
+			stop();
+			return;
+		}
+		fn();
+	};
+	const mo = new MutationObserver(run);
+	mo.observe(document.documentElement, { attributes: true, attributeFilter: [ 'data-darkmode', 'data-theme', 'class', 'style' ] });
+	const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+	if (mq && mq.addEventListener)
+		mq.addEventListener('change', run);
+	stop = function() {
+		mo.disconnect();
+		if (mq && mq.removeEventListener)
+			mq.removeEventListener('change', run);
+	};
+	return stop;
+}
+
+/* adapt as soon as the library loads (every view requires it through tools.gpon), so no first paint uses the #fff fallbacks */
+adapt();
+
+return baseclass.extend({
+	css: css,
+	adapt: adapt,
+	tokens: tokens,
+	watch: watch,
+	reducedMotion: reducedMotion,
+	alpha: alpha,
+	contrast: contrast,
+	safeText: safeText,
+	parse: parse
+});

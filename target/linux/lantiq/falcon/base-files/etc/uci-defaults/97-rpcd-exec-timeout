@@ -1,0 +1,20 @@
+#!/bin/sh
+#
+# 97-rpcd-exec-timeout — TASKS #568 (2026-10-07). rpcd SIGKILLs every program it runs for LuCI (`file exec`, i.e. fs.exec)
+# when its exec timeout expires. The feed's /etc/config/rpcd sets that to 30 s (`option timeout 30`, started as `rpcd -t 30`),
+# overriding rpcd's own compiled-in 120 s (RPC_EXEC_DEFAULT_TIMEOUT, include/rpcd/exec.h).
+#
+# WHY: LuCI's "Flash image" runs `/sbin/sysupgrade` through fs.exec, and its stage 1 — validate the image, build the config
+# backup, then `ubus call system sysupgrade` — must finish inside that budget; after the ubus call procd takes over and the
+# timeout no longer matters. On this SoC it did not: r621 on the live unit (one CPU, 11 MB available) was killed ~30 s in,
+# mid-backup — no flash write, no message, LuCI waiting for a reboot that never came. The kill takes only the sysupgrade
+# shell: its backup pipeline finished as an orphan and /tmp/sysupgrade.conffiles was left behind (the function deletes it on
+# every return). Measured on the spare (r624, SMP, idle): validate 6.1 s, of which our platform_check_image was 4.2 s
+# (0.55 s since #568, lib/upgrade/platform.sh) + backup 7.0 s, 4.9 s of it upstream's one-shell-per-init-script `enabled` loop.
+# 120 s is rpcd's built-in value. It bounds only how long a HUNG exec lives; the browser's own RPC timeout is 20 s
+# (rpc.js `L.env.rpctimeout ?? 20`) and fires first for anything that waits on a reply.
+# SCOPE: changes the value only while it is the feed default (30); a value the user set stays. A sysupgrade brings it back.
+[ "$(uci -q get rpcd.@rpcd[0].timeout)" = 30 ] || exit 0
+uci -q set rpcd.@rpcd[0].timeout=120
+uci -q commit rpcd
+exit 0

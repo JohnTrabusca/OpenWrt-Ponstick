@@ -1,0 +1,6283 @@
+{
+ "classes": {
+  "11": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "Expected type",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Sensed type",
+     "omcc_mask": 1023,
+     "prop": "R--A-------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "Auto detection config",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 4,
+     "name": "Ethernet loopback config",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Administrative state",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Operational state",
+     "omcc_mask": 1023,
+     "prop": "R--AO----E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 7,
+     "name": "Configuration ind",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Max frame size",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 9,
+     "name": "DTE or DCE ind",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Pause time",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 11,
+     "name": "Bridged or IP ind",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "ARC",
+     "omcc_mask": 1023,
+     "prop": "RW-AO------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "ARC interval",
+     "omcc_mask": 1023,
+     "prop": "RW--O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "PPPoE filter",
+     "omcc_mask": 1023,
+     "prop": "RW--O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Power control",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    }
+   ],
+   "flags": 32774,
+   "name": "PPTP Ethernet UNI",
+   "record": "0x46d2f8"
+  },
+  "130": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "TP ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Interwork TP ptr prio 0",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 3,
+     "name": "Interwork TP ptr prio 1",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 4,
+     "name": "Interwork TP ptr prio 2",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 5,
+     "name": "Interwork TP ptr prio 3",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 6,
+     "name": "Interwork TP ptr prio 4",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 7,
+     "name": "Interwork TP ptr prio 5",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 8,
+     "name": "Interwork TP ptr prio 6",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 9,
+     "name": "Interwork TP ptr prio 7",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 10,
+     "name": "Unmarked frame option",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 11,
+     "name": "DSCP to P-bit mapping",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 24
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Default P-bit marking",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 13,
+     "name": "TP type",
+     "omcc_mask": 1023,
+     "prop": "RWS-O-----Y",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "802.1p mapper service pro",
+   "record": "0x455130"
+  },
+  "131": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "OLT vendor id",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Equipment id",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 20
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Version",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 14
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "Time of day information",
+     "omcc_mask": 1020,
+     "prop": "RW--O--P---",
+     "size": 14
+    }
+   ],
+   "flags": 32768,
+   "name": "OLT-G",
+   "record": "0x469678"
+  },
+  "133": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Restore power timer reset",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Data shedding interval",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Voice shedding interval",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Video overlay shedding",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Video return shedding",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "DSL shedding interval",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "ATM shedding interval",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "CES shedding interval",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Frame shedding interval",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Sonet shedding interval",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "BF",
+     "n": 11,
+     "name": "Shedding status",
+     "omcc_mask": 1023,
+     "prop": "RW-AO------",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "ONU power shedding",
+   "record": "0x46b5e0"
+  },
+  "134": {
+   "attrs": [
+    {
+     "fmt": "BF",
+     "n": 1,
+     "name": "IP options",
+     "omcc_mask": 1023,
+     "prop": "RW--------Y",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "MAC address",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 6
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "ONT identifier",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "IP address",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 5,
+     "name": "Mask",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 6,
+     "name": "Gateway",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 7,
+     "name": "Primary DNS",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 8,
+     "name": "Secondary DNS",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 9,
+     "name": "Current address",
+     "omcc_mask": 1023,
+     "prop": "R--AO--P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 10,
+     "name": "Current mask",
+     "omcc_mask": 1023,
+     "prop": "R--AO--P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 11,
+     "name": "Current gateway",
+     "omcc_mask": 1023,
+     "prop": "R--AO--P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 12,
+     "name": "Current primary DNS",
+     "omcc_mask": 1023,
+     "prop": "R--AO--P-E-",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 13,
+     "name": "Current secondary DNS",
+     "omcc_mask": 1023,
+     "prop": "R--AO--P-E-",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 14,
+     "name": "Domain name",
+     "omcc_mask": 1023,
+     "prop": "R--A---P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 15,
+     "name": "Host name",
+     "omcc_mask": 1023,
+     "prop": "R--A---P-E-",
+     "size": 25
+    }
+   ],
+   "flags": 32768,
+   "name": "IP host config data",
+   "record": "0x4606c0"
+  },
+  "135": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Threshold data",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "ICMP errors",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "DNS errors",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "DHCP timeouts",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "IP address conflict",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Out of memory",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Internal error",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    }
+   ],
+   "flags": 32786,
+   "name": "IP host monitoring data",
+   "record": "0x461620"
+  },
+  "136": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Port id",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Protocol",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "TOS/diffserv",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "IP host pointer",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "TCP/UDP config data",
+   "record": "0x47b260"
+  },
+  "137": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "Security pointer",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Address pointer",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "Network Address",
+   "record": "0x47ac00"
+  },
+  "138": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Avail. protocols",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Protocol used",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Avail. config methods",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Config. method used",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Config. address pointer",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Config state",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Retrieve profile",
+     "omcc_mask": 1023,
+     "prop": "-W---------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 8,
+     "name": "Provile version",
+     "omcc_mask": 1023,
+     "prop": "-W-----P---",
+     "size": 25
+    }
+   ],
+   "flags": 0,
+   "name": "VOIP config data",
+   "record": "0x479f40"
+  },
+  "148": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Validation scheme",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Username 1",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Password",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "Realm",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 5,
+     "name": "Username 2",
+     "omcc_mask": 1023,
+     "prop": "RW--O--P---",
+     "size": 25
+    }
+   ],
+   "flags": 32768,
+   "name": "Authentication security",
+   "record": "0x47a5a0"
+  },
+  "157": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Number of parts",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Part 1",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Part 2",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "Part 3",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 5,
+     "name": "Part 4",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 6,
+     "name": "Part 5",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 7,
+     "name": "Part 6",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 8,
+     "name": "Part 7",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 9,
+     "name": "Part 8",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 10,
+     "name": "Part 9",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 11,
+     "name": "Part 10",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 12,
+     "name": "Part 11",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 13,
+     "name": "Part 12",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 14,
+     "name": "Part 13",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 15,
+     "name": "Part 14",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 16,
+     "name": "Part 15",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    }
+   ],
+   "flags": 32768,
+   "name": "Large string",
+   "record": "0x461d20"
+  },
+  "158": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "Command format",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Command",
+     "omcc_mask": 1023,
+     "prop": "-W-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "TBL",
+     "n": 3,
+     "name": "Reply table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 1
+    }
+   ],
+   "flags": 32769,
+   "name": "ONU remote debug",
+   "record": "0x46be58"
+  },
+  "160": {
+   "attrs": [
+    {
+     "fmt": "BF",
+     "n": 1,
+     "name": "Environmental sense",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "BF",
+     "n": 2,
+     "name": "Contact closure output",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 2
+    }
+   ],
+   "flags": 32770,
+   "name": "Equipment extension pkg",
+   "record": "0x459458"
+  },
+  "171": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "Association type",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "RX frame VLAN table max",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Input TPID",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Output TPID",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 5,
+     "name": "Downstream mode",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 6,
+     "name": "RX frame VLAN table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP---",
+     "size": 16
+    },
+    {
+     "fmt": "PTR",
+     "n": 7,
+     "name": "Associated ME ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "STR",
+     "n": 8,
+     "name": "DSCP to P-bit mapping",
+     "omcc_mask": 1023,
+     "prop": "RW--O--P---",
+     "size": 24
+    }
+   ],
+   "flags": 32768,
+   "name": "Extended VLAN conf data",
+   "record": "0x45ce88"
+  },
+  "2": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "MIB data sync",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "ONU data",
+   "record": "0x46a520"
+  },
+  "24": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "FCS errors",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Excessive collision",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Late collision counter",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Frames too long",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Buffer overflows on RX",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Buffer overflows on TX",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Single collision frame",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Multiple collision frame",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "SQE counter",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Deferred TX counter",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Internal MAC TX error",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Carrier sense error",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Alignment error counter",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 16,
+     "name": "Internal MAX RX error",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "Ethernet PMHD",
+   "record": "0x45a1e0"
+  },
+  "240": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "MAC switching mode",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Bridge port extension",
+   "record": "0x473058"
+  },
+  "241": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "time_of_day",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 7
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "start_of_ipvid",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    }
+   ],
+   "flags": 0,
+   "name": "ME241_0",
+   "record": "0x4736e0"
+  },
+  "242": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME242",
+   "record": "0x473d60"
+  },
+  "243": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME243",
+   "record": "0x4743e0"
+  },
+  "244": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME244",
+   "record": "0x474a60"
+  },
+  "245": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME245",
+   "record": "0x4750e0"
+  },
+  "246": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME246",
+   "record": "0x475760"
+  },
+  "247": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME247",
+   "record": "0x475de0"
+  },
+  "248": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME248",
+   "record": "0x476460"
+  },
+  "249": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME249",
+   "record": "0x476ae0"
+  },
+  "250": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME250",
+   "record": "0x477160"
+  },
+  "251": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME251",
+   "record": "0x4777e0"
+  },
+  "252": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME252",
+   "record": "0x477e60"
+  },
+  "253": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME253",
+   "record": "0x4784e0"
+  },
+  "254": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME254",
+   "record": "0x478b60"
+  },
+  "255": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "dummy",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 30
+    }
+   ],
+   "flags": 0,
+   "name": "ME255",
+   "record": "0x4791e0"
+  },
+  "256": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Vendor id",
+     "omcc_mask": 1023,
+     "prop": "R--A---P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Version",
+     "omcc_mask": 1023,
+     "prop": "R--A---P---",
+     "size": 14
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Serial number",
+     "omcc_mask": 1023,
+     "prop": "R--A---P---",
+     "size": 8
+    },
+    {
+     "fmt": "ENUM",
+     "n": 4,
+     "name": "Traffic management opt",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "VP/VC cc function option",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Battery backup",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Administrative state",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Operational state",
+     "omcc_mask": 1023,
+     "prop": "R--A-----E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "ONU survival time",
+     "omcc_mask": 1020,
+     "prop": "R--------E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 10,
+     "name": "Logical ONU ID",
+     "omcc_mask": 768,
+     "prop": "R--A---P---",
+     "size": 24
+    },
+    {
+     "fmt": "STR",
+     "n": 11,
+     "name": "Logical password",
+     "omcc_mask": 768,
+     "prop": "R--A---P---",
+     "size": 12
+    },
+    {
+     "fmt": "ENUM",
+     "n": 12,
+     "name": "Credentials status",
+     "omcc_mask": 768,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Ext TC options",
+     "omcc_mask": 512,
+     "prop": "R---O------",
+     "size": 2
+    }
+   ],
+   "flags": 32770,
+   "name": "ONU-G",
+   "record": "0x46ac78"
+  },
+  "257": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Equipment id",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 20
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "OMCC version",
+     "omcc_mask": 1023,
+     "prop": "R--A-------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Vendor product code",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 4,
+     "name": "Security capability",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 5,
+     "name": "Security mode",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Total priority queue num",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Total traffic scheduler",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 8,
+     "name": "Mode",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Total GEM port-ID number",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "SysUpTime",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Connectivity capability",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Current connect. mode",
+     "omcc_mask": 1023,
+     "prop": "RW--O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "QoS configuration flex",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Prio queue scale factor",
+     "omcc_mask": 1023,
+     "prop": "RW--O------",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "ONU2-G",
+   "record": "0x46c518"
+  },
+  "262": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Alloc-id",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Mode indicator",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "Policy",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "T-CONT",
+   "record": "0x46fa50"
+  },
+  "263": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "SR indication",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Total T-CONT number",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "GEM block length",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 4,
+     "name": "Piggyback DBA reporting",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Whole ONT DBA reporting",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "SF threshold",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "SD threshold",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "ARC",
+     "omcc_mask": 1023,
+     "prop": "RW-AO------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "ARC interval",
+     "omcc_mask": 1023,
+     "prop": "RW--O------",
+     "size": 1
+    },
+    {
+     "fmt": "SINT",
+     "n": 10,
+     "name": "Optical signal level",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Lower optical threshold",
+     "omcc_mask": 1023,
+     "prop": "RW--O-----Y",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Upper optical threshold",
+     "omcc_mask": 1023,
+     "prop": "RW--O-----Y",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "ONT response time",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 2
+    },
+    {
+     "fmt": "SINT",
+     "n": 14,
+     "name": "Transmit optical level",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 2
+    },
+    {
+     "fmt": "SINT",
+     "n": 15,
+     "name": "Lower transmit power thr",
+     "omcc_mask": 1023,
+     "prop": "RW--O-----Y",
+     "size": 1
+    },
+    {
+     "fmt": "SINT",
+     "n": 16,
+     "name": "Upper transmit power thr",
+     "omcc_mask": 1023,
+     "prop": "RW--O-----Y",
+     "size": 1
+    }
+   ],
+   "flags": 32774,
+   "name": "ANI-G",
+   "record": "0x4534c8"
+  },
+  "264": {
+   "attrs": [
+    {
+     "fmt": "BF",
+     "n": 1,
+     "name": "Config option status",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Administrative state",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Management capability",
+     "omcc_mask": 1020,
+     "prop": "R---O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Non-OMCI management id",
+     "omcc_mask": 1020,
+     "prop": "RW--O----E-",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "UNI-G",
+   "record": "0x471bc0"
+  },
+  "266": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "GEM port network CTP ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Interworking option",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 3,
+     "name": "Service profile ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 4,
+     "name": "Interworking TP ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "PPTP counter",
+     "omcc_mask": 1023,
+     "prop": "R---O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Operational state",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 7,
+     "name": "GAL profile ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 8,
+     "name": "GAL loopback config",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    }
+   ],
+   "flags": 32770,
+   "name": "GEM interworking TP",
+   "record": "0x45e990"
+  },
+  "267": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Lost packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Misinserted packets",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Received packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 5
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Received block",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 5
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Transmitted blocks",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 5
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Impaired blocks",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "GEM port PMHD",
+   "record": "0x45fe60"
+  },
+  "268": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Port id value",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "T-CONT ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "Direction",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 4,
+     "name": "Traffic manage ptr US",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 5,
+     "name": "Traffic desc prof ptr US",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "UNI counter",
+     "omcc_mask": 1023,
+     "prop": "R---O---NE-",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 7,
+     "name": "Priority queue ptr DS",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Encryption state",
+     "omcc_mask": 1023,
+     "prop": "R---O---NE-",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 9,
+     "name": "Traffic desc prof ptr DS",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 2
+    }
+   ],
+   "flags": 32770,
+   "name": "GEM port network CTP",
+   "record": "0x45f120"
+  },
+  "272": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Maximum GEM payload size",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "GAL Ethernet profile",
+   "record": "0x45e2d0"
+  },
+  "273": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Threshold value 1",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Threshold value 2",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Threshold value 3",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Threshold value 4",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Threshold value 5",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Threshold value 6",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Threshold value 7",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    }
+   ],
+   "flags": 32769,
+   "name": "Threshold data 1",
+   "record": "0x470100"
+  },
+  "274": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Threshold value 8",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Threshold value 9",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Threshold value 10",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Threshold value 11",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Threshold value 12",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Threshold value 13",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Threshold value 14",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 4
+    }
+   ],
+   "flags": 32769,
+   "name": "Threshold data 2",
+   "record": "0x470790"
+  },
+  "276": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Discarded frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "GAL Ethernet PMHD",
+   "record": "0x45dc40"
+  },
+  "277": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Queue config option",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Maximum queue size",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Allocated queue size",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Discard-block cntr reset",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Discarded-block thr",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Related port",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 4
+    },
+    {
+     "fmt": "PTR",
+     "n": 7,
+     "name": "Traffic scheduler ptr",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Weight",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Back pressure operation",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Back pressure time",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Back pressure occur thr",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Back pressure clear thr",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "STR",
+     "n": 13,
+     "name": "Packet drop queue thr",
+     "omcc_mask": 1020,
+     "prop": "RW--O--P---",
+     "size": 8
+    },
+    {
+     "fmt": "STR",
+     "n": 14,
+     "name": "Packet drop max_p",
+     "omcc_mask": 1020,
+     "prop": "RW--O--P---",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Queue drop w_q",
+     "omcc_mask": 1020,
+     "prop": "RW--O------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 16,
+     "name": "Drop precedence marking",
+     "omcc_mask": 1020,
+     "prop": "RW--O------",
+     "size": 1
+    }
+   ],
+   "flags": 32770,
+   "name": "Priority queue",
+   "record": "0x46e980"
+  },
+  "278": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "T-CONT ptr",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Traffic scheduler ptr",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "Policy",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Priority/weight",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Traffic scheduler",
+   "record": "0x4714f8"
+  },
+  "280": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "CIR",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "PIR",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "CBS",
+     "omcc_mask": 1020,
+     "prop": "RWS--------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "PBS",
+     "omcc_mask": 1020,
+     "prop": "RWS-O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "ENUM",
+     "n": 5,
+     "name": "Color mode",
+     "omcc_mask": 1020,
+     "prop": "RWS-O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 6,
+     "name": "Ingress color marking",
+     "omcc_mask": 1020,
+     "prop": "RWS-O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 7,
+     "name": "Egress color marking",
+     "omcc_mask": 1020,
+     "prop": "RWS-O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 8,
+     "name": "Meter type",
+     "omcc_mask": 1020,
+     "prop": "RWS-O----E-",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Traffic descriptor",
+   "record": "0x470e10"
+  },
+  "281": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "GEM port network CTP ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Interworking option",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 3,
+     "name": "Service profile ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 4,
+     "name": "Interworking TP ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "PPTP counter",
+     "omcc_mask": 1023,
+     "prop": "R---O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Operational state",
+     "omcc_mask": 1023,
+     "prop": "R--AO----E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "GAL profile ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "GAL loopback config",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 9,
+     "name": "IPv4 MC address table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP---",
+     "size": 12
+    },
+    {
+     "fmt": "TBL",
+     "n": 10,
+     "name": "IPv6 MC address table",
+     "omcc_mask": 768,
+     "prop": "RW--OUTP---",
+     "size": 24
+    }
+   ],
+   "flags": 32770,
+   "name": "Multicast GEM TP",
+   "record": "0x466e70"
+  },
+  "287": {
+   "attrs": [
+    {
+     "fmt": "TBL",
+     "n": 1,
+     "name": "ME type table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 2
+    },
+    {
+     "fmt": "TBL",
+     "n": 2,
+     "name": "Message type table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 1
+    }
+   ],
+   "flags": 32769,
+   "name": "OMCI",
+   "record": "0x469d00"
+  },
+  "288": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Name",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 25
+    },
+    {
+     "fmt": "TBL",
+     "n": 2,
+     "name": "Attributes table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "Access",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 4,
+     "name": "Alarms table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 5,
+     "name": "AVCs table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 1
+    },
+    {
+     "fmt": "BF",
+     "n": 6,
+     "name": "Actions",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "TBL",
+     "n": 7,
+     "name": "Instances table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 8,
+     "name": "Support",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    }
+   ],
+   "flags": 32769,
+   "name": "Managed Entity",
+   "record": "0x466448"
+  },
+  "289": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Name",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 25
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Size",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "Access",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 4,
+     "name": "Format",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Lower limit",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Upper limit",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "BF",
+     "n": 7,
+     "name": "Bit field",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "TBL",
+     "n": 8,
+     "name": "Code points table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 9,
+     "name": "Support",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    }
+   ],
+   "flags": 1,
+   "name": "Attribute",
+   "record": "0x453ca8"
+  },
+  "290": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Dot1x enable",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Action register",
+     "omcc_mask": 1023,
+     "prop": "-W---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Auth PAE state",
+     "omcc_mask": 1023,
+     "prop": "R---O---NE-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Backend auth state",
+     "omcc_mask": 1023,
+     "prop": "R---O---NE-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Admin ctrled dirs",
+     "omcc_mask": 1023,
+     "prop": "RW--O---NE-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Oper ctrled dirs",
+     "omcc_mask": 1023,
+     "prop": "R---O---NE-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Auth ctrled port status",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Quiet period",
+     "omcc_mask": 1023,
+     "prop": "RW--O---NE-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Server timeout period",
+     "omcc_mask": 1023,
+     "prop": "RW--O---NE-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Re-auth period",
+     "omcc_mask": 1023,
+     "prop": "R---O---NE-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Re-auth enabled",
+     "omcc_mask": 1023,
+     "prop": "R---O---NE-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Key Tx enabled",
+     "omcc_mask": 1023,
+     "prop": "RW--O---NE-",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Dot1X port ext pkg",
+   "record": "0x47d340"
+  },
+  "296": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Drop events",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Broadcast packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Multicast packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Undersize packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Fragments",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Jabbers",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Packets 64 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Packets 65 - 127 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Packets 128 - 256 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Packets 257 - 511 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Packets 512 - 1023 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 16,
+     "name": "Packets 1024 - 1518 octet",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "Ethernet PMHD 3",
+   "record": "0x45bca0"
+  },
+  "297": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Max ports",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Port list 1",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Port list 2",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "Port list 3",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 5,
+     "name": "Port list 4",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 6,
+     "name": "Port list 5",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 7,
+     "name": "Port list 6",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 8,
+     "name": "Port list 7",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 9,
+     "name": "Port list 8",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 16
+    }
+   ],
+   "flags": 32768,
+   "name": "Port mapping pkg",
+   "record": "0x46cbc0"
+  },
+  "298": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "Parent ME ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "TP type",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 3,
+     "name": "US unicast flood ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 4,
+     "name": "US broadcast rate ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS-O-----Y",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 5,
+     "name": "US multicast payload ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS-O-----Y",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "Dot1 rate limiter",
+   "record": "0x455810"
+  },
+  "299": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "MD level",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "MD name format",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "MD name 1",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "MD name 2",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "ENUM",
+     "n": 5,
+     "name": "MHF creation",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 6,
+     "name": "Sender ID permission",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Dot1ag maintenance domain",
+   "record": "0x455ea0"
+  },
+  "300": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "Associated ME ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "MA name format",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "MA name 1",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "MA name 2",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "ENUM",
+     "n": 5,
+     "name": "CCM interval",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 6,
+     "name": "Associated VLANs",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 24
+    },
+    {
+     "fmt": "ENUM",
+     "n": 7,
+     "name": "MHF creation",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 8,
+     "name": "Sender ID permission",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Dot1ag maint association",
+   "record": "0x456540"
+  },
+  "301": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "L2 type",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "CH level",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "CH MHF creation",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 4,
+     "name": "CH Snd ID perm",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 5,
+     "name": "Def MD lvl table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP-E-",
+     "size": 29
+    }
+   ],
+   "flags": 32768,
+   "name": "Dot1ag def MD level",
+   "record": "0x456c70"
+  },
+  "302": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "L2 pointer",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Layer 2 type",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 3,
+     "name": "MA pointer",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "MEP ID",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "BF",
+     "n": 5,
+     "name": "MEP control",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Primary VLAN",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Administrative state",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "CCM & LTM prio",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 9,
+     "name": "Egr ID",
+     "omcc_mask": 1023,
+     "prop": "RWS----P-E-",
+     "size": 8
+    },
+    {
+     "fmt": "STR",
+     "n": 10,
+     "name": "Peer MEP IDs",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 24
+    },
+    {
+     "fmt": "BF",
+     "n": 11,
+     "name": "ETH AIS control",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 12,
+     "name": "Fault alarm thr",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Alarm decl time",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Alarm clear time",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    }
+   ],
+   "flags": 32770,
+   "name": "Dot1ag MEP",
+   "record": "0x457300"
+  },
+  "303": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "MEP MAC addr",
+     "omcc_mask": 1023,
+     "prop": "R------P-E-",
+     "size": 6
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Fault state",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "HP Defect observed",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 1
+    },
+    {
+     "fmt": "BF",
+     "n": 4,
+     "name": "Current defects",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 5,
+     "name": "Err CCM table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 6,
+     "name": "Xcon CCM table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "CCM OOS cnt",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "CCM Tx cnt",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Unexp LTRs cnt",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "LBRs Tx cnt",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Next lb TXS ID",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Next lt TXS ID",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    }
+   ],
+   "flags": 32769,
+   "name": "Dot1ag MEP Status",
+   "record": "0x457a70"
+  },
+  "304": {
+   "attrs": [
+    {
+     "fmt": "TBL",
+     "n": 1,
+     "name": "RMEP 1 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 2,
+     "name": "RMEP 2 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 3,
+     "name": "RMEP 3 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 4,
+     "name": "RMEP 4 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 5,
+     "name": "RMEP 5 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 6,
+     "name": "RMEP 6 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 7,
+     "name": "RMEP 7 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 8,
+     "name": "RMEP 8 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 9,
+     "name": "RMEP 9 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 10,
+     "name": "RMEP 10 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 11,
+     "name": "RMEP 11 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 12,
+     "name": "RMEP 12 db table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 17
+    }
+   ],
+   "flags": 32769,
+   "name": "Dot1ag MEP CCM DB",
+   "record": "0x4580e0"
+  },
+  "305": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "L2 type",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 2,
+     "name": "MP status table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 18
+    },
+    {
+     "fmt": "TBL",
+     "n": 3,
+     "name": "Cfg err list table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 5
+    }
+   ],
+   "flags": 32768,
+   "name": "Dot1ag CFM stack",
+   "record": "0x458750"
+  },
+  "306": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "CID length",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "CID subtype",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "CID part 1",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "CID part 2",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "MA domain len",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 6,
+     "name": "MA domain 1",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 7,
+     "name": "MA domain 2",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "MA len",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 9,
+     "name": "MA 1",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 10,
+     "name": "MA 2",
+     "omcc_mask": 1023,
+     "prop": "RW-----P-E-",
+     "size": 25
+    }
+   ],
+   "flags": 32768,
+   "name": "Dot1ag CMI",
+   "record": "0x458dd0"
+  },
+  "309": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "IGMP version",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "IGMP function",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Immediate leave",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Upstream IGMP TCI",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 5,
+     "name": "Upstream IGMP tag ctrl",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Upstream IGMP rate",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 4
+    },
+    {
+     "fmt": "TBL",
+     "n": 7,
+     "name": "Dynamic ACL table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP---",
+     "size": 24
+    },
+    {
+     "fmt": "TBL",
+     "n": 8,
+     "name": "Static ACL table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP---",
+     "size": 24
+    },
+    {
+     "fmt": "TBL",
+     "n": 9,
+     "name": "Lost groups list table",
+     "omcc_mask": 1023,
+     "prop": "R---OUTP---",
+     "size": 10
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Robustness",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 11,
+     "name": "Querier IP address",
+     "omcc_mask": 1023,
+     "prop": "RWS-O--P-E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Query interval",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Query max response time",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Last member query int",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Unauth. join req. beh.",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 16,
+     "name": "Downstream IGMP/MC TCI",
+     "omcc_mask": 1023,
+     "prop": "RWS-O--P---",
+     "size": 3
+    }
+   ],
+   "flags": 32770,
+   "name": "Multicast oper profile",
+   "record": "0x467718"
+  },
+  "310": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "ME type",
+     "omcc_mask": 1023,
+     "prop": "RWS-------Y",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Multicast oper prof ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Max simultaneous groups",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Max multicast bandwidth",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Bandwidth enforcement",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "TBL",
+     "n": 6,
+     "name": "Service package table",
+     "omcc_mask": 768,
+     "prop": "RW--OUTP-E-",
+     "size": 20
+    }
+   ],
+   "flags": 32768,
+   "name": "Multicast subscriber conf",
+   "record": "0x468848"
+  },
+  "311": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "ME type",
+     "omcc_mask": 1023,
+     "prop": "RWS-------Y",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Current MC bandwidth",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Join msg counter",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Bandwidth exc counter",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 4
+    },
+    {
+     "fmt": "TBL",
+     "n": 5,
+     "name": "IPv4 Active group list",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 24
+    },
+    {
+     "fmt": "TBL",
+     "n": 6,
+     "name": "IPv6 Active group list",
+     "omcc_mask": 768,
+     "prop": "R---OUTP---",
+     "size": 58
+    }
+   ],
+   "flags": 32768,
+   "name": "Multicast subscriber mon",
+   "record": "0x468f68"
+  },
+  "312": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Corrected bytes",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Corrected code words",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Uncorrectable code words",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Total code words",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "FEC seconds",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 2
+    }
+   ],
+   "flags": 32778,
+   "name": "FEC PMHD",
+   "record": "0x45d5a0"
+  },
+  "321": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Drop events",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Broadcast packets",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Multicast packets",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "CRC errored packets",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Undersize packets",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Oversize packets",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Packets 64 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Packets 65 - 127 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Packets 128 - 255 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Packets 256 - 511 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Packets 512 - 1023 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 16,
+     "name": "Packets 1024 - 1518 octet",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "Ethernet frame PMHD DS",
+   "record": "0x459b08"
+  },
+  "322": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Drop events",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Broadcast packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Multicast packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "CRC errored packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Undersize packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Oversize packets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Packets 64 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Packets 65 - 127 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Packets 128 - 255 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Packets 256 - 511 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Packets 512 - 1023 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 16,
+     "name": "Packets 1024 - 1518 octet",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "Ethernet frame PMHD US",
+   "record": "0x45c340"
+  },
+  "329": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Administrative state",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Operational state",
+     "omcc_mask": 1023,
+     "prop": "R--AO----E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Interdomain name",
+     "omcc_mask": 1023,
+     "prop": "RW--O--P-E-",
+     "size": 25
+    },
+    {
+     "fmt": "PTR",
+     "n": 4,
+     "name": "TCP/UDP pointer",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 5,
+     "name": "IANA assigned port",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 2
+    }
+   ],
+   "flags": 32770,
+   "name": "Virtual Eth i/f point",
+   "record": "0x4798c0"
+  },
+  "334": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Control Block",
+     "omcc_mask": 1023,
+     "prop": "RWS----P---",
+     "size": 16
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Drop events",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Broadcast frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Multicast frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "CRC errored frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Undersize frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Oversize frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Frames 64 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Frames 65-127 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Frames 128-255 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Frames 256-511 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Frames 512-1023 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 16,
+     "name": "Frames 1024-1518 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    }
+   ],
+   "flags": 32786,
+   "name": "Ethernet Extended PMHD",
+   "record": "0x45a8c0"
+  },
+  "336": {
+   "attrs": [
+    {
+     "fmt": "BF",
+     "n": 1,
+     "name": "Pwr reduction mngmt cap",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Pwr reduction mngmt mode",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Itransinit",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Itxinit",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Max sleep interval",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Min aware interval",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Min active held interval",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Max sleep interval ext",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 8
+    }
+   ],
+   "flags": 0,
+   "name": "ONU dyn pwr mngmt ctrl",
+   "record": "0x47b8d8"
+  },
+  "341": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Transmitted GEM frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Received GEM frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Received payload bytes",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Transmitted payload bytes",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    }
+   ],
+   "flags": 32778,
+   "name": "GEM port network CTP PMHD",
+   "record": "0x45f7c0"
+  },
+  "343": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Doze time",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Cyclic sleep time",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Energy consumed",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "Energy consumption PMHD",
+   "record": "0x47bf68"
+  },
+  "347": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "IP options",
+     "omcc_mask": 1023,
+     "prop": "RW--------Y",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "MAC address",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 6
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "ONU identifier",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "IPv6 link local address",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 5,
+     "name": "IPv6 address",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 6,
+     "name": "Default router",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 7,
+     "name": "Primary DNS",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 8,
+     "name": "Secondary DNS",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 16
+    },
+    {
+     "fmt": "TBL",
+     "n": 9,
+     "name": "Current address table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 24
+    },
+    {
+     "fmt": "TBL",
+     "n": 10,
+     "name": "Current def router table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 16
+    },
+    {
+     "fmt": "TBL",
+     "n": 11,
+     "name": "Current DNS table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 16
+    },
+    {
+     "fmt": "STR",
+     "n": 12,
+     "name": "DUID",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 25
+    },
+    {
+     "fmt": "STR",
+     "n": 13,
+     "name": "On-link prefix",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 17
+    },
+    {
+     "fmt": "TBL",
+     "n": 14,
+     "name": "Curr on-link prfx tbl",
+     "omcc_mask": 1023,
+     "prop": "R----UTP-E-",
+     "size": 26
+    }
+   ],
+   "flags": 32768,
+   "name": "IPv6 Host Config data",
+   "record": "0x460e70"
+  },
+  "349": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "PoE capabilities",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Power pair pinout ctrl",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Operational state",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Power detection status",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Power class. status",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Power priority",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Invalid signature counter",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Power denied counter",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Overload counter",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Short counter",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "MPS absent cnt.",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "PsE class ctrl",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    }
+   ],
+   "flags": 0,
+   "name": "PoE Control",
+   "record": "0x47e880"
+  },
+  "425": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Control Block",
+     "omcc_mask": 1023,
+     "prop": "RWS----P---",
+     "size": 16
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Drop events",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Broadcast frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Multicast frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "CRC errored frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Undersize frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Oversize frames",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Frames 64 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Frames 65-127 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Frames 128-255 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Frames 256-511 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Frames 512-1023 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 16,
+     "name": "Frames 1024-1518 octets",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 8
+    }
+   ],
+   "flags": 32786,
+   "name": "Ethernet Extended PMHD 64",
+   "record": "0x45af60"
+  },
+  "45": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Spanning tree ind",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Learning ind",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Port bridging ind",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Priority",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Max age",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Hello time",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Forward delay",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Unknown MAC addr discard",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "MAC learning depth",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "MAC aging time",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 4
+    }
+   ],
+   "flags": 32768,
+   "name": "Bridge service profile",
+   "record": "0x465d00"
+  },
+  "46": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Bridge MAC address",
+     "omcc_mask": 1023,
+     "prop": "R------P-E-",
+     "size": 6
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Bridge priority",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 2
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Designated root",
+     "omcc_mask": 1023,
+     "prop": "R------P-E-",
+     "size": 8
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Root path cost",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Bridge port count",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Root port num",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Hello time",
+     "omcc_mask": 1023,
+     "prop": "R---O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Forward delay",
+     "omcc_mask": 1023,
+     "prop": "R---O----E-",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "Bridge config data",
+   "record": "0x462400"
+  },
+  "47": {
+   "attrs": [
+    {
+     "fmt": "PTR",
+     "n": 1,
+     "name": "Bridge id ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Port num",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "TP type",
+     "omcc_mask": 1023,
+     "prop": "RWS-------Y",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 4,
+     "name": "TP ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Port priority",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Port path cost",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Port spanning tree ind",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Encapsulation method",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "LAN FCS ind",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 10,
+     "name": "Port MAC address",
+     "omcc_mask": 1023,
+     "prop": "R---O--P-E-",
+     "size": 6
+    },
+    {
+     "fmt": "PTR",
+     "n": 11,
+     "name": "Outbound TD ptr",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "PTR",
+     "n": 12,
+     "name": "Inbound TD ptr",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "MAC learning depth",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Bridge port config data",
+   "record": "0x463a28"
+  },
+  "48": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Bridge root cost port",
+     "omcc_mask": 1023,
+     "prop": "R------P-E-",
+     "size": 24
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Port state",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Bridge port design data",
+   "record": "0x4640f8"
+  },
+  "49": {
+   "attrs": [
+    {
+     "fmt": "TBL",
+     "n": 1,
+     "name": "MAC filter table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP---",
+     "size": 8
+    }
+   ],
+   "flags": 32768,
+   "name": "Bridge port filter table",
+   "record": "0x464f08"
+  },
+  "5": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "Actual plug-in unit type",
+     "omcc_mask": 1023,
+     "prop": "R--A-------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Expected plug-in unit typ",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Expected port count",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "Expected equipment id",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 20
+    },
+    {
+     "fmt": "STR",
+     "n": 5,
+     "name": "Actual equipment id",
+     "omcc_mask": 1023,
+     "prop": "R--AO--P---",
+     "size": 20
+    },
+    {
+     "fmt": "PTR",
+     "n": 6,
+     "name": "Protection profile ptr",
+     "omcc_mask": 1023,
+     "prop": "R---O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 7,
+     "name": "Invoke protection switch",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "ARC",
+     "omcc_mask": 1023,
+     "prop": "RW-AO------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "ARC interval",
+     "omcc_mask": 1023,
+     "prop": "RW--O------",
+     "size": 1
+    }
+   ],
+   "flags": 32770,
+   "name": "Cardholder",
+   "record": "0x454340"
+  },
+  "50": {
+   "attrs": [
+    {
+     "fmt": "TBL",
+     "n": 1,
+     "name": "Bridge table",
+     "omcc_mask": 1023,
+     "prop": "R----UTP---",
+     "size": 8
+    }
+   ],
+   "flags": 32768,
+   "name": "Bridge port table data",
+   "record": "0x463170"
+  },
+  "51": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Learning entry discard",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "Bridge PMHD",
+   "record": "0x462a88"
+  },
+  "52": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Forwarded frame counter",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Delay exceeded discard",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "MTU exceeded discard",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Received frame counter",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Received and discarded",
+     "omcc_mask": 1023,
+     "prop": "R--------E-",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "Bridge port PMHD",
+   "record": "0x4655b8"
+  },
+  "53": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Administrative state",
+     "omcc_mask": 1023,
+     "prop": "RW-A-------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Interworking TP pointer",
+     "omcc_mask": 1023,
+     "prop": "RW--O------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "ARC",
+     "omcc_mask": 1023,
+     "prop": "RW-AO------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "ARC interval",
+     "omcc_mask": 1023,
+     "prop": "RW--O------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 5,
+     "name": "Impedance",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Transmission path",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "SINT",
+     "n": 7,
+     "name": "Rx gain",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "SINT",
+     "n": 8,
+     "name": "Tx gain",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "Operational state",
+     "omcc_mask": 1023,
+     "prop": "R--A-------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Hook state",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "POTS holdover time",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Nominal feed voltage",
+     "omcc_mask": 768,
+     "prop": "RW--O----E-",
+     "size": 1
+    }
+   ],
+   "flags": 32772,
+   "name": "PPTP POTS UNI",
+   "record": "0x46e170"
+  },
+  "6": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "Type",
+     "omcc_mask": 1023,
+     "prop": "R-S--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Number of ports",
+     "omcc_mask": 1023,
+     "prop": "R---O------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Serial number",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 8
+    },
+    {
+     "fmt": "STR",
+     "n": 4,
+     "name": "Version",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 14
+    },
+    {
+     "fmt": "STR",
+     "n": 5,
+     "name": "Vendor id",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Administrative state",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "Operational state",
+     "omcc_mask": 1023,
+     "prop": "R--AO------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 8,
+     "name": "Bridged or IP ind",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 9,
+     "name": "Equipment id",
+     "omcc_mask": 1023,
+     "prop": "R---O--P---",
+     "size": 20
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Card configuration",
+     "omcc_mask": 1023,
+     "prop": "RWS------E-",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 11,
+     "name": "Total T-CONT buffer num",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Total priority queue num",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Total traffic sched num",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Power shed override",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 4
+    }
+   ],
+   "flags": 32770,
+   "name": "Circuit pack",
+   "record": "0x454a28"
+  },
+  "65282": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "Control Mode",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Number of Trans Entries",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "VLAN Trans Table",
+     "omcc_mask": 1023,
+     "prop": "RWS----P---",
+     "size": 24
+    }
+   ],
+   "flags": 32768,
+   "name": "ZTE EMOP",
+   "record": "0x47e1e0"
+  },
+  "65528": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Operator ID",
+     "omcc_mask": 1023,
+     "prop": "R-S----P---",
+     "size": 4
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Loop Det Mgmt",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "Loop Port Down",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Loop Det Msg Freq",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "Loop Recovery Interval",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "TBL",
+     "n": 6,
+     "name": "Port/VLAN table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP---",
+     "size": 7
+    }
+   ],
+   "flags": 32770,
+   "name": "ONU Loop Detection",
+   "record": "0x47db28"
+  },
+  "65529": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Operator ID",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Specification version",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "ONU type",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Tx Power Supply Controls",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    }
+   ],
+   "flags": 0,
+   "name": "Capability",
+   "record": "0x47cc80"
+  },
+  "65530": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Operator ID",
+     "omcc_mask": 1023,
+     "prop": "RW-----P---",
+     "size": 4
+    },
+    {
+     "fmt": "STR",
+     "n": 2,
+     "name": "Logical ONU ID",
+     "omcc_mask": 1023,
+     "prop": "R--A---P---",
+     "size": 24
+    },
+    {
+     "fmt": "STR",
+     "n": 3,
+     "name": "Logical password",
+     "omcc_mask": 1023,
+     "prop": "R--A---P---",
+     "size": 12
+    },
+    {
+     "fmt": "ENUM",
+     "n": 4,
+     "name": "Credentials status",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    }
+   ],
+   "flags": 1,
+   "name": "LOID",
+   "record": "0x47c5f0"
+  },
+  "65531": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "IGMP version",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "IGMP function",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Immediate leave",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Upstream IGMP TCI",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 5,
+     "name": "Upstream IGMP tag ctrl",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "Upstream IGMP rate",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 4
+    },
+    {
+     "fmt": "TBL",
+     "n": 7,
+     "name": "Dynamic ACL table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP---",
+     "size": 30
+    },
+    {
+     "fmt": "TBL",
+     "n": 8,
+     "name": "Static ACL table",
+     "omcc_mask": 1023,
+     "prop": "RW---UTP---",
+     "size": 30
+    },
+    {
+     "fmt": "TBL",
+     "n": 9,
+     "name": "Lost groups list table",
+     "omcc_mask": 1023,
+     "prop": "R---OUTP---",
+     "size": 16
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "Robustness",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 11,
+     "name": "Querier IP address",
+     "omcc_mask": 1023,
+     "prop": "RW--O--P-E-",
+     "size": 16
+    },
+    {
+     "fmt": "UINT",
+     "n": 12,
+     "name": "Query interval",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 13,
+     "name": "Query max response time",
+     "omcc_mask": 1023,
+     "prop": "RWS-O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 14,
+     "name": "Last member query int",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 4
+    },
+    {
+     "fmt": "UINT",
+     "n": 15,
+     "name": "Unauth. join req. beh.",
+     "omcc_mask": 1023,
+     "prop": "RW--O----E-",
+     "size": 1
+    },
+    {
+     "fmt": "STR",
+     "n": 16,
+     "name": "Downstream IGMP/MC TCI",
+     "omcc_mask": 1023,
+     "prop": "RWS-O--P---",
+     "size": 3
+    }
+   ],
+   "flags": 32770,
+   "name": "Ext MC Oper Profile",
+   "record": "0x467f28"
+  },
+  "7": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "Version",
+     "omcc_mask": 1023,
+     "prop": "R------P---",
+     "size": 14
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "Is committed",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Is active",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "Is valid",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Software image",
+   "record": "0x46f3a0"
+  },
+  "78": {
+   "attrs": [
+    {
+     "fmt": "ENUM",
+     "n": 1,
+     "name": "US VLAN tagging op mode",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "US VLAN tag TCI value",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "ENUM",
+     "n": 3,
+     "name": "DS VLAN tagging op mode",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "ENUM",
+     "n": 4,
+     "name": "Association type",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 5,
+     "name": "Associated ME ptr",
+     "omcc_mask": 1023,
+     "prop": "RWS-O------",
+     "size": 2
+    }
+   ],
+   "flags": 32768,
+   "name": "VLAN tagging op config",
+   "record": "0x4729b0"
+  },
+  "79": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "IPv4 multicast filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 2,
+     "name": "IPv6 multicast filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "IPv4 broadcast filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 4,
+     "name": "RARP filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 5,
+     "name": "IPX filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 6,
+     "name": "NetBEUI filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 7,
+     "name": "AppleTalk filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 8,
+     "name": "Bridge MI filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 9,
+     "name": "ARP filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 10,
+     "name": "PPPoE filtering",
+     "omcc_mask": 1023,
+     "prop": "RW---------",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "Bridge port filter pre",
+   "record": "0x464788"
+  },
+  "83": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Administrative state",
+     "omcc_mask": 1023,
+     "prop": "RW-------E-",
+     "size": 1
+    }
+   ],
+   "flags": 32769,
+   "name": "PPTP LCT UNI",
+   "record": "0x46da28"
+  },
+  "84": {
+   "attrs": [
+    {
+     "fmt": "STR",
+     "n": 1,
+     "name": "VLAN filter list",
+     "omcc_mask": 1023,
+     "prop": "RWS----P---",
+     "size": 24
+    },
+    {
+     "fmt": "ENUM",
+     "n": 2,
+     "name": "Forward operation",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "Number of entries",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 1
+    }
+   ],
+   "flags": 32768,
+   "name": "VLAN tagging filter data",
+   "record": "0x472280"
+  },
+  "89": {
+   "attrs": [
+    {
+     "fmt": "UINT",
+     "n": 1,
+     "name": "Interval end time",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 1
+    },
+    {
+     "fmt": "PTR",
+     "n": 2,
+     "name": "Threshold data 1/2 id",
+     "omcc_mask": 1023,
+     "prop": "RWS--------",
+     "size": 2
+    },
+    {
+     "fmt": "UINT",
+     "n": 3,
+     "name": "PPPoE filtered frame",
+     "omcc_mask": 1023,
+     "prop": "R----------",
+     "size": 4
+    }
+   ],
+   "flags": 32778,
+   "name": "Ethernet PMHD 2",
+   "record": "0x45b600"
+  }
+ },
+ "md5": "5a40144bb68f036c68cf30a45bef1d79",
+ "source": "stock2 /opt/lantiq/bin/omcid"
+}

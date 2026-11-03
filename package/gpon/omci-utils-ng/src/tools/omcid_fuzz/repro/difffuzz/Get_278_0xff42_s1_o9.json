@@ -1,0 +1,26 @@
+{
+ "frames": [
+  {
+   "frame": "00014f0a0002000000000000000000000000000000000000000000000000000000000000000000000000002809127329",
+   "tci": 1,
+   "expect_reply": true,
+   "label": "MIBReset"
+  },
+  {
+   "frame": "0105490a0116ff4236390000000000000000000000000000000000000000000000000000000000000000002832b1abb2",
+   "tci": 261,
+   "expect_reply": true,
+   "label": "Get 278/0xff42"
+  }
+ ],
+ "target": {
+  "label": "Get 278/0xff42",
+  "act": 9,
+  "cls": 278,
+  "inst": 65346,
+  "stock2_result": 1,
+  "ours_result": 9,
+  "reply_differs": true,
+  "ioctls_differ": false
+ }
+}

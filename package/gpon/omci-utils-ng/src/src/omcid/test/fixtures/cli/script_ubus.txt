@@ -1,0 +1,62 @@
+# The ubus "network.interface" listener (TASKS #375, the external interfaces): ME 134 (IP host config data) current-address
+# AVCs on ifup, stock2's omcid vs ours in cli_xdiff's chroot (the "host" netdev is a dummy in the daemon's netns; the events are
+# published through the chroot's ubusd as netifd's `ubus send` would). Run from omci-utils-ng/:
+#   python3 src/omcid/test/cli_xdiff.py --script src/omcid/test/fixtures/cli/script_ubus.txt --ours build/mips/omcid_xdiff
+# test/omcid_test_cli.c (t_ifevent, t_ifevent_olt_flow) asserts the same counts and stock2's AVC bytes measured here.
+
+# ---- DHCP chosen by meads before any address; the address comes; the same again; other events
+meadg 134 0 9
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+meads 134 0 1 01
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+@netns ip addr add 192.0.2.5/24 dev host
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+meadg 134 0 9
+meadg 134 0 10
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+@ubus network.interface {"action":"ifdown","interface":"host"}
+@sleep 1
+@ubus network.interface {"action":"ifup","interface":"lan"}
+@sleep 1
+@ubus network.interface {"action":"ifup","interface":"wan"}
+@sleep 1
+@ubus network.other {"action":"ifup","interface":"host"}
+@sleep 1
+@netns ip addr del 192.0.2.5/24 dev host
+@netns ip addr add 198.51.100.7/16 dev host
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+meg 134 0
+meads 134 0 1 00
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+
+# ---- the REAL flow: the OLT enables DHCP by an OMCI Set (rmr, not meads) while an address is up; MIB reset; again
+@netns ip addr del 198.51.100.7/16 dev host
+@netns ip addr add 192.0.2.5/24 dev host
+rmr b4 01 48 0a 00 86 00 00 80 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+meadg 134 0 9
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+rmr b4 02 4f 0a 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@sleep 1
+rmr b4 03 48 0a 00 86 00 00 80 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+rmr b4 04 4f 0a 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@sleep 1
+meads 134 0 1 01
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1
+meads 134 0 1 00
+@netns ip addr del 192.0.2.5/24 dev host
+@netns ip addr add 192.0.2.6/24 dev host
+meads 134 0 1 01
+@ubus network.interface {"action":"ifup","interface":"host"}
+@sleep 1

@@ -1,0 +1,47 @@
+# hand_zte_pots.txt — the exec-diff feed for ME 53 PPTP POTS UNI and the ZTE ME 65282 (TASKS #375, 2026-10-15): no tester
+# session creates 65282 and none touches 53, so these frames are written by hand. Template: a voice one (--mib
+# alu_voice_1g_8q.ini: ME 53 0x0601 / 0x0602 beside UNI-G 264 0x0601 / 0x0602, PPTP Ethernet UNI 11 0x0101). Run it
+# at --omcc 162 (OMCC 0xA2: admin state 2 and the nominal feed voltage are valid) and at the default 160; with
+#   --ior c4140508.0=00000000000000400000000080000000 --ior c4140508.1=0000000100000040
+# (ext-VLAN entry 0 in use, entry 1 free with room for 64 rules: the driver model keeps no ext-VLAN objects, so without
+# them every GET answers max_vlans 0 and a translation with rows ends at 0x4438f0's "Too many VLAN translations");
+# or with --ext-vlan-state (the model keeps the ext-VLAN entries: the same rows reach the SET).
+# TCI ACTION CLASS INSTANCE [CONTENT-HEX]   (actions: 4 Create, 6 Delete, 8 Set, 9 Get, 18 Test)
+# ---- ME 53 ----
+0x5001  9    53 0x0601 fff0  # Get attrs 1-12
+0x5002  9    53 0x0601 0040  # Get attr 10 hook state (get hook 0x4224dc)
+0x5003  8    53 0x0601 30000105  # Set ARC 1 / interval 5 (update 0x4223c8 -> arc_interval_set)
+0x5004  9    53 0x0601 3000  # Get ARC / interval
+0x5005  8    53 0x0601 800001  # Set admin 1 (lock)
+0x5006  8    53 0x0601 800000  # Set admin 0 (unlock)
+0x5007  8    53 0x0601 800002  # Set admin 2: OMCC 0xA2 -> 0 + the pots_sd step (-> 1); OMCC 0xA0 -> 3 / 0x8000
+0x5008  9    53 0x0601 8000  # Get admin (1 after the step at 0xA2)
+0x5009  8    53 0x0601 800003  # Set admin 3 -> 3 / 0x8000 (validate 0x42259c)
+0x500a  8    53 0x0601 001032  # Set nominal feed voltage 50 (logged only; OMCC 0x300 attribute)
+0x500b  8    53 0x0601 008001  # Set op state (not writable) -> 9
+0x500c  8    53 0x0602 0f0001001020  # Set impedance / path / gains on 0x0602
+0x500d 18    53 0x0601 07  # Test (0x422380)
+0x500e  8   264 0x0601 400001  # UNI-G 0x0601 lock: the POTS leg warns only
+0x500f  8   264 0x0601 400000  # UNI-G 0x0601 unlock: the POTS UNI refreshed (@0x4248ee)
+0x5010  6    53 0x0601   # Delete 53 -> 2 (no Delete action)
+0x5011  9    53 0x0602 fff0  # Get attrs 1-12 of 0x0602
+# ---- ZTE 65282 behind a multicast subscriber ----
+0x5012  4    45 0x0001 0001008000140002000f0000000000012c  # Create MAC bridge 1
+0x5013  4    47 0x0101 0001010101010000000100000000  # Create bridge port 0x0101 -> PPTP 0x0101
+0x5014  4   309 0x0001 02000000640100000000020a0000010000007d00000064000000  # Create MC operations profile 1 (US control 1, DS control 0: the DS map stays free for the ZTE entry)
+0x5015  4   310 0x0101 00000100000000000000  # Create MC subscriber 0x0101 -> profile 1
+0x5016  4 65282 0x0001 0202006400c80fff123400000000000000000000000000000000  # Create ZTE 65282 #1: control 2, 2 rows (the 1-s timer refreshes 310)
+0x5017  9 65282 0x0001 c000  # Get control / n
+0x5018  9 65282 0x0001 2000  # Get the translation table
+0x5019  8 65282 0x0001 400000  # Set n 0 (control 2, no rows)
+0x501a  8 65282 0x0001 800001  # Set control 1 (two single rules)
+0x501b  8 65282 0x0001 800001  # Set control 1 again (unchanged: no timer)
+0x501c  8 65282 0x0001 800000  # Set control 0 (egress pair 0, 0)
+0x501d  8 65282 0x0001 c0000201  # Set control 2, n 1
+0x501e  4 65282 0x0002 0300000000000000000000000000000000000000000000000000  # Create 65282 #2 control 3 -> 3 / 0x8000
+0x501f  4 65282 0x0002 0107000000000000000000000000000000000000000000000000  # Create 65282 #2 n 7 -> 3 / 0x4000
+0x5020  6 65282 0x0001   # Delete 65282 #1
+0x5021  8   309 0x0001 0001022066  # Set 309 DS TCI (its own refresh; no ZTE ME now)
+0x5022  4 65282 0x0001 0100000000000000000000000000000000000000000000000000  # Create 65282 #1 again, control 1
+0x5023  6   310 0x0101   # Delete MC subscriber 0x0101 (its shutdown clears the ZTE DS entry)
+0x5024  6 65282 0x0001   # Delete 65282 #1

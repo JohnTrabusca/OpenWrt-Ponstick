@@ -1,0 +1,4 @@
+config 'nmea' 'message'
+	option 'format'	'1'	# 0:NMEA_GPZDA 1:NMEA_GPZDG
+	option 'time_offset'	'19'	# ignored when using NMEA_GPZDG
+	# #CLONE-DELTA(7.5.1 option names) TASKS #657 D3: gpe_tod_nmea_cfg_set's own parameter names (stock2: nmea_format)

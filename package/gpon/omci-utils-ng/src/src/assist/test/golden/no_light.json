@@ -1,0 +1,74 @@
+{
+ "applied_fixes": [],
+ "findings": [],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "MA5800-X7",
+  "known": true,
+  "vendor_id": "HWTC",
+  "vendor_name": "Huawei",
+  "version": "V100R019"
+ },
+ "recording": {
+  "available": true,
+  "held": null,
+  "reason": "not-registered",
+  "records": null
+ },
+ "refusals": [],
+ "stages": [
+  {
+   "code": "light.none",
+   "facts": {
+    "high_dbm": -8,
+    "los": true,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "monitor"
+   },
+   "id": "light",
+   "state": "err",
+   "text": "No light reaches the module. Check that the fibre is plugged in, clean and not sharply bent."
+  },
+  {
+   "code": "reg.wait_light",
+   "facts": {
+    "state": 1
+   },
+   "id": "registered",
+   "state": "wait",
+   "text": "Registration can only start once light reaches the module."
+  },
+  {
+   "code": "omci.wait_reg",
+   "facts": {},
+   "id": "omci",
+   "state": "wait",
+   "text": "The OLT sends the configuration once the module is registered."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}
