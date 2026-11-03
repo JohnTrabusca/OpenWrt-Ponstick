@@ -68,8 +68,10 @@
           "eeprom": "chip"
         }
       ],
-      "uboot_sha256": [],
-      "uboot_release": null,
+      "uboot_sha256": [
+        "c6c461ede9f5d9f3fd8117452a0e9c97e01bb29be40a9e4a2df4e9d39216a837"
+      ],
+      "uboot_release": "2015.04-lantiq-gpon-1.3.6.1",
       "mtdparts_k": [
         [
           256,
@@ -83,7 +85,7 @@
           64
         ]
       ],
-      "src": "DATA: the G-010S-A images' DTB partition table (3FE46398*: uboot 0x40000, uboot_env 0x80000, image0/image1 0x600000, configfs 0x100000, logfs 0x210000, ri/sfp/ribackup 0x10000; STICK_IDENTIFICATION.md §1.3). INFERENCE: that its U-Boot passes this map as mtdparts= — UNMEASURED, and no G-010S-A U-Boot is in the project (no hash: the board reads `likely` at best)"
+      "src": "DATA: the G-010S-A images' DTB partition table (3FE46398*: uboot 0x40000, uboot_env 0x80000, image0/image1 0x600000, configfs 0x100000, logfs 0x210000, ri/sfp/ribackup 0x10000; STICK_IDENTIFICATION.md §1.3). INFERENCE: that its U-Boot passes this map as mtdparts= — UNMEASURED, and no G-010S-A U-Boot is in the project (no hash: the board reads `likely` at best). DATA (2026-11-03): NOKIA-16MB, a G-010S-A 16 MiB flash dump (2022-02) — the sha256 of its first 256 KiB (the U-Boot partition, banner and env ver 'U-Boot 2015.04-lantiq-gpon-1.3.6.1 (Feb 07 2018 - 17:12:06)'). That unit's env passes the SPS map (256k,512k,7424k,8192k: a vendor 19.07 mod had been installed), so its U-Boot reads cig and its map sps — `conflicting`, both shown. Its laser is the board's files under gpon-stack-config usr/share/gpon/board/cig (gpon_board.sh decides by the U-Boot release)"
     }
   ],
   "marks": [

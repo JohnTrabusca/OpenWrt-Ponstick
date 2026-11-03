@@ -51,7 +51,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=omci-utils-ng
 PKG_VERSION:=1.0
-PKG_RELEASE:=29
+PKG_RELEASE:=30
 PKG_MAINTAINER:=Pedro Teixeira <pedroteixeira@metric4.io>
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE

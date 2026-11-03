@@ -13,9 +13,9 @@ static const struct sid_board_row SID_BOARDS[] = {
 	  { "Zyxel PMG3000-D20B" }, { "unknown" }, 1,
 	  { "60102688269c84da4e1a0d890f131ea533d5fb4aca0f29c6a7c26243508f556d" }, 1,
 	  { { 384, 64, 3648, 3648, 384, 64, 2624 } }, { 7 }, 1 },
-	{ "cig", "CIG (Nokia G-010S-A)", NULL,
+	{ "cig", "CIG (Nokia G-010S-A)", "2015.04-lantiq-gpon-1.3.6.1",
 	  { "Nokia G-010S-A" }, { "chip" }, 1,
-	  { NULL }, 0,
+	  { "c6c461ede9f5d9f3fd8117452a0e9c97e01bb29be40a9e4a2df4e9d39216a837" }, 1,
 	  { { 256, 512, 6144, 6144, 1024, 2112, 64, 64, 64 } }, { 9 }, 1 },
 };
 #define SID_NBOARDS (sizeof SID_BOARDS / sizeof SID_BOARDS[0])

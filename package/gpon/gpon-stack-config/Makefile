@@ -69,7 +69,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gpon-stack-config
 PKG_VERSION:=7.5.1
-PKG_RELEASE:=10
+PKG_RELEASE:=11
 PKG_MAINTAINER:=Pedro Teixeira <pedroteixeira@metric4.io>
 PKG_LICENSE:=proprietary
 
@@ -162,6 +162,13 @@ define Package/gpon-stack-config/install
 	# with W941).
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) ./files/usr/sbin/gpio_setup.sh $(1)/usr/sbin/
+	# One image for every board (Huawei MA5671A, Alcatel-Lucent / Nokia G-010S-P, Nokia G-010S-A): /etc holds the SPS board's
+	# files; /usr/share/gpon/board/<board>/ another board's, at their /etc paths — cig (the G-010S-A): its laser's goi_defaults,
+	# synce and calibration fallback. gpon_board.sh names the board (by its U-Boot), uci-defaults 98_gpon_board installs them.
+	$(INSTALL_DIR) $(1)/lib/functions
+	$(INSTALL_DATA) ./files/lib/functions/gpon_board.sh $(1)/lib/functions/
+	$(INSTALL_DIR) $(1)/usr/share/gpon
+	$(CP) ./files/usr/share/gpon/board $(1)/usr/share/gpon/
 endef
 
 $(eval $(call BuildPackage,gpon-stack-config))

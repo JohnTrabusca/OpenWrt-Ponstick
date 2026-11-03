@@ -1,0 +1,60 @@
+#!/bin/sh
+# 98_gpon_board — once per image (uci-defaults): the files that differ per board (/lib/functions/gpon_board.sh). The image ships
+# the SPS board's in /etc; a board that needs others has them under /usr/share/gpon/board/<board>/ at their /etc paths:
+#   cig (Nokia G-010S-A): etc/config/goi_defaults (its laser) and etc/config/synce (mode 255) — installed when the unit's copy
+#        is the image's own (/rom) or an earlier cig copy (its first line names it); an edited copy is kept, and said so;
+#        etc/config/goi_config and etc/optic/*.csv — the G-010S-A image's calibration, ONLY while the unit's own was never
+#        recovered from U-Boot (/etc/optic/.goi_recovered absent): /etc/init.d/gpon's recover_goi step then puts the unit's
+#        own over them, as on the vendor image
+# On an SPS board a cig copy left in /etc goes back to the image's own. Runs after 96_gpon_config_migrate (renamed options).
+# $IPKG_INSTROOT (empty on the unit) prefixes every path: the tests' seam, as in omng_say.sh.
+. "$IPKG_INSTROOT/lib/functions/omng_say.sh"
+. "$IPKG_INSTROOT/lib/functions/gpon_board.sh"
+
+R=$IPKG_INSTROOT
+MARK='# gpon board file: '
+board=$(gpon_board)
+
+# the unit's file $1 is the image's own (or there is none): on a RAM boot there is no /rom, and /etc IS the image
+from_image() {
+	[ ! -e "$R$1" ] || [ ! -d "$R/rom/etc" ] || cmp -s "$R$1" "$R/rom$1"
+}
+
+# install the board's copy of $1, saying so
+put() {
+	mkdir -p "$R${1%/*}"
+	cp -p "$src$1" "$R$1" && omng_say gpon_board "board $board: $1 installed from $src"
+}
+
+calibrated=0
+[ -e "$R/etc/optic/.goi_recovered" ] && calibrated=1
+
+src=$R/usr/share/gpon/board/$board
+if [ -d "$src" ]; then
+	for t in $(cd "$src" && find etc -type f); do
+		t=/$t
+		case "$t" in
+		/etc/config/goi_config|/etc/optic/*)
+			[ "$calibrated" = 0 ] && from_image "$t" && put "$t"
+			;;
+		*)
+			if from_image "$t" || head -n 1 "$R$t" | grep -q "^$MARK"; then
+				cmp -s "$R$t" "$src$t" || put "$t"
+			else
+				omng_say gpon_board "board $board: $t was edited on this unit and is kept; the board's own is $src$t" warn
+			fi
+			;;
+		esac
+	done
+fi
+
+# a board file of another board left in /etc (an overlay moved between units, or a wrong board_vendor since corrected)
+for t in /etc/config/goi_defaults /etc/config/synce; do
+	[ -e "$R$t" ] && [ -e "$R/rom$t" ] || continue
+	head -n 1 "$R$t" | grep -q "^$MARK" || continue
+	head -n 1 "$R$t" | grep -q "^$MARK$board " && continue
+	cp -p "$R/rom$t" "$R$t" && omng_say gpon_board "board $board: $t of another board replaced by the image's own"
+done
+
+omng_say gpon_board "board $board" info
+exit 0
