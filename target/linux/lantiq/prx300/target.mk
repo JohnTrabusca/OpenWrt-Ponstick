@@ -1,7 +1,7 @@
 ARCH:=mips
 SUBTARGET:=prx300
 BOARDNAME:=PRX300
-FEATURES+=ramdisk source-only
+FEATURES+=no-mips16 ramdisk source-only
 CPU_TYPE:=24kc
 
 define Target/Description

@@ -341,7 +341,10 @@ ifeq ($(DUMP),1)
       FEATURES += virtio
     endif
     ifneq ($(CONFIG_CPU_MIPS32_R2),)
-      FEATURES += mips16
+      # a subtarget whose cores lack the MIPS16e ASE lists no-mips16
+      ifeq ($(filter no-mips16,$(FEATURES)),)
+        FEATURES += mips16
+      endif
     endif
 
     # remove duplicates
