@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wackejohn <cao88yu@gmail.com>
+Date: Tue, 3 Nov 2026 13:54:33 +0800
+Subject: [PATCH 502/502] MIPS: uaccess: limit 32-bit user accesses at
+ TASK_SIZE, not KSEG0
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+TASK_SIZE_MAX, the end of user space access_ok() checks against, is KSEG0
+on 32-bit, which equals TASK_SIZE (0x80000000) everywhere — until a
+platform's spaces.h moves KSEG0 for EVA. The GRX500 / PRX300's 1 GB EVA
+layout puts it at 0x60000000 while user space still ends at 0x80000000, so
+every user address from 0x60000000 up failed access_ok(): the first execve
+returned -EFAULT writing the ELF tables to the stack below 0x7fff8000
+("/init exists but couldn't execute it (error -14)"). Use TASK_SIZE.
+
+No change elsewhere: KSEG0 and TASK_SIZE are both 0x80000000.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/mips/include/asm/uaccess.h | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/arch/mips/include/asm/uaccess.h b/arch/mips/include/asm/uaccess.h
+index c0cede273..2c5db532d 100644
+--- a/arch/mips/include/asm/uaccess.h
++++ b/arch/mips/include/asm/uaccess.h
+@@ -19,7 +19,8 @@
+ #ifdef CONFIG_32BIT
+ 
+ #define __UA_LIMIT 0x80000000UL
+-#define TASK_SIZE_MAX	KSEG0
++/* the user space end, not KSEG0: an EVA platform's spaces.h may put KSEG0 below it */
++#define TASK_SIZE_MAX	TASK_SIZE
+ 
+ #define __UA_ADDR	".word"
+ #define __UA_LA		"la"

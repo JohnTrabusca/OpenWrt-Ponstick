@@ -179,4 +179,9 @@ DEFAULT_SOC := falcon
 include falcon.mk
 endif
 
+ifeq ($(SUBTARGET),prx300)
+DEFAULT_SOC := prx300
+include prx300.mk
+endif
+
 $(eval $(call BuildImage))

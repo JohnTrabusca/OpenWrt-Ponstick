@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wackejohn <cao88yu@gmail.com>
+Date: Tue, 3 Nov 2026 13:30:29 +0800
+Subject: [PATCH 500/502] MIPS: let a platform's spaces.h relocate the kernel
+ segments
+
+addrspace.h defines KSEGX, CPHYSADDR, the CKSEGn/KSEGn address helpers and
+the KSEGn bases unconditionally, mach-generic/spaces.h CAC_BASE for 32-bit
+and pgtable-32.h VMALLOC_END. An EVA platform that moves its cached kernel
+segment (the Intel/MaxLinear GRX500 / PRX300 in its 1 GB EVA layout: lowmem
+at virtual 0x60000000 for physical 0x20000000) needs its own; addrspace.h
+includes <spaces.h> first, so guard each with #ifndef (KSEG for the block of
+bases), as the vendor 4.9 kernel does.
+
+No change for any existing platform: none defines these in its spaces.h.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/mips/include/asm/addrspace.h           | 23 +++++++++++++++++++++
+ arch/mips/include/asm/mach-generic/spaces.h |  2 ++
+ arch/mips/include/asm/pgtable-32.h          |  2 ++
+ 3 files changed, 27 insertions(+)
+
+diff --git a/arch/mips/include/asm/addrspace.h b/arch/mips/include/asm/addrspace.h
+index e2354e9b0..e8c048c88 100644
+--- a/arch/mips/include/asm/addrspace.h
++++ b/arch/mips/include/asm/addrspace.h
+@@ -45,7 +45,9 @@
+ /*
+  * Returns the kernel segment base of a given address
+  */
++#ifndef KSEGX
+ #define KSEGX(a)		((_ACAST32_(a)) & _ACAST32_(0xe0000000))
++#endif
+ 
+ /*
+  * Gives the size of each kernel segment
+@@ -55,7 +57,9 @@
+ /*
+  * Returns the physical address of a CKSEGx / XKPHYS address
+  */
++#ifndef CPHYSADDR
+ #define CPHYSADDR(a)		((_ACAST32_(a)) & 0x1fffffff)
++#endif
+ #define XPHYSADDR(a)		((_ACAST64_(a)) &			\
+ 				 _CONST64_(0x0000ffffffffffff))
+ 
+@@ -82,23 +86,41 @@
+ 
+ #else
+ 
++#ifndef CKSEG0ADDR
+ #define CKSEG0ADDR(a)		(CPHYSADDR(a) | KSEG0)
++#endif
++#ifndef CKSEG1ADDR
+ #define CKSEG1ADDR(a)		(CPHYSADDR(a) | KSEG1)
++#endif
++#ifndef CKSEG2ADDR
+ #define CKSEG2ADDR(a)		(CPHYSADDR(a) | KSEG2)
++#endif
++#ifndef CKSEG3ADDR
+ #define CKSEG3ADDR(a)		(CPHYSADDR(a) | KSEG3)
++#endif
+ 
+ /*
+  * Map an address to a certain kernel segment
+  */
++#ifndef KSEG0ADDR
+ #define KSEG0ADDR(a)		(CPHYSADDR(a) | KSEG0)
++#endif
++#ifndef KSEG1ADDR
+ #define KSEG1ADDR(a)		(CPHYSADDR(a) | KSEG1)
++#endif
++#ifndef KSEG2ADDR
+ #define KSEG2ADDR(a)		(CPHYSADDR(a) | KSEG2)
++#endif
++#ifndef KSEG3ADDR
+ #define KSEG3ADDR(a)		(CPHYSADDR(a) | KSEG3)
++#endif
+ 
+ /*
+  * Memory segments (32bit kernel mode addresses)
+  * These are the traditional names used in the 32-bit universe.
++ * A platform whose spaces.h relocates them (EVA) defines KSEG and its own.
+  */
++#ifndef KSEG
+ #define KUSEG			0x00000000
+ #define KSEG0			0x80000000
+ #define KSEG1			0xa0000000
+@@ -110,6 +132,7 @@
+ #define CKSEG1			0xa0000000
+ #define CKSEG2			0xc0000000
+ #define CKSEG3			0xe0000000
++#endif /* KSEG */
+ 
+ #endif
+ 
+diff --git a/arch/mips/include/asm/mach-generic/spaces.h b/arch/mips/include/asm/mach-generic/spaces.h
+index 6332b6cbf..cb79b5757 100644
+--- a/arch/mips/include/asm/mach-generic/spaces.h
++++ b/arch/mips/include/asm/mach-generic/spaces.h
+@@ -30,7 +30,9 @@
+ #endif /* __ASSEMBLER__ */
+ 
+ #ifdef CONFIG_32BIT
++#ifndef CAC_BASE
+ #define CAC_BASE		_AC(0x80000000, UL)
++#endif
+ #ifndef IO_BASE
+ #define IO_BASE			_AC(0xa0000000, UL)
+ #endif
+diff --git a/arch/mips/include/asm/pgtable-32.h b/arch/mips/include/asm/pgtable-32.h
+index 92b7591aa..7fed0b5c9 100644
+--- a/arch/mips/include/asm/pgtable-32.h
++++ b/arch/mips/include/asm/pgtable-32.h
+@@ -98,11 +98,13 @@ extern int add_temporary_entry(unsigned long entrylo0, unsigned long entrylo1,
+ #define PKMAP_END	((FIXADDR_START) & ~((LAST_PKMAP << PAGE_SHIFT)-1))
+ #define PKMAP_BASE	(PKMAP_END - PAGE_SIZE * LAST_PKMAP)
+ 
++#ifndef VMALLOC_END
+ #ifdef CONFIG_HIGHMEM
+ # define VMALLOC_END	(PKMAP_BASE-2*PAGE_SIZE)
+ #else
+ # define VMALLOC_END	(FIXADDR_START-2*PAGE_SIZE)
+ #endif
++#endif
+ 
+ #ifdef CONFIG_PHYS_ADDR_T_64BIT
+ #define pte_ERROR(e) \
