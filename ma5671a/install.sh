@@ -1,6 +1,6 @@
 #!/bin/sh
-# install.sh (v5, 2026-10-28) — THE one installer of Peter-Pon (OpenWrt) for a Lantiq Falcon GPON SFP stick (Huawei MA5671A,
-# Nokia/Alcatel-Lucent G-010S-P and relatives): run ON the stick, as root, from whatever it runs now:
+# install.sh (v5.1, 2026-11-03) — THE one installer of Peter-Pon (OpenWrt) for a Lantiq Falcon GPON SFP stick (Huawei MA5671A,
+# Nokia/Alcatel-Lucent G-010S-P, Nokia G-010S-A and relatives): run ON the stick, as root, from whatever it runs now:
 #
 #     sh /tmp/install.sh
 #
@@ -12,6 +12,14 @@
 #     choice) and reboots into it. The slot it runs from now is never touched: the closing text prints, with the real slot
 #     numbers, the command that goes back to the old firmware and the one that comes back to ours (`fw_setenv`, which every
 #     Falcon firmware we know ships as /usr/sbin/fw_setenv — and which this script needs anyway to install).
+# WHY v5.1 (2026-11-03, the Nokia G-010S-A; DATA: NOKIA-16MB, its 16 MiB flash dump): its U-Boot (2015.04) carries the same
+#   select_image as the Huawei / ALU envs, but boot_image = 'setenv boot_fail;run boot_image${c_img};' — v5 matched boot_image
+#   exactly and refused the stick. A G-010S-A that a vendor 19.07 mod has sysupgraded carries that mod's select_image instead
+#   (its /lib/upgrade/common.sh): c_img = next_active unless next_active is -1, and next_active != committed_image boots
+#   next_active ONCE and then the other slot — v5's model knew neither (it refused it too, its select_image matching no
+#   pattern). Since v5.1: both boot_image forms; that select_image, recognised byte for byte, modelled as written, with
+#   next_active planned = the free slot right after committed_image (config_onu's own slot switch writes the two together on a
+#   2015.04 U-Boot, is_nokia_device), and the way back prints both.
 # WHY v5 (user, 2026-10-28, TASKS #670): a tester flashed with v4's --trial, his stick booted ours, then went back to the old
 #   firmware because nobody "kept" it — an automatic revert reads as "the new firmware does not work". The boot-once trial
 #   (--trial / --commit, U-Boot's one-shot mailbox, our image's trial_boot service) is gone: every install commits, and prints
@@ -61,7 +69,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/libexec/omci-ng:/opt/lantiq/bin:$PATH
 export PATH
 
 ME=install
-VERSION=5
+VERSION=5.1
 LOCK=/tmp/ma5671a_flash.lock
 MARK=/tmp/ma5671a_mtd.done
 MLOG=/tmp/ma5671a_mtd.log
@@ -270,14 +278,21 @@ IMG_MD5=$(md5sum "$IMAGE" | cut -d' ' -f1)
 # The chain both the Huawei and the ALU envs carry (DATA): bootcmd='run flash_flash'; flash_flash='run select_image boot_image';
 # boot_image='run boot_image${c_img};'; select_image: c_img = committed_image (U-Boot's one-shot mailbox, magic_addr ==
 # magic_val -> c_img = *act_img_addr, is never armed by this script or our firmware), then a slot whose image<N>_is_valid is 0
-# is swapped for the other.
+# is swapped for the other. The Nokia G-010S-A (U-Boot 2015.04) carries the same chain, its boot_image clearing boot_fail first
+# (v5.1, DATA: NOKIA-16MB) — or, once a vendor 19.07 mod has sysupgraded it, SELECT_NA below (that mod's lib/upgrade/common.sh,
+# byte for byte): c_img = next_active, or committed_image while next_active is -1; a next_active other than committed_image is
+# booted ONCE, then both name the other slot; no validity swap.
+SELECT_NA='if test -n $committed_image ; then else setenv committed_image 0;saveenv;fi;if test -n $image0_is_valid ; then else setenv image0_is_valid 1;saveenv;fi;if test -n $image1_is_valid ; then else setenv image1_is_valid 0;saveenv;fi;if itest *${magic_addr} == ${magic_val} ; then if itest *${act_img_addr} == 0 ; then setenv next_active 0;fi;if itest *${act_img_addr} == 1 ; then setenv next_active 1;fi;mw ${magic_addr} 0x0;mw ${act_img_addr} 0x0;fi;if test $next_active = -1 ; then setenv c_img $committed_image;else setenv c_img $next_active;if test $next_active != $committed_image ;then if test $next_active = 0 ;then setenv next_active 1;setenv committed_image 1;else setenv next_active 0;setenv committed_image 0;fi;saveenv;fi;fi;setenv boot_fail 0;exit 0'
 BOOTCMD=$(getenv bootcmd); FLASH_FLASH=$(getenv flash_flash); SELECT=$(getenv select_image); BOOT_IMAGE=$(getenv boot_image)
-COMMITTED=$(getenv committed_image); V0=$(getenv image0_is_valid); V1=$(getenv image1_is_valid)
+COMMITTED=$(getenv committed_image); V0=$(getenv image0_is_valid); V1=$(getenv image1_is_valid); NA=$(getenv next_active)
 squash() { echo "$1" | sed 's/  */ /g; s/^ //; s/ $//; s/;$//'; }
-CHAIN_OK=1; CHAIN_WHY=""
+CHAIN_OK=1; CHAIN_WHY=""; SELKIND=std
 [ "$(squash "$FLASH_FLASH")" = "run select_image boot_image" ] || { CHAIN_OK=0; CHAIN_WHY="flash_flash='$FLASH_FLASH'"; }
-case "$(squash "$BOOT_IMAGE")" in 'run boot_image${c_img}') ;; *) CHAIN_OK=0; CHAIN_WHY="$CHAIN_WHY boot_image='$BOOT_IMAGE'";; esac
-case "$SELECT" in *'setenv c_img $committed_image'*'image0_is_valid'*'image1_is_valid'*) ;; *) CHAIN_OK=0; CHAIN_WHY="$CHAIN_WHY select_image has no committed_image/validity logic";; esac
+case "$(squash "$BOOT_IMAGE")" in 'run boot_image${c_img}'|'setenv boot_fail;run boot_image${c_img}') ;; *) CHAIN_OK=0; CHAIN_WHY="$CHAIN_WHY boot_image='$BOOT_IMAGE'";; esac
+if [ "$SELECT" = "$SELECT_NA" ]; then SELKIND=next_active
+else
+	case "$SELECT" in *'setenv c_img $committed_image'*'image0_is_valid'*'image1_is_valid'*) ;; *) CHAIN_OK=0; CHAIN_WHY="$CHAIN_WHY select_image has no committed_image/validity logic";; esac
+fi
 for v in boot_image0 boot_image1 "kernel${FREE}_from_sf"; do
 	if [ -z "$(getenv "$v")" ]; then CHAIN_OK=0; CHAIN_WHY="$CHAIN_WHY $v missing"; fi
 done
@@ -290,21 +305,28 @@ bootmode() {
 	esac
 }
 BOOTMODE=$(bootmode "$BOOTCMD")
-# predict(bootcmd-mode, committed, v0, v1) -> slot U-Boot boots ("?" = cannot tell)
+# predict(bootcmd-mode, committed, v0, v1, next_active) -> slot U-Boot boots ("?" = cannot tell)
 predict() {
 	case "$1" in fixed0) echo 0; return 0;; fixed1) echo 1; return 0;; chain) ;; *) echo "?"; return 0;; esac
 	if [ "$CHAIN_OK" != 1 ]; then echo "?"; return 0; fi
 	_c=$2
+	if [ "$SELKIND" = next_active ]; then
+		# an unset next_active makes c_img empty in U-Boot: nothing boots
+		case "$5" in 0|1) _c=$5 ;; -1) ;; *) echo "?"; return 0;; esac
+		case "$_c" in 0|1) echo "$_c" ;; *) echo "?" ;; esac
+		return 0
+	fi
 	case "$_c" in 0|1) ;; *) echo "?"; return 0;; esac
 	if [ "$3" = 0 ] && [ "$4" = 0 ]; then echo "?"; return 0; fi
 	if [ "$_c" = 0 ] && [ "$3" = 0 ]; then _c=1; elif [ "$_c" = 1 ] && [ "$4" = 0 ]; then _c=0; fi
 	echo "$_c"
 }
-NOW_NORMAL=$(predict "$BOOTMODE" "$COMMITTED" "$V0" "$V1")
+NOW_NORMAL=$(predict "$BOOTMODE" "$COMMITTED" "$V0" "$V1" "$NA")
 
 # ---------------------------------------------------------------- PLAN the env (applied only after the slot verifies)
 # Order matters: every prefix of the plan must leave a NORMAL boot on the running slot or on the verified new slot.
-#   bootcmd fix · validity · kernel size · mtdparts · committed_image=FREE LAST
+#   bootcmd fix · validity · kernel size · mtdparts · committed_image=FREE · (SELECT_NA) next_active=FREE LAST
+# (SELECT_NA with committed_image=FREE written and next_active still the running slot: that slot boots once, then both name FREE.)
 PLAN=""          # lines "name value"
 plan() { PLAN="$PLAN
 $1 $2"; }
@@ -333,8 +355,10 @@ for kv in "addmtdparts0 setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot
 done
 if [ "$COMMITTED" != "$FREE" ]; then plan committed_image "$FREE"; fi
 NEW_COMMITTED=$FREE
+NEW_NA=$NA
+if [ "$SELKIND" = next_active ] && [ "$NA" != "$FREE" ]; then plan next_active "$FREE"; NEW_NA=$FREE; fi
 WANT_NORMAL=$FREE
-AFTER_NORMAL=$(predict "$NEW_BOOTMODE" "$NEW_COMMITTED" "$NEW_V0" "$NEW_V1")
+AFTER_NORMAL=$(predict "$NEW_BOOTMODE" "$NEW_COMMITTED" "$NEW_V0" "$NEW_V1" "$NEW_NA")
 
 # the address our firmware will answer on (it adopts U-Boot's ip=, which boot_image<N> builds with addip)
 UBOOT_IPADDR=$(getenv ipaddr)
@@ -348,6 +372,7 @@ OUR_IP=${KEEP_IP:-192.168.1.1}
 echo "=================================================================="
 say "v$VERSION · kernel $(cut -d' ' -f3 /proc/version) · running slot image$RUN (from the kernel command line) · FREE slot $FREE_NAME -> $FREE_DEV (0x$FREE_SIZE_HEX)"
 say "U-Boot env: bootcmd='$BOOTCMD'  committed_image=${COMMITTED:-<unset>}  image0_is_valid=${V0:-?}  image1_is_valid=${V1:-?}"
+if [ "$SELKIND" = next_active ]; then say "  select_image: a vendor 19.07 mod's — next_active=${NA:-<unset>} decides (-1 = committed_image)"; fi
 case "$BOOTMODE" in fixed*) say "  ⚠ bootcmd boots image${BOOTMODE#fixed} directly and IGNORES committed_image — it becomes 'run flash_flash'";; esac
 [ "$COMMITTED" = "$RUN" ] || say "  ⚠ committed_image=$COMMITTED but the unit runs image$RUN — U-Boot did not follow committed_image"
 say "  next normal boot as the env stands now: image$NOW_NORMAL"
@@ -411,19 +436,23 @@ say "writing the U-Boot env (fw_setenv, each read back)..."
 echo "$PLAN" | { while read -r n v; do if [ -n "$n" ]; then setenv_rb "$n" "$v"; fi; done; } \
 	|| die 1 "an env write failed (see above) — $FREE_NAME holds our firmware; NOT rebooting. Stored now: bootcmd='$(getenv bootcmd)' committed_image=$(getenv committed_image)"
 BM=$(bootmode "$(getenv bootcmd)"); COMMITTED=$(getenv committed_image); V0=$(getenv image0_is_valid); V1=$(getenv image1_is_valid)
-[ "$(predict "$BM" "$COMMITTED" "$V0" "$V1")" = "$WANT_NORMAL" ] \
+NA=$(getenv next_active)
+[ "$(predict "$BM" "$COMMITTED" "$V0" "$V1" "$NA")" = "$WANT_NORMAL" ] \
 	|| die 1 "the stored env does not boot image$WANT_NORMAL normally — NOT rebooting. Send the maintainer this output."
 # the two ways back, with this stick's slot numbers (TASKS #670). fw_setenv is /usr/sbin/fw_setenv on our firmware and on every
 # Falcon firmware we know (the unpacked images: huawei, nokia, zyxel, oem, rel250925, stock2 — a bare name on each login PATH),
 # so both lines work on either firmware; on a firmware that keeps it elsewhere the line names the path this run used.
 case "$FW_SETENV" in /usr/sbin/fw_setenv|/usr/bin/fw_setenv|/sbin/fw_setenv|/bin/fw_setenv) FWS=fw_setenv; EITHER="each works on either firmware" ;;
 	*) FWS=$FW_SETENV; EITHER="on our firmware the command is plain fw_setenv" ;; esac
+# SELECT_NA: next_active decides, so each way back names it too (else U-Boot boots it once more and only then follows)
+BACK_OLD=""; BACK_OURS=""
+if [ "$SELKIND" = next_active ]; then BACK_OLD=" ; $FWS next_active $RUN"; BACK_OURS=" ; $FWS next_active $FREE"; fi
 cat <<EOF
 [$ME] ==================================================================
 [$ME] DONE: our firmware is in image$FREE and starts from now on. Rebooting; in ~2 minutes: ssh root@$OUR_IP
 [$ME] Your old firmware stays in image$RUN. Keep these two lines ($EITHER):
-[$ME]   start the old firmware from now on:  $FWS committed_image $RUN ; reboot
-[$ME]   start our firmware from now on:      $FWS image${FREE}_is_valid 1 ; $FWS committed_image $FREE ; reboot
+[$ME]   start the old firmware from now on:  $FWS committed_image $RUN$BACK_OLD ; reboot
+[$ME]   start our firmware from now on:      $FWS image${FREE}_is_valid 1 ; $FWS committed_image $FREE$BACK_OURS ; reboot
 [$ME] Our firmware never answers? Serial console, at the FALCON => prompt: run boot_image$RUN — then the first line.
 [$ME] ==================================================================
 EOF

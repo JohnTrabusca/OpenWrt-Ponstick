@@ -17,8 +17,9 @@ gpon_board() {
 	v=$(fw_printenv -n ver 2>/dev/null)
 	# (busybox tr here has no [:print:] class: FEATURE_TR_CLASSES is off)
 	[ -n "$v" ] || v=$(dd if=/dev/mtd0 bs=64k count=4 2>/dev/null | tr -c ' -~' '\n' | grep 'U-Boot 20' | head -n 1)
+	# config_onu's is_nokia_device() rule (asc0 = 3, next_active), the one definition: the release names 2015.04
 	case "$v" in
-	*"U-Boot 2015.04-lantiq-gpon-1.3."*) echo cig ;;
+	*2015.04*) echo cig ;;
 	*) echo sps ;;
 	esac
 }
