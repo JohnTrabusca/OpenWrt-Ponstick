@@ -1,0 +1,302 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wackejohn <cao88yu@gmail.com>
+Date: Tue, 3 Nov 2026 16:08:23 +0800
+Subject: [PATCH] watchdog: add the GRX500 / PRX300 GIC watchdog
+
+The GRX500 family's watchdog is CPU 0's MIPS GIC local watchdog timer,
+with the RCU turning its reset into a chip reset. U-Boot starts it in
+second-countdown mode at 2^32 CPU cycles, so a kernel without a driver
+is reset about 21 s after U-Boot's last ping.
+
+Add the GIC_Vx_WD_{CONFIG0,COUNT0,INITIAL0} accessors, a watchdog-core
+driver that adopts the running timer, the PRX126 DT node and the
+defconfig entries. Register layout from the vendor 4.9 kernel's
+grx500_wdt.c.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/mips/boot/dts/lantiq/prx126.dts |   7 ++
+ arch/mips/configs/prx126_defconfig   |   2 +
+ arch/mips/include/asm/mips-gic.h     |  17 +++
+ drivers/watchdog/Kconfig             |  10 ++
+ drivers/watchdog/Makefile            |   1 +
+ drivers/watchdog/grx500_wdt.c        | 178 +++++++++++++++++++++++++++
+ 6 files changed, 215 insertions(+)
+ create mode 100644 drivers/watchdog/grx500_wdt.c
+
+diff --git a/arch/mips/boot/dts/lantiq/prx126.dts b/arch/mips/boot/dts/lantiq/prx126.dts
+index c37fface4..8327b847b 100644
+--- a/arch/mips/boot/dts/lantiq/prx126.dts
++++ b/arch/mips/boot/dts/lantiq/prx126.dts
+@@ -64,6 +64,13 @@ ssx4clk: clock-ssx4 {
+ 		clock-output-names = "ssx4";
+ 	};
+ 
++	/* CPU 0's GIC local watchdog timer, counting the CPU clock; U-Boot starts it */
++	watchdog {
++		compatible = "lantiq,grx500-wdt";
++		clocks = <&cpuclk>;
++		lantiq,rcu = <&rcu>;
++	};
++
+ 	cpu_intc: interrupt-controller {
+ 		compatible = "mti,cpu-interrupt-controller";
+ 		interrupt-controller;
+diff --git a/arch/mips/configs/prx126_defconfig b/arch/mips/configs/prx126_defconfig
+index 0c21b7cff..14a0f37b3 100644
+--- a/arch/mips/configs/prx126_defconfig
++++ b/arch/mips/configs/prx126_defconfig
+@@ -39,3 +39,5 @@ CONFIG_TMPFS=y
+ CONFIG_PRINTK_TIME=y
+ CONFIG_MAGIC_SYSRQ=y
+ CONFIG_EARLY_PRINTK=y
++CONFIG_WATCHDOG=y
++CONFIG_GRX500_WDT=y
+diff --git a/arch/mips/include/asm/mips-gic.h b/arch/mips/include/asm/mips-gic.h
+index fd9da5e3b..812c91ad2 100644
+--- a/arch/mips/include/asm/mips-gic.h
++++ b/arch/mips/include/asm/mips-gic.h
+@@ -285,6 +285,23 @@ GIC_VX_ACCESSOR_RW(32, 0x080, other)
+ GIC_VX_ACCESSOR_RO(32, 0x088, ident)
+ #define GIC_VX_IDENT_VPNUM		GENMASK(5, 0)
+ 
++/* GIC_Vx_WD_CONFIG0 - Configure the local watchdog timer */
++GIC_VX_ACCESSOR_RW(32, 0x090, wd_config0)
++#define GIC_VX_WD_CONFIG0_START		BIT(0)
++#define GIC_VX_WD_CONFIG0_TYPE		GENMASK(2, 1)
++#define  GIC_VX_WD_CONFIG0_TYPE_ONE_TRIP	0
++#define  GIC_VX_WD_CONFIG0_TYPE_SECOND_COUNTDOWN 1
++#define  GIC_VX_WD_CONFIG0_TYPE_PIT		2
++#define GIC_VX_WD_CONFIG0_NWAIT		BIT(5)
++#define GIC_VX_WD_CONFIG0_INTR		BIT(6)
++#define GIC_VX_WD_CONFIG0_RESET		BIT(7)
++
++/* GIC_Vx_WD_COUNT0 - The local watchdog timer's count */
++GIC_VX_ACCESSOR_RO(32, 0x094, wd_count0)
++
++/* GIC_Vx_WD_INITIAL0 - The local watchdog timer's initial count */
++GIC_VX_ACCESSOR_RW(32, 0x098, wd_initial0)
++
+ /* GIC_Vx_COMPARE - Value to compare with GIC_SH_COUNTER */
+ GIC_VX_ACCESSOR_RW(64, 0x0a0, compare)
+ 
+diff --git a/drivers/watchdog/Kconfig b/drivers/watchdog/Kconfig
+index 05008d937..0a5c4dfe1 100644
+--- a/drivers/watchdog/Kconfig
++++ b/drivers/watchdog/Kconfig
+@@ -1974,6 +1974,16 @@ config LANTIQ_WDT
+ 	help
+ 	  Hardware driver for the Lantiq SoC Watchdog Timer.
+ 
++config GRX500_WDT
++	tristate "Lantiq GRX500 / PRX300 GIC watchdog"
++	depends on SOC_GRX500 || (MIPS_GIC && COMPILE_TEST)
++	select MFD_SYSCON
++	select WATCHDOG_CORE
++	help
++	  Hardware driver for the watchdog of the GRX500 family (GRX350/550,
++	  PRX300): CPU 0's MIPS GIC local watchdog timer, which the RCU
++	  turns into a chip reset.
++
+ config LOONGSON1_WDT
+ 	tristate "Loongson1 SoC hardware watchdog"
+ 	depends on MACH_LOONGSON32 || COMPILE_TEST
+diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
+index b680e4d3c..dafdbf48d 100644
+--- a/drivers/watchdog/Makefile
++++ b/drivers/watchdog/Makefile
+@@ -178,6 +178,7 @@ obj-$(CONFIG_TXX9_WDT) += txx9wdt.o
+ obj-$(CONFIG_OCTEON_WDT) += octeon-wdt.o
+ octeon-wdt-y := octeon-wdt-main.o octeon-wdt-nmi.o
+ obj-$(CONFIG_LANTIQ_WDT) += lantiq_wdt.o
++obj-$(CONFIG_GRX500_WDT) += grx500_wdt.o
+ obj-$(CONFIG_LOONGSON1_WDT) += loongson1_wdt.o
+ obj-$(CONFIG_RALINK_WDT) += rt2880_wdt.o
+ obj-$(CONFIG_IMGPDC_WDT) += imgpdc_wdt.o
+diff --git a/drivers/watchdog/grx500_wdt.c b/drivers/watchdog/grx500_wdt.c
+new file mode 100644
+index 000000000..1a56b5e14
+--- /dev/null
++++ b/drivers/watchdog/grx500_wdt.c
+@@ -0,0 +1,178 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * GRX500 family (GRX350/550, PRX300) watchdog: CPU 0's GIC local watchdog
++ * timer, whose reset the RCU turns into a chip reset.
++ *
++ * The timer runs in second-countdown mode, as the vendor's U-Boot and
++ * kernel run it: the first countdown raises the (unused) local interrupt,
++ * the second resets. One countdown is at most 2^32 cycles of the CPU clock
++ * (10.7 s at 400 MHz), so the hardware timeout is at most twice that and
++ * the watchdog core pings in between for longer timeouts.
++ *
++ * Register layout from the vendor 4.9 kernel's grx500_wdt.c.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/clk.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/smp.h>
++#include <linux/watchdog.h>
++
++#include <asm/mips-cps.h>
++
++#define RCU_IAP_WDT_RST_STAT	0x0014
++#define  RCU_WDT_RST_STAT	BIT(31)
++#define RCU_IAP_WDT_RST_EN	0x0050
++#define  RCU_WDT_RST_EN_ALL	GENMASK(3, 0)
++
++#define GRX500_WDT_CPU		0
++#define GRX500_WDT_DEFAULT	15	/* seconds */
++
++static bool nowayout = WATCHDOG_NOWAYOUT;
++module_param(nowayout, bool, 0);
++MODULE_PARM_DESC(nowayout, "Watchdog cannot be stopped once started (default="
++		 __MODULE_STRING(WATCHDOG_NOWAYOUT) ")");
++
++struct grx500_wdt {
++	struct watchdog_device wdd;
++	unsigned long rate;
++};
++
++/* the timer is local to a VPE: touch CPU 0's from CPU 0 */
++static void grx500_wdt_stop_local(void *unused)
++{
++	u32 cfg = read_gic_vl_wd_config0();
++
++	write_gic_vl_wd_config0(cfg & ~GIC_VX_WD_CONFIG0_START);
++}
++
++static void grx500_wdt_start_local(void *data)
++{
++	struct grx500_wdt *wdt = data;
++	u64 cycles = div_u64((u64)wdt->rate * wdt->wdd.timeout, 2);
++
++	write_gic_vl_wd_config0(0);
++	write_gic_vl_wd_initial0(min_t(u64, cycles, U32_MAX));
++	write_gic_vl_wd_config0(FIELD_PREP(GIC_VX_WD_CONFIG0_TYPE,
++					   GIC_VX_WD_CONFIG0_TYPE_SECOND_COUNTDOWN) |
++				GIC_VX_WD_CONFIG0_NWAIT | GIC_VX_WD_CONFIG0_START);
++}
++
++static int grx500_wdt_start(struct watchdog_device *wdd)
++{
++	struct grx500_wdt *wdt = watchdog_get_drvdata(wdd);
++
++	return smp_call_function_single(GRX500_WDT_CPU, grx500_wdt_start_local, wdt, 1);
++}
++
++static int grx500_wdt_stop(struct watchdog_device *wdd)
++{
++	return smp_call_function_single(GRX500_WDT_CPU, grx500_wdt_stop_local, NULL, 1);
++}
++
++static int grx500_wdt_set_timeout(struct watchdog_device *wdd, unsigned int timeout)
++{
++	wdd->timeout = timeout;
++	if (watchdog_active(wdd) || watchdog_hw_running(wdd))
++		return grx500_wdt_start(wdd);
++	return 0;
++}
++
++static const struct watchdog_info grx500_wdt_info = {
++	.options = WDIOF_SETTIMEOUT | WDIOF_KEEPALIVEPING | WDIOF_MAGICCLOSE |
++		   WDIOF_CARDRESET,
++	.identity = "GRX500 GIC watchdog",
++};
++
++static const struct watchdog_ops grx500_wdt_ops = {
++	.owner = THIS_MODULE,
++	.start = grx500_wdt_start,
++	.stop = grx500_wdt_stop,
++	.set_timeout = grx500_wdt_set_timeout,
++};
++
++static int grx500_wdt_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct regmap *rcu;
++	struct grx500_wdt *wdt;
++	struct clk *clk;
++	u32 stat;
++	int ret;
++
++	if (!mips_gic_present())
++		return -ENODEV;
++
++	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
++	if (!wdt)
++		return -ENOMEM;
++
++	rcu = syscon_regmap_lookup_by_phandle(dev->of_node, "lantiq,rcu");
++	if (IS_ERR(rcu))
++		return dev_err_probe(dev, PTR_ERR(rcu), "no RCU\n");
++
++	clk = devm_clk_get_enabled(dev, NULL);
++	if (IS_ERR(clk))
++		return dev_err_probe(dev, PTR_ERR(clk), "no clock\n");
++	wdt->rate = clk_get_rate(clk);
++	if (!wdt->rate)
++		return -EINVAL;
++
++	wdt->wdd.info = &grx500_wdt_info;
++	wdt->wdd.ops = &grx500_wdt_ops;
++	wdt->wdd.parent = dev;
++	wdt->wdd.min_timeout = 1;
++	wdt->wdd.max_hw_heartbeat_ms = div_u64(2000ULL * U32_MAX, wdt->rate);
++	wdt->wdd.timeout = GRX500_WDT_DEFAULT;
++	watchdog_init_timeout(&wdt->wdd, 0, dev);
++	watchdog_set_nowayout(&wdt->wdd, nowayout);
++	watchdog_stop_on_reboot(&wdt->wdd);
++	watchdog_set_drvdata(&wdt->wdd, wdt);
++
++	if (!regmap_read(rcu, RCU_IAP_WDT_RST_STAT, &stat) && (stat & RCU_WDT_RST_STAT))
++		wdt->wdd.bootstatus = WDIOF_CARDRESET;
++
++	/* U-Boot leaves the timer running: keep it fed until userspace takes over */
++	if (read_gic_vl_wd_config0() & GIC_VX_WD_CONFIG0_START) {
++		ret = grx500_wdt_start(&wdt->wdd);
++		if (ret)
++			return ret;
++		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
++	}
++
++	/* route the timer's reset to the chip */
++	ret = regmap_set_bits(rcu, RCU_IAP_WDT_RST_EN, RCU_WDT_RST_EN_ALL);
++	if (ret)
++		return ret;
++
++	ret = devm_watchdog_register_device(dev, &wdt->wdd);
++	if (ret)
++		return ret;
++
++	dev_info(dev, "timeout %u s (hardware up to %u ms)%s\n", wdt->wdd.timeout,
++		 wdt->wdd.max_hw_heartbeat_ms,
++		 watchdog_hw_running(&wdt->wdd) ? ", running" : "");
++	return 0;
++}
++
++static const struct of_device_id grx500_wdt_match[] = {
++	{ .compatible = "lantiq,grx500-wdt" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, grx500_wdt_match);
++
++static struct platform_driver grx500_wdt_driver = {
++	.probe = grx500_wdt_probe,
++	.driver = {
++		.name = "grx500-wdt",
++		.of_match_table = grx500_wdt_match,
++	},
++};
++module_platform_driver(grx500_wdt_driver);
++
++MODULE_DESCRIPTION("GRX500 / PRX300 GIC watchdog");
++MODULE_LICENSE("GPL");
+-- 
+2.55.0
+

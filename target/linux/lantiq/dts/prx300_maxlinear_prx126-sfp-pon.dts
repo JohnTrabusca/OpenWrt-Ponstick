@@ -64,6 +64,13 @@
 		clock-output-names = "ssx4";
 	};
 
+	/* CPU 0's GIC local watchdog timer, counting the CPU clock; U-Boot starts it */
+	watchdog {
+		compatible = "lantiq,grx500-wdt";
+		clocks = <&cpuclk>;
+		lantiq,rcu = <&rcu>;
+	};
+
 	cpu_intc: interrupt-controller {
 		compatible = "mti,cpu-interrupt-controller";
 		interrupt-controller;
