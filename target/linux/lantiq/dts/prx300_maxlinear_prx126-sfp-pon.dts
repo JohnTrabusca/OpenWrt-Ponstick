@@ -64,6 +64,14 @@
 		clock-output-names = "ssx4";
 	};
 
+	/* PLL0A / 4, the QSPI controller's reference */
+	qspiclk: clock-qspi {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <200000000>;
+		clock-output-names = "qspi";
+	};
+
 	/* CPU 0's GIC local watchdog timer, counting the CPU clock; U-Boot starts it */
 	watchdog {
 		compatible = "lantiq,grx500-wdt";
@@ -121,6 +129,91 @@
 				     <GIC_SHARED 106 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&ssx4clk>, <&ssx4clk>;
 			clock-names = "freq", "asc";
+		};
+	};
+	/*
+	 * Cadence QSPI with the Winbond W25N01GV SPI-NAND. Its AHB window is in
+	 * the "TOP IO" space at 0xb0000000; indirect transfers trigger at
+	 * offset 0 of it. Pins, clock gate and reset are as U-Boot leaves them.
+	 */
+	qspi: spi@19300000 {
+		compatible = "intel,prx300-qspi", "intel,lgm-qspi", "cdns,qspi-nor";
+		reg = <0x19300000 0x1000>, <0xb0000000 0x1000>;
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SHARED 110 IRQ_TYPE_EDGE_RISING>;
+		clocks = <&qspiclk>;
+		cdns,fifo-depth = <128>;
+		cdns,fifo-width = <4>;
+		cdns,trigger-address = <0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		flash@0 {
+			compatible = "spi-nand";
+			reg = <0>;
+			spi-max-frequency = <25000000>;
+			spi-tx-bus-width = <1>;
+			spi-rx-bus-width = <1>;
+			cdns,read-delay = <2>;
+			cdns,tshsl-ns = <200>;
+			cdns,tsd2d-ns = <255>;
+			cdns,tchsh-ns = <20>;
+			cdns,tslch-ns = <20>;
+
+			/* U-Boot's mtdparts; read-only until writes are proven */
+			partitions {
+				compatible = "fixed-partitions";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				partition@0 {
+					label = "uboot";
+					reg = <0x0 0x100000>;
+					read-only;
+				};
+
+				partition@100000 {
+					label = "ubootconfigA";
+					reg = <0x100000 0x40000>;
+					read-only;
+				};
+
+				partition@140000 {
+					label = "ubootconfigB";
+					reg = <0x140000 0x40000>;
+					read-only;
+				};
+
+				partition@180000 {
+					label = "gphyfirmware";
+					reg = <0x180000 0x40000>;
+					read-only;
+				};
+
+				partition@1c0000 {
+					label = "calibration";
+					reg = <0x1c0000 0x100000>;
+					read-only;
+				};
+
+				partition@2c0000 {
+					label = "bootcore";
+					reg = <0x2c0000 0x1000000>;
+					read-only;
+				};
+
+				partition@12c0000 {
+					label = "system_sw";
+					reg = <0x12c0000 0x6c00000>;
+					read-only;
+				};
+
+				partition@7ec0000 {
+					label = "res";
+					reg = <0x7ec0000 0x140000>;
+					read-only;
+				};
+			};
 		};
 	};
 };

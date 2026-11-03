@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wackejohn <cao88yu@gmail.com>
+Date: Tue, 3 Nov 2026 16:18:49 +0800
+Subject: [PATCH 1/2] spi: cadence-quadspi: pack STIG data little-endian on
+ big-endian CPUs
+
+The STIG data registers hold the first byte of a command's data in bits
+7:0. The driver memcpy()s between the u32 register value and the byte
+buffer, which is that layout only on a little-endian CPU: on a
+big-endian one (the PRX300, MIPS) a one-byte GET FEATURE came back as
+bits 31:24, and READ ID's bytes in reverse.
+
+Convert with cpu_to_le32() / le32_to_cpu() around the copies. The
+indirect FIFO path is unaffected: it copies 32-bit words unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/spi/spi-cadence-quadspi.c | 17 ++++++++++-------
+ 1 file changed, 10 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/spi/spi-cadence-quadspi.c b/drivers/spi/spi-cadence-quadspi.c
+index 0a32e28ee..cf82bda04 100644
+--- a/drivers/spi/spi-cadence-quadspi.c
++++ b/drivers/spi/spi-cadence-quadspi.c
+@@ -540,6 +540,7 @@ static int cqspi_command_read(struct cqspi_flash_pdata *f_pdata,
+ 	unsigned int rdreg;
+ 	unsigned int reg;
+ 	unsigned int dummy_clk;
++	__le32 data;
+ 	size_t read_len;
+ 	int status;
+ 
+@@ -592,18 +593,19 @@ static int cqspi_command_read(struct cqspi_flash_pdata *f_pdata,
+ 	if (status)
+ 		return status;
+ 
+-	reg = readl(reg_base + CQSPI_REG_CMDREADDATALOWER);
++	/* The STIG data registers hold the first byte in bits 7:0. */
++	data = cpu_to_le32(readl(reg_base + CQSPI_REG_CMDREADDATALOWER));
+ 
+ 	/* Put the read value into rx_buf */
+ 	read_len = (n_rx > 4) ? 4 : n_rx;
+-	memcpy(rxbuf, &reg, read_len);
++	memcpy(rxbuf, &data, read_len);
+ 	rxbuf += read_len;
+ 
+ 	if (n_rx > 4) {
+-		reg = readl(reg_base + CQSPI_REG_CMDREADDATAUPPER);
++		data = cpu_to_le32(readl(reg_base + CQSPI_REG_CMDREADDATAUPPER));
+ 
+ 		read_len = n_rx - read_len;
+-		memcpy(rxbuf, &reg, read_len);
++		memcpy(rxbuf, &data, read_len);
+ 	}
+ 
+ 	/* Reset CMD_CTRL Reg once command read completes */
+@@ -621,7 +623,7 @@ static int cqspi_command_write(struct cqspi_flash_pdata *f_pdata,
+ 	const u8 *txbuf = op->data.buf.out;
+ 	size_t n_tx = op->data.nbytes;
+ 	unsigned int reg;
+-	unsigned int data;
++	__le32 data;
+ 	size_t write_len;
+ 	int ret;
+ 
+@@ -659,17 +661,18 @@ static int cqspi_command_write(struct cqspi_flash_pdata *f_pdata,
+ 		reg |= BIT(CQSPI_REG_CMDCTRL_WR_EN_LSB);
+ 		reg |= ((n_tx - 1) & CQSPI_REG_CMDCTRL_WR_BYTES_MASK)
+ 			<< CQSPI_REG_CMDCTRL_WR_BYTES_LSB;
++		/* The STIG data registers take the first byte in bits 7:0. */
+ 		data = 0;
+ 		write_len = (n_tx > 4) ? 4 : n_tx;
+ 		memcpy(&data, txbuf, write_len);
+ 		txbuf += write_len;
+-		writel(data, reg_base + CQSPI_REG_CMDWRITEDATALOWER);
++		writel(le32_to_cpu(data), reg_base + CQSPI_REG_CMDWRITEDATALOWER);
+ 
+ 		if (n_tx > 4) {
+ 			data = 0;
+ 			write_len = n_tx - 4;
+ 			memcpy(&data, txbuf, write_len);
+-			writel(data, reg_base + CQSPI_REG_CMDWRITEDATAUPPER);
++			writel(le32_to_cpu(data), reg_base + CQSPI_REG_CMDWRITEDATAUPPER);
+ 		}
+ 	}
+ 
+-- 
+2.55.0
+
