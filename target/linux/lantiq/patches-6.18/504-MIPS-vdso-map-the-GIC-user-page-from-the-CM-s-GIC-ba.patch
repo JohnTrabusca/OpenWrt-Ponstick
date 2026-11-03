@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wackejohn <cao88yu@gmail.com>
+Date: Tue, 3 Nov 2026 15:54:39 +0800
+Subject: [PATCH] MIPS: vdso: map the GIC user page from the CM's GIC base
+ under EVA
+
+The vDSO maps the GIC's user page at PFN_DOWN(__pa(mips_gic_base + ofs)).
+mips_gic_base is an ioremap()ed KSEG1 address, and __pa() turns it into
+the physical address only in the legacy map (CPHYSADDR). Under EVA __pa()
+is x - PAGE_OFFSET + PHYS_OFFSET: on the PRX300 (PAGE_OFFSET 0x60000000,
+PHYS_OFFSET 0x20000000) the GIC at 0x12320000 came out as 0x72320000,
+outside the DDR and the register space. Take the base the CM was given.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/mips/kernel/vdso.c | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/arch/mips/kernel/vdso.c b/arch/mips/kernel/vdso.c
+index de0967771..d395a32d0 100644
+--- a/arch/mips/kernel/vdso.c
++++ b/arch/mips/kernel/vdso.c
+@@ -144,8 +144,17 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+ 
+ 	/* Map GIC user page. */
+ 	if (gic_size) {
+-		gic_base = (unsigned long)mips_gic_base + MIPS_GIC_USER_OFS;
+-		gic_pfn = PFN_DOWN(__pa(gic_base));
++		/*
++		 * __pa() of the ioremap()ed (KSEG1) GIC is only its physical
++		 * address in the legacy memory map; under EVA, ask the CM.
++		 */
++		if (IS_ENABLED(CONFIG_EVA) && mips_cm_present()) {
++			gic_pfn = PFN_DOWN((read_gcr_gic_base() & CM_GCR_GIC_BASE_GICBASE) +
++					   MIPS_GIC_USER_OFS);
++		} else {
++			gic_base = (unsigned long)mips_gic_base + MIPS_GIC_USER_OFS;
++			gic_pfn = PFN_DOWN(__pa(gic_base));
++		}
+ 		static const struct vm_special_mapping gic_mapping = {
+ 			.name	= "[gic]",
+ 			.pages	= (struct page **) { NULL },
+-- 
+2.55.0
+
