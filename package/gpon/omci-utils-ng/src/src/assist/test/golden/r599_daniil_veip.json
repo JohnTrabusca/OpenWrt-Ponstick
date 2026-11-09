@@ -33,7 +33,7 @@
    "meaning": "no_port",
    "result": 3,
    "source": "recording",
-   "text": "The OLT requested a filter on a port that does not exist on this module. Its service uses another port, so it had no effect."
+   "text": "The module refused a filter for a port its services do not use. The service uses another port, so it had no effect."
   },
   {
    "action": 8,
@@ -138,7 +138,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 329,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 329,
+       "inst": 257,
+       "port": 22785,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x5901 is on this point"
     },
     "services": [
      {

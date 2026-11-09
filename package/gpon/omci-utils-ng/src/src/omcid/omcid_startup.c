@@ -31,6 +31,7 @@
 #include "omcid_swimage.h" /* the ME 7 group's mode: the startup's download test-mode row (TASKS #622) */
 #include "omcid_mcast.h"   /* the ANI exception meter (the multicast group owns its state: ME 309/65531 rate updates) */
 #include "omcid_config.h"  /* OMCID_OPT_*: the keys given on the command line (TASKS #619) */
+#include "omcid_persona.h" /* W1079: a failed driver request marks the RESOURCE REFUSAL's cause */
 #include "../common/omng_build.h" /* OMNG_BUILD_RECORD: -v's line */
 #include "str/str.h"
 #include <string.h>
@@ -289,8 +290,12 @@ void omcid_run_defaults(struct omci_ctx *ctx)
 int omci_api_issue_fd(struct omci_ctx *ctx, int fd, u32 cmd, void *data, u32 size)
 {
 	static u32 none;   /* the per-device seams copy `size` bytes from data: never hand them NULL (FWD_TABLES_CLEANUP) */
-	if (ctx && ctx->dev_issue_fd)
-		return ctx->dev_issue_fd(ctx, fd, cmd, data, size);   /* the daemon: NULL reaches dev_ctl as stock2's does */
+	if (ctx && ctx->dev_issue_fd) {
+		int rc = ctx->dev_issue_fd(ctx, fd, cmd, data, size);   /* the daemon: NULL reaches dev_ctl as stock2's does */
+		if (rc < 0)
+			omcid_resource_mark(OMCID_RES_DRIVER);   /* W1079 (omci_api_issue's rule) */
+		return rc;
+	}
 	if (!data)
 		data = &none;
 	if (fd == OMCID_FD_OPTIC || fd == OMCID_FD_OPTIC_EV)

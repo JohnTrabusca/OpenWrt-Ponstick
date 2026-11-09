@@ -50,23 +50,6 @@ static void t_uci_val(void)
 	expect(b[0] == '\\' && b[1] == 0 && b[2] == 0x55, "uci_val backslash-backslash-0");
 }
 
-static void t_atoi(void)
-{
-	expect(ngd_atoi_u16("292") == 292, "atoi 292");
-	expect(ngd_atoi_u16("  \n+7x") == 7, "atoi space/sign/stop");
-	expect(ngd_atoi_u16("-1") == 0xffff, "atoi -1");
-	expect(ngd_atoi_u16("70000") == (u16)70000, "atoi wraps to u16");
-	expect(ngd_atoi_u16("2147483647") == 0xffff, "atoi LONG_MAX");
-	expect(ngd_atoi_u16("2147483648") == 0xffff, "atoi saturates high");
-	expect(ngd_atoi_u16("99999999999999999999") == 0xffff, "atoi saturates huge");
-	expect(ngd_atoi_u16("18446744073709551621") == 0xffff, "atoi saturates past 2^64 (no u64 wrap)");
-	expect(ngd_atoi_u16("-18446744073709551621") == 0, "atoi saturates past -2^64");
-	expect(ngd_atoi_u16("-2147483648") == 0, "atoi LONG_MIN");
-	expect(ngd_atoi_u16("-2147483647") == 1, "atoi -LONG_MAX");
-	expect(ngd_atoi_u16("-99999999999") == 0, "atoi saturates low");
-	expect(ngd_atoi_u16("abc") == 0 && ngd_atoi_u16("") == 0 && ngd_atoi_u16("+-3") == 0, "atoi no digits");
-}
-
 static void t_omcid_doc(void)
 {
 	struct ngd_omcid_facts f;
@@ -811,7 +794,6 @@ static void t_api(void)
 int main(void)
 {
 	t_uci_val();
-	t_atoi();
 	t_omcid_doc();
 	t_fmt();
 	t_state();

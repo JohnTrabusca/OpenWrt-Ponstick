@@ -6,9 +6,11 @@ omcid_exec_diff.py mode. TEST ONLY.
             the harness's --fallback (`make test-omcid-fallback-mutants`)
   record    gpon.onu.omci_record obeyed at the start and at a reload (W1011, record_apply) — the harness's --record-setting
             (`make test-omcid-record-mutants`)
+  envopen   one U-Boot env open per phase (TASKS #732, W1147, env_phase_begin / _end, hook_env_get_raw) — the harness's
+            --env-opens on its config-change step (`make test-omcid-envopen-mutants`)
 
     fallback_mutants.py --top <omci-utils-ng> --work <abs dir ending in /build/scratch/omcid_<set>_mut> --stock2 <rootfs>
-                        [--set fallback|record] [--make-vars "<VAR=val ...>"] [--only name,name] [--list]
+                        [--set fallback|record|envopen] [--make-vars "<VAR=val ...>"] [--only name,name] [--list]
 
 Each mutant breaks ONE property in a COPY of the tree (src, lib, tools, tests, Makefile, build/mips with its mtimes), the
 instrumented daemon is rebuilt there (`make omcid-xdiff-bin`) and omcid_exec_diff.py runs the set's mode on it (the hand feed,
@@ -24,7 +26,8 @@ import argparse, os, shutil, subprocess, sys
 
 MAIN = "src/omcid/omcid_main.c"
 # the harness mode of each set (its omcid_exec_diff.py flag)
-SETS = {"fallback": "--fallback", "record": "--record-setting"}
+SETS = {"fallback": ["--fallback"], "record": ["--record-setting"],
+        "envopen": ["--reload", "gpon.onu.omcc_version=162", "--reload-only", "--env-opens"]}
 FALLBACK = [
     # the start ends as stock2's did (no fallback): the daemon never reaches its loop, the host link stays off
     ("no_start_fallback", MAIN, "\t\tif (rc && g_cfg.from_uci)\n\t\t\trc = start_fallback(rc);",
@@ -56,7 +59,20 @@ RECORD = [
     ("record_not_read_at_reload", MAIN, "\t\trecord_apply();\n\t\t/* TASKS #672 (W970", "\t\t/* TASKS #672 (W970",
      "record switched off by the reload: the recording says off"),
 ]
-MUTANTS = {"fallback": FALLBACK, "record": RECORD}
+ENVOPEN = [
+    # the start's reads open the env one by one again (the configuration, the software images: 10 opens at the hand start)
+    ("no_start_phase", MAIN, "\tenv_phase_begin();   /* TASKS #732: the start's env reads", "\t/* TASKS #732: the start's env reads",
+     "env opens: rl_old opened the U-Boot env"),
+    # a re-registration's build (the images' state + the MIB) opens it per variable
+    ("no_rereg_phase", MAIN, "\tenv_phase_begin();\n\trc = rr_build_env(user);", "\trc = rr_build_env(user);",
+     "env opens: rl opened the U-Boot env"),
+    # a reload's plan (the resolve, the LOID pair, the credentials) opens it per variable
+    ("no_plan_phase", MAIN, "\t * env reads (the resolve, the LOID pair, the credentials) from one open */\n\tenv_phase_begin();",
+     "\t * env reads (the resolve, the LOID pair, the credentials) from one open */", "env opens: rl opened the U-Boot env"),
+    # the phases kept but their snapshot never read: every read opens the env itself (W906 F16's per-variable opens)
+    ("snapshot_unused", MAIN, "\tif (g_envsnap_depth) {\n", "\tif (0) {\n", "env opens: rl_old opened the U-Boot env"),
+]
+MUTANTS = {"fallback": FALLBACK, "record": RECORD, "envopen": ENVOPEN}
 
 
 class Broken(Exception):
@@ -143,7 +159,7 @@ def main():
         if not cc or not os.path.isfile(cc):
             return "broken", "fallback_mutants: BROKEN: no cross gcc (pass TOOLCHAIN=… in --make-vars)"
         rc, out = sh([sys.executable, harness, "--stock2", a.stock2, "--cc", cc, "--hand", "--mib", "data_1g_8q.ini",
-                      "--ours", os.path.join(c, "build", "mips", "omcid_xdiff"), SETS[a.set],
+                      "--ours", os.path.join(c, "build", "mips", "omcid_xdiff")] + SETS[a.set] + [
                       "--work", os.path.join(os.path.dirname(c), "xdiff")], c, env)
         return rc, out
 

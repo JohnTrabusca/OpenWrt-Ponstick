@@ -4,16 +4,29 @@
 events, on the IMAGE's ubusd (build_dir/.../root-lantiq/sbin/ubusd under qemu: the same daemon the unit runs, as api_xdiff.py's R6).
 Until N2.7 omci_ngd learnt of omcid from its documents and the stats page (sbx_omcid.py played them); since N2.7 it subscribes.
 
-    ensure_userns()                  re-exec the calling script inside ONE user namespace (`unshare -r`) unless it runs as uid 0:
-                                     ubusd's ACL lets uid 0 publish and subscribe, and every process of the sandbox (ubusd, the
-                                     daemon, this Python) must see the same uid 0 for its peer credentials
+    ensure_userns(root)              re-exec the calling script inside ONE user namespace with its own mount namespace
+                                     (`unshare -r -m`) unless it runs as uid 0: ubusd's ACL lets uid 0 publish and subscribe, and
+                                     every process of the sandbox (ubusd, the daemon, this Python) must see the same uid 0 for its
+                                     peer credentials; inside, <root> (the driver's empty --root) becomes a private TMPFS, once
+                                     per run (W1144, below)
     u = Ubusd(root); u.start()       ubusd on <root>/var/run/ubus/ubus.sock (the sandbox build's socket); u.stop() / u.kill() /
                                      u.pause() / u.resume() (SIGSTOP / SIGCONT: a wedged ubusd)
     o = FakeOmcid(root, pid)         omcid.json (its pid, detect.down_seen) then the object `omcid` published; o.ev(type, data)
                                      one notification (no reply, as omcid notifies); o.close() = omcid ended (the object goes)
 
+WHY A TMPFS (W1144, TASKS #724, 2026-11-07): on the unit every file omci_ngd writes is in /var/run, a tmpfs; a tree under
+build/scratch put the daemon's files AND the fakes' (the live sandbox's /proc feeder) on the laptop's ext4. Under host I/O (the
+bless's parallel suite, an fsync-heavy writer) a create / rename / write there waits for the journal and the block layer's
+writeback throttle (DATA: the daemon's thread in D at start_this_handle / rq_qos_wait / do_get_write_access 13.8 s of 63 s, no
+page fault), with zero run-queue wait: a wake-up held 0.3-0.8 s, the guardian suspended the handles, and lv_latency read
+samples of exactly 2000 ms (drain_sample's timeout: the suspension deletes the element, so no READ ever answers it). The tmpfs
+is mounted in the namespace only (the host's mount table never sees it) and goes with the run's last process; the keep-status
+copies are written outside it.
+
 LIMITS: the events are played by this harness in the shape omcid sends them (omcid_ubusapi.c); that omcid sends that shape is
 api_xdiff.py's `events` check, not this file's. qemu-user: the daemon's logic and libubus's protocol, not the 34Kc's timing.
+The tmpfs takes the disk out of the measured path, not the host: a host short of memory still stalls every process on page
+faults (W1144: the daemon in D at folio_wait_bit_common under a page-cache-thrashing writer), which no sandbox can remove.
 """
 import json, os, signal, subprocess, sys, time
 
@@ -72,15 +85,25 @@ if _r is None and _big() and os.path.exists(os.path.join(_big(), IMG_REL, "sbin/
 IMAGE_ROOT = os.environ.get("NGD_IMAGE_ROOT") or (os.path.join(_r, IMG_REL) if _r else "")
 
 
-def ensure_userns():
-    """re-exec sys.argv inside `unshare -r` (uid 0 in a new user namespace) unless already uid 0; returns only inside it"""
-    if os.geteuid() == 0:
+def ensure_userns(root):
+    """re-exec sys.argv inside `unshare -r -m` (uid 0 in a new user namespace, its own mount namespace) unless already uid 0;
+    returns only inside it, with root (the driver's --root, an existing empty directory) a private tmpfs. The mount is made
+    once per run: the drivers' scenario workers (sbx_par.py) inherit NGD_SBX_TMPFS and share it. Never outside our own
+    namespace — a process that is uid 0 for another reason gets no mount"""
+    if os.geteuid() != 0:
+        if os.environ.get("NGD_SBX_USERNS") == "1":
+            print("sbx_ubus: BROKEN PROBE: still not uid 0 inside unshare -r")
+            sys.exit(2)
+        env = dict(os.environ, NGD_SBX_USERNS="1")
+        os.execvpe("unshare", ["unshare", "-r", "-m", "--", sys.executable] + sys.argv, env)
+    root = os.path.realpath(root)
+    if os.environ.get("NGD_SBX_USERNS") != "1" or os.environ.get("NGD_SBX_TMPFS") == root:
         return
-    if os.environ.get("NGD_SBX_USERNS") == "1":
-        print("sbx_ubus: BROKEN PROBE: still not uid 0 inside unshare -r")
+    r = subprocess.run(["mount", "-t", "tmpfs", "-o", "size=512m,mode=0755", "ngd_sbx", root], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("sbx_ubus: BROKEN PROBE: cannot mount a tmpfs on %s inside the sandbox's namespace: %s" % (root, r.stderr.strip()))
         sys.exit(2)
-    env = dict(os.environ, NGD_SBX_USERNS="1")
-    os.execvpe("unshare", ["unshare", "-r", "--", sys.executable] + sys.argv, env)
+    os.environ["NGD_SBX_TMPFS"] = root
 
 
 def broken_without_image():

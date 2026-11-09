@@ -95,7 +95,7 @@ $(shell mkdir -p $(B); if [ "$$(cat $(B)/.flagsig 2>/dev/null)" != "$(FLAGSIG)" 
 # lib/ (TASKS #608 (2), W833: rt/ went — what musl has is musl's; each library here is what no C library, or only an OpenWrt
 # shared library, has; lib/README.md gives each one's reason): PURE (also compiled for the host tests) + SYS (MIPS programs)
 PURE_SRC   := lib/str/str.c lib/parse/parse.c lib/arena/arena.c lib/crc32/crc32.c lib/sha256/sha256.c lib/ucf/ucf.c \
-              lib/uenv/uenv.c lib/mtd/mtd.c lib/gpon/cli_join.c
+              lib/uenv/uenv.c lib/mtd/mtd.c lib/gpon/cli_join.c lib/json/json.c
 SYS_SRC    := lib/io/io.c lib/mono/mono.c lib/proc/proc.c lib/evloop/evloop.c lib/slog/slog.c lib/gpon/gpon.c
 HDRS       := $(wildcard lib/*/*.h)
 
@@ -133,6 +133,13 @@ TOOL_TESTS += test-corpus-gate
 .PHONY: test-corpus-gate
 test-corpus-gate:
 	python3 tools/corpus/corpus_gate.py selftest
+# W1080 (TASKS #685): the identity-only replay's selftest (host python, no qemu, ~2 s; reads tools/corpus/identity_fixtures/ — one
+# tester session's unit / identity-only / identity + one setting end states, pinned by `selftest --live --write-fixtures`): a
+# mutant SETTING must change the count, and every scorer mutant must move the score
+TOOL_TESTS += test-corpus-identity
+.PHONY: test-corpus-identity
+test-corpus-identity:
+	python3 tools/corpus/corpus_identity.py selftest
 
 # what the OpenWrt image package installs (package/gpon/omci-utils-ng; nothing sandbox-only, nothing outside this tree):
 # omng and, since TASKS #375's swap (2026-10-14), OUR omcid (stripped; build/mips/omcid keeps the symbols for the gates).
@@ -176,7 +183,8 @@ $(BM)/lib_test: tests/lib_test.c $(BM)/libng.a $(HDRS)
 # The per-row stamps (tools/suite_stamp.py) re-run each only when the inputs it reads change.
 ORPHAN_MUTANT_TESTS := test-common-envguard-mutate test-config_onu-mutate test-config_onu-ident-mutate test-pipes-mutate \
                    test-sfp_i2c-a0v-mutate test-sfp_i2c-a2keep-mutate test-sfp_i2c-loid586-mutate \
-                   test-sfp_i2c-handover-mutate test-sfp_i2c-stopflush-mutate test-sfp_i2c-spawn-mutate test-proc-host-mutate \
+                   test-sfp_i2c-handover-mutate test-sfp_i2c-stopflush-mutate test-sfp_i2c-authmode-mutate test-sfp_i2c-spawn-mutate \
+                   test-proc-host-mutate \
                    test-sfp_i2c-procenable-mutate test-sfp_i2c-rdmap-mutate test-sfp_i2c-thrjson-mutate test-sfp_i2c-thrrestore-mutate \
                    test-sfp_i2c-wp-mutate
 MUTANT_TESTS    := test-assist-mutants test-status-mutants test-config_onu-uboot-mutate \
@@ -185,8 +193,8 @@ MUTANT_TESTS    := test-assist-mutants test-status-mutants test-config_onu-uboot
                    test-us_grant-mutants test-flash_health-mutants test-stick_id-mutants test-omcid-hook-mutants test-omcid-mutants \
                    test-monitor-sbx-mutants test-pol-det-mutants test-trace-mutants \
                    test-unit_env-mutants test-agent-mutants \
-                   test-flash_test-mutants test-slot_verify-mutants test-omcid-fallback-mutants test-omcid-record-mutants test-flash_map-mutants \
-                   test-config_onu-keys-mutants \
+                   test-flash_test-mutants test-slot_verify-mutants test-omcid-fallback-mutants test-omcid-record-mutants test-omcid-envopen-mutants test-flash_map-mutants \
+                   test-config_onu-keys-mutants test-omcid-persona-mutants test-omcid-accept-mutants test-omcid-mode-mutants \
                    $(ORPHAN_MUTANT_TESTS)
 # W912: behaviour checks that ran in no suite — the omcid encoder's proof (2 s), omci_trace --assist == diagnose.uc (~40 s), the
 # identity matrix against r657 (~45 s), the vendor-CLI exec diff (#589's onu / otop / gtop applets vs the vendor ELFs, ~6 min)

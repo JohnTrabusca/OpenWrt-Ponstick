@@ -114,6 +114,7 @@ gpon.onu.omcid_version change reregister
 gpon.onu.omcid_version2 change reregister
 gpon.onu.tm_option change reregister
 gpon.onu.ident_pad change reregister
+gpon.onu.persona change reregister
 gpon.onu.omci_loid change reregister
 gpon.onu.omci_lpwd change reregister
 gpon.onu.omci_log_level change live
@@ -342,6 +343,8 @@ EN1, EN0 = "errorcode=0 enable=1 \n", "errorcode=0 enable=0 \n"
 # TASKS #605 (W872): the module parameter the discovery power stepping knob writes, and `config_onu knobs`' own driver calls
 SNPC = "/sys/module/mod_onu/parameters/sn_power_cycling"
 SNPC_BOOT_SPAWNS = ["onu [gtc_watchdog_set] [0]"]
+# W1154: the module parameter of mod_onu's host path limit (DEVIATIONS B54) — config_onu's knob, after gpei and at every Save & Apply
+HSHP = "/sys/module/mod_onu/parameters/host_shaper"
 SPARE_LIKE = bytes([0x00, 0x0f, 0xfd, 0x0f, 0xfe])   # the spare's A2[512..516] shape (BENCH_LOG): first byte 0 = no id
 
 # ---- TASKS #465 Phase 2 (W762): the GPON serial / PLOAM password applied live. config_onu.sbx's typed calls read and write a
@@ -464,7 +467,9 @@ CASES = [
     # is refused (exit 1, one line naming the list); omcid is still asked to reload; a known one passes in silence
     dict(name="reload_omcc_incoherent", verb="reload", gpon=dict(DEFAULT, omcc_version="200"), orig=DEFAULT, a2=a2_image(),
          omcid=True, spawns=[RELOAD], rc=1,
-         logs=["Identity not applied as configured: OMCC version '200' is not one omcid presents as configured"]),
+         logs=["Identity not applied as configured: OMCC version '200' is not one omcid presents as configured",
+               # TASKS #707: what the stock firmware sent for it, and that omcid ignores it (not "tells the OLT 0x82")
+               "the stock firmware sent 130 (0x82) for any other code", "omcid ignores it, as if the field were empty"]),
     dict(name="reload_omcc_coherent", verb="reload", gpon=dict(DEFAULT, omcc_version="128"), orig=DEFAULT, a2=a2_image(),
          omcid=True, spawns=[RELOAD], rc=0, logs_absent=["OMCC version"]),
     dict(name="reload_version_handover", verb="reload", gpon=dict(DEFAULT, ont_version="NEWVER"), orig=DEFAULT,
@@ -828,6 +833,48 @@ CASES = [
     dict(name="snpc_reload_off", verb="reload", gpon=DEFAULT, a2=a2_image(), omcid=True, sbx=True,
          knobs=True, files={SNPC: b"Y\n"}, spawns=KNOBS_DEFAULT + [SNG, RELOAD], files_after={SNPC: b"0\n"},
          logs=["Discovery power stepping off: gpon.onu.sn_power_cycling is 'absent'"]),
+    # W1154: mod_onu's host path limit (host_shaper, DEVIATIONS B54): only '1' limits, at host_shaper_rate (kbit/s, x 125 = the
+    # driver's bytes/s) / host_shaper_burst (bytes), an absent or refused value 7.5.1's 512 kbit/s / 2048 bytes; absent / anything
+    # else = "off" (no limit), and off is written
+    dict(name="hshp_boot_absent", verb="knobs", gpon=DEFAULT, a2=a2_image(), sbx=True,
+         files={HSHP: b"64000,2048\n"}, spawns=SNPC_BOOT_SPAWNS, files_after={HSHP: b"off\n"},
+         logs=["Host path limit off (what the OLT sends the module's own IP host is not limited): "
+               "gpon.onu.host_shaper is 'absent'"]),
+    dict(name="hshp_boot_on_default", verb="knobs", gpon=dict(DEFAULT, host_shaper="1"), a2=a2_image(), sbx=True,
+         files={HSHP: b"off\n"}, spawns=SNPC_BOOT_SPAWNS, files_after={HSHP: b"64000,2048\n"},
+         logs=["Host path limit on, 512 kbit/s, burst 2048 bytes: gpon.onu.host_shaper is '1'"]),
+    dict(name="hshp_boot_on_values", verb="knobs",
+         gpon=dict(DEFAULT, host_shaper="1", host_shaper_rate="100000", host_shaper_burst="20000"), a2=a2_image(), sbx=True,
+         files={HSHP: b"off\n"}, spawns=SNPC_BOOT_SPAWNS, files_after={HSHP: b"12500000,20000\n"},
+         logs=["Host path limit on, 100000 kbit/s, burst 20000 bytes: gpon.onu.host_shaper is '1'"]),
+    dict(name="hshp_boot_max", verb="knobs",
+         gpon=dict(DEFAULT, host_shaper="1", host_shaper_rate="2500000", host_shaper_burst="16777215"), a2=a2_image(), sbx=True,
+         files={HSHP: b"off\n"}, spawns=SNPC_BOOT_SPAWNS, files_after={HSHP: b"312500000,16777215\n"},
+         logs=["Host path limit on, 2500000 kbit/s, burst 16777215 bytes"]),
+    dict(name="hshp_boot_refused", verb="knobs",
+         gpon=dict(DEFAULT, host_shaper="1", host_shaper_rate="19", host_shaper_burst="16777216"), a2=a2_image(), sbx=True,
+         files={HSHP: b"off\n"}, spawns=SNPC_BOOT_SPAWNS, files_after={HSHP: b"64000,2048\n"},
+         logs=["Host path limit: gpon.onu.host_shaper_rate is refused (", "); 512 kbit/s is used",
+               "Host path limit: gpon.onu.host_shaper_burst is refused (", "); 2048 bytes is used",
+               "Host path limit on, 512 kbit/s, burst 2048 bytes"]),
+    dict(name="hshp_boot_other", verb="knobs", gpon=dict(DEFAULT, host_shaper="yes", host_shaper_rate="1000"), a2=a2_image(),
+         sbx=True, files={HSHP: b"125000,2048\n"}, spawns=SNPC_BOOT_SPAWNS, files_after={HSHP: b"off\n"},
+         logs=["Host path limit off (what the OLT sends the module's own IP host is not limited): "
+               "gpon.onu.host_shaper is 'yes'"]),
+    dict(name="hshp_boot_noparam", verb="knobs", gpon=dict(DEFAULT, host_shaper="1"), a2=a2_image(), sbx=True,
+         spawns=SNPC_BOOT_SPAWNS, files_after={HSHP: None},
+         logs=["Host path limit: " + HSHP + " absent (mod_onu not loaded, or a driver without this setting); left alone"]),
+    # a Save & Apply reconciles: the parameter already holds the wanted value -> neither written nor logged
+    dict(name="hshp_reload_same", verb="reload", gpon=DEFAULT, a2=a2_image(), omcid=True, sbx=True,
+         knobs=True, files={HSHP: b"off\n"}, spawns=KNOBS_DEFAULT + [SNG, RELOAD], files_after={HSHP: b"off\n"},
+         logs_absent=["Host path limit"]),
+    dict(name="hshp_reload_on", verb="reload", gpon=dict(DEFAULT, host_shaper="1", host_shaper_rate="8000"), a2=a2_image(),
+         omcid=True, sbx=True, knobs=True, files={HSHP: b"off\n"}, spawns=KNOBS_DEFAULT + [SNG, RELOAD],
+         files_after={HSHP: b"1000000,2048\n"}, logs=["Host path limit on, 8000 kbit/s, burst 2048 bytes"]),
+    dict(name="hshp_reload_off", verb="reload", gpon=DEFAULT, a2=a2_image(), omcid=True, sbx=True,
+         knobs=True, files={HSHP: b"64000,2048\n"}, spawns=KNOBS_DEFAULT + [SNG, RELOAD], files_after={HSHP: b"off\n"},
+         logs=["Host path limit off (what the OLT sends the module's own IP host is not limited): "
+               "gpon.onu.host_shaper is 'absent'"]),
     # F6: the LCT VLAN at boot (lct.sh's `config_onu lct_vlan`): the driver's lanplvcg vs network.lct.vlan / vlan_id
     dict(name="tx_lct_vlan_verb", verb="lct_vlan", gpon=DEFAULT, a2=a2_image(), sbx=True,
          network="config interface 'lct'\n\toption device 'lct0'\n\toption vlan '1'\n\toption vlan_id '7'\n",

@@ -12,7 +12,6 @@
  *                                        upgrade campaign; /etc/omci-ng is already the home of the unit's small state
  *                                        (cred_change.state, rules.d) and survives a sysupgrade with kept settings
  *   /var/run/omci-ng/olt_requests.json   the status document (STATUS_SCHEMA §25)
- *   /var/run/omci-ng/olt_fw.instances    the ME 7 instances that report an OLT-pushed version, for omci_ngd's rules
  * WHAT IT READS: /proc/meminfo (MemAvailable), /proc/driver/onu/gpe_omci_dl_data (the driver's download window), the
  * state file, and the kept capture /tmp/olt_fw/olt_image.bin (opened O_RDONLY: the fallback of the End's version reader, which
  * reads the stream first — omcid_fwver.h). ⛔ No exec, no spawn, no ioctl, no U-Boot env, no mtd: poisoned below.
@@ -279,15 +278,6 @@ static int hk_pretend_save(void *user, const struct omcid_swdl_pretend *p)
 	return replace(OMCID_SWDL_STATE_PATH, OMCID_SWDL_STATE_PATH ".tmp", sb.buf, sb.len, 0600);
 }
 
-static void hk_olt_mask(void *user, u32 mask)
-{
-	char t[8];
-	(void)user;
-	snprintf(t, sizeof t, "%u\n", mask & 3u);
-	(void)mkdir("/var/run/omci-ng", 0755);
-	(void)replace(OMCID_SWDL_MASK_PATH, OMCID_SWDL_MASK_PATH ".tmp", t, (u32)strlen(t), 0644);
-}
-
 /* the daemon's wiring (omcid_main.c): the record's hooks and the swimage group's file seams; the caller adds the ones
  * that need the daemon (proc_mtd, test_mode, reregister) */
 void omcid_sys_swdl_hooks(struct omcid_swimage_hooks *h, s32 pid)
@@ -310,6 +300,5 @@ void omcid_sys_swdl_hooks(struct omcid_swimage_hooks *h, s32 pid)
 	h->cap_read = hk_cap_read;
 	h->pretend_load = hk_pretend_load;
 	h->pretend_save = hk_pretend_save;
-	h->olt_mask = hk_olt_mask;
 }
 #endif

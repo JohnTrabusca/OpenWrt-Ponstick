@@ -24,6 +24,7 @@
 #define KB_VENDOR_ISKT "ISKT"   /* Iskratel */
 #define KB_VENDOR_NOKA "NOKA"   /* Nokia */
 #define KB_VENDOR_NOKW "NOKW"   /* Nokia */
+#define KB_VENDOR_PTIN "PTIN"   /* Altice Labs (PT Inovacao) */
 #define KB_VENDOR_RTKG "RTKG"   /* Realtek */
 #define KB_VENDOR_SMBS "SMBS"   /* Sercomm */
 #define KB_VENDOR_TMBB "TMBB"   /* Tibit */

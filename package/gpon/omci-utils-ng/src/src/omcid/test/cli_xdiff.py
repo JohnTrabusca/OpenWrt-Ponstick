@@ -591,7 +591,7 @@ def norm_io(lines, abi):
 
 
 # ------------------------------------------------------------------------------------------------- expected differences
-# Five differences are KNOWN and named (each check is narrow: anything else in the same step still fails):
+# These differences are KNOWN and named (each check is narrow: anything else in the same step still fails):
 #   K40   rmr's answers: OUR omcid holds the answer to an `rmr` frame whose transaction id is an injection id (0xB3DD-0xB3DF,
 #         0xFE00-0xFEFF) — since TASKS #632 N2.4 in its own core, on the frame's origin (omcid_core.c core_send,
 #         OMCID-FIX(rmr injection answers held)); until then lib_hook's K40 §3 did it in-process (TASKS #608) — the harness
@@ -618,6 +618,10 @@ def norm_io(lines, abi):
 #   MDXTBL the XML MIB dump's table close (OMCID-FIX(mdx table close), 2026-10-15): stock2's 0x4044c8 closes an empty or
 #         unreadable table attribute's element two or three times; ours once. Classified only for a pipe `mdx` /
 #         `mib_dump_xml` whose two replies are equal once stock2's repeated `"/>\n` runs are collapsed (expected_reply).
+#   READOUT the owner's read-out asks the OLT path's attribute-validity rule (omcid_attr_valid, W1135): at -o 160 ours's
+#         meg / mda / mdx print ONU-G 10-12 (OMCID-FIX(onu-g logical at any omcc)) and ME 310 attribute 6 (OMCID-FIX(me310 a6
+#         at any omcc)), and meadg answers them, where stock2 printed nothing / -14. Classified only when removing exactly
+#         those attribute blocks from ours's reply gives stock2's (meadg: stock2 -14, ours a value) — expected_readout.
 def _verb(req):
     w = req.split()
     return w[0].decode('latin-1') if w else ''
@@ -828,8 +832,65 @@ def quit_step(req):
     return w in ([b'quit'], [b'quit_cli'])
 
 
+# READOUT (W1135, TASKS #726 A1): ONE attribute-validity rule (omcid_attr_valid) for the OLT path and the owner's read-out. The
+# attributes an OMCID-FIX opens for the OLT at the harness's -o 160 — ONU-G 10-12 (OMCID-FIX(onu-g logical at any omcc)) and
+# ME 310 attribute 6 (OMCID-FIX(me310 a6 at any omcc)) — are in ours's ME dumps (meg / mda / mdx) and answered by meadg; stock2's
+# pipe printed nothing / -14 for them. Classified only when removing exactly those attributes from ours gives stock2's reply.
+READOUT = {256: ((10, b'Logical ONU ID'), (11, b'Logical password'), (12, b'Credentials status')),
+           310: ((6, b'Service package table'),)}
+READOUT_VAL = re.compile(rb'^errorcode=0 attr_data=(?:[0-9a-f]{2} )+\n$')
+SEP79 = b'-' * 79 + b'\n'
+
+
+def readout_less(b):
+    """ours's ME dump (meg / mda text, mdx XML) without the READOUT attributes; None when it holds none of them"""
+    out, hit, pos = [], False, 0
+    for m in re.finditer(rb'(?:^Class ID    = (\d+) |^<me class_id="(\d+)" )', b, re.M):
+        cls = int(m.group(1) or m.group(2))
+        end = b.find(b'\nClass ID    = ', m.end()) if m.group(1) else b.find(b'</me>\n', m.end())
+        end = len(b) if end < 0 else end
+        sec = b[m.start():end]
+        for n, name in READOUT.get(cls, ()):
+            if m.group(1):
+                pat = rb'(?m)^%2d %s +\d+b [^\n]*\n(?:(?!-{79}\n)[^\n]*\n)*-{79}\n' % (n - 1, re.escape(name))
+            else:
+                pat = rb'\t<attribute name="%s" size="\d+" pos="%d" [^\n]*\n' % (re.escape(name), n - 1)
+            sec, k = re.subn(pat, b'', sec, count=1)
+            hit |= k == 1
+        out.append(b[pos:m.start()] + sec)
+        pos = end
+    out.append(b[pos:])
+    return b''.join(out) if hit else None
+
+
+def expected_readout(s, o):
+    """READOUT: stock2's reply = ours's without the attributes the one validity rule opens (meadg: -14 vs a value)"""
+    if s['reply'] is None or o['reply'] is None or s['reply'] == o['reply']:
+        return False
+    v, w = _verb(s['req']), s['req'].split()
+    if v in ('meadg', 'managed_entity_attr_data_get'):
+        try:
+            cls, attr = int(w[1], 0), int(w[3], 0)
+        except (IndexError, ValueError):
+            return False
+        return (attr in [n for n, _x in READOUT.get(cls, ())] and s['reply'] == b'errorcode=-14\n' and
+                bool(READOUT_VAL.match(o['reply'])))
+    if v not in ('meg', 'managed_entity_get', 'mda', 'mib_dump_all', 'mdx', 'mib_dump_xml'):
+        return False
+    less = readout_less(o['reply'])
+    if less is None:
+        return False
+    if mdx_step(s['req']):
+        return mdx_norm(XML_CLOSE.sub(rb'\1', s['reply'])) == mdx_norm(less)
+    if mda_step(s['req']):
+        return mda_norm(s['reply']) == mda_norm(less)
+    return s['reply'] == less
+
+
 def expected_reply(s, o):
     if expected_meag(s, o):
+        return True
+    if expected_readout(s, o):
         return True
     if quit_step(s['req']):
         # QUIT (W914): the command line's `quit` ends the daemon; stock2's FIFO closed with no reply byte (the client reads None),
@@ -1020,6 +1081,33 @@ def selftest():
                            ['onu FIO_A len=4', 'onu FIO_C len=4', 'onu FIO_B len=4', 'onu FIO_LAN_PORT_ENABLE len=4 in=00000000']),
          False, 'teardown: the LCT rule and an undeclared call on ours'),
     ]
+    # W1135 READOUT: ONU-G 10-12 / ME 310 attr 6 in ours's read-out, nothing else
+    blk = lambda i, name, val: b'%2d %s 1b UINT R----------\n   %s\n' % (i, name, val) + SEP79
+    meg_s = b'Class ID    = 256 (ONU-G)\n' + SEP79 + blk(8, b'ONU survival time', b'0x00 (0)') + b'R - Readable\n'
+    meg_o = (b'Class ID    = 256 (ONU-G)\n' + SEP79 + blk(8, b'ONU survival time', b'0x00 (0)') +
+             blk(9, b'Logical ONU ID', b'0x00') + blk(10, b'Logical password', b'0x00') +
+             blk(11, b'Credentials status', b'0x00 (0)') + b'R - Readable\n')
+    xml_s = (b'<me class_id="310" name="x" instance_id="1" upload="yes" alarms="">\n'
+             b'\t<attribute name="Max simultaneous groups" size="2" pos="2" type="UINT"  r="x" values="0x0000"/>\n</me>\n')
+    xml_o = (b'<me class_id="310" name="x" instance_id="1" upload="yes" alarms="">\n'
+             b'\t<attribute name="Max simultaneous groups" size="2" pos="2" type="UINT"  r="x" values="0x0000"/>\n'
+             b'\t<attribute name="Service package table" size="20" pos="5" type="TBL"  r="x" values=""/>\n</me>\n')
+    cases += [
+        (expected_reply({'req': b'meadg 256 0 10\n', 'reply': b'errorcode=-14\n'},
+                        {'reply': b'errorcode=0 attr_data=00 00 \n'}), True, 'readout: meadg 256 0 10 -14 vs a value'),
+        (expected_reply({'req': b'meadg 256 0 13\n', 'reply': b'errorcode=-14\n'},
+                        {'reply': b'errorcode=0 attr_data=00 \n'}), False, 'readout: attr 13 is not opened'),
+        (expected_reply({'req': b'meadg 310 1 7\n', 'reply': b'errorcode=-14\n'},
+                        {'reply': b'errorcode=0 attr_data=00 \n'}), False, 'readout: ME 310 attr 7 is not opened'),
+        (expected_reply({'req': b'meg 256 0\n', 'reply': meg_s}, {'reply': meg_o}), True, 'readout: meg 256 0 with 10-12'),
+        (expected_reply({'req': b'meg 256 0\n', 'reply': meg_s}, {'reply': meg_o.replace(b'survival time 1b', b'survival time 2b')}),
+         False, 'readout: another line differs too'),
+        (expected_reply({'req': b'meg 2 0\n', 'reply': meg_s.replace(b'= 256', b'= 2  ')},
+                        {'reply': meg_o.replace(b'= 256', b'= 2  ')}), False, 'readout: the blocks in another class'),
+        (expected_reply({'req': b'mdx\n', 'reply': xml_s}, {'reply': xml_o}), True, 'readout: mdx 310 with attr 6'),
+        (expected_reply({'req': b'mdx\n', 'reply': xml_s}, {'reply': xml_o.replace(b'pos="5"', b'pos="6"')}), False,
+         'readout: mdx 310 with attr 7 (pos 6)'),
+    ]
     bad = [n for got, want, n in cases if got != want]
     for n in bad:
         print('cli_xdiff selftest: FAIL %s' % n)
@@ -1145,7 +1233,9 @@ def main():
                                 'the shutdown: OMCID-FIX(host link kept) + (lct punt kept) + (host link at exit)'
                                 if quit_step(s['req']) else
                                 'OMCID-FIX(md no getter reads)',
-                       'reply': 'OMCID-FIX(meag active uninit)' if expected_meag(s, o) else
+                       'reply': 'READOUT: one validity rule, ONU-G 10-12 / ME 310 attr 6 in the read-out (W1135)'
+                                if expected_readout(s, o) else
+                                'OMCID-FIX(meag active uninit)' if expected_meag(s, o) else
                                 'QUIT: `cli` answers before the loop ends (W914)' if quit_step(s['req']) else
                                 'OMCID-FIX(mdx table close) (+ the MDA values: SysUpTime, a clock; OMCID-FIX(tx level no power))'
                                 if mdx_step(s['req']) else

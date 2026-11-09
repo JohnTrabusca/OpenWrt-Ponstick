@@ -28,6 +28,9 @@ WHERE EACH COMES FROM (DATA unless marked):
                     SYNTHESIZED (INFERENCE): every attribute VALUE (GEM port ids = the CTP ids, alloc-ID 1025, the filter VLAN)
   dangling          a PPTP line whose pointers name MEs that do not exist (a bridge port -> GEM IW TP 0x0099, a GEM CTP ->
                     T-CONT 0x8009, a ME 171 -> bridge port 0x7777, a ME 84 without its bridge port) — synthetic
+  stored            (W1101) the dangling line plus omcid's record of what its default policy STORED (omcid.json
+                    persona.accepted[], omci_stats.json mib.last_reset_s): two of those targets stored (not dangling: `exists`
+                    2, mib.stored), one only probed and one stored before the newest MIB reset (still dangling) — synthetic
   tables            IPTV: ME 309 with three dynamic ACL rows, ME 310, ME 171 with five rules, ME 49 with a MAC filter row,
                     an AVC and a refused Create (instance exists) in the recording, a LOCAL ME 171 0xF010 (hidden) and the
                     Service Map whose overlay names it (`service_map`: omcid's service_map.json, W986) — synthetic
@@ -421,8 +424,28 @@ def real_stock2():
             'trace': HDR % (0, 0) + '\n', 'ngd': {'resets': 0, 'spawns': 0}}
 
 
+OMCID_PID = 4242      # mib_test.py's omcid (its /proc/<pid>/cmdline): the document is read only for the running omcid's pid
+
+
+def stored():
+    d = dangling()
+    d['about'] = ('synthetic (W1101, TASKS #699): the dangling line with omcid\'s record of what its default policy STORED '
+                  '(omcid.json persona.accepted[]): GEM IW TP 0x0099 created, bridge port 0x4444 set — pointers to them are not '
+                  'dangling; T-CONT 0x8009 only probed and bridge port 0x7777 stored before the newest MIB reset stay dangling')
+    d['omcid_doc'] = {'schema': 'omci-ng/1', 'tool': 'omcid', 'version': 't', 'pid': OMCID_PID, 'uptime_s': 0, 'updated_s': 0,
+                      'omcid': {'version': 1, 'config': 'uci', 'persona': {'accept': 'default', 'accepted_unapplied': 6, 'accepted': [
+                          {'class': 266, 'instance': 0x0099, 'action': 'create', 'result': 3, 'count': 1, 'last_s': 100},
+                          {'class': 47, 'instance': 0x4444, 'action': 'set', 'result': 5, 'count': 2, 'last_s': 100},
+                          {'class': 47, 'instance': 0x4444, 'action': 'set_table', 'result': 5, 'count': 1, 'last_s': 101},
+                          {'class': 262, 'instance': 0x8009, 'action': 'get', 'result': 5, 'count': 1, 'last_s': 100},
+                          {'class': 47, 'instance': 0x7777, 'action': 'create', 'result': 3, 'count': 1, 'last_s': 10}]}}}
+    d['omci_stats'] = {'schema': 'omci-ng/1', 'tool': 'omci_stats', 'version': 't', 'pid': OMCID_PID, 'uptime_s': 0,
+                       'updated_s': 0, 'omci_stats': {'mib': {'resets': 2, 'last_reset_s': 50}}}
+    return d
+
+
 SCENARIOS = {'real_stock2': real_stock2, 'r599_daniil_veip': lambda: daniil('veip'), 'r599_daniil_pptp': lambda: daniil('pptp'),
-             'r599_wacke_veip': wacke, 'dangling': dangling, 'tables': tables, 'secrets': secrets}
+             'r599_wacke_veip': wacke, 'dangling': dangling, 'tables': tables, 'secrets': secrets, 'stored': stored}
 
 
 def main():

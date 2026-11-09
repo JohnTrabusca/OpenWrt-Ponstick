@@ -4,7 +4,7 @@
   {
    "applied": false,
    "code": "me.unknown_class",
-   "detail": "The OLT asked for the module's restart history (item 441). The operator's own device does not have it either and answers the same way, so this has no effect.",
+   "detail": "The OLT asked for the module's restart history (item 441). The device this module answers as does not have it either, so this has no effect. That device is a Nokia G-010G-R (CIG G-97C).",
    "evidence": [
     {
      "code": "ev.unknown_me",
@@ -24,10 +24,11 @@
     ],
     "answers": 2,
     "class": 441,
-    "g988_name": null,
+    "g988_name": "ONU3-G",
     "harmless": true,
     "maker_refuses": true,
-    "owner": null
+    "owner": null,
+    "why": "oem"
    },
    "fix": {
     "kind": "none",
@@ -40,7 +41,7 @@
    "id": "me.unknown_class_441",
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT requests a feature this module does not have."
+   "text": "The OLT requests an item that a Nokia G-010G-R (CIG G-97C) does not have either."
   }
  ],
  "guard": {
@@ -76,7 +77,7 @@
    "meaning": "maker_refuses",
    "result": 4,
    "source": "counters",
-   "text": "The OLT asked for the module's restart history (item 441). The operator's own device does not have it either and answers the same way, so this has no effect."
+   "text": "The OLT asked for the module's restart history (item 441). The device this module answers as does not have it either, so this has no effect. That device is a Nokia G-010G-R (CIG G-97C)."
   },
   {
    "action": 9,
@@ -89,7 +90,7 @@
    "meaning": "maker_refuses",
    "result": 4,
    "source": "counters",
-   "text": "The OLT asked for the module's restart history (item 441). The operator's own device does not have it either and answers the same way, so this has no effect."
+   "text": "The OLT asked for the module's restart history (item 441). The device this module answers as does not have it either, so this has no effect. That device is a Nokia G-010G-R (CIG G-97C)."
   }
  ],
  "stages": [
@@ -152,7 +153,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

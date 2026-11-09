@@ -624,7 +624,8 @@ int co_omcc_check(const char *omcc, char *why, size_t cap)
 		v = v * 10u + (u32)(t[i] - '0');
 	if (!i || t[i] || !co_omcc_known(v)) {
 		if (why && cap)
-			snprintf(why, cap, "OMCC version '%s' is not one omcid presents as configured (128-134, 150, 160-164, 176-180)", t);
+			snprintf(why, cap, "OMCC version '%s' is not one omcid presents as configured (128-134, 150, 160-164, 176-180; "
+				 CO_OMCC_STOCK_ELSE ")", t);
 		return -1;
 	}
 	return 0;

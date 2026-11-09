@@ -38,14 +38,15 @@ endef
 $(eval $(call RU_MUTANT,m1,watchdog_stop(who);))
 $(eval $(call RU_MUTANT,m2,r = sysrq_b(who);))
 $(eval $(call RU_MUTANT,m3,kmsg_note(who, why);))
+$(eval $(call RU_MUTANT,m4,	line_leave(who);))
 
 TOOL_BINS  += $(BM)/reboot_unit_test
 TOOL_TESTS += test-reboot
 
 .PHONY: test-reboot
-test-reboot: $(BM)/reboot_unit_test $(BM)/reboot_unit_test_m1 $(BM)/reboot_unit_test_m2 $(BM)/reboot_unit_test_m3 $(BM)/omng $(BM)/omci_ngd $(BM)/omcid $(BM)/reboot_unit | $(SCRATCH)
+test-reboot: $(BM)/reboot_unit_test $(BM)/reboot_unit_test_m1 $(BM)/reboot_unit_test_m2 $(BM)/reboot_unit_test_m3 $(BM)/reboot_unit_test_m4 $(BM)/omng $(BM)/omci_ngd $(BM)/omcid $(BM)/reboot_unit | $(SCRATCH)
 	d=$(RU_WORK).$$$$; python3 $(RU_DIR)/test/reboot_test.py --bin $(abspath $(BM))/reboot_unit_test \
 	        --mutant m1=$(abspath $(BM))/reboot_unit_test_m1 --mutant m2=$(abspath $(BM))/reboot_unit_test_m2 \
-	        --mutant m3=$(abspath $(BM))/reboot_unit_test_m3 \
+	        --mutant m3=$(abspath $(BM))/reboot_unit_test_m3 --mutant m4=$(abspath $(BM))/reboot_unit_test_m4 \
 	        --omng $(abspath $(BM))/omng --omcid $(abspath $(BM))/omcid --applet $(abspath $(BM))/reboot_unit --nm $(CROSS)nm --top $(abspath .) \
 	        --qemu $(QEMU) --work $$d; rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc

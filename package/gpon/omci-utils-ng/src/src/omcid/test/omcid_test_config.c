@@ -570,15 +570,17 @@ static void t_cfg_registry(void)
 	resolve(&c, 0, uo, noenv, files0);
 	sb_init(&sb, msg, sizeof msg);
 	omcid_cfg_log(&c, msg_say, &sb);
-	expect(strstr(msg, "gpon.onu.omcc_version 'abc'") && strstr(msg, "omcid uses 160"), "registry: the OMCC line names value and default");
+	expect(strstr(msg, "gpon.onu.omcc_version 'abc'") && strstr(msg, "as if empty") && strstr(msg, "130 (0x82)"),
+	       "registry: the OMCC line names the value, that it is ignored, and what the stock firmware sent (TASKS #707)");
 	argv[0] = (char *)"omcid";
 	for (int k = 0; k < c.argc; k++)
 		argv[k + 1] = (char *)c.argv[k];
 	(void)omcid_opts_parse(&o, c.argc + 1, argv, NULL);
 	sb_init(&sb, buf, sizeof buf);
 	render(&sb, &c, &o, &st);
-	expect(strstr(buf, "\"omcc_version\":{\"value\":160,\"source\":\"default\",\"rejected\":\"abc\"}") != NULL,
-	       "registry: omcc_version.rejected in the document");
+	expect(strstr(buf, "\"omcc_version\":{\"value\":160,\"source\":\"default\",\"rejected\":\"abc\",\"presented\":160,"
+			  "\"presented_by\":null}") != NULL,
+	       "registry: omcc_version.rejected in the document; presented = the one omcid runs (no persona, no stack: TASKS #707)");
 }
 OMCID_UTEST(t_cfg_registry);
 

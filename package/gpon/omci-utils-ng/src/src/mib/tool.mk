@@ -11,8 +11,8 @@
 #   make test-mib           mib_test.py on the IMAGE's ucode under qemu-mips (MIB_ROOT): the sources match their
 #                           generators, the secret set (W813/W815: mib.uc / pon_watch == omio.h's rule, tester_report >= it,
 #                           compiled), the template reader on the captured stock2 MIB, the
-#                           recorder's golden text, 7 scenarios (the real stock2 capture, both r599 testers' provisioning, a
-#                           dangling pointer, tables, canary secrets) through omcid's API on the image's ubusd, the same as
+#                           recorder's golden text, 8 scenarios (the real stock2 capture, both r599 testers' provisioning, a
+#                           dangling pointer, pointers to what omcid stored (W1101), tables, canary secrets) through omcid's API on the image's ubusd, the same as
 #                           omcid's TEXT (fake_mib.py through src/mib/test/fifo_pipe.sh) and the oracle (pipe_oracle.uc), sharing /
 #                           list masks, the cache key and the lock, coverage, BROKEN PROBE, `omng mib` (~1 min)
 #   make test-mib-mutants   every mutant of mib_test.py MUTANTS must make a named check fail (~1 min, in parallel)

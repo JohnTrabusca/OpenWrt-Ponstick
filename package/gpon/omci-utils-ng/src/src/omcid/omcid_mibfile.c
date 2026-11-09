@@ -52,6 +52,7 @@
 #include "omcid.h"
 #include "omcid_qos.h"     /* omcid_omcc_mask(ctx) */
 #include "omcid_config.h"  /* the transform stage's configuration and its edit log */
+#include "omcid_persona.h" /* TASKS #687: the persona's circuit-pack vendor */
 #include "base/base.h"
 #include <string.h>
 #include <stdio.h>
@@ -447,6 +448,9 @@ static void xform_line(struct omcid_mib_xform *xf, const struct me_class *cls, u
 			/* 7b.3 (the version), the vendor id stock2's init reads with ONU-G's, then (all) me6-identity over both */
 			const u8 *ver = id->me6_all ? id->me6_a_version : id->me6_version_set ? id->me6_version : NULL;
 			const u8 *ven = id->me6_all ? id->me6_a_vendor : id->vendor_src == OMCID_ID_CONFIG ? id->vendor : NULL;
+			/* TASKS #687: the persona's OEM keeps the template's vendor id on its circuit packs (the FGW6: BRCM) */
+			if (!id->me6_all && omcid_persona_quirk(OMCID_PQ_CP_VENDOR_FROM_MIB))
+				ven = NULL;
 			if (ver)
 				xf_set(xf, cls, cls_id, out, data, nstored, 4, ver, 14, OMCID_XF_EDIT_IDENT);
 			if (ven)

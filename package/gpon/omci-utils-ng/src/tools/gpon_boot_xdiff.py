@@ -502,6 +502,16 @@ def check(ctx, case, bins_ref, bins_new, raw, verbose):
                 fo["dev/kmsg"] = (fo["dev/kmsg"][0], [m for m in fo["dev/kmsg"][1] if m not in r20])
                 fn["dev/kmsg"] = (fn["dev/kmsg"][0], [m for m in fn["dev/kmsg"][1] if m not in n20])
                 note += " (D-20: the LCT address line reworded)"
+        # D-25 (W1154, vie_native's): the knob phase's host path limit line (mod_onu's host_shaper) is new-only — declared only
+        # where the reference has none, ONE line once (the knob runs once per boot); a second one stays a difference
+        if not raw and "dev/kmsg" in fn:
+            r25 = [m for m in fo.get("dev/kmsg", ((), ()))[1] if re.fullmatch(n.D25_KMSG, m)]
+            n25 = [m for m in fn["dev/kmsg"][1] if re.fullmatch(n.D25_KMSG, m)]
+            if n25 and not r25:
+                if len(n25) != 1 or not n25[0].endswith(" x1"):
+                    d.append("D-25: the host path limit line, %s in the new stream" % n25)
+                fn["dev/kmsg"] = (fn["dev/kmsg"][0], [m for m in fn["dev/kmsg"][1] if m not in n25])
+                note += " (D-25: the host path limit line)"
         # D-23 (W1036, vie_native's): the lct step ends with the env's ipaddr / netmask / gatewayip made equal to network.lct —
         # declared only where the new side says so ("Setting …" / "Removing Gateway …" in its syslog) and the reference does not:
         # those lines go, the env's CURRENT copies compare without the three variables (each line's value checked), and the

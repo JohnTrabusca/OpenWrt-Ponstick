@@ -25,6 +25,7 @@ runs luci.gpon).
               and future attempts), value validation, changed-since, credentials never printed.
   trace       omci_trace --assist (trace_norm in C) against diagnose.uc's trace_norm on every tester recording (trace_equiv).
   replay      r582's three recorded runs, tick by tick: the registered stage's verdict pinned (W722).
+  w1071       real corpus runs of OUR omcid (fixtures/w1071_<name>.json, written by fixtures/w1071_extract.py from a corpus run).
 
 usage: assist_test.py [--rootfs DIR] [--lib DIR] [--omng MIPS_OMNG] [--only GROUP,…] [--update-golden] [-v]
 rc 0 PASS · 1 a check failed · 2 BROKEN PROBE (no target ucode / qemu, a group that ran no check)
@@ -68,6 +69,8 @@ def _big(top):
 BIG = _big(TOP)
 ROOTFS = os.path.join(BIG, "openwrt-build/openwrt/build_dir/target-mips_24kc_musl/root-lantiq")
 PRESETS_JSON = os.path.join(NG, "src/presets/presets.json")
+REMEDIES_JSON = os.path.join(NG, "src/assist/remedies.json")          # TASKS #697: the remedy table, as shipped
+REMEDIES_REL = "usr/share/omci-ng/assist/remedies.json"
 GOLDEN = os.path.join(HERE, "golden")
 QEMU = shutil.which("qemu-mips-static")
 sys.path.insert(0, os.path.join(NG, "tools"))
@@ -83,6 +86,15 @@ def env(tool, pid, section, updated=NOW - 5):
     return {"schema": "omci-ng/1", "tool": tool, "version": "omci-utils-ng %s 1.2" % tool, "pid": pid, tool: section,
             "uptime_s": 9000, "updated_s": updated}
 
+
+
+def router_point(cls, inst, bridge, port, services, present=True):
+    """TASKS #696 (W1089): a Service Map router_point as omcid's compile writes it (omcid_place.c plan_describe) for a plan of ONE
+    UNI-side bridge port of the OLT's on the module's own point (source plan); services = its bridge's unicast services"""
+    return {"class": cls, "inst": inst, "source": "plan" if services else "module", "held": False,
+            "why": ("the OLT's services (%d) are on bridge 0x%04x, whose port 0x%04x is on this point" % (services, bridge, port))
+            if services else "no service of the OLT's is on a bridge with an Ethernet UNI or VEIP yet: the module's own point",
+            "plan": [{"port": port, "bridge": bridge, "class": cls, "inst": inst, "present": present, "services": services}]}
 
 
 def gem_port(gid, ctp, tcont=None, pbits=(), direction="both"):
@@ -155,7 +167,7 @@ def base():
     # TASKS #672 (W970 §2.2): OUR omcid's Service Map — the service stage's ONE source (STATUS_SCHEMA §39): the base line's
     # internet service on GEM 1101, untagged at the router, delivered; and the multicast GEM 4094 the OLT adds (never the stage)
     service_map = {"tool": "service_map", "v": 1, "pid": 1234, "mib_gen": 3, "compiled_ms": (NOW - 900) * 1000,
-                   "router_point": {"class": 11, "inst": 257}, "lan": {"bridge": 1, "port": 1, "rule": "R1"},
+                   "router_point": router_point(11, 257, 1, 1, 1), "lan": {"bridge": 1, "port": 1, "rule": "R1"},
                    "services": [
                        {"id": "bp:0x0002", "bridge": 1, "ani": {"me47": 2, "port_num": 2, "class": 130, "inst": 2},
                         "gems": [1101], "gem_ports": [gem_port(1101, 1101, (32768, 1024), range(8))], "mc": False,
@@ -168,9 +180,12 @@ def base():
                         "us": [{"router_vid": "any", "olt_vid": "any", "pcp": None}],
                         "ds": [{"olt_vid": 200, "router_vid": 200}], "role": "multicast",
                         "delivered": "yes", "why": "IGMPv2 (ME 309 0x0001); downstream: tags as sent", "rules": [],
-                        "absent_uni": False, "igmp": mc_igmp()}],
+                        "absent_uni": False, "igmp": mc_igmp(),
+                        # TASKS #727 (W1136): the base line's TV works — 52000 frames counted passing to the router (no mc.tv)
+                        "traffic": {"state": "seen", "reason": None, "forwarded": 52000, "arrived": 52000, "since_s": NOW - 890,
+                                    "checked_s": NOW - 5, "channels": 1}}],
                    "tconts": [],
-                   "local": {"untag": None, "tvlan": [], "mgmt_vid": None, "mgmt_delivered": None, "mgmt_placed": None, "mgmt_why": None,
+                   "local": {"untag": None, "tvlan": [], "mgmt_vid": None, "mgmt_delivered": None, "mgmt_placed": None, "mgmt_why": None, "mgmt_reason": None,
                              "refused": []},
                    "overlay": [], "conflicts": [], "unknown": [], "updated_s": NOW - 900}
     omcid = {"version": 1, "config": "uci", "mib": {"template": "data_1g_8q_us1280_ds512.ini", "loaded": True}}
@@ -195,7 +210,7 @@ def base():
         "monitor": env("monitor", PID_MON, monitor), "sfp": env("sfp_i2c", PID_SFP, sfp),
         "events": env("ngd_events", PID_NGD, events), "ngd": env("omci_ngd", PID_NGD, ngd),
         # TASKS #672: the Service Map (a BARE document) and omcid.json, whose live pid says the map is the running omcid's
-        "service_map": service_map, "omcid": env("omcid", PID_OMCID, omcid),
+        "service_map": producer_shaped(service_map), "omcid": env("omcid", PID_OMCID, omcid),
         # TASKS #622: omcid's olt_requests.json (absent in the base set: an omcid before #622, or none written yet)
         "oltreq": None,
         # TASKS #632 N2.7: omcid's omci_stats.json (absent in the base set: the counters are ngd.json's, an omci_ngd before N2.7)
@@ -203,7 +218,9 @@ def base():
         "gpon": {"vendor_id": "SPGA", "equipment_id": "SPGMAC", "ont_version": "CC4.A",
                  "ploam_password": "base-secret-pw"},
         "trace": {"version": 1, "records": trace}, "guard_log": None, "state": None,
-        "proc": [PID_MON, PID_NGD, PID_SFP, PID_OMCID], "extra_files": {},
+        "proc": [PID_MON, PID_NGD, PID_SFP, PID_OMCID],
+        # TASKS #697 (W1096): the SHIPPED remedy table, where it is installed (a scenario may replace it: rem_*)
+        "extra_files": {REMEDIES_REL: open(REMEDIES_JSON).read()},
         # TASKS #503: omci_ngd's live sampler (absent = no sampler), its inventory, and the chip's GEM map rpcd passes
         # (opts.gem_map; diag_driver.uc reads it from <root>/gem_map.json)
         "live": None, "live_inv": None, "gem_map": None,
@@ -471,7 +488,7 @@ def sc_ip_hosts(b):
     S(b, "ngd")["olt"].update({"hex": "5a544547", "ascii": "ZTEG", "vendor_id": "ZTEG", "equipment_id": "C320"})
 
 
-def ip_hosts_ok(d, offer=3, current=1, answers=2, max_instance=2):
+def ip_hosts_ok(d, offer=3, current=1, answers=2, max_instance=2, evidence=("ev.ip_hosts",)):
     """W866 (TASKS #633 MT1): the finding offers gpon.onu.ip_hosts = the highest refused instance + 1 (at most 10), tier 2
     (the OLT sees a new MIB: re-registers), one click; no offer when the setting holds as many"""
     f = fid(d, "me.ip_hosts")
@@ -480,7 +497,7 @@ def ip_hosts_ok(d, offer=3, current=1, answers=2, max_instance=2):
     if f["severity"] != "info" or f["stage"] != "omci" or f["facts"].get("answers") != answers or \
             f["facts"].get("max_instance") != max_instance or f["facts"].get("current") != current or f["facts"].get("offer") != offer:
         return "finding %r %r" % (f["severity"], f["facts"])
-    if [e["code"] for e in f["evidence"]] != ["ev.ip_hosts"]:
+    if [e["code"] for e in f["evidence"]] != list(evidence):
         return "evidence %r" % [e["code"] for e in f["evidence"]]
     fx = f["fix"]
     if offer is None:
@@ -522,7 +539,7 @@ def sc_ip_hosts_not_zte(b):
 def sc_veip_pointer(b):
     """W679 §1: the provider's extended VLAN ME of association type 10 names VEIP 0x0e01; the stick's VEIP is 0x0101 ->
     refused -> me.unknown_instance_slot14 with ev.veip_pointer"""
-    b["service_map"]["router_point"] = {"class": 329, "inst": 257}
+    b["service_map"]["router_point"] = router_point(329, 257, 1, 1, 1)
     recs = b["trace"]["records"]
     recs[12]["attrs"] = {"1": 10, "7": 0x0e01}
     recs[13]["result"] = 3
@@ -709,6 +726,342 @@ def guard_before_o5_ok(d):
     return None
 
 
+def sc_persona(b):
+    """TASKS #687 (W1064): omcid answers the OLT as the FGW6 (omcid.json persona, STATUS_SCHEMA §24): one information finding"""
+    S(b, "omcid")["persona"] = {"name": "fgw6", "label": "MEO FGW6 (Altice Labs GR141IG)", "oem": "x", "not_applied": None,
+                                "accept": "promiscuous", "ignored": [],
+                                "not_delivered": [{"class": 82, "name": "PPTP video UNI"}, {"class": 90, "name": None}],
+                                "accepted_unapplied": 7, "accepted": []}
+
+
+def sc_persona_not_applied(b):
+    """the persona's negative control: omcid.json names no persona (a mib_file wins, or no match) and the default policy
+    accepted nothing -> no finding (TASKS #689: no persona = accept "default")"""
+    S(b, "omcid")["persona"] = {"name": None, "label": None, "oem": None, "not_applied": "mib_file", "accept": "default",
+                                "ignored": [], "not_delivered": [], "accepted_unapplied": 0, "accepted": []}
+
+
+def strict_persona(b, refused):
+    """W1079: omcid.json persona of the STRICT answer persona (ma5671a_own, chosen by an overlay's `use` since TASKS #707: its
+    own MIB, template false) holding these resource refusals (STATUS_SCHEMA §24 persona.refused[])"""
+    S(b, "omcid")["persona"] = {"name": "ma5671a_own", "label": "Huawei MA5671A (its own firmware)", "oem": "x", "not_applied": None,
+                                "accept": "strict", "template": False, "ignored": [], "not_delivered": [],
+                                "accepted_unapplied": 0, "accepted": [],
+                                "refused_total": sum(r["count"] for r in refused), "refused": refused}
+    S(b, "ngd")["omci"]["mib"] = {"resets": 1, "last_reset_s": NOW - 990, "uploads": 1, "last_upload_s": NOW - 980}
+
+
+def sc_answer_persona(b):
+    """W1079: the STRICT Huawei MA5671A answer persona (an overlay's `use` since TASKS #707) — the module's own MIB, stock2's
+    answers, nothing stored, nothing refused for want of room -> no finding (omcid.persona speaks for a template persona only)"""
+    strict_persona(b, [])
+
+
+REFUSED_84 = {"class": 84, "name": "VLAN tagging filter data", "instance": 0x0101, "action": "set", "result": 3,
+              "cause": "driver", "count": 2}
+
+
+def sc_refused(b):
+    """W1079 (Q2): the OLT's Set of a VLAN filter the hardware had no room for (the driver refused it: persona.refused[], cause
+    driver) — refused to the OLT with the class's own code; the owner gets one warning naming the item"""
+    strict_persona(b, [dict(REFUSED_84, last_s=NOW - 900)])
+
+
+def refused_ok(d):
+    f = fid(d, "omcid.refused")
+    want = {"refused": 1, "items": [{"class": 84, "name": "VLAN tagging filter data", "instance": 257, "action": "set",
+                                     "cause": "driver", "count": 2}]}
+    if f["severity"] != "warn" or f["facts"] != want:
+        return "refused finding %r %r" % (f["severity"], f["facts"])
+    if ("1 request from the OLT" not in f["text"] or "VLAN tagging filter data (item 84, instance 0x0101)" not in f["detail"] or
+            "had no room" not in f["detail"] or "is not delivered" not in f["detail"]):
+        return "refused texts %r / %r" % (f["text"], f["detail"])
+    if any(x["id"] == "omcid.persona" for x in d["findings"]):
+        return "omcid.persona raised for an answer persona"
+    return None
+
+
+def sc_refused_stale(b):
+    """negative control: the same refusal from a set-up the OLT has since restarted (last_s before omcid's newest MIB reset)
+    -> no warning"""
+    strict_persona(b, [dict(REFUSED_84, last_s=NOW - 2000)])
+
+
+def sc_accepted_probes(b):
+    """W1079: the default policy answered two probes as present (a Get of ME 441 twice — nobody created it) and nothing else:
+    the information finding says the OLT asked ABOUT items, not for settings"""
+    S(b, "omcid")["persona"] = {"name": None, "label": None, "oem": None, "not_applied": None, "accept": "default",
+                                "ignored": [], "not_delivered": [], "accepted_unapplied": 2,
+                                "accepted": [{"class": 441, "instance": 0, "action": "get", "result": 4, "count": 2}]}
+
+
+def accepted_probes_ok(d):
+    f = fid(d, "omcid.accepted")
+    if f["facts"].get("asked") != 2 or f["facts"]["accepted"] != 2:
+        return "accepted facts %r" % f["facts"]
+    # TASKS #716 (W1119 B2): by design, never "items it does not have"; a quiet line (Q24)
+    if f["text"] != "The module answered 2 of the OLT's questions as present." or not f.get("quiet") or \
+            "answered 2 questions about items nobody set up as present" not in f["detail"] or "Items: 441." not in f["detail"] or \
+            "does not have" in f["text"] + f["detail"]:
+        return "accepted texts %r / %r" % (f["text"], f["detail"])
+    return None
+
+
+def sc_accepted(b):
+    """TASKS #689 (W1066): no persona — omcid's default policy answered 4 requests done and stored them (omcid.json persona,
+    accept "default"): one information finding naming how many and which items"""
+    S(b, "omcid")["persona"] = {"name": None, "label": None, "oem": None, "not_applied": None, "accept": "default",
+                                "ignored": [], "not_delivered": [], "accepted_unapplied": 4,
+                                "accepted": [{"class": 292, "instance": 257, "action": "create", "result": 4, "count": 1},
+                                             {"class": 11, "instance": 2, "action": "set", "result": 5, "count": 2},
+                                             {"class": 11, "instance": 3, "action": "set", "result": 5, "count": 1}]}
+
+
+def accepted_ok(d):
+    f = fid(d, "omcid.accepted")
+    want = {"accepted": 4, "unlisted": 0, "classes": [11, 292],
+            "names": [{"class": 11, "name": "Physical path termination point Ethernet UNI"},
+                      {"class": 292, "name": "Dot1X performance monitoring history data"}],
+            "requests": [{"class": 292, "instance": 257, "action": "create", "count": 1},
+                         {"class": 11, "instance": 2, "action": "set", "count": 2},
+                         {"class": 11, "instance": 3, "action": "set", "count": 1}]}
+    if f["severity"] != "info" or f["facts"] != want:
+        return "accepted finding %r %r" % (f["severity"], f["facts"])
+    # TASKS #716 (W1119 B2): never "cannot carry out" / "do not reach the traffic" (a stored ME 171 is realised at the router
+    # port, omcid_place.c R5); a quiet line (Q24), never a card of "What we found"
+    if "keeps 4 settings" not in f["text"] or "Items: 11, 292." not in f["detail"] or not f.get("quiet") or \
+            any(w in f["text"] + f["detail"] for w in ("does not have", "cannot carry out", "reach the traffic")):
+        return "accepted texts %r / %r" % (f["text"], f["detail"])
+    if any(x["id"] == "omcid.persona" for x in d["findings"]):
+        return "omcid.persona raised without a persona"
+    return None
+
+
+def persona_ok(d):
+    f = fid(d, "omcid.persona")
+    want = {"name": "fgw6", "label": "MEO FGW6 (Altice Labs GR141IG)", "accept": "promiscuous", "accepted": 7,
+            "not_delivered": [{"class": 82, "name": "PPTP video UNI"}, {"class": 90, "name": None}]}
+    if f["severity"] != "info" or f["facts"] != want:
+        return "persona finding %r %r" % (f["severity"], f["facts"])
+    # TASKS #716 (W1119 B4): the physical limit by item number (no jargon), the answered requests kept as sent; quiet (Q24)
+    if "7 requests" not in f["detail"] or "MEO FGW6" not in f["text"] or "no hardware for (items 82, 90)" not in f["detail"] or \
+            not f.get("quiet") or "does not have" in f["detail"] or "without being carried out" in f["detail"]:
+        return "persona texts %r / %r" % (f["text"], f["detail"])
+    return None
+
+
+# ---- W1071 (TASKS #689, W1066): omcid's default policy answers a request the module cannot carry out as DONE and stores it, so
+# the recording and the counters no longer show the refusal the self-repair findings read; the assistant reads omcid's own record
+# of each (omcid.json persona.accepted[], STATUS_SCHEMA §24) as the set-up's refusal instead. These cases are REAL corpus runs of
+# OUR omcid on recorded OLT sessions (fixtures/w1071_*.json, fixtures/w1071_extract.py: the record, the Service Map, the newest
+# 300 recorded messages); each one failed on the assistant before W1071, which read the answers alone
+W1071_OLT = {"anime4000": {"known": True, "hex": "414c434c", "ascii": "ALCL", "vendor_id": "ALCL", "equipment_id": None,
+                           "olt_version": None, "override_hex": None, "override_ignored": False},
+             "wacke": {"known": True, "hex": "5a544547", "ascii": "ZTEG", "vendor_id": "ZTEG", "equipment_id": None,
+                       "olt_version": None, "override_hex": None, "override_ignored": False}}
+
+
+W1071_FIXTURES = {"anime4000_pptp": "fixtures/w1071_anime4000_pptp.json", "anime4000_veip": "fixtures/w1071_anime4000_veip.json",
+                  "wacke_veip": "fixtures/w1071_wacke_veip.json"}     # named whole: a built name is no reference (dead_check 2ks)
+
+
+def w1071(b, name):
+    """the base set with the corpus run's documents: omcid's newest MIB reset is the base one (NOW - 990), every time in the
+    fixture is relative to it"""
+    fx = json.load(open(os.path.join(HERE, W1071_FIXTURES[name])))
+    t0 = NOW - 990
+    S(b, "ngd")["olt"] = dict(W1071_OLT[name.split("_")[0]])
+    b["service_map"] = dict(fx["service_map"], pid=1234, mib_gen=1, compiled_ms=(NOW - 900) * 1000, updated_s=NOW - 900)
+    # (the map's local-VLAN conflicts are not this signature's: the uni_type=pptp run has one — svc.conflict, whose detail is
+    # omcid's own technical text, a separate question in W1071's report)
+    b["service_map"]["conflicts"] = []
+    om = S(b, "ngd")["omci"]
+    om["mib"] = {"resets": fx["mib"]["resets"], "last_reset_s": t0, "uploads": fx["mib"]["uploads"],
+                 "last_upload_s": t0 + fx["mib"]["last_upload_s"]}
+    om["last_errors"] = [dict(e, clock_s=t0 + e["clock_s"]) for e in fx["last_errors"]]
+    b["trace"]["records"] = [dict(r, clock_s=t0 + r["clock_s"]) for r in fx["trace"]]
+    S(b, "omcid")["persona"] = dict(fx["persona"], accepted=[dict(a, last_s=t0 + a["last_s"]) for a in fx["persona"]["accepted"]])
+    b["gpon"].update(fx["gpon"])
+
+
+def sc_w1071_anime4000_pptp(b):
+    """anime4000's Nokia (ALCL) OLT, 2026-10-16, replayed into OUR omcid with uni_type=pptp: it Creates the extended VLAN ME
+    0x0e01 of association type 10 (its VEIP) — the module has no VEIP, the class refuses it (3), the default policy answers it
+    done and stores it; it Sets VEIP 0x0e01 (5, stored). -> me.uni_type_veip (its fix) and me.unknown_instance_slot14, each from
+    omcid's record; the omci stage warns as it did when omcid refused them"""
+    w1071(b, "anime4000_pptp")
+
+
+def sc_w1071_anime4000_pptp_stale(b):
+    """negative control: the same record, every entry's newest request BEFORE omcid's newest MIB reset (a set-up the OLT has
+    since restarted: the record outlives MIB resets) -> neither finding; the owner's record (omcid.accepted) still says it"""
+    w1071(b, "anime4000_pptp")
+    for a in S(b, "omcid")["persona"]["accepted"]:
+        a["last_s"] = NOW - 2000
+
+
+def sc_w1071_anime4000_pptp_unlisted(b):
+    """negative control (the record's cap): the same answers, the record lists none of them (accepted_unapplied counts them) —
+    an answer 0 the record does not name cannot be told from a request carried out -> no finding; omcid.accepted says how many
+    are no longer listed"""
+    w1071(b, "anime4000_pptp")
+    S(b, "omcid")["persona"]["accepted"] = []
+
+
+def sc_w1071_anime4000_pptp_persona(b):
+    """negative control: the same record under a persona (accept promiscuous: the OEM's answers, omcid.persona's) -> not read
+    as refusals"""
+    w1071(b, "anime4000_pptp")
+    S(b, "omcid")["persona"].update(name="fgw6", label="MEO FGW6 (Altice Labs GR141IG)", oem="x", accept="promiscuous")
+
+
+def sc_w1071_anime4000_veip(b):
+    """anime4000's line as it runs (uni_type=veip, VEIP 0x0e01): the OLT also provisions its ONT model's PPTP 0x0101-0x0104 —
+    its Set of PPTP 0x0101 (5) is stored -> me.unknown_instance_slot1 from omcid's record, as when omcid refused it (the 10-13
+    report's engine plan named the same slot); its ME 171 0x0e01 Create was CARRIED OUT (0, not in the record) -> no
+    me.uni_type (negative control)"""
+    w1071(b, "anime4000_veip")
+
+
+def sc_w1071_wacke_veip(b):
+    """Wacke's ZTE OLT on r660 in VEIP mode: it Sets PPTP 0x0001-0x0004 (5 each, stored). Those name no slot (0xNN01, NN 1-254)
+    — me.unknown_instance was never raised for them (r599_wacke_veip) and is not now (negative control); omcid.accepted names
+    them"""
+    w1071(b, "wacke_veip")
+
+
+def default_record(b, accepted):
+    """omcid.json persona of the default policy holding these stored requests (STATUS_SCHEMA §24)"""
+    S(b, "omcid")["persona"] = {"name": None, "label": None, "oem": None, "not_applied": None, "accept": "default",
+                                "ignored": [], "not_delivered": [], "accepted_unapplied": sum(a["count"] for a in accepted),
+                                "accepted": accepted}
+
+
+def sc_veip_pointer_stored(b):
+    """W1071 -> W1101 (TASKS #699, Q24): veip_pointer's Create (ME 171, association type 10, pointer VEIP 0x0e01 the stick lacks)
+    answered DONE (0) — omcid's default policy stored it, its record says so (result 3) — while the OLT's service is delivered
+    (the base map): a stored request that costs no service is information -> no me.unknown_instance, the omci stage ok (the
+    module answered it: no "refused" count), omcid.accepted names it (W1100 W1 / W3). (no corpus session carries this shape under
+    the default policy: anime4000's 10-11 VEIP pointer is a snapshot value, W1071)"""
+    sc_veip_pointer(b)
+    b["trace"]["records"][13]["result"] = 0
+    default_record(b, [{"class": 171, "instance": 257, "action": "create", "result": 3, "count": 1, "last_s": NOW - 982}])
+
+
+def veip_pointer_stored_ok(d):
+    o = d["stages"][2]["facts"]
+    if o.get("stored_writes") != 1 or o.get("errors") != 0 or "refused_shown" in o:
+        return "omci stage facts %r" % o
+    return None
+
+
+def lost_service(b, cls, inst, sid="bp:0x1102"):
+    """a service of the OLT's that does not reach the router because the point the OLT bound it to (W1090 plan.point) is one the
+    module lacks (absent_uni) — what a stored request on that point costs (W1101 stored_cost)"""
+    svc_extra(b, id=sid, absent_uni=True, why="it serves 0x%04x, which this module does not have" % inst, stored=False,
+              plan={"point": {"class": cls, "inst": inst, "present": False}, "any": False, "vids": [], "olt": []},
+              decision="not_delivered", reason="needs_uni", purpose="internet", purpose_src=None, router=None)
+
+
+def sc_veip_pointer_stored_lost(b):
+    """W1101: the same stored Create, and the Service Map shows the cost — the OLT's service on VEIP 0x0e01 (slot 14) does not
+    reach the router -> me.unknown_instance_slot14 (warn) with its fix, `lost` and ev.services_lost; the omci stage still ok"""
+    sc_veip_pointer_stored(b)
+    lost_service(b, 329, 0x0e01)
+
+
+def veip_pointer_stored_lost_ok(d):
+    f = fid(d, "me.unknown_instance_slot14")
+    ev = [(e["code"], e["facts"]) for e in f["evidence"]]
+    if ev != [("ev.veip_pointer_stored", {"slot": 14, "stored": 1}), ("ev.services_lost", {"lost": ["bp:0x1102"]})] or \
+            f["facts"].get("stored") != 1 or f["facts"].get("lost") != ["bp:0x1102"] or f["severity"] != "warn" or \
+            f["fix"].get("uci") != [["gpon", "onu", "pon_slot", "14"]]:
+        return "finding %r" % ((f["facts"], f["evidence"], f["fix"].get("uci")),)
+    return veip_pointer_stored_ok(d)
+
+
+def sc_veip_pointer_stored_other_slot(b):
+    """negative control: a lost service, but on a point of ANOTHER slot (VEIP 0x0f01) — numbering the port as slot 14 would not
+    deliver it -> no me.unknown_instance_slot14"""
+    sc_veip_pointer_stored(b)
+    lost_service(b, 329, 0x0f01)
+
+
+def sc_veip_pointer_stored_ignored(b):
+    """negative control: the lost service on slot 14, but the persona in force ignores pon_slot (omcid.json persona.ignored[]: a
+    template persona's own layout) — the fix would deliver nothing -> no finding"""
+    sc_veip_pointer_stored_lost(b)
+    S(b, "omcid")["persona"]["ignored"] = ["uni_type", "veip_layout", "pon_slot", "ip_hosts"]
+
+
+def sc_veip_pointer_stored_oldmap(b):
+    """W1101: a Service Map without `plan` (before W1090) cannot say which point a lost service is on: an absent_uni service not
+    delivered counts (W1071's verdict) -> me.unknown_instance_slot14"""
+    sc_veip_pointer_stored(b)
+    svc_extra(b, absent_uni=True, why="it serves VEIP 0x0e01, which this module does not have")
+
+
+def sc_ip_hosts_stored(b):
+    """W1071 -> W1101: ip_hosts with its instance-2 request a Set omcid's default policy answered done and stored (the record:
+    result 5) and instance 1 still a refused Get (a probe) -> the finding from the refused Get alone (answers 1, highest
+    instance 1, offer 2): the stored Set costs no service (the fix's IP hosts have no interface), so it is omcid.accepted's
+    information and never moves the omci stage"""
+    sc_ip_hosts(b)
+    S(b, "ngd")["omci"]["last_errors"] = S(b, "ngd")["omci"]["last_errors"][:1]
+    default_record(b, [{"class": 134, "instance": 2, "action": "set", "result": 5, "count": 1, "last_s": NOW - 22}])
+
+
+def ip_hosts_stored_ok(d):
+    f = fid(d, "me.ip_hosts")
+    ev = [(e["code"], e["facts"]) for e in f["evidence"]]
+    if ev != [("ev.ip_hosts", {"answers": 1, "max_instance": 1})] or "stored" in f["facts"] or f["facts"].get("offer") != 2:
+        return "evidence %r facts %r" % (ev, f["facts"])
+    return None
+
+
+W1071_LOST_VEIP = ["bp:0xe102", "bp:0xe103", "bp:0xe104"]   # the map's unicast services on VEIP 0x0e01, not delivered
+
+
+def w1071_uni_ok(d):
+    # W1101: the stored requests still raise both findings — the map shows what they cost (no `plan` in these maps: every
+    # absent_uni unicast service not delivered counts) — but never the omci stage (OK5: the module answered them)
+    f = fid(d, "me.uni_type_veip")
+    if f["facts"] != {"wants": "veip", "has": "pptp", "failed": 1, "stored": 1, "lost": W1071_LOST_VEIP} or \
+            f["fix"].get("uci") != [["gpon", "onu", "uni_type", "veip"]]:
+        return "me.uni_type_veip %r %r" % (f["facts"], f["fix"].get("uci"))
+    ev = [(e["code"], e["facts"]) for e in f["evidence"]]
+    # (accepted 1: its bridge port to the VEIP, ME 47 0x0e01, the placement carried out — answered 0, not in the record)
+    if ev != [("ev.uni_pointer", {"wants": "veip", "has": "pptp", "failed": 1, "stored": 1, "accepted": 1}),
+              ("ev.services_lost", {"lost": W1071_LOST_VEIP})]:
+        return "me.uni_type_veip evidence %r" % ev
+    g = fid(d, "me.unknown_instance_slot14")
+    if g["facts"].get("stored") != 1 or g["facts"].get("answers") != 1 or g["facts"].get("lost") != W1071_LOST_VEIP or \
+            [e["code"] for e in g["evidence"]] != ["ev.unknown_instance_stored", "ev.services_lost"]:
+        return "me.unknown_instance_slot14 %r %r" % (g["facts"], [e["code"] for e in g["evidence"]])
+    o = d["stages"][2]["facts"]
+    if o.get("stored_writes") != 43 or o.get("errors") != 0:   # every request of the record (43 = accepted_unapplied), none an error
+        return "omci stage stored_writes %r errors %r" % (o.get("stored_writes"), o.get("errors"))
+    if any(r.get("result") == 0 for r in d["refusals"]):
+        return "a stored request among the answers the OLT received: %r" % d["refusals"]
+    return None
+
+
+def w1071_unlisted_ok(d):
+    f = fid(d, "omcid.accepted")
+    if f["facts"].get("unlisted") != f["facts"].get("accepted") or not f["facts"].get("accepted"):
+        return "omcid.accepted %r" % f["facts"]
+    return None
+
+
+def w1071_veip_ok(d):
+    g = fid(d, "me.unknown_instance_slot1")
+    if g["facts"] != {"slot": 1, "current": None, "answers": 1, "stored": 1, "lost": ["bp:0x1102", "bp:0x1103"]} or \
+            [e["code"] for e in g["evidence"]] != ["ev.unknown_instance_stored", "ev.services_lost"] or \
+            g["fix"].get("uci") != [["gpon", "onu", "pon_slot", "1"]]:
+        return "me.unknown_instance_slot1 %r %r" % (g["facts"], [e["code"] for e in g["evidence"]])
+    return None
+
+
 def sc_guard_off(b):
     b["gpon"]["olt_fw_guard"] = "0"
 
@@ -779,6 +1132,57 @@ def sc_uni_type_accepted(b):
     b["trace"]["records"][10]["attrs"] = {"3": 11}
 
 
+def sc_uni_type_routed(b):
+    """TASKS #696: the same refused VEIP pointer, but omcid's Service Map says it routed the OLT's services on that VEIP (absent
+    here) to the module's own port and no unicast service is left on a UNI it lacks -> a request that costs no service: no
+    me.uni_type (decision Q24)"""
+    sc_uni_type(b)
+    b["service_map"]["router_point"] = {"class": 11, "inst": 257, "source": "routed", "held": False,
+                                        "why": "the OLT put its services (1) on VEIP 0x0101, which this module does not have",
+                                        "plan": [{"port": 2, "bridge": 1, "class": 329, "inst": 257, "present": False,
+                                                  "services": 1}]}
+    b["service_map"]["lan"] = {"bridge": 1, "port": 61440, "rule": "R5"}
+
+
+def sc_uni_type_stored(b):
+    """W1101 (TASKS #699, W1100 W4): the bridge port's Create pointing at a VEIP answered DONE and stored by omcid's default policy
+    while the OLT's service is delivered (the base map) -> no me.uni_type, the omci stage ok: a stored request that costs no
+    service is no warning (Q24)"""
+    sc_uni_type(b)
+    b["trace"]["records"][11]["result"] = 0
+    default_record(b, [{"class": 47, "instance": 1, "action": "create", "result": 3, "count": 1, "last_s": NOW - 983}])
+
+
+def sc_uni_type_stored_lost(b):
+    """W1101: the same stored Create, and the map shows the cost — the OLT's service on its VEIP 0x0101 does not reach the
+    router -> me.uni_type_veip (warn) with its fix, `lost` and ev.services_lost"""
+    sc_uni_type_stored(b)
+    lost_service(b, 329, 0x0101)
+
+
+def uni_type_stored_lost_ok(d):
+    f = fid(d, "me.uni_type_veip")
+    ev = [e["code"] for e in f["evidence"]]
+    if f["facts"] != {"wants": "veip", "has": "pptp", "failed": 1, "stored": 1, "lost": ["bp:0x1102"]} or \
+            ev != ["ev.uni_pointer", "ev.services_lost"] or f["fix"].get("uci") != [["gpon", "onu", "uni_type", "veip"]]:
+        return "me.uni_type_veip %r %r" % (f["facts"], ev)
+    return None
+
+
+def sc_uni_type_stored_pptp_lost(b):
+    """negative control: a lost service, but on a PPTP the module lacks (11/0x0102) — presenting a VEIP would not deliver it ->
+    no me.uni_type_veip"""
+    sc_uni_type_stored(b)
+    lost_service(b, 11, 0x0102)
+
+
+def sc_uni_type_routed_absent(b):
+    """negative control: routed, but a second unicast service, of a UNI the module lacks, is not delivered -> me.uni_type"""
+    sc_uni_type_routed(b)
+    b["service_map"]["services"].append(dict(b["service_map"]["services"][0], id="bp:0x1102", bridge=2, absent_uni=True,
+                                             delivered="no", why="it serves UNI 0x0102, which this module does not have"))
+
+
 def sc_svc_none(b):
     b["service_map"]["services"] = [b["service_map"]["services"][1]]      # the multicast one only
 
@@ -789,7 +1193,7 @@ def svc_extra(b, **kw):
     x = {"id": "bp:0x1102", "bridge": 1, "ani": {"me47": 4354, "port_num": 4, "class": 266, "inst": 1102}, "gems": [1102],
          "gem_ports": [gem_port(1102, 1102, direction="down")], "mc": False, "us": [], "ds": [], "role": "unicast",
          "delivered": "no", "why": "It does not reach the port the router is connected to.", "rules": [], "absent_uni": False,
-         "igmp": None}
+         "igmp": None, "traffic": None}
     x.update(kw)
     b["service_map"]["services"].append(x)
 
@@ -803,6 +1207,66 @@ def sc_svc_absent_uni(b):
 def sc_svc_absent_uni_control(b):
     """negative control: the same undelivered service WITHOUT absent_uni -> svc.partial and its finding"""
     svc_extra(b)
+
+
+def sc_svc_rf_video(b):
+    """W1090 (TASKS #700): MEO's RF video output the OLT set up (video:0x0301, role rf, needs_rf, absent_uni): a service the
+    module cannot deliver, listed for the page — no finding, the stage stays ok, the unicast count unchanged"""
+    svc_extra(b, id="video:0x0301", bridge=None, ani=None, gems=[], gem_ports=[], role="rf", absent_uni=True,
+              why="the OLT set up an RF video output (TV on the fibre's separate video wavelength); the module has none",
+              stored=False, plan={"point": {"class": 82, "inst": 0x0301, "present": False}, "any": False, "vids": [], "olt": []},
+              decision="not_delivered", reason="needs_rf", purpose="tv", purpose_src="rf_video", router=None,
+              delivery={"choice": "none", "by": "engine", "olt_vid": None}, ip_host=None)   # (W1123: as omcid writes a video: entry)
+
+
+# ---- TASKS #727 (W1136): the TV service's evidence (the map's services[].traffic) — `delivered` yes is structural only
+def tv_traffic(b, **kw):
+    """the base map's multicast service (bp:0x0003) with its traffic member changed"""
+    s = [x for x in b["service_map"]["services"] if x.get("mc")][0]
+    s["traffic"] = dict({"state": "not_seen", "reason": None, "forwarded": 0, "arrived": 0, "since_s": NOW - 890,
+                         "checked_s": NOW - 5, "channels": 0}, **kw)
+
+
+def sc_tv_not_seen(b):
+    """sudo's r677 line (tester_logs/2026-11-06_r677_sudo_nokia, tick 6408): 28.8 M multicast frames arrived, the bridge port
+    passed one, the module holds no channel -> info mc.tv (set up, no TV yet), the service stage stays ok"""
+    tv_traffic(b, forwarded=1, arrived=28798643)
+
+
+def sc_tv_blocked(b):
+    """frames arrive and the module holds two channels for the router, yet none passes -> warn mc.tv; never the stage's verdict"""
+    tv_traffic(b, forwarded=0, arrived=50000, channels=2)
+
+
+def sc_tv_waiting(b):
+    """nothing has arrived or passed yet (the router has not asked for a channel) -> info mc.tv"""
+    tv_traffic(b)
+
+
+def sc_tv_read_failed(b):
+    """the counters could not be read -> info mc.tv: set up, cannot tell"""
+    tv_traffic(b, state="unknown", reason="read_failed", forwarded=None, arrived=None, since_s=None, checked_s=None)
+
+
+def sc_tv_not_read(b):
+    """negative control: not read yet (the first 10 s after a compile) -> no finding"""
+    tv_traffic(b, state="unknown", reason="not_read", forwarded=None, arrived=None, since_s=None, checked_s=None)
+
+
+def sc_tv_old_map(b):
+    """negative control: a map written before TASKS #727 (no traffic member) -> no finding (never judged from the structure)"""
+    del [x for x in b["service_map"]["services"] if x.get("mc")][0]["traffic"]
+
+
+def tv_finding_ok(sev, state, words):
+    def ok(d):
+        f = fid(d, "mc.tv_bp:0x0003")
+        if not f:
+            return "no mc.tv finding"
+        if f["severity"] != sev or f["facts"]["state"] != state or words not in f["text"] + " " + f["detail"]:
+            return "mc.tv %s / %s / %r" % (f["severity"], f["facts"]["state"], f["text"] + " " + f["detail"])
+        return None
+    return ok
 
 
 def sc_svc_broadcast_no(b):
@@ -824,6 +1288,18 @@ def sc_mgmt_delivered(b):
 def sc_mgmt_not_placed(b):
     """negative control: not placed (null; the conflict says why) -> no mgmt finding"""
     b["service_map"]["local"].update(mgmt_vid=4015, mgmt_delivered=None)
+
+
+def sc_untag_olt(b):
+    """negative control: the OLT's own rule reaches a service -> no finding"""
+    b["service_map"]["untagged"] = {"source": "olt", "olt_vid": 2001, "pcp": None, "why": "x"}
+
+
+def sc_vlans_passed(b):
+    """R8: the service's VLAN passes to the router as it is -> info naming it"""
+    s = b["service_map"]["services"][0]
+    s["rules"] = ["R8"]
+    s["us"] = [{"router_vid": 47, "olt_vid": 47, "pcp": None}]
 
 
 def sc_monitor_dead(b):
@@ -1139,6 +1615,9 @@ def meo_ok(rolled, svc=False):
         want.append({"class": 373, "kind": "other", "reads": 1, "writes": 0})
         if not o or o["severity"] != "info" or o["facts"]["classes"] != want:
             return "omci.other_refused %r (want %r)" % (o and o["facts"]["classes"], want)
+        # TASKS #716: quiet only when every refusal it gathers is harmless — else it is the card the amber stage points at
+        if bool(o.get("quiet")) != (o["facts"].get("harmless") is True):
+            return "omci.other_refused quiet %r but harmless %r" % (o.get("quiet"), o["facts"].get("harmless"))
         we = 3 + (1 if svc else 0)
         if om.get("write_errors") != we or om.get("errors") != we + 3 + (16 if rolled else 0):
             return "omci facts errors %r write_errors %r" % (om.get("errors"), om.get("write_errors"))
@@ -1171,6 +1650,35 @@ def meo_partial_old_ok(d):
 
 # ---- r599 (2026-10-01): the second tester's documents in both port modes and Wacke Cao's ZTE line in VEIP mode, as their
 # reports carried them (fixtures/r599_*.json, written by fixtures/r599_extract.py from port_scoping/tester_logs/, scrubbed)
+def producer_shaped(m):
+    """the members every Service Map carries since W1090 (TASKS #692 / #700: untagged, service_check, per service stored / plan /
+    decision / reason / purpose / purpose_src / router) and W1123 (TASKS #717: per service delivery / ip_host) — filled with what
+    omcid writes for a line with no HGU choice to make and no VLAN the OLT ends at the module's IP host, where a scenario's map
+    does not set them (the shape check below); router_point's are router_point()'s (TASKS #696)"""
+    m.setdefault("untagged", None)
+    m.setdefault("service_check", None)
+    for s in m.get("services") or []:
+        yes = s.get("delivered") == "yes"
+        s.setdefault("stored", False)
+        s.setdefault("plan", {"point": None, "any": False, "vids": [], "olt": []})
+        s.setdefault("decision", "passed" if yes else "not_delivered")
+        s.setdefault("reason", None if yes else "unknown")
+        s.setdefault("purpose", "tv" if s.get("mc") else "unknown")
+        s.setdefault("purpose_src", "multicast" if s.get("mc") else None)
+        s.setdefault("router", None)
+        r = (s.get("router") or {}).get("vid")
+        s.setdefault("delivery", {"choice": ("none" if not yes else "untagged" if r == "untagged" else "any" if r == "any" else
+                                             "tagged" if isinstance(r, int) else None) if s.get("delivered") != "unknown" else None,
+                                  "by": "engine", "olt_vid": None})
+        s.setdefault("ip_host", None)
+        # TASKS #727 (W1136): a multicast service's frames toward the router — where a scenario's map does not say, what omcid
+        # writes before its first count (not_read: no mc.tv finding, and never a count a recorded line did not have)
+        s.setdefault("traffic", None if not s.get("mc") else
+                     {"state": "unknown", "reason": "no_bridge_port" if s.get("bridge") is None else "not_read", "forwarded": None,
+                      "arrived": None, "since_s": None, "checked_s": None, "channels": None if s.get("bridge") is None else 0})
+    return m
+
+
 def map_of_model(model, veip):
     """TASKS #672: the Service Map a fixture's (deleted) service model implies — the router point, the LAN bridge port and one
     service per GEM path with its ANI bridge port, delivered when the model had it reach this stick's UNI"""
@@ -1191,10 +1699,11 @@ def map_of_model(model, veip):
                    "delivered": "yes" if x.get("uni_exists") else "no", "why": "", "rules": [], "absent_uni": False,
                    "igmp": None if x["kind"] == "unicast" else mc_igmp(None, None, groups=0)})
     lan = next((x.get("ports", {}).get("uni") for x in model["services"] if x.get("ports")), None)
-    return {"tool": "service_map", "v": 1, "pid": 1234, "mib_gen": 1, "compiled_ms": 1, "router_point": {"class": uni["class"], "inst": uni["inst"]},
+    rp = router_point(uni["class"], uni["inst"], 1, lan if lan is not None else 0, sum(1 for x in sv if x["role"] == "unicast"))
+    return producer_shaped({"tool": "service_map", "v": 1, "pid": 1234, "mib_gen": 1, "compiled_ms": 1, "router_point": rp,
             "lan": {"bridge": 1, "port": lan, "rule": "R1"}, "services": sv, "tconts": [],
-            "local": {"untag": None, "tvlan": [], "mgmt_vid": None, "mgmt_delivered": None, "mgmt_placed": None, "mgmt_why": None,
-                      "refused": []}, "overlay": [], "conflicts": [], "unknown": [], "updated_s": 1}
+            "local": {"untag": None, "tvlan": [], "mgmt_vid": None, "mgmt_delivered": None, "mgmt_placed": None, "mgmt_why": None, "mgmt_reason": None,
+                      "refused": []}, "overlay": [], "conflicts": [], "unknown": [], "updated_s": 1})
 
 
 def r599(b, name, veip):
@@ -1205,7 +1714,7 @@ def r599(b, name, veip):
     else:
         # no model.json in Wacke Cao's report: the base map with its one service on a VEIP (his ME 47 creates are in the
         # recording, so the bridge ports come from there)
-        b["service_map"]["router_point"] = {"class": 329, "inst": 1}
+        b["service_map"]["router_point"] = router_point(329, 1, 1, 1, 1)
     om = S(b, "ngd")["omci"]
     om["me"] = fx["ngd_omci"]["me"]
     om["last_errors"] = [dict(e, clock_s=NOW - 990 + e["clock_s"]) for e in fx["ngd_omci"]["last_errors"]]
@@ -1513,7 +2022,7 @@ def sc_live_no_counters(b):
 def sc_refusal_own_uni(b):
     """CODES.md §7 `uni_probe` spares the module's OWN port: a refused read (result 5) of the Service Map's router point is not
     a routine probe of a port the module lacks — it reads `other`"""
-    b["service_map"]["router_point"] = {"class": 11, "inst": 2}
+    b["service_map"]["router_point"] = router_point(11, 2, 1, 1, 1)
     S(b, "ngd")["omci"]["last_errors"] = [
         {"direction": "up", "class": 11, "instance": 2, "action": 9, "result": 5, "clock_s": NOW - 20},
         {"direction": "up", "class": 11, "instance": 3, "action": 9, "result": 5, "clock_s": NOW - 22}]
@@ -1715,6 +2224,30 @@ SCENARIOS = {
     "fw_blocked": (sc_fw_blocked, OK5, {"fw.push_blocked"},
                    lambda d: None if len(d["guard"]["blocked"]) == 2 and d["guard"]["enabled"] else "guard"),
     "guard_off": (sc_guard_off, OK5, {"fw.guard_off"}, lambda d: None if d["guard"]["enabled"] is False else "guard"),
+    "persona": (sc_persona, OK5, {"omcid.persona"}, persona_ok),          # TASKS #687 (W1064)
+    "persona_not_applied": (sc_persona_not_applied, OK5, set(), None),
+    "accepted": (sc_accepted, OK5, {"omcid.accepted"}, accepted_ok),               # TASKS #689 (W1066)
+    "answer_persona": (sc_answer_persona, OK5, set(), None),                     # W1079
+    "accepted_probes": (sc_accepted_probes, OK5, {"omcid.accepted"}, accepted_probes_ok),
+    "refused": (sc_refused, OK5, {"omcid.refused"}, refused_ok),                 # W1079 (Q2)
+    "refused_stale": (sc_refused_stale, OK5, set(), None),
+    # W1071: the default policy's stored requests feed the self-repair findings (fixtures/w1071_*.json); W1101 (TASKS #699, Q24):
+    # only where the Service Map shows what they cost, and never the omci stage (the module answered them: OK5's omci.ok)
+    "w1071_anime4000_pptp": (sc_w1071_anime4000_pptp, dict(OK5, service=("warn", "svc.settings")),
+                             {"me.uni_type_veip", "me.unknown_instance_slot14", "omcid.accepted"}, w1071_uni_ok),
+    "w1071_anime4000_pptp_stale": (sc_w1071_anime4000_pptp_stale, OK5, {"omcid.accepted"}, None),
+    "w1071_anime4000_pptp_unlisted": (sc_w1071_anime4000_pptp_unlisted, OK5, {"omcid.accepted"}, w1071_unlisted_ok),
+    "w1071_anime4000_pptp_persona": (sc_w1071_anime4000_pptp_persona, OK5, {"omcid.persona"}, None),
+    "w1071_anime4000_veip": (sc_w1071_anime4000_veip, OK5, {"me.unknown_instance_slot1", "omcid.accepted"}, w1071_veip_ok),
+    "w1071_wacke_veip": (sc_w1071_wacke_veip, OK5, {"omcid.accepted"}, None),
+    "veip_pointer_stored": (sc_veip_pointer_stored, OK5, {"omcid.accepted"}, veip_pointer_stored_ok),
+    "veip_pointer_stored_lost": (sc_veip_pointer_stored_lost, OK5, {"me.unknown_instance_slot14", "omcid.accepted"},
+                                 veip_pointer_stored_lost_ok),
+    "veip_pointer_stored_other_slot": (sc_veip_pointer_stored_other_slot, OK5, {"omcid.accepted"}, veip_pointer_stored_ok),
+    "veip_pointer_stored_ignored": (sc_veip_pointer_stored_ignored, OK5, {"omcid.accepted"}, veip_pointer_stored_ok),
+    "veip_pointer_stored_oldmap": (sc_veip_pointer_stored_oldmap, OK5, {"me.unknown_instance_slot14", "omcid.accepted"},
+                                   veip_pointer_stored_ok),
+    "ip_hosts_stored": (sc_ip_hosts_stored, OK5, {"me.ip_hosts", "omcid.accepted"}, ip_hosts_stored_ok),
     "remote_control": (sc_remote_control, OK5, {"olt.remote_control"}, remote_control_ok),
     "omcid_not_answering": (sc_omcid_not_answering, OK5, {"omcid.not_answering"}, None),
     "fw_blocked_before_o5": (sc_fw_blocked_before_o5, st(("err", "light.none"), ("wait", "reg.wait_light"), *WAIT3),
@@ -1722,6 +2255,14 @@ SCENARIOS = {
     "uni_type": (sc_uni_type, dict(OK5, omci=("warn", "omci.errors"), service=("warn", "svc.settings")), {"me.uni_type_veip", "omci.other_refused"},
                  lambda d: None if fid(d, "me.uni_type_veip")["fix"]["tier"] == 2 else "tier"),
     "uni_type_accepted": (sc_uni_type_accepted, OK5, set(), None),
+    "uni_type_routed": (sc_uni_type_routed, dict(OK5, omci=("warn", "omci.errors")), {"omci.other_refused"}, None),
+    # W1101 (TASKS #699): a stored request warns only where it costs a service the fix would deliver
+    "uni_type_stored": (sc_uni_type_stored, OK5, {"omcid.accepted"}, None),
+    "uni_type_stored_lost": (sc_uni_type_stored_lost, dict(OK5, service=("warn", "svc.settings")),
+                             {"me.uni_type_veip", "omcid.accepted"}, uni_type_stored_lost_ok),
+    "uni_type_stored_pptp_lost": (sc_uni_type_stored_pptp_lost, OK5, {"omcid.accepted"}, None),
+    "uni_type_routed_absent": (sc_uni_type_routed_absent, dict(OK5, omci=("warn", "omci.errors"), service=("warn", "svc.settings")),
+                               {"me.uni_type_veip", "omci.other_refused"}, None),
     "svc_none": (sc_svc_none, dict(OK5, service=("err", "svc.none"), traffic=("wait", "traffic.wait_service")), set(), None),
     # W995: a broadcast or absent_uni service never sets the stage; mgmt_delivered false (a boolean) raises its finding
     "svc_absent_uni": (sc_svc_absent_uni, OK5, set(),
@@ -1729,9 +2270,20 @@ SCENARIOS = {
     "svc_absent_uni_control": (sc_svc_absent_uni_control, dict(OK5, service=("warn", "svc.partial")),
                                {"svc.not_delivered_bp:0x1102"}, None),
     "svc_broadcast_no": (sc_svc_broadcast_no, OK5, set(), None),
+    # TASKS #727 (W1136): TV said "delivered" only on evidence — the mc.tv finding, never the service stage's verdict
+    "tv_not_seen": (sc_tv_not_seen, OK5, {"mc.tv_bp:0x0003"}, tv_finding_ok("info", "not_seen", "possibly other subscribers")),
+    "tv_blocked": (sc_tv_blocked, OK5, {"mc.tv_bp:0x0003"}, tv_finding_ok("warn", "not_seen", "holds 2 channels")),
+    "tv_waiting": (sc_tv_waiting, OK5, {"mc.tv_bp:0x0003"}, tv_finding_ok("info", "not_seen", "once the router asks")),
+    "tv_read_failed": (sc_tv_read_failed, OK5, {"mc.tv_bp:0x0003"}, tv_finding_ok("info", "unknown", "cannot count")),
+    "tv_not_read": (sc_tv_not_read, OK5, set(), None),
+    "tv_old_map": (sc_tv_old_map, OK5, set(), None),
+    "svc_rf_video": (sc_svc_rf_video, OK5, set(),
+                     lambda d: None if d["stages"][3]["facts"]["unicast"] == 1 else "unicast %r" % d["stages"][3]["facts"]["unicast"]),
     "mgmt_not_delivered": (sc_mgmt_not_delivered, dict(OK5, service=("warn", "svc.settings")), {"mgmt.not_delivered"}, None),
     "mgmt_delivered": (sc_mgmt_delivered, OK5, set(), None),
     "mgmt_not_placed": (sc_mgmt_not_placed, OK5, set(), None),
+    "untag_olt": (sc_untag_olt, OK5, set(), None),
+    "vlans_passed": (sc_vlans_passed, OK5, {"svc.vlans_passed"}, None),
     "monitor_dead": (sc_monitor_dead, dict(OK5, light=("unknown", "light.unknown")), set(),
                      lambda d: None if d["stages"][0]["facts"]["not_running"] == ["monitor"] and d["inputs"]["not_running"] == ["monitor"] else "not_running"),
     "bare": (sc_bare, st(("unknown", "light.unknown"), ("unknown", "reg.unknown"), *WAIT3), set(),
@@ -1916,12 +2468,35 @@ def host_serial_ok(d):
 
 
 
+# the persona library's labels (src/presets/personas.json devices[].label: what omcid.json persona.label carries)
+PERSONA_LABELS = {d["name"]: d["label"] for d in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                                                                           "presets", "personas.json")))["devices"]}
+
+
+def oem_persona(b, name, known=None, refusals=(), stack=None):
+    """W1101: omcid.json persona of a DEVICE with no rule of its own (accept default, its own MIB) and its answer facts in force
+    (STATUS_SCHEMA §24, W1091: known_classes = the class set's size, refusals[] the stock ONT's rows). The label is the library's
+    (W1135: the texts name the device)"""
+    S(b, "omcid")["persona"] = {"name": name, "label": PERSONA_LABELS.get(name) if name else None, "oem": None, "not_applied": None,
+                                "accept": "default",
+                                "template": False, "known_classes": known, "refusals": list(refusals), "layouts": [],
+                                "provisional": [], "stack": stack or {"name": None, "maker": None, "known_classes": None,
+                                                                      "refusals": [], "layouts": [], "provisional": []},
+                                "ignored": [], "not_delivered": [], "accepted_unapplied": 0, "accepted": []}
+
+
+# the F601's documented refusal (personas.json zte_f601: ISPC12 Z12-05 — its result code not decoded, so omcid's own answer)
+F601_ROWS = [{"class": 247, "actions": ["test"], "result": None, "evidence": "model"}]
+
+
 def sc_zte_247_test(b):
-    """Z12-05: a ZTE OLT tests ME 247 instance 1 (action 18, result 5) every 5 minutes; the service is set up"""
+    """Z12-05: a ZTE OLT tests ME 247 instance 1 (action 18, result 5) every 5 minutes; the service is set up. W1101: the identity
+    selects the ZTE F601 device, whose refusal row names that Test — the stock ONT refuses it too (maker_too)"""
     S(b, "ngd")["olt"].update({"hex": "5a544547", "ascii": "ZTEG", "vendor_id": "ZTEG", "equipment_id": "C320"})
     S(b, "ngd")["omci"]["last_errors"] = [
         {"direction": "up", "class": 247, "instance": 1, "action": 18, "result": 5, "clock_s": NOW - 20},
         {"direction": "up", "class": 247, "instance": 1, "action": 9, "result": 5, "clock_s": NOW - 22}]
+    oem_persona(b, "zte_f601", refusals=F601_ROWS)
 
 
 def zte_247_ok(d):
@@ -1933,32 +2508,93 @@ def zte_247_ok(d):
 
 
 def sc_zte_247_other_olt(b):
-    """the same Test from a Huawei OLT: no maker sentence"""
+    """W1101: the same Test and the F601's row from a Huawei OLT: the maker sentence stays — the stock ONT in force decides, never
+    the OLT's maker (W1079 had keyed it on the OLT-G vendor)"""
     sc_zte_247_test(b)
     S(b, "ngd")["olt"].update({"hex": "48575443", "ascii": "HWTC", "vendor_id": "HWTC"})
 
 
+def sc_zte_247_no_row(b):
+    """negative control: the ZTE OLT's Test with no stock-ONT row in force (no device persona) -> no maker sentence"""
+    sc_zte_247_test(b)
+    del S(b, "omcid")["persona"]
+
+
+# the G-010G-R's class set (personas.json g010g_r known_classes, 169 classes; ME 441 not among them)
+G010GR_CLASSES = 169
+
+
 def sc_onu3g_alcl(b):
     """TASKS #664 (W936): a Nokia (ALCL) OLT reads ONU3-G (ME 441) attribute 2 after every software-image audit; we answer
-    "unknown ME" exactly as the operator's own ONT does (CIG MecMgr) — harmless, information only, nothing offered"""
+    "unknown ME" exactly as the operator's own ONT does (CIG MecMgr) — harmless, information only, nothing offered. W1101: keyed
+    on the stock ONT in force — the identity selects the Nokia G-010G-R, whose class set has no 441 (a probe answered 4 under the
+    default policy is then the class set's: omcid_accept.c fake_probe)"""
     S(b, "ngd")["olt"].update({"hex": "414c434c", "ascii": "ALCL", "vendor_id": "ALCL", "equipment_id": "", "olt_version": ""})
     S(b, "ngd")["omci"]["last_errors"] = [
         {"direction": "up", "class": 441, "instance": 0, "action": 9, "result": 4, "clock_s": NOW - 20},
         {"direction": "up", "class": 441, "instance": 0, "action": 9, "result": 4, "clock_s": NOW - 231}]
+    oem_persona(b, "g010g_r", known=G010GR_CLASSES)
 
 
-def onu3g_ok(d):
-    rf = [(e["class"], e["meaning"], e.get("harmless"), e.get("maker_too")) for e in d["refusals"]]
-    if rf != [(441, "maker_refuses", True, True)] * 2:
-        return "refusals %r" % rf
-    f = fid(d, "me.unknown_class_441")
-    if not f or f["severity"] != "info" or f["fix"]["kind"] != "none" or not f["facts"].get("maker_refuses"):
-        return "finding %r" % (f and (f["severity"], f["fix"]["kind"], f["facts"].get("maker_refuses")))
-    return None
+def sc_onu3g_no_classes(b):
+    """negative control: the same answers with no class set in force (no device, no stack: the default policy alone, which would
+    answer the probe as present — so a 4 is not the stock ONT's) -> not maker_refuses, me.unknown_class_441 by its meaning"""
+    sc_onu3g_alcl(b)
+    oem_persona(b, None)
+
+
+def sc_onu3g_strict(b):
+    """negative control: the strict persona an overlay chose (ma5671a_own, a class set stated): its own firmware's answer, never
+    the OEM's -> not maker_refuses; me.unknown_class_441 says `why` own"""
+    sc_onu3g_alcl(b)
+    oem_persona(b, "ma5671a_own", known=G010GR_CLASSES)
+    S(b, "omcid")["persona"]["accept"] = "strict"
+
+
+def onu3g_not_oem_ok(why):
+    def ok(d):
+        rf = [(e["meaning"], e.get("maker_too")) for e in d["refusals"]]
+        f = fid(d, "me.unknown_class_441")
+        if any(m == "maker_refuses" or t for m, t in rf) or not f or f["facts"].get("maker_refuses") or f["facts"].get("why") != why:
+            return "refusals %r finding %r" % (rf, f and f["facts"])
+        return None
+    return ok
+
+
+def onu3g_ok_who(who):
+    """W1135 (TASKS #726 A2): the texts name the device the module answers as — never "the operator's own device" (that assumed
+    the typed identity is the operator's box)"""
+    def ok(d):
+        rf = [(e["class"], e["meaning"], e.get("harmless"), e.get("maker_too")) for e in d["refusals"]]
+        if rf != [(441, "maker_refuses", True, True)] * 2:
+            return "refusals %r" % rf
+        f = fid(d, "me.unknown_class_441")
+        if not f or f["severity"] != "info" or f["fix"]["kind"] != "none" or not f["facts"].get("maker_refuses") or \
+                f["facts"].get("why") != "oem":
+            return "finding %r" % (f and (f["severity"], f["fix"]["kind"], f["facts"].get("maker_refuses"), f["facts"].get("why")))
+        said = "The device this module answers as does not have it either, so this has no effect. That device is %s." % who
+        if f["text"] != "The OLT requests an item that %s does not have either." % who or said not in f["detail"] or \
+                any(said not in e["text"] for e in d["refusals"]) or "operator's own device" in json.dumps(d):
+            return "texts %r / %r / %r" % (f["text"], f["detail"], [e["text"] for e in d["refusals"]])
+        return None
+    return ok
+
+
+onu3g_ok = onu3g_ok_who("a Nokia G-010G-R (CIG G-97C)")
+
+
+def sc_onu3g_stack(b):
+    """W1135: no device persona, the serial's maker's STACK in force with its class set (W1091) — the texts name that maker's ONT"""
+    sc_onu3g_alcl(b)
+    oem_persona(b, None, stack={"name": "alcl", "maker": "Nokia / Alcatel-Lucent", "known_classes": G010GR_CLASSES,
+                                "refusals": [], "layouts": [], "provisional": []})
 
 
 SCENARIOS.update({
     "onu3g_alcl": (sc_onu3g_alcl, OK5, {"me.unknown_class_441"}, onu3g_ok),
+    "onu3g_stack": (sc_onu3g_stack, OK5, {"me.unknown_class_441"}, onu3g_ok_who("a Nokia / Alcatel-Lucent device")),
+    "onu3g_no_classes": (sc_onu3g_no_classes, OK5, {"me.unknown_class_441"}, onu3g_not_oem_ok("other")),
+    "onu3g_strict": (sc_onu3g_strict, OK5, {"me.unknown_class_441"}, onu3g_not_oem_ok("own")),
     "host_serial": (sc_host_serial, OK5, {"id.host_serial"}, host_serial_ok),
     "host_serial_luci": (sc_host_serial_luci, OK5, set(), None),
     "host_serial_used": (sc_host_serial_used, OK5, set(), None),
@@ -1966,8 +2602,9 @@ SCENARIOS.update({
     "host_serial_no_sent": (sc_host_serial_no_sent, OK5, set(), None),
     "host_serial_sent": (sc_host_serial_sent, OK5, set(), None),
     "zte_247_test": (sc_zte_247_test, OK5, set(), zte_247_ok),
-    "zte_247_other_olt": (sc_zte_247_other_olt, OK5, set(),
-                          lambda d: None if [e.get("maker_too") for e in d["refusals"]] == [None, None] else "maker_too"),
+    "zte_247_other_olt": (sc_zte_247_other_olt, OK5, set(), zte_247_ok),
+    "zte_247_no_row": (sc_zte_247_no_row, OK5, set(),
+                       lambda d: None if [e.get("maker_too") for e in d["refusals"]] == [None, None] else "maker_too"),
 })
 
 
@@ -1997,6 +2634,7 @@ def sc_r660_sudo(b, down, up):
          "gem_ports": [gem_port(2047, 2047, direction="down")],
          "mc": True, "us": [], "ds": [], "role": "multicast", "delivered": "unknown", "why": "", "rules": [],
          "absent_uni": False, "igmp": mc_igmp(0x1101, (309, 1), 3, 0, 1, 446)}]
+    producer_shaped(m)
     b["gem_map"] = SUDO_GEM_MAP
     b["live"] = live_doc({"gem.1.rx_kbps": down, "gem.1.tx_kbps": up, "gem.2.rx_kbps": 0, "gem.2.tx_kbps": 0,
                           "gem.0.rx_kbps": 0, "gem.0.tx_kbps": 0, "gem.5.rx_kbps": 0, "gem.5.tx_kbps": 0})
@@ -2196,6 +2834,108 @@ def sc_loop_one_refusal(b):
 
 
 
+def sc_loop_corpus(case):
+    """TASKS #697 (W1096): a corpus session's recording (fixtures w943_loops.json micallan_1026 / micallan_1027: from just after
+    its first MIB reset to its last — 3 restarts each), the synthetic PLOAM timeline and the counters it implies. Before every
+    restart the OLT read 373 attribute 14 and 350 attribute 7 (answered "unknown item") inside its ordinary identity reads, which
+    END with the OMCC version — the read that opens every set-up: the card names 350 and 373, never ONU2-G"""
+    def sc(b):
+        recs, _ = w943_trace(case)
+        b["trace"]["records"] = recs
+        n = w943_sessions(b, [r["clock_s"] for r in recs if r["dir"] == "down" and r["type"] == 15])
+        w943_counters(b, recs, n)
+    return sc
+
+
+# today's omcid answers the Huawei OLT's 373 / 350 reads (W1095: the persona library's huawei stack, the stock ONT's values; W1096
+# re-rendered W1095's replay ring of Micallan 10-27's loop window: the reads answered 0, the cycle's only refusals Set 278
+# attribute 3 -> 9 x8, provisioning that went on past them)
+TODAY_ANSWERED = {(9, 350), (9, 373)}
+
+
+def sc_loop_micallan_today(b):
+    """TASKS #697 (W1096): Micallan's recording (W942 rec0) with the 373 / 350 reads answered as today's omcid answers them
+    (result 0, TODAY_ANSWERED). The loop goes on (that is the fibre question); the cycle still holds Set 278 attribute 3 refused
+    (9) 10 s before each restart, followed by more Sets — the newest-refusal rule named exactly that write. The re-aimed rule names
+    the Huawei-specific read of the run-up (350, answered) with 373 in its check, and not 278"""
+    recs, _ = w943_trace("micallan_r4")
+    for r in recs:
+        if r["dir"] == "up" and (r["type"], r["class"]) in TODAY_ANSWERED and r.get("result"):
+            r["result"] = 0
+    b["trace"]["records"] = recs
+    n = w943_sessions(b, [r["clock_s"] for r in recs if r["dir"] == "down" and r["type"] == 15])
+    w943_counters(b, recs, n)
+
+
+def sc_loop_ordinary_start(b):
+    """control (TASKS #697, W1096): the same restarts with only the OLT's ordinary set-up reads before them (the household's
+    Huawei OLT and every ZTE / Chinese line read the identity and the OMCC version before the first reset — W1096 §1): the
+    Huawei-specific reads removed, the 278 refusals kept. Nothing in the run-up was rejected or is maker-specific, and the OLT
+    provisioned on past the refused write -> no trigger: reg.flap, no omci.reset_loop"""
+    recs, _ = w943_trace("micallan_r4")
+    b["trace"]["records"] = [r for r in recs if r["class"] not in (350, 373)]
+    n = w943_sessions(b, [r["clock_s"] for r in recs if r["dir"] == "down" and r["type"] == 15])
+    w943_counters(b, b["trace"]["records"], n)
+
+
+def sc_loop_write(b):
+    """TASKS #697 (W1096): the OLT stops provisioning at a write the module refuses and restarts — synthetic: in each of 3 cycles
+    a Set answered, a Create of item 351 answered "unknown item" (the cycle's LAST write), the ordinary identity reads, the
+    reset 2 s later -> the trigger is the refused write (basis `write`), named with nothing in the check"""
+    recs, seq, t = [], 1, NOW - 200
+    for k in range(3):
+        for ty, cls, inst, res in ((8, 47, 1, 0), (4, 351, 0x0101, 4), (9, 256, 0, 0)):
+            tci = 0x400 + seq
+            recs.append({"seq": seq, "clock_s": t, "dir": "down", "tci": tci, "type": ty, "class": cls, "inst": inst})
+            if ty == 9:
+                recs[-1]["mask"] = 0x8000
+            recs.append({"seq": seq + 1, "clock_s": t, "dir": "up", "tci": tci, "type": ty, "class": cls, "inst": inst, "result": res})
+            seq += 2
+            t += 1
+        recs.append({"seq": seq, "clock_s": t + 1, "dir": "down", "tci": 0x300 + k, "type": 15, "class": 2, "inst": 0})
+        seq += 1
+        t += 40
+    b["trace"]["records"] = recs
+    n = w943_sessions(b, [r["clock_s"] for r in recs if r["dir"] == "down" and r["type"] == 15])
+    w943_counters(b, recs, n)
+
+
+def loop_write_ok(d):
+    f = fid(d, "omci.reset_loop")
+    if not f:
+        return "no omci.reset_loop"
+    x = f["facts"]
+    want = {"class": 351, "action": "create", "answer": "unknown_me", "basis": "write", "check": []}
+    bad = {k: (x.get(k), v) for k, v in want.items() if x.get(k) != v}
+    return ("facts %r" % bad) if bad else None
+
+
+def w1096_check(classes, answer):
+    """TASKS #697: the card's check names these classes in the OLT's order, each with this answer, and no ONU2-G / ONU-G read"""
+    def check(d):
+        f = fid(d, "omci.reset_loop")
+        if not f:
+            return "no omci.reset_loop"
+        got = [(c["class"], c["answer"]) for c in f["facts"].get("check", [])]
+        want = [(c, answer) for c in classes]
+        if got != want:
+            return "check %r (want %r)" % (got, want)
+        if f["facts"]["class"] in (256, 257, 278):
+            return "the trigger is the ordinary start / a provisioning write: %r" % f["facts"]["class"]
+        return None
+    return check
+
+
+def all_of(*checks):
+    def check(d):
+        for c in checks:
+            e = c(d)
+            if e:
+                return e
+        return None
+    return check
+
+
 def w943_ok(cls=350, answer="unknown_me", source=None, attrs=(7,), sends=None, **_ignored):
     """W943: omci.reset_loop names the trigger (class, action, answer, attributes) and its evidence; TASKS #672: no fix (the
     emulations are deleted — a proven need becomes an OMCID-FIX), and me.unknown_class of the class is not raised beside it"""
@@ -2242,8 +2982,18 @@ LOOP_REG5 = {"registered": ("warn", "reg.reset_loop")}
 LOOP_REG3 = {"registered": ("err", "reg.reset_loop"), "omci": ("wait", "omci.wait_reg")}
 SCENARIOS.update({
     # (the line's other refusals keep their own cards: 373 / 351 "unknown ME", 278 attribute 3 refused — W942 §1)
-    "loop_micallan": (sc_loop_micallan, LOOP_REG5, {"omci.reset_loop", "me.unknown_class_351", "me.unknown_class_373",
-                                                    "omci.other_refused"}, w943_ok()),
+    # (TASKS #697: 373 is named by the loop card's check now — one card per class)
+    "loop_micallan": (sc_loop_micallan, LOOP_REG5, {"omci.reset_loop", "me.unknown_class_351", "omci.other_refused"},
+                      all_of(w943_ok(), w1096_check((373, 350), "unknown_me"))),
+    "loop_micallan_1026": (sc_loop_corpus("micallan_1026"), LOOP_REG5, {"omci.reset_loop"},
+                           all_of(w943_ok(), w1096_check((373, 350), "unknown_me"))),
+    "loop_micallan_1027": (sc_loop_corpus("micallan_1027"), LOOP_REG5, {"omci.reset_loop"},
+                           all_of(w943_ok(), w1096_check((373, 350), "unknown_me"))),
+    "loop_micallan_today": (sc_loop_micallan_today, LOOP_REG5, {"omci.reset_loop", "me.unknown_class_351", "omci.other_refused"},
+                            all_of(w943_ok(answer="answered"), w1096_check((373, 350), "answered"))),
+    "loop_write": (sc_loop_write, LOOP_REG5, {"omci.reset_loop"}, loop_write_ok),
+    "loop_ordinary_start": (sc_loop_ordinary_start, {"registered": ("warn", "reg.flap")}, {"me.unknown_class_351", "omci.other_refused"},
+                            loop_none),
     "loop_fs_rec_only": (sc_loop_fs_rec_only, LOOP_REG5, {"omci.reset_loop"}, w943_ok(source="recording")),
     "loop_repeated": (sc_loop_repeated, LOOP_REG5, {"omci.reset_loop"}, w943_ok(answer="repeated", sends=3)),
     "loop_fs": (sc_loop_fs, LOOP_REG5, {"omci.reset_loop"}, w943_ok()),
@@ -2254,7 +3004,253 @@ SCENARIOS.update({
     "loop_one_refusal": (sc_loop_one_refusal, {"registered": ("err", "reg.flap")}, set(), loop_none),
 })
 # the scenarios whose counters show the loop at O5: the recording is read deeper (TRACE_LAST_LOOP)
-W943_DEEP = {"loop_micallan", "loop_repeated", "loop_fs"}
+W943_DEEP = {"loop_micallan", "loop_repeated", "loop_fs", "loop_micallan_1026", "loop_micallan_1027", "loop_micallan_today",
+             "loop_ordinary_start", "loop_write"}
+
+# ---- TASKS #697 (W1096): the remedy table — rows of DATA (src/assist/remedies.json, format 1), offered only on a failing line whose
+# signature a row names, never over an owner value, one trial at a time, a row once a day. The shipped table has NO active row;
+# these scenarios put a table of their own in the root (rem_table): the shipped candidate made active with a recording, and a
+# reset_loop row. The deactivation loop (deact_loop) is synthetic: three O5 sessions each ended by the OLT's Deactivate_ONU-ID
+# (no Password before it), the module's refused configuration in omcid's counters — the shape HSGQ's OLTs make (W1087).
+def rem_shipped():
+    return json.load(open(REMEDIES_JSON))
+
+
+def rem_recorded(row):
+    """a copy of a row made active, with the recording evidence an active row needs (a TEST's: no such recording exists yet)"""
+    r = copy.deepcopy(row)
+    r["active"] = True
+    r.pop("inactive_why", None)
+    r["evidence"] = r["evidence"] + [{"kind": "recording", "src": "test fixture (synthetic)", "shows": ["signature", "effect"]}]
+    return r
+
+
+def rem_table(b, rows):
+    b["extra_files"][REMEDIES_REL] = json.dumps({"format": 1, "rows": rows})
+
+
+def rem_hsgq_row():
+    return rem_recorded(rem_shipped()["rows"][0])
+
+
+def rem_loop_row():
+    r = rem_recorded(rem_shipped()["rows"][0])
+    r["id"] = "huawei-check-loop"
+    r["signature"] = {"kind": "reset_loop", "olt_vendor": ["HWTC"], "trigger": {"class": 350, "action": "get", "attributes": [7]},
+                      "check_has": [{"class": 373, "action": "get"}]}
+    r["remedy"]["overlay"] = {"format": 2, "overlay": True, "devices": [{"name": "fgw6", "omcc": 128}]}
+    return r
+
+
+def sc_rem_deact(b):
+    """the HSGQ shape: 3 O5 sessions in the last 10 minutes, each ended by the OLT's Deactivate_ONU-ID for us 20 s in, the
+    module's Set of item 84 refused (attribute failed) and a Create of item 245 refused (unknown item) in omcid's counters"""
+    ev = S(b, "events")
+    tl, ring = [], []
+    for k, t0 in enumerate((NOW - 400, NOW - 250, NOW - 100)):
+        tl.append({"mono_ms": t0 * 1000, "state": 5, "previous": 4, "elapsed_ms": 1, "source": "event"})
+        tl.append({"mono_ms": (t0 + 20) * 1000, "state": 2, "previous": 5, "elapsed_ms": 1, "source": "event"})
+        ring.append({"dir": "ds", "name": "Deactivate_ONU-ID", "onu_id": 255, "mono_ms": (t0 + 20) * 1000 - 50, "info": ""})
+    tl.append({"mono_ms": (NOW - 30) * 1000, "state": 5, "previous": 4, "elapsed_ms": 1, "source": "event"})
+    ev["timeline"] = sorted(tl, key=lambda x: -x["mono_ms"])
+    ev["ploam"] = sorted(ring, key=lambda x: -x["mono_ms"]) + ev.get("ploam", [])
+    ev["ploam_state"] = {"current": 5, "previous": 4, "since_ms": (NOW - 30) * 1000}
+    S(b, "monitor")["ploam"] = {"state": 5, "previous": 4}
+    om = S(b, "ngd")["omci"]
+    om["last_errors"] = [{"direction": "up", "class": 84, "instance": 1, "action": 8, "result": 9, "clock_s": NOW - 40},
+                         {"direction": "up", "class": 245, "instance": 0, "action": 4, "result": 4, "clock_s": NOW - 60}]
+    n27(b)
+
+
+def sc_rem_offered(b):
+    sc_rem_deact(b)
+    rem_table(b, [rem_hsgq_row()])
+
+
+def sc_rem_shipped(b):
+    """the SHIPPED table (its candidate inactive) on the same failing line: nothing offered; the section names the signal"""
+    sc_rem_deact(b)
+
+
+def sc_rem_not_failing(b):
+    """the active row, no deactivation: no remedy, no section"""
+    rem_table(b, [rem_hsgq_row()])
+
+
+def sc_rem_overlay(b):
+    """an overlay of the owner's (or an agent's) already in place: never replaced — the row is matched, not offered"""
+    sc_rem_offered(b)
+    b["extra_files"]["etc/omci-ng/persona_overlay.json"] = '{"format": 2, "overlay": true}'
+
+
+def sc_rem_trial_open(b):
+    """an agent experiment open: one trial at a time"""
+    sc_rem_offered(b)
+    b["extra_files"]["etc/omci-ng/agent/open.json"] = '{"version": 1, "id": "E7", "state": "trial"}'
+
+
+def sc_rem_tried(b):
+    """the row was tried 2 hours ago (st.remedies): not again within 24 h"""
+    sc_rem_offered(b)
+    b["extra_files"]["etc/omci-ng/assistant.state"] = json.dumps({"version": 1, "fixes": {}, "attempts": [], "remedies": {
+        "refusal-deactivation": {"time_s": WALL - 7200, "experiment": "E3"}}})
+
+
+def sc_rem_owner_value(b):
+    """a reset_loop row whose overlay presents an OMCC version, on Micallan's loop, while the owner typed one: not offered"""
+    sc_loop_micallan(b)
+    S(b, "ngd")["olt"] = {"known": True, "vendor_id": "HWTC", "equipment_id": "MA5800", "olt_version": "10"}
+    b["gpon"]["omcc_version"] = "134"
+    rem_table(b, [rem_loop_row()])
+
+
+def sc_rem_owner_persona(b):
+    """W1153: the reset_loop row offered on Micallan's loop, its overlay now choosing a device (use), while the owner chose one
+    in gpon.onu.persona: not offered (an overlay's use wins over the option)"""
+    sc_rem_loop_offered(b)
+    row = rem_loop_row()
+    row["remedy"]["overlay"]["use"] = {"device": "g010g_r"}
+    rem_table(b, [row])
+    b["gpon"]["persona"] = "zte_f601"
+
+
+def sc_rem_owner_persona_auto(b):
+    """W1153: the same row with gpon.onu.persona auto (the automatic choice): offered"""
+    sc_rem_owner_persona(b)
+    b["gpon"]["persona"] = "auto"
+
+
+def sc_rem_loop_offered(b):
+    """the reset_loop row on Micallan's loop (trigger 350 attribute 7, 373 in the check, a Huawei OLT): offered"""
+    sc_loop_micallan(b)
+    S(b, "ngd")["olt"] = {"known": True, "vendor_id": "HWTC", "equipment_id": "MA5800", "olt_version": "10"}
+    rem_table(b, [rem_loop_row()])
+
+
+def sc_rem_loop_other_olt(b):
+    """the same row on the same loop behind another maker's OLT: the signature names HWTC only — not matched"""
+    sc_loop_micallan(b)
+    S(b, "ngd")["olt"] = {"known": True, "vendor_id": "ZTEG", "equipment_id": "C320", "olt_version": "V2"}
+    rem_table(b, [rem_loop_row()])
+
+
+def sc_rem_loop_other_trigger(b):
+    """control: a reset_loop row naming Get 350 on a loop whose trigger is another request (loop_write: Create 351): not matched"""
+    sc_loop_write(b)
+    r = rem_loop_row()
+    r["signature"] = {"kind": "reset_loop", "trigger": {"class": 350, "action": "get"}}
+    rem_table(b, [r])
+
+
+def sc_rem_bad_active(b):
+    """an active row with only a firmware citation: the table is refused (no remedy at all), the sentence says why"""
+    sc_rem_deact(b)
+    r = copy.deepcopy(rem_shipped()["rows"][0])
+    r["active"] = True
+    rem_table(b, [r])
+
+
+def sc_rem_bad_field(b):
+    """a row with a field the format does not have (a condition / code smuggled in): the table is refused"""
+    sc_rem_deact(b)
+    r = rem_hsgq_row()
+    r["when"] = "olt.vendor == 'HSGQ'"
+    rem_table(b, [r])
+
+
+def sc_rem_password_verdict(b):
+    """control: each Deactivate comes 2 s after the module's PLOAM Password — the OLT's verdict on the password (reg.password's
+    signature), not a refused configuration: no deactivations signal, nothing matched"""
+    sc_rem_offered(b)
+    ev = S(b, "events")
+    pw = [{"dir": "us", "name": "Password", "mono_ms": x["mono_ms"] - 2000, "count": 1} for x in ev["ploam"]
+          if x.get("name") == "Deactivate_ONU-ID"]
+    ev["ploam"] = sorted(ev["ploam"] + pw, key=lambda x: -x["mono_ms"])
+
+
+def sc_rem_one_deact(b):
+    """control: one deactivation in the window (the row asks for 2): not matched"""
+    sc_rem_offered(b)
+    ev = S(b, "events")
+    d = [x for x in ev["ploam"] if x.get("name") == "Deactivate_ONU-ID"]
+    ev["ploam"] = [x for x in ev["ploam"] if x.get("name") != "Deactivate_ONU-ID"] + d[:1]
+
+
+def sc_rem_no_refusal(b):
+    """control: the deactivations with NO refused configuration request in the window (the row asks for 1): not matched"""
+    sc_rem_offered(b)
+    b["omci_stats"]["omci_stats"]["last_errors"] = []
+
+
+def rem_ok(id_=None, state=None, why=None, error=None, signal=None, section=True):
+    def check(d):
+        sec = d.get("remedies")
+        if not section:
+            return None if sec is None else "a remedies section on a line with nothing to say: %r" % sec
+        if not isinstance(sec, dict):
+            return "no remedies section"
+        if error is not None and not (isinstance(sec["table"]["error"], str) and error in sec["table"]["error"]):
+            return "table error %r (want %r)" % (sec["table"]["error"], error)
+        if error is None and sec["table"]["error"] is not None:
+            return "table error %r" % sec["table"]["error"]
+        if signal and not sec["signals"].get(signal):
+            return "signal %s not seen: %r" % (signal, sec["signals"])
+        got = [(m["id"], m["state"], m["why"]) for m in sec["matched"]]
+        want = [(id_, state, why)] if id_ else []
+        if got != want:
+            return "matched %r (want %r)" % (got, want)
+        f = [x for x in d["findings"] if x["code"] == "omci.remedy"]
+        if state == "offered":
+            if len(f) != 1 or f[0]["id"] != "omci.remedy_" + id_:
+                return "the offered finding %r" % [x["id"] for x in f]
+            fx = f[0]["fix"]
+            if fx["kind"] != "trial" or fx["tier"] != 2 or fx["remedy"] != id_ or not fx["keep_if_held"] or \
+               "overlay" in fx or fx["tier_label"] is None:
+                return "the trial fix %r" % fx
+        elif f:
+            return "a remedy offered: %r" % [x["id"] for x in f]
+        return None
+    return check
+
+
+# (a deactivation loop leaves O5 three times in 10 minutes: the registered stage says reg.flap — the remedy names the cause)
+REM_REG = {"registered": ("warn", "reg.flap")}
+SCENARIOS.update({
+    "rem_offered": (sc_rem_offered, REM_REG, {"omci.remedy_refusal-deactivation", "me.unknown_class_245", "omci.other_refused"},
+                    rem_ok("refusal-deactivation", "offered", None, signal="deactivations")),
+    "rem_shipped": (sc_rem_shipped, REM_REG, {"me.unknown_class_245", "omci.other_refused"}, rem_ok(signal="deactivations")),
+    "rem_not_failing": (sc_rem_not_failing, {"registered": ("ok", "reg.ok")}, set(), rem_ok(section=False)),
+    "rem_overlay": (sc_rem_overlay, REM_REG, {"me.unknown_class_245", "omci.other_refused"},
+                    rem_ok("refusal-deactivation", "not-offered", "overlay")),
+    "rem_trial_open": (sc_rem_trial_open, REM_REG, {"me.unknown_class_245", "omci.other_refused"},
+                       rem_ok("refusal-deactivation", "not-offered", "trial_open")),
+    "rem_tried": (sc_rem_tried, REM_REG, {"me.unknown_class_245", "omci.other_refused"},
+                  rem_ok("refusal-deactivation", "not-offered", "tried")),
+    "rem_owner_value": (sc_rem_owner_value, LOOP_REG5, {"omci.reset_loop", "me.unknown_class_351", "omci.other_refused"},
+                        rem_ok("huawei-check-loop", "not-offered", "owner_value", signal="reset_loop")),
+    "rem_owner_persona": (sc_rem_owner_persona, LOOP_REG5, {"omci.reset_loop", "me.unknown_class_351", "omci.other_refused"},
+                          rem_ok("huawei-check-loop", "not-offered", "owner_value", signal="reset_loop")),
+    "rem_owner_persona_auto": (sc_rem_owner_persona_auto, LOOP_REG5, {"omci.reset_loop", "omci.remedy_huawei-check-loop",
+                                                                     "me.unknown_class_351", "omci.other_refused"},
+                               rem_ok("huawei-check-loop", "offered", None, signal="reset_loop")),
+    "rem_loop_offered": (sc_rem_loop_offered, LOOP_REG5, {"omci.reset_loop", "omci.remedy_huawei-check-loop", "me.unknown_class_351",
+                                                         "omci.other_refused"},
+                         rem_ok("huawei-check-loop", "offered", None, signal="reset_loop")),
+    "rem_loop_other_olt": (sc_rem_loop_other_olt, LOOP_REG5, {"omci.reset_loop", "me.unknown_class_351", "omci.other_refused"},
+                           rem_ok(signal="reset_loop")),
+    "rem_password_verdict": (sc_rem_password_verdict, REM_REG, {"me.unknown_class_245", "omci.other_refused"},
+                             rem_ok(section=False)),
+    "rem_one_deact": (sc_rem_one_deact, REM_REG, {"me.unknown_class_245", "omci.other_refused"},
+                      rem_ok(signal="deactivations")),
+    "rem_no_refusal": (sc_rem_no_refusal, REM_REG, set(), rem_ok(signal="deactivations")),
+    "rem_loop_other_trigger": (sc_rem_loop_other_trigger, LOOP_REG5, {"omci.reset_loop"}, rem_ok(signal="reset_loop")),
+    "rem_bad_active": (sc_rem_bad_active, REM_REG, {"me.unknown_class_245", "omci.other_refused"},
+                       rem_ok(error="an active row needs a recorded session", signal="deactivations")),
+    "rem_bad_field": (sc_rem_bad_field, REM_REG, {"me.unknown_class_245", "omci.other_refused"},
+                      rem_ok(error='unknown field "when"', signal="deactivations")),
+})
+W943_DEEP |= {"rem_owner_value", "rem_owner_persona", "rem_owner_persona_auto", "rem_loop_offered", "rem_loop_other_olt", "rem_loop_other_trigger"}
+
 
 # ---- TASKS #660 (W934) item 5: no text of the assistant tells the user to ask, contact or request anything of the operator
 # (user 2026-10-26: these modules replace the operator's ONT, usually against its liking). An ask verb, then the operator in
@@ -2547,8 +3543,8 @@ class Runner:
                            capture_output=True, text=True, timeout=timeout, env=e, input=stdin)
         return p.returncode, p.stdout, p.stderr
 
-    def cli(self, *args, root=None):
-        return self.run(os.path.join(self.a.lib, "omci_assist.uc"), list(args) + (["--root", root] if root else []))
+    def cli(self, *args, root=None, env=None):
+        return self.run(os.path.join(self.a.lib, "omci_assist.uc"), list(args) + (["--root", root] if root else []), extra_env=env)
 
 
 class Checks:
@@ -2665,7 +3661,7 @@ def test_scenarios(R, C, a, work):
     for p in operator_source_problems():
         C.check(False, "operator-ask check (sources): %s" % p)
     # W986: every synthetic Service Map the scenarios feed the assistant has the PRODUCER's shape — the v1 schema's service_map
-    # section (STATUS_SCHEMA §39: services[].gem_ports[], tconts[], role unicast / multicast / broadcast), as omcid writes it
+    # section (STATUS_SCHEMA §39: services[].gem_ports[], tconts[], role unicast / multicast / broadcast / rf), as omcid writes it
     # (tests/fixtures/service_map/meo.json passes the same check)
     sys.path.insert(0, os.path.join(NG, "src", "common"))
     import status_check
@@ -2678,12 +3674,15 @@ def test_scenarios(R, C, a, work):
     b = base()
     sc_r660_sudo(b, 800, 120)
     maps.append(("sc_r660_sudo", b["service_map"]))
+    b = base()
+    sc_svc_rf_video(b)                              # W1090 (TASKS #700): a video: entry (no bridge, no ANI side)
+    maps.append(("sc_svc_rf_video", b["service_map"]))
     for name, m in maps:
         m = {k: v for k, v in m.items() if not k.startswith("_")}
         errs = status_check.validate_doc(m, "service_map", ["CANARY-ASSIST-W986"])
         C.check(not errs, "service map shape: %s is the producer's (schema service_map): %s" % (name, errs[:3]))
         roles = set(x.get("role") for x in m.get("services", []))
-        C.check(roles <= {"unicast", "multicast", "broadcast"}, "service map shape: %s roles %r are §39's" % (name, sorted(roles)))
+        C.check(roles <= {"unicast", "multicast", "broadcast", "rf"}, "service map shape: %s roles %r are §39's" % (name, sorted(roles)))
     fd4_check(C, a.lib)                             # W771 (#597 FD4)
     roots = {}
     for name in SCENARIOS:
@@ -2840,10 +3839,15 @@ def test_cli(R, C, a, work):
     C.check(rc == 0 and "Recording: 5 message(s) held; not read (the module is not registered yet" in out and
             "Replacing the module's saved optical calibration — 28 minutes ago." in out and "recipe" not in out,
             "cli: before O5 the recording line counts the ring, the blocked writes say what and when (rc %d)" % rc)
+    # TASKS #716 (Q24): a quiet finding is no numbered finding — it follows them under "For experts"
+    rc, out, err = R.cli(root=os.path.join(work, "sc", "accepted"))
+    C.check(rc == 0 and "\nFor experts:\n  - The module keeps 4 settings of the OLT as sent." in out and
+            "] The module keeps" not in out,
+            "cli: a quiet finding is listed For experts, not numbered (rc %d)" % rc)
     # r599: the refused answers, each with what it meant
     rc, out, err = R.cli(root=os.path.join(work, "sc", "r599_daniil_veip"))
     C.check(rc == 0 and "Refused answers: 4 (4 harmless), newest first" in out and
-            "ME 84 #257 action 4 -> result 3: harmless — The OLT requested a filter on a port" in out,
+            "ME 84 #257 action 4 -> result 3: harmless — The module refused a filter for a port its services do not use" in out,
             "cli: the refused answers with their meaning (rc %d)" % rc)
     for bad in (["frobnicate"], ["apply"], ["--set"], ["apply", "x", "--set", "novalue"]):
         rc, out, err = R.cli(*bad, root=r)
@@ -3001,10 +4005,16 @@ class Sandbox:
         """omcid.json naming the stand-in's pid (the Service Map is stale when omcid.json's pid is dead; its `olt` is not read
         since TASKS #672 — the OLT is omci_ngd's)"""
         os.makedirs(os.path.join(self.root, "var/run/omci-ng"), exist_ok=True)
-        json.dump({"schema": "omci-ng/1", "tool": "omcid", "pid": self.ngd.pid,
-                   "omcid": {"olt": {"known": vendor_hex is not None, "vendor_id": vendor_hex, "equipment_id": None,
-                                     "version": None, "set_mono_ms": 1 if vendor_hex else None}}},
-                  open(os.path.join(self.root, "var/run/omci-ng/omcid.json"), "w"))
+        # the scenario's own omcid section (write_root's document) is kept: only the pid and `olt` are the stand-in's
+        # (TASKS #687: the persona scenario's omcid.json `persona` reached the CLI tests but not the page renders)
+        p = os.path.join(self.root, "var/run/omci-ng/omcid.json")
+        try:
+            sec = json.load(open(p)).get("omcid") or {}
+        except (OSError, ValueError):
+            sec = {}
+        sec["olt"] = {"known": vendor_hex is not None, "vendor_id": vendor_hex, "equipment_id": None,
+                      "version": None, "set_mono_ms": 1 if vendor_hex else None}
+        json.dump({"schema": "omci-ng/1", "tool": "omcid", "pid": self.ngd.pid, "omcid": sec}, open(p, "w"))
 
     def close(self):
         for p in (self.srv, self.ubusd, self.ngd):
@@ -3036,10 +4046,48 @@ class Sandbox:
         d["monitor"].setdefault("optic", {})["los"] = los
         json.dump(d, open(p, "w"))
 
-    def attempts(self, times):
+    def attempts(self, times, outcome=None):
+        """the ledger's attempts at these wall-clock times (outcome: stored on each — accepted / refused —, else none: judged)"""
+        self.ledger([dict({"time_s": t, "id": "x", "what": "apply"}, **({"outcome": outcome} if outcome else {})) for t in times])
+
+    def ledger(self, records):
         st = self.state() or {"version": 1, "fixes": {}, "attempts": []}
-        st["attempts"] = [{"time_s": t, "id": "x", "what": "apply"} for t in times]
+        st["attempts"] = records
+        os.makedirs(os.path.join(self.root, "etc/omci-ng"), exist_ok=True)
         json.dump(st, open(os.path.join(self.root, "etc/omci-ng/assistant.state"), "w"))
+
+    def uptime(self, s):
+        """the sandbox's monotonic clock (/proc/uptime, s): the attempt rule's ages and the line record's now"""
+        open(os.path.join(self.root, "proc/uptime"), "w").write("%d.00 20000.00\n" % s)
+
+    def timeline(self, entries):
+        """omci_ngd's PLOAM timeline (events.json, newest first as omci_ngd writes it): [(t_s, state, previous), ...]"""
+        p = os.path.join(self.root, "var/run/omci-ng/events.json")
+        d = json.load(open(p))
+        d["ngd_events"]["timeline"] = [{"mono_ms": int(t * 1000), "state": st, "previous": pv, "source": "event"}
+                                       for t, st, pv in sorted(entries, key=lambda x: -x[0])]
+        json.dump(d, open(p, "w"))
+
+    def ploam(self, entries):
+        """omci_ngd's PLOAM ring (events.json `ploam`, newest first): [(t_s, dir, name, onu_id), ...] (a Password: dir us)"""
+        p = os.path.join(self.root, "var/run/omci-ng/events.json")
+        d = json.load(open(p))
+        if not hasattr(self, "ploam_base"):          # (the scenario's own ring stays: the diagnosis reads it)
+            self.ploam_base = d["ngd_events"].get("ploam") or []
+        d["ngd_events"]["ploam"] = sorted([pl(int(t * 1000), dr, 0, name, onu, "") for t, dr, name, onu in entries] + self.ploam_base,
+                                          key=lambda e: -e["mono_ms"])
+        json.dump(d, open(p, "w"))
+
+    def loid_verdict(self, status, last_s):
+        """omcid's olt_requests.json with the OLT's LOID verdict (logical_id_check, TASKS #656)"""
+        json.dump(env("olt_requests", PID_OMCID, {"logical_id_check": {"status": status, "n": 1, "first_s": last_s, "last_s": last_s}}),
+                  open(os.path.join(self.root, "var/run/omci-ng/olt_requests.json"), "w"))
+
+    def omci_last(self, last_s):
+        """omcid's omci_stats.json with its last downstream OMCI message at last_s (CLOCK_MONOTONIC s)"""
+        json.dump(env("omci_stats", PID_OMCID, {"page": {"present": True}, "down": {"messages": 10, "last_s": last_s},
+                                                  "up": {"messages": 10, "last_s": last_s}}),
+                  open(os.path.join(self.root, "var/run/omci-ng/omci_stats.json"), "w"))
 
 
 RESULT_CODES = set()
@@ -3072,7 +4120,7 @@ def refusal_runtime_check(C, label, since):
 
 
 def jcli(R, sb, *args):
-    rc, out, err = R.cli(*(list(args) + ["--json"]), root=sb.root)
+    rc, out, err = R.cli(*(list(args) + ["--json"]), root=sb.root, env=getattr(sb, "env", None))
     try:
         r = json.loads(out)
     except ValueError:
@@ -3154,20 +4202,25 @@ def test_fixes(R, C, a, work):
                 "tier2: 1st attempt, no warning (%r)" % r)
         C.check(sb.gpon().get("nSerial") == "HWTC1234ABCD", "tier2: value written")
         rc, r, err = jcli(R, sb, "undo", "id.serial")
-        C.check(rc == 0 and r.get("warning") and sb.gpon() == before, "tier2: undo is attempt 2, warned, restored")
+        st = sb.state() or {}
+        C.check(rc == 0 and not r.get("warning") and sb.gpon() == before and [x["what"] for x in st.get("attempts", [])] == ["apply", "undo"],
+                "tier2: the owner's undo is counted, never held back by the cool-down, restored (%r)" % r)
         rc, r, err = jcli(R, sb, "apply", "id.serial", "--set", "nSerial=HWTC1234ABCD")
-        C.check(rc == 1 and r.get("code") == "attempt-limit" and sb.gpon() == before, "tier2: 3rd attempt within 24 h refused (%r)" % r.get("code"))
+        C.check(rc == 1 and r.get("code") == "attempt-limit" and r.get("limit") == "cooldown" and r.get("retry_in_s") == 600 and
+                "wait 600 s" in str(r.get("error")) and sb.gpon() == before,
+                "tier2: the next fix waits for the previous re-registration's outcome — the cool-down (%r)" % r)
         rc, r, err = jcli(R, sb, "apply", "id.serial", "--set", "nSerial=HWTC1234ABCD", "--i-understand")
-        C.check(rc == 0 and r.get("warning"), "tier2: --i-understand goes ahead with a warning")
+        C.check(rc == 0 and "acknowledged" in str(r.get("warning")), "tier2: --i-understand goes ahead with a warning (%r)" % r.get("warning"))
         jcli(R, sb, "undo", "id.serial")
         now = int(time.time())
-        sb.attempts([now - 2 * 86400, now - 90000])              # older than 24 h: not counted
+        sb.attempts([now - 2 * 86400, now - 90000], "refused")   # older than 24 h: not counted
         rc, r, err = jcli(R, sb, "apply", "id.serial", "--set", "nSerial=HWTC1234ABCD")
         C.check(rc == 0 and not r.get("warning"), "tier2: attempts older than 24 h do not count")
         jcli(R, sb, "undo", "id.serial", "--force")
-        sb.attempts([now + 5 * 86400, now - 100])                # a future time (clock jumped back) counts
+        sb.attempts([now + 5 * 86400, now - 100], "refused")     # a future time (clock jumped back) counts
         rc, r, err = jcli(R, sb, "apply", "id.serial", "--set", "nSerial=HWTC1234ABCD")
-        C.check(rc == 1 and r.get("code") == "attempt-limit", "tier2: an attempt dated in the future counts")
+        C.check(rc == 1 and r.get("code") == "attempt-limit" and r.get("limit") == "refused",
+                "tier2: an attempt dated in the future counts (%r)" % r)
     finally:
         sb.close()
     # W1024 (W1022 41): THE attempt rule (fixes.uc line_state / olt_sees / attempt_apply / attempt_undo, the agent API's too) —
@@ -3194,6 +4247,181 @@ def test_fixes(R, C, a, work):
         st = sb.state() or {}
         C.check(rc == 0 and [x["what"] for x in st.get("attempts", [])] == ["apply"] and not r.get("warning"),
                 "attempt rule: applied in O3 (counted), undone in O1 (not counted, no warning) (%r)" % st.get("attempts"))
+    finally:
+        sb.close()
+    # TASKS #679 (W1050): THE attempt rule's verdicts — fixes.uc attempt_outcome / attempt_gate, the agent API's too. Accepted
+    # (O5 held 60 s with the OLT's OMCI in it): 4 free, the 5th needs i_understand; refused (a fall to O2 / O7 before that): the
+    # one that could be the 2nd warns, the 3rd needs it; pending counts as accepted, unknown (no verdict after 10 min) as refused;
+    # the cool-down holds an automated attempt until the previous one's outcome is accepted or 10 min passed. The list reaches
+    # omci_assist --json (the logger's assist.json)
+    sb = Sandbox(work, a, "serial_unknown")
+    try:
+        now = int(time.time())
+        T = NOW * 1000
+
+        def rec(age_s, outcome=None, rid="x", what="apply", boot=""):
+            r = {"time_s": now - age_s, "id": rid, "what": what, "up_ms": T - age_s * 1000, "boot": boot}
+            if outcome:
+                r["outcome"] = outcome
+            return r
+
+        def go(*extra):
+            # the identity fix the diagnosis offers now (a rejection in the PLOAM ring moves it from id.serial to id.password /
+            # id.loid): every one is a tier-2 attempt under the same rule
+            for fid_, val in (("id.serial", "nSerial=HWTC1234ABCD"), ("id.password", "ploam_password=SYNTPW1"),
+                              ("id.loid", "omci_lpwd=Pw123")):
+                rc_, r_, e_ = jcli(R, sb, "apply", fid_, "--set", val, *extra)
+                if r_.get("code") != "unknown-id":
+                    break
+            if rc_ == 0:
+                jcli(R, sb, "undo", fid_, "--force")
+            return rc_, r_
+        sb.ledger([rec(5000 + i, "accepted") for i in range(3)])
+        rc, r = go()
+        C.check(rc == 0 and r.get("code") == "applied" and not r.get("warning"), "rule: 3 accepted in 24 h -> the 4th is free (%r)" % r)
+        sb.ledger([rec(5000 + i, "accepted") for i in range(4)])
+        rc, r = go()
+        C.check(rc == 1 and r.get("code") == "attempt-limit" and r.get("limit") == "accepted" and "--i-understand" in str(r.get("error")),
+                "rule: 4 accepted -> the 5th needs the acknowledgement (%r)" % r)
+        sb.ledger([rec(5000 + i, "accepted") for i in range(4)])
+        rc, r = go("--i-understand")
+        C.check(rc == 0 and "acknowledged" in str(r.get("warning")), "rule: the 5th with --i-understand goes ahead, warned (%r)" % r)
+        sb.ledger([rec(5000, "refused")])
+        rc, r = go()
+        C.check(rc == 0 and "refused 1 re-registration" in str(r.get("warning")), "rule: 1 refused -> applied with the warning (%r)" % r)
+        sb.ledger([rec(5001, "refused"), rec(5000, "refused")])
+        rc, r = go()
+        C.check(rc == 1 and r.get("limit") == "refused" and "refused 2 re-registrations" in str(r.get("error")),
+                "rule: 2 refused -> the 3rd needs the acknowledgement (%r)" % r)
+        sb.ledger([rec(5001, "refused"), rec(5000, "accepted"), rec(4999, "accepted"), rec(4998, "accepted")])
+        rc, r = go()
+        C.check(rc == 0, "rule: accepted and refused are counted apart (1 refused + 3 accepted = free) (%r)" % r)
+        sb.ledger([dict(rec(700), boot=None), dict(rec(650), boot=None)])
+        rc, r = go()
+        C.check(rc == 0 and not r.get("warning"), "rule: 2 attempts with no verdict after 10 min are unknown — not refused (%r)" % r)
+        sb.ledger([dict(rec(700 + i), boot=None) for i in range(4)])
+        rc, r = go()
+        C.check(rc == 1 and r.get("limit") == "accepted", "rule: unknown ones count with the accepted (4 -> the 5th needs it) (%r)" % r)
+        # the verdict from the line's record: the module's own leave, O2..O4, an O5 held 60 s with the OLT's OMCI in it
+        A = NOW - 300
+        sb.ledger([rec(300)])
+        sb.timeline([(A + 0.5, 2, 3), (A + 1, 1, 5), (A + 3, 2, 1), (A + 10, 3, 2), (A + 10.1, 4, 3), (A + 10.4, 5, 4)])
+        sb.ploam([(A + 0.4, "us", "Password", 7), (A + 0.5, "ds", "Deactivate_ONU-ID", 7)])   # (the old session's, before the leave)
+        sb.omci_last(NOW - 5)
+        rc, r = go()
+        st = sb.state() or {}
+        C.check(rc == 0 and st.get("attempts", [{}])[0].get("outcome") == "accepted",
+                "rule: O5 held with OMCI after the module's own leave = accepted, stored (a rejection before the leave is the old session's) (%r %r)" %
+                (r, st.get("attempts")))
+        # CTC-shaped (DATA: 2026-10-24_daniil_friend_cn — Request_Password, our Password, Deactivate_ONU-ID 80 ms later): refused
+        sb.ledger([rec(300)])
+        sb.timeline([(A + 1, 1, 5), (A + 3, 2, 1), (A + 10, 3, 2), (A + 10.1, 4, 3), (A + 10.4, 5, 4), (A + 12, 2, 5)])
+        sb.ploam([(A + 11.0, "ds", "Request_Password", 7), (A + 11.01, "us", "Password", 7), (A + 11.09, "ds", "Deactivate_ONU-ID", 7)])
+        sb.omci_last(A + 11)                                     # (the OLT's OMCI inside that short O5: not held, so not accepted)
+        rc, r = go()
+        st = sb.state() or {}
+        C.check(rc == 1 and r.get("limit") == "cooldown" and r.get("retry_in_s") == 300 and
+                "outcome" not in st.get("attempts", [{}])[0],
+                "rule: CTC-shaped, 300 s in — a rejection decides nothing before the window ends (pending; the cool-down) (%r %r)" %
+                (r, st.get("attempts")))
+        # the same fall with NO Password exchange before the Deactivate: not a rejection of the credential — pending
+        sb.ledger([rec(300)])
+        sb.ploam([(A + 11.09, "ds", "Deactivate_ONU-ID", 7)])
+        rc, r = go()
+        C.check(rc == 1 and r.get("limit") == "cooldown" and "outcome" not in (sb.state() or {}).get("attempts", [{}])[0],
+                "rule: a Deactivate with no Password before it = not a rejection (pending, the cool-down) (%r)" % r)
+        B = NOW - 700
+        sb.ledger([rec(700)])
+        sb.timeline([(B + 1, 1, 5), (B + 3, 2, 1), (B + 10, 3, 2), (B + 10.1, 4, 3), (B + 10.4, 5, 4), (B + 12, 2, 5)])
+        sb.ploam([(B + 11.0, "us", "Password", 7), (B + 11.1, "ds", "Deactivate_ONU-ID", 7)])
+        rc, r = go()
+        C.check(rc == 0 and "refused 1" in str(r.get("warning")), "rule: 10 min after a refused one: applied, warned (%r)" % r)
+        # Nokia-shaped (DATA: ISSUE_MEO_NOKIA_REJOIN.md F1 — a CORRECT password rejected in 3 discovery windows of 120.8 s, each
+        # Request_Password -> Password -> Deactivate_ONU-ID 1.4 s later), then admitted: O5 held with OMCI = accepted
+        def windows(base, n_rej, admit):
+            tl, pr = [(base + 1, 1, 5), (base + 3, 2, 1)], []
+            for k in range(n_rej):
+                w = base + 121 * (k + 1)
+                tl += [(w, 3, 2), (w + 0.1, 4, 3), (w + 0.3, 5, 4), (w + 1.7, 2, 5)]
+                pr += [(w + 0.5, "ds", "Request_Password", 7), (w + 0.51, "us", "Password", 7), (w + 1.6, "ds", "Deactivate_ONU-ID", 7)]
+            if admit:
+                w = base + 121 * (n_rej + 1)
+                tl += [(w, 3, 2), (w + 0.1, 4, 3), (w + 0.3, 5, 4)]
+            sb.timeline(tl)
+            sb.ploam(pr)
+        N = NOW - 560
+        sb.ledger([rec(560)])
+        windows(N, 3, True)
+        sb.omci_last(NOW - 5)
+        rc, r = go()
+        C.check(rc == 0 and (sb.state() or {}).get("attempts", [{}])[0].get("outcome") == "accepted" and not r.get("warning"),
+                "rule: Nokia-shaped, correct — 3 rejected windows, then O5 held with OMCI = accepted, no warning (%r %r)" %
+                (r, (sb.state() or {}).get("attempts")))
+        # the same OLT with a WRONG password: rejected in every window, never admitted — refused once the window ended
+        W = NOW - 700
+        sb.ledger([rec(700)])
+        windows(W, 4, False)
+        rc, r = go()
+        C.check(rc == 0 and (sb.state() or {}).get("attempts", [{}])[0].get("outcome") == "refused" and "refused 1" in str(r.get("warning")),
+                "rule: Nokia-shaped, wrong — rejected in 4 windows, never admitted = refused at the window's end (%r %r)" %
+                (r, (sb.state() or {}).get("attempts")))
+        # the window ended with no acceptance and NO real rejection = unknown (no warning): the ranging timer's falls, a Deactivate
+        # with no Password before it, and a rejection before the module's own leave (the old session's)
+        sb.ledger([rec(700)])
+        sb.timeline([(B + 0.6, 2, 5), (B + 1, 1, 2), (B + 3, 2, 1), (B + 121, 3, 2), (B + 132, 2, 3), (B + 242, 3, 2), (B + 253, 2, 3)])
+        sb.ploam([(B + 0.5, "us", "Password", 7), (B + 0.55, "ds", "Deactivate_ONU-ID", 7), (B + 131, "ds", "Deactivate_ONU-ID", 7)])
+        sb.omci_last(B - 5)
+        rc, r = go()
+        C.check(rc == 0 and not r.get("warning") and "outcome" not in (sb.state() or {}).get("attempts", [{}])[0],
+                "rule: window ended, not admitted, no real rejection after the leave = unknown, not refused (%r %r)" %
+                (r, (sb.state() or {}).get("attempts")))
+        # a refused verdict already stored (the agent's timer) holds the next automated attempt for the rest of its 10 min
+        sb.ledger([rec(300, "refused")])
+        rc, r = go()
+        C.check(rc == 1 and r.get("limit") == "cooldown" and r.get("retry_in_s") == 300,
+                "rule: a stored refusal 300 s old: the next automated attempt still waits 300 s (%r)" % r)
+        # the OLT's LOID verdict (2 / 3 / 4) and O7 are rejections
+        sb.ledger([rec(700)])
+        sb.timeline([(B + 1, 1, 5), (B + 3, 2, 1), (B + 10, 3, 2), (B + 10.1, 4, 3), (B + 10.4, 5, 4)])
+        sb.ploam([])
+        sb.loid_verdict(3, B + 20)
+        sb.omci_last(B + 5)                                      # (no OMCI in the O5: not accepted)
+        rc, r = go()
+        C.check(rc == 0 and (sb.state() or {}).get("attempts", [{}])[0].get("outcome") == "refused",
+                "rule: the OLT's LOID verdict 3 after the attempt = refused (%r)" % (sb.state() or {}).get("attempts"))
+        os.unlink(os.path.join(sb.root, "var/run/omci-ng/olt_requests.json"))
+        sb.ledger([rec(700)])
+        sb.timeline([(B + 1, 1, 5), (B + 3, 2, 1), (B + 10, 3, 2), (B + 11, 7, 3)])
+        rc, r = go()
+        C.check(rc == 0 and (sb.state() or {}).get("attempts", [{}])[0].get("outcome") == "refused",
+                "rule: O7 after the attempt = refused (%r)" % (sb.state() or {}).get("attempts"))
+        sb.ledger([rec(300)])
+        sb.timeline([(A + 1, 1, 5), (A + 3, 2, 1), (A + 10, 3, 2), (A + 10.1, 4, 3), (A + 10.4, 5, 4)])
+        sb.omci_last(A - 1)
+        rc, r = go()
+        C.check(rc == 1 and r.get("limit") == "cooldown" and r.get("retry_in_s") == 300,
+                "rule: O5 held without the OLT's OMCI = no verdict yet -> the cool-down, 300 s left (%r)" % r)
+        sb.uptime(NOW + 301)
+        sb.ledger([rec(300)])
+        rc, r = go()
+        C.check(rc == 0 and not r.get("warning"), "rule: no verdict after 10 min = unknown (its own state, no refused warning); the "
+                "cool-down is over (%r)" % r)
+        sb.uptime(NOW)
+        sb.timeline([(A + 1, 1, 5), (A + 3, 2, 1), (A + 10, 3, 2), (A + 10.1, 4, 3), (A + 10.4, 5, 4)])
+        sb.omci_last(NOW - 5)
+        sb.ledger([rec(300, rid="agent:E7"), rec(100, rid="agent:E7", what="undo")])
+        rc, d, err = R.cli("--json", root=sb.root)
+        at = (json.loads(d) if rc == 0 else {}).get("attempts")
+        C.check(isinstance(at, list) and [(x.get("by"), x.get("what"), x.get("outcome")) for x in at] ==
+                [("agent", "apply", "accepted"), ("agent", "undo", "pending")] and at[0].get("age_s") == 300,
+                "rule: omci_assist --json lists every attempt with its outcome, oldest first (the logger's assist.json) (%r)" % at)
+        # the logger packs it through the stripper (tool assist): the list is diagnostic, kept without consent, and valid
+        sys.path.insert(0, os.path.join(NG, "src/common"))
+        import status_check as sc
+        doc = json.loads(d) if rc == 0 else {}
+        bad_ = [e for e in sc.validate_doc(doc, "assist") if "attempts" in e]
+        C.check(sc.strip_personal(doc, "assist", False).get("attempts") == at and not bad_,
+                "rule: the attempt list survives the no-consent strip whole and fits the schema (%r)" % bad_)
     finally:
         sb.close()
     # TASKS #605 (W872): reg.power_stepping — one click sets gpon.onu.sn_power_cycling (live: config_onu's knob, on the
@@ -3350,10 +4578,130 @@ def test_fixes(R, C, a, work):
         C.check(rc == 1 and r.get("code") == "no-fix", "no-fix: an info finding cannot be applied")
     finally:
         sb.close()
+    test_remedy_fixes(R, C, a, work)
     codes = open(os.path.join(ASSIST, "CODES.md")).read()
     for c in sorted(RESULT_CODES):
         C.check("`%s`" % c in codes, "fix result code %s is documented in CODES.md" % c)
     refusal_runtime_check(C, "fixes", mark)
+
+
+# TASKS #697 (W1096): a remedy is tried through the agent API's journal (fixes.uc apply_remedy runs agent.uc `try persona:FILE
+# --keep-if-held …` itself). The sandbox's journal is a stand-in (OMCI_ASSIST_AGENT): it records its words, keeps the overlay it
+# was handed and answers what the case puts in agent_reply.<verb>.json — the journal's own behaviour (the trial, the revert timer,
+# the attempt rule inside try) is agent_test.py's. The overlay of every SHIPPED row is checked by omcid's REAL loader below.
+FAKE_JOURNAL = """#!/bin/sh
+echo "agent $*" >> "%(r)s/calls.log"
+for w in "$@"; do case "$w" in persona:*) cp "${w#persona:}" "%(r)s/agent_overlay_seen.json";; esac; done
+cat "%(r)s/agent_reply.$1.json" 2>/dev/null
+exit $(cat "%(r)s/agent_rc.$1" 2>/dev/null || echo 0)
+"""
+
+
+def journal(sb, verb, reply, rc=0):
+    open(os.path.join(sb.root, "agent_reply.%s.json" % verb), "w").write(reply if isinstance(reply, str) else json.dumps(reply))
+    open(os.path.join(sb.root, "agent_rc.%s" % verb), "w").write(str(rc))
+
+
+def remedy_sandbox(work, a, scenario):
+    sb = Sandbox(work, a, scenario)
+    p = os.path.join(sb.root, "usr/sbin/fake_journal")
+    open(p, "w").write(FAKE_JOURNAL % {"r": sb.root})
+    os.chmod(p, 0o755)
+    sb.env = {"OMCI_ASSIST_AGENT": p}
+    return sb
+
+
+def test_remedy_fixes(R, C, a, work):
+    rid = "refusal-deactivation"
+    fid_ = "omci.remedy_" + rid
+    row = rem_hsgq_row()
+    # ---- the trial starts, is recorded, the row is not offered again, the undo reverts its experiment
+    sb = remedy_sandbox(work, a, "rem_offered")
+    try:
+        journal(sb, "try", {"ok": True, "code": "applied", "id": "E5", "trial": {"revert_in_s": 900, "keep_if_held": True},
+                            "attempts_24h": 1, "rc": 0})
+        rc, r, err = jcli(R, sb, "apply", fid_)
+        C.check(rc == 0 and r.get("code") == "trial" and r.get("experiment") == "E5" and r.get("revert_in_s") == 900,
+                "remedy: apply starts the trial (%r)" % r)
+        ov = os.path.join(sb.root, "var/run/omci-ng/remedy/%s.json" % rid)
+        want = "agent try persona:%s --keep-if-held --revert-after 900 --note remedy %s --json" % (ov, rid)
+        C.check(want in sb.calls(), "remedy: the journal's try gets the row's overlay, keep-if-held, its window (%r)" % sb.calls())
+        seen = os.path.join(sb.root, "agent_overlay_seen.json")
+        C.check(os.path.exists(seen) and json.load(open(seen)) == row["remedy"]["overlay"],
+                "remedy: the overlay handed to the journal is the row's, byte for byte as JSON")
+        st_ = sb.state() or {}
+        C.check(st_.get("remedies", {}).get(rid, {}).get("experiment") == "E5", "remedy: the trial is recorded (%r)" % st_)
+        rc, d, err = R.cli("--json", root=sb.root)
+        d = json.loads(d) if rc == 0 else {}
+        m = (d.get("remedies") or {}).get("matched", [])
+        C.check(not fid(d, fid_) and [(x["id"], x["why"]) for x in m] == [(rid, "tried")],
+                "remedy: not offered again once tried (%r)" % m)
+        journal(sb, "revert", {"ok": True, "code": "reverted", "id": "E5", "restored": [], "kept": [], "failed": [], "rc": 0})
+        rc, r, err = jcli(R, sb, "undo", fid_)
+        C.check(rc == 0 and r.get("code") == "undone" and r.get("experiment") == "E5" and "agent revert E5 --why" in sb.calls(),
+                "remedy: undo reverts the trial's experiment (%r)" % r)
+        journal(sb, "revert", {"ok": False, "code": "nothing-open", "error": "no open experiment E5", "rc": 7}, 7)
+        rc, r, err = jcli(R, sb, "undo", fid_)
+        C.check(rc == 1 and r.get("code") == "not-applied", "remedy: undo of a closed trial is not-applied (%r)" % r)
+    finally:
+        sb.close()
+    # ---- the journal refuses: the attempt rule's limit (and the acknowledgement passing it), an open experiment, garbage, absent
+    sb = remedy_sandbox(work, a, "rem_offered")
+    try:
+        journal(sb, "try", {"ok": False, "code": "attempt-limit", "error": "the operator has already refused this module",
+                            "limit": "refused", "retry_in_s": None, "attempts_24h": 3, "rc": 3}, 3)
+        rc, r, err = jcli(R, sb, "apply", fid_)
+        C.check(rc == 1 and r.get("code") == "attempt-limit" and r.get("limit") == "refused" and r.get("attempts_24h") == 3,
+                "remedy: the attempt rule's limit is the refusal (%r)" % r)
+        C.check(not (sb.state() or {}).get("remedies"), "remedy: a refused trial is not recorded")
+        rc, r, err = jcli(R, sb, "apply", fid_, "--i-understand")
+        C.check("--i-understand" in sb.calls().splitlines()[-1], "remedy: --i-understand reaches the journal's try")
+        journal(sb, "try", {"ok": False, "code": "experiment-open", "error": "experiment E2 is open", "rc": 6}, 6)
+        rc, r, err = jcli(R, sb, "apply", fid_)
+        C.check(rc == 1 and r.get("code") == "trial-open", "remedy: an open experiment refuses (%r)" % r)
+        journal(sb, "try", "not json", 1)
+        rc, r, err = jcli(R, sb, "apply", fid_)
+        C.check(rc == 1 and r.get("code") == "trial-failed", "remedy: a journal that answers nothing readable (%r)" % r)
+        sb.env = {"OMCI_ASSIST_AGENT": os.path.join(sb.root, "usr/sbin/no_such_journal")}
+        rc, r, err = jcli(R, sb, "apply", fid_)
+        C.check(rc == 1 and r.get("code") == "no-trials", "remedy: no journal installed (%r)" % r)
+        rc, r, err = jcli(R, sb, "undo", fid_)
+        C.check(rc == 1 and r.get("code") == "not-applied", "remedy: undo of a remedy never tried (%r)" % r)
+    finally:
+        sb.close()
+    # ---- the shipped table's rows: every overlay passes omcid's REAL loader (`omcid --check-persona`, what the journal's try runs
+    # before it writes anything), over the shipped persona library; the control: an overlay with a field it does not have fails
+    ok = os.access(a.omcid, os.X_OK)
+    C.check(ok, "remedy: the MIPS omcid for its loader at %s" % a.omcid)
+    if not ok:
+        return
+    pfx = os.path.join(work, "persona_pfx")
+    shutil.rmtree(pfx, ignore_errors=True)
+    os.makedirs(os.path.join(pfx, "usr/share/omci-ng"))
+    os.symlink(os.path.join(a.rootfs, "lib"), os.path.join(pfx, "lib"))
+    os.symlink(os.path.join(a.rootfs, "usr/lib"), os.path.join(pfx, "usr/lib"))
+    shutil.copy(os.path.join(NG, "src/presets/personas.json"), os.path.join(pfx, "usr/share/omci-ng/personas.json"))
+    shutil.copytree(os.path.join(NG, "src/presets/persona"), os.path.join(pfx, "usr/share/omci-ng/persona"))
+
+    def loader(ov):
+        f = os.path.join(work, "ov_check.json")
+        json.dump(ov, open(f, "w"))
+        pr = subprocess.run([QEMU, "-cpu", "34Kf", "-L", pfx, a.omcid, "--check-persona", f], capture_output=True, text=True,
+                            timeout=60)
+        try:
+            return pr.returncode, json.loads(pr.stdout)
+        except ValueError:
+            return pr.returncode, {"_raw": pr.stdout}
+    rows = rem_shipped()["rows"]
+    C.check(len(rows) >= 1 and not [x for x in rows if x["active"]], "remedy: the shipped table has no active row (Q11)")
+    for x in rows:
+        rc, v = loader(x["remedy"]["overlay"])
+        C.check(rc == 0 and v.get("ok") is True and (v.get("overlay") or {}).get("applied") is True,
+                "remedy: row %s's overlay passes omcid's loader (%r)" % (x["id"], v))
+    bad = copy.deepcopy(rows[0]["remedy"]["overlay"])
+    bad["devices"][0]["acept"] = "default"
+    rc, v = loader(bad)
+    C.check(rc == 1 and v.get("ok") is False, "remedy: the loader's control (a misspelt field) is refused (%r)" % v)
 
 
 SAME_SN = "HWTC1234ABCD"
@@ -3670,11 +5018,14 @@ def main():
     ap.add_argument("--corpus", default=os.path.join(TOP, "port_scoping/tester_logs"), help="group trace: the tester recordings")
     ap.add_argument("--omng", default=os.path.join(NG, "build/mips/omng"),
                     help="group fixes: the MIPS omng — the sandbox's config_onu hands key_check (the option validator) to it")
+    ap.add_argument("--omcid", default=os.path.join(NG, "build/mips/omcid"),
+                    help="group fixes: the MIPS omcid — its persona loader checks every shipped remedy row's overlay (TASKS #697)")
     ap.add_argument("--update-golden", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
     a.lib = os.path.abspath(a.lib)
     a.omng = os.path.abspath(a.omng)
+    a.omcid = os.path.abspath(a.omcid)
     a.src_lib = a.lib                # group refusals reads the SOURCES (ucode_bc below replaces a.lib with bytecode)
     # E4: the knowledge base beside diagnose.uc (installed: /usr/share/omci-ng/assist/kb.uc + kb.json), else src/kb
     kb = a.lib if os.path.exists(os.path.join(a.lib, 'kb.uc')) else os.path.join(NG, 'src/kb')

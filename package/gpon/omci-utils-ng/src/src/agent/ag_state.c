@@ -17,6 +17,7 @@
 #include "../common/omng_status.h"
 #include "../common/omng_ubus.h"
 #include "../common/gpon_keys.h"
+#include "ag_verbs.h"
 #include <dirent.h>
 #include <errno.h>
 #include <math.h>
@@ -39,6 +40,21 @@ static struct jv doc(u32 slot, const char *rel)
 static bool doc_live(struct jv d)
 {
 	return d.n && ag_pid_alive(jv_get_s64(d, "pid", 0));
+}
+
+/* THE RECEIVED POWER, FROM THE ASSISTANT'S OWN SOURCE (TASKS #702 item 6: state read null — and, once W1060 found the metric,
+ * would read the newest sample of live_now.json, which without a LuCI page watching is the last 1-s sample of the last page
+ * session, 16 h old on the unit W1094 read — while the Connection assistant read -18.5 dBm). One rule, diagnose.uc stage_light's:
+ * sfp_i2c's DDM word (0.1 uW units; 1 is its floor for a zero reading) from its running daemon's document, else the monitor's raw
+ * RSSI word (mW = raw / 2^17, sfp_i2c's own conversion); a raw 0 is "not measured", never "dark". -> the source's name, or NULL */
+#define RSSI_MW_DIV 131072.0
+static const char *rx_power(struct jv sfp, struct jv mon, double *dbm)
+{
+	s64 d4 = doc_live(sfp) ? jv_get_s64(sfp, "sfp_i2c.ddm.raw.4", -1) : -1;
+	s64 raw = doc_live(mon) ? jv_get_s64(mon, "monitor.optic.rx_power_raw", -1) : -1;
+	if (d4 > 1) { *dbm = 10.0 * log10((double)d4 / 10000.0); return "sfp_i2c"; }
+	if (raw > 0) { *dbm = 10.0 * log10((double)raw / RSSI_MW_DIV); return "monitor"; }
+	return NULL;
 }
 
 static void put_num_or_null(strbuf *sb, struct jv d, const char *path)
@@ -111,6 +127,108 @@ int ag_uci_value(const char *pkg, const char *sec, const char *opt, char *out, u
 	return ucf_get_joined(&p, sec, opt, &sb);
 }
 
+/* ---------------------------------------------------------------------------------------------------- services digest */
+/* THE SERVICES, ONE ROW EACH (W1067: Wacke's agent tied his tvlan 6<->47 to GEM 4095 / Alloc-ID 517 — the multicast port — where
+ * his Service Map carries it on service bp:0x0101, GEM 261: the map spreads one service over us[] / ds[] / gem_ports[], and his
+ * multicast row names the same T-CONT). Per service of omcid's Service Map (STATUS_SCHEMA service_map): id, role, delivered, traffic (TASKS #727: a multicast service's traffic.state, null otherwise), why;
+ * vlans = each router VID <-> OLT VID pair of its us[] / ds[] (the values as the map has them: a number, "any", "untagged", null =
+ * not towards the router), dir both | up | down; gems = each GEM port with its T-CONT's Alloc-ID (null: none) and direction. A
+ * pcp / ethertype filter is not repeated here: doc:service_map has it. Bounded (SVC_MAX rows, PAIR_MAX pairs and GEM_MAX ports per
+ * row): cut = something was left out. */
+#define SVC_MAX  16u
+#define PAIR_MAX 16u
+#define GEM_MAX  16u
+
+static bool jv_same(struct jv a, struct jv b)
+{
+	return a.n == b.n && (!a.n || !memcmp(a.p, b.p, a.n));
+}
+
+struct vpair { struct jv r, o; bool up, down; };
+
+/* the pairs of one direction's list into pr[]: true when one was left out (PAIR_MAX) */
+static bool add_pairs(struct jv svc, const char *member, bool up, struct vpair *pr, u32 *np)
+{
+	struct jv arr, el, r, o;
+	struct jit it;
+	bool cut = false;
+	if (!jv_get(svc, member, &arr) || !jit_start(arr, &it)) return false;
+	while (jit_next(&it, NULL, &el)) {
+		if (!jv_get(el, "router_vid", &r)) r = (struct jv){ NULL, 0 };
+		if (!jv_get(el, "olt_vid", &o)) o = (struct jv){ NULL, 0 };
+		u32 k;
+		for (k = 0; k < *np && !(jv_same(pr[k].r, r) && jv_same(pr[k].o, o)); k++) {}
+		if (k == *np) {
+			if (*np == PAIR_MAX) { cut = true; continue; }
+			pr[k] = (struct vpair){ r, o, false, false };
+			(*np)++;
+		}
+		if (up) pr[k].up = true; else pr[k].down = true;
+	}
+	return cut;
+}
+
+/* the services member's list (and *cut); false when the map has no services[] */
+static bool put_services(strbuf *sb, struct jv sm, bool *cut)
+{
+	struct jv arr, svc, v;
+	struct jit it;
+	*cut = false;
+	if (!sm.n || !jv_get(sm, "services", &arr) || !jit_start(arr, &it)) return false;
+	sb_putc(sb, '[');
+	u32 n = 0;
+	while (jit_next(&it, NULL, &svc)) {
+		if (n == SVC_MAX) { *cut = true; break; }
+		if (n++) sb_putc(sb, ',');
+		sb_puts(sb, "{\"id\":");
+		put_val_or_null(sb, svc, "id");
+		sb_puts(sb, ",\"role\":");
+		put_val_or_null(sb, svc, "role");
+		sb_puts(sb, ",\"delivered\":");
+		put_val_or_null(sb, svc, "delivered");
+		/* TASKS #727 (W1136): a multicast service's frames toward the router (seen | not_seen | unknown; null otherwise) —
+		 * `delivered` is the set-up's, not the frames' */
+		sb_puts(sb, ",\"traffic\":");
+		put_val_or_null(sb, svc, "traffic.state");
+		sb_puts(sb, ",\"why\":");
+		put_val_or_null(sb, svc, "why");
+		struct vpair pr[PAIR_MAX];
+		u32 np = 0;
+		if (add_pairs(svc, "us", true, pr, &np)) *cut = true;
+		if (add_pairs(svc, "ds", false, pr, &np)) *cut = true;
+		sb_puts(sb, ",\"vlans\":[");
+		for (u32 k = 0; k < np; k++) {
+			sb_puts(sb, k ? ",{\"router\":" : "{\"router\":");
+			jv_put(sb, pr[k].r);
+			sb_puts(sb, ",\"olt\":");
+			jv_put(sb, pr[k].o);
+			sb_printf(sb, ",\"dir\":\"%s\"}", pr[k].up && pr[k].down ? "both" : pr[k].up ? "up" : "down");
+		}
+		sb_puts(sb, "],\"gems\":[");
+		struct jit g;
+		struct jv gp;
+		u32 ng = 0;
+		if (jv_get(svc, "gem_ports", &v) && jit_start(v, &g))
+			while (jit_next(&g, NULL, &gp)) {
+				if (ng == GEM_MAX) { *cut = true; break; }
+				sb_puts(sb, ng++ ? ",{\"gem\":" : "{\"gem\":");
+				put_val_or_null(sb, gp, "id");
+				sb_puts(sb, ",\"alloc_id\":");
+				put_val_or_null(sb, gp, "tcont.alloc_id");
+				sb_puts(sb, ",\"dir\":");
+				put_val_or_null(sb, gp, "direction");
+				sb_putc(sb, '}');
+			}
+		sb_puts(sb, "]}");
+	}
+	sb_putc(sb, ']');
+	return true;
+}
+
+/* (W1133: state's omcid.ignored_rules — the rule files and switches an older firmware left, listed as present and ignored since
+ * W1067 — is gone: config_onu's migration table (files/gpon_config_migrate row 7) removes them at the first start after an
+ * upgrade and after a restore, so the list could only ever be empty.) */
+
 /* ---------------------------------------------------------------------------------------------------------------- state */
 int ag_state(int argc, char **argv)
 {
@@ -120,7 +238,7 @@ int ag_state(int argc, char **argv)
 	bool json = a.json, full = ag_flag(&a, "--full");
 	if (a.npos) return ag_fail(AG_USAGE, json, "usage", "state: unknown argument %s", a.pos[0]);
 	struct jv mon = doc(0, AG_D_MONITOR), ev = doc(1, AG_D_EVENTS), om = doc(2, AG_D_OMCID), sm = doc(3, AG_D_SVCMAP),
-		  pw = doc(4, AG_D_PONWATCH), live = doc(5, AG_D_LIVE), v;
+		  pw = doc(4, AG_D_PONWATCH), sfp = doc(5, AG_D_SFP), v;
 	static char ob[48 * 1024];
 	strbuf sb;
 	sb_init(&sb, ob, sizeof ob);
@@ -132,6 +250,7 @@ int ag_state(int argc, char **argv)
 	const char *slot = booted_slot();
 
 	ag_json_head(&sb, true, "state");
+	ag_json_clock(&sb);
 	sb_puts(&sb, ",\"unit\":{\"revision\":");
 	if (rev[0]) omng_json_str(&sb, rev); else sb_puts(&sb, "null");
 	sb_puts(&sb, ",\"slot\":");
@@ -166,9 +285,13 @@ int ag_state(int argc, char **argv)
 		sb_printf(&sb, "%u", n);
 	} else sb_puts(&sb, "null");
 	sb_puts(&sb, ",\"rx_dbm\":");
-	s64 nw = doc_live(live) ? jv_get_s64(live, "live.optic.rx_nw", -1) : -1;
-	if (nw > 0) sb_printf(&sb, "%.1f", 10.0 * log10((double)nw / 1e6));
+	double dbm = 0;
+	const char *rx_src = rx_power(sfp, mon, &dbm);
+	/* (round half away from zero to 1 decimal, as the assistant's round1) */
+	if (rx_src) sb_printf(&sb, "%.1f", (dbm < 0 ? -1.0 : 1.0) * floor(fabs(dbm) * 10.0 + 0.5) / 10.0);
 	else sb_puts(&sb, "null");
+	sb_puts(&sb, ",\"rx_source\":");
+	if (rx_src) omng_json_str(&sb, rx_src); else sb_puts(&sb, "null");
 	sb_puts(&sb, "}");
 
 	/* omcid: its document is the running omcid's only when its envelope pid is alive */
@@ -206,10 +329,16 @@ int ag_state(int argc, char **argv)
 
 	/* TASKS #672: the services as omcid compiled them (its Service Map: every service's delivery verdict is in the document,
 	 * `get doc:service_map`) — the engine's last tick that stood here is gone with the engine */
-	sb_puts(&sb, ",\"services\":{\"router_point\":");
+	sb_puts(&sb, ",\"services\":{\"document\":");
+	sb_puts(&sb, sm.n ? (opid > 0 && jv_get_s64(sm, "pid", 0) == opid ? "\"current\"" : "\"stale\"") : "null");
+	sb_puts(&sb, ",\"router_point\":");
 	put_val_or_null(&sb, sm, "router_point");
 	sb_puts(&sb, ",\"conflicts\":");
 	put_val_or_null(&sb, sm, "conflicts");
+	bool svc_cut = false;
+	sb_puts(&sb, ",\"list\":");
+	if (!put_services(&sb, sm, &svc_cut)) sb_puts(&sb, "null");
+	sb_printf(&sb, ",\"cut\":%s", svc_cut ? "true" : "false");
 	sb_puts(&sb, ",\"map\":\"omng agent get doc:service_map\"},\"assistant\":{\"report\":\"omci_assist --json\"}");
 
 	/* the logger */
@@ -270,14 +399,25 @@ int ag_state(int argc, char **argv)
 			if (!jv_is(sec, '{')) continue;
 			sb_putn(&h, key.p + 1, key.n - 2);
 			sb_puts(&h, ":");
+			struct jv rows = { NULL, 0 };
 			if (jit_start(sec, &it2))
 				while (jit_next(&it2, &key, &val)) {
+					/* (the services' list: one line per service below the section's line, never cut) */
+					if (key.n == 6 && !memcmp(key.p, "\"list\"", 6) && jv_is(val, '[')) { rows = val; continue; }
 					sb_putc(&h, ' ');
 					sb_putn(&h, key.p + 1, key.n - 2);
 					sb_putc(&h, '=');
 					sb_putn(&h, val.p, val.n > 200 ? 200 : val.n);
 				}
 			sb_putc(&h, '\n');
+			struct jit ir;
+			struct jv row;
+			if (rows.n && jit_start(rows, &ir))
+				while (jit_next(&ir, NULL, &row)) {
+					sb_puts(&h, "  service ");
+					sb_putn(&h, row.p, row.n);
+					sb_putc(&h, '\n');
+				}
 		}
 	return ag_out(&h);
 }
@@ -707,6 +847,64 @@ static int get_file(strbuf *sb, const char *path, bool read_clears)
 	return 0;
 }
 
+/* W1091 (TASKS #695): the persona overlay — what `try persona:FILE` writes (/etc/omci-ng/persona_overlay.json) — and what omcid
+ * made of it (omcid.json persona.library: the library file, the overlay applied or refused with its reason, its sha256) */
+static int get_persona(strbuf *sb, const char *rest)
+{
+	static struct ag_fbuf db;
+	struct jv d, lib;
+	long n;
+	if (rest[0]) {
+		sb_puts(sb, ",\"ok\":false,\"error\":\"persona: takes no name (the overlay is one file)\"");
+		return AG_USAGE;
+	}
+	n = io_read_file(ag_p(AG_PERSONA_OVERLAY), g_val, sizeof g_val);
+	if (n == -EFBIG) {
+		sb_puts(sb, ",\"ok\":false,\"error\":\"the overlay is larger than 64 KiB: read it over ssh\"");
+		return AG_REFUSED;
+	}
+	if (n < 0)
+		sb_puts(sb, ",\"ok\":true,\"exists\":false,\"value\":null");
+	else {
+		sb_puts(sb, ",\"ok\":true,\"exists\":true,\"value\":");
+		omng_json_strn(sb, g_val, (u32)n);
+	}
+	n = ag_read_grow(ag_p(AG_D_OMCID), &db);
+	d = n > 0 ? jv_at(db.p, db.p + n) : (struct jv){ NULL, 0 };
+	sb_puts(sb, ",\"library\":");
+	if (jv_get(d, "omcid.persona.library", &lib))
+		jv_put(sb, lib);
+	else
+		sb_puts(sb, "null");
+	return 0;
+}
+
+/* ONE NAME PER DOCUMENT (TASKS #702 item 1: the reference's topics said doc.ngd_events / doc.omci_ngd / doc.live while get read
+ * the FILE names events / ngd / live_now, and `get doc:ngd_events` answered exists false with no hint): NAME is the status
+ * schema's tool name — the help doc.NAME topic's — and AG_DOCS (ag_verbs.h, generated from the schema's src) gives its file. A
+ * file name that is another document's name is refused naming that one; a document that is no file says where it comes from */
+static const struct ag_doc *doc_row(const char *name, bool by_file)
+{
+	for (u32 i = 0; i < ARRAY_LEN(AG_DOCS); i++)
+		if (by_file ? AG_DOCS[i].file && str_eq(AG_DOCS[i].file, name) : str_eq(AG_DOCS[i].name, name)) return &AG_DOCS[i];
+	return NULL;
+}
+
+/* doc:live (live_now.json): the age of its newest SAMPLE, ms of the uptime clock, -1 none. The file is rewritten every second
+ * only while a LuCI page polls the sampler; with none it keeps the last 1-s sample, re-published (a fresh updated_s) when the
+ * inventory changes — W1094 read age_s 41251 and writer_running true, an 11-h-old sample (TASKS #702 item 8, ngd_live_sys.c
+ * sample_slow / want_look). The sample's own time is t[] (CLOCK_MONOTONIC ms) */
+static s64 live_sample_age(struct jv d, u64 up)
+{
+	struct jv t, x, last = { NULL, 0 };
+	struct jit it;
+	s64 v;
+	if (!jv_get(d, "live.t", &t) || !jit_start(t, &it)) return -1;
+	while (jit_next(&it, NULL, &x)) last = x;
+	if (!last.n || !jv_s64(last, &v) || v < 0 || (u64)v > up) return -1;
+	return (s64)(up - (u64)v);
+}
+
 static int get_doc(strbuf *sb, const char *name)
 {
 	char rel[160];
@@ -714,13 +912,29 @@ static int get_doc(strbuf *sb, const char *name)
 		sb_puts(sb, ",\"ok\":false,\"error\":\"a document name (doc:omcid, doc:monitor, ...)\"");
 		return AG_USAGE;
 	}
-	snprintf(rel, sizeof rel, AG_RUN_DIR "/%s.json", name);
+	const struct ag_doc *row = doc_row(name, false), *other = row ? NULL : doc_row(name, true);
+	char msg[300];
+	if (other) {
+		snprintf(msg, sizeof msg, "no document doc:%s: the file %s.json is the document doc:%s (help docs: the first word is a "
+			 "document's name)", name, name, other->name);
+		sb_puts(sb, ",\"ok\":false,\"error\":");
+		omng_json_str(sb, msg);
+		return AG_USAGE;
+	}
+	if (row && !row->file) {
+		snprintf(msg, sizeof msg, "doc:%s is no file: it comes from %s", name, row->src);
+		sb_puts(sb, ",\"ok\":true,\"exists\":false,\"value\":null,\"note\":");
+		omng_json_str(sb, msg);
+		return 0;
+	}
+	snprintf(rel, sizeof rel, AG_RUN_DIR "/%s.json", row ? row->file : name);
 	/* ANY size up to AG_JV_FILE_MAX (a buffer that grows), and only a missing file is "absent": a document that cannot be read
 	 * says so (W1042 F5: a 150 KB mib.json read into 64 KiB answered exists false) */
 	static struct ag_fbuf db;
 	long n = ag_read_grow(ag_p(rel), &db);
 	if (n == -ENOENT) {
 		sb_puts(sb, ",\"ok\":true,\"exists\":false,\"value\":null");
+		if (!row) sb_puts(sb, ",\"note\":\"no document of that name (help docs lists them)\"");
 		return 0;
 	}
 	if (n < 0) {
@@ -741,6 +955,18 @@ static int get_doc(strbuf *sb, const char *name)
 	if (upd >= 0 && (u64)upd <= up_s) sb_printf(sb, "%llu", (unsigned long long)(up_s - (u64)upd)); else sb_puts(sb, "null");
 	sb_puts(sb, ",\"writer_running\":");
 	sb_puts(sb, pid > 0 ? (ag_pid_alive(pid) ? "true" : "false") : "null");
+	if (str_eq(name, "live")) {
+		s64 sa = live_sample_age(d, ag_uptime_ms());
+		sb_puts(sb, ",\"sample_age_s\":");
+		if (sa >= 0) sb_printf(sb, "%lld", (long long)(sa / 1000)); else sb_puts(sb, "null");
+		if (sa < 0 || sa > 10000) {
+			snprintf(msg, sizeof msg, "its newest sample is %s: this file is rewritten every second only while a LuCI page "
+				 "watches the module, and keeps the last such sample otherwise; the minute history is omng agent live",
+				 sa < 0 ? "missing" : "old");
+			sb_puts(sb, ",\"note\":");
+			omng_json_str(sb, msg);
+		}
+	}
 	sb_puts(sb, ",\"value\":");
 	if (d.n) jv_put(sb, d); else omng_json_strn(sb, text, (u32)n);
 	return 0;
@@ -803,8 +1029,9 @@ int ag_get(int argc0, char **argv0)
 			else if (str_startswith(t, "service:")) rc = get_service(&sb, t + 8);
 			else if (str_startswith(t, "file:")) rc = get_file(&sb, t + 5, read_clears);
 			else if (str_startswith(t, "doc:")) rc = get_doc(&sb, t + 4);
+			else if (str_startswith(t, "persona:")) rc = get_persona(&sb, t + 8);   /* W1091 (TASKS #695) */
 			else {
-				sb_puts(&sb, ",\"ok\":false,\"error\":\"unknown target kind (uci: key: env: me: service: driver: file: doc:)\"");
+				sb_puts(&sb, ",\"ok\":false,\"error\":\"unknown target kind (uci: key: env: me: service: driver: file: doc: persona:)\"");
 				rc = AG_USAGE;
 			}
 		}
@@ -819,10 +1046,11 @@ int ag_get(int argc0, char **argv0)
 		dprintf(2, "omng agent: get: a target was %s (see its row)\n", worst == AG_USAGE ? "malformed" :
 			worst == AG_NEED_ACK ? "refused without --read-clears" : "not read");
 	/* the whole answer: the head, then the rows */
-	static char whole[400 * 1024 + 64];
+	static char whole[sizeof ob + 1024];      /* (as large as the rows: a smaller one cut a big answer to nothing) */
 	strbuf w;
 	sb_init(&w, whole, sizeof whole);
 	ag_json_head(&w, worst == 0, worst == 0 ? "get" : worst == AG_USAGE ? "usage" : worst == AG_NEED_ACK ? "needs-ack" : "refused");
+	ag_json_clock(&w);
 	sb_putn(&w, sb.buf, sb.len);
 	if (json) {
 		int r = ag_out(&w);
@@ -831,7 +1059,7 @@ int ag_get(int argc0, char **argv0)
 	/* the human form: one "target: value" per row; a structured value as JSON */
 	struct jv d = jv_at(w.buf, w.buf + w.len), arr, row, v;
 	struct jit it;
-	static char tb[400 * 1024];
+	static char tb[sizeof ob];
 	strbuf h;
 	sb_init(&h, tb, sizeof tb);
 	if (jv_get(d, "values", &arr) && jit_start(arr, &it))

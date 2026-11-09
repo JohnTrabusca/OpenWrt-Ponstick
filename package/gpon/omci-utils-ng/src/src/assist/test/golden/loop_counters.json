@@ -21,6 +21,7 @@
       "action": "get",
       "answer": "unknown_me",
       "answers": 342,
+      "basis": "refused_read",
       "before_resets": null,
       "class": 350,
       "mask": null,
@@ -34,7 +35,9 @@
     "answer": "unknown_me",
     "answers": 342,
     "attributes": [],
+    "basis": "refused_read",
     "before_resets": null,
+    "check": [],
     "class": 350,
     "g988_name": null,
     "instance": 0,
@@ -278,6 +281,19 @@
    "text": "The module refused this request. The message recording has the details."
   }
  ],
+ "remedies": {
+  "matched": [],
+  "signals": {
+   "deactivations": 0,
+   "refused_writes": 0,
+   "reset_loop": true
+  },
+  "table": {
+   "active": 0,
+   "error": null,
+   "rows": 1
+  }
+ },
  "stages": [
   {
    "code": "light.ok",

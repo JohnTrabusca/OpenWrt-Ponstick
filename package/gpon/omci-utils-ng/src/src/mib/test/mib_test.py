@@ -36,6 +36,9 @@ CHECKS
               ones), refusals, hidden, data classes, secrets, history — the expectations below (EXPECT); (W860) every
               attribute omcid cut at its 25-character name field carries its full name `g988` (me751.json g988_attrs), no
               other one does
+  stored      (W1101, TASKS #699) scenario `stored`: a pointer (and a same-id owner) naming an instance the running omcid STORED
+              (omcid.json persona.accepted[]: a create / set of this set-up) reads `exists` 2 and mib.stored lists it; a probed
+              one, one stored before the newest MIB reset, another omcid's document and no document stay dangling (0)
   share/list  the secrets scenario's canaries (text and hex) are in the full document (nothing blanked) and in NEITHER the
               sharing copy nor the list; every personal / secret attribute of the sharing copy is masked
   cache       a second run reuses mib.json (cached, ONE mib.state); a moved MIB state rebuilds
@@ -163,6 +166,10 @@ EXPECT = {
     'dangling': {'origin': {'47/4354': 'olt', '268/3': 'olt'},
                  'links': {'47/4354:4>266/153': False, '268/3:2>262/32777': False, '171/1:7>47/30583': False,
                            '84/17476:0>47/17476': False, '47/4355:4>266/3': True}},
+    # W1101: the same line, two of those targets stored by omcid (exists 2: not dangling; check_stored holds the values)
+    'stored': {'origin': {'47/4354': 'olt', '268/3': 'olt'},
+               'links': {'47/4354:4>266/153': True, '268/3:2>262/32777': False, '171/1:7>47/30583': False,
+                         '84/17476:0>47/17476': True, '47/4355:4>266/3': True}},
     # W986: ME 171 0xF010 is the Service Map's LOCAL instance (the module's: ours, hidden); ME 171 0x0101, which the map's overlay
     # also names (a row entry, not a LOCAL one), stays as the recording and the template say
     'tables': {'origin': {'309/1': 'olt', '47/257': 'olt', '171/61456': 'ours'}, 'upload': {'171/61456': False},
@@ -262,6 +269,10 @@ class Box:
         dp = self.p('sbx/var/run/omci-ng/omcid.json')
         if sc.get('omcid_doc') is not None: json.dump(sc['omcid_doc'], open(dp, 'w'))
         elif os.path.exists(dp): os.unlink(dp)
+        # W1101: omcid's counters (only mib.last_reset_s is read: the current set-up's stored instances)
+        op = self.p('sbx/var/run/omci-ng/omci_stats.json')
+        if sc.get('omci_stats') is not None: json.dump(sc['omci_stats'], open(op, 'w'))
+        elif os.path.exists(op): os.unlink(op)
         if sc.get('trace') is not None: open(self.p('tmp/trace.txt'), 'w').write(sc['trace'])
         elif os.path.exists(self.p('tmp/trace.txt')): os.unlink(self.p('tmp/trace.txt'))
         n = sc.get('ngd') or {}
@@ -811,6 +822,38 @@ def check_template(r, rows):
     tpl = res['doc']['mib']['template']
     r.ok(tpl['readable'] and tpl['path'] == '/etc/mibs/data_1g_8q_us1280_ds512.ini' and tpl['entries'] == 111,
          'template: read from omcid\'s -p (%s, %s entries)' % (tpl['path'], tpl['entries']))
+
+
+def check_stored(r, a, msrc=None, tag=None):
+    """W1101 (TASKS #699, W1100 W8): a pointer to an instance omcid STORED (its default policy answered the OLT's Create / Set done
+    and kept it — omcid.json persona.accepted[], never in the MIB) is not dangling: `exists` 2, and mib.stored lists it. On the
+    dangling scenario: GEM IW TP 0x0099 (266/153, the bridge port 0x1102's pointer) created and stored; bridge port 0x4444 (47/17476,
+    the same-id owner of filter 84/0x4444) set and stored; T-CONT 0x8009 only PROBED (a Get answered as present: nothing stored);
+    bridge port 0x7777 created and stored BEFORE omcid's newest MIB reset (the store was cleared since) — scenario `stored`
+    (gen_mib_scenarios.py). Controls: the same record in another omcid's document (another pid), and no document"""
+    base = scen('stored')
+    other = json.loads(json.dumps(base['omcid_doc']))
+    other['pid'] = OMCID_PID + 1
+    want_links = {'47/4354:4>266/153': 2, '84/17476:0>47/17476': 2, '268/3:2>262/32777': 0, '171/1:7>47/30583': 0,
+                  '47/4355:4>266/3': 1}
+    want_stored = [{'class': 47, 'inst': 0x4444, 'actions': ['set', 'set_table'], 'count': 3},
+                   {'class': 266, 'inst': 0x0099, 'actions': ['create'], 'count': 1}]
+    none = dict(want_links, **{'47/4354:4>266/153': 0, '84/17476:0>47/17476': 0})
+    for label, sc, wl, ws in (('stored', base, want_links, want_stored),
+                              ('another pid', dict(base, omcid_doc=other), none, []),
+                              ('no document', {k: v for k, v in base.items() if k != 'omcid_doc'}, none, [])):
+        res = run_scenario(a, 'stored', msrc, tag=(tag or 'stored') + '_' + label.replace(' ', '_'), sc=sc)
+        d = res['doc']
+        if not d:
+            r.ok(False, 'stored: %s: no document (%s)' % (label, res['err'][-300:]))
+            continue
+        links = {'%d/%d:%d>%d/%d' % tuple(l[:5]): l[5] for l in d['mib']['links']}
+        bad = ['link %s = %s, want %s' % (k, links.get(k), v) for k, v in wl.items() if links.get(k) != v]
+        if d['mib'].get('stored') != ws: bad.append('stored %r, want %r' % (d['mib'].get('stored'), ws))
+        se = schema_errors(d)
+        if se: bad.append('not the status schema\'s shape: %s' % se[:3])
+        r.ok(not bad, 'stored: %s: pointers to stored instances %s' % (label, 'are not dangling' if ws else 'stay dangling'),
+             '; '.join(bad))
 
 
 def check_template_doc(r, a, msrc=None, tag=None):
@@ -1505,7 +1548,17 @@ MUTANTS = [
     ('OLT creates ignored', "if (after(e) && e.action == 4 && e.from == 'olt'", "if (false && e.action == 4 && e.from == 'olt'", 'scenario:r599_daniil_veip'),
     ('same-id link of ME 84 dropped', "const SAME_ID = { '84': [ 47 ], ", "const SAME_ID = { ", 'scenario:dangling'),
     ('TP type 11 not resolved', "const TP47 = { '1': 11, '3': 130, '4': 134, '5': 266, '6': 281, '11': 329 };", "const TP47 = { '1': 11, '3': 130, '4': 134, '5': 266, '6': 281 };", 'scenario:r599_daniil_veip'),
-    ('dangling pointer kept as existing', "push(L, [ me.class, me.inst, n, to, ti, ex ? 1 : 0 ]);", "push(L, [ me.class, me.inst, n, to, ti, 1 ]);", 'scenario:dangling'),
+    ('dangling pointer kept as existing', "push(L, [ me.class, me.inst, n, to, ti, ex ]);", "push(L, [ me.class, me.inst, n, to, ti, 1 ]);", 'scenario:dangling'),
+    # W1101 (TASKS #699): a pointer to an instance omcid stored is not dangling — only this omcid's, this set-up's, its writes
+    ('a stored instance read as dangling', "ex = mes[tk] ? 1 : stored[tk] ? 2 : 0;", "ex = mes[tk] ? 1 : 0;", 'stored'),
+    ('a stored same-id owner read as dangling', "if (hit == null) for (let s in same) if (stored[s + '/' + i])",
+     "if (false) for (let s in same) if (stored[s + '/' + i])", 'stored'),
+    ('stored read from any omcid document', "type(d.omcid) == 'object' && d.pid == pid) ? d.omcid.persona",
+     "type(d.omcid) == 'object') ? d.omcid.persona", 'stored'),
+    ('stored entries of an earlier set-up kept', "\t\tif (lr != null && type(a.last_s) == 'int' && a.last_s < lr) continue;\n\t\tlet k = a['class']",
+     "\t\tlet k = a['class']", 'stored'),
+    ('a probe read as stored', "type(a.instance) != 'int' || !STORE_ACTS[a.action]) continue;", "type(a.instance) != 'int') continue;", 'stored'),
+    ('stored instances not listed', "\t\tif (!mes[k]) push(sec.stored, stored[k]);", "\t\t;", 'stored'),
     ('downstream queue port read as T-CONT', "if (i & 0x8000) link(me, n, 262, id);", "link(me, n, 262, id);", 'scenario:real_stock2'),
     ('refusal of a missing ME read as existing', "for (let x in sec.refused) x.exists = !!mes[x.class + '/' + x.inst];", "for (let x in sec.refused) x.exists = true;", 'scenario:r599_wacke_veip'),
     ('requests and responses not paired', "if (e && !r.injected && e.class == r.cls && e.inst == r.inst) {", "if (false) {", 'scenario:r599_daniil_veip'),
@@ -1589,6 +1642,7 @@ def judge_src(a, tag, check, msrc):
                'coverage': lambda: check_coverage(rr, MA(a, msrc, tag)), 'recording': lambda: check_recording_golden(rr, MA(a, msrc, tag)),
                'template': lambda: check_template(rr, {'real_stock2': run_scenario(a, 'real_stock2', msrc, tag=tag)}),
                'template_doc': lambda: check_template_doc(rr, a, msrc, tag),
+               'stored': lambda: check_stored(rr, a, msrc, tag),
                'omcc_a4': lambda: check_omcc_a4(rr, MA(a, msrc, tag)), 'stream': lambda: check_stream(rr, MA(a, msrc, tag))}
         try:
             sub[check]()
@@ -1799,6 +1853,8 @@ def main():
     if not only or 'real_stock2' in only:
         check_template(r, rows)
         check_template_doc(r, a)
+    if not only or 'stored' in only:
+        check_stored(r, a)                      # W1101: a pointer to an instance omcid stored is not dangling
     check_fixtures(r, rows)
     if not only:
         check_recording_golden(r, a)

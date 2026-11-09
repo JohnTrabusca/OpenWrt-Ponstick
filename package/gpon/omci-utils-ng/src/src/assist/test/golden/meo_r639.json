@@ -4,7 +4,7 @@
   {
    "applied": false,
    "code": "me.unknown_class",
-   "detail": "It requested item 292 (its standard name: \"Dot1X performance monitoring history data\"). The module answers as the standard says: it does not have it. The service does not depend on it.",
+   "detail": "It requested item 292 (its standard name: \"Dot1X performance monitoring history data\"). The service does not depend on it.",
    "evidence": [
     {
      "code": "ev.unknown_me",
@@ -26,7 +26,8 @@
     "class": 292,
     "g988_name": "Dot1X performance monitoring history data",
     "harmless": true,
-    "owner": null
+    "owner": null,
+    "why": "other"
    },
    "fix": {
     "kind": "none",
@@ -39,12 +40,12 @@
    "id": "me.unknown_class_292",
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT requests a feature this module does not have."
+   "text": "The module answered \"unknown item\" to a request of the OLT."
   },
   {
    "applied": false,
    "code": "me.unknown_class",
-   "detail": "It requested item 350. It is a Huawei-specific item. The module answers as the standard says: it does not have it. The service does not depend on it.",
+   "detail": "It requested item 350. It is a Huawei-specific item. The service does not depend on it.",
    "evidence": [
     {
      "code": "ev.unknown_me",
@@ -66,7 +67,8 @@
     "class": 350,
     "g988_name": null,
     "harmless": true,
-    "owner": "Huawei"
+    "owner": "Huawei",
+    "why": "other"
    },
    "fix": {
     "kind": "none",
@@ -79,12 +81,12 @@
    "id": "me.unknown_class_350",
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT requests a feature this module does not have."
+   "text": "The module answered \"unknown item\" to a request of the OLT."
   },
   {
    "applied": false,
    "code": "omci.other_refused",
-   "detail": "These do not affect the internet service. The OLT keeps requesting counters and features this module does not have, and the module declines each one.",
+   "detail": "The internet service does not depend on them. No action is needed.",
    "evidence": [
     {
      "code": "ev.other_refused",
@@ -94,7 +96,7 @@
       "reads": 0,
       "writes": 10
      },
-     "text": "A performance-monitoring counter (item 334): the module declined 10 set-up requests."
+     "text": "A performance-monitoring counter (item 334): the module refused 10 set-up requests."
     },
     {
      "code": "ev.other_refused",
@@ -104,7 +106,7 @@
       "reads": 1,
       "writes": 0
      },
-     "text": "A feature this module does not keep (item 373): the module declined 1 read."
+     "text": "Item 373: the module refused 1 read."
     }
    ],
    "facts": {
@@ -122,6 +124,7 @@
       "writes": 0
      }
     ],
+    "harmless": true,
     "reads": 1,
     "writes": 10
    },
@@ -134,9 +137,10 @@
     "tier_label": null
    },
    "id": "omci.other_refused",
+   "quiet": true,
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT also requests data this module does not keep."
+   "text": "The module refused 11 requests the services do not use."
   }
  ],
  "guard": {
@@ -171,7 +175,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -183,7 +187,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -195,7 +199,7 @@
    "meaning": "pm",
    "result": 4,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -207,7 +211,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -219,7 +223,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -231,7 +235,7 @@
    "meaning": "pm",
    "result": 4,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -243,7 +247,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -255,7 +259,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -267,7 +271,7 @@
    "meaning": "pm",
    "result": 4,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -279,7 +283,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -291,7 +295,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -303,7 +307,7 @@
    "meaning": "pm",
    "result": 4,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -315,7 +319,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -327,7 +331,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -339,7 +343,7 @@
    "meaning": "pm",
    "result": 4,
    "source": "counters",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 9,
@@ -420,7 +424,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

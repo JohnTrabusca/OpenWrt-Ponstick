@@ -364,12 +364,34 @@ int omci_api_ext_vlan_rule_delete(struct omci_ctx *ctx, u32 key, u8 ds, u32 rule
 	return ev_set(ctx, &b);
 }
 
+/* OMCID-FIX(ety slot) — two stock2 defects NOT copied (TASKS #703, W1104):
+ * (1) THE SLOT. A rule's Ethertype filter is its flag ETYn (rule word 1 bits 21-25, n = the G.988 9.3.13 filter code); the
+ *     value it compares against is custom Ethertype word n. DATA, the 7.5.1 oracle mod_onu.ko (W1103 §1-§4): the driver's
+ *     COP debug dump reads COP 5 table 0 words 0x300..0x307 and labels word 0x300 + n (bits 15:0) "ETY n", n = 1..5 (0x300 =
+ *     TPID / XTRUE / DEF RULE; 0x305 and the spares 0x306 / 0x307 print a mask in 31:16); tse5.bin seeds 0x301..0x304 =
+ *     0xFFFF0000; gpe_ext_vlan_custom_set @0x2cc64 writes the 8 words raw and gpe_ext_vlan_set @0x33584 copies rule words raw:
+ *     nothing in the driver keeps a flag and a slot aligned. That ETYn compares word 0x300 + n is INFERENCE from the vendor's
+ *     labels (the matcher is the COP's hardware `treat`, which no binary describes). stock2 (its registration inlined in
+ *     action_add, CONFIRMED vs 4.5.0 ext_vlan_custom_update) puts the value in the FIRST EMPTY slot (nothing when any slot
+ *     already holds it) while the rule sets the flag of the code, so a rule whose code differs from the order its value was
+ *     first registered in compares against another slot. Ours: code n -> slot n always — the custom set read back (GET),
+ *     slot n's low half set (its upper half and the other seven words as read), written back (SET); slot n already holding
+ *     n's value -> no request; holding ANOTHER value (someone else wrote it: ours only ever writes n's own value there) -> the
+ *     rule refused, as stock2 refuses when no slot is free (-1, "no free entry found").
+ * (2) CODE 5. G.988's 3/2020 edition adds filter code 5 = 0x888E (EAPOL, IEEE 802.1X). stock2's matcher takes 0..4 / 1..4
+ *     only (@0x4395e2-0x4395f8: `sltiu 5`; `addiu -1` + `sltiu 4`), so a code-5 row finds no rule and realises nothing; its
+ *     value table (the li constants @0x43a34e-0x43a360) gives code 5 the literal 1, which action_add refuses ("wrong
+ *     ethertype" @0x43aa82). Ours: code 5 matches like 1..4 and is realised as 0x888E in slot 5. Codes 6-15 (reserved)
+ *     still match no rule. */
+#define EV_ETY_CODES 5u
+static const u16 ev_ety_val[EV_ETY_CODES + 1] = { 0, 0x0800, 0x8863, 0x0806, 0x86dd, 0x888e };
+
 /* ===================================================================== filter -> action (the 7.5.1 tables) ==
  * DATA: the rule table @0x48a910 (68 x 128 B; the matcher 0x4394f4 reads the first 64: u16 group, u16 number, the name,
  * i32 pattern[14]) and the action map @0x4860d0 (68 x 272 B = {US, DS} x {group << 16 | number, name, i32 v[32]}, v[k] =
  * byte 8 + 4k of the half), extracted from the binary byte for byte (scratch generator gen_tables.py; the names are only
  * printed by stock and are dropped here). Pattern codes, from the matcher's own tests: -42 Ethertype 0..4, -44 Ethertype
- * 1..4, -15/-41 priority 0..7, -6 inner priority 0..7, -3 outer VID 0..4095, -2 inner VID 0..4095, -43 TPID/DE in
+ * 1..4 (stock2's bounds @0x4395e2-0x4395f8; ours take code 5 too: OMCID-FIX(ety slot), at ev_custom_ety), -15/-41 priority 0..7, -6 inner priority 0..7, -3 outer VID 0..4095, -2 inner VID 0..4095, -43 TPID/DE in
  * {0,4,5,6,7}, -7/-41 treatment inner priority 0..7, 8/9 treatment inner priority 8 or 9, -4 treatment inner VID a real VID
  * (any other treatment-inner-VID pattern = 4096/4097, the copies), anything else exact. Map codes -26..-17 name a filter
  * field (resolver 0x4394a0); any other value is literal (incl. -14, which no resolver arm names: rules 65/67 DS program
@@ -600,11 +622,11 @@ int omci_api_ext_vlan_find_rule(const u32 f[EVF_NUM])
 		if ((s32)p[EVF_T_REMOVE] != (s32)f[EVF_T_REMOVE])
 			continue;
 		v = f[EVF_ETYPE];
-		if (p[EVF_ETYPE] == -42) {
-			if (v >= 5)
+		if (p[EVF_ETYPE] == -42) {   /* 0 (no filter) .. EV_ETY_CODES (stock2 0..4) */
+			if (v > EV_ETY_CODES)
 				continue;
-		} else if (p[EVF_ETYPE] == -44) {
-			if (v - 1u >= 4u)
+		} else if (p[EVF_ETYPE] == -44) {   /* an Ethertype filter 1 .. EV_ETY_CODES (stock2 1..4) */
+			if (v - 1u >= EV_ETY_CODES)
 				continue;
 		} else if ((s32)p[EVF_ETYPE] != (s32)v)
 			continue;
@@ -711,7 +733,7 @@ static int ev_ethertype(u8 *a, u32 et)
 	if (et == 0)
 		return 0;
 	a[EVA_DEF] = 0;   /* an Ethertype filter makes it a non-default rule (@0x439c52) */
-	if (et >= 1 && et <= 5) {
+	if (et >= 1 && et <= EV_ETY_CODES) {
 		a[EVA_ETY1 + et - 1] = 1;
 		return 0;
 	}
@@ -838,20 +860,17 @@ int omci_api_ext_vlan_filter2action(struct omci_ctx *ctx, u8 ds_mode, const u32 
 	return ev_ds_map((u32)rule, ds_mode, f, ds);
 }
 
-/* the Ethertype filter value of an action (DATA: the li constants @0x43a34e-0x43a360) */
-static u32 ev_ety_value(const u8 *a)
+/* the action's Ethertype filter code: the one ETYn flag ev_ethertype set, 0 = none */
+static u32 ev_ety_code(const u8 *a)
 {
-	if (a[EVA_ETY1]) return 0x0800;
-	if (a[EVA_ETY2]) return 0x8863;
-	if (a[EVA_ETY3]) return 0x0806;
-	if (a[EVA_ETY4]) return 0x86dd;
-	if (a[EVA_ETY5]) return 1;   /* "wrong ethertype" (@0x43aa82) */
+	for (u32 n = 1; n <= EV_ETY_CODES; n++)
+		if (a[EVA_ETY1 + n - 1])
+			return n;
 	return 0;
 }
 
-/* stock2 ext-VLAN custom Ethertype registration inside action_add (CONFIRMED vs 4.5.0 ext_vlan_custom_update l.216-278,
- * 7.5.1 inlined): the value already in ety1..5 -> done; else the first empty slot; none -> -1. */
-static int ev_custom_ety(struct omci_ctx *ctx, u32 et)
+/* the custom Ethertype of filter code n (1..5), in slot n — OMCID-FIX(ety slot) (above EV_ETY_CODES); 0 or OMCI_API_ERROR */
+static int ev_custom_ety(struct omci_ctx *ctx, u32 n)
 {
 	/* the 32-B gpe_ext_vlan_custom, GET and SET alike. W874 (TASKS #648 / W871 §6 (b)): this was a 84-B buffer handed to
 	 * CUSTOM_SET whole ("so the driver's copy never reads past it") where stock2 hands 32 — DATA, the 7.5.1 oracle mod_onu.ko:
@@ -860,21 +879,16 @@ static int ev_custom_ety(struct omci_ctx *ctx, u32 et)
 	 * 0x2cc64 reads exactly 8 words of its input (lwl/lwr @0x2cc98, $16 += 4, $17 = 0x300 .. 0x307 -> cop_write) and copies
 	 * nothing back (size_out 0): a 32-B exchange is the whole request, and the driver never reads past what the caller says.
 	 * So ours now matches stock2's 32 (the 52 extra bytes reached the driver's buffer and were never read). */
-	u32 w[8];
-	u32 *ety[5];
+	u32 w[8], v = ev_ety_val[n];
 	memset(w, 0, sizeof w);
 	if (omci_api_issue(ctx, OMCID_IOC_GPE_EXT_VLAN_CUSTOM_GET, w, 32) != 0)
 		return OMCI_API_ERROR;   /* "can't read custom vlan" */
-	ety[0] = &w[1]; ety[1] = &w[2]; ety[2] = &w[3]; ety[3] = &w[4]; ety[4] = &w[5];   /* low halves (DWARF) */
-	for (u32 i = 0; i < 5; i++)
-		if ((*ety[i] & 0xffffu) == et)
-			return OMCI_API_SUCCESS;
-	for (u32 i = 0; i < 5; i++)
-		if ((*ety[i] & 0xffffu) == 0) {
-			*ety[i] = (*ety[i] & 0xffff0000u) | et;
-			return omci_api_issue(ctx, OMCID_IOC_GPE_EXT_VLAN_CUSTOM_SET, w, 32u) != 0 ? OMCI_API_ERROR : 0;
-		}
-	return OMCI_API_ERROR;   /* "no free entry found" */
+	if ((w[n] & 0xffffu) == v)   /* w[n] = word 0x300 + n (DWARF gpe_ext_vlan_custom: ety1..5 = words 1..5) */
+		return OMCI_API_SUCCESS;
+	if ((w[n] & 0xffffu) != 0)
+		return OMCI_API_ERROR;   /* slot n holds another Ethertype */
+	w[n] = (w[n] & 0xffff0000u) | v;   /* the upper half (a mask: tse5.bin seeds 0xFFFF) and the other words as read */
+	return omci_api_issue(ctx, OMCID_IOC_GPE_EXT_VLAN_CUSTOM_SET, w, 32u) != 0 ? OMCI_API_ERROR : 0;
 }
 
 /* stock2 omci_api_ext_vlan_action_add @0x43a130 (CORRECTED vs 4.5.0 ext_vlan_rule_add: the action is already mapped; no
@@ -894,10 +908,8 @@ int omci_api_ext_vlan_action_add(struct omci_ctx *ctx, u32 key, u8 ds, u32 entry
 	rc = ev_get(ctx, idx, &b);
 	if (rc != 0)
 		return rc;
-	et = ev_ety_value(a);
-	if (et == 1)
-		return OMCI_API_ERROR;
-	if (et && ev_custom_ety(ctx, et) != 0)
+	et = ev_ety_code(a);
+	if (et && ev_custom_ety(ctx, et) != 0)   /* OMCID-FIX(ety slot) */
 		return OMCI_API_ERROR;
 	r0 = (u32)(a[EVA_O_DE_FILTER] & 1) << 28 | (u32)(a[EVA_O_DE_EN] & 1) << 27 | (u32)(a[EVA_O_REG_TPID] & 1) << 26 |
 	     (u32)(a[EVA_O_IN_TPID] & 1) << 25 | (get_be16(a + EVA_O_VID) & 0xfffu) << 13 | (u32)(a[EVA_O_VID_EN] & 1) << 12 |

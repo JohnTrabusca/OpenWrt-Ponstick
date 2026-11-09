@@ -680,8 +680,8 @@ static void thr_restored_put(strbuf *sb)
 }
 
 /* TASKS #545 (W646): null, or A2[0..39] — the SFF-8472 alarm/warning thresholds the HOST reads — from the A2 identity copy
- * (D.a2id: read at start and after every host write that can change a status field, so a host write into 0..39 is seen at
- * once). flag_table_current: the daemon's own alarm/warning flags (A2[112..117], every pass) compare against D.thr, the table
+ * (D.a2id: read at start, after every host write that can change a status field and at every publish — identity_follow, #681 —
+ * so a host write into 0..39 is seen at once, another process's within one publish). flag_table_current: the daemon's own alarm/warning flags (A2[112..117], every pass) compare against D.thr, the table
  * read ONCE at start (stock fn_403860's cadence) — false when the two differ (a host write since start, or a failed start read). */
 static void thresholds_put(strbuf *sb)
 {
@@ -872,6 +872,38 @@ static void status_publish(bool force)
 	status_write(doc, (u32)(w - doc));
 }
 
+static void identity_take(const u8 *a0, const u8 *a2)
+{
+	memcpy(D.a0id, a0, sizeof D.a0id);
+	memcpy(D.a2id, a2, sizeof D.a2id);
+	D.id_valid = true;
+	D.b110 = D.a2id[110];
+	D.b110_valid = true;
+}
+
+static void identity_refresh(void)
+{
+	static u8 a0[sizeof D.a0id], a2[sizeof D.a2id];
+	if (dev_get(0, a0, sizeof a0, 0) >= 0 && dev_get(1, a2, sizeof a2, 0) >= 0) identity_take(a0, a2);
+}
+
+/* TASKS #681 (W1047 F1): the published identity follows the EEPROM, whoever wrote it. A host write refreshes it at once
+ * (host_writes); a write by another PROCESS — the sfp_i2c CLI's `-i N -s V` / `-X` (config_onu's credential set and clear,
+ * W1036's auth-mode byte, sfp_img.c sfp_pw_write_mode) — raises no driver event, so the copy was stale until a SIGHUP or a
+ * restart and "auth_mode" read the start value. So every publish re-reads the two identity regions (2 ioctls per document,
+ * <= 1 per 5 s idle; the sandbox prices them, sbx_diff chk_idle) and a published field that moved — A0 0..127, A2's thresholds
+ * 0..39 and 230..240 (ToD, dying gasp, auth mode, GPON SN) — rebuilds the tail in THIS publish. The writer applies the byte's
+ * rule; the daemon only reports the EEPROM. true = a published field changed. */
+static bool identity_follow(void)
+{
+	static u8 a0[sizeof D.a0id], a2[sizeof D.a2id];
+	if (dev_get(0, a0, sizeof a0, 0) < 0 || dev_get(1, a2, sizeof a2, 0) < 0) return false;
+	if (D.id_valid && !memcmp(a0, D.a0id, sizeof a0) && !memcmp(a2, D.a2id, 40) && !memcmp(a2 + 230, D.a2id + 230, 11))
+		return false;
+	identity_take(a0, a2);
+	return true;
+}
+
 /* after each DDM pass. A change of PLOAM state / alarm / warning flags / A2[110] / DDM validity is published at once,
  * unless another change was published in the last STATUS_DDM_PASSES passes — then it waits for the periodic write
  * (<= 5 s). So a flag flapping every pass (RX power sitting on a threshold) costs one write per 5 passes, not one per
@@ -907,19 +939,12 @@ static void status_tick(void)
 		D.wp_cnt_have = h;
 		D.wp_cnt = c;
 	}
+	if (identity_follow()) D.tail_dirty = true;  /* #681: a CLI write (no driver event) is published in this document */
 	bool force = D.tail_dirty;
 	D.tail_dirty = false;
 	status_publish(force);
 }
 
-static void identity_refresh(void)
-{
-	if (dev_get(0, D.a0id, sizeof D.a0id, 0) >= 0 && dev_get(1, D.a2id, sizeof D.a2id, 0) >= 0) {
-		D.id_valid = true;
-		D.b110 = D.a2id[110];
-		D.b110_valid = true;
-	}
-}
 
 /* ------------------------------------------------------------------------------------ main loop */
 
@@ -1082,7 +1107,8 @@ static void on_signal(int sig)
 		a0v_live();                                               /* IO4 */
 		br_live();                                                /* SFP-BR-LANE (#623) */
 		wp_sync("SIGHUP");                                        /* SFP-WP (#624) */
-		identity_refresh();                                       /* the status identity = the EEPROM now */
+		/* TASKS #716: no identity re-read here — tail_dirty makes the next pass publish, and every publish re-reads the
+		 * identity (identity_follow, #681), so a re-read here changed nothing a document shows */
 		D.a0orig_valid = sfp_a0v_original(D.a0orig);
 	} else if (sig == SIGUSR1) D.quiet = !D.quiet;                 /* fn_4029c0 */
 	else if (sig == SIGUSR2) { D.print_once = true; D.verbose = 10; } /* fn_4029a0 */

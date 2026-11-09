@@ -23,22 +23,32 @@
 #include "omcid_place.h"   /* TASKS #672 R1: the LAN owner */
 #include "omcid_qos.h"   /* the QoS group finishes the T-CONT and GEM-CTP legs (TASKS #375) */
 #include "omcid_uni.h"   /* the LAN-port helpers (@0x446234 / @0x446624 / @0x4466b8) and map 31 for the 266 port walk */
+#include "omcid_persona.h"   /* W1079: a failed driver request marks the RESOURCE REFUSAL's cause */
 #include "base/base.h"
 #include <string.h>
 
 /* The single driver-ioctl seam. Routes through ctx->dev_issue when bound (daemon -> dev_ctl on /dev/onu0; test ->
- * capture shim); a NULL hook / NULL ctx is a successful no-op (the host skeleton has no device). */
+ * capture shim); a NULL hook / NULL ctx is a successful no-op (the host skeleton has no device). W1079: a request the driver
+ * refuses (rc < 0) marks the frame's RESOURCE REFUSAL cause (omcid_persona.h) — what tells "could not fit" from "not here" */
 int omci_api_issue(struct omci_ctx *ctx, u32 cmd, void *data, u32 size)
 {
-	if (ctx && ctx->dev_issue)
-		return ctx->dev_issue(ctx, cmd, data, size);
+	if (ctx && ctx->dev_issue) {
+		int rc = ctx->dev_issue(ctx, cmd, data, size);
+		if (rc < 0)
+			omcid_resource_mark(OMCID_RES_DRIVER);
+		return rc;
+	}
 	return 0;
 }
 
 int omci_api_issue_optic(struct omci_ctx *ctx, u32 cmd, void *data, u32 size)
 {
-	if (ctx && ctx->dev_issue_optic)
-		return ctx->dev_issue_optic(ctx, cmd, data, size);
+	if (ctx && ctx->dev_issue_optic) {
+		int rc = ctx->dev_issue_optic(ctx, cmd, data, size);
+		if (rc < 0)
+			omcid_resource_mark(OMCID_RES_DRIVER);
+		return rc;
+	}
 	return 0;
 }
 

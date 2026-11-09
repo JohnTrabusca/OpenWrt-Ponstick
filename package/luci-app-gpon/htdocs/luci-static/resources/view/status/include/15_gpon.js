@@ -90,7 +90,11 @@ const card = {
 		injectStyle();
 		const self = this;
 		this.stick = gsvg.stick({ small: true, global: true });   /* built once per document: its theme watcher too */
-		gpon.board().then(function(b) { self.stick.model(gpon.stickName(b)); });   /* #531: the stick the image was built for */
+		/* #531, W1063: the stick as stick_id identifies it (the device tree's model only when stick_id cannot be read), and its EEPROM */
+		Promise.all([ gpon.board(), gpon.stickId() ]).then(function(r) {
+			self.stick.model(gpon.stickTitle(r[1], r[0]));
+			self.stick.eeprom(gpon.stickEeprom(r[1]));
+		});
 		const row = function(key, label) {
 			const dot = E('span', { 'class': 'ppo-dot none' });
 			const val = E('span', {}, [ '—' ]);

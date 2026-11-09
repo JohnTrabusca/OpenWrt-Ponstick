@@ -515,6 +515,7 @@ static const struct blobmsg_policy p_cli[] = {
 static const struct { const char *name; int kind; } g_api_names[] = {
 	{ "status", OMCID_API_STATUS }, { "mib.state", OMCID_API_MIB_STATE }, { "mib.dump", OMCID_API_MIB_DUMP },
 	{ "me.get", OMCID_API_ME_GET }, { "cli", OMCID_API_CLI }, { "services", OMCID_API_SERVICES },
+	{ "tv", OMCID_API_TV },
 };
 
 static int api_kind(const char *method)
@@ -528,7 +529,8 @@ static int api_kind(const char *method)
 static bool api_inline(int kind)
 {
 	return kind == OMCID_API_STATUS || kind == OMCID_API_MIB_STATE ||
-	       kind == OMCID_API_SERVICES;   /* TASKS #672: the Service Map is in memory — read, never computed, by the call */
+	       kind == OMCID_API_SERVICES ||  /* TASKS #672: the Service Map is in memory — read, never computed, by the call */
+	       kind == OMCID_API_TV;          /* W1150: the TV document is rendered from memory (no driver call) */
 }
 
 /* 0 = parsed (r->bad may name a value the rt side answers {"ok": false} for); UBUS_STATUS_INVALID_ARGUMENT = a shape the
@@ -742,6 +744,8 @@ static const struct ubus_method g_methods[] = {
 	UBUS_METHOD("cli", m_api, p_cli),
 	/* TASKS #672 (W970 §2.1 / §2.2): the Service Map document — what OMCID_SVC_DOC holds (omcid_svc.h) */
 	UBUS_METHOD_NOARG("services", m_api),
+	/* W1150: the TV / multicast overview — what OMCID_TV_DOC holds (omcid_tv.h); a call marks a reader (counters every 10 s) */
+	UBUS_METHOD_NOARG("tv", m_api),
 	/* (W906, TASKS #658 D3: me.set / me.create / me.delete / simulate — a person writes with the command line — and the W893
 	 * document methods — the files are the one way — went with no caller) */
 };

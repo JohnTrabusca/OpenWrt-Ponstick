@@ -39,16 +39,22 @@ static struct omio_stats page;
 static bool v3;                                          /* --v3: OUR omcid's log (omci_log.h) instead of the ring */
 static u8 lg[OLOG_FILE_BYTES] __attribute__((aligned(8)));
 
+/* MK_BEFORE (this tool's own bit, never a record flag): the record carries `before` as its before-image (format 3 only) —
+ * omcid writes none since the policy stage went (omci_log.h); the readers keep reading one */
+#define MK_BEFORE 0x100u
+
 /* one message into the chosen format, at the page's clock: format 3 as omcid_sys_log.c writes it (EXT from the device id,
- * origin "olt", ms 0); before = a CHANGED record's before-image (format 3 only) */
+ * origin "olt", ms 0) */
 static void put(u32 dir, const u8 *m, u32 len, u32 flags, const u8 *before, u32 blen)
 {
+	const u8 *b = (flags & MK_BEFORE) ? before : NULL;
+	flags &= ~MK_BEFORE;
 	if (!v3) {
 		omio_trace_put(&ring, dir, m, len, flags, &page);
 		return;
 	}
 	if (len >= 4u && m[3] == OMIO_DEV_EXT) flags |= OLOG_F_EXT;
-	(void)olog_put(lg, dir, flags, 3, page.clock_s, 0, m, len, (flags & OMIO_TRF_CHANGED) ? before : NULL, blen);
+	(void)olog_put(lg, dir, flags, 3, page.clock_s, 0, m, len, b, b ? blen : 0u);
 }
 
 static void hdr(u32 enabled)
@@ -85,7 +91,7 @@ static void one(u32 dir, u32 mt, u32 cls, u32 inst, const char *hex, u32 flags, 
 	m[43] = 0x28;
 	if (dir == OMIO_DIR_DOWN) { m[44] = 0x12; m[45] = 0x34; m[46] = 0x56; m[47] = 0x78; }
 	{
-		u8 b[48];                                  /* a CHANGED answer's before-image: result 3 (parameter error) */
+		u8 b[48];                                  /* a MK_BEFORE answer's before-image: result 3 (parameter error) */
 		memcpy(b, m, sizeof b);
 		b[8] = 0x03;
 		put(dir, m, dir == OMIO_DIR_DOWN ? 48u : 44u, flags, b, dir == OMIO_DIR_DOWN ? 48u : 44u);
@@ -161,7 +167,7 @@ static void golden(void)
 	one(U, 17, 256, 0, "010001", 0, false);                                  /* AVC: operational state 1 */
 	one(D, AR | 9, 999, 1, "8000", 0, false);
 	one(U, AK | 9, 999, 1, "04", 0, true);                                   /* unknown ME */
-	one(U, AK | 8, 309, 1, "00", OMIO_TRF_CHANGED, false);                   /* an answer a rule rewrote */
+	one(U, AK | 8, 309, 1, "00", MK_BEFORE, false);                          /* an answer with a before-image */
 	/* an extended Get of ONU2-G, 60 bytes: truncated to the first 48 */
 	memset(e, 0, sizeof e);
 	e[0] = 0x81; e[1] = 0x00; e[2] = OMIO_MT_AR | 9; e[3] = OMIO_DEV_EXT; e[4] = 0x01; e[5] = 0x01; e[9] = 46;
@@ -184,8 +190,8 @@ static void changed(void)
 	b[0] = 0x90; b[1] = 0x01; b[2] = OMIO_MT_AK | 9; b[3] = OMIO_DEV_BASE; b[4] = 0x01; b[5] = 0x00;
 	b[9] = 0x20; memcpy(b + 11, "CANARYSN", 8); b[43] = 0x28;               /* Get answer, mask 0x2000: the serial */
 	memcpy(m, b, 48);
-	memcpy(m + 11, "HWTC0001", 8);                                       /* the rule answered another serial */
-	put(OMIO_DIR_UP, m, 44, OMIO_TRF_CHANGED, b, 44);
+	memcpy(m + 11, "HWTC0001", 8);                                       /* the before-image held another serial */
+	put(OMIO_DIR_UP, m, 44, MK_BEFORE, b, 44);
 	page.clock_s++;
 	memset(m, 0, sizeof m);
 	m[0] = 0x90; m[1] = 0x02; m[2] = OMIO_MT_AR | 8; m[3] = OMIO_DEV_EXT; m[4] = 0x01; m[5] = 0x00;
@@ -226,7 +232,7 @@ static int from_text(const char *path, u32 fill)
 		for (u32 b = 0; b < RP_MSG; b++)
 			big[b] = (u8)((r->msg[b] & r->known[b]) | (fill & (u32)(u8)~r->known[b]));
 		page.clock_s = r->clock_s;
-		put(r->dir, big, len, r->flags & (OMIO_TRF_CHANGED | OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL), NULL, 0);
+		put(r->dir, big, len, r->flags & (OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL), NULL, 0);
 	}
 	return 0;
 }

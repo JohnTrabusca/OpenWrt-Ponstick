@@ -53,30 +53,106 @@ LIMITS
     the per-label MAX under-counts that — measure the one thread on the path (add_tasks_fn) rather than the process.
   · The background history is sampled by a Python thread: when the HARNESS is starved its samples are late and sparse, so
     wait_between under-counts (conservative); its own lateness is reported as `meter_late_ms` for the numbers.
+  · A TRACED program (suite_stamp runs every row under strace, seccomp-bpf: W912) stops in TASK_TRACED at each traced
+    syscall until the tracer has handled it — not runnable, so none of that is ITS run-queue wait; on a loaded host it is
+    the TRACER's (W1056, TASKS #677: live_sbx's FAST gaps of 1.5 s under 64 pinned hogs, only when traced). Every snap
+    therefore also reads TracerPid (/proc/<pid>/task/<tid>/status) of each measured thread and counts every thread of each
+    tracer under the label "tracer" (TRACER; max; one more label on the chain for total()). That OVER-counts where the
+    tracer waited while serving ANOTHER tracee and ours ran free: it can turn a loaded traced run's FAIL into a BROKEN
+    (not stamped, re-run), never into a PASS; untraced (TracerPid 0) nothing is added. Meter(tracers=False) turns it off.
 
     host_starve.py --selftest     known answers: a blocked thread waits 0 ns; a process pinned to one CPU beside three
-                                  pinned spinners waits >= 100 ms of a 400 ms run; the verdict table; the conservative history
+                                  pinned spinners waits >= 100 ms of a 400 ms run; a traced child's tracer pinned beside three
+                                  spinners is counted as "tracer" (>= 100 ms); the verdict table; the conservative history
 """
 import os, sys, threading, time
 
 RC_STARVED = 75
+TRACER = "tracer"           # W1056: the label of the measured threads' ptrace tracer (strace under suite_stamp)
 
 
-def _read_ss(pid, tid):
+class _Fds:
+    """W1056: the per-thread /proc files a Meter reads, opened ONCE and re-read with pread (a seq_file regenerates at offset
+    0). Under suite_stamp's strace every open() is a traced syscall — a ptrace stop the tracer must serve — while read/pread
+    are not: a history that re-opened every file loaded the very tracer it measures (sbx_diff, 64 hogs + strace: 52 of 61
+    rows cut by the timeout with the opening meter, 11 without one). A file whose task is gone (ESRCH) is closed; sweep()
+    closes every file not read since the previous sweep (a task that left the listing). The thread LISTS (os.listdir of
+    /proc/<pid>/task) are re-read at most every Meter.relist s."""
+
+    def __init__(self):
+        self.fds, self.used, self.lock = {}, set(), threading.Lock()
+
+    def read(self, path):
+        with self.lock:
+            fd = self.fds.get(path)
+            if fd is None:
+                try:
+                    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+                except OSError:
+                    return None
+                self.fds[path] = fd
+            self.used.add(path)
+            try:
+                b = os.pread(fd, 8192, 0)
+            except OSError:                              # the task is gone (ESRCH): closed, re-opened if listed again
+                os.close(fd)
+                del self.fds[path]
+                return None
+            return b.decode("latin1")                    # (a children file of a childless thread is legitimately empty)
+
+    def sweep(self):
+        with self.lock:
+            for path in [x for x in self.fds if x not in self.used]:
+                os.close(self.fds.pop(path))
+            self.used = set()
+
+    def close(self):
+        with self.lock:
+            for fd in self.fds.values():
+                os.close(fd)
+            self.fds, self.used = {}, set()
+
+
+def _text(path, fds=None):
+    if fds is not None:
+        return fds.read(path)
     try:
-        with open("/proc/%d/task/%d/schedstat" % (pid, tid)) as f:
-            v = f.read().split()
-        return int(v[0]), int(v[1])
-    except (OSError, ValueError, IndexError):
-        return None
-
-
-def _comm(pid, tid):
-    try:
-        with open("/proc/%d/task/%d/comm" % (pid, tid)) as f:
-            return f.read().strip()
+        with open(path, encoding="latin1") as f:
+            return f.read()
     except OSError:
         return None
+
+
+def _read_ss(pid, tid, fds=None):
+    t = _text("/proc/%d/task/%d/schedstat" % (pid, tid), fds)
+    try:
+        v = t.split()
+        return int(v[0]), int(v[1])
+    except (AttributeError, ValueError, IndexError):
+        return None
+
+
+def _tracer(pid, tid, fds=None):
+    """the TracerPid of one thread (0 untraced / gone)"""
+    for line in (_text("/proc/%d/task/%d/status" % (pid, tid), fds) or "").splitlines():
+        if line.startswith("TracerPid:"):
+            try:
+                return int(line.split()[1])
+            except (ValueError, IndexError):
+                return 0
+    return 0
+
+
+def _exe(pid):
+    try:
+        return os.readlink("/proc/%d/exe" % pid)
+    except OSError:
+        return None
+
+
+def _comm(pid, tid, fds=None):
+    t = _text("/proc/%d/task/%d/comm" % (pid, tid), fds)
+    return t.strip() if t is not None else None
 
 
 def descendants(pid):
@@ -106,13 +182,12 @@ def _tids(pid):
         return []
 
 
-def _children(pid):
+def _children(pid, fds=None, tids=None):
     out = []
-    for tid in _tids(pid):
+    for tid in (_tids(pid) if tids is None else tids):
         try:
-            with open("/proc/%d/task/%d/children" % (pid, tid)) as f:
-                out += [int(x) for x in f.read().split()]
-        except OSError:
+            out += [int(x) for x in (_text("/proc/%d/task/%d/children" % (pid, tid), fds) or "").split()]
+        except ValueError:
             pass
     return out
 
@@ -129,13 +204,20 @@ class Snap:
 
 
 class Meter:
-    def __init__(self, period=0.02):
+    def __init__(self, period=0.02, tracers=True, relist=0.5):
+        self.tracers = tracers                                   # W1056: count the measured threads' tracer (TRACER)
+        # W1056: a process's thread LIST (os.listdir: an open + getdents, both traced syscalls under strace) is re-read at most
+        # every `relist` s; a thread born in between is counted from its first listing (an under-count: conservative)
+        self.relist, self._tidc, self._tidl = relist, {}, threading.Lock()
         self.procs, self.threads, self.thread_fns = {}, {}, {}   # label -> [(pid, children)] / [(pid, tid)] / [fn -> [tid]]
         self.aggs, self.task_fns = {}, {}                        # label -> "max" (default) | "sum" / [fn -> [(pid, tid)]]
         self.period, self.hist, self.meter_late_ms = period, [], 0.0
+        self._fds = _Fds()                                       # W1056: opened once, pread per snap (untraced)
         self._stop, self._th, self._lock = False, None, threading.Lock()
 
     def _agg(self, label, agg):
+        if label == TRACER:
+            raise ValueError("host_starve: label %s is the tracer's (W1056)" % label)
         if agg not in ("max", "sum") or self.aggs.get(label, agg) != agg:
             raise ValueError("host_starve: label %s: aggregation %s (already %s)" % (label, agg, self.aggs.get(label)))
         self.aggs[label] = agg
@@ -165,6 +247,31 @@ class Meter:
         self.thread_fns.setdefault(label, []).append(fn)
         return self
 
+    def _tids_of(self, pid):
+        now = time.monotonic()
+        with self._tidl:
+            e = self._tidc.get(pid)
+            if e and now - e[0] < self.relist:
+                return list(e[1])
+        tids = _tids(pid)
+        with self._tidl:
+            self._tidc[pid] = (now, tids)
+            for k in [k for k, e in self._tidc.items() if now - e[0] > 60]:
+                del self._tidc[k]
+        return list(tids)
+
+    def _gone(self, pid, tid):
+        with self._tidl:
+            e = self._tidc.get(pid)
+            if e and tid in e[1]:
+                self._tidc[pid] = (e[0], [x for x in e[1] if x != tid])
+
+    def _ss(self, pid, tid):
+        s = _read_ss(pid, tid, self._fds)
+        if s is None:
+            self._gone(pid, tid)                                 # not re-opened every snap until the next listing
+        return s
+
     def snap(self):
         v = {}
         for label, ps in self.procs.items():
@@ -175,22 +282,31 @@ class Meter:
                     if p in seen:
                         continue
                     seen.add(p)
-                    for tid in _tids(p):
-                        if comm and _comm(p, tid) not in comm:
+                    tids = self._tids_of(p)
+                    for tid in tids:
+                        if comm and _comm(p, tid, self._fds) not in comm:
                             continue
-                        s = _read_ss(p, tid)
+                        s = self._ss(p, tid)
                         if s:
                             v[(label, p, tid)] = s
                     if ch:
-                        todo += _children(p)
+                        todo += _children(p, self._fds, tids)
         me = os.getpid()
         for label, ts in list(self.threads.items()) + [(lb, [(me, x) for fn in fns for x in fn() if x])
                                                         for lb, fns in self.thread_fns.items()] + \
                 [(lb, [x for fn in fns for x in fn()]) for lb, fns in self.task_fns.items()]:
             for pid, tid in ts:
-                s = _read_ss(pid, tid)
+                s = _read_ss(pid, tid, self._fds)
                 if s:
                     v[(label, pid, tid)] = s
+        if self.tracers:
+            # W1056: a traced thread waits in TASK_TRACED for its tracer — the tracer's run-queue wait is that thread's delay
+            for tp in sorted({_tracer(p, t, self._fds) for (_lb, p, t) in list(v)} - {0}):
+                for tid in self._tids_of(tp):
+                    s = self._ss(tp, tid)
+                    if s:
+                        v[(TRACER, tp, tid)] = s
+        self._fds.sweep()
         return Snap(time.time(), mono_ms(), v)
 
     @staticmethod
@@ -241,6 +357,8 @@ class Meter:
         self._stop = True
         if self._th:
             self._th.join(2.0)
+        if not (self._th and self._th.is_alive()):
+            self._fds.close()
 
     def wait_between(self, t0, t1, clock="mono"):
         """{label: wait ms} between the first history snap at/after t0 and the last at/before t1 (INSIDE the window: an
@@ -252,6 +370,27 @@ class Meter:
         if len(inside) < 2:
             return {}
         return self.waits(inside[0], inside[-1])
+
+    def life(self, t0, t1, clock="mono", field="wait"):
+        """{label: ms} between t0 and t1 for threads that COME AND GO inside the window (a run's process tree, started after
+        t0 and gone before t1 — wait_between sees only threads present at both ends): per thread, its first and last history
+        snaps INSIDE the window (an under-count, like wait_between), then per label its MAX or SUM. field "wait" = run-queue
+        wait, "cpu" = CPU time (W1056: sfp_i2c's sbx_diff sides)"""
+        with self._lock:
+            h = list(self.hist)
+        get = (lambda s: s.mono) if clock == "mono" else (lambda s: s.wall)
+        first, last = {}, {}
+        for snp in h:
+            if t0 <= get(snp) <= t1:
+                for k, val in snp.v.items():
+                    first.setdefault(k, val)
+                    last[k] = val
+        i = 1 if field == "wait" else 0
+        out = {}
+        for k, val in last.items():
+            d = (val[i] - first[k][i]) / 1e6
+            out[k[0]] = out.get(k[0], 0.0) + d if self.aggs.get(k[0]) == "sum" else max(out.get(k[0], 0.0), d)
+        return out
 
 
 def total(waits, labels=None):
@@ -322,6 +461,48 @@ def selftest():
         for h in hogs:
             h.kill()
             h.wait()
+    # 2b. W1056: a TRACED child stopped at its syscalls waits for its tracer — the tracer pinned beside three spinners, the child
+    # on another CPU: the child's own wait stays small, the TRACER label's must be >= 100 ms of 0.4 s; tracers=False: no label
+    import shutil
+    aff = sorted(os.sched_getaffinity(0))
+    tcpu, kcpu = aff[-1], aff[-2] if len(aff) > 1 else aff[-1]
+    if not shutil.which("strace"):
+        checks.append(("a traced child: the tracer's wait is counted (strace not found: NOT MEASURED)", False))
+    else:
+        hogs = [subprocess.Popen([sys.executable, "-c", spin % (tcpu, "4.0")]) for _ in range(3)]
+        try:
+            time.sleep(0.2)
+            body = ("import os,sys,time; os.sched_setaffinity(0,{%d}); sys.stdin.read(1); t=time.time()+0.4\n"
+                    "while time.time()<t: os.stat('/')" % kcpu)
+            st = subprocess.Popen(["taskset", "-c", str(tcpu), "strace", "-f", "-qq", "-o", "/dev/null", "--seccomp-bpf",
+                                   "-e", "trace=stat,newfstatat,statx", "--", sys.executable, "-c", body], stdin=subprocess.PIPE)
+            kid = None
+            t0 = time.time()
+            while kid is None and time.time() - t0 < 5:
+                # (strace forks short-lived probe children of its own at start-up — copies of strace, its argv included: the
+                # kid is the traced process whose program is the interpreter)
+                kid = next((p for p in descendants(st.pid) if p != st.pid and _tracer(p, p) == st.pid and
+                            _exe(p) == os.path.realpath(sys.executable)), None)
+                time.sleep(0.02)
+            time.sleep(0.3)                              # the interpreter start-up is outside the window
+            m, m0 = Meter().add_proc("kid", kid or 0), Meter(tracers=False).add_proc("kid", kid or 0)
+            a, a0 = m.snap(), m0.snap()
+            st.stdin.write(b"x")
+            st.stdin.flush()
+            t0 = time.time()
+            while st.poll() is None and time.time() - t0 < 0.38:
+                time.sleep(0.01)
+            b, b0 = m.snap(), m0.snap()
+            st.wait(20)
+            w, w0 = Meter.wait_ms(a, b), Meter.wait_ms(a0, b0)
+            checks.append(("a traced child (its tracer beside 3 spinners on cpu %d, the child on cpu %d): tracer wait >= 100 ms "
+                           "(%s); tracers=False: no tracer label (%s)" % (tcpu, kcpu, {k: round(v) for k, v in w.items()},
+                                                                          sorted(w0)),
+                           kid is not None and w.get(TRACER, 0) >= 100.0 and TRACER not in w0))
+        finally:
+            for h in hogs:
+                h.kill()
+                h.wait()
     # 3. the verdict table
     checks.append(("verdict: raw ok -> PASS; raw bad + corrected ok -> BROKEN; both bad -> FAIL",
                    (verdict(True, False), verdict(False, True), verdict(False, False)) == ("PASS", "BROKEN", "FAIL")))
@@ -333,6 +514,13 @@ def selftest():
     checks.append(("wait_between(50, 250) = 150 - 50 (inner snaps 100 and 200), not 400",
                    m.wait_between(50, 250) == {"d": 100.0}))
     checks.append(("wait_between with < 2 snaps inside = {} (no evidence, no forgiveness)", m.wait_between(110, 190) == {}))
+    # 4b. W1056: life() — a thread that appears after the window's first snap and is gone before its last (a run's process tree)
+    m = Meter()
+    m.hist = [Snap(0, 0, {("d", 1, 1): (0, 0)}), Snap(0, 100, {("d", 1, 1): (0, 0), ("d", 2, 2): (5 * 10 ** 6, 10 * 10 ** 6)}),
+              Snap(0, 200, {("d", 1, 1): (0, 0), ("d", 2, 2): (9 * 10 ** 6, 70 * 10 ** 6)}), Snap(0, 300, {("d", 1, 1): (0, 0)})]
+    checks.append(("life(0, 300): the short-lived thread's 60 ms counted (wait_between: %s, life: %s, cpu %s)"
+                   % (m.wait_between(0, 300), m.life(0, 300), m.life(0, 300, field="cpu")),
+                   m.wait_between(0, 300) == {"d": 0.0} and m.life(0, 300) == {"d": 60.0} and m.life(0, 300, field="cpu") == {"d": 4.0}))
     # 5. max per label, sum over labels
     a = Snap(0, 0, {("d", 1, 1): (0, 0), ("d", 1, 2): (0, 0), ("f", 2, 3): (0, 0)})
     b = Snap(0, 0, {("d", 1, 1): (0, 30 * 10 ** 6), ("d", 1, 2): (0, 20 * 10 ** 6), ("f", 2, 3): (0, 5 * 10 ** 6)})

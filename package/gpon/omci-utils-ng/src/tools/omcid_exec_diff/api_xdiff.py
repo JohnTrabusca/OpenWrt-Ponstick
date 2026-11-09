@@ -100,6 +100,7 @@ import ubus_wire as uw  # noqa: E402
 sys.path.insert(0, os.path.join(HERE, "..", "..", "src", "common"))
 import omci_log  # noqa: E402  (TASKS #632 N2.6: omcid's own log, and the version-2 ring)
 import cli_xdiff  # noqa: E402
+import status_check  # noqa: E402  (W1150: the TV document's shape is the status schema's, tool `tv`)
 
 REPO = cli_xdiff.ROOT_REPO
 TOP = os.path.realpath(os.path.join(HERE, "..", ".."))
@@ -129,6 +130,8 @@ METHOD_CASES = {
                                       # omci_pipe; the pages of a long reply across clients; gone / invalid
     "services": "services_doc",       # TASKS #672 (W970 §2.2): the Service Map document is schema-valid; == through the image's
                                       # ubus CLI (cli_cross)
+    "tv": "tv_doc",                   # W1150: the TV document is valid for the status schema's tool `tv`, its set-up the Service
+                                      # Map's; == through the image's ubus CLI (cli_cross)
     "reload": "check_session",        # the events check's reregister; omcid_exec_diff.py --reload (TASKS #620)
     "reregister": "check_session",
 }
@@ -648,7 +651,7 @@ def cli_cross(lv, where):
     fields (mono_ms / quiet_ms) excluded"""
     out = []
     for method, data in (("mib.state", {}), ("me.get", {"class": 256, "inst": 0}), ("mib.dump", {"classes": [2, 256]}),
-                         ("services", {})):
+                         ("services", {}), ("tv", {})):
         rc, js, err = lv.ubus_cli(method, data)
         w = lv.call(method, data)
         strip = lambda d: json.loads(re.sub(r'"(quiet_ms|mono_ms|last_mono_ms)": \d+', '"\\1": 0', json.dumps(d)))
@@ -663,13 +666,18 @@ def cli_cross(lv, where):
 # daemon's answer (services_doc), the hand-written fixture omci-utils-ng/tests/fixtures/service_map/*.json and the selftest's
 # mutants; Part 3 (the readers) may move it next to the status schema's checks. A top-level member whose name starts with "_" is
 # not the schema's (a fixture's provenance, "_source"); the daemon writes none.
-SM_TOP = ("tool", "v", "pid", "mib_gen", "compiled_ms", "router_point", "lan", "services", "tconts", "local", "overlay",
-          "conflicts", "unknown", "updated_s")      # W1007: pid + updated_s, the header that gives the map an age
+SM_TOP = ("tool", "v", "pid", "mib_gen", "compiled_ms", "router_point", "lan", "untagged", "service_check", "services", "tconts",
+          "local", "overlay", "conflicts", "unknown", "updated_s")      # W1007: pid + updated_s, the header that gives the map an
+# age; untagged + service_check: the producer's members since W1090 / W1093 (W1147 found this list without them, every fixture refused)
 SM_SERVICE = ("id", "bridge", "ani", "gems", "gem_ports", "mc", "us", "ds", "role", "delivered", "why", "rules",
               "absent_uni", "igmp")      # W995: absent_uni (bool) and igmp (null unless multicast) on every service
-SM_LOCAL = ("untag", "tvlan", "mgmt_vid", "mgmt_delivered", "mgmt_placed", "mgmt_why", "refused")   # W1010: + the last three
-# W1010: untag / tvlan[] carry where each stands (why) and whether a service carries it (carried: yes / no / unknown / null)
-SM_LOCAL_ST = ("placed", "why", "carried")
+SM_LOCAL = ("untag", "tvlan", "mgmt_vid", "mgmt_delivered", "mgmt_placed", "mgmt_why", "mgmt_reason", "refused")   # W1010: + the
+# last four (mgmt_reason: TASKS #732)
+# W1010: untag / tvlan[] carry where each stands (why) and whether a service carries it (carried: yes / no / unknown / null);
+# TASKS #732 (W1147): `reason` = why as a code, one of omcid_place.h's OMCID_PL_R_* (the one list: read from the header)
+SM_LOCAL_ST = ("placed", "why", "reason", "carried")
+SM_REASONS = frozenset(re.findall(r'^#define OMCID_PL_R_\w+\s+"(\w+)"', open(os.path.join(TOP, "src", "omcid", "omcid_place.h")).read(),
+                                  re.M))
 SM_CARRIED = (None, "yes", "no", "unknown")
 SM_SHAPES = {"router_point": ("class", "inst"), "lan": ("bridge", "port", "rule"), "ani": ("me47", "port_num", "class", "inst"),
              "us": ("router_vid", "olt_vid", "pcp"), "ds": ("olt_vid", "router_vid"),
@@ -683,9 +691,9 @@ SM_SHAPES = {"router_point": ("class", "inst"), "lan": ("bridge", "port", "rule"
 # a VID of us[] / ds[] (STATUS_SCHEMA §39): an int, "untagged" (W986: the OLT side too), "any" (W995: a multicast flow / a join
 # as the router sent it) or null (not established)
 SM_VID_WORDS = ("untagged", "any")
-# W998 (G10): us[].ethertype, present only when the row filters on an Ethertype (G.988 9.3.13 codes 1-4 by name, any other
+# W998 (G10): us[].ethertype, present only when the row filters on an Ethertype (G.988 9.3.13 codes 1-5 by name — 5 = EAPOL, TASKS #703 — any other
 # as "code N")
-SM_ETHERTYPES = ("ipv4", "pppoe", "arp", "ipv6")
+SM_ETHERTYPES = ("ipv4", "pppoe", "arp", "ipv6", "eapol")
 
 
 def service_map_problems(doc):
@@ -805,6 +813,13 @@ def service_map_problems(doc):
             if members(t, SM_LOCAL_ST, w) and (t["carried"] not in SM_CARRIED or (t["carried"] is not None and not t["placed"])):
                 out.append("%s: carried %r with placed %r (yes / no / unknown only when placed, else null)" % (w, t["carried"],
                                                                                                           t["placed"]))
+            if isinstance(t, dict) and "reason" in t and (t["reason"] is None) != (not t.get("why")) or \
+                    isinstance(t, dict) and t.get("reason") is not None and t["reason"] not in SM_REASONS:
+                out.append("%s: reason %r with why %r (a code of omcid_place.h's when why is set, else null)" % (w, t.get("reason"),
+                                                                                                             t.get("why")))
+        if "mgmt_reason" in loc and ((loc["mgmt_reason"] is None) != (not loc.get("mgmt_why")) or
+                                     loc["mgmt_reason"] is not None and loc["mgmt_reason"] not in SM_REASONS):
+            out.append("local.mgmt_reason %r with mgmt_why %r" % (loc["mgmt_reason"], loc.get("mgmt_why")))
         if not isinstance(loc["refused"], list) or not all(isinstance(r, dict) and "option" in r and "why" in r
                                                            for r in loc["refused"]):
             out.append("local.refused: not a list of {option, text, why}")
@@ -825,6 +840,23 @@ def services_doc(lv, where):
     out = ["%s: services: %s" % (where, p) for p in service_map_problems(a)]
     if a != b:
         out.append("%s: services answered two different documents back to back" % where)
+    return out
+
+
+def tv_doc(lv, where):
+    """W1150: `tv` answers ONE document valid for the status schema's tool `tv` (status_check.validate_doc), whose `present` and
+    services are the Service Map's multicast services (role multicast), by id; and the file omcid wrote is the same shape"""
+    a = lv.call("tv")
+    if not isinstance(a, dict):
+        return ["%s: tv answered %r" % (where, a)]
+    out = ["%s: tv: %s" % (where, p) for p in status_check.validate_doc(a, "tv")]
+    sm = lv.call("services")
+    if isinstance(sm, dict) and isinstance(sm.get("services"), list) and sm.get("mib_gen") is not None:
+        want = sorted(x.get("id") for x in sm["services"] if x.get("mc") and x.get("role") == "multicast")
+        got = sorted(x.get("service") for x in a.get("services") or [])
+        if a.get("present") is not (len(want) > 0) or got != want[:4]:
+            out.append("%s: tv: present %r / services %r, the Service Map's multicast services %r" % (where, a.get("present"), got,
+                                                                                                    want))
     return out
 
 
@@ -1331,7 +1363,7 @@ def ring_check(lv, sub_from, evs):
         if e.get("n") in by_n:
             diffs.append("two events numbered %s" % e.get("n"))
         by_n[e.get("n")] = (t, e)
-    fl = {0x08: "changed", 0x10: "held", 0x20: "internal"}
+    fl = {0x10: "held", 0x20: "internal"}   # (0x08 "changed" went with the rules engine, W1099)
     recs = [r for r in read_ring(lv.root) if r[0] >= sub_from]
     for n, dr, flags, ln, msg in recs:
         if n not in by_n:
@@ -2081,8 +2113,9 @@ def check_session(x, sess, checks, work, build, abi):
             d3 = cli_cross(lv, "end")
             d4 = cli_method_equiv(lv, "end")              # W914: the method `cli` and its front end
             d5 = services_doc(lv, "end")                  # TASKS #672: the Service Map document
+            d6 = tv_doc(lv, "end")                        # W1150: the TV document
             out.setdefault("equiv", []).append({"at": "end (after the then-reset MIB reset)", "mes": n, "attrs": n2,
-                                                "diffs": d + d2 + d3 + d4 + d5})
+                                                "diffs": d + d2 + d3 + d4 + d5 + d6})
         if "property" in checks:
             for _ in range(3):                    # back to back at idle: what moves with no frame
                 _p, m1, _m = dump_all(lv)
@@ -2373,8 +2406,8 @@ def selftest():
     # TASKS #672 (W970 §2.2): the Service Map checker — the empty document (W972's no-op answer) and every hand-written fixture
     # pass; each mutant of a fixture must fail
     empty = {"tool": "service_map", "v": 1, "pid": None, "mib_gen": None, "compiled_ms": None, "router_point": None, "lan": None,
-             "services": [], "tconts": [], "local": {"untag": None, "tvlan": [], "mgmt_vid": None, "mgmt_delivered": None,
-                                                         "mgmt_placed": None, "mgmt_why": None, "refused": []},
+             "untagged": None, "service_check": None, "services": [], "tconts": [], "local": {"untag": None, "tvlan": [], "mgmt_vid": None, "mgmt_delivered": None,
+                                                         "mgmt_placed": None, "mgmt_why": None, "mgmt_reason": None, "refused": []},
              "overlay": [], "conflicts": [], "unknown": [], "updated_s": None}
     if service_map_problems(empty):
         bad.append("service_map: the empty document refused: %s" % service_map_problems(empty))
@@ -2394,6 +2427,9 @@ def selftest():
             ("tool", lambda d: d.update(tool="model")), ("services not a list", lambda d: d.update(services={})),
             ("local without tvlan", lambda d: d["local"].pop("tvlan")),
             ("local without refused", lambda d: d["local"].pop("refused")),   # W1010
+            ("local without mgmt_reason", lambda d: d["local"].pop("mgmt_reason")),   # TASKS #732
+            ("mgmt_reason not a code", lambda d: d["local"].update(mgmt_why="in force", mgmt_reason="carried by bp:0x1102")),
+            ("mgmt_reason without why", lambda d: d["local"].update(mgmt_why=None, mgmt_reason="in_force")),
             ("overlay op", lambda d: d.update(overlay=[{"op": "edit", "class": 171, "inst": 1, "attr": 6, "rule": "R4",
                                                          "note": ""}]))]
     if base["services"]:

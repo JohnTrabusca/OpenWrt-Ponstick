@@ -17,8 +17,17 @@ N = $OMNG_TEST_SLOTS, else min(cores - 2, available RAM / rss_mb) — the caller
 port_scoping/scripts/suite_profile.py). Slot dir = $OMNG_TEST_SLOTDIR, else ONE directory for the whole machine (/tmp/omng_test_slots-<uid>, a fixed path so every shell and agent names the same one):
 every git worktree's runs share the same N slots (2026-10-21; a per-tree pool multiplied by the number of agent worktrees).
 NESTING: a pmap inside a case that already holds a slot (a mutant run that runs a whole driver) would wait for slots its
-siblings hold — a deadlock once every slot is taken. pmap therefore exports OMNG_TEST_NESTED=1 to everything it starts,
-and a pmap that sees it runs its items one by one, without slots, in its own worker's slot.
+siblings hold — a deadlock once every slot is taken. The rule: a case's descendants run INSIDE its slot (the slot is LENT, never
+a second one taken) — a nested pmap runs its items one by one, without slots. A pmap knows it is nested by any of three marks:
+  1. this THREAD holds a slot (an in-process pmap called from a case's fn);
+  2. OMNG_TEST_NESTED=1 in its environment (pmap exports it to every program a case starts);
+  3. a strict ANCESTOR process holds an flock on a slot file of this pool's dir (/proc/locks, the ppid chain walked to init).
+Mark 3 is the one that cannot be lost: the marker of mark 2 lives in os.environ only while pmap runs, so a driver that built its
+child environment BEFORE (envguard_mutate.py's `ENV = dict(os.environ, …)` at import time — TASKS #680, 2026-11-02: six sbx_diff.py
+children futex-waited 1 h 52 min for slots their parent held, OMNG_TEST_SLOTS=6) or passes a clean env= lost it, and its children
+queued on the pool they were inside of. A holder that is NOT an ancestor (another driver, another `make test`) still makes us
+wait: the bound stays machine-wide. Counting nested acquisitions instead was rejected — a child would then need a slot of its own,
+which either oversubscribes the pool (counted beside its parent) or waits for one (the deadlock).
 OMNG_TEST_SLOTS=1 (or jobs=1) = the old serial behaviour, items in order, for an equivalence reference.
 ONE POOL ON PURPOSE (measured 2026-10-01): a second, larger pool for cases that mostly SLEEP (qemu sandboxes sitting out daemon
 windows at 1-3 % CPU) cut the full `make test` from 591 s to 482 s — and failed two targets that passed in every one-pool run:
@@ -28,7 +37,9 @@ case holding a CPU slot is the price of never oversubscribing the cores that the
 Limits: a slot bounds CASES, not processes — a case that itself starts several programs counts once; the order cases
 FINISH in is not deterministic, so a driver must not print from inside fn if its output order matters (return the text and
 print it from the results). The pool bounds CPU, not DIRECTORIES: a case's work dir must be its own, and a recipe's fixed
-build/scratch dir shared by two concurrent `make test` runs is tools/scratch_lock.py's job (#514).
+build/scratch dir shared by two concurrent `make test` runs is tools/scratch_lock.py's job (#514). Mark 3 sees only what this
+process's /proc sees: a child in its own PID namespace (its own /proc) or one re-parented to init (a double fork) loses the
+ancestor walk and keeps only mark 2 — such a child that a slot holder WAITS for, with a scrubbed environment, can still deadlock.
 """
 import concurrent.futures, fcntl, os, threading, time
 
@@ -38,6 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # failing and re-run). Shared by every tree of this user; the flock semantics are unchanged.
 DEFAULT_DIR = "/tmp/omng_test_slots-%d" % os.getuid()   # a FIXED path: every shell, agent and sandbox must name the same one
 _env_lock = threading.Lock()
+_held = threading.local()              # mark 1: .slot is set while this thread's case runs inside a slot
 
 
 def mem_available_mb():
@@ -57,6 +69,73 @@ def pool_size(rss_mb=300):
     cpu = max(1, (os.cpu_count() or 2) - 2)
     ram = max(1, (mem_available_mb() - 2048) // max(rss_mb, 1))    # keep 2 GiB for everything else
     return max(1, min(cpu, ram))
+
+
+def _slot_files(d):
+    """{(dev, ino)} of the pool's slot files in d (every numeric name: another process may have sized the pool larger)"""
+    out = set()
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return out
+    for n in names:
+        if n.isdigit():
+            try:
+                st = os.stat(os.path.join(d, n))
+            except OSError:
+                continue
+            out.add(("%02x:%02x" % (os.major(st.st_dev), os.minor(st.st_dev)), st.st_ino))
+    return out
+
+
+def _ancestors(pid=None):
+    """the strict ancestors of pid (default: this process), parent first, up to (excluding) 0"""
+    out, p = [], os.getppid() if pid is None else pid
+    seen = set()
+    while p > 1 and p not in seen:
+        seen.add(p)
+        out.append(p)
+        try:
+            with open("/proc/%d/stat" % p) as f:
+                st = f.read()
+            p = int(st[st.rindex(")") + 2:].split()[1])     # comm may hold spaces and ')': the fields after the LAST ')'
+        except (OSError, ValueError, IndexError):
+            break
+    return out
+
+
+def ancestor_holds_slot(d):
+    """mark 3: does a strict ancestor process hold an flock on one of d's slot files? (granted locks only, never a waiter)"""
+    files = _slot_files(d)
+    if not files:
+        return False
+    anc = set(_ancestors())
+    if not anc:
+        return False
+    try:
+        lines = open("/proc/locks").read().splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        f = line.split()
+        if len(f) < 6 or f[1] == "->" or f[1] != "FLOCK":   # "N: -> FLOCK …" is a BLOCKED waiter, not a holder
+            continue
+        try:
+            pid = int(f[4])
+            mm, ino = f[5].rsplit(":", 1)
+            ino = int(ino)
+        except ValueError:
+            continue
+        if pid in anc and (mm, ino) in files:
+            return True
+    return False
+
+
+def nested(d=None):
+    """is this caller inside a slot already (any of the three marks of NESTING above)?"""
+    if getattr(_held, "slot", False) or os.environ.get("OMNG_TEST_NESTED") == "1":
+        return True
+    return ancestor_holds_slot(d or os.environ.get("OMNG_TEST_SLOTDIR", DEFAULT_DIR))
 
 
 class Slot:
@@ -97,8 +176,8 @@ class Slot:
 
 def width(rss_mb=300):
     """how many ways a driver should SPLIT one big job (chunks of one long process): the pool size, or 1 inside a case
-    that already holds a slot (OMNG_TEST_NESTED) — there the split would only add process start-ups"""
-    return 1 if os.environ.get("OMNG_TEST_NESTED") == "1" else pool_size(rss_mb)
+    that already holds a slot (nested(): the marks of NESTING) — there the split would only add process start-ups"""
+    return 1 if nested() else pool_size(rss_mb)
 
 
 def chunks(items, n):
@@ -118,18 +197,23 @@ def pmap(fn, items, jobs=None, rss_mb=300, label=""):
     """fn(item) for every item, at most min(jobs, pool) at once machine-wide; returns the results in item order.
     An exception in fn is re-raised (after every started case has ended) for the first failing item."""
     items = list(items)
-    nested = os.environ.get("OMNG_TEST_NESTED") == "1"
     pool_n = pool_size(rss_mb)
     n = pool_n
     if jobs is not None:
         n = min(n, max(1, jobs))
-    if nested or n <= 1 or len(items) <= 1:
+    if n <= 1 or len(items) <= 1:
         return [fn(x) for x in items]
     d = os.environ.get("OMNG_TEST_SLOTDIR", DEFAULT_DIR)
+    if nested(d):                      # inside a slot already: run in it, one by one (NESTING above)
+        return [fn(x) for x in items]
 
     def one(x):
         with Slot(pool_n, d):
-            return fn(x)
+            _held.slot = True
+            try:
+                return fn(x)
+            finally:
+                _held.slot = False
 
     with _env_lock:                    # every program a case starts inherits it (see NESTING above); restored afterwards,
         old = os.environ.get("OMNG_TEST_NESTED")        # so a driver's NEXT pmap (a second phase) is parallel again
@@ -145,6 +229,32 @@ def pmap(fn, items, jobs=None, rss_mb=300, label=""):
             else:
                 os.environ["OMNG_TEST_NESTED"] = old
     return [f.result() for f in futs]
+
+
+def nested_check(slots, mod_dir=HERE, timeout=20.0, slotdir=None):
+    """TASKS #680's nested user, the shape that hung: an outer pmap whose cases each start a child with an environment built
+    BEFORE the pmap (no OMNG_TEST_NESTED, as envguard_mutate.py's ENV), the child running a pmap of its own. Runs the test_slots
+    found in mod_dir with OMNG_TEST_SLOTS=slots in its own process group; killed after timeout (a deadlock reads as a failure,
+    never a hang). Returns (finished, detail)."""
+    import signal, subprocess, sys, tempfile
+    child = ("import sys,time\nsys.path.insert(0,%r)\nimport test_slots\n"
+             "print(test_slots.pmap(lambda x: (time.sleep(0.05), x * x)[1], range(4)))" % mod_dir)
+    outer = ("import os,subprocess,sys\nsys.path.insert(0,%r)\nimport test_slots\nENV = dict(os.environ)\n"
+             "r = test_slots.pmap(lambda i: subprocess.run([sys.executable, '-c', %r], env=ENV, capture_output=True,"
+             " text=True).stdout.strip(), range(%d))\nprint(repr(r))" % (mod_dir, child, max(2, slots)))
+    with tempfile.TemporaryDirectory(prefix="slots_nest.") as td:
+        env = dict(os.environ, OMNG_TEST_SLOTS=str(slots), OMNG_TEST_SLOTDIR=slotdir or td)
+        env.pop("OMNG_TEST_NESTED", None)
+        pr = subprocess.Popen([sys.executable, "-c", outer], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, start_new_session=True)
+        try:
+            out, _ = pr.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(pr.pid, signal.SIGKILL)          # the whole tree: blocked grandchildren must not outlive the check
+            pr.communicate()
+            return False, "deadlocked: no answer in %.0f s" % timeout
+    want = repr(["[0, 1, 4, 9]"] * max(2, slots))
+    return out.strip() == want, "rc %d output %r" % (pr.returncode, out.strip()[-120:])
 
 
 def selftest():
@@ -235,6 +345,36 @@ def selftest():
         checks.append(("chunks keep order and cover everything",
                        sum(chunks(range(10), 3), []) == list(range(10)) and [len(c) for c in chunks(range(10), 3)] == [4, 3, 3]
                        and chunks(range(2), 5) == [[0], [1]] and chunks([], 3) == []))
+        # TASKS #680: a nested user whose children lost OMNG_TEST_NESTED (an env built before pmap) must finish at any pool
+        # size — it deadlocked on the pre-#680 pool at 2 slots and above (the parent's cases held every slot)
+        for k in (1, 2):
+            done, detail = nested_check(k)
+            checks.append(("a nested user with a pre-built child env finishes at OMNG_TEST_SLOTS=%d (%s)" % (k, detail), done))
+        # mark 3 alone: a child of a slot holder with a SCRUBBED environment is nested; one of a non-holder is not
+        os.environ["OMNG_TEST_SLOTS"] = "2"
+        probe = "import sys\nsys.path.insert(0,%r)\nimport test_slots\nprint(test_slots.nested(%r))" % (HERE, d)
+        scrub = {k: v for k, v in os.environ.items() if k != "OMNG_TEST_NESTED"}
+        seen = pmap(lambda x: subprocess.run([sys.executable, "-c", probe], env=scrub, capture_output=True,
+                                             text=True).stdout.strip(), range(2))
+        alone = subprocess.run([sys.executable, "-c", probe], env=scrub, capture_output=True, text=True).stdout.strip()
+        checks.append(("a slot holder's child is nested with no env marker (%s), a non-holder's child is not (%s)" % (seen, alone),
+                       seen == ["True", "True"] and alone == "False"))
+        # the default size (no OMNG_TEST_SLOTS): as many cases at once as the pool has slots — the nesting test cost no parallelism
+        os.environ.pop("OMNG_TEST_SLOTS", None)
+        os.environ.pop("OMNG_TEST_NESTED", None)
+        dn = pool_size()
+        live[0] = peak[0] = 0
+
+        def slow(x):
+            with lk:
+                live[0] += 1
+                peak[0] = max(peak[0], live[0])
+            time.sleep(0.3)
+            with lk:
+                live[0] -= 1
+        pmap(slow, range(dn))
+        checks.append(("the default-size pool (%d slots) runs %d at once (seen %d)" % (dn, dn, peak[0]), peak[0] == dn))
+        os.environ["OMNG_TEST_SLOTS"] = "3"
         os.environ["OMNG_TEST_NESTED"] = "1"
         checks.append(("width() is 1 when nested", width() == 1))
         os.environ.pop("OMNG_TEST_NESTED", None)
@@ -248,4 +388,8 @@ def selftest():
 
 if __name__ == "__main__":
     import sys
+    if sys.argv[1:2] == ["--nested-check"]:     # --nested-check SLOTS [MODULE_DIR]: TASKS #680's user on any copy of this file
+        ok_, why = nested_check(int(sys.argv[2]), *(sys.argv[3:4] or [HERE]))
+        print("nested-check slots=%s: %s (%s)" % (sys.argv[2], "FINISHED" if ok_ else "FAILED", why))
+        sys.exit(0 if ok_ else 1)
     sys.exit(selftest() if sys.argv[1:] == ["--selftest"] else (print(pool_size()) or 0))

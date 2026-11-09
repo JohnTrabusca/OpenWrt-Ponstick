@@ -8,8 +8,12 @@
  * a word, one of a set), its positional (/dev/mtdN, or one of a set). Anything else is rc 2 naming the word: a program's write
  * forms (omci_assist apply, omci_trace --pcap, omci_mib --build, flash_map copy) are simply not in the table, so they go through
  * `run`, recorded. Nothing is journalled; argv only (no shell); PATH is lib/proc's.
- * The answer: {program, argv, exit, duration_ms, truncated, stdout (≤ 192 KiB), stderr_tail (≤ 2 KiB)} — rc 0 even when the
- * program failed (read exit), as `run`. */
+ * The answer: {program, argv, exit, duration_ms, truncated, stdout (≤ 192 KiB), stdout_json, stderr_tail (≤ 2 KiB)} — rc 0
+ * even when the program failed (read exit), as `run`. stdout_json (W1067: Wacke's agent wrote two helpers to unwrap omci_assist's
+ * and vlan_hw's JSON from the stdout string): the output itself as a JSON value when it is whole (not truncated, not stopped at
+ * --timeout) and exactly ONE JSON object or array (jv_strict: RFC 8259, nested at most AG_RD_JSON_DEPTH deep — the reply adds a
+ * level and rpcd's json-c parses at most 32), else null. stdout stays as it was: callers read it, and a program's JSON is a few
+ * KiB (omci_assist's document 3.4 KiB, Wacke's r674 report). */
 #define _GNU_SOURCE
 #include "ag.h"
 #include "ag_verbs.h"
@@ -28,6 +32,19 @@
 
 #define AG_RD_OUT_MAX   (192u * 1024u)
 #define AG_RD_ERR_TAIL  2048u
+#define AG_RD_JSON_DEPTH 24u
+
+/* the escaped length of n bytes as omng_json_strn writes them, bounded above (a byte at most 6: \u00XX) */
+static u32 esc_bound(const char *s, u32 n)
+{
+	u32 b = n + 2;
+	for (u32 i = 0; i < n; i++) {
+		u8 c = (u8)s[i];
+		if (c == '"' || c == '\\') b += 1;
+		else if (c < 0x20 || c >= 0x7f) b += 5;
+	}
+	return b;
+}
 
 static bool word_ok(const char *w)
 {
@@ -162,7 +179,10 @@ int ag_inspect(int argc, char **argv)
 		return AG_OK;
 	}
 	strbuf sb;
-	u32 cap = 2u * AG_RD_OUT_MAX + 8192u;
+	u32 on = n > 0 ? (u32)n : 0u, eln = en > 0 ? (u32)en : 0u;
+	struct jv sj = { NULL, 0 };
+	bool parsed = !trunc && !timed_out && jv_strict(out, on, AG_RD_JSON_DEPTH, true, &sj);
+	u32 cap = esc_bound(out, on) + esc_bound(err, eln) + (parsed ? sj.n : 0u) + 4096u;
 	char *ob = malloc(cap);
 	if (!ob) { free(out); free(err); return ag_fail(AG_REFUSED, json, "internal", "out of memory"); }
 	sb_init(&sb, ob, cap);
@@ -173,9 +193,11 @@ int ag_inspect(int argc, char **argv)
 	for (int i = 0; i < k; i++) { if (i) sb_putc(&sb, ','); omng_json_str(&sb, av[i]); }
 	sb_printf(&sb, "],\"exit\":%d,\"timed_out\":%s,\"duration_ms\":%llu,\"truncated\":%s,\"stdout\":", ex,
 		  timed_out ? "true" : "false", (unsigned long long)dt, trunc ? "true" : "false");
-	omng_json_strn(&sb, out, n > 0 ? (u32)n : 0u);
+	omng_json_strn(&sb, out, on);
+	sb_puts(&sb, ",\"stdout_json\":");
+	if (parsed) jv_put(&sb, sj); else sb_puts(&sb, "null");
 	sb_puts(&sb, ",\"stderr_tail\":");
-	omng_json_strn(&sb, err, en > 0 ? (u32)en : 0u);
+	omng_json_strn(&sb, err, eln);
 	sb_puts(&sb, ",\"rc\":0}\n");
 	int rc = ag_out(&sb);
 	free(ob); free(out); free(err);

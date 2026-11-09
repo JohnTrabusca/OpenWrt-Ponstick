@@ -6,9 +6,10 @@
  * WAS — credentials included (DECISIONS D38: nothing on the unit masks; the ONE place that strips is the export,
  * `omci_trace --mask`) — each with:
  *   · seq (1, 2, … for the life of the file: a new omcid continues the file it finds), the CLOCK_MONOTONIC time in s + ms,
- *     the direction, the OMIO_TRF_-valued flags (EXT, CHANGED, DROPPED, INTERNAL) and who made the message (origin);
+ *     the direction, the OMIO_TRF_-valued flags (EXT, DROPPED, INTERNAL) and who made the message (origin);
  *   · the WHOLE message (up to OLOG_MSG_MAX bytes: an extended message is no longer cut at 48 bytes);
- *   · for a message the policy stage rewrote (CHANGED), the message as omcid made it, before the rule (the before-image).
+ *   · a before-image slot: the message as omcid made it, before a rule rewrote it — written by no one since the policy
+ *     stage went (TASKS #672); a log from an image that had it stays readable.
  * It replaces the version-2 ring (/var/run/omci-ng/trace: 1023 slots of 48 bytes, a 2-s clock, written by lib_hook's code and
  * created by omci_ngd). omci_trace reads both (a ring copied off an older image stays readable).
  *
@@ -59,11 +60,9 @@
  * longer than OLOG_MSG_MAX (never an OMCI message) */
 #define OLOG_F_TRUNC     0x01u
 #define OLOG_F_EXT       0x04u
-#define OLOG_F_CHANGED   0x08u            /* upstream: a rule rewrote it; the record holds what was SENT, the before-image what
-                                           * omcid made */
-#define OLOG_F_DROPPED   0x10u            /* upstream: not sent (a notification rule dropped it; with INTERNAL: held by omcid) */
+#define OLOG_F_DROPPED   0x10u            /* upstream, always with INTERNAL: not sent — held by omcid */
 #define OLOG_F_INTERNAL  0x20u            /* upstream, with DROPPED: the answer to a frame the OLT did not send (an `rmr`
-                                           * injection, or a recipe's internal injection) */
+                                           * injection, ubus `simulate`) */
 /* origin: who made the message (omcid.h OMCID_ORIGIN_* + 1; 0 = not known). Downstream: the OLT, always. */
 #define OLOG_O_UNKNOWN   0u
 #define OLOG_O_N         8u
@@ -94,7 +93,7 @@ struct olog_rec {
 	u16 ms;           /* 0..999 */
 	u16 size;         /* this record's bytes: OLOG_REC_HDR + len + blen, rounded up to 4 (a pad: the rest of the ring) */
 	u16 len;          /* the message's bytes (it follows this header) */
-	u16 blen;         /* the before-image's bytes (after the message; CHANGED only), else 0 */
+	u16 blen;         /* the before-image's bytes (after the message), else 0 — omcid writes 0 (see the header) */
 	u8 dir;           /* 0 OLT -> ONU (the event FIFO), 1 ONU -> OLT (a send, or a message omcid held) */
 	u8 flags;         /* OLOG_F_* */
 	u8 origin;        /* OLOG_O_* */
@@ -156,9 +155,9 @@ static inline u32 olog_size_at(const u8 *data, u32 D, u32 p, u32 *seq)
 	return sz;
 }
 
-/* one message into the log: dir, flags (OLOG_F_*), origin (OLOG_O_*), the time, the message m[0..len) and for a CHANGED one
- * its before-image b[0..blen) (NULL / 0 otherwise). Returns the record's seq, or 0 when nothing was written (recording off,
- * not a valid log). ONE writer (see the header). */
+/* one message into the log: dir, flags (OLOG_F_*), origin (OLOG_O_*), the time, the message m[0..len) and a before-image
+ * b[0..blen) (NULL / 0: omcid's only call; the readers' tests write one). Returns the record's seq, or 0 when nothing was
+ * written (recording off, not a valid log). ONE writer (see the header). */
 static inline u32 olog_put(void *map, u32 dir, u32 flags, u32 origin, u32 sec, u32 ms, const u8 *m, u32 len, const u8 *b,
 			   u32 blen)
 {

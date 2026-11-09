@@ -592,6 +592,22 @@
    ]
   },
   {
+   "label": "Altice Labs GR141IG",
+   "model": "GR141IG",
+   "vendor_id": "PTIN",
+   "ont_version": "3NTRGW1330r020",
+   "sw_version": "3HDMSW00000000",
+   "isps": [
+    "MEO"
+   ],
+   "source": "an OLT session: MEO's own FGW6 on a PTIN OLT, its MIB upload (ONU-G, ONU2-G, the committed software image) in omci_dump.pcapng",
+   "notes": [
+    "with this vendor id and model the module answers the OLT as the FGW6 does (its persona): its MIB, OMCC version 0x86 and traffic-management option 1 are presented without being set here",
+    "the FGW6 pads the model with zero bytes, not spaces (ident_pad off)",
+    "the serial number must be the FGW6's own (PTIN…): the PTIN OLT registers the ONT by it"
+   ]
+  },
+  {
    "label": "Altice Labs (PT Inovação) GS0100GH — UNVERIFIED",
    "model": "GS0100GH",
    "vendor_id": "PTIN",

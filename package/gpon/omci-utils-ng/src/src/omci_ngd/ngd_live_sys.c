@@ -12,6 +12,7 @@
 #include "ngd_shaper.h"
 #include "ngd_drv.h"
 #include "ngd_ubus.h"                   /* W895 (TASKS #657 C1): the `live` / `inventory` methods' replies (struct ngd_ub_rb) */
+#include "ngd_drop.h"                   /* TASKS #701 (W1097): the drop recorder's columns */
 #include "base/base.h"
 #include "str/str.h"
 #include "parse/parse.h"
@@ -72,6 +73,16 @@ static u8 *bin_map;                               /* the SLOW ring's mapping (fi
 static u32 bin_len;
 static bool bin_file;
 static struct ngd_live L;
+/* TASKS #701 (W1097): the drop recorder's 5-s read — the NGD_DROP_COLS rows (copies of their registry rows) in a sampler context
+ * of their own, so their previous values and rates are their own: the live sampler's SLOW rates (which span the interval since
+ * ITS previous read) and its peaks are not touched. Always on, every NGD_DROP_S5_MS; the SLOW sample hands the recorder its
+ * values of the same columns (drop_lrow). */
+static struct ngd_live_row drop_rows[NGD_DROP_COLS];
+static u32 drop_lrow[NGD_DROP_COLS];             /* each column's row in L (NGD_LIVE_MAX: not in this registry) */
+static struct ngd_live DL;
+static bool drop_on;
+static u64 drop_due;
+static void (*drop_fn)(u32 kind, u64 t_ms, const s32 *v);
 /* pebuf: pe_live's worst case is 786 B with W653's lines (§3.1); gtcabuf: gtc_alarm's ~1.8 KB (§2.1) */
 static char statbuf[16384], membuf[4096], smallbuf[256], cpubuf[4096], irqbuf[8192], pebuf[2048], onustbuf[8192], pidbuf[512],
 	gtcabuf[4096];
@@ -461,7 +472,7 @@ static bool sce_discard(s64 *v)
 
 /* Read every row due in `mask` (bit (1 << row.per)): each source at most once. need_fl: only rows carrying one of these
  * row.fl bits (0 = every due row) — the peak-only read (W629). */
-static void read_raw(struct ngd_live_raw *raw, u32 mask, u8 need_fl)
+static void read_raw(const struct ngd_live *X, struct ngd_live_raw *raw, u32 mask, u8 need_fl)
 {
 	static struct sample_cache sc;
 	u64 us0 = mono_us();
@@ -470,8 +481,8 @@ static void read_raw(struct ngd_live_raw *raw, u32 mask, u8 need_fl)
 	memset(sc.ty, 0, sizeof sc.ty);
 	sc.ncl = sc.used = 0;
 	raw->t_ms = mono_ms();
-	for (u32 r = 0; r < L.nrow; r++) {
-		const struct ngd_live_row *w = &L.row[r];
+	for (u32 r = 0; r < X->nrow; r++) {
+		const struct ngd_live_row *w = &X->row[r];
 		u64 a = 0, b = 0;
 		s64 v = 0;
 		bool ok = false;
@@ -578,8 +589,8 @@ static void read_raw(struct ngd_live_raw *raw, u32 mask, u8 need_fl)
 			raw->ok[r] = 1;
 		}
 	}
-	for (u32 r = 0; r < L.nrow; r++)             /* the read's own cost, last: it includes every source above */
-		if (L.row[r].src == NGD_LS_SELF && ngd_live_due_row(&L.row[r], mask)) {
+	for (u32 r = 0; r < X->nrow; r++)             /* the read's own cost, last: it includes every source above */
+		if (X->row[r].src == NGD_LS_SELF && ngd_live_due_row(&X->row[r], mask)) {
 			raw->a[r] = mono_us() - us0;
 			raw->ok[r] = 1;
 		}
@@ -830,7 +841,7 @@ static void sample_fast(u64 now)
 	s32 v[NGD_LIVE_MAX];
 	u32 mask = 1u << NGD_LIVE_PER_FAST;
 	if (L.fast_k++ % NGD_LIVE_MID_EVERY == 0) mask |= 1u << NGD_LIVE_PER_MID;
-	read_raw(&raw, mask, 0);
+	read_raw(&L, &raw, mask, 0);
 	ngd_live_compute(&L, &raw, v);
 	log_resets();
 	peak_persist();
@@ -847,12 +858,17 @@ static void sample_slow(u64 now)
 	s32 v[NGD_LIVE_MAX];
 	struct ngd_live_raw raw;
 	s32 dummy[NGD_LIVE_MAX];
-	read_raw(&raw, L.fast_on ? 1u << NGD_LIVE_PER_SLOW : NGD_LIVE_DUE_ALL, 0);
+	read_raw(&L, &raw, L.fast_on ? 1u << NGD_LIVE_PER_SLOW : NGD_LIVE_DUE_ALL, 0);
 	ngd_live_compute(&L, &raw, dummy);
 	log_resets();
 	peak_persist();
 	ngd_live_acc_take(&L, v);
 	if (L.slow.t) ngd_live_push(&L.slow, now, v);    /* (no SLOW storage at all: bin_open could not even map memory) */
+	if (drop_fn) {                                    /* TASKS #701: the minute sample of the recorder's columns */
+		s32 dv[NGD_DROP_COLS];
+		for (u32 c = 0; c < NGD_DROP_COLS; c++) dv[c] = drop_lrow[c] < L.nrow ? v[drop_lrow[c]] : NGD_LIVE_NULL;
+		drop_fn(60u, now, dv);
+	}
 	shaper_tick(now);                                 /* W650: before the SLOW files, which carry it */
 	if (inv_refresh() && !L.fast_on) pub_now();       /* live_now.json carries inv_seq (the `live` reply too, at the call) */
 	pub_slow();
@@ -869,12 +885,66 @@ static void sample_peak(u64 now)
 {
 	struct ngd_live_raw raw;
 	s32 dummy[NGD_LIVE_MAX];
-	read_raw(&raw, 1u << NGD_LIVE_PER_FAST, NGD_LIVE_F_PEAK);
+	read_raw(&L, &raw, 1u << NGD_LIVE_PER_FAST, NGD_LIVE_F_PEAK);
 	ngd_live_compute(&L, &raw, dummy);
 	log_resets();
 	peak_persist();
 	L.peak_due += NGD_LIVE_PEAK_MS;
 	if (L.peak_due <= now) L.peak_due = now + NGD_LIVE_PEAK_MS;
+}
+
+/* TASKS #701 (W1097): the drop recorder's 5-s read (its own context DL: rates over 5 s, nothing of L moves) */
+static void sample_drop(u64 now)
+{
+	struct ngd_live_raw raw;
+	s32 v[NGD_LIVE_MAX];
+	read_raw(&DL, &raw, NGD_LIVE_DUE_ALL, 0);
+	ngd_live_compute(&DL, &raw, v);
+	memset(&DL.acc, 0, sizeof DL.acc);              /* DL keeps no aggregate (never taken) */
+	if (drop_fn) drop_fn(5u, raw.t_ms, v);           /* DL's rows are the columns, in order */
+	drop_due += NGD_DROP_S5_MS;
+	if (drop_due <= now) drop_due = now + NGD_DROP_S5_MS;
+}
+
+static void drop_begin(u64 now_ms)
+{
+	struct ngd_live_raw raw;
+	s32 dummy[NGD_LIVE_MAX];
+	u32 found = 0;
+#ifdef NGD_SANDBOX
+	{	/* TEST BUILD ONLY: the 5-s read runs only in a tree with ./etc/drops_s5.test (events_sbx.py ev_drops) — live_sbx.py
+		 * counts the live sampler's own CLI calls per FAST sample exactly, and this read sends the same verbs */
+		struct stat st_;
+		if (stat("./etc/drops_s5.test", &st_) != 0) return;
+	}
+#endif
+	for (u32 c = 0; c < NGD_DROP_COLS; c++) {
+		drop_lrow[c] = NGD_LIVE_MAX;
+		for (u32 r = 0; r < L.nrow; r++)
+			if (!strcmp(L.row[r].id, ngd_drop_cols[c])) {
+				drop_rows[c] = L.row[r];
+				drop_rows[c].fl &= (u8)~(NGD_LIVE_F_PEAK | NGD_LIVE_F_GEM);   /* no peak of its own, no GEM gate */
+				drop_lrow[c] = r;
+				found++;
+				break;
+			}
+	}
+	if (found != NGD_DROP_COLS) {                     /* (ngd_drop_test checks every id against the registry) */
+		if (logf_) logf_(LOG_ERR, "drops: %u of %u sample columns are not in the registry: no 5-s samples", NGD_DROP_COLS - found,
+				 NGD_DROP_COLS);
+		return;
+	}
+	ngd_live_init(&DL, drop_rows, NGD_DROP_COLS, NULL, NULL, NULL, NULL, now_ms);   /* (no ring: the recorder keeps the samples) */
+	read_raw(&DL, &raw, NGD_LIVE_DUE_ALL, 0);        /* the baseline: the first rates span 5 s */
+	ngd_live_compute(&DL, &raw, dummy);
+	memset(&DL.acc, 0, sizeof DL.acc);
+	drop_due = now_ms + NGD_DROP_S5_MS;
+	drop_on = true;
+}
+
+void ngd_live_set_drop(void (*fn)(u32 kind, u64 t_ms, const s32 *v))
+{
+	drop_fn = fn;
 }
 
 /* the tier from the last `live` call (W895 R3; W900: the only heartbeat — the live.want file is retired) */
@@ -1001,12 +1071,13 @@ void ngd_live_begin(u64 now_ms, s32 pid, ngd_live_logf log)
 			if (n > 0 && ngd_live_peak_restore(&L, pb, (u32)n, now_ms) && log) log(LOG_INFO, "live: peaks restored");
 		}
 	}
-	read_raw(&raw, NGD_LIVE_DUE_ALL, 0);              /* the baseline: the first SLOW rates span a full interval */
+	read_raw(&L, &raw, NGD_LIVE_DUE_ALL, 0);          /* the baseline: the first SLOW rates span a full interval */
 	ngd_live_compute(&L, &raw, dummy);
 	memset(&L.acc, 0, sizeof L.acc);               /* the baseline is not a sample of the first interval */
 	L.inv_seq = inv_seq_prev();
 	inv_refresh();
 	L.peak_due = now_ms + NGD_LIVE_PEAK_MS;
+	drop_begin(now_ms);                               /* TASKS #701 */
 	for (u32 i = 0; i < sizeof P_retired / sizeof P_retired[0]; i++)
 		unlink(P_retired[i]);                      /* W900: an older daemon's readers' files (ENOENT: none) */
 	pub_now();
@@ -1020,6 +1091,7 @@ bool ngd_live_watched(void)
 u64 ngd_live_next(void)
 {
 	u64 d = ngd_live_due(&L);
+	if (drop_on && drop_due < d) d = drop_due;        /* TASKS #701: the recorder's 5-s read */
 	if (tcg_run && !tcg_busy && tcg_req_for != L.slow_due) {     /* W659 §6: wake for the tcont_grant request */
 		u64 r = L.slow_due > NGD_TCG_LEAD_MS ? L.slow_due - NGD_TCG_LEAD_MS : 0u;
 		if (r < d) d = r;
@@ -1042,6 +1114,10 @@ void ngd_live_tick(u64 now, bool dump)
 		did = true;
 	} else if (!L.fast_on && L.peak_watch && now >= L.peak_due) {
 		sample_peak(now);
+		did = true;
+	}
+	if (drop_on && now >= drop_due) {                /* TASKS #701: the recorder's 5-s read (counted in the sampler's cost) */
+		sample_drop(now);
 		did = true;
 	}
 	if (dump) {

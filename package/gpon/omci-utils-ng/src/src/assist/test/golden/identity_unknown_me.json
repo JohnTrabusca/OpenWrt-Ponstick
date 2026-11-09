@@ -4,7 +4,7 @@
   {
    "applied": false,
    "code": "me.unknown_class",
-   "detail": "It requested item 256 (its standard name: \"ONU-G\"). The module answers as the standard says: it does not have it. If the service does not work, download the message recording and send it with the report.",
+   "detail": "It requested item 256 (its standard name: \"ONU-G\"). If the service does not work, download the message recording and send it with the report.",
    "evidence": [
     {
      "code": "ev.unknown_me",
@@ -26,7 +26,8 @@
     "class": 256,
     "g988_name": "ONU-G",
     "harmless": false,
-    "owner": null
+    "owner": null,
+    "why": "other"
    },
    "fix": {
     "kind": "none",
@@ -39,7 +40,7 @@
    "id": "me.unknown_class_256",
    "severity": "warn",
    "stage": "omci",
-   "text": "The OLT requests a feature this module does not have."
+   "text": "The module answered \"unknown item\" to a request of the OLT."
   }
  ],
  "guard": {
@@ -140,7 +141,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

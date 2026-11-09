@@ -70,6 +70,10 @@
 #include "omcid_detect.h"            /* TASKS #632 N2.7: the engine's detectors (omci_ngd's until N2.7) */
 #include "omcid_stats.h"             /* TASKS #632 N2.7: the OMCI counters document (ngd.json's `omci` until N2.7) */
 #include "omcid_svc.h"               /* TASKS #672: the Service Map, the local intent (W970 §2.1) */
+#include "omcid_tv.h"                /* W1150: the TV / multicast overview (tv.json, ubus `tv`) */
+#include "omcid_untag.h"             /* W1090: the router-frame observer's exception bits, cleared at the exit */
+#include "omcid_persona.h"           /* TASKS #687: the persona the configured identity names */
+#include "omcid_library.h"           /* W1091: the persona library, read at every configuration load */
 #include "base/base.h"
 #include "str/str.h"
 #include "io/io.h"
@@ -89,6 +93,7 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include "omcid_logcap.h"   /* TASKS #636 (W824): the -l file's size bound */
+#include "../common/omng_line.h"   /* TASKS #688: the leaves' Dying_Gasp words */
 
 #if defined(__mips__)
 
@@ -138,8 +143,7 @@ static void say(const char *fmt, ...)
 
 static u64 now_ms(void) { return mono_ms(); }
 
-/* TASKS #632 N2.1: the MIB file the rules' `when mib.file` reads — the basename of the template omcid builds its MIB from (what
- * omcid.json mib.template says, which omci_ngd read for its bank) */
+/* the basename of the template omcid builds its MIB from (omcid.json mib.template, the fallback record's `template`) */
 static const char *mib_base(void)
 {
 	const char *p = g_opts.mib_path ? g_opts.mib_path : "/etc/mib.ini", *b = p;
@@ -151,8 +155,8 @@ static const char *mib_base(void)
 
 /* ======================================================================= the status document (TASKS #619, §24) */
 /* /var/run/omci-ng/omcid.json: the configuration as applied (each value's source: argv / env / uci / auto / default) and
- * the last template load. Written at start (before the devices open: its readers — the rules' `mib.file`, LuCI, the
- * assistant, qos_prov — want it as soon as the pid exists) and after every template load (the start's + each MIB reset
+ * the last template load. Written at start (before the devices open: its readers — LuCI, the assistant, qos_prov —
+ * want it as soon as the pid exists) and after every template load (the start's + each MIB reset
  * that rebuilt). It replaces the argv scan of /proc/<pid>/cmdline those readers did (DESIGN_NATIVE_CONFIG F4).
  * OMCID-FIX(status document): stock2 publishes no file of its configuration; ours writes omcid.json */
 /* TASKS #632 N1.1 (DESIGN_N1 §2.5): the document also carries the low-change facts (session, mib_state, olt —
@@ -219,6 +223,9 @@ static void cfg_say(void *user, const char *line)
 	say("%s", line);
 }
 
+static void env_phase_begin(void);   /* TASKS #732: one env open per phase (hook_env_get_raw below) */
+static void env_phase_end(void);
+
 /* cfg->mib_on_reset (0x4037b4): "Reading MIB configuration from '%s'..."; a file that cannot be opened -> -1. TASKS #619:
  * the UCI start runs every line through the transform stage (omcid_config.h); the argv start loads -p's file as it is */
 static int tmpl_load(struct omci_ctx *ctx, struct mib *mib)
@@ -230,6 +237,13 @@ static int tmpl_load(struct omci_ctx *ctx, struct mib *mib)
 	long n;
 	int rc;
 	say("[omcid] Reading MIB configuration from '%s'...", path);
+	/* TASKS #687: "persona:<name>" = the running persona's own template, embedded (omcid_persona.h) — no file */
+	if (omcid_persona_shape(omcid_persona_of_word(path)) && omcid_persona_of_word(path) == omcid_persona_get() &&
+	    omcid_persona_get()->mib_len < sizeof g_tmpl) {
+		n = (long)omcid_persona_get()->mib_len;
+		memcpy(g_tmpl, omcid_persona_get()->mib, (size_t)n);
+		g_tmpl[n] = 0;
+	} else
 	n = io_read_file(path, g_tmpl, sizeof g_tmpl);
 	if (n == -EFBIG) {
 		/* OMCID-FIX(template size cap): stock2 fgets a template of any length; ours refuses one over 64 KiB */
@@ -249,7 +263,9 @@ static int tmpl_load(struct omci_ctx *ctx, struct mib *mib)
 	}
 	memset(g_envrec, 0, sizeof g_envrec);   /* TASKS #620: what THIS build reads */
 	g_envrec_on = true;
+	env_phase_begin();                      /* TASKS #732: the build's env reads from one open */
 	rc = omcid_mibfile_load_x(ctx, mib, g_tmpl, (u32)n, &res, xf);
+	env_phase_end();
 	g_envrec_on = false;
 	if (rc || res.msg[0])
 		say("%s (load rc %d at line %u; %u MEs, %u skipped)", res.msg, rc, res.err_line, res.created,
@@ -338,16 +354,53 @@ static void cred_seen(const char *name, const char *value)
 	envrec_note(name, 0, value, (u32)strlen(value) + 1u);
 }
 
+/* OMCID-FIX(env one open per phase): stock2 popens fw_printenv per variable (cfg->uboot_get 0x40383c); ours reads them in one open
+ * TASKS #732 (W1147): ONE env open per PHASE — the start (the configuration, the software-image state, the first MIB build),
+ * a re-registration's build (rr_build: the images' state again + the MIB), each other MIB build (tmpl_load: an OLT's MIB
+ * reset) and a reload's plan (resolve_new + plan_loid + the credentials). The first read of a phase opens the env (one
+ * lock acquisition: both copies read), gives the lock back at once and keeps the copies mapped; every later read of the phase
+ * is served from them; the phase's end unmaps them. Until W1147 every variable opened the env and took the lock itself (10
+ * opens at a harness start, "≈ 16" on the unit, W906 F16) — each one a window in which another reader's hold printed the lock
+ * notice. Inside a phase the values are those of ONE moment of the env (the old per-read opens could straddle another writer's
+ * change). An open that FAILS is not kept: the next read of the phase tries again, as every read did before (its own bounded
+ * wait). Outside a phase (an OLT Get of ME 7's version, an ME 65530 read after the build) a read opens the env alone, as before. */
+static struct omng_uenv g_envsnap;
+static u32 g_envsnap_depth;
+static bool g_envsnap_open;
+
+static void env_phase_begin(void)
+{
+	g_envsnap_depth++;
+}
+
+static void env_phase_end(void)
+{
+	if (!g_envsnap_depth || --g_envsnap_depth)
+		return;
+	omng_uenv_release(&g_envsnap);
+	g_envsnap_open = false;
+}
+
 static int hook_env_get_raw(void *user, const char *name, char *buf, u32 cap)
 {
 	struct omng_uenv x;
-	const char *val;
+	const char *val = NULL;
 	char out[66], *eq, *v;
 	(void)user;
 	memset(&x, 0, sizeof x);
 	out[0] = 0;
 	/* fw_printenv's output: "name=value\n" when the env holds the name, nothing otherwise (no env, no such name) */
-	if (omng_uenv_open(&x, NULL, NULL, 0, false, 5000, "omcid") == 0 && (val = uenv_getvar(&x.e, name)) != NULL)
+	if (g_envsnap_depth) {
+		if (!g_envsnap_open && omng_uenv_open(&g_envsnap, NULL, NULL, 0, false, 5000, "omcid") == 0) {
+			omng_uenv_unlock(&g_envsnap);   /* the copies stay mapped and readable (omng_env.h) */
+			g_envsnap_open = true;
+		}
+		if (g_envsnap_open)
+			val = uenv_getvar(&g_envsnap.e, name);
+	} else if (omng_uenv_open(&x, NULL, NULL, 0, false, 5000, "omcid") == 0) {
+		val = uenv_getvar(&x.e, name);
+	}
+	if (val)
 		(void)snprintf(out, sizeof out, "%s=%s\n", name, val);   /* fread(buf, 1, 65, f): the first 65 bytes */
 	omng_uenv_release(&x);
 	if (!out[0])
@@ -790,6 +843,8 @@ static void rr_apply(struct omci_ctx *ctx, void *user)
 		(void)opts_from(&g_cfg, &g_opts, NULL);
 		g_have_new = false;
 	}
+	omcid_persona_set(omcid_cfg_persona(&g_cfg));   /* TASKS #687: the new configuration's, before the MIB build */
+	omcid_persona_stack_set(omcid_cfg_stack(&g_cfg));   /* W1091: and its stack */
 	omcid_omcc_set(ctx, g_opts.omcc);
 	ctx->iop_mask = g_opts.iop_mask;
 	ctx->run.lct_port = g_opts.lct_port;
@@ -888,6 +943,8 @@ static int fb_defaults(void (*apply)(struct omci_ctx *ctx, void *user))
 static void fb_start_apply(struct omci_ctx *ctx, void *user)
 {
 	(void)user;
+	omcid_persona_set(omcid_cfg_persona(&g_cfg));   /* TASKS #687 (W1079: the defaults = the module's own identity) */
+	omcid_persona_stack_set(omcid_cfg_stack(&g_cfg));
 	omcid_omcc_set(ctx, g_opts.omcc);
 	ctx->iop_mask = g_opts.iop_mask;
 	ctx->run.lct_port = g_opts.lct_port;
@@ -919,8 +976,19 @@ static void rr_teardown(void *user)
 	omcid_rereg_teardown(&g_ctx, &g_mib);
 }
 
-/* step 7 (the line on again): the new process's start-up and MIB create */
+/* step 7 (the line on again): the new process's start-up and MIB create — TASKS #732: its env reads (the software images'
+ * state, the MIB build's inits, a fallback's build) from one open, as the start's */
+static int rr_build_env(void *user);
 static int rr_build(void *user)
+{
+	int rc;
+	env_phase_begin();
+	rc = rr_build_env(user);
+	env_phase_end();
+	return rc;
+}
+
+static int rr_build_env(void *user)
 {
 	int rc;
 	(void)user;
@@ -963,6 +1031,7 @@ static void log_reopen(void)
 }
 
 /* a fresh resolve into g_ncfg / g_nopts; 0, or -1 with the parser's message in why (a value the start would have refused) */
+static void lib_refresh(void);   /* W1091 (below, the persona library) */
 static int resolve_new(char *why, u32 cap)
 {
 	char msg[512];
@@ -972,6 +1041,7 @@ static int resolve_new(char *why, u32 cap)
 		strlcpy(why, "/etc/config/gpon cannot be read: the running configuration is kept", cap);
 		return -1;
 	}
+	lib_refresh();   /* W1091: the library (and the overlay) as the files hold it now */
 	omcid_cfg_resolve(&g_ncfg, g_given_argv, &g_cfg_io);
 	sb_init(&sb, msg, sizeof msg);
 	rc = opts_from(&g_ncfg, &g_nopts, &sb);
@@ -1054,7 +1124,9 @@ static void rq_run(const struct rq *r)
 	memset(&rp, 0, sizeof rp);
 	g_have_new = false;
 	g_new_swdl_set = false;
-	/* 1: the configuration now (a reregister re-reads it too: it rebuilds what a restart would build) */
+	/* 1: the configuration now (a reregister re-reads it too: it rebuilds what a restart would build); TASKS #732: the plan's
+	 * env reads (the resolve, the LOID pair, the credentials) from one open */
+	env_phase_begin();
 	if (g_cfg.from_uci) {
 		if (resolve_new(why, sizeof why) == 0) {
 			g_have_new = true;
@@ -1088,6 +1160,7 @@ static void rq_run(const struct rq *r)
 	plan_eeprom_id(&p);
 	cred.asked = r->cred;
 	omcid_cred_plan(&g_ctx, &g_cfg_io, &cred);
+	env_phase_end();
 	rereg = r->kind == RQ_REREG || p.n || cred.sn || cred.pw;
 
 	if (r->dry) {
@@ -1142,6 +1215,7 @@ static void rq_run(const struct rq *r)
 			g_doc.rr_result = result;
 			g_doc.rr_line = omcid_rr_line_word(&rr);
 			g_doc.rr_cred = cred.asked ? omcid_cred_word(&cred) : NULL;
+			g_doc.rr_dg = rr.line == 1 ? omng_line_dg_word(rr.dg) : NULL;   /* TASKS #688: step 3 ran only on an enabled line */
 		} else if (g_have_new) {
 			omcid_cfg_copy(&g_cfg, &g_ncfg);
 			(void)opts_from(&g_cfg, &g_opts, NULL);
@@ -1284,6 +1358,9 @@ static void shutdown_daemon(void)
 	 * restores what an OLT's lock or the loop detection left (omcid_api_uni.c) */
 	if (omci_api_uni_host_link_keep(&g_ctx) != 0)
 		say("[omcid] exit: switching the host link's LAN port back on FAILED");
+	/* W1090 (TASKS #692): the router's DHCP / PPPoE discovery frames stop going to omcid's socket (no one would hand them on) */
+	if (omcid_ut_stop(&g_ctx) != 0)
+		say("[omcid] exit: clearing the DHCP / PPPoE watch on the packet engine FAILED");
 	/* OMCID-FIX(ip host via netifd): the OLT's IP host interfaces ME 134 / 347's shutdowns just queued for removal go to netifd
 	 * before the exit — the loop that sends them has ended (at most 1 s: netifd answers a remove at once) */
 	omcid_ubus_sys_flush(1000u);
@@ -1299,6 +1376,101 @@ static void shutdown_daemon(void)
 	say("[omcid] finished");
 }
 
+/* ======================================================================= the persona library (W1091, omcid_library.h)
+ * read at every configuration load (the start, each reload): the shipped file + the templates + the owner's overlay; a reload
+ * whose files did not change keeps the same library (its personas keep their records) */
+static long lib_read(void *user, const char *path, char *buf, u32 cap)
+{
+	(void)user;
+	return io_read_file(path, buf, cap);
+}
+
+static void lib_refresh(void)
+{
+	const struct omcid_library *lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_OVERLAY,
+							       lib_read, NULL);
+	static const struct omcid_library *said;
+	if (lib == said)
+		return;
+	said = lib;
+	if (!lib->loaded)
+		say("[omcid] The device profiles cannot be read (%s): every OLT request is answered by the default rules.",
+		    lib->error[0] ? lib->error : "no library");
+	if (lib->ov_present && !lib->ov_applied)
+		say("[omcid] The persona overlay is not applied (%s): the shipped device profiles are used.",
+		    lib->ov_error[0] ? lib->ov_error : "it does not load");
+	else if (lib->ov_applied)
+		say("[omcid] The persona overlay %s is applied (sha256 %s).", OMCID_LIB_OVERLAY, lib->ov_sha);
+}
+
+/* `omcid --check-persona [FILE]` (the agent's try, LuCI later): FILE checked as an overlay over the shipped library by THE
+ * loader, nothing applied. One JSON line on stdout; rc 0 = it applies (no FILE: the shipped library loads), 1 = refused, 2 =
+ * usage */
+static int check_persona(int argc, char **argv)
+{
+	static char sbuf[OMCID_LIB_TEXT_MAX], obuf[OMCID_LIB_OV_MAX];
+	char out[1024];
+	strbuf sb;
+	long sn, on = 0;
+	const struct omcid_library *lib;
+	bool ok;
+	if (argc > 3) {
+		dprintf(2, "usage: omcid --check-persona [OVERLAY-FILE]\n");
+		return 2;
+	}
+	sn = io_read_file(OMCID_LIB_SHIPPED, sbuf, sizeof sbuf);
+	if (argc == 3 && (on = io_read_file(argv[2], obuf, sizeof obuf)) <= 0) {
+		dprintf(2, "omcid: %s: %s\n", argv[2], on == -EFBIG ? "larger than 32 KiB" : on == 0 ? "empty" : "cannot be read");
+		return 1;
+	}
+	lib = omcid_library_parse(sn > 0 ? sbuf : NULL, sn > 0 ? (u32)sn : 0u, argc == 3 ? obuf : NULL, (u32)on,
+				  OMCID_LIB_TEMPLATES, lib_read, NULL);
+	ok = lib && lib->loaded && (argc < 3 || lib->ov_applied);
+	sb_init(&sb, out, sizeof out);
+	sb_printf(&sb, "{\"ok\":%s,\"library\":", ok ? "true" : "false");
+	omng_json_str(&sb, OMCID_LIB_SHIPPED);
+	sb_printf(&sb, ",\"loaded\":%s,\"error\":", lib && lib->loaded ? "true" : "false");
+	if (lib && lib->error[0])
+		omng_json_str(&sb, lib->error);
+	else
+		sb_puts(&sb, "null");
+	sb_printf(&sb, ",\"devices\":%u,\"stacks\":%u", lib ? (unsigned)lib->ndev : 0u, lib ? (unsigned)(lib->n - lib->ndev) : 0u);
+	if (argc == 3) {
+		sb_printf(&sb, ",\"overlay\":{\"applied\":%s,\"error\":", lib && lib->ov_applied ? "true" : "false");
+		if (lib && lib->ov_error[0])
+			omng_json_str(&sb, lib->ov_error);
+		else
+			sb_puts(&sb, "null");
+		sb_puts(&sb, ",\"sha256\":");
+		omng_json_str(&sb, lib ? lib->ov_sha : "");
+		sb_puts(&sb, "}");
+	}
+	sb_puts(&sb, "}\n");
+	io_write_str(1, out);
+	return ok ? 0 : 1;
+}
+
+/* `omcid --persona-devices` (W1153: config_onu's validator of gpon.onu.persona asks THE loader): the device names of the library a
+ * start would load now — the shipped file + the owner's overlay, the overlay dropped when it does not apply (omcid_library_refresh,
+ * the daemon's own read) — one per line, in the library's order. rc 0 = the library loaded (no line: it has no device), 1 = it
+ * did not (nothing printed), 2 = usage */
+static int persona_devices(int argc)
+{
+	const struct omcid_library *lib;
+	if (argc != 2) {
+		dprintf(2, "usage: omcid --persona-devices\n");
+		return 2;
+	}
+	lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_OVERLAY, lib_read, NULL);
+	if (!lib || !lib->loaded)
+		return 1;
+	for (u32 i = 0; i < lib->ndev; i++) {
+		io_write_str(1, lib->p[i].name);
+		io_write_str(1, "\n");
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	static u8 req[OMCI_FRAME_MAX];
@@ -1306,6 +1478,10 @@ int main(int argc, char **argv)
 	strbuf sb;
 	int rc, mcc_fd = -1;
 
+	if (argc >= 2 && !strcmp(argv[1], "--check-persona"))
+		return check_persona(argc, argv);   /* W1091: THE loader as a validator, nothing started */
+	if (argc >= 2 && !strcmp(argv[1], "--persona-devices"))
+		return persona_devices(argc);       /* W1153: the device names gpon.onu.persona may name */
 	/* OUR OMCI hook (TASKS #608; omcid's own code since TASKS #632 step 3): first, as lib_hook.so's DT_INIT ran before the
 	 * vendor omcid's main — the crash fail-fast before anything can fault, and after a crash the PON-line cycle before any
 	 * device is opened (omio_hook.h) */
@@ -1336,10 +1512,13 @@ int main(int argc, char **argv)
 	omcid_opts_build_record(omng_build_record());   /* -v's line (src/common/omng_build.h) */
 	rc = omcid_opts_parse(&g_opts, argc, argv, NULL);
 	g_given_argv = g_opts.given;
+	env_phase_begin();   /* TASKS #732: the start's env reads (configuration, software images, the first MIB) from one open */
 	if (rc == 0)
-		omcid_cfg_resolve(&g_cfg, g_opts.given, &g_cfg_io);
+		lib_refresh(), omcid_cfg_resolve(&g_cfg, g_opts.given, &g_cfg_io);   /* W1091: the library first */
 	/* TASKS #621: the identity omcid sets (the UCI start; every later configuration is copied into g_cfg itself) */
 	omcid_ident_set(rc == 0 && g_cfg.from_uci ? &g_cfg.id : NULL);
+	omcid_persona_set(rc == 0 ? omcid_cfg_persona(&g_cfg) : NULL);   /* TASKS #687: before the first MIB build */
+	omcid_persona_stack_set(rc == 0 ? omcid_cfg_stack(&g_cfg) : NULL);
 	if (rc == 0 && g_cfg.from_uci)
 		rc = opts_from(&g_cfg, &g_opts, &sb);
 	else
@@ -1357,6 +1536,9 @@ int main(int argc, char **argv)
 		int sc = omio_start_cycle(&crashed);
 		g_doc.start_kind = crashed ? "respawn" : sc == OMIO_START_FIRST ? "boot" : "restart";
 		g_doc.start_cycled = sc == OMIO_START_CYCLED;
+		g_doc.start_mono_ms = g_t0_ms;
+		g_doc.start_dg = sc == OMIO_START_CYCLED || sc == OMIO_START_NOT_OFF || sc == OMIO_START_NOT_ON ?
+				 omng_line_dg_word(omio_start_dg()) : NULL;   /* TASKS #688: the cycle's Dying_Gasp ("off": W1107) */
 		if (!crashed && sc != OMIO_START_FIRST)
 			say("[omcid] Started again in this boot (not its first omcid): %s", sc == OMIO_START_CYCLED ?
 			    "the PON line was switched off and on before the MIB build, so the ONU re-registers with the OLT, which sets "
@@ -1398,6 +1580,7 @@ int main(int argc, char **argv)
 	omcid_misc_set_uboot_get(misc_env_get);   /* ME 65530's init reads omci_loid / omci_lpwd */
 	omcid_ident_cred_observe(cred_seen);      /* D37: a configured LOID pair is recorded as the env read it replaces */
 	omci_tbl_clock_set(now_ms);
+	omcid_persona_clock_set(now_ms);          /* W1071: the default policy's record stamps each request (persona last_s) */
                /* the table copies' 60-s timeout */
 	omcid_notify_hook_set(notify_tx);         /* alarms / AVCs / TCAs */
 	omcid_pm_set_notify(pm_notify_tx, NULL, false);
@@ -1485,6 +1668,9 @@ int main(int argc, char **argv)
 	omcid_svc_set_pid((u32)getpid());           /* W1007: the document's header (pid + updated_s) */
 	omcid_svc_init(&g_ctx);
 	(void)omcid_svc_intent_set(&g_ctx, &g_cfg.intent);
+	omcid_tv_set_pid((u32)getpid());            /* W1150: the TV document (tv.json), over the Service Map just made */
+	omcid_tv_init(&g_ctx);
+	env_phase_end();   /* the start's phase: a later read opens the env again (a MIB build: its own phase) */
 
 	/* the event loop. stock2 runs a receive thread (select on both event fds, 5 s), a PM thread (1-s cadence,
 	 * pm_thread_main @0x40f400, started "omcipm" by pm_init 0x40f720 after the PM ME list's init), the MCC packet thread
@@ -1650,6 +1836,7 @@ int main(int argc, char **argv)
 			/* TASKS #672 (W970 §1.1 "when it runs"): every pass, after this iteration's OLT frames; Part 1 debounces (1 s with
 			 * no OMCI — the loop wakes at least once a second for the PM tick) */
 			omcid_svc_tick(&g_ctx, (u32)mono_ms());
+			omcid_tv_tick(&g_ctx, (u32)mono_ms());    /* W1150: tv.json (after the map this pass compiled) */
 		}
 	}
 

@@ -198,9 +198,11 @@ static long c_rd(void *user, const char *path, char *buf, u32 cap) { (void)user;
 static char g_file[65536];
 static const char *g_tmpl;
 static u32 g_tmpl_len;
+static struct omcid_mibfile_res g_tres;   /* TASKS #687: the last template load's result (omcid_test_cli_tmpl_res) */
 static int tmpl_from_text(struct omci_ctx *ctx, struct mib *mib)
 {
-	return omcid_mibfile_load(ctx, mib, g_tmpl, g_tmpl_len, NULL);
+	memset(&g_tres, 0, sizeof g_tres);
+	return omcid_mibfile_load(ctx, mib, g_tmpl, g_tmpl_len, &g_tres);
 }
 
 /* the rmr receive path: the daemon's own (omcid_main.c frame_in = omcid_core_rx: handled at once, or queued while
@@ -249,7 +251,9 @@ static void stdout_rec(const char *text, u32 len)
 }
 
 /* the harness's daemon: -o 160 -g1, the PPTP template, the startup's init sequence */
-static bool cli_env(const char *tmpl)
+/* the daemon environment on a template FILE (tmpl, a fixture path) or on a template TEXT (text / tlen: a persona's, TASKS
+ * #687), at OMCC version omcc */
+static bool cli_env_at(const char *tmpl, const char *text, u32 tlen, u32 omcc)
 {
 	static struct omcid_equip_hooks h;
 	static struct omcid_swimage_hooks sh;
@@ -257,8 +261,14 @@ static bool cli_env(const char *tmpl)
 						    .if_addr4 = c_addr4, .if_ll6 = c_ll6, .read_file = c_rd };
 	char path[160];
 	long n;
-	snprintf(path, sizeof path, FIX "%s", tmpl);
-	n = read_file(path, g_file, sizeof g_file);
+	if (text) {
+		n = tlen < sizeof g_file ? (long)tlen : -1;
+		if (n > 0)
+			memcpy(g_file, text, (size_t)n);
+	} else {
+		snprintf(path, sizeof path, FIX "%s", tmpl);
+		n = read_file(path, g_file, sizeof g_file);
+	}
 	expect(n > 0, "cli: the template fixture is readable (run from omci-utils-ng/)");
 	if (n <= 0)
 		return false;
@@ -273,7 +283,7 @@ static bool cli_env(const char *tmpl)
 	g_ctx.dev_issue_optic = crec_optic;
 	g_ctx.dev_issue_fd = crec_issue;
 	omcid_run_defaults(&g_ctx);
-	omcid_omcc_set(&g_ctx, 160);
+	omcid_omcc_set(&g_ctx, omcc);
 	g_ctx.run.lct_port = 1;
 	g_ctx.run.tmpl_load = tmpl_from_text;
 	memset(&h, 0, sizeof h);
@@ -304,6 +314,8 @@ static bool cli_env(const char *tmpl)
 	(void)omci_api_start(&g_ctx);
 	return true;
 }
+
+static bool cli_env(const char *tmpl) { return cli_env_at(tmpl, NULL, 0, 160); }
 
 static void cli_env_end(void)
 {
@@ -400,6 +412,62 @@ static bool later_attr_lines(const char *req, u32 qlen, const char *rep, long rl
 	return true;
 }
 
+/* W1135 (TASKS #726 A1): ONE attribute-validity rule (omcid_attr_valid) for the OLT path and the read-out. The read-out of
+ * ONU-G now shows attributes 10-12 at the harness's -o 160 as the OLT's Get answers them (OMCID-FIX(onu-g logical at any
+ * omcc)); stock2's pipe printed -14 / nothing. The golden reply is copied to `out` rewritten to ours for exactly two shapes —
+ * `meadg 256 0 10` (stock2 "errorcode=-14": the harness's env holds no LOID, so ours is 24 zero bytes) and a `meg 256 0…`
+ * dump (the three attribute blocks inserted after ONU-G's attribute 8, stock2's last); any other shape is not rewritten
+ * (and then differs). true = out holds the rewritten reply (*olen its length). */
+static bool readout_lines(const char *req, u32 qlen, const char *rep, long rlen, char *out, long *olen)
+{
+	static const char sep[] = "-------------------------------------------------------------------------------\n";
+	static const char after[] = " 8 ONU survival time             1b UINT R--------E-\n   0x00 (0)\n";
+	char blk[1024];
+	strbuf b;
+	const char *a;
+	long at, n;
+	if (qlen == 15 && memcmp(req, "meadg 256 0 10\n", 15) == 0 && rlen == 14 && memcmp(rep, "errorcode=-14\n", 14) == 0) {
+		sb_init(&b, out, 512);
+		sb_puts(&b, "errorcode=0 attr_data=");
+		for (u32 i = 0; i < 24; i++)
+			sb_puts(&b, "00 ");
+		sb_putc(&b, '\n');
+		*olen = (long)strlen(out);
+		return true;
+	}
+	if (qlen < 10 || memcmp(req, "meg 256 0", 9) != 0 || rlen <= 0 || rlen >= (long)sizeof g_later - (long)sizeof blk ||
+	    !(a = strstr(rep, after)) || (a - rep) + (long)(sizeof after - 1) + (long)(sizeof sep - 1) > rlen ||
+	    memcmp(a + sizeof after - 1, sep, sizeof sep - 1) != 0)
+		return false;
+	sb_init(&b, blk, sizeof blk);
+	sb_puts(&b, " 9 Logical ONU ID               24b STR  R--A---P---\n  ");
+	for (u32 i = 0; i < 24; i++)
+		sb_puts(&b, " 0x00");
+	sb_puts(&b, " \n   ");
+	for (u32 i = 0; i < 24; i++)
+		sb_puts(&b, "\\x00");
+	sb_putc(&b, '\n');
+	sb_puts(&b, sep);
+	sb_puts(&b, "10 Logical password             12b STR  R--A---P---\n  ");
+	for (u32 i = 0; i < 12; i++)
+		sb_puts(&b, " 0x00");
+	sb_puts(&b, " \n   ");
+	for (u32 i = 0; i < 12; i++)
+		sb_puts(&b, "\\x00");
+	sb_putc(&b, '\n');
+	sb_puts(&b, sep);
+	sb_puts(&b, "11 Credentials status            1b ENUM RW---------\n   0x00 (0)\n");
+	sb_puts(&b, sep);
+	at = (long)(a - rep) + (long)(sizeof after - 1) + (long)(sizeof sep - 1);
+	n = (long)strlen(blk);
+	memcpy(out, rep, (size_t)at);
+	memcpy(out + at, blk, (size_t)n);
+	memcpy(out + at + n, rep + at, (size_t)(rlen - at));
+	*olen = rlen + n;
+	out[*olen] = 0;
+	return true;
+}
+
 /* the frames one step sent upstream vs the golden's #tx lines after it; p is advanced past them */
 static bool tx_match(char **pp, const char *end, u32 *nwant)
 {
@@ -479,6 +547,10 @@ static void replay_golden(const char *file, u32 want_steps, u32 want_tx, u32 wan
 		{
 			long r2 = 0;
 			if (later_attr_lines(req, qlen, rep, rlen, g_later, &r2)) {   /* TASKS #629: 268/310/341's added line */
+				rep = g_later;
+				rlen = r2;
+			}
+			else if (readout_lines(req, qlen, rep, rlen, g_later, &r2)) {   /* W1135: ONU-G 10-12 in the read-out */
 				rep = g_later;
 				rlen = r2;
 			}
@@ -1160,6 +1232,8 @@ OMCID_UTEST(t_cli_api_codes);
 
 /* TASKS #632 N1.0: the ubus API's unit test (omcid_test_api.c) runs in this file's daemon environment */
 bool omcid_test_cli_env(const char *tmpl) { return cli_env(tmpl); }
+bool omcid_test_cli_env_text(const char *text, u32 len, u32 omcc) { return cli_env_at(NULL, text, len, omcc); }
+const struct omcid_mibfile_res *omcid_test_cli_tmpl_res(void) { return &g_tres; }
 void omcid_test_cli_env_end(void) { cli_env_end(); }
 struct mib *omcid_test_cli_mib(void) { return &g_m; }
 struct omci_ctx *omcid_test_cli_ctx(void) { return &g_ctx; }

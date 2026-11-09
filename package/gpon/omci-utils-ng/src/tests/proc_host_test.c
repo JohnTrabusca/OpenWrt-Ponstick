@@ -4,6 +4,9 @@
  * child within the grace instead of the SIGKILL 500 ms later. Run from a thread that blocks EVERY signal with SIGPIPE ignored
  * (an omci_ngd module thread's conditions, ngd_mod.h): proc_spawn + proc_wait, proc_capture (ocal's fw_setenv path: ocal_cli.c
  * h_css spawns fw_setenv through proc_capture — src/ocal/test/css_env_test.c wraps exactly that call), opt.keep and opt.setsid.
+ * W1056 (TASKS #677): proc_wait's back-off sleeps — none while the child runs on the pidfd path, after the exit report only
+ * while the zombie cannot be reaped yet (a ptracer holds it: modelled by this file's waitpid), none attributed to an exit on
+ * the fallback.
  * A NATIVE host build of lib/proc (tests/host_sys_shim.c: why not qemu). The child is this binary itself, started as
  * ./fake_child (a symlink in WORKDIR): it reports its signal state and its descriptors, then sleeps.
  *
@@ -20,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -31,6 +35,25 @@ static void expect(int ok, const char *what)
 	if (!ok) fails++;
 	printf("%s %s\n", ok ? "ok  " : "FAIL", what);
 }
+/* W1056: waitpid as lib/proc sees it (this executable's definition binds ahead of the C library's). While hold_reaps > 0, a
+ * WNOHANG wait for a child that HAS exited answers 0 — the zombie exists and the caller cannot reap it yet, which is what a
+ * ptracer holding it does (kernel/exit.c wait_consider_task: "a zombie ptracee is only visible to its ptracer"; measured
+ * under suite_stamp's strace, W1056). Each such answer uses one hold; otherwise the real wait4. */
+static int hold_reaps;
+pid_t waitpid(pid_t pid, int *st, int opt);
+pid_t waitpid(pid_t pid, int *st, int opt)
+{
+	if (hold_reaps > 0 && (opt & WNOHANG) && pid > 0) {
+		siginfo_t si;
+		memset(&si, 0, sizeof si);
+		if (waitid(P_PID, (id_t)pid, &si, WEXITED | WNOHANG | WNOWAIT) == 0 && si.si_pid == pid) {
+			hold_reaps--;
+			return 0;
+		}
+	}
+	return (pid_t)syscall(SYS_wait4, pid, st, opt, NULL);
+}
+
 static double now_ms(void)
 {
 	struct timespec t;
@@ -130,6 +153,32 @@ static void *body(void *arg)
 	close(p[0]);
 	expect(proc_spawn(a1, NULL, NULL, &(struct proc_opt){ .nkeep = 1 }) == -EINVAL,
 	       "opt.nkeep without opt.keep: -EINVAL, nothing started");
+	/* 5. W1056 (TASKS #677) the back-off sleeps of proc_wait, per path: the child lives 200 ms. 0: the pidfd wait — none while
+	 * it runs (after its exit only a tracer's reap: suite_stamp's strace can hold it, so those are allowed and counted apart);
+	 * 1: the same with the zombie held for 6 WNOHANG waits — the sleeps that follow are ALL after the exit report, and the
+	 * holds were used; 2: the forced fallback — its 1-20 ms loop, and no sleep attributed to an exit report */
+	const char *const a5[] = { "./fake_child", "0.2", NULL };
+	static const char *const what5[] = {
+		"the pidfd wait: no back-off sleep while the child runs",
+		"the pidfd wait, a zombie not reapable yet (a tracer holds it): every back-off sleep is after the exit report",
+		"the back-off fallback: its 1-20 ms loop, no sleep attributed to an exit report",
+	};
+	for (int mode = 0; mode < 3; mode++) {
+		char w5[256];
+		proc_wait_pidfd_set(mode != 2);
+		hold_reaps = mode == 1 ? 6 : 0;
+		u32 s0 = proc_wait_backoff_sleeps(), x0 = proc_wait_backoff_sleeps_exited();
+		struct proc_io q = { PROC_NULL, PROC_NULL, PROC_NULL };
+		pid = proc_spawn(a5, NULL, &q, NULL);
+		st = pid > 0 ? proc_wait(pid, 5000) : pid;
+		u32 ns = proc_wait_backoff_sleeps() - s0, nx = proc_wait_backoff_sleeps_exited() - x0;
+		bool ok5 = pid > 0 && st >= 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0 && nx <= ns;
+		ok5 = ok5 && (mode == 0 ? ns - nx == 0 : mode == 1 ? nx >= 1 && ns - nx == 0 && hold_reaps == 0 : ns > 5 && nx == 0);
+		snprintf(w5, sizeof w5, "%s (%u while it ran, %u after its exit, %d holds left)", what5[mode], ns - nx, nx, hold_reaps);
+		expect(ok5, w5);
+		hold_reaps = 0;
+	}
+	proc_wait_pidfd_set(true);
 	return NULL;
 }
 

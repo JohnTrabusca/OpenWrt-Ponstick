@@ -1,12 +1,18 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* ag_events.c — `omng agent events` and `omng agent trace` (ag.h; W947 §3.3).
+/* ag_events.c — `omng agent events`, `omng agent trace` and `omng agent live` (ag.h; W947 §3.3).
  *
  * events: ONE timeline, derived at the call from what the unit already keeps (no new recorder):
- *   ploam / alarm / link / optic   omci_ngd's rings (events.json, ≤ 32 entries each, this boot)
+ *   drop                           the frozen drop records (drops.json, omci_ngd, TASKS #701): one per exit from O5 / host-link
+ *                                  drop, its summary; the record itself (its window's messages and samples) = get doc:drops
+ *   ploam / alarm / link / optic   omci_ngd's rings (events.json, ≤ 32 entries each, this boot): ploam = the O-state timeline
+ *   ploam_msg                      the PLOAM MESSAGES (events.json ploam[] + ploam_kept[]: Deactivate_ONU-ID, Assign_ONU-ID, …).
+ *                                  TASKS #702 item 2: the diagnose table sent an agent to `--kinds ploam` for them, which holds the
+ *                                  O-states only; ploam_kept = the messages the 48-entry ring pushed out near a state change
  *   mib_reset / mib_upload         the OLT's MIB reset / MIB upload requests, from omcid's OMCI recording (omci.log)
  *   refused                        omcid's answers with a result other than 0 (class, action, result), a burst of the same
  *                                  (class, action, result) within 2 s coalesced into one event with its count
- *   omcid_start                    omcid's start (its document's envelope: the start of the process that wrote it)
+ *   omcid_start                    the RUNNING omcid's start: omcid.json start.mono_ms, stored once when it started (item 7: it was
+ *                                  updated_s - uptime_s, two whole seconds of each rewrite — the event moved 27000 -> 26000)
  *   agent                          this API's experiments, actions and commands (history.jsonl + the open one): `record`
  *                                  experiment / action / run, `phase` started / joined / closed (an experiment) or done (an
  *                                  action, a command) — one event per phase, each at the monotonic time the journal stamped
@@ -14,20 +20,30 @@
  * EVENTS ARE STABLE RECORDS (W1001 F6): one `kind` member (a source's own `kind` — the alarm and link rings' — is renamed `type`),
  * a time read from what the source stored (never re-computed at the read: an agent record's t_ms was the wall clock's age
  * subtracted from the uptime, so it moved on every read and a cursor re-delivered it), and a phase once written never changes
- * (an experiment's start stays an event after it closes; its close is a second event).
+ * (an experiment's start stays an event after it closes; its close is a second event). `wall` beside t_ms is the moment on the
+ * wall clock through THIS call's offset (ag_wall, item 5): no part of the event's identity — the cursor is t_ms.
  * Time: t_ms = CLOCK_MONOTONIC ms of this boot (the clock events.json and the recording use). The CURSOR is
- * "<boot8>.<t_ms>.<k>": the boot id's first 8 characters, the time, the event's rank among events of the same time. A cursor of
- * another boot answers from this boot's first event with boot_changed true. `lost` names the rings that dropped entries newer
- * than the cursor before this read (their newest 32 are kept): read `state` then.
+ * "<boot8>.<t_ms>.<k>": the boot id's first 8 characters, the time, the event's rank among events of the same time — so BOOT8.T.0
+ * starts at moment T. A cursor of another boot answers from this boot's first event with boot_changed true.
+ * EVERY LOSS IS SAID (item 3: `lost:[]` while the link ring had dropped 1864 entries — the old test needed a cursor, and
+ * `--since 0` is none, and it guessed from a full ring instead of reading the counters): lost[] = one row per asked kind whose
+ * source dropped entries the window (cursor .. now) reaches — {kind, source, dropped (entries of that source; null = not
+ * counted), from_t_ms (its oldest entry still held: before it the source has gaps)}, from the sources' own counters
+ * (events.json lost{}, the recording's written - held).
  * --wait S (≤ 25: inside rpcd's 30-s bound) returns as soon as an event newer than the cursor exists, else an empty list at S;
- * the sources' files are stat()ed every 500 ms and re-read only when one changed.
- * trace: omcid's OMCI recording itself through the recorder's own decoder (src/trace/trace_dec.h), with a wait. */
+ * the sources' files are stat()ed every 500 ms and re-read only when one changed. A reply stops below AG_REPLY_MAX (more true).
+ * trace: omcid's OMCI recording itself through the recorder's own decoder (src/trace/trace_dec.h), with a wait. A reply stops
+ *        below AG_REPLY_MAX with more true and next_seq to continue (item 4: a 2000-record reply was too large for the HTTP
+ *        door's ubus message and came back as result [0] with nothing); --from-ms T starts at a moment, not a record number.
+ * live:  omci_ngd's SLOW ring (one sample a minute, 24 h: traffic, light, the PON state, errors, alarms — item 9) read with
+ *        `ubus call omci_ngd live` and watch false (a read: the 1-s sampling a page starts is not started). */
 #define _GNU_SOURCE
 #include "ag.h"
 #include "trace_dec.h"
 #include "io/io.h"
 #include "mono/mono.h"
 #include "parse/parse.h"
+#include "proc/proc.h"
 #include "../common/omng_status.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -38,6 +54,7 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #define EV_MAX 2048
 struct ev {
@@ -47,14 +64,15 @@ struct ev {
 	u32 off, len;           /* the event's extra JSON members (",\"x\":…") in g_extra */
 	u32 count;              /* refused: the burst's answers (0: no count member) */
 };
-enum { K_BOOT, K_PLOAM, K_ALARM, K_LINK, K_OPTIC, K_MIB_RESET, K_MIB_UPLOAD, K_REFUSED, K_OMCID, K_AGENT, K_N };
-static const char *const KIND[K_N] = { "boot", "ploam", "alarm", "link", "optic", "mib_reset", "mib_upload", "refused",
-				       "omcid_start", "agent" };
+enum { K_BOOT, K_PLOAM, K_PLOAM_MSG, K_ALARM, K_LINK, K_OPTIC, K_DROP, K_MIB_RESET, K_MIB_UPLOAD, K_REFUSED, K_OMCID, K_AGENT,
+       K_N };
+static const char *const KIND[K_N] = { "boot", "ploam", "ploam_msg", "alarm", "link", "optic", "drop", "mib_reset", "mib_upload",
+				       "refused", "omcid_start", "agent" };
 static struct ev g_ev[EV_MAX];
 static u32 g_nev;
-static char g_extra[256 * 1024];
+static char g_extra[384 * 1024];
 static strbuf g_x;
-static char g_lost[128];
+static char g_lost[2048];
 
 static struct ev *add(u64 t, u8 kind)
 {
@@ -73,29 +91,36 @@ static void done(struct ev *e)
 	if (e) e->len = g_x.len - e->off;
 }
 
-static void lost_add(const char *ring)
+/* one loss row: kind's source dropped `dropped` entries (< 0: not counted); from_ms = its oldest entry still held */
+static void lost_add(u8 kind, const char *source, s64 dropped, u64 from_ms)
 {
-	if (g_lost[0]) strlcat(g_lost, ",", sizeof g_lost);
-	strlcat(g_lost, "\"", sizeof g_lost);
-	strlcat(g_lost, ring, sizeof g_lost);
-	strlcat(g_lost, "\"", sizeof g_lost);
+	char row[192], d[24];
+	if (dropped < 0) strlcpy(d, "null", sizeof d);
+	else snprintf(d, sizeof d, "%lld", (long long)dropped);
+	snprintf(row, sizeof row, "%s{\"kind\":\"%s\",\"source\":\"%s\",\"dropped\":%s,\"from_t_ms\":%llu}", g_lost[0] ? "," : "",
+		 KIND[kind], source, d, (unsigned long long)from_ms);
+	strlcat(g_lost, row, sizeof g_lost);
+}
+
+/* the window (cursor .. now) reaches before a source's oldest held entry: from the start, or a cursor older than it */
+static bool reaches(bool from_start, u64 since_t, u64 oldest)
+{
+	return from_start || oldest == UINT64_MAX || since_t < oldest;
 }
 
 /* --------------------------------------------------------------------------------------------- events.json (omci_ngd) */
 static struct ag_fbuf g_evdoc;
 
-static void ring(struct jv d, const char *path, const char *name, u8 kind, u64 since_t, u32 cap)
+/* one ring's entries as events; *oldest = its oldest entry's time (UINT64_MAX: none) */
+static void ring(struct jv d, const char *path, u8 kind, u64 *oldest)
 {
 	struct jv arr, e, v;
 	struct jit it;
-	u64 oldest = (u64)-1;
-	u32 n = 0;
 	if (!jv_get(d, path, &arr) || !jit_start(arr, &it)) return;
 	while (jit_next(&it, NULL, &e)) {
 		s64 t = jv_get_s64(e, "mono_ms", -1);
 		if (t < 0) continue;
-		n++;
-		if ((u64)t < oldest) oldest = (u64)t;
+		if ((u64)t < *oldest) *oldest = (u64)t;
 		struct ev *x = add((u64)t, kind);
 		if (!x) return;
 		struct jit it2;
@@ -116,19 +141,62 @@ static void ring(struct jv d, const char *path, const char *name, u8 kind, u64 s
 			}
 		done(x);
 	}
-	/* a full ring whose oldest entry is newer than the cursor: entries between were dropped */
-	if (n >= cap && since_t && oldest > since_t) lost_add(name);
 }
 
-static void read_ngd(u64 since_t)
+/* the rings, and what each LOST: its own counter (lost{}: entries pushed out of the full ring since omci_ngd started) */
+static void read_ngd(u64 since_t, bool from_start, u32 kinds)
 {
-	struct jv d = jv_file_grow(ag_p(AG_D_EVENTS), &g_evdoc), lost;
+	static const struct { const char *path, *lost, *source; u8 kind; } R[] = {
+		{ "ngd_events.timeline", "ngd_events.lost.timeline", "timeline", K_PLOAM },
+		{ "ngd_events.alarms", "ngd_events.lost.alarms", "alarms", K_ALARM },
+		{ "ngd_events.link", "ngd_events.lost.link", "link", K_LINK },
+		{ "ngd_events.optic_states", "ngd_events.lost.optic_states", "optic_states", K_OPTIC },
+	};
+	struct jv d = jv_file_grow(ag_p(AG_D_EVENTS), &g_evdoc), v;
 	if (!d.n) return;
-	ring(d, "ngd_events.timeline", "ploam", K_PLOAM, since_t, 32);
-	ring(d, "ngd_events.alarms", "alarm", K_ALARM, since_t, 32);
-	ring(d, "ngd_events.link", "link", K_LINK, since_t, 32);
-	ring(d, "ngd_events.optic_states", "optic", K_OPTIC, since_t, 8);
-	(void)lost;
+	for (u32 i = 0; i < ARRAY_LEN(R); i++) {
+		u64 oldest = UINT64_MAX;
+		ring(d, R[i].path, R[i].kind, &oldest);
+		s64 n = jv_get_s64(d, R[i].lost, 0);
+		if (n > 0 && (kinds & (1u << R[i].kind)) && reaches(from_start, since_t, oldest))
+			lost_add(R[i].kind, R[i].source, n, oldest == UINT64_MAX ? 0 : oldest);
+	}
+	/* the PLOAM messages: the 48-entry ring + the entries it pushed out near a state change (ploam_kept). Gone for good: every
+	 * entry pushed out of the ring (lost.ploam) that ploam_kept does not hold now (never kept, or kept and pushed out of it) */
+	u64 oldest = UINT64_MAX, kept_oldest = UINT64_MAX;
+	ring(d, "ngd_events.ploam", K_PLOAM_MSG, &oldest);
+	ring(d, "ngd_events.ploam_kept", K_PLOAM_MSG, &kept_oldest);
+	s64 pushed = jv_get_s64(d, "ngd_events.lost.ploam", 0), held = jv_get(d, "ngd_events.ploam_kept", &v) ? (s64)jv_count(v) : 0;
+	if (pushed > held && (kinds & (1u << K_PLOAM_MSG)) && reaches(from_start, since_t, oldest))
+		lost_add(K_PLOAM_MSG, "ploam", pushed - held, oldest == UINT64_MAX ? 0 : oldest);
+}
+
+/* THE DROP RECORDS (TASKS #701 / #702, W1097's drops.json, written by omci_ngd: one frozen record per exit from O5 or host-link
+ * drop, the newest kept apart from every ring): one `drop` event per record at its mono_ms, its SCALAR members (id, state,
+ * trigger, from, to, exits, …) — the record's lists (the PLOAM messages, alarms, OMCI, samples of its window) are get doc:drops.
+ * The record's own `wall` is the writer's mapping; the event's is this call's (as every event's) */
+static void read_drops(void)
+{
+	static struct ag_fbuf db;
+	struct jv d = jv_file_grow(ag_p(AG_D_DROPS), &db), arr, e, k, v;
+	struct jit it, im;
+	if (!d.n || !jv_get(d, "drops.records", &arr) || !jit_start(arr, &it)) return;
+	while (jit_next(&it, NULL, &e)) {
+		s64 t = jv_get_s64(e, "mono_ms", -1);
+		struct ev *x;
+		if (t < 0 || !(x = add((u64)t, K_DROP))) continue;
+		if (jit_start(e, &im))
+			while (jit_next(&im, &k, &v)) {
+				if ((k.n == 9 && !memcmp(k.p, "\"mono_ms\"", 9)) || (k.n == 6 && !memcmp(k.p, "\"wall\"", 6)) || jv_is(v, '[') ||
+				    jv_is(v, '{'))
+					continue;
+				sb_putc(&g_x, ',');
+				sb_putn(&g_x, k.p, k.n);
+				sb_putc(&g_x, ':');
+				jv_put(&g_x, v);
+			}
+		done(x);
+	}
 }
 
 /* --------------------------------------------------------------------------------------------------- the recording */
@@ -181,7 +249,12 @@ static void rec_close(struct rec_map *m)
 	munmap(m->map, m->size);
 }
 
-static void read_recording(void)
+static u64 rec_t(const struct trc_rec *r)
+{
+	return (u64)r->clock_s * 1000u + r->ms;
+}
+
+static void read_recording(u64 since_t, bool from_start, u32 kinds)
 {
 	struct rec_map m;
 	struct trc_src src;
@@ -190,14 +263,15 @@ static void read_recording(void)
 	trc_select(&src, false, 0, 0);
 	struct ev *burst = NULL;
 	u32 b_cls = 0, b_act = 0, b_res = 0;
-	u64 b_t = 0;
+	u64 b_t = 0, oldest = UINT64_MAX;
 	for (u32 i = src.lo; i < src.hi; i++) {
 		trc_get(&src, i, &g_rec);
+		u64 t = rec_t(&g_rec);
+		if (t < oldest) oldest = t;
 		if (g_rec.len < 8) continue;
 		const u8 *b = g_rec.msg;
 		u32 mt = b[2], action = mt & 0x1fu, cls = (u32)b[4] << 8 | b[5], inst = (u32)b[6] << 8 | b[7];
 		bool ext = b[3] == 0x0b, down = g_rec.dir == 0;
-		u64 t = (u64)g_rec.clock_s * 1000u + g_rec.ms;
 		/* trace_dec's direction: OMIO_DIR_DOWN 0 (OLT -> ONU), OMIO_DIR_UP 1 */
 		if (down && (mt & 0x40) && action == 15) {
 			struct ev *e = add(t, K_MIB_RESET);
@@ -236,20 +310,53 @@ static void read_recording(void)
 		}
 	}
 	rec_close(&m);
+	/* the recording keeps its newest records: written - held were overwritten, and the events they held with them */
+	if (inf.head > inf.held && reaches(from_start, since_t, oldest))
+		for (u8 k = K_MIB_RESET; k <= K_REFUSED; k++)
+			if (kinds & (1u << k)) lost_add(k, "recording", (s64)(inf.head - inf.held), oldest == UINT64_MAX ? 0 : oldest);
+}
+
+/* TASKS #712: the OLT's MIB reset requests the recording holds in [from_ms, to_ms) — the revert timer's rate BEFORE a change
+ * (ag_timer.c). -1 when the recording cannot be read; *complete = it reaches back to from_ms (else the count is a lower bound:
+ * the ring kept only its newest records) */
+s32 ag_rec_olt_resets(u64 from_ms, u64 to_ms, bool *complete)
+{
+	struct rec_map m;
+	struct trc_src src;
+	struct trc_info inf;
+	*complete = false;
+	if (rec_open(&m, &src, &inf)) return -1;
+	trc_select(&src, false, 0, 0);
+	u64 oldest = UINT64_MAX;
+	s32 n = 0;
+	for (u32 i = src.lo; i < src.hi; i++) {
+		trc_get(&src, i, &g_rec);
+		u64 t = rec_t(&g_rec);
+		if (t < oldest) oldest = t;
+		if (g_rec.len < 8 || g_rec.dir != 0 || t < from_ms || t >= to_ms) continue;
+		if ((g_rec.msg[2] & 0x40) && (g_rec.msg[2] & 0x1fu) == 15) n++;
+	}
+	rec_close(&m);
+	/* (a ring that never wrapped holds everything since omcid started: complete whatever its oldest record) */
+	*complete = inf.head <= inf.held || oldest <= from_ms;
+	return n;
 }
 
 /* ------------------------------------------------------------------------------------- omcid, agent, boot */
 static char g_tmp[64 * 1024];
 
-static void read_omcid(u64 up)
+/* the running omcid's start, at the moment it stored (start.mono_ms). An omcid that started again this boot (start kind restart /
+ * respawn) had predecessors whose starts nothing keeps: said in lost[] (not counted) */
+static void read_omcid(u64 up, u64 since_t, bool from_start, u32 kinds)
 {
 	static struct ag_fbuf ob;
 	struct jv d = jv_file_grow(ag_p(AG_D_OMCID), &ob);
-	s64 upd = jv_get_s64(d, "updated_s", -1), own = jv_get_s64(d, "uptime_s", -1);
-	if (upd < 0 || own < 0 || upd < own || (u64)(upd - own) * 1000u > up) return;
-	struct ev *e = add((u64)(upd - own) * 1000u, K_OMCID);
+	s64 t = jv_get_s64(d, "omcid.start.mono_ms", -1);
+	if (t < 0 || (u64)t > up) return;
+	struct ev *e = add((u64)t, K_OMCID);
 	if (!e) return;
 	struct jv v;
+	char kind[16] = "";
 	sb_printf(&g_x, ",\"pid\":%lld,\"start\":", (long long)jv_get_s64(d, "pid", 0));
 	if (jv_get(d, "omcid.start.kind", &v)) jv_put(&g_x, v); else sb_puts(&g_x, "null");
 	sb_puts(&g_x, ",\"mib_loaded\":");
@@ -258,6 +365,9 @@ static void read_omcid(u64 up)
 	if (jv_get(d, "omcid.mib.error", &v)) jv_put(&g_x, v); else sb_puts(&g_x, "null");
 	sb_printf(&g_x, ",\"running\":%s", ag_pid_alive(jv_get_s64(d, "pid", 0)) ? "true" : "false");
 	done(e);
+	if (jv_get_str(d, "omcid.start.kind", kind, sizeof kind) && !str_eq(kind, "boot") && (kinds & (1u << K_OMCID)) &&
+	    reaches(from_start, since_t, (u64)t))
+		lost_add(K_OMCID, "omcid.json", -1, (u64)t);
 }
 
 /* one agent event at the monotonic time the journal stored (<stamp>_up_ms) when its boot (<stamp>_boot) is this one; false: not
@@ -360,17 +470,19 @@ static int cmp_ev(const void *a, const void *b)
 	return x->off < y->off ? -1 : x->off > y->off;
 }
 
-static void collect(u64 since_t, u64 up, const char *boot8, u32 kinds)
+/* every source (a rank — the cursor's k — counts the same set whatever --kinds says); lost[] for the asked kinds */
+static void collect(u64 since_t, bool from_start, u64 up, const char *boot8, u32 kinds)
 {
 	g_nev = 0;
 	g_lost[0] = 0;
 	sb_init(&g_x, g_extra, sizeof g_extra);
 	struct ev *b = add(0, K_BOOT);
 	done(b);
-	if (kinds & (1u << K_PLOAM | 1u << K_ALARM | 1u << K_LINK | 1u << K_OPTIC)) read_ngd(since_t);
-	if (kinds & (1u << K_MIB_RESET | 1u << K_MIB_UPLOAD | 1u << K_REFUSED)) read_recording();
-	if (kinds & (1u << K_OMCID)) read_omcid(up);
-	if (kinds & (1u << K_AGENT)) read_agent(up, boot8);
+	read_ngd(since_t, from_start, kinds);
+	read_drops();
+	read_recording(since_t, from_start, kinds);
+	read_omcid(up, since_t, from_start, kinds);
+	read_agent(up, boot8);
 	qsort(g_ev, g_nev, sizeof g_ev[0], cmp_ev);
 	for (u32 i = 0; i < g_nev; i++) g_ev[i].k = (i && g_ev[i - 1].t == g_ev[i].t) ? g_ev[i - 1].k + 1 : 0;
 }
@@ -378,7 +490,7 @@ static void collect(u64 since_t, u64 up, const char *boot8, u32 kinds)
 /* the sources' identity: a change of any re-reads them (the long-poll) */
 static u64 sources_sig(void)
 {
-	static const char *const f[] = { AG_D_EVENTS, AG_OMCI_LOG, AG_D_OMCID, AG_HISTORY, AG_HISTORY1, AG_OPEN };
+	static const char *const f[] = { AG_D_EVENTS, AG_D_DROPS, AG_OMCI_LOG, AG_D_OMCID, AG_HISTORY, AG_HISTORY1, AG_OPEN };
 	u64 h = 1469598103934665603ULL;
 	for (u32 i = 0; i < ARRAY_LEN(f); i++) {
 		struct stat st;
@@ -409,6 +521,28 @@ static bool parse_cursor(const char *c, char *boot8, u64 *t, u32 *k)
 	return true;
 }
 
+/* --from-ms T: a moment of this boot in ms (the t_ms axis; a text option, as the uptime passes 2^32 ms after 49.7 days). false =
+ * not a number (the refusal printed, *rc set) */
+static bool from_ms_of(const struct ag_args *pa, bool json, u64 *out, int *rc)
+{
+	const char *s = ag_str(pa, "--from-ms");
+	*out = 0;
+	if (!s) return true;
+	if (parse_u64_full(s, 10, out)) {
+		*rc = ag_fail(AG_USAGE, json, "usage", "--from-ms takes a moment of this boot in ms (the t_ms of events), not %s", s);
+		return false;
+	}
+	return true;
+}
+
+/* sb's text is a JSON object closed by '}': replace that '}' with ,"wall":…} */
+static void close_with_wall(strbuf *sb, u64 t_ms)
+{
+	if (sb->len && sb->buf[sb->len - 1] == '}') sb->len--;
+	ag_put_wall(sb, t_ms);
+	sb_putc(sb, '}');
+}
+
 int ag_events(int argc, char **argv)
 {
 	struct ag_args pa;
@@ -424,8 +558,8 @@ int ag_events(int argc, char **argv)
 		for (char *save = NULL, *t = strtok_r(b, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
 			u32 k;
 			for (k = 0; k < K_N && !str_eq(t, KIND[k]); k++) {}
-			if (k == K_N) return ag_fail(AG_USAGE, json, "usage", "unknown event kind '%s' (boot ploam alarm link optic "
-						     "mib_reset mib_upload refused omcid_start agent)", t);
+			if (k == K_N) return ag_fail(AG_USAGE, json, "usage", "unknown event kind '%s' (boot ploam ploam_msg alarm link optic "
+						     "drop mib_reset mib_upload refused omcid_start agent)", t);
 			kinds |= 1u << k;
 		}
 	}
@@ -434,7 +568,7 @@ int ag_events(int argc, char **argv)
 	u64 ct = 0;
 	u32 ck = 0;
 	if (!parse_cursor(since, cboot, &ct, &ck))
-		return ag_fail(AG_USAGE, json, "usage", "--since takes 0 or a cursor this verb returned, not %s", since);
+		return ag_fail(AG_USAGE, json, "usage", "--since takes 0 or a cursor this verb returned (BOOT8.T_MS.K), not %s", since);
 	ag_boot_id(boot, sizeof boot);
 	boot[8] = 0;
 	bool boot_changed = cboot[0] && strncmp(cboot, boot, 8);
@@ -446,7 +580,7 @@ int ag_events(int argc, char **argv)
 		u64 s2 = sources_sig();
 		if (s2 != sig) {
 			sig = s2;
-			collect(from_start ? 0 : ct, ag_uptime_ms(), boot, (1u << K_N) - 1u);   /* every source: a rank (the cursor's k) counts the same set whatever --kinds says */
+			collect(from_start ? 0 : ct, from_start, ag_uptime_ms(), boot, kinds);
 			for (first = 0; first < g_nev; first++) {
 				struct ev *e = &g_ev[first];
 				if (!(kinds & (1u << e->kind))) continue;
@@ -459,7 +593,7 @@ int ag_events(int argc, char **argv)
 		} else if (mono_ms() >= deadline) break;
 		mono_sleep_ms(500);
 	}
-	static char ob[400 * 1024];
+	static char ob[AG_REPLY_MAX + 64 * 1024];
 	strbuf sb;
 	sb_init(&sb, ob, sizeof ob);
 	u32 n = 0, i;
@@ -467,18 +601,21 @@ int ag_events(int argc, char **argv)
 	u32 lk = from_start ? 0 : ck;
 	bool more = false, have_last = !from_start;
 	ag_json_head(&sb, true, "events");
+	ag_json_clock(&sb);
 	sb_puts(&sb, ",\"boot\":");
 	omng_json_str(&sb, boot);
 	sb_printf(&sb, ",\"boot_changed\":%s,\"lost\":[%s],\"events\":[", boot_changed ? "true" : "false", g_lost);
 	for (i = first; i < g_nev; i++) {
 		struct ev *e = &g_ev[i];
 		if (!(kinds & (1u << e->kind))) continue;
-		if (n == max) { more = true; break; }
+		/* --max, and the reply's bound (an event is at most a few hundred bytes: the cursor continues after the last one) */
+		if (n == max || sb.len > AG_REPLY_MAX - 4096u) { more = true; break; }
 		if (n) sb_putc(&sb, ',');
 		sb_printf(&sb, "\n{\"t_ms\":%llu,\"kind\":\"%s\"", (unsigned long long)e->t, KIND[e->kind]);
 		sb_putn(&sb, g_extra + e->off, e->len);
 		if (e->count) sb_printf(&sb, ",\"count\":%u", e->count);
 		sb_putc(&sb, '}');
+		close_with_wall(&sb, e->t);
 		lt = e->t;
 		lk = e->k;
 		have_last = true;
@@ -492,13 +629,20 @@ int ag_events(int argc, char **argv)
 	sb_printf(&sb, ",\"more\":%s,\"count\":%u}\n", more ? "true" : "false", n);
 	if (!sb_ok(&sb)) return ag_fail(AG_REFUSED, json, "internal", "the events do not fit the answer buffer (use --max)");
 	if (json) return ag_out(&sb);
-	static char hb[400 * 1024];
+	static char hb[AG_REPLY_MAX + 64 * 1024];
 	strbuf h;
 	sb_init(&h, hb, sizeof hb);
-	struct jv d = jv_at(sb.buf, sb.buf + sb.len), arr, e;
+	struct jv d = jv_at(sb.buf, sb.buf + sb.len), arr, e, row;
 	struct jit it;
+	char w[48];
+	if (ag_wall(ag_uptime_ms(), w, sizeof w)) sb_printf(&h, "# now %s (uptime %llu ms)\n", w, (unsigned long long)ag_uptime_ms());
 	if (boot_changed) sb_puts(&h, "# the cursor is from another boot: this boot's events from its start\n");
-	if (g_lost[0]) sb_printf(&h, "# lost (a ring dropped entries newer than the cursor): %s\n", g_lost);
+	if (jv_get(d, "lost", &arr) && jit_start(arr, &it))
+		while (jit_next(&it, NULL, &row)) {
+			sb_puts(&h, "# lost: ");
+			sb_putn(&h, row.p, row.n);
+			sb_putc(&h, '\n');
+		}
 	if (jv_get(d, "events", &arr) && jit_start(arr, &it))
 		while (jit_next(&it, NULL, &e)) {
 			sb_putn(&h, e.p, e.n);
@@ -514,10 +658,14 @@ int ag_trace(int argc, char **argv)
 	struct ag_args pa;
 	int pr = ag_parse(argc, argv, &pa);
 	if (pr) return pr;
-	bool json = pa.json, since_set = ag_flag(&pa, "--since");
+	bool json = pa.json, since_set = ag_flag(&pa, "--since"), from_set = ag_flag(&pa, "--from-ms");
 	u32 since = ag_u32(&pa, "--since", 0), last = ag_u32(&pa, "--last", 0), wait = ag_u32(&pa, "--wait", 0);
+	u64 from_ms;
 	if (pa.npos) return ag_fail(AG_USAGE, json, "usage", "trace: unknown argument %s", pa.pos[0]);
-	if (!since_set && !last) last = 50;
+	if (!from_ms_of(&pa, json, &from_ms, &pr)) return pr;
+	if (from_set && (since_set || ag_flag(&pa, "--last")))
+		return ag_fail(AG_USAGE, json, "usage", "trace: --from-ms takes the place of --since and --last (one start)");
+	if (!since_set && !last && !from_set) last = 50;
 	u64 deadline = mono_ms() + (u64)wait * 1000u;
 	struct rec_map m;
 	struct trc_src src;
@@ -530,36 +678,269 @@ int ag_trace(int argc, char **argv)
 				return ag_fail(AG_NOTHING, json, "no-recording", "no OMCI recording to read (%s): is omcid running, and is "
 					       "gpon.onu.omci_record on?", AG_OMCI_LOG);
 		} else {
-			trc_select(&src, since_set, since, last);
+			trc_select(&src, since_set, since, from_set ? 0 : last);
+			if (from_set) {                      /* the first record at or after the moment (the records are in time order) */
+				while (src.lo < src.hi) {
+					trc_get(&src, src.lo, &g_rec);
+					if (rec_t(&g_rec) >= from_ms) break;
+					src.lo++;
+				}
+			}
 			if (src.hi > src.lo || mono_ms() >= deadline) break;
 			rec_close(&m);
 		}
 		mono_sleep_ms(500);
 	}
-	static char ob[1024 * 1024];
+	static char ob[AG_REPLY_MAX + 128 * 1024];
 	strbuf sb;
 	sb_init(&sb, ob, sizeof ob);
-	u32 next = since;
+	u32 next = since, n = 0;
+	bool more = false;
 	if (json) {
 		ag_json_head(&sb, true, "trace");
+		ag_json_clock(&sb);
 		sb_printf(&sb, ",\"recording\":{\"enabled\":%s,\"written\":%u,\"held\":%u},\"records\":[", inf.enabled ? "true" : "false",
 			  inf.head, inf.held);
 	}
 	for (u32 i = src.lo; i < src.hi; i++) {
+		/* THE REPLY IS BOUNDED (item 4): below AG_REPLY_MAX, then more true; the caller continues with --since next_seq */
+		if (sb.len > AG_REPLY_MAX - 8192u) { more = true; break; }
 		trc_get(&src, i, &g_rec);
 		if (json) {
 			if (i > src.lo) sb_putc(&sb, ',');
 			sb_putc(&sb, '\n');
 			trc_json(&sb, &g_rec);
+			close_with_wall(&sb, rec_t(&g_rec));
 		} else trc_text(&sb, &g_rec);
 		if (g_rec.seq > next) next = g_rec.seq;
-		if (sb.len > sizeof ob - 64 * 1024) {
-			/* the answer is bounded: the caller continues with --since next_seq */
-			break;
-		}
+		n++;
 	}
 	rec_close(&m);
-	if (json) sb_printf(&sb, "],\"next_seq\":%u}\n", next);
-	else sb_printf(&sb, "# next: omng agent trace --since %u%s\n", next, inf.enabled ? "" : " (the recording is off)");
+	if (!sb_ok(&sb)) return ag_fail(AG_REFUSED, json, "internal", "the records do not fit the answer buffer");
+	if (json) sb_printf(&sb, "],\"next_seq\":%u,\"more\":%s,\"count\":%u}\n", next, more ? "true" : "false", n);
+	else sb_printf(&sb, "# next: omng agent trace --since %u%s%s\n", next, more ? " (more: the reply was full)" : "",
+		       inf.enabled ? "" : " (the recording is off)");
 	return ag_out(&sb);
+}
+
+/* ----------------------------------------------------------------------------------------------------------------- live */
+/* THE MINUTE HISTORY (TASKS #702 item 9; W1093 found a router stall's footprint there — router -> module 6.5 -> 1 Mb/s): omci_ngd's
+ * SLOW ring, one sample per minute for 24 h (status_schema live_slow: the metric ids). A page of it per `ubus call omci_ngd live`
+ * (192 samples at most), its documents JSON strings in docs[] (the FAST one first, then the SLOW one: "slow": true). watch false:
+ * a read never starts the 1-s sampling a LuCI page starts. The sample numbers (seq) count from omci_ngd's start; a sample's time
+ * is t_ms (this boot's CLOCK_MONOTONIC ms), its wall time through this call's offset. */
+#define LV_PAGE_MAX 192u
+#define LV_SAMPLES (1440u + LV_PAGE_MAX)
+#define LV_COLS 80u
+static char g_ub[512 * 1024];
+static char g_doc[320 * 1024];
+static u64 g_lt[LV_SAMPLES];
+static u32 g_lseq[LV_SAMPLES];
+static u32 g_ln;
+struct lv_col { char id[48]; strbuf v; };
+static struct lv_col g_col[LV_COLS];
+static u32 g_ncol;
+static char g_colmem[LV_COLS][24 * 1024];
+
+/* one ubus call: the SLOW samples after slow_since. 0 and the ring's newest seq / held count, or the rc already printed */
+static int lv_call(u32 slow_since, bool json, u32 *slow_seq, struct jv *slow_doc)
+{
+	char args[160];
+	/* since 2^32-1 = past every FAST sample: the FAST document comes as its newest one only (the smallest the method gives) */
+	snprintf(args, sizeof args, "{\"since\":4294967295,\"slow\":true,\"slow_since\":%u,\"watch\":false}", slow_since);
+	const char *av[] = { ag_p(AG_UBUS), "-t", "10", "call", "omci_ngd", "live", args, NULL };
+	int st = 0;
+	bool trunc = false;
+	long n = proc_capture_ex(av, NULL, PROC_NULL, g_ub, sizeof g_ub - 1, 20000, &st, &trunc);
+	g_ub[n > 0 ? n : 0] = 0;
+	if (n <= 0 || !WIFEXITED(st) || WEXITSTATUS(st) || trunc)
+		return ag_fail(AG_NOTHING, json, "no-sampler", "omci_ngd's live sampler did not answer (ubus %s): is omci_ngd running?",
+			       n <= 0 ? "gave nothing" : trunc ? "answered more than this reader holds" : "failed");
+	struct jv r = jv_at(g_ub, g_ub + n), docs, d;
+	struct jit it;
+	*slow_seq = (u32)jv_get_s64(r, "slow_seq", 0);
+	slow_doc->p = NULL;
+	slow_doc->n = 0;
+	if (!jv_get(r, "docs", &docs) || !jit_start(docs, &it))
+		return ag_fail(AG_REFUSED, json, "internal", "omci_ngd's live answer has no documents");
+	while (jit_next(&it, NULL, &d)) {
+		if (!jv_str(d, g_doc, sizeof g_doc)) continue;
+		struct jv x = jv_at(g_doc, g_doc + strlen(g_doc)), tool;
+		char tn[24];
+		if (jv_get(x, "tool", &tool) && jv_str(tool, tn, sizeof tn) && str_eq(tn, "live_slow")) {
+			*slow_doc = x;
+			return 0;
+		}
+	}
+	return 0;                                          /* (no SLOW document: the ring is empty) */
+}
+
+/* the metric is asked: no --metrics, or one of its comma words is the id or (ending in '.') its prefix */
+static bool lv_wanted(const char *id, const char *list)
+{
+	if (!list || !list[0]) return true;
+	size_t il = strlen(id);
+	for (const char *p = list; *p;) {
+		const char *c = strchr(p, ',');
+		size_t l = c ? (size_t)(c - p) : strlen(p);
+		if (l && ((l == il && !memcmp(p, id, l)) || (p[l - 1] == '.' && l <= il && !memcmp(p, id, l)))) return true;
+		p += l + (c ? 1 : 0);
+	}
+	return false;
+}
+
+static struct lv_col *lv_col(const char *id)
+{
+	for (u32 c = 0; c < g_ncol; c++)
+		if (str_eq(g_col[c].id, id)) return &g_col[c];
+	if (g_ncol == LV_COLS) return NULL;
+	struct lv_col *c = &g_col[g_ncol];
+	strlcpy(c->id, id, sizeof c->id);
+	sb_init(&c->v, g_colmem[g_ncol], sizeof g_colmem[0]);
+	g_ncol++;
+	return c;
+}
+
+/* a column holds a value per sample: pad it with nulls to n (a metric absent from a page) */
+static void lv_pad(struct lv_col *c, u32 n)
+{
+	u32 have = c->v.len ? 1u : 0u;
+	for (const char *p = c->v.buf; p < c->v.buf + c->v.len; p++) have += *p == ',';
+	for (; have < n; have++) {
+		if (c->v.len) sb_putc(&c->v, ',');
+		sb_puts(&c->v, "null");
+	}
+}
+
+/* the samples of one SLOW document with seq > after (and t >= from_ms), at most `limit` in all, into the columns */
+static void lv_take(struct jv doc, u32 after, u64 from_ms, const char *metrics, u32 limit)
+{
+	struct jv t, m, k, col, x;
+	struct jit it, ic, ix;
+	s64 dseq = jv_get_s64(doc, "live_slow.seq", -1);
+	if (dseq < 0 || !jv_get(doc, "live_slow.t", &t) || !jv_get(doc, "live_slow.m", &m)) return;
+	u32 nt = jv_count(t), first = (u32)dseq - nt + 1u, base = g_ln;
+	bool take[LV_PAGE_MAX * 2];
+	u32 k0 = 0;
+	if (jit_start(t, &it))
+		for (u32 i = 0; jit_next(&it, NULL, &x) && i < ARRAY_LEN(take); i++) {
+			s64 tv;
+			u32 sq = first + i;
+			take[i] = jv_s64(x, &tv) && sq > after && (u64)tv >= from_ms && g_ln < LV_SAMPLES && g_ln < limit;
+			if (take[i]) { g_lt[g_ln] = (u64)tv; g_lseq[g_ln] = sq; g_ln++; }
+			k0++;
+		}
+	char id[64];
+	if (!jit_start(m, &ic)) return;
+	while (jit_next(&ic, &k, &col)) {
+		if (!jv_str(k, id, sizeof id) || !lv_wanted(id, metrics)) continue;
+		struct lv_col *c = lv_col(id);
+		if (!c || !jit_start(col, &ix)) continue;
+		lv_pad(c, base);                              /* (a column that first appears on a later page: nulls before it) */
+		for (u32 i = 0; i < k0 && jit_next(&ix, NULL, &x); i++)
+			if (take[i]) {
+				if (c->v.len) sb_putc(&c->v, ',');
+				sb_putn(&c->v, x.p, x.n);
+			}
+	}
+}
+
+int ag_live(int argc, char **argv)
+{
+	struct ag_args pa;
+	int pr = ag_parse(argc, argv, &pa);
+	if (pr) return pr;
+	bool json = pa.json, since_set = ag_flag(&pa, "--since"), from_set = ag_flag(&pa, "--from-ms"), last_set = ag_flag(&pa, "--last");
+	u32 since = ag_u32(&pa, "--since", 0), last = ag_u32(&pa, "--last", 60);
+	u64 from_ms;
+	const char *metrics = ag_str(&pa, "--metrics");
+	if (pa.npos) return ag_fail(AG_USAGE, json, "usage", "live: unknown argument %s", pa.pos[0]);
+	if (!from_ms_of(&pa, json, &from_ms, &pr)) return pr;
+	if ((since_set + from_set + last_set) > 1)
+		return ag_fail(AG_USAGE, json, "usage", "live: one start only (--since, --from-ms or --last)");
+	u32 seq = 0;
+	struct jv doc;
+	int r = lv_call(0xffffffffu, json, &seq, &doc);       /* the newest sample: the ring's seq */
+	if (r) return r;
+	u32 after = since;
+	if (!since_set && !from_set) after = seq > last ? seq - last : 0;
+	g_ln = 0;
+	g_ncol = 0;
+	/* the samples per answer: what fits AG_REPLY_MAX — a sample is ~ 10 bytes per column + its time and wall */
+	u32 per = 40u, cols = 0;
+	if (doc.n) {
+		struct jv m, k, v;
+		struct jit it;
+		char id[64];
+		if (jv_get(doc, "live_slow.m", &m) && jit_start(m, &it))
+			while (jit_next(&it, &k, &v)) if (jv_str(k, id, sizeof id) && lv_wanted(id, metrics)) cols++;
+	}
+	per += cols * 10u;
+	u32 limit = (AG_REPLY_MAX - 16384u) / per, cur = after;
+	if (limit > LV_SAMPLES) limit = LV_SAMPLES;
+	for (u32 page = 0; page < 16 && seq > cur && g_ln < limit; page++) {
+		r = lv_call(cur, json, &seq, &doc);
+		if (r) return r;
+		if (!doc.n) break;
+		lv_take(doc, cur, from_set ? from_ms : 0, metrics, limit);
+		s64 dseq = jv_get_s64(doc, "live_slow.seq", -1);
+		if (dseq <= (s64)cur) break;
+		cur = (u32)dseq;
+	}
+	/* next = the last sample given (nothing given: as far as the ring was read); more = the ring holds samples after it */
+	u32 next = g_ln ? g_lseq[g_ln - 1] : cur;
+	bool more = next < seq;
+	static char ob[AG_REPLY_MAX + 64 * 1024];
+	strbuf sb;
+	sb_init(&sb, ob, sizeof ob);
+	ag_json_head(&sb, true, "live");
+	ag_json_clock(&sb);
+	sb_printf(&sb, ",\"source\":\"omci_ngd SLOW ring\",\"newest_seq\":%u,\"samples\":%u,\"seq\":[", seq, g_ln);
+	for (u32 i = 0; i < g_ln; i++) sb_printf(&sb, i ? ",%u" : "%u", g_lseq[i]);
+	sb_puts(&sb, "],\"t_ms\":[");
+	for (u32 i = 0; i < g_ln; i++) sb_printf(&sb, i ? ",%llu" : "%llu", (unsigned long long)g_lt[i]);
+	sb_puts(&sb, "],\"wall\":[");
+	for (u32 i = 0; i < g_ln; i++) {
+		char w[40];
+		if (i) sb_putc(&sb, ',');
+		if (ag_wall(g_lt[i], w, sizeof w)) omng_json_str(&sb, w); else sb_puts(&sb, "null");
+	}
+	sb_puts(&sb, "],\"m\":{");
+	for (u32 c = 0; c < g_ncol; c++) {
+		lv_pad(&g_col[c], g_ln);
+		if (c) sb_putc(&sb, ',');
+		omng_json_str(&sb, g_col[c].id);
+		sb_puts(&sb, ":[");
+		sb_putn(&sb, g_col[c].v.buf, g_col[c].v.len);
+		sb_putc(&sb, ']');
+	}
+	sb_printf(&sb, "},\"next_seq\":%u,\"more\":%s}\n", next, more ? "true" : "false");
+	if (!sb_ok(&sb)) return ag_fail(AG_REFUSED, json, "internal", "the samples do not fit the answer (use --metrics)");
+	if (json) return ag_out(&sb);
+	/* the human form: a header line (the metric ids), then one line per sample: seq t_ms wall and each metric's value */
+	static char hb[AG_REPLY_MAX + 64 * 1024];
+	strbuf h;
+	sb_init(&h, hb, sizeof hb);
+	static const char *pos[LV_COLS];
+	sb_puts(&h, "# seq t_ms wall");
+	for (u32 c = 0; c < g_ncol; c++) {
+		sb_printf(&h, " %s", g_col[c].id);
+		sb_putc(&g_col[c].v, 0);                      /* (each column's values: "v,v,…", walked once below) */
+		pos[c] = g_col[c].v.buf;
+	}
+	sb_putc(&h, '\n');
+	for (u32 i = 0; i < g_ln; i++) {
+		char w[40];
+		sb_printf(&h, "%u %llu %s", g_lseq[i], (unsigned long long)g_lt[i], ag_wall(g_lt[i], w, sizeof w) ? w : "-");
+		for (u32 c = 0; c < g_ncol; c++) {
+			const char *p = pos[c], *e = p ? strchr(p, ',') : NULL;
+			size_t l = p ? (e ? (size_t)(e - p) : strlen(p)) : 0;
+			sb_putc(&h, ' ');
+			if (l) sb_putn(&h, p, (u32)l); else sb_putc(&h, '-');
+			pos[c] = e ? e + 1 : NULL;
+		}
+		sb_putc(&h, '\n');
+	}
+	sb_printf(&h, "# next: omng agent live --since %u%s\n", next, more ? " (more)" : "");
+	return ag_out(&h);
 }

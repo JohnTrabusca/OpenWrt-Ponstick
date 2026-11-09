@@ -4,7 +4,7 @@
   {
    "applied": false,
    "code": "omci.reset_loop",
-   "detail": "Each time, the OLT reads item 350 (attribute 7), and the module answers that it does not have it. It is a Huawei-specific item. Download the message recording and send it with a report, so support for it can be added.",
+   "detail": "Each time, the OLT reads item 350 (attribute 7), and the module answers that it does not have it. It is a Huawei-specific item. It also reads item 373 (attribute 14), and the module answers that it does not have it. Download the message recording and send it with a report, so support for it can be added.",
    "evidence": [
     {
      "code": "ev.reset_loop",
@@ -21,6 +21,7 @@
       "action": "get",
       "answer": "unknown_me",
       "answers": 4,
+      "basis": "check",
       "before_resets": 2,
       "class": 350,
       "mask": 512,
@@ -36,7 +37,36 @@
     "attributes": [
      7
     ],
+    "basis": "check",
     "before_resets": 2,
+    "check": [
+     {
+      "action": "get",
+      "answer": "unknown_me",
+      "attributes": [
+       14
+      ],
+      "class": 373,
+      "instance": 0,
+      "mask": 4,
+      "owner": "Huawei",
+      "result": 4,
+      "sends": 1
+     },
+     {
+      "action": "get",
+      "answer": "unknown_me",
+      "attributes": [
+       7
+      ],
+      "class": 350,
+      "instance": 0,
+      "mask": 512,
+      "owner": "Huawei",
+      "result": 4,
+      "sends": 1
+     }
+    ],
     "class": 350,
     "g988_name": null,
     "instance": 0,
@@ -65,7 +95,7 @@
   {
    "applied": false,
    "code": "me.unknown_class",
-   "detail": "It requested item 351. It is a Huawei-specific item. The module answers as the standard says: it does not have it. The service does not depend on it.",
+   "detail": "It requested item 351. It is a Huawei-specific item. The service does not depend on it.",
    "evidence": [
     {
      "code": "ev.unknown_me",
@@ -87,7 +117,8 @@
     "class": 351,
     "g988_name": null,
     "harmless": true,
-    "owner": "Huawei"
+    "owner": "Huawei",
+    "why": "other"
    },
    "fix": {
     "kind": "none",
@@ -100,52 +131,12 @@
    "id": "me.unknown_class_351",
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT requests a feature this module does not have."
-  },
-  {
-   "applied": false,
-   "code": "me.unknown_class",
-   "detail": "It requested item 373. It is a Huawei-specific item. The module answers as the standard says: it does not have it. The service does not depend on it.",
-   "evidence": [
-    {
-     "code": "ev.unknown_me",
-     "facts": {
-      "actions": [
-       "get"
-      ],
-      "answers": 2,
-      "class": 373
-     },
-     "text": "The module answered \"unknown item\" 2 times."
-    }
-   ],
-   "facts": {
-    "actions": [
-     "get"
-    ],
-    "answers": 2,
-    "class": 373,
-    "g988_name": null,
-    "harmless": true,
-    "owner": "Huawei"
-   },
-   "fix": {
-    "kind": "none",
-    "label": null,
-    "label_code": "fix.none",
-    "risk": null,
-    "tier": 0,
-    "tier_label": null
-   },
-   "id": "me.unknown_class_373",
-   "severity": "info",
-   "stage": "omci",
-   "text": "The OLT requests a feature this module does not have."
+   "text": "The module answered \"unknown item\" to a request of the OLT."
   },
   {
    "applied": false,
    "code": "omci.other_refused",
-   "detail": "These do not affect the internet service. The OLT keeps requesting counters and features this module does not have, and the module declines each one.",
+   "detail": "No other finding explains them. The message recording has the details.",
    "evidence": [
     {
      "code": "ev.other_refused",
@@ -155,7 +146,7 @@
       "reads": 0,
       "writes": 3
      },
-     "text": "A feature this module does not keep (item 278): the module declined 3 set-up requests."
+     "text": "Item 278: the module refused 3 set-up requests."
     }
    ],
    "facts": {
@@ -167,6 +158,7 @@
       "writes": 3
      }
     ],
+    "harmless": false,
     "reads": 0,
     "writes": 3
    },
@@ -179,9 +171,10 @@
     "tier_label": null
    },
    "id": "omci.other_refused",
+   "quiet": false,
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT also requests data this module does not keep."
+   "text": "The module refused 3 other requests of the OLT."
   }
  ],
  "guard": {
@@ -351,6 +344,19 @@
    "text": "The OLT requested something that is not part of its services on this module. The services were set up anyway, so it had no effect."
   }
  ],
+ "remedies": {
+  "matched": [],
+  "signals": {
+   "deactivations": 0,
+   "refused_writes": 0,
+   "reset_loop": true
+  },
+  "table": {
+   "active": 0,
+   "error": null,
+   "rows": 1
+  }
+ },
  "stages": [
   {
    "code": "light.ok",
@@ -418,7 +424,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

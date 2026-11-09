@@ -4,7 +4,7 @@
   {
    "applied": false,
    "code": "me.unknown_class",
-   "detail": "It requested item 65530. The module answers as the standard says: it does not have it. The service does not depend on it.",
+   "detail": "It requested item 65530. The service does not depend on it.",
    "evidence": [
     {
      "code": "ev.unknown_me",
@@ -28,7 +28,8 @@
     "class": 65530,
     "g988_name": null,
     "harmless": true,
-    "owner": "vendor-specific"
+    "owner": "vendor-specific",
+    "why": "other"
    },
    "fix": {
     "kind": "none",
@@ -41,12 +42,12 @@
    "id": "me.unknown_class_65530",
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT requests a feature this module does not have."
+   "text": "The module answered \"unknown item\" to a request of the OLT."
   },
   {
    "applied": false,
    "code": "omci.other_refused",
-   "detail": "These do not affect the internet service. The OLT keeps requesting counters and features this module does not have, and the module declines each one.",
+   "detail": "No other finding explains them. The message recording has the details.",
    "evidence": [
     {
      "code": "ev.other_refused",
@@ -56,7 +57,7 @@
       "reads": 0,
       "writes": 2
      },
-     "text": "A feature this module does not keep (item 7): the module declined 2 set-up requests."
+     "text": "Item 7: the module refused 2 set-up requests."
     },
     {
      "code": "ev.other_refused",
@@ -66,7 +67,7 @@
       "reads": 1,
       "writes": 0
      },
-     "text": "A feature this module does not keep (item 350): the module declined 1 read."
+     "text": "Item 350: the module refused 1 read."
     }
    ],
    "facts": {
@@ -84,6 +85,7 @@
       "writes": 0
      }
     ],
+    "harmless": false,
     "reads": 1,
     "writes": 2
    },
@@ -96,9 +98,10 @@
     "tier_label": null
    },
    "id": "omci.other_refused",
+   "quiet": false,
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT also requests data this module does not keep."
+   "text": "The module refused 3 other requests of the OLT."
   }
  ],
  "guard": {
@@ -248,7 +251,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

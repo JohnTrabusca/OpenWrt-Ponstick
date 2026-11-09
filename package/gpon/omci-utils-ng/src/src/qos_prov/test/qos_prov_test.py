@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """qos_prov_test.py — which provider limit programmed which shaper / meter (src/qos_prov, TASKS #531, W764) on the TARGET's ucode.
 
-    qos_prov_test.py --root <OpenWrt root-lantiq> --scratch DIR [--update] [--mutants | --mutants-only] [--status-json DIR] [-v]
+    qos_prov_test.py --root <OpenWrt root-lantiq> --scratch DIR [--update | --update-rec REPORT ...] [--mutants | --mutants-only]
+                     [--status-json DIR] [-v]
 
 RUNS the image's own /usr/bin/ucode under qemu-mips (binfmt, QEMU_CPU=34Kf) in a chroot box built from --root (unshare -rm, as
 model_test.py does): qos_prov.uc at /usr/share/omci-ng/assist/, the CLI at /usr/bin/omci_qos_prov, the library driver
@@ -32,9 +33,13 @@ CHECKS
                failure, the text output
   mutants      (--mutants) each mutant of qos_prov.uc / omci_qos_prov.uc must make a named check FAIL
   status-json  (--status-json DIR) the live document -> DIR/qos_prov/qos_prov.json (for `make test-status-json` / strip tests)
-rc 0 PASS · 1 a check failed (or a mutant survived) · 2 BROKEN PROBE (no ucode / qemu / unshare / fixtures).
+--update rewrites EVERY golden; --update-rec REPORT (repeatable; a port_scoping/tester_logs directory name) rewrites only that
+recording's golden/rec_<REPORT>.json and compares every other golden as usual — what filing ONE new report needs (TASKS #715,
+tester_report.py --file): a report that is not a recording with a MIB dump is refused (rc 2), so a pin is never silently skipped.
+rc 0 PASS · 1 a check failed (or a mutant survived) · 2 BROKEN PROBE (no ucode / qemu / unshare / fixtures; an --update-rec that names
+no recording with a MIB dump).
 """
-import argparse, copy, glob, json, os, random, shutil, subprocess, sys
+import argparse, copy, glob, json, os, random, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
@@ -426,6 +431,18 @@ NO_PROVISIONING = {
 }
 
 
+def trace_overwritten(d):
+    """True when the logger's trace ring overwrote the start of the run (its header: more records written than it holds) and
+    what it kept carries no MIB reset and no Create — counted from the text, not by the parser under test: a long run whose
+    provisioning fell out of the ring (2026-11-07_r677_micallan: the last 1984 of 20826, 40 h after the OLT provisioned)"""
+    try:
+        txt = open(os.path.join(LOGS, d, 'run-omci_trace.scrubbed.txt'), errors='replace').read()
+    except OSError:
+        return False
+    m = re.search(r'(\d+) written since the ring was created \(it holds the last (\d+)\)', txt)
+    return bool(m) and int(m.group(1)) > int(m.group(2)) and ' MIB reset request ' not in txt and ' Create request ' not in txt
+
+
 def recordings():
     """[(dir, has_mib)] over port_scoping/tester_logs. has_mib: run-mib.scrubbed.txt holds a MIB dump QP.mib_from_text reads —
     the RETIRED TEXT dump (`me <class> ...`) or, since TASKS #632 (a) (W806), the mib.json line the logger writes since #523
@@ -451,7 +468,7 @@ def mib_kind(path):
 
 def gold_cmp(r, a, name, S):
     p = os.path.join(GOLD, name + '.json')
-    if a.update:
+    if a.update or name in {'rec_' + d for d in (a.update_rec or [])}:
         os.makedirs(GOLD, exist_ok=True)
         json.dump(S, open(p, 'w'), indent=1, sort_keys=True)
         open(p, 'a').write('\n')
@@ -568,6 +585,10 @@ def check_library(r, a, box):
             # a recording in which the OLT provisioned NOTHING (no MIB reset, no create/set): 0 events is its truth; the
             # parser's health is the r605 positive control below and every other recording's trace_read
             r.ok(t['events'] == 0 and t['reset_seq'] is None, 'rec.%s.trace_unprovisioned' % d, t)
+        elif t['events'] == 0 and trace_overwritten(d):
+            # the ring overwrote the provisioning (trace_overwritten: from the text, not the parser); the parser's health is the
+            # r605 positive control below and every other recording's trace_read
+            r.ok(t['reset_seq'] is None and t['c280'] == 0, 'rec.%s.trace_overwritten' % d, t)
         else:
             r.ok(t['events'] > 0, 'rec.%s.trace_read' % d, t)
         if not has_mib:
@@ -795,6 +816,8 @@ def main():
     ap.add_argument('--root', required=True)
     ap.add_argument('--scratch', required=True)
     ap.add_argument('--update', action='store_true')
+    ap.add_argument('--update-rec', action='append', default=[], metavar='REPORT',
+                    help='rewrite only golden/rec_REPORT.json (a tester_logs directory; repeatable)')
     ap.add_argument('--mutants', action='store_true')
     ap.add_argument('--mutants-only', action='store_true')
     ap.add_argument('--status-json')
@@ -811,11 +834,19 @@ def main():
     if not os.path.isfile(os.path.join(FIX, 'mib.json')) or not os.path.isdir(LOGS) or not recordings():
         print('qos_prov_test: BROKEN PROBE: fixtures or port_scoping/tester_logs missing')
         return 2
+    with_mib = {d for d, has_mib in recordings() if has_mib}
+    bad = [d for d in a.update_rec if d not in with_mib]
+    if bad:
+        print('qos_prov_test: BROKEN PROBE: --update-rec %s: not a recording with a MIB dump under port_scoping/tester_logs '
+              '(a run-omci_trace.scrubbed.txt + a run-mib.scrubbed.txt holding a MIB)' % ', '.join(bad))
+        return 2
     os.makedirs(a.scratch, exist_ok=True)
     rc = 0
     if not a.mutants_only:
         r = run_all(a)
-        print('qos_prov_test: %d checks, %d failed%s' % (r.n, r.fails, ' (golden files rewritten)' if a.update else ''))
+        print('qos_prov_test: %d checks, %d failed%s' % (r.n, r.fails, ' (golden files rewritten)' if a.update else
+                                                         ' (golden rewritten: %s)' % ', '.join('rec_' + d for d in a.update_rec)
+                                                         if a.update_rec else ''))
         if r.fails:
             rc = 1
     if a.mutants or a.mutants_only:

@@ -1,0 +1,29 @@
+{
+ "_source": {
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-10-12_fs_r647 (corpus_run.py prepare --labels head at e20130f2, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), then the members W1150 moved out of the document (delivered / delivery / ds / us, traffic state / arrived / forwarded / since_s: the Service Map keeps them) deleted and pid nulled. Nothing else changed: a line with no multicast service (present false)."
+ },
+ "tool": "tv",
+ "v": 1,
+ "pid": null,
+ "mib_gen": 1,
+ "present": false,
+ "why": "the OLT set up no multicast service on this line",
+ "services": [],
+ "services_total": 0,
+ "watching": {
+  "source": "router",
+  "channels": [],
+  "total": 0
+ },
+ "igmp": {
+  "source": "module",
+  "reports": 0,
+  "leaves": 0,
+  "queries": 0,
+  "rate_dropped": 0,
+  "refused": 0,
+  "malformed": 1,
+  "failed": 0
+ },
+ "updated_s": 875855
+}

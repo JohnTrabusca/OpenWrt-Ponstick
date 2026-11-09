@@ -27,6 +27,8 @@ MUTANTS = [
      "\tif (!value || !*value)\n\t\treturn GK_OK;", "\tif (!value)\n\t\treturn GK_OK;"),
     ("a number's range not checked", "gpon_keys.c",
      "\treturn x >= lo && x <= hi;", "\treturn true;"),
+    ("the OMCC refusal does not name the stock firmware's 130", "gpon_keys.c",
+     "\t\tsnprintf(r, sizeof r, \"not %s (%s)\", fmt, CO_OMCC_STOCK_ELSE);", "\t\t;"),
     ("an enum takes anything", "gpon_keys.c",
      "\t\treturn enum_has(f->arg, value) ? GK_OK", "\t\treturn true ? GK_OK"),
     # W1036 (R2 #2): the number grammar of the masks / ids omcid reads (gk_num) — octal again, hex gone, no range
@@ -42,6 +44,16 @@ MUTANTS = [
     ("the A0 field grammar not asked", "gpon_keys.c",
      "\t\treturn rc >= 0 ? GK_OK : refuse(why, cap, key, value, sfp_a0v_error(rc));",
      "\t\treturn GK_OK;"),
+    # W1153: gpon.onu.persona — a device name taken without the installed library's list; the list's names not checked; the
+    # program's form without the library's devices
+    ("a persona name taken without the library's list", "gpon_keys.c",
+     "return gk_persona_name_ok(value) && g_pdev_set && enum_has(g_pdev, value) ? GK_OK",
+     "return gk_persona_name_ok(value) ? GK_OK"),
+    ("the persona list's names not checked", "gpon_keys.c",
+     "\t\tif (!gk_persona_name_ok(one))\n\t\t\treturn false;\n", ""),
+    ("the persona form without the library's devices", "gpon_keys.c",
+     'case GKF_PERSONA: sb_printf(&sb, "enum:auto|generic%s%s", g_pdev_set && g_pdev[0] ? "|" : "", g_pdev_set ? g_pdev : ""); break;',
+     'case GKF_PERSONA: sb_puts(&sb, "enum:auto|generic"); break;'),
 ]
 
 

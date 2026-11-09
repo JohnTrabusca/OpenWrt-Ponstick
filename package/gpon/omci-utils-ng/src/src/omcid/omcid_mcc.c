@@ -90,6 +90,8 @@ struct grp {
 	struct flw *flw;
 	struct ml le;
 	u16 svid;
+	u64 joined_ms, report_ms;  /* W1150 (ours, output only — tv.json): the clock (io->now_ms) at the group's creation and at the
+				    * last report record that named it; nothing reads them but omci_mcc_groups */
 };
 /* DATA (stock2 flw 28 B: {id u8, port u8, cvid u16, svid u16}, grp_list @8, le @20) */
 struct flw {
@@ -167,6 +169,17 @@ static struct {
 #define MCC_NO_MATCH  (-17)   /* no MC table match (stock2 @0x43036a) */
 
 u64 omci_mcc_now_ms(void) { return mcc.io.now_ms ? mcc.io.now_ms(mcc.io.user) : 0; }
+
+/* W1150 (ours, OUTPUT ONLY — the TV overview, tv.json): a counter that moves whenever the groups the core holds may have changed
+ * (a group made or deleted, a report record processed), and what the core did with each exception frame since the process
+ * started (omcid_mcc.h struct omci_mcc_stats). Outside `mcc`: a MIB rebuild (omci_mcc_reset) forgets the groups, not these.
+ * No decision of the core reads either. */
+static u32 g_mcc_chg;
+static struct omci_mcc_stats g_mcc_st;
+static void mcc_changed(void) { g_mcc_chg++; }
+u32 omci_mcc_change(void) { return g_mcc_chg; }
+const struct omci_mcc_stats *omci_mcc_stats(void) { return &g_mcc_st; }
+void omci_mcc_stats_reset(void) { memset(&g_mcc_st, 0, sizeof g_mcc_st); g_mcc_chg = 0; }
 
 static bool ip_is_v6(const u8 *ip) { return ip[0] == 0xff; }               /* stock2 0x42eaa8 */
 static bool ip_is_any(const u8 *ip)
@@ -389,7 +402,9 @@ static struct grp *grp_create(struct mlist *l, struct flw *f, bool is_static, co
 	e->is_static = is_static;
 	e->flw = f;
 	e->svid = svid;
+	e->joined_ms = e->report_ms = omci_mcc_now_ms();   /* W1150 (output only) */
 	ml_add_tail(l, &e->le);
+	mcc_changed();
 	return e;
 }
 
@@ -410,6 +425,7 @@ static void grp_delete(struct mlist *l, struct grp *g)   /* stock2 @0x42c610 */
 		clt_delete(&g->clt_list, ML_ENTRY(g->clt_list.head.next, struct clt, le));
 	ml_remove(l, &g->le);
 	g->used = false;
+	mcc_changed();
 }
 
 static struct src *slink_find(const struct mlist *l, const u8 *sa)   /* a group's linked list holds sources by grp_le */
@@ -1493,6 +1509,8 @@ static int rec_process(struct omci_ctx *ctx, struct rec *r)
 		c->fmode = r->fmode;
 	if (r->smode != SM_NA)
 		c->smode = r->smode;
+	g->report_ms = omci_mcc_now_ms();   /* W1150 (output only) */
+	mcc_changed();
 	rc = clt_refresh(&r->src_list, &g->clt_list, c);
 	if (rc != 0)
 		return rc;
@@ -1517,7 +1535,9 @@ static struct {
 	const u8 *igmp, *mld;
 	u32 plen;                         /* the IGMP / MLD message length */
 	int type;
+	u8 why;                           /* W1150 (output only): why a report was dropped — PK_WHY_* (the stats) */
 } pk;
+enum { PK_WHY_NONE = 0, PK_WHY_RATE, PK_WHY_REFUSED };
 
 enum { PT_IGMP_QUERY, PT_IGMP_V1, PT_IGMP_V2, PT_IGMP_LEAVE, PT_IGMP_V3, PT_MLD_QUERY, PT_MLD_V1, PT_MLD_DONE, PT_MLD_V2 };
 
@@ -2027,14 +2047,18 @@ static int rep_process(struct omci_ctx *ctx)
 			e->msg_cnt = 0;
 			e->ref_ms = now;
 		}
-		if (e->msg_cnt > e->rate)
+		if (e->msg_cnt > e->rate) {
 			pk.drop = true;
+			pk.why = PK_WHY_RATE;
+		}
 	}
 	if (pk.drop)
 		return 0;
 	n = p_rec_num();
 	for (u32 i = 0; i < n; i++) {
 		rc = rec_get(i, &mcc.rec);
+		if (rc == 0 && mcc.rec.fmode == FM_INCLUDE && mcc.rec.src_list.num == 0)
+			g_mcc_st.leaves++;   /* W1150 (output only): an INCLUDE {} record — IGMPv2 Leave, MLDv1 Done, a v3 TO_IN {} */
 		if (rc == 0)
 			rc = rec_process(ctx, &mcc.rec);
 		if (rc != 0)
@@ -2048,6 +2072,8 @@ static int rep_process(struct omci_ctx *ctx)
 		pk.drop = true;
 	if (discard == n)
 		pk.drop = true;
+	if (pk.drop)
+		pk.why = PK_WHY_REFUSED;   /* W1150 (output only) */
 	if (!pk.drop)
 		return fwd_dest_update(ctx);
 	return 0;
@@ -2058,18 +2084,30 @@ int omci_mcc_rx(struct omci_ctx *ctx, const u8 *frame, u32 len)
 	int rc;
 	if (!mcc.inited || !frame)
 		return 0;
-	if (pkt_parse(frame, len) != 0)
+	if (pkt_parse(frame, len) != 0) {
+		g_mcc_st.malformed++;                     /* W1150 (output only) */
 		return 0;                                 /* "packet receive failed": not re-injected */
-	if ((1u << pk.type) & 476u)
+	}
+	if ((1u << pk.type) & 476u) {
+		g_mcc_st.reports++;
 		rc = rep_process(ctx);
-	else if ((1u << pk.type) & 33u)
+	} else if ((1u << pk.type) & 33u) {
+		g_mcc_st.queries++;
 		rc = qry_process(ctx);
-	else
-		{ pk.drop = true; rc = 0; }               /* IGMPv1: "drop as deprecated" (blocked by validate already) */
-	if (rc != 0)
+	} else {
+		pk.drop = true; rc = 0;                   /* IGMPv1: "drop as deprecated" (blocked by validate already) */
+	}
+	if (rc != 0) {
+		g_mcc_st.failed++;
 		return 0;                                 /* "packet process failed": not re-injected */
-	if (pk.drop)
+	}
+	if (pk.drop) {
+		if (pk.why == PK_WHY_RATE)
+			g_mcc_st.rate_dropped++;
+		else if (pk.why == PK_WHY_REFUSED)
+			g_mcc_st.refused++;
 		return 0;
+	}
 	if (!mcc.io.send)
 		return 1;
 	rc = mcc.io.send(mcc.io.user, pk.d, pk.len);  /* stock2 mcc_pkt_send @0x4308fc: the received bytes, unchanged */
@@ -2127,6 +2165,58 @@ u32 omci_mcc_port_groups(u8 port)
 		return 0;
 	for (struct ml *fl = mcc.port[port].flw_list.head.next; fl != &mcc.port[port].flw_list.head; fl = fl->next)
 		n += ML_ENTRY(fl, struct flw, le)->grp_list.num;
+	return n;
+}
+
+/* W1150 (ours, output only): every group the core holds, port by port, flow by flow, in list order — see omcid_mcc.h */
+u32 omci_mcc_groups(struct omci_mcc_group_info *out, u32 cap)
+{
+	u32 n = 0;
+	for (u8 p = 0; p < OMCID_MCC_PORTS; p++)
+		for (struct ml *fl = mcc.port[p].flw_list.head.next; fl != &mcc.port[p].flw_list.head; fl = fl->next) {
+			const struct flw *f = ML_ENTRY(fl, struct flw, le);
+			for (struct ml *gl = f->grp_list.head.next; gl != &f->grp_list.head; gl = gl->next) {
+				const struct grp *g = ML_ENTRY(gl, struct grp, le);
+				struct omci_mcc_group_info *o = out && n < cap ? &out[n] : NULL;
+				n++;
+				if (!o)
+					continue;
+				memset(o, 0, sizeof *o);
+				o->port = p;
+				o->fid = f->id;
+				o->cvid = f->cvid;
+				o->svid = g->svid;
+				o->v6 = ip_is_v6(g->da);
+				o->is_static = g->is_static;
+				o->exclude = g->fmode == FM_EXCLUDE;
+				memcpy(o->da, g->da, IP_LEN);
+				for (struct ml *sl = g->src_link.head.next; sl != &g->src_link.head; sl = sl->next) {
+					const struct src *e = ML_ENTRY(sl, struct src, grp_le);
+					if (e->ibw > o->ibw)
+						o->ibw = e->ibw;
+					if (ip_is_any(e->sa))
+						continue;   /* (*any*: an EXCLUDE {} group's — no source to name) */
+					if (o->nsrc < OMCI_MCC_INFO_SRC)
+						memcpy(o->src[o->nsrc], e->sa, IP_LEN);
+					o->nsrc++;
+				}
+				for (struct ml *cl = g->clt_list.head.next; cl != &g->clt_list.head; cl = cl->next) {
+					const struct clt *c = ML_ENTRY(cl, struct clt, le);
+					for (const struct ml *sl = c->src_list.head.next; sl != &c->src_list.head; sl = sl->next) {
+						const struct src *e = ML_ENTRY(sl, struct src, src_le);
+						if (e->ibw > o->ibw)
+							o->ibw = e->ibw;   /* (the ring's imputed bandwidth: ME 311's own source of it) */
+					}
+					if (o->nclt < OMCI_MCC_INFO_CLT)
+						memcpy(o->clt[o->nclt], c->ca, IP_LEN);
+					o->nclt++;
+				}
+				o->joined_ms = g->joined_ms;
+				o->report_ms = g->report_ms;
+				o->age_armed = g->age_armed;
+				o->age_due_ms = g->age_due;
+			}
+		}
 	return n;
 }
 

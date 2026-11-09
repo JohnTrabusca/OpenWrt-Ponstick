@@ -45,6 +45,11 @@
  *     = SIGUSR2; each new entry of events.json's rings is an event. Every file above is still written as before.
  *   · (the engine — E5, W685: ticks of the compatibility engine on events — is deleted, TASKS #672; ngd.json omci_ngd.engine
  *     reads as an engine that is off.)
+ *   · TASKS #701 (W1097, ngd_drop.h): THE DROP RECORDER — on every exit from O5 and every drop of the host link, one record of the
+ *     rings (the timeline, PLOAM both ways, alarms, link, optic states), omcid's OMCI log and the 5-s / minute samples from 60 s
+ *     before to 120 s after, frozen apart from every ring (/var/run/omci-ng/drops.bin, NGD_DROP_N records, the oldest replaced)
+ *     and published as drops.json (STATUS_SCHEMA §40). The scan runs after every drained element (a ring cannot lap it); the
+ *     OMCI pull and the document come after the drains of a wake-up (W490 X1).
  *
  *   · THE SUPERVISOR (TASKS #657 C6, W933; DESIGN_657 §2 "Consolidation", W885 §7.5): two former daemons run here as MODULES,
  *     each on its own thread with its own state and loop (ngd_mod.h) — the EEPROM monitor (`sfp_i2c -a` until then:
@@ -68,6 +73,7 @@
 #include "ngd_live.h"
 #include "ngd_ubus.h"              /* TASKS #632 N2.7: omcid's events (libubus) */
 #include "ngd_api.h"               /* TASKS #657 C1 + C3 (W895): the object omci_ngd — versions and events */
+#include "ngd_drop.h"              /* TASKS #701 (W1097): the drop recorder (drops.json, drops.bin) */
 #include "omci_log.h"              /* TASKS #632 N2.6: omcid's log, read for ngd.json `trace` */
 #include "str/str.h"
 #include "parse/parse.h"
@@ -92,6 +98,7 @@
 #include <sys/prctl.h>
 #include <sys/types.h>
 #include <sys/syscall.h>              /* W892: memfd_create (the guardian page) */
+#include <time.h>                     /* TASKS #701: CLOCK_REALTIME for the drop records' wall times */
 extern char **environ;                 /* POSIX: the program declares it (musl: <unistd.h> only with _GNU_SOURCE) */
 #include "ngd_mod.h"                   /* TASKS #657 C6 (W933): the module host */
 
@@ -158,6 +165,14 @@ static struct ngd_guard *guard;
 static int guard_fd = -1;
 static int guard_pid;
 static const char P_guard[] = ROOT NGD_GUARD_PROG;
+/* TASKS #701 (W1097): the drop recorder — its store (drops.bin, mapped MAP_SHARED: a restart keeps the records), its document */
+static const char P_drops[] = ROOT NGD_DROP_PATH;
+static const char P_dropbin[] = ROOT NGD_DROP_BIN;
+static struct ngd_drop drop;
+static struct ngd_drop_store drop_mem;    /* only when drops.bin cannot be mapped (then a restart loses the records; logged) */
+static char drop_doc[NGD_DROP_JSON_CAP + 64];
+static struct omng_pub drop_pub = { .path = P_drops };   /* 0644: no field of it is secret (no serial, no credential) */
+static u64 drop_pub_next_ms;
 static const char P_guard_page[] = ROOT NGD_DIR "/.ngd_guard.page";   /* a kernel without memfd: an unlinked tmpfs file */
 static void guard_kill(void);
 /* the daemon's own overflow trip: episodes this boot (NGD_OVF_PATH), and the ONU re-enable time after a trip */
@@ -683,6 +698,109 @@ static void ovf_tick(u64 now)
 	ngd_log(LOG_NOTICE, "onu events resumed after the overflow pause");
 }
 
+/* ================================================================================== the drop recorder (TASKS #701, W1097)
+ * CLOCK_REALTIME - CLOCK_MONOTONIC in ms: a drop record's wall times (ngd_drop.h) */
+static s64 drop_wall_off(void)
+{
+	struct timespec r, m;
+	clock_gettime(CLOCK_REALTIME, &r);
+	clock_gettime(CLOCK_MONOTONIC, &m);
+	return ((s64)r.tv_sec * 1000 + r.tv_nsec / 1000000) - ((s64)m.tv_sec * 1000 + m.tv_nsec / 1000000);
+}
+
+/* the store: drops.bin of this boot attached where it is, else a new one (a temp file formatted, renamed into place), else memory */
+static void drop_open(u64 now)
+{
+	struct stat sb;
+	char tmp[sizeof P_dropbin + 8];
+	u32 len = (u32)sizeof(struct ngd_drop_store);
+	int fd = open(P_dropbin, O_RDWR | O_CLOEXEC | O_NOFOLLOW), nfd;
+	void *p;
+	if (fd >= 0 && fstat(fd, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_size == (off_t)len) {
+		p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (p != MAP_FAILED) {
+			if (ngd_drop_attach(&drop, p, &evm, now)) {
+				close(fd);
+				ngd_log(LOG_INFO, "drops: %u record(s) kept from the previous start", ((struct ngd_drop_store *)p)->recorded);
+				return;
+			}
+			munmap(p, len);
+		}
+	}
+	if (fd >= 0) close(fd);
+	snprintf(tmp, sizeof tmp, "%s.tmp", P_dropbin);
+	nfd = open(tmp, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+	p = NULL;
+	if (nfd >= 0 && ftruncate(nfd, len) == 0) {
+		p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, nfd, 0);
+		if (p == MAP_FAILED) p = NULL;
+	}
+	if (nfd >= 0) close(nfd);
+	if (p && rename(tmp, P_dropbin) == 0) {
+		ngd_drop_format(p, now);
+		(void)ngd_drop_attach(&drop, p, &evm, now);
+		return;
+	}
+	if (p) munmap(p, len);
+	unlink(tmp);
+	ngd_drop_format(&drop_mem, now);
+	(void)ngd_drop_attach(&drop, &drop_mem, &evm, now);
+	ngd_log(LOG_WARNING, "drops: %s cannot be made: drop records are not kept across a restart", P_dropbin);
+}
+
+/* omcid's log into the open record (at most every NGD_DROP_OMCI_PULL_MS; force: its close, its opening) — mapped read-only, never
+ * copied (ngd_drop_omci follows the log's reader protocol record by record) */
+static void drop_pull(u64 now, bool force)
+{
+	struct stat sb;
+	void *p;
+	int fd;
+	if (!ngd_drop_open_rec(&drop) || (!force && now < drop.omci_next_ms)) return;
+	drop.omci_next_ms = now + NGD_DROP_OMCI_PULL_MS;
+	fd = open(P_trace, O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
+	if (fd < 0) return;                               /* no log (omcid not started, recording off): nothing to take */
+	if (fstat(fd, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_size >= (off_t)OLOG_HDR_BYTES && sb.st_size <= (off_t)(16u << 20)) {
+		p = mmap(NULL, (size_t)sb.st_size, PROT_READ, MAP_SHARED, fd, 0);
+		if (p != MAP_FAILED) {
+			(void)ngd_drop_omci(&drop, p, (u64)sb.st_size);
+			munmap(p, (size_t)sb.st_size);
+		}
+	}
+	close(fd);
+}
+
+/* drops.json: rendered when a record changed (at most every NGD_PUB_MIN_MS), never while MemAvailable is under the floor (the
+ * record waits in the store: omng_mem.h); force (SIGUSR1, the start, the stop): now, the floor included */
+static void drops_publish(bool force)
+{
+	strbuf sb;
+	u64 now = mono_ms();
+	int r;
+	if (!force && (!drop.changed || drop.mem_low || now < drop_pub_next_ms)) return;
+	sb_init(&sb, drop_doc, sizeof drop_doc);
+	ngd_drop_json_body(&sb, &drop, NGD_VERSION, my_pid, now, drop_wall_off());
+	r = omng_publish(&drop_pub, &sb, true);
+	drop_pub_next_ms = now + NGD_PUB_MIN_MS;
+	if (r >= 0) drop.changed = false;
+	else if (drop_pub.failures == 1) ngd_log(LOG_ERR, "cannot write %s (%d)", P_drops, r);
+}
+
+/* the start of a wake-up, before the drains: a record whose window ended takes its last OMCI and closes (then a trigger in this
+ * wake-up's drains opens a new one) */
+static void drop_close_check(u64 now)
+{
+	if (!ngd_drop_close_due(&drop, now)) return;
+	drop_pull(now, true);
+	ngd_drop_close(&drop, now, drop_wall_off());
+	ngd_log(LOG_INFO, "drops: record %u closed", drop.s->recorded);
+}
+
+/* the sampler's samples (ngd_live_set_drop) */
+static void drop_sample(u32 kind, u64 t_ms, const s32 *v)
+{
+	ngd_drop_sample(&drop, kind, t_ms, v);
+}
+
 /* Drain one device: at most NGD_EV_DRAIN_MAX elements (a longer backlog wakes poll again at once). Every element is
  * wiped after its decode: no FIFO byte outlives the call — a PLOAM Password / Encryption_Key is kept only in its ring
  * entry, marked secret (ngd_ev.h, TASKS #521). */
@@ -701,12 +819,15 @@ static void drain_dev(int d, u64 now)
 		if (d == NGD_DEV_ONU) ngd_ev_onu(&evm, now, buf, (u32)n, ovf);
 		else ngd_ev_optic(&evm, now, buf, (u32)n);
 		explicit_bzero(buf, (size_t)n);
+		ngd_drop_scan(&drop, &evm, now, drop_wall_off());   /* TASKS #701: before the next element can lap a ring */
 		if (s->overflows != eps) {                /* stop the clones (and the driver's lines) before anything else */
 			ovf_trip(now);
 			break;
 		}
 	}
 	if (d == NGD_DEV_OPTIC) optic_next_ms = now + NGD_EV_OPTIC_MIN_MS;
+	else if (guard)                               /* W1144: after the reads — the guardian's evidence that we READ */
+		__atomic_store_n(&guard->drained, __atomic_load_n(&guard->drained, __ATOMIC_RELAXED) + 1u, __ATOMIC_RELEASE);
 }
 
 /* The live sampler's yield (TASKS #498, ngd_live_set_yield): between two 8 KiB chunks of a live file, the heartbeat and a
@@ -734,6 +855,9 @@ static const char *ph_max;
 
 #ifdef NGD_SANDBOX
 static u32 sbx_phase_ms;                  /* TEST BUILD ONLY: ./wake.delay (ms) makes every part of a wake-up that slow */
+static u32 sbx_react_ms;                  /* TEST BUILD ONLY (W1144): ./react.delay (ms, read once at start) between poll's
+                                           * return and the heartbeat of every wake-up — a daemon that reads every element that
+                                           * late, inside the grace (events_sbx.py ev_guard_race) */
 static u32 sbx_ms(const char *path)
 {
 	char b[16];
@@ -847,6 +971,7 @@ static void docs_flush(void)
 {
 	json_publish(false);
 	events_publish(false);
+	drops_publish(false);
 }
 
 /* ================================================================================== the object omci_ngd (W895)
@@ -1157,6 +1282,9 @@ static int run(void)
 	ovf_restore();
 	subscribe(mono_ms());
 	events_publish(true);
+	drop_open(mono_ms());                             /* TASKS #701: after the subscription (its cursors start at the rings' counts) */
+	drops_publish(true);
+	ngd_live_set_drop(drop_sample);                   /* before begin: the 5-s read's first sample goes to the recorder */
 	ngd_live_begin(mono_ms(), my_pid, ngd_log);
 	ngd_live_set_yield(live_yield);                   /* after begin: its first writes run before the loop's first drain */
 	/* W895 (TASKS #657 C1 + C3): the object omci_ngd — now that every document it hands out exists; the events start from
@@ -1164,6 +1292,9 @@ static int run(void)
 	ngd_ub_serve(api_call);
 	ngd_api_announce(&ann, &evm, ngd_live_inv_seq(), &ev_sink);
 	next_check = mono_ms() + NGD_CHECK_MS;
+#ifdef NGD_SANDBOX
+	sbx_react_ms = sbx_ms("./react.delay");
+#endif
 
 	while (!quit) {
 		u64 now = mono_ms(), wake = next_check;
@@ -1202,18 +1333,25 @@ static int run(void)
 			if (lz < wake) wake = lz;
 		}
 		if (ovf_resume_ms && ovf_resume_ms < wake) wake = ovf_resume_ms;
+		if (ngd_drop_next(&drop) < wake) wake = ngd_drop_next(&drop);   /* TASKS #701: the open record's end */
+		if (drop.changed && !drop.mem_low && drop_pub_next_ms < wake) wake = drop_pub_next_ms;
 		{
 			u64 ld = ngd_live_next();                 /* TASKS #498: the sampler's next FAST / SLOW tick */
 			if (ld < wake) wake = ld;
 		}
 		r = poll(pf, npf, wake > now ? (int)MIN(wake - now, 0x7fffffffu) : 0);
 		if (r < 0) r = -errno;
+#ifdef NGD_SANDBOX
+		if (sbx_react_ms) mono_sleep_ms(sbx_react_ms);
+#endif
 		evm.dmn.wakes++;
 		/* ⛔ FIRST, before any other work (W490 X1): the heartbeat (and the re-enable after a stall), then the driver
 		 * FIFOs. Nothing that can take time runs between the wake-up and the ONU drain. */
 		now = mono_ms();
 		guard_beat(now);
 		wake_begin(now);
+		drop_close_check(now);                            /* TASKS #701: a due close before the drains (no slow work: a pull of
+		                                                   * the mapped log, once per record) */
 		for (int d = 0; d < 2; d++) {
 			short ev = ix_dev[d] >= 0 ? pf[ix_dev[d]].revents : 0;
 			if (ev & POLLIN) drain_dev(d, now);
@@ -1278,6 +1416,9 @@ static int run(void)
 		else if (evm.lazy && mono_ms() >= MAX(ev_lazy_due(), ev_pub_next_ms)) events_publish(false);
 		if (flush && !dump) docs_flush();
 		wake_phase("events.json");
+		drop_pull(mono_ms(), false);                      /* TASKS #701: the open record's OMCI, then its document */
+		drops_publish(dump);
+		wake_phase("drops");
 		/* TASKS #498: the live sampler LAST — every drain of this wake-up is done (W490 X1). A driver element that
 		 * arrives while it samples wakes the next poll at once (POLLIN is level-triggered). */
 		ngd_live_tick(mono_ms(), dump);
@@ -1291,6 +1432,7 @@ static int run(void)
 	if (st_dirty || st_lazy) state_write();
 	json_publish(false);
 	events_publish(false);
+	drops_publish(true);                              /* TASKS #701: the store keeps the records; the document says so too */
 	guard_kill();
 	for (int d = 0; d < 2; d++) ngd_drv_close(dev_fd[d]);
 	ngd_log(LOG_INFO, "exiting");

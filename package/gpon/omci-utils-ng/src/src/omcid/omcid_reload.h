@@ -27,8 +27,10 @@
  *   1 the line read (FIO_ONU_LINE_ENABLE_GET);
  *   2 the old MIB torn down as a process exit did it, the line still on (ops->teardown; omcid_rereg_teardown below) —
  *     notifications off from here, as at a start. ME 11's shutdown clears its port's uni_port_en (LAN_PORT_CFG_SET);
- *   3 enabled -> FIO_ONU_LINE_ENABLE_SET 0 and read back (onu_line_enable_set @0x1f088, the disable arm: upstream off, the
- *     PLOAM FSM forced to O0 and frozen — W520 §3.1, DECISIONS D30's mechanism);
+ *   3 enabled -> omng_line_leave (src/common/omng_line.h): FIO_ONU_LINE_ENABLE_SET 0 and read back — no Dying_Gasp, whatever
+ *     the persona (TASKS #688, W1107: a re-registration never announces itself)
+ *     (onu_line_enable_set @0x1f088, the disable arm: upstream off, the PLOAM FSM forced to O0 and frozen — W520 §3.1,
+ *     DECISIONS D30's mechanism);
  *   4 the OMCI frames of the session being ended are dropped: those the core queue holds (`pe 0`; with its message-pool
  *     slots — omcid_core_session_drop, TASKS #634) and those still queued in the ONU FIFO (those that came during the
  *     teardown too; events go on to the alarm / PM groups as in the loop) — ops->drain;
@@ -72,7 +74,7 @@ struct omcid_rl_plan {
 	u32 nlive;                             /* LIVE keys that changed (applied by the daemon) */
 	const char *live[OMCID_RL_LIVE_MAX];
 	u32 nref;                              /* refused: the key and why (the running value kept) */
-	struct { const char *key; char why[96]; } ref[OMCID_RL_REF_MAX];
+	struct { const char *key; char why[128]; } ref[OMCID_RL_REF_MAX];   /* (128: TASKS #707's OMCC refusal names 130) */
 	int  dbg_level;                        /* -1 = unchanged, else the level to apply (0..4) */
 	bool log_reopen;                       /* the log target changed: reopen it */
 	bool swdl;                             /* olt_fw_download's mode changed (applied inside the re-registration) */
@@ -132,6 +134,7 @@ struct omcid_rr_res {
 	bool down;                              /* switched off (and read back off) */
 	bool up;                                /* on again (read back), or never switched off */
 	bool retried;                           /* the switch-on needed its retry */
+	u8   dg;                                /* step 3's Dying_Gasp: enum omng_line_dg — OFF (a re-registration sends none) */
 	int  build_rc;                          /* ops->build's */
 	int  start_rc;                          /* omci_api_start's */
 	u32  dropped;                           /* step 4: frames the core queue still held (`pe 0`) dropped (#634) */

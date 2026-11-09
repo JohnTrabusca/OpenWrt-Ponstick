@@ -8,8 +8,10 @@
  */
 #include "omcid_test.h"
 #include "omcid_equip.h"   /* OMCID_IOC_GTC_SERIAL_NUMBER_GET (ME 268 validate reads ONU-G through its getters) */
+#include "omcid_library.h" /* W1091: the persona library the tests run with */
 #include "base/base.h"
 #include <string.h>
+#include <stdlib.h>   /* getenv: OMCID_TEST_ONLY */
 #include <errno.h>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -1144,11 +1146,62 @@ static void t_registry(void)
 		expect(m.classes[i - 1].class_id < m.classes[i].class_id, "registry: MIB class array sorted by class id");
 }
 
+/* W1091: THE persona library the daemon ships, loaded by its own loader before any test (omcid_test.h) */
+long omcid_test_lib_read(void *user, const char *path, char *buf, u32 cap)
+{
+	FILE *f;
+	size_t n;
+	(void)user;
+	if (!(f = fopen(path, "rb")))
+		return errno == ENOENT ? -ENOENT : -EIO;
+	n = fread(buf, 1, cap, f);
+	fclose(f);
+	if (n >= cap)
+		return -EFBIG;
+	buf[n] = 0;
+	return (long)n;
+}
+
+const char *omcid_test_lib_dir(void)
+{
+	const char *d = getenv("OMCID_TEST_LIBRARY_DIR");
+	return d && *d ? d : "src/presets";
+}
+
+static const struct omcid_library *g_test_lib;
+const struct omcid_library *omcid_test_library(void) { return g_test_lib; }
+
+static void test_library_load(void)
+{
+	char ship[256], tmpl[256];
+	snprintf(ship, sizeof ship, "%s/personas.json", omcid_test_lib_dir());
+	snprintf(tmpl, sizeof tmpl, "%s/persona/", omcid_test_lib_dir());
+	g_test_lib = omcid_library_refresh(ship, tmpl, NULL, omcid_test_lib_read, NULL);
+	expect(g_test_lib && g_test_lib->loaded, "library: the shipped persona library loads with THE loader (src/presets)");
+	if (g_test_lib && !g_test_lib->loaded)
+		SAY("  library: %s\n", g_test_lib->error);
+}
+
 extern const struct omcid_utest *const __start_omcid_utests[] __attribute__((weak));
 extern const struct omcid_utest *const __stop_omcid_utests[] __attribute__((weak));
 
 int main(void)
 {
+	/* OMCID_TEST_ONLY=<prefix>: only the self-registered tests whose name starts with it (a targeted make target, its mutants) */
+	const char *only = getenv("OMCID_TEST_ONLY");
+	test_library_load();   /* W1091: before any test (the personas are data the daemon reads at run time) */
+	if (only && *only) {
+		u32 nrun = 0;
+		if (__start_omcid_utests)
+			for (const struct omcid_utest *const *t = __start_omcid_utests; t < __stop_omcid_utests; t++)
+				if (!strncmp((*t)->name, only, strlen(only))) {
+					(*t)->fn();
+					nrun++;
+				}
+		expect(nrun >= 1, "utest registry: OMCID_TEST_ONLY names at least one test");
+		SAY("omcid_test: %d checks, %d failures (%u test(s) named %s*)\n", checks, fails, nrun, only);
+		return fails ? 1 : 0;
+	}
 	t_registry();
 	t_mic();
 	t_mib_build();

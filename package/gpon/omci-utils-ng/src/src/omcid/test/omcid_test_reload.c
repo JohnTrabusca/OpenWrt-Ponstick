@@ -24,6 +24,9 @@
 #include <stdio.h>
 #endif
 #include "../config_onu/co_pure.h"
+#include "../common/omng_line.h"   /* TASKS #688: the leave's Dying_Gasp requests */
+#include "omcid_persona.h"         /* TASKS #688: the running persona decides it */
+#include "omcid_library.h"         /* W1091: a changed persona library re-registers */
 
 struct kv { const char *k, *v; };
 struct tio { const struct kv *uci, *env; };
@@ -173,7 +176,8 @@ static void t_rl_plan(void)
 		static const struct kv omccbad[] = { { "gpon.onu.omcc_version", "abc" }, { NULL, NULL } };
 		static const struct kv iopbad[] = { { "gpon.onu.omci_iop_mask", "0x1g" }, { NULL, NULL } };
 		expect(str_eq(plan(none, none, omccbad, none), "-") && P.nref == 1 && str_eq(P.ref[0].key, "omcc_version") &&
-		       strstr(P.ref[0].why, "'abc' is not an OMCC version") && strstr(P.ref[0].why, "uses 160"),
+		       strstr(P.ref[0].why, "'abc' is not an OMCC version") && strstr(P.ref[0].why, "as if empty") &&
+		       strstr(P.ref[0].why, "130 (0x82)"),
 		       "rl: a refused omcc_version is named; 160 already runs: nothing to re-register (W1036)");
 		expect(str_eq(plan(omcc, none, omccbad, none), "omcc_version") && P.nref == 1,
 		       "rl: 163 -> a refused text: refused AND re-registered with 160 (W1036)");
@@ -224,6 +228,71 @@ static void t_rl_plan(void)
 }
 OMCID_UTEST(t_rl_plan);
 
+/* W1091 (TASKS #695): a changed persona library (the overlay a trial writes) re-registers — the reload key `persona` — and the
+ * same library (files unchanged) does not */
+static void t_rl_plan_persona(void)
+{
+	static const struct kv none[] = { { NULL, NULL } };
+	static const char ov[] = "{\"format\": 2, \"overlay\": true, \"use\": {\"stack\": \"huawei\"}}";
+	static char ship[OMCID_LIB_TEXT_MAX], tmpl[256], path[256];
+	const struct omcid_library *base = omcid_test_library(), *l;
+	long n;
+	snprintf(path, sizeof path, "%s/personas.json", omcid_test_lib_dir());
+	snprintf(tmpl, sizeof tmpl, "%s/persona/", omcid_test_lib_dir());
+	n = omcid_test_lib_read(NULL, path, ship, sizeof ship);
+	expect(strstr(plan(none, NULL, none, NULL), "persona") == NULL, "rl: the same persona library -> no persona key");
+	l = n > 0 ? omcid_library_parse(ship, (u32)n, ov, (u32)strlen(ov), tmpl, omcid_test_lib_read, NULL) : NULL;
+	expect(l && l->ov_applied, "rl: the overlay library loads");
+	if (!l || !l->ov_applied)
+		return;
+	conf(&A, &AO, none, NULL);
+	omcid_library_use(l);
+	conf(&B, &BO, none, NULL);
+	omcid_library_use(base);
+	omcid_rl_plan(&P, &A, &AO, &B, &BO);
+	{
+		char r[256];
+		omcid_rl_reasons(&P, r, sizeof r);
+		expect(strstr(r, "persona") != NULL && B.stack && str_eq(B.stack->name, "huawei"),
+		       "rl: a changed persona library (an overlay) -> persona (a re-registration), its use applied");
+	}
+	omcid_library_free(l);   /* (never made current again: the configurations above are the test's) */
+}
+OMCID_UTEST(t_rl_plan_persona);
+
+/* W1153: the owner's device (gpon.onu.persona) re-registers when the device IN FORCE moves — by effect, like the identity — and a
+ * name the library does not have is answered as refused */
+static void t_rl_plan_persona_owner(void)
+{
+	static const struct kv hw[] = { { "gpon.onu.vendor_id", "HWTC" }, { "gpon.onu.equipment_id", "HG8010H" }, { NULL, NULL } };
+	static const struct kv hw_fgw6[] = { { "gpon.onu.vendor_id", "HWTC" }, { "gpon.onu.equipment_id", "HG8010H" },
+					     { "gpon.onu.persona", "fgw6" }, { NULL, NULL } };
+	static const struct kv hw_zte[] = { { "gpon.onu.vendor_id", "HWTC" }, { "gpon.onu.equipment_id", "HG8010H" },
+					    { "gpon.onu.persona", "zte_f601" }, { NULL, NULL } };
+	static const struct kv hw_bad[] = { { "gpon.onu.vendor_id", "HWTC" }, { "gpon.onu.equipment_id", "HG8010H" },
+					    { "gpon.onu.persona", "no_such_device" }, { NULL, NULL } };
+	static const struct kv pt[] = { { "gpon.onu.vendor_id", "PTIN" }, { "gpon.onu.equipment_id", "GR141IG" }, { NULL, NULL } };
+	static const struct kv pt_fgw6[] = { { "gpon.onu.vendor_id", "PTIN" }, { "gpon.onu.equipment_id", "GR141IG" },
+					     { "gpon.onu.persona", "fgw6" }, { NULL, NULL } };
+	static const struct kv pt_auto[] = { { "gpon.onu.vendor_id", "PTIN" }, { "gpon.onu.equipment_id", "GR141IG" },
+					     { "gpon.onu.persona", "auto" }, { NULL, NULL } };
+	static const struct kv pt_gen[] = { { "gpon.onu.vendor_id", "PTIN" }, { "gpon.onu.equipment_id", "GR141IG" },
+					    { "gpon.onu.persona", "generic" }, { NULL, NULL } };
+	expect(strstr(plan(hw, NULL, hw_fgw6, NULL), "persona") != NULL, "rl: persona owner, auto (no device) -> fgw6 re-registers");
+	expect(strstr(plan(hw_fgw6, NULL, hw_zte, NULL), "persona") != NULL, "rl: persona owner, fgw6 -> zte_f601 re-registers");
+	expect(strstr(plan(hw_zte, NULL, hw, NULL), "persona") != NULL, "rl: persona owner, zte_f601 -> auto (none) re-registers");
+	expect(str_eq(plan(pt, NULL, pt_fgw6, NULL), "-") && str_eq(plan(pt_fgw6, NULL, pt_auto, NULL), "-"),
+	       "rl: persona owner, naming the device the identity already chooses re-registers nothing (by effect)");
+	expect(strstr(plan(pt, NULL, pt_gen, NULL), "persona") != NULL && strstr(plan(pt_gen, NULL, pt, NULL), "persona") != NULL,
+	       "rl: persona owner, generic over the identity's device (and back) re-registers");
+	(void)plan(hw, NULL, hw_bad, NULL);
+	expect(P.nref == 1 && str_eq(P.ref[0].key, "persona") && strstr(P.ref[0].why, "no_such_device") && P.n == 0,
+	       "rl: persona owner, a name the library lacks is refused (named), nothing re-registers (the identity still chooses)");
+	(void)plan(hw_bad, NULL, hw_bad, NULL);
+	expect(P.nref == 0, "rl: persona owner, the same refused name is not refused again");
+}
+OMCID_UTEST(t_rl_plan_persona_owner);
+
 /* ---------------------------------------------------------------------------------------------- the driver model */
 static struct omci_ctx C;
 static struct {
@@ -239,6 +308,8 @@ static struct {
 	int build_rc;
 	bool went_off;                 /* a switch-off happened (SET 0 accepted) */
 	u32 lpe, lan_off;              /* LAN-port enables; LAN-port calls (enable / cfg set) while the line was switched off */
+	u32 onu_id;                    /* TASKS #688: FIO_GTC_STATUS_GET word 7 */
+	u8 dg_msg[13];                 /* the last FIO_GTC_PLOAM_SEND's bytes */
 } D;
 
 static void lg(const char *s)
@@ -302,6 +373,20 @@ static int fk(struct omci_ctx *ctx, int fd, u32 cmd, void *data, u32 size)
 		memcpy(data, st, sizeof st);
 		return 0;
 	}
+	case OMNG_LINE_FIO_GTC_STATUS_GET:             /* TASKS #688: the Dying_Gasp's ONU-ID */
+		lg("gtcst");
+		if (size != OMNG_LINE_GTC_STATUS_SIZE)
+			return -1;
+		memset(data, 0xaa, size);
+		((u8 *)data)[28] = (u8)(D.onu_id >> 24); ((u8 *)data)[29] = (u8)(D.onu_id >> 16);
+		((u8 *)data)[30] = (u8)(D.onu_id >> 8); ((u8 *)data)[31] = (u8)D.onu_id;
+		return 0;
+	case OMNG_LINE_FIO_GTC_PLOAM_SEND:
+		lg("dgs");
+		if (size != 13)
+			return -1;
+		memcpy(D.dg_msg, data, 13);
+		return 0;
 	case OMCID_IOC_GPE_EXCEPTION_QUEUE_CFG_SET:
 		lg("excq");
 		return 0;
@@ -363,6 +448,7 @@ static void dreset(u32 line)
 	memset(&D, 0, sizeof D);
 	D.line = line;
 	D.state = 5;
+	D.onu_id = 7;
 	D.sn_set_line = D.pw_set_line = -1;
 	memcpy(D.sn, "SYNT\x00\x00\x00\x01", 8);
 	memcpy(D.pw, "OLDPLOAM01", 10);
@@ -395,10 +481,23 @@ static void t_rereg_seq(void)
 	struct omcid_rr_ops ops = { NULL, fsleep, fnow, fdrain, fteardown, fbuild };
 	struct omcid_rr_res r;
 
-	dreset(1);
-	omcid_rereg_run(&C, NULL, &ops, &r);
-	expect(str_eq(seq(), "leg teardown lpcs les 0 leg drain sleep 200 les 1 leg build lpe"),
-	       "rereg: the teardown (line on), line off, read back, drain, 200 ms, line on, read back, THEN the build");
+	/* TASKS #688 (W1107): step 3 never sends a Dying_Gasp — not with no persona, not under one whose OEM announces a clean
+	 * stop (the FGW6), not under ma5671a_own — in O5 with an ONU-ID: 7.5.1's leave exactly (no PLOAM read, no send, no
+	 * wait), the 200 ms count from the line off. On the MEO Nokia OLT a Dying_Gasp before a quick return delayed
+	 * re-admission (ISSUE_MEO_NOKIA_REJOIN.md §5) */
+	static const char *const who[] = { NULL, "fgw6", "ma5671a_own" };
+	for (u32 i = 0; i < ARRAY_LEN(who); i++) {
+		const struct omcid_persona *p = who[i] ? omcid_persona_find(who[i]) : NULL;
+		char what[224];
+		omcid_persona_set(p);
+		dreset(1);
+		omcid_rereg_run(&C, NULL, &ops, &r);
+		omcid_persona_set(NULL);
+		snprintf(what, sizeof what, "rereg: %s, in O5 -> no Dying_Gasp, no PLOAM read: the teardown (line on), line off, read back, "
+			 "drain, 200 ms, line on, read back, THEN the build", who[i] ? who[i] : "no persona");
+		expect((!who[i] || p) && str_eq(seq(), "leg teardown lpcs les 0 leg drain sleep 200 les 1 leg build lpe") &&
+		       r.dg == OMNG_LINE_DG_OFF && !logged("stg") && !logged("gtcst") && !logged("dgs"), what);
+	}
 	expect(D.lpe == 1 && D.lan_off == 0,
 	       "rereg: ORDER — the teardown's port clear before the switch-off, the build's enable after the switch-on");
 	expect(r.line == 1 && r.down && r.up && !r.retried && r.build_rc == 0 && D.t_on - D.t_off >= OMCID_REREG_GAP_MS,

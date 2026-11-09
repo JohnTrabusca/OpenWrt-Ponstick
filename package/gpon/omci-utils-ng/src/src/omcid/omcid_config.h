@@ -26,6 +26,9 @@
 #include "str/str.h"
 #include "sysglue/omcid_rb.h"
 #include "omcid_svc.h"          /* TASKS #672: struct omcid_intent */
+struct omcid_persona;            /* TASKS #687: omcid_persona.h */
+struct omcid_persona_id;         /* W1153: omcid_persona.h */
+struct omcid_library;            /* W1091: omcid_library.h */
 
 #define OMCID_CFG_MIBS        "/etc/mibs/"
 #define OMCID_CFG_AUTO_PPTP   "data_1g_8q_us1280_ds512.ini"   /* omcid.sh Phase 1: the auto template, uni_type not veip */
@@ -36,7 +39,8 @@
 #define OMCID_CFG_DOC         "/var/run/omci-ng/omcid.json"   /* STATUS_SCHEMA.md §24 */
 
 /* where a value came from (the status document's "source") */
-enum omcid_src { OMCID_SRC_DEFAULT = 0, OMCID_SRC_AUTO, OMCID_SRC_UCI, OMCID_SRC_ENV, OMCID_SRC_ARGV };
+enum omcid_src { OMCID_SRC_DEFAULT = 0, OMCID_SRC_AUTO, OMCID_SRC_UCI, OMCID_SRC_ENV, OMCID_SRC_ARGV,
+                 OMCID_SRC_PERSONA };   /* TASKS #687: the persona the identity names (omcid_persona.h) */
 
 /* W855: the log level's ONE range. omcid_dbg_level_set (the pipe's `dls`, main's -d) takes 0..4 (OMCI_DBG_MSG 0 .. OMCI_DBG_OFF
  * 4) and refuses 5 and up; until W855 the configuration reader accepted one digit 0-7 and the reload 0..4, so a stored 5
@@ -113,6 +117,7 @@ struct omcid_ident {
 	bool version_set;             /* ONU-G attr 2 */
 	u8   version[14];
 	int  tm;                      /* ONU-G attr 4 as presented: -1 = the template's */
+	int  omcc;                    /* TASKS #687: ONU2-G attr 2 as PRESENTED (a persona's OEM's): -1 = the -o version omcid runs */
 	u8   me6;                     /* OMCID_ME6_*: what cp_hw_ver_sync asks for */
 	bool me6_version_set;         /* 7b.3: every ME 6 attr 4 */
 	u8   me6_version[14];
@@ -202,6 +207,9 @@ struct omcid_cfg_io {
 
 /* ---------------------------------------------------------------------------- the resolved configuration */
 #define OMCID_CFG_ARGV_MAX 14
+/* TASKS #707: where ONU2-G attribute 2's PRESENTED version comes from when it is not the -o one omcid runs (omcid.json
+ * omcc_version.presented_by) */
+enum { OMCID_OMCC_BY_RUN = 0, OMCID_OMCC_BY_DEVICE = 1, OMCID_OMCC_BY_STACK = 2 };
 #define OMCID_OMCC_DEFAULT_TEXT "160"   /* -o when gpon.onu.omcc_version is absent or refused (omcid.sh's Phase 3 default) */
 struct omcid_cfg {
 	bool from_uci;               /* false: the command line named the MIB (-p) — stock2's argv start, nothing read */
@@ -249,6 +257,33 @@ struct omcid_cfg {
 	char uvlan[64], tvlan[256], mgmt_vlan[64];
 	struct omcid_intent intent;
 	int  intent_rc;              /* omcid_svc_intent_parse's answer: < 0 = a text it refused */
+	/* TASKS #687 (W1064, omcid_persona.h): the persona the configured identity names. persona = the one APPLIED (a SHAPE
+	 * persona: its template is -p "persona:<name>", its -o / presented tm when the options are absent; an ANSWER persona, W1079:
+	 * its answer rule only; NULL = none, the default policy); persona_seen = the one the identity matched (persona_why says why
+	 * it is not applied: an explicit mib_file over a shape persona); persona_ignored = the layout options set but not applied
+	 * under a shape persona (its layout is the OEM's) */
+	const struct omcid_persona *persona, *persona_seen;
+	char serial_prefix[5];       /* W1079: the 4-letter vendor code of the serial in use ("" = none) — never the rest */
+	u8   omcc_by;                /* TASKS #707: who id.omcc's PRESENTED version is (OMCID_OMCC_BY_*) */
+	char persona_why[96];
+	const char *persona_ignored[4];
+	u32  persona_nignored;
+	/* W1091 (omcid_library.h): the STACK of the serial's maker (NULL = none: no serial, or no stack of that maker; TASKS #707:
+	 * the stick's own serial too) and the library the configuration was resolved with (an overlay's `use` may force both). A library is never
+	 * freed, so these pointers stay valid in every copy of the configuration */
+	const struct omcid_persona *stack;
+	const struct omcid_library *lib;
+	/* W1153 (the owner's choice): gpon.onu.persona as read, trimmed ("" = absent: the automatic choice; "auto" reads the same),
+	 * who chose the device in force (OMCID_PBY_*: the identity, the option, the overlay's `use` — the overlay wins, an agent's
+	 * trial runs over the setting), generic (no device), rejected (the option names no device of the library: the automatic
+	 * choice, logged and refused at the reload), the device the configured identity names and the identity it matched (shown
+	 * whoever chose), and whether the device in force is the one the identity names (omcid_persona_ids_match: -1 none) */
+	char persona_opt[40];
+	u8   persona_by;
+	bool persona_generic, persona_bad;
+	const struct omcid_persona *persona_auto;
+	const struct omcid_persona_id *persona_auto_id;
+	s8   persona_idmatch;
 };
 
 /* Resolve the UCI start's configuration: c->argv[0 .. argc) are the option words for the keys NOT in `given`
@@ -257,6 +292,11 @@ void omcid_cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_io
 /* TASKS #620: copy a resolved configuration — argv[] points into the struct's own wbuf, so a plain struct copy would leave
  * the copy's words pointing into the source; they are rebased onto dst->wbuf */
 void omcid_cfg_copy(struct omcid_cfg *dst, const struct omcid_cfg *src);
+/* W1079: the persona the daemon runs under for this configuration — the UCI start's (persona); a start from the command
+ * line knows no identity and no serial: none (the default policy) */
+const struct omcid_persona *omcid_cfg_persona(const struct omcid_cfg *c);
+/* W1091: the stack the daemon runs under for this configuration (the UCI start's; NULL = none) */
+const struct omcid_persona *omcid_cfg_stack(const struct omcid_cfg *c);
 /* TASKS #666 — OMCID-FIX(mib build fallback): the configuration a START falls back to when the MIB cannot be built from the
  * one it resolved (omcid_main.c): the SHIPPED DEFAULTS — the resolve with every gpon option and every U-Boot override absent
  * (the auto PPTP template, -o 160, -i 0, no transform, no identity of the configuration's: stock2's sources) — except the keys
@@ -282,6 +322,8 @@ struct omcid_doc_state {
 	bool ubus;                   /* the ubus object "omcid" is registered (else SIGHUP only) */
 	const char *start_kind;      /* "boot" (the boot's first omcid) · "restart" · "respawn" (after a crash); NULL = "boot" */
 	bool start_cycled;           /* this start switched the PON line off and on before the MIB build */
+	const char *start_dg;        /* TASKS #688: that cycle's Dying_Gasp (omng_line_dg_word); NULL = the line was not cycled */
+	u64  start_mono_ms;          /* TASKS #702 item 7: CLOCK_MONOTONIC ms of this start, stored once (the agent's omcid_start event) */
 	u32  rr_count;               /* in-process re-registrations since the start */
 	bool rr_active;              /* one is running now (the document is written at its begin and its end) */
 	bool rr_have;                /* rr_* below hold the last one */
@@ -290,6 +332,7 @@ struct omcid_doc_state {
 	u32  rr_n;
 	const char *rr_reasons[OMCID_DOC_RR_MAX];   /* the keys (static strings: the plan's), none for a plain `reregister` */
 	const char *rr_result, *rr_line, *rr_cred;  /* ok · partial · failed / omcid_rr_line_word / omcid_cred_word */
+	const char *rr_dg;           /* TASKS #688: its leave's Dying_Gasp (omng_line_dg_word); NULL = the line was not switched off */
 	/* TASKS #666 (OMCID-FIX(mib build fallback)): the last template load's failing line (0 = none / not a line) and the build
 	 * that could not be done with the configuration — what the MIB runs on instead (STATUS_SCHEMA §24 `mib_fallback`) */
 	u32  err_line;
@@ -307,7 +350,7 @@ struct omcid_doc_state {
 	char rl_by[40];
 	u32  rl_nlive, rl_nref;
 	const char *rl_live[4], *rl_ref_key[4];
-	char rl_ref_why[4][96];
+	char rl_ref_why[4][128];       /* = omcid_rl_plan ref[].why */
 };
 /* the "omcid" section's configuration members (no envelope, no braces): the configuration as applied + the last template load,
  * through the reply builder (W906: the file's JSON text and the ubus `status` reply from this one renderer) */

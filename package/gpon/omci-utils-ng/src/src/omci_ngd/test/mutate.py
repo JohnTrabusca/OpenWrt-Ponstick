@@ -3,7 +3,7 @@
 """mutate.py — every behaviour omci_ngd claims must be load-bearing in a test: remove it, and a NAMED assertion fails.
 
     mutate.py --src <src/omci_ngd> --work <dir> --mips-cc "<cc + flags>" --mips-lib <librt.a> --host-cc "<cc + flags>"
-              --host-lib "<rt pure .c files>" --stock2 <gpon> --top <omci-utils-ng>
+              --host-lib "<rt pure .c files>" --stock2 <gpon> --top <omci-utils-ng> [--gpon-pkg <openwrt package/gpon>]
 
 For each mutant: copy src/omci_ngd to <work>/<name>/src, replace ONE needle (it must occur exactly once — else BROKEN),
 build, run the scenarios / unit tests named below, and require rc 1 with EVERY listed assertion among the failures.
@@ -81,12 +81,11 @@ MUTANTS = [
      ["FAIL init.stop_bounds"]),
     ("state_not_restored", "omci_ngd.c", "\tif (n > 0) ngd_state_parse(&st, b, (size_t)n);", "\t(void)n;", "sbx", "restart",
      ["restart.state_kept"]),
-    # (W1023: flag_prefix_1 — Wake's strcmp(buf, "1") flag — went with the cfg parse; the two below are judged by the unit
-    #  tests since the Wake differential went with it)
+    # (W1023: flag_prefix_1 — Wake's strcmp(buf, "1") flag — went with the cfg parse; the one below is judged by the unit
+    #  tests since the Wake differential went with it; W1099: atoi_host_semantics went with ngd_atoi_u16, whose only caller
+    #  was the rules environment's class list)
     ("no_escape_decode", "ngd_pure.c", "if (p[i] == '\\\\' && i + 1 < vlen && p[i + 1] == '0')", "if (0)",
      "ngdunit", None, ["uci_val first occurrence, \\0 escape, limit"]),
-    ("atoi_host_semantics", "ngd_pure.c", "if (acc > 0x80000000ull) acc = 0x80000001ull;", "",
-     "ngdunit", None, ["atoi saturates past 2^64 (no u64 wrap)"]),
     # step 2d (W486): driver events. kind "unit" = test/ngd_ev_test.c on the host (ASan/UBSan), "events" =
     # sandbox/events_sbx.py against the fake driver
     # TASKS #521: a credential is KEPT, marked secret, and lives only in the credential object
@@ -123,9 +122,19 @@ MUTANTS = [
     ("guard_exit_restarted", "omci_ngd.c", "\t\t\tif (WIFEXITED(status) && guard && !__atomic_load_n(&guard->ready, __ATOMIC_ACQUIRE)) {",
      "\t\t\tif (0) {", "events", "ev_guard_fail", ["events.guard_exit_before_ready_gives_up"]),
     ("guard_no_grace", "ngd_guard.c",
-     "if (r > 0 && (p.revents & POLLIN) && __atomic_load_n(&guard->beat_ms, __ATOMIC_RELAXED) == b0)",
-     "if (r > 0 && (p.revents & POLLIN) && __atomic_load_n(&guard->beat_ms, __ATOMIC_RELAXED) == b0 && 0)",
+     "if (r > 0 && (p.revents & POLLIN) && __atomic_load_n(&guard->drained, __ATOMIC_ACQUIRE) == d0)",
+     "if (r > 0 && (p.revents & POLLIN) && __atomic_load_n(&guard->drained, __ATOMIC_ACQUIRE) == d0 && 0)",
      "events", "ev_burst", ["events.burst_no_overflow_lines"]),
+    # W1144 (TASKS #724): the grace rule's baseline is the daemon's drain count taken BEFORE the poll. Taken after the poll (the
+    # pre-W1144 order, with the heartbeat) it can already count the drain of the data the poll saw: a daemon reading every
+    # element 50 ms after it arrives is suspended when the next one lands just before the check
+    ("guard_baseline_after_poll", "ngd_guard.c", "\t\tmono_sleep_ms(NGD_EV_GRACE_MS);\n\t\tp.revents = 0;",
+     "\t\td0 = __atomic_load_n(&guard->drained, __ATOMIC_ACQUIRE);\n\t\tmono_sleep_ms(NGD_EV_GRACE_MS);\n\t\tp.revents = 0;",
+     "events", "ev_guard_race", ["events.guard_race_no_suspension"]),
+    # ... and the count must move after every ONU drain (the daemon's half): without it a daemon that reads is suspended
+    ("guard_drain_not_counted", "omci_ngd.c", "\telse if (guard)                               /* W1144: after the reads",
+     "\telse if (0)                                   /* W1144: after the reads", "events", "ev_guard_race",
+     ["events.guard_race_no_suspension"]),
     ("down_keeps_guardian", "omci_ngd.c", "\t\tguard_kill();                   /* \u26d4 first:",
      "\t\t(void)0;                        /* \u26d4 first:", "events", "ev_guard_life", ["events.down_releases_handle"]),
     ("guard_no_pdeathsig", "ngd_guard.c", "\tprctl(1 /* PR_SET_PDEATHSIG */, SIGKILL, 0, 0, 0);\n", "",
@@ -305,8 +314,8 @@ MUTANTS = [
     # W837: the drain latency under the guardian's grace while FAST runs — a FAST sample that BLOCKS the loop 300 ms (what a
     # blocking source read in the loop would do). live_sbx corrects each sample by the host's run-queue wait (host_starve.py),
     # so this must FAIL at any load: blocked time is not run-queue wait
-    ("live_fast_blocks_loop", "ngd_live_sys.c", "\tread_raw(&raw, mask, 0);\n\tngd_live_compute(&L, &raw, v);",
-     "\tread_raw(&raw, mask, 0);\n\tmono_sleep_ms(300);\n\tngd_live_compute(&L, &raw, v);", "live", "lv_latency",
+    ("live_fast_blocks_loop", "ngd_live_sys.c", "\tread_raw(&L, &raw, mask, 0);\n\tngd_live_compute(&L, &raw, v);",
+     "\tread_raw(&L, &raw, mask, 0);\n\tmono_sleep_ms(300);\n\tngd_live_compute(&L, &raw, v);", "live", "lv_latency",
      ["live.latency_under_grace", "live.latency_no_suspension"]),
     ("tcg_stale_published", "ngd_live_sys.c", "if (!tcg_have || mono_ms() > tcg_t_ms + 2u * NGD_LIVE_SLOW_MS)", "if (!tcg_have)",
      "live", "lv_tcg", ["live.tcg_stuck_read_goes_null"]),
@@ -459,6 +468,41 @@ MUTANTS = [
     ("parse_arak_split", "ngd_pure.c", "\t\td->arak[1] = v[i++];                                   /* ak = arak[1] + arak[3] */",
      "\t\td->arak[3] = v[i++];", "ngdunit", None,
      ["parse: AR / AK read as their sums (arak[3] folded: the document shows only ar = [2]+[3], ak = [1]+[3])"]),
+    # TASKS #701 (W1097): the drop recorder. "dropunit" = test/ngd_drop_test.c on the host (the replayed 2026-11-03 drop, a day of
+    # ring traffic, the bounds, a restart); "events" ev_drops = the daemon against the fake driver (the scan, the store's file,
+    # the memory floor)
+    ("drop_no_o5_trigger", "ngd_drop.c", "static bool tl_trigger(const struct ngd_ev_tl *e) { return !e->initial && e->prev == 5u && e->state != 5u; }",
+     "static bool tl_trigger(const struct ngd_ev_tl *e) { return false && e; }", "dropunit", None,
+     ["drop: trigger o5_exit 5 -> 2, two exits, the host link's two drops counted inside it"]),
+    ("drop_no_prewindow", "ngd_drop.c", "\t\tif (m->pl[i % NGD_EV_PL_N].last_ms >= r->start_ms) put_pl(r, &m->pl[i % NGD_EV_PL_N], i + 1u);",
+     "\t\t(void)i;", "dropunit", None,
+     ["drop: the first Deactivate_ONU-ID (x3, ONU-ID 7, before the exit) is kept — the message the kept ring had lost on 2026-11-03"]),
+    ("drop_counts_not_refreshed", "ngd_drop.c", "\t\t\t\tpl_copy(o, e, o->seq);\n\t\t\t\td->changed = true;",
+     "\t\t\t\td->changed = true;", "dropunit", None,
+     ["drop: the second Deactivate_ONU-ID run, copied at its first message, ends with its count (x3)"]),
+    ("drop_no_extend", "ngd_drop.c", "\tif (e > r->end_ms) r->end_ms = e;", "\t(void)e;", "dropunit", None,
+     ["drop: the window runs 60 s before the first exit to 120 s after the last"]),
+    ("drop_replaces_slot0", "ngd_drop.c", "\t\t\tif (s->rec[i].state == NGD_DROP_CLOSED && (!oldest || s->rec[i].id < oldest)) {",
+     "\t\t\tif (s->rec[i].state == NGD_DROP_CLOSED && (!oldest || i == 0)) {", "dropunit", None,
+     ["drop: only the newest N records are kept (the oldest replaced)"]),
+    ("drop_restart_unmarked", "ngd_drop.c", "\tif (s->open) s->rec[s->open - 1u].restarted = 1;", "", "dropunit", None,
+     ["drop: the open record survives a restart and says so"]),
+    ("drop_stream_not_merged", "ngd_drop.c", "static bool om_stream(u32 action) { return action == 12u || action == 14u || action == 20u || action == 26u; }",
+     "static bool om_stream(u32 action) { return action == 12u; }", "dropunit", None,
+     ["drop: 80 MIB upload next each way are ONE entry each way"]),
+    ("drop_maker_is_the_digits", "ngd_ev.c", "\t\tmemcpy(n.maker, n.ident, 4);", "\t\tmemcpy(n.maker, n.ident + 4, 4);", "dropunit",
+     None, ["drop: an Assign_ONU-ID says whether its serial was ours, with the maker code only"]),
+    ("drop_run_merges_targets", "ngd_ev.c", "\tbool sn_msg = n.dir == NGD_DIR_DS && (n.id == 0x02u || n.id == 0x03u || n.id == 0x06u);",
+     "\tbool sn_msg = false && n.id;",
+     "dropunit", None, ["drop: our Assign_ONU-ID and a neighbour's back to back stay separate entries (a run keeps one target)"]),
+    ("drop_not_scanned_per_element", "omci_ngd.c",
+     "\t\tngd_drop_scan(&drop, &evm, now, drop_wall_off());   /* TASKS #701: before the next element can lap a ring */", "",
+     "events", "ev_drops", ["drops.one_record_closed"]),
+    ("drop_floor_ignored", "omci_ngd.c", "\tif (!force && (!drop.changed || drop.mem_low || now < drop_pub_next_ms)) return;",
+     "\tif (!force && (!drop.changed || now < drop_pub_next_ms)) return;", "events", "ev_drops",
+     ["drops.floor_holds_the_document_then_publishes"]),
+    ("drop_store_not_kept", "omci_ngd.c", "\t\t\tif (ngd_drop_attach(&drop, p, &evm, now)) {", "\t\t\tif (0) {", "events",
+     "ev_drops", ["drops.restart_keeps_the_record"]),
 ]
 
 
@@ -520,6 +564,9 @@ def main():
     for k in ("src", "work", "mips-cc", "mips-lib", "host-cc", "host-lib", "stock2", "top", "guard-cc", "guard-lib"):
         ap.add_argument("--" + k, required=True)
     ap.add_argument("--only", default="")
+    # W1144: the image's gpon packages (the init kind's NGD_STOP_BEFORE scripts) — tool.mk passes $(BIG)'s: a git worktree has no
+    # openwrt-build/ beside its omci-utils-ng, so <top>/../openwrt-build (the default) made every run's init CONTROL BROKEN there
+    ap.add_argument("--gpon-pkg", default="")
     a = ap.parse_args()
     work = os.path.realpath(a.work)
     if not work.startswith("/") or work.count("/") < 3 or ".." in a.work:
@@ -549,9 +596,10 @@ def main():
         host_cc = a.host_cc.replace("-Isrc/omci_ngd", "-I" + srcd)
         if "-I" + srcd not in mips_cc or "-I" + srcd not in host_cc:
             raise Broken("mutate: BROKEN: -Isrc/omci_ngd not found in the compiler flags")
+        trace = os.path.join(a.top, "src/trace/trace_dec.c")   # TASKS #701: ngd_drop.c names OMCI actions with it (OMNG_SHARED)
         rc, out = sh('%s -o %s %s/omci_ngd.c %s/ngd_pure.c %s/ngd_ev.c %s/ngd_drv.c %s/ngd_live.c %s/ngd_shaper.c '
-                     '%s/ngd_live_sys.c %s/ngd_ubus.c %s/ngd_api.c %s/ngd_mod.c %s' % (mips_cc, sbx, srcd, srcd, srcd, srcd, srcd,
-                                                                                   srcd, srcd, srcd, srcd, srcd, a.mips_lib),
+                     '%s/ngd_live_sys.c %s/ngd_ubus.c %s/ngd_api.c %s/ngd_mod.c %s/ngd_drop.c %s %s'
+                     % (mips_cc, sbx, srcd, srcd, srcd, srcd, srcd, srcd, srcd, srcd, srcd, srcd, srcd, trace, a.mips_lib),
                      a.top)   # TASKS #632 N2.7: + ngd_ubus.c, the dynamic link (mips_cc carries -isystem staging + LDDYN);
                               # W933 (TASKS #657 C6): + ngd_mod.c, the module host (the sandbox build hosts no module)
         if rc:
@@ -579,6 +627,11 @@ def main():
                      % (host_cc, lunit, srcd, srcd, srcd, a.host_lib), a.top)
         if rc:
             raise Broken("mutate: BROKEN: host ngd_live_test build of %s failed\n%s" % (name, out[-1500:]))
+        dunit = os.path.join(d, "ngd_drop_test")         # TASKS #701 (W1097)
+        rc, out = sh('%s -o %s %s/test/ngd_drop_test.c %s/ngd_pure.c %s/ngd_ev.c %s/ngd_live.c %s/ngd_shaper.c %s/ngd_api.c '
+                     '%s/ngd_drop.c %s %s' % (host_cc, dunit, srcd, srcd, srcd, srcd, srcd, srcd, srcd, trace, a.host_lib), a.top)
+        if rc:
+            raise Broken("mutate: BROKEN: host ngd_drop_test build of %s failed\n%s" % (name, out[-1500:]))
         return d, srcd, sbx, None
 
     def run_kind(kind, d, srcd, sbx, parse, scen):
@@ -604,12 +657,14 @@ def main():
             return sh('python3 %s/sandbox/live_sbx.py --root %s --bin %s --scen %s' % (srcd, lv, sbx, scen), a.top)
         if kind == "liveunit":
             return sh(os.path.join(d, "ngd_live_test"), a.top)
+        if kind == "dropunit":
+            return sh(os.path.join(d, "ngd_drop_test"), a.top)
         if kind == "livegold":
             return sh('python3 %s/test/live_check.py golden --unit %s/ngd_live_test --work %s/gold' % (srcd, d, d), a.top)
         if kind == "init":
             omcid = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(a.stock2))), "etc/init.d/omcid.sh")
             # W1038: the inits whose K link follows this one's (tool.mk NGD_STOP_BEFORE)
-            gpon = os.path.join(os.path.dirname(os.path.abspath(a.top)), "openwrt-build/openwrt/package/gpon")
+            gpon = a.gpon_pkg or os.path.join(os.path.dirname(os.path.abspath(a.top)), "openwrt-build/openwrt/package/gpon")
             before = "".join(" --stop-before %s" % os.path.join(gpon, x) for x in (
                 "gpon-stack-config/files/etc/init.d/config_onu", "gpon-pon-watch/files/pon_watch.init"))
             return sh('sh %s/test/init_test.sh %s %s/files/omci_ngd.init%s %s' % (srcd, d, srcd, before, omcid), a.top)
@@ -626,7 +681,7 @@ def main():
     scen = ",".join(sorted({s for m in muts if m[4] == "sbx" for s in m[5].split(",")}))
     evscen = ",".join(sorted({s for m in muts if m[4] == "events" for s in m[5].split(",")}))
     lvscen = ",".join(sorted({s for m in muts if m[4] == "live" for s in m[5].split(",")}))
-    runs = [("sbx", scen), ("init", None), ("unit", None), ("ngdunit", None), ("liveunit", None),
+    runs = [("sbx", scen), ("init", None), ("unit", None), ("ngdunit", None), ("liveunit", None), ("dropunit", None),
             ("livegold", None)] + ([("events", evscen)] if evscen else []) + ([("live", lvscen)] if lvscen else [])
     runs = [(kind, sc) for kind, sc in runs if not (kind == "sbx" and not sc)]
 
@@ -648,7 +703,7 @@ def main():
             if starved and not hit:                      # W837: the host left the row unmeasured — neither caught nor survived
                 return "starved", "STARVED mutant %-22s rc %d: %s BROKEN PROBE (host starved) — not a verdict" % (
                     name, rc, sorted(starved))
-        elif kind in ("unit", "ngdunit", "liveunit"):
+        elif kind in ("unit", "ngdunit", "liveunit", "dropunit"):
             failed = set(re.findall(r"^FAIL (.+)$", out, re.M))
             hit = all(w in failed for w in want)
         elif kind == "livegold":
@@ -683,7 +738,7 @@ def main():
             print("mutate: BROKEN PROBE: the CONTROL (unmutated) %s run was host-starved (rc 75)\n%s" % (kind, out[-2000:])); return 75
         if rc != 0:
             print("mutate: BROKEN: the CONTROL (unmutated) %s run failed rc %d\n%s" % (kind, rc, out[-2000:])); return 2
-    print("mutate: control passes (sbx %s + init + unit + ngdunit + liveunit + livegold + events %s + live %s)"
+    print("mutate: control passes (sbx %s + init + unit + ngdunit + liveunit + dropunit + livegold + events %s + live %s)"
           % (scen, evscen, lvscen))
 
     survived = starved = 0
@@ -709,7 +764,7 @@ def main():
 EST = {"live:lv_latency": 64, "live:lv_tcg": 75, "sbx:reconnect": 45, "live:lv_events_watched": 16, "events:ev_lazy": 24, "events:ev_slow_wake": 12, "live:lv_basic": 40, "live:lv_restart": 16, "events:ev_throttle": 14,
        "sbx:main": 30, "sbx:json": 30, "sbx:restart": 12, "events:ev_missing": 9, "events:ev_stall": 8, "events:ev_blocked": 12, "events:ev_guard_fail": 16,
        "events:ev_enable_fail": 8, "events:ev_guard_life": 8, "events:ev_ovf_cap": 7, "sbx:missing": 7, "live:lv_cli": 6,
-       "events:ev_burst": 2, "events:ev_api": 25, "live:lv_api": 55}
+       "events:ev_burst": 2, "events:ev_guard_race": 12, "events:ev_api": 25, "live:lv_api": 55, "events:ev_drops": 45}
 
 
 def slots():

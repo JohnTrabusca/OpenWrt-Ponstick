@@ -395,6 +395,24 @@ int omci_api_mac_bridge_port_pmhd_cnt_get(struct omci_ctx *ctx, u16 me_id, bool 
 	return 0;
 }
 
+/* TASKS #727 (W1136): the bridge port's totals (omcid_pm.h). Ours, not stock2's: the Service Map's multicast evidence
+ * (omcid_svc.c) reads it — the totals, not the PM interval counter above, so an ME 52's 15-minute intervals are untouched */
+int omci_api_mac_bridge_port_total_get(struct omci_ctx *ctx, u16 me_id, u64 *in_good, u64 *in_discard)
+{
+	u32 idx, w[11];
+	int rc;
+	if (omci_map_index_get(ctx, OMCI_MAP_MACBRIDGEPORT, me_id, &idx) != OMCI_API_SUCCESS)
+		return OMCI_API_ERROR;
+	memset(w, 0, sizeof w);
+	w[0] = idx;
+	rc = omci_api_issue(ctx, PM_IOC_BP_TOTAL_COUNTER_GET, w, (u32)sizeof w);
+	if (rc != 0)
+		return rc;
+	*in_good = get64(w, 1u + BPC_IBP_GOOD / 4u);
+	*in_discard = get64(w, 1u + BPC_IBP_DISCARD / 4u);
+	return 0;
+}
+
 /* stock2 @0x43d4ac (7.5.1-only name): the PPTP UNI's LAN rx_oversized_frames, LAN_COUNTER_GET {lan, reset ? 8 : 0, curr} */
 int omci_api_mac_bridge_port_eth_pmhd_mtu_exceeded_discard_cnt_get(struct omci_ctx *ctx, u16 pptp_me_id, bool curr,
 								    bool reset, u64 *cnt)
@@ -626,6 +644,31 @@ static int gem_total_get(struct omci_ctx *ctx, u32 gpix, u32 w[9])
 	memset(w, 0, 9u * 4u);
 	w[0] = gpix;
 	return omci_api_issue(ctx, PM_IOC_GEM_TOTAL_COUNTER_GET, w, 9u * 4u);
+}
+
+/* W1150 (the TV document, omcid_tv.c — ours, not a stock2 call): what a GEM port RECEIVED since the driver loaded — the 64-bit
+ * totals of GEM_TOTAL_COUNTER_GET {gpix} (never cleared by a read: port_scoping/LOGGER_COVERAGE_2026-10-01.md §2 `gpegtcg`,
+ * class NONE), and the multicast frames a LAN port SENT toward the router — LAN_TOTAL_COUNTER_GET {lan}'s sce tx_egruni_mc
+ * (`lantcg`, class MBX: a mailbox read, no clear), the field the extended PMHD's UNI downstream helper reads (ext_uni_ds) */
+int omci_api_gem_rx_total_get(struct omci_ctx *ctx, u32 gpix, u64 *frames, u64 *bytes)
+{
+	u32 w[9];
+	int rc = gem_total_get(ctx, gpix & 0xffffu, w);
+	if (rc != 0)
+		return rc;
+	*frames = get64(w, 1u + GEM_RX_FRAMES / 4u);
+	*bytes = get64(w, 1u + GEM_RX_BYTES / 4u);
+	return 0;
+}
+
+int omci_api_lan_tx_mc_total_get(struct omci_ctx *ctx, u32 lan, u64 *mc)
+{
+	u32 w[PM_LAN_THR_WORDS];
+	int rc = lan_total_get(ctx, lan, w);
+	if (rc != 0)
+		return rc;
+	*mc = LT(w, LAN_SCE_TX_MC);
+	return 0;
 }
 
 /* omci_api_uni2port @0x4333b0: lan < count -> port[lan], else error — the driver's port map (ctx->portmap) through its one

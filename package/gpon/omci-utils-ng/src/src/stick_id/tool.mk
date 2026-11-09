@@ -22,6 +22,9 @@
 #   make test-stick_id-mutants  (in MUTANT_TESTS) sid_mutate.py: each C mutant (a mark mis-weighted, a user value deciding, the
 #                               EEPROM from the maker, …) must make a NAMED check fail; then the rpcd block's mutants
 #   make test-stick_id-json     a synthetic tree's document (+ canaries) into the status-json fixtures (test-status-json)
+#   make test-stick_id-pin SID_PIN=<tester_logs dir>   pin that report's verdict in test/corpus_pins.json (sid_test.py --pin: the
+#                               verdict and the env keys it rests on shown; refused when it cannot be decided), then the corpus
+#                               group over every report (TASKS #715; tester_report.py --file runs it)
 .DEFAULT_GOAL := all
 
 SID_DIR  := src/stick_id
@@ -47,7 +50,7 @@ $(BH)/sid_host: $(SID_DIR)/test/sid_host.c $(SID_CORE) $(SID_DEPS) $(PURE_SRC) |
 TOOL_BINS  += $(BH)/sid_host
 TOOL_TESTS += test-stick_id test-stick_id-mutants
 
-.PHONY: test-stick_id test-stick_id-table test-stick_id-run test-stick_id-rpc test-stick_id-mutants test-stick_id-json
+.PHONY: test-stick_id test-stick_id-table test-stick_id-run test-stick_id-rpc test-stick_id-mutants test-stick_id-json test-stick_id-pin
 test-stick_id: test-stick_id-table test-stick_id-run test-stick_id-rpc
 test-stick_id-table:
 	python3 $(SID_DIR)/gen_sticks.py --check
@@ -58,6 +61,14 @@ test-stick_id-run: $(BH)/sid_host $(BM)/omng $(BM)/stick_id $(BM)/omng_strip | $
 	d=$(SID_WORK).$$$$; python3 $(SID_DIR)/test/sid_test.py --host $(abspath $(BH))/sid_host --mips $(abspath $(BM))/stick_id \
 	        --omng $(abspath $(BM))/omng --qemu $(QEMU) --work $$d --tester-logs $(SID_TESTER_LOGS) \
 	        --real $(SID_REAL); rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc
+# TASKS #715: pin ONE tester report's maker / EEPROM verdict (corpus_pins.json; refused when it cannot be decided), then the corpus
+# group over every report — what filing a report needs (port_scoping/scripts/tester_report.py --file runs it)
+test-stick_id-pin: $(BH)/sid_host | $(SCRATCH)
+	@[ -n "$(SID_PIN)" ] || { echo "test-stick_id-pin: SID_PIN=<tester_logs directory> is required" >&2; exit 2; }
+	d=$(SID_WORK).pin.$$$$; python3 $(SID_DIR)/test/sid_test.py --host $(abspath $(BH))/sid_host --work $$d \
+	        --tester-logs $(SID_TESTER_LOGS) --pin $(SID_PIN) && \
+	python3 $(SID_DIR)/test/sid_test.py --host $(abspath $(BH))/sid_host --work $$d --tester-logs $(SID_TESTER_LOGS) \
+	        --only corpus; rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc
 test-stick_id-rpc:
 	d=$(SID_WORK).rpc.$$$$; python3 $(SID_DIR)/test/sid_rpc.py --plugin $(STICK_ID_LUCI_PLUGIN) --acl $(STICK_ID_LUCI_ACL) \
 	        --root $(SID_UCODE_ROOT) --qemu $(QEMU) --work $$d; rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc

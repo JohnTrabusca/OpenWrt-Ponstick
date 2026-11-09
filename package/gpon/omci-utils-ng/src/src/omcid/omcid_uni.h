@@ -121,6 +121,9 @@ struct omcid_uni_host {
 /* netifd's `ifup` of interface `host` (its carrier back): the OLT's dynamic interfaces handed over again from ME 134 instance 0
  * and ME 347 — netifd removed them when the link went down (omcid_me_uni.c, OMCID-FIX(ip host via netifd)) */
 void omcid_iphost_link_up(struct mib *mib);
+/* an IPv6 address as text (RFC 4291: the longest run of >= 2 zero groups compressed, lower-case hex, the ::a.b.c.d /
+ * ::ffff:a.b.c.d tails) — the ME 347 attributes' form, and the TV document's (omcid_tv.c, W1150) */
+void omcid_v6_fmt(char *out, u32 cap, const u8 a[16]);
 void omcid_ip6host_link_up(struct mib *mib);
 void omcid_uni_host_set(const struct omcid_uni_host *h);   /* NULL = no host (every hook "failed") */
 const struct omcid_uni_host *omcid_uni_host_get(void);

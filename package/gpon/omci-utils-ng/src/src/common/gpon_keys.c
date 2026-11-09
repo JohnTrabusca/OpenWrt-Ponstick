@@ -161,6 +161,49 @@ static bool safe_char(char c)
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr("._@:+=%,/^-", c);
 }
 
+/* ---- GKF_PERSONA (W1153): the installed library's device names, as the program learned them (gpon_keys.h) ---- */
+static char g_pdev[GK_PERSONA_LIST_MAX];
+static bool g_pdev_set;
+
+bool gk_persona_name_ok(const char *s)
+{
+	if (!s || !s[0] || strlen(s) > 24 || !(s[0] >= 'a' && s[0] <= 'z') || !strcmp(s, "auto") || !strcmp(s, "generic"))
+		return false;
+	for (const char *q = s; *q; q++)
+		if (!((*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '_'))
+			return false;
+	return true;
+}
+
+bool gk_persona_devices_set(const char *list)
+{
+	char one[32];
+	g_pdev_set = false;
+	g_pdev[0] = 0;
+	if (!list)
+		return true;
+	if (strlen(list) >= sizeof g_pdev)
+		return false;
+	for (const char *p = list; *p;) {
+		const char *e = strchr(p, '|');
+		size_t l = e ? (size_t)(e - p) : strlen(p);
+		if (l >= sizeof one)
+			return false;
+		memcpy(one, p, l);
+		one[l] = 0;
+		if (!gk_persona_name_ok(one))
+			return false;
+		p = e ? e + 1 : p + l;
+		if (e && !*p)
+			return false;   /* a trailing '|' */
+	}
+	memcpy(g_pdev, list, strlen(list) + 1);
+	g_pdev_set = true;
+	return true;
+}
+
+const char *gk_persona_devices(void) { return g_pdev_set ? g_pdev : NULL; }
+
 void gk_format_text(const struct gpon_key_form *f, char *out, size_t cap)
 {
 	if (!cap)
@@ -199,6 +242,22 @@ void gk_format_text(const struct gpon_key_form *f, char *out, size_t cap)
 			      "YYMMDD and an optional 1-2 character lot code" : "up to %u printable characters, not starting with a space",
 			      f->lo == SFP_A0V_REV ? 4u : 16u); break;
 	case GKF_BR: snprintf(out, cap, "a number from 1 to 255, or factory"); break;
+	case GKF_PERSONA:
+		if (g_pdev_set && g_pdev[0]) {
+			strbuf sb;
+			sb_init(&sb, out, (u32)cap);
+			sb_puts(&sb, "auto, generic, or a device of the persona library: ");
+			for (const char *p = g_pdev; *p; p++) {
+				if (*p == '|')
+					sb_puts(&sb, ", ");
+				else
+					sb_putc(&sb, *p);
+			}
+		} else {
+			snprintf(out, cap, g_pdev_set ? "auto or generic (the persona library has no device)" :
+				 "auto or generic (no persona library could be read)");
+		}
+		break;
 	}
 }
 
@@ -238,6 +297,8 @@ void gk_form_spec(const struct gpon_key_form *f, char *out, size_t cap)
 			  f->lo < SFP_A0V_N ? sfp_a0v_fields[f->lo].len : 0u);
 		break;
 	case GKF_BR: sb_printf(&sb, "br:%u:%u", SFP_BR_MIN, SFP_BR_MAX); break;
+	/* W1153: the two words + the installed library's device names, as an enum (LuCI's validator has the kind already) */
+	case GKF_PERSONA: sb_printf(&sb, "enum:auto|generic%s%s", g_pdev_set && g_pdev[0] ? "|" : "", g_pdev_set ? g_pdev : ""); break;
 	}
 	if (!sb_ok(&sb))
 		out[0] = 0;
@@ -321,6 +382,8 @@ int gk_check(const char *key, const char *value, gk_get_fn get, void *u, char *w
 		return rc >= 0 ? GK_OK : refuse(why, cap, key, NULL, co_ploam_error(rc));
 	}
 	case GKF_OMCC:
+		/* TASKS #707: the refusal names what the stock firmware sent for any other code (co_pure.h CO_OMCC_STOCK_ELSE) */
+		snprintf(r, sizeof r, "not %s (%s)", fmt, CO_OMCC_STOCK_ELSE);
 		return dec_in(value, 0, 255) && co_omcc_known((u32)strtoul(value, NULL, 10)) ? GK_OK : refuse(why, cap, key, value, r);
 	case GKF_UVLAN: case GKF_TVLAN: case GKF_MGMT: {
 		static struct omcid_intent in;      /* (1.4 KB: not on a module thread's stack) */
@@ -350,6 +413,11 @@ int gk_check(const char *key, const char *value, gk_get_fn get, void *u, char *w
 		u8 v;
 		return sfp_br_parse(value, &v) != SFP_BR_SRC_INVALID ? GK_OK : refuse(why, cap, key, value, r);
 	}
+	case GKF_PERSONA:
+		/* W1153: the two words, or a name of the list the program set (the installed library's devices) */
+		if (!strcmp(value, "auto") || !strcmp(value, "generic"))
+			return GK_OK;
+		return gk_persona_name_ok(value) && g_pdev_set && enum_has(g_pdev, value) ? GK_OK : refuse(why, cap, key, value, r);
 	}
 	return refuse(why, cap, key, value, "of a kind the validator does not know");
 }

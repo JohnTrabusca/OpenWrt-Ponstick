@@ -7,7 +7,7 @@
  * omci-utils-ng-assist) because they act through the Connection assistant's own rails (fixes.uc: the uci transaction and its
  * config.change event, the lock, the attempt ledger).
  *
- *   ag_json.c    a small JSON reader (a value by dotted path, array / object iteration, string unescape)
+ *   ag_json.c    the document files (a heap buffer that grows); the JSON reader itself is lib/json/json.h (W1091)
  *   agent.c      the parser over the verb table (ag_verbs.h, generated), help, status, history, report, the write verbs' exec,
  *                fingerprint, boot (step A), --argv-file
  *   ag_state.c   state (one snapshot from the status documents) and get (the targets)
@@ -20,6 +20,7 @@
 
 #include "base/base.h"
 #include "str/str.h"
+#include "json/json.h"
 #include "../common/omng_paths.h"
 
 #define AG_VERSION "omci-utils-ng agent 1"
@@ -73,37 +74,19 @@ enum {
 /* the documents state / events read */
 #define AG_D_MONITOR    AG_RUN_DIR "/monitor.json"
 #define AG_D_EVENTS     AG_RUN_DIR "/events.json"
+#define AG_D_DROPS      AG_RUN_DIR "/drops.json"     /* TASKS #701 (W1097): the frozen drop records, omci_ngd */
 #define AG_D_OMCID      AG_RUN_DIR "/omcid.json"
+#define AG_PERSONA_OVERLAY "/etc/omci-ng/persona_overlay.json"   /* W1091 (TASKS #695): try persona:FILE; omcid_library.h */
 #define AG_D_STATS      AG_RUN_DIR "/omci_stats.json"
 #define AG_D_SVCMAP     AG_RUN_DIR "/service_map.json"  /* TASKS #672: omcid's Service Map (STATUS_SCHEMA §39) */
 #define AG_D_NGD        AG_RUN_DIR "/ngd.json"
 #define AG_D_LIVE       AG_RUN_DIR "/live_now.json"
+#define AG_D_SFP        AG_RUN_DIR "/sfp_i2c.json"
 #define AG_D_BOOT       AG_RUN_DIR "/boot.json"
 #define AG_D_PONWATCH   "/var/run/pon_watch.json"
 #define AG_OMCI_LOG     AG_RUN_DIR "/omci.log"
 
-/* ---- ag_json.c: a JSON value is a span of the document's text ---- */
-struct jv { const char *p; u32 n; };
-/* the span of the value starting at p (whitespace skipped first); n 0 = not a value */
-struct jv jv_at(const char *p, const char *end);
-/* the value at a dotted path ("omcid.mib_state.gen", an array index as a number: "timeline.0.state"); false when absent */
-bool jv_get(struct jv doc, const char *path, struct jv *out);
-bool jv_is_null(struct jv v);
-bool jv_is(struct jv v, char c);                 /* the value's first byte: '{' '[' '"' 't' 'f' 'n' or a digit / '-' */
-/* a string value unescaped into out (\uXXXX below 0x100 = that byte; above, UTF-8); false when not a string or too long */
-bool jv_str(struct jv v, char *out, u32 cap);
-bool jv_s64(struct jv v, s64 *x);                /* an integer (a fraction is cut) */
-bool jv_bool(struct jv v, bool *b);
-/* iteration over an array's elements or an object's members (key: the key's string span, quotes included) */
-struct jit { const char *p, *end; bool obj, first; };
-bool jit_start(struct jv v, struct jit *it);
-bool jit_next(struct jit *it, struct jv *key, struct jv *val);
-u32 jv_count(struct jv arr);
-/* convenience: a value at path of doc as s64 / string / bool, with a default */
-s64 jv_get_s64(struct jv doc, const char *path, s64 def);
-bool jv_get_str(struct jv doc, const char *path, char *out, u32 cap);
-/* append a value's raw text (it is JSON already) */
-void jv_put(strbuf *sb, struct jv v);
+/* ---- the JSON reader: lib/json/json.h (W1091: moved there from ag_json.c, which keeps the file readers below) ---- */
 /* a whole file of ANY size up to AG_JV_FILE_MAX as a document, into a heap buffer that grows (b: the caller's, one per reader —
  * a later read through the same b moves the earlier document); n 0 when unreadable / empty / larger. THE document reader of the
  * applet (the journal and every status document): a fixed buffer read a larger file as none at all (W1032 F12 — the timer
@@ -141,6 +124,15 @@ void ag_beat(void);                              /* touch agent.beat (every call
 int ag_out(strbuf *sb);                          /* write sb to stdout; 0, or 3 (and says why) */
 int ag_fail(int rc, bool json, const char *code, const char *fmt, ...) ATTR_PRINTF(4, 5);
 void ag_json_head(strbuf *sb, bool ok, const char *code);   /* {"ok":…,"code":… (the caller closes the object) */
+/* the wall clock (TASKS #702 item 5): ,"clock":{"mono_ms","wall","synced","tz"} — every reply that carries a moment has it; a
+ * moment of this boot (ms of the uptime clock) as UTC "YYYY-MM-DDTHH:MM:SS.mmmZ" through this call's offset (false: no clock);
+ * ag_put_wall writes ,"wall":"…" (null when there is none) */
+void ag_json_clock(strbuf *sb);
+bool ag_wall(u64 t_ms, char *out, u32 cap);
+void ag_put_wall(strbuf *sb, u64 t_ms);
+/* the largest JSON reply the HTTP door carries (ubus's message limit is 1 MiB of blobmsg, about 1.6x the JSON of a trace): a
+ * verb that pages (trace, live, events) stops below it and says more; rpcd/omci.agent refuses a larger one with code too-large */
+#define AG_REPLY_MAX (384u * 1024u)
 /* the read-effect list (a getter that changes state when read): true with *why for a /proc/driver/onu name or a driver verb */
 bool ag_read_clears_proc(const char *name, const char **why);
 bool ag_read_clears_verb(const char *verb, const char *const *args, u32 nargs, const char **why);
@@ -167,6 +159,10 @@ int ag_state(int argc, char **argv);
 int ag_get(int argc, char **argv);
 int ag_events(int argc, char **argv);
 int ag_trace(int argc, char **argv);
+int ag_live(int argc, char **argv);              /* ag_events.c: omci_ngd's minute history (the SLOW ring), read only */
+/* ag_events.c, for the revert timer (TASKS #712): the OLT's MIB reset requests omcid's recording holds in [from_ms, to_ms) of the
+ * uptime clock; -1 = no recording; *complete = it reaches back to from_ms (else a lower bound) */
+s32 ag_rec_olt_resets(u64 from_ms, u64 to_ms, bool *complete);
 int ag_timer(int argc, char **argv);
 int ag_auth(int argc, char **argv);              /* ag_auth.c: the HTTP login follows the switch (system) */
 int ag_idle(int argc, char **argv);              /* ag_auth.c: the idle switch-off (system) */

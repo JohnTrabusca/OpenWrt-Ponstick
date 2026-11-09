@@ -1,0 +1,680 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* omcid_accept.c — THE DEFAULT ANSWER POLICY (TASKS #689 "Added", W1066; the rules: omcid_persona.h "THE DEFAULT POLICY").
+ * PURE tier. The answer rule every OLT session gets when no persona is selected (W1079, the user 2026-11-03: "we should always
+ * assume the OEM ONT has it and we should fake, unless ... we have data"): a configuration request is answered as done —
+ * carried out where the module can, STORED here where it cannot — and a probe of what nobody created or set is answered as an
+ * existing ME would (fake_probe), unless a documented refusal row keeps omcid's answer. A RESOURCE refusal (a write the module
+ * drives and cannot fit) is never answered done (omcid_persona_answer; its cause is marked here).
+ * OMCID-FIX(default accept): stock2 answers each of these with its refusal (4 / 5 / 3 / 1 / 9); the exceptions keep it.
+ *
+ * THE STORE: one entry per (class, instance), never in the MIB — nothing here reaches the driver, the Service Map or the MIB
+ * upload (by construction: no MIB node, no handler group's hook ever sees it). One reader outside: the placement (omcid_place.c
+ * R5) reads the VLAN operation the OLT created for a point the module lacks (omcid_accept_created_next / _row_at) and realises
+ * a copy of it at the router point through its own overlay — the store itself is never changed by it. Three kinds:
+ *   CREATED     the OLT created it and the module could not (an unknown class, a Create the class refused): Get / Get next /
+ *               Get current data read it back, a Set / Delete of it is answered from here
+ *   CONFIGURED  the OLT set an instance the module does not have (and never created it): the values are kept, later Sets
+ *               answered, and a Get reads back what was set (W1079, Q1: never "Set 0 / Get 5"); a Test of it stays omcid's
+ *   HELD        a Set the class refused on an ME the module HAS: the refused values are kept and an OLT Get of the ME reads them
+ *               (non-table attributes); a later Set that the class accepts, or the ME's Delete, ends it
+ * THE LAYOUT: a class omcid models (omcid_model.c, stock2's 99 records + the later ones) is stored through the model's
+ * store-only stand-in (its attribute sizes, writability, OMCC versions: omcid_set_front, dp_sbc_parse, omci_generic_get /
+ * omci_tbl_get — the same code a persona's sink runs); table rows are kept (an identical row once, ACC_ROWS per attribute,
+ * add / delete semantics NOT modelled) and read back through the table framework. A class it does not model has no
+ * layout: each write is kept as sent (mask + bytes, ACC_RAW of them) and a Get whose mask equals the newest write naming those
+ * attributes reads its bytes back; any other Get of it answers 0 with no attribute (the answer a promiscuous OEM stack gives
+ * for a class outside its table — INFERENCE, W1061 §6.1 / W1064 open question 4). Cleared at every MIB rebuild (mib_reset_ex).
+ */
+#include "omcid.h"
+#include "omcid_persona.h"
+#include "omcid_table.h"
+#include "base/base.h"
+#include <string.h>
+
+#define ACC_N        48u   /* entries (the corpus's worst session holds 12 — W1066 §2) */
+#define ACC_RAW      4u    /* layout-free writes kept per entry */
+#define ACC_RAW_LEN  32u   /* bytes of one (a baseline Set carries 30) */
+#define ACC_ROWS     16u   /* table rows kept per entry */
+#define ACC_ROW_MAX  24u   /* the widest row kept (309's ACL, 281's IPv6 row) */
+#define ACC_CLS      16u   /* classes with a table attribute in the store at once */
+
+enum { ACC_FREE = 0, ACC_CREATED, ACC_CONFIGURED, ACC_HELD };
+
+struct acc_raw { u16 mask; u8 len; u8 v[ACC_RAW_LEN]; };
+struct acc_row { u8 attr, len; u8 v[ACC_ROW_MAX]; };
+struct acc_ent {
+	u8 kind;
+	u8 nraw, nrows;
+	u16 held;                         /* HELD: the attributes whose OLT value is in me.data */
+	struct me me;                     /* class_id, instance, cls (the layout; NULL = none), data */
+	struct acc_raw raw[ACC_RAW];      /* no layout: the writes as sent, oldest first */
+	struct acc_row rows[ACC_ROWS];    /* table rows, arrival order */
+};
+static struct acc_ent g_acc[ACC_N];
+static u32 g_full;                    /* requests the store had no room for (answered as omcid refuses) */
+
+/* a class with a table attribute: the stand-in with the table framework wired to the stored rows */
+static struct { u16 id; struct me_class c; struct omci_tbl_class t; } g_cls[ACC_CLS];
+static u32 g_ncls;
+
+static bool is_write(u8 a)
+{
+	return a == OMCI_ACT_CREATE || a == OMCI_ACT_DELETE || a == OMCI_ACT_SET || a == OMCI_ACT_SET_TABLE;
+}
+
+static bool is_probe(u8 a)
+{
+	return a == OMCI_ACT_GET || a == OMCI_ACT_GET_NEXT || a == OMCI_ACT_GET_CURRENT || a == OMCI_ACT_TEST;
+}
+
+/* THE EXCEPTIONS (omcid_persona.h): the MIB itself (ONU data: the data sync, MIB reset), the software images (TASKS #485: the
+ * download capture and its pretence stay as they are), the module's identity (ONU-G, ONU2-G: what it presents follows the
+ * configured identity, omcid_ident) */
+static bool excepted(u16 cls)
+{
+	return cls == 2 || cls == 7 || cls == 256 || cls == 257;
+}
+
+/* ------------------------------------------------------------------------------ THE RESOURCE REFUSAL's cause (W1079)
+ * omcid_persona.h: marked by the driver seam (omci_api_issue / _optic / _fd), omcid_rows (the memory floor) and the
+ * dispatcher (no room in the MIB); read by omcid_persona_answer for the frame the dispatcher began */
+static u8 g_res;
+void omcid_resource_begin(void) { g_res = OMCID_RES_NONE; }
+void omcid_resource_mark(u8 cause)
+{
+	if (g_res == OMCID_RES_NONE)
+		g_res = cause;
+}
+u8 omcid_resource_cause(void) { return g_res; }
+
+void omcid_accept_reset(void)
+{
+	memset(g_acc, 0, sizeof g_acc);
+	/* the synthesized classes stay (their tables are rebuilt from the same model) */
+}
+
+static struct acc_ent *acc_find(u16 cls, u16 inst)
+{
+	for (u32 i = 0; i < ACC_N; i++)
+		if (g_acc[i].kind != ACC_FREE && g_acc[i].me.class_id == cls && g_acc[i].me.instance == inst)
+			return &g_acc[i];
+	return NULL;
+}
+
+static void acc_drop(struct acc_ent *e)
+{
+	if (e)
+		memset(e, 0, sizeof *e);
+}
+
+static u16 tbl_mask_of(u16 cls)
+{
+	const struct omcid_model_class *mc = omcid_model_find(cls);
+	u16 m = 0;
+	for (u8 i = 0; mc && i < mc->nattr; i++)
+		if (mc->attrs[i].prop & OMCID_AP_TABLE)
+			m |= omci_attr_bit(mc->attrs[i].n);
+	return m;
+}
+
+static enum omci_result acc_tbl_copy(struct omci_ctx *ctx, struct mib *mib, struct me *me, u8 attr, u8 *buf, u32 cap,
+				     u32 *size)
+{
+	const struct acc_ent *e = acc_find(me->class_id, me->instance);
+	u32 n = 0;
+	(void)ctx; (void)mib;
+	for (u32 i = 0; e && i < e->nrows; i++) {
+		if (e->rows[i].attr != attr)
+			continue;
+		if (n + e->rows[i].len > cap)
+			return OMCI_MR_PROC_ERR;
+		memcpy(buf + n, e->rows[i].v, e->rows[i].len);
+		n += e->rows[i].len;
+	}
+	*size = n;
+	return OMCI_MR_OK;
+}
+
+/* the layout of a class: the model's store-only stand-in, or (a table class) its copy with the stored rows as the table */
+static const struct me_class *acc_layout(u16 cls)
+{
+	const struct omcid_model_class *mc = omcid_model_find(cls);
+	u16 tm;
+	if (!mc || !mc->fallback)
+		return NULL;
+	tm = tbl_mask_of(cls);
+	if (!tm)
+		return mc->fallback;
+	for (u32 i = 0; i < g_ncls; i++)
+		if (g_cls[i].id == cls && g_cls[i].c.attrs == mc->fallback->attrs)
+			return &g_cls[i].c;
+	if (g_ncls >= ACC_CLS)
+		return mc->fallback;   /* (16 table classes at once: the rows read back as the stand-in's last one) */
+	g_cls[g_ncls].id = cls;
+	g_cls[g_ncls].c = *mc->fallback;
+	g_cls[g_ncls].t.tbl_mask = tm;
+	g_cls[g_ncls].t.copy = acc_tbl_copy;
+	g_cls[g_ncls].c.tbl = &g_cls[g_ncls].t;
+	return &g_cls[g_ncls++].c;
+}
+
+static struct acc_ent *acc_new(u16 cls, u16 inst, u8 kind)
+{
+	for (u32 i = 0; i < ACC_N; i++)
+		if (g_acc[i].kind == ACC_FREE) {
+			struct acc_ent *e = &g_acc[i];
+			memset(e, 0, sizeof *e);
+			e->kind = kind;
+			e->me.class_id = cls;
+			e->me.instance = inst;
+			e->me.cls = acc_layout(cls);
+			e->me.origin = OMCID_ORIGIN_OLT;
+			return e;
+		}
+	g_full++;
+	return NULL;
+}
+
+static void row_add(struct acc_ent *e, u8 attr, const u8 *v, u32 len)
+{
+	if (len > ACC_ROW_MAX)
+		return;
+	for (u32 i = 0; i < e->nrows; i++)
+		if (e->rows[i].attr == attr && e->rows[i].len == len && !memcmp(e->rows[i].v, v, len))
+			return;   /* the same row again: kept once */
+	if (e->nrows >= ACC_ROWS)
+		return;
+	e->rows[e->nrows].attr = attr;
+	e->rows[e->nrows].len = (u8)len;
+	memcpy(e->rows[e->nrows].v, v, len);
+	e->nrows++;
+}
+
+static void raw_add(struct acc_ent *e, u16 mask, const u8 *v, u32 len)
+{
+	if (len > ACC_RAW_LEN)
+		len = ACC_RAW_LEN;
+	if (e->nraw >= ACC_RAW) {
+		memmove(&e->raw[0], &e->raw[1], sizeof e->raw[0] * (ACC_RAW - 1));
+		e->nraw = ACC_RAW - 1;
+	}
+	e->raw[e->nraw].mask = mask;
+	e->raw[e->nraw].len = (u8)len;
+	memcpy(e->raw[e->nraw].v, v, len);
+	e->nraw++;
+}
+
+/* the attribute numbers a Set table's rows (extended, action 29: mask + rows) and a Set carry, written into an entry with a
+ * layout: the table rows kept, every other attribute into me.data. false = the class refuses the attributes (a read-only,
+ * undefined or unsupported one: omcid_set_front's 9) — rsp then holds that answer */
+static bool acc_write(struct mib *mib, struct acc_ent *e, const struct omci_msg *m, struct omci_rsp *rsp)
+{
+	u8 stage[OMCID_ME_DATA_MAX];
+	u16 mask, tm;
+	enum omci_result res = OMCI_MR_OK;
+	if (!e->me.cls) {
+		if (m->content_len < 2)
+			return false;
+		raw_add(e, m->action == OMCI_ACT_CREATE ? 0 : get_be16(m->content), m->content + 2, m->content_len - 2u);
+		return true;
+	}
+	if (m->action == OMCI_ACT_SET_TABLE) {
+		const struct me_attr *at;
+		u8 n = 0;
+		if (m->content_len < 2)
+			return false;
+		mask = get_be16(m->content);
+		for (u8 k = 1; k <= 16; k++)
+			if (mask & omci_attr_bit(k))
+				n = n ? 0xff : k;
+		at = (n && n != 0xff) ? omci_tbl_attr(e->me.cls, n) : NULL;
+		if (!at || !(tbl_mask_of(e->me.class_id) & omci_attr_bit(n)) || !at->size)
+			return false;
+		for (u32 off = 2; off + at->size <= m->content_len; off += at->size)
+			row_add(e, n, m->content + off, at->size);
+		return true;
+	}
+	if (!omcid_set_front(mib, &e->me, m, rsp, &mask, stage, &res))
+		return false;
+	tm = tbl_mask_of(e->me.class_id);
+	for (u8 i = 0; i < e->me.cls->nattr; i++) {
+		const struct me_attr *at = &e->me.cls->attrs[i];
+		u16 bit = omci_attr_bit(at->number);
+		if (!(mask & bit))
+			continue;
+		if (tm & bit)
+			row_add(e, at->number, stage + at->offset, at->size);
+		else
+			memcpy(e->me.data + at->offset, stage + at->offset, at->size);
+	}
+	return true;
+}
+
+/* the result omcid's own path answers a request on a stored entry (the record's `result`): the instance is absent */
+static u8 own_result(struct mib *mib, u16 cls)
+{
+	return mib_class_lookup(mib, cls) ? (u8)OMCI_MR_UNKNOWN_ME_INST : (u8)OMCI_MR_UNKNOWN_ME;
+}
+
+/* a success as the class's own handler answers it (G.988 11.2: Create = result + execution mask; Set = result + optional +
+ * execution masks; Delete / Set table = the result) */
+static void ok_rsp(struct omci_rsp *rsp, u8 action)
+{
+	memset(rsp->content, 0, rsp->clen);
+	rsp->clen = 0;
+	rsp->overflow = false;
+	if (action == OMCI_ACT_SET) {
+		omcid_set_rsp(rsp, OMCI_MR_OK, 0, 0);
+		return;
+	}
+	omci_rsp_put_u8(rsp, (u8)OMCI_MR_OK);
+	if (action == OMCI_ACT_CREATE)
+		omci_rsp_put_be16(rsp, 0);
+}
+
+/* a Get of a stored entry with no layout: the newest write naming exactly these attributes, if no later one changed part of
+ * them; else 0 and no attribute */
+static void raw_get(const struct acc_ent *e, const struct omci_msg *m, struct omci_rsp *rsp)
+{
+	static const u8 pad[OMCI_BASELINE_GET_VALUES_MAX];
+	u16 mask = m->content_len >= 2 ? get_be16(m->content) : 0;
+	const struct acc_raw *hit = NULL;
+	u32 n = 0;
+	for (u32 i = e->nraw; i-- > 0;) {
+		if (e->raw[i].mask == mask && mask) {
+			hit = &e->raw[i];
+			break;
+		}
+		if (e->raw[i].mask & mask)
+			break;   /* a newer write changed part of them: their values are not known one by one */
+	}
+	if (hit)
+		n = m->extended ? hit->len : (hit->len < OMCI_BASELINE_GET_VALUES_MAX ? hit->len : OMCI_BASELINE_GET_VALUES_MAX);
+	omci_rsp_put_u8(rsp, (u8)OMCI_MR_OK);
+	omci_rsp_put_be16(rsp, hit ? mask : 0);
+	if (m->extended) {
+		omci_rsp_put_be16(rsp, 0);
+		omci_rsp_put_be16(rsp, 0);
+		if (hit)
+			omci_rsp_put_bytes(rsp, hit->v, n);
+	} else {
+		if (hit)
+			omci_rsp_put_bytes(rsp, hit->v, n);
+		omci_rsp_put_bytes(rsp, pad, OMCI_BASELINE_GET_VALUES_MAX - n);
+		omci_rsp_put_be16(rsp, 0);
+		omci_rsp_put_be16(rsp, 0);
+	}
+}
+
+/* ------------------------------------------------------------------------------- before the dispatch: the store */
+bool omcid_accept_serve(struct omci_ctx *ctx, struct mib *mib, const struct omci_msg *m, struct omci_rsp *rsp)
+{
+	struct acc_ent *e;
+	if (omcid_persona_replaces_policy() || !mib || !m || !rsp)
+		return false;
+	e = acc_find(m->class_id, m->instance);
+	if (!e || e->kind == ACC_HELD)
+		return false;
+	switch (m->action) {
+	case OMCI_ACT_CREATE:
+		if (e->kind == ACC_CREATED) {
+			omci_rsp_put_u8(rsp, (u8)OMCI_MR_INSTANCE_EXISTS);   /* the OLT created it: G.988's answer to a second Create */
+			omci_rsp_put_be16(rsp, 0);
+			return true;
+		}
+		acc_drop(e);   /* configured, never created: the module tries the Create (refused again -> stored as CREATED) */
+		return false;
+	case OMCI_ACT_DELETE:
+		omcid_persona_note(m, own_result(mib, m->class_id));
+		acc_drop(e);
+		omci_rsp_put_u8(rsp, (u8)OMCI_MR_OK);
+		mib_data_sync_bump(mib);
+		return true;
+	case OMCI_ACT_SET:
+	case OMCI_ACT_SET_TABLE:
+		if (!acc_write(mib, e, m, rsp))
+			return true;   /* the class's own answer (a read-only / undefined attribute: 9), as on a real ME (W1079: a
+			                * configured-only one too — the module answers it as present) */
+		omcid_persona_note(m, own_result(mib, m->class_id));
+		ok_rsp(rsp, m->action);
+		mib_data_sync_bump(mib);
+		return true;
+	case OMCI_ACT_GET:
+	case OMCI_ACT_GET_CURRENT:
+	case OMCI_ACT_GET_NEXT:
+		/* W1079 (Q1): created OR set by the OLT — the stored values read back (a request answered done is never then
+		 * reported absent); a PROBE of what nobody created or set has no entry and never reaches here */
+		if (e->kind != ACC_CREATED && e->kind != ACC_CONFIGURED)
+			return false;
+		if (!e->me.cls) {
+			if (m->action == OMCI_ACT_GET_NEXT) {
+				omci_rsp_put_u8(rsp, (u8)OMCI_MR_PARAM_ERR);   /* no table is known of it */
+				return true;
+			}
+			raw_get(e, m, rsp);
+			return true;
+		}
+		if (m->action == OMCI_ACT_GET_NEXT && e->me.cls->tbl)
+			(void)omci_tbl_get_next(ctx, mib, &e->me, m, rsp);
+		else if (m->action == OMCI_ACT_GET_NEXT)
+			omci_rsp_put_u8(rsp, (u8)OMCI_MR_PARAM_ERR);
+		else if (m->action == OMCI_ACT_GET && e->me.cls->tbl)
+			(void)omci_tbl_get(ctx, mib, &e->me, m, rsp);
+		else
+			(void)omci_generic_get(ctx, mib, &e->me, m, rsp);
+		return true;
+	default:
+		return false;   /* Test and the rest: as today */
+	}
+}
+
+/* ------------------------------------------------------------------- after the handler: an ME the module HAS */
+void omcid_accept_after(struct mib *mib, struct me *me, const struct omci_msg *m, struct omci_rsp *rsp)
+{
+	struct acc_ent *e;
+	if (omcid_persona_replaces_policy() || !mib || !me || !m || !rsp || !rsp->clen)
+		return;
+	e = acc_find(m->class_id, m->instance);
+	if (!e || e->kind != ACC_HELD)
+		return;
+	if (rsp->content[0] != OMCI_MR_OK)
+		return;
+	if (m->action == OMCI_ACT_DELETE) {
+		acc_drop(e);   /* the ME is gone: what was held with it too */
+		return;
+	}
+	if ((m->action == OMCI_ACT_SET) && m->content_len >= 2) {
+		e->held &= (u16)~get_be16(m->content);   /* the class took these values now: they are the module's again */
+		if (!e->held)
+			acc_drop(e);
+		return;
+	}
+	if (m->action == OMCI_ACT_GET && me->cls) {
+		/* the held values in the answer, attribute by attribute (a table attribute in it: left as the class answered) */
+		u16 am = get_be16(rsp->content + 1), tm = tbl_mask_of(m->class_id);
+		u32 off = m->extended ? 7u : 3u;
+		if (am & tm)
+			return;
+		for (u8 n = 1; n <= 16; n++) {
+			const struct me_attr *at;
+			if (!(am & omci_attr_bit(n)))
+				continue;
+			at = omci_tbl_attr(me->cls, n);
+			if (!at || off + at->size > rsp->clen)
+				return;
+			if (e->held & omci_attr_bit(n))
+				memcpy(rsp->content + off, e->me.data + at->offset, at->size);
+			off += at->size;
+		}
+	}
+}
+
+/* W1091: the stock ONT's documented refusal of this request (omcid_persona_refusal: the device's or the stack's row) — the
+ * OEM's own result where the row states one (the answer rewritten: that result, every other content byte 0), else omcid's
+ * own answer stands. true = rewritten */
+static bool oem_refusal(const struct omcid_refusal_row *r, struct omci_rsp *rsp)
+{
+	if (r->result < 0 || !rsp->clen)
+		return false;
+	memset(rsp->content, 0, rsp->clen);
+	rsp->content[0] = (u8)r->result;
+	return true;
+}
+
+/* --------------------------------------------- W1079: a PROBE of what nobody created or set, answered as present
+ * The dispatcher answered 4 (no such class) or 5 (no such instance) and the store holds nothing for it. An existing ME's answer:
+ * a Get / Get current data with the class's values where a layout is known — the model's for a class omcid models, else the
+ * stock ONT's own from the persona library (W1091) — filled with the stock ONT's DEFAULT values where the library has them
+ * (the device persona's, else its maker's decoded MIB; zeros where none is known), else success with no attribute; a Get next
+ * as an empty table (a layout-free class: success, no data); a Test with success. Nothing stored, nothing driven; recorded for
+ * the owner. A refusal row of the stock ONT keeps omcid's answer (or gives the OEM's own result); a class the stock ONT lacks
+ * (outside its class set) keeps omcid's answer. */
+static bool fake_probe(struct mib *mib, const struct omci_msg *m, struct omci_rsp *rsp, u8 res)
+{
+	static const struct acc_ent none;
+	const struct omcid_refusal_row *row;
+	const struct omcid_lib_class *lc;
+	struct me tmp;
+	if ((res != OMCI_MR_UNKNOWN_ME && res != OMCI_MR_UNKNOWN_ME_INST) || excepted(m->class_id))
+		return false;
+	if ((row = omcid_persona_refusal(m->class_id, m->action)) != NULL)
+		return oem_refusal(row, rsp);
+	if (!omcid_persona_known(m->class_id))
+		return false;   /* W1091: the stock ONT lacks the class (its class set, model / maker evidence): omcid's answer */
+	memset(&tmp, 0, sizeof tmp);
+	tmp.class_id = m->class_id;
+	tmp.instance = m->instance;
+	tmp.cls = acc_layout(m->class_id);
+	lc = omcid_persona_layout(m->class_id);
+	if (!tmp.cls && lc && lc->cls.attrs)
+		tmp.cls = &lc->cls;
+	if (tmp.cls && lc && lc->def)
+		memcpy(tmp.data, lc->def, sizeof tmp.data);
+	tmp.origin = OMCID_ORIGIN_OLT;
+	memset(rsp->content, 0, rsp->clen);
+	rsp->clen = 0;
+	rsp->overflow = false;
+	if (m->action == OMCI_ACT_TEST || (!tmp.cls && m->action == OMCI_ACT_GET_NEXT))
+		omci_rsp_put_u8(rsp, (u8)OMCI_MR_OK);
+	else if (!tmp.cls)
+		raw_get(&none, m, rsp);
+	else if (m->action == OMCI_ACT_GET_NEXT && tmp.cls->tbl)
+		(void)omci_tbl_get_next(NULL, mib, &tmp, m, rsp);
+	else if (m->action == OMCI_ACT_GET_NEXT)
+		omci_rsp_put_u8(rsp, (u8)OMCI_MR_PARAM_ERR);   /* no table attribute: as an existing ME answers (G.988) */
+	else {
+		/* the attributes the layout has: a mask naming others is cut to them (the model may hold only a placeholder, e.g.
+		 * stock2's ME 247 "dummy" — success with what is known, as the FGW6's promiscuous Get answers, W1065) */
+		struct omci_msg cm = *m;
+		u8 cc[OMCI_EXT_CONTENT_MAX];
+		u16 keep = 0, valid = omcid_me_valid_mask(mib, tmp.cls);
+		for (u8 i = 0; i < tmp.cls->nattr; i++) {
+			u16 bit = omci_attr_bit(tmp.cls->attrs[i].number);
+			if (tmp.cls->attrs[i].readable && (valid & bit))
+				keep |= bit;
+		}
+		if (m->content_len >= 2 && m->content_len <= sizeof cc) {
+			memcpy(cc, m->content, m->content_len);
+			set_be16(cc, get_be16(m->content) & keep);
+			cm.content = cc;
+		}
+		if (tmp.cls->tbl)
+			(void)omci_tbl_get(NULL, mib, &tmp, &cm, rsp);
+		else
+			(void)omci_generic_get(NULL, mib, &tmp, &cm, rsp);
+	}
+	omcid_persona_note(m, res);
+	return true;
+}
+
+/* ------------------------------------------------------------------ the answer: a refused configuration request */
+bool omcid_accept_answer(struct mib *mib, const struct omci_msg *m, struct omci_rsp *rsp)
+{
+	u8 res;
+	struct me *real;
+	struct acc_ent *e = NULL;
+	struct omci_rsp scratch;
+	if (omcid_persona_replaces_policy() || !mib || !m || !rsp || !rsp->clen)
+		return false;
+	res = rsp->content[0];
+	if (is_probe(m->action))
+		return fake_probe(mib, m, rsp, res);   /* W1079: assume the stock ONT has it */
+	if (!is_write(m->action))
+		return false;
+	/* kept: success; "instance exists" (the OLT's view and the module's agree it is there); "device busy" (the OLT retries) */
+	if (res == OMCI_MR_OK || res == OMCI_MR_INSTANCE_EXISTS || res == OMCI_MR_DEVICE_BUSY || excepted(m->class_id))
+		return false;
+	/* W1091: the stock ONT's documented refusal (its own result, or omcid's), and a class it lacks: never stored */
+	{
+		const struct omcid_refusal_row *row = omcid_persona_refusal(m->class_id, m->action);
+		if (row)
+			return oem_refusal(row, rsp);
+		if (!omcid_persona_known(m->class_id))
+			return false;
+	}
+	/* the instance the dispatcher saw: absent for 4 / 5 (a LOCAL overlay instance answers as absent too) */
+	real = (res == OMCI_MR_UNKNOWN_ME || res == OMCI_MR_UNKNOWN_ME_INST) ? NULL : mib_me_find(mib, m->class_id, m->instance);
+	memset(&scratch, 0, sizeof scratch);
+	switch (m->action) {
+	case OMCI_ACT_DELETE:
+		if (real)
+			return false;   /* the module still holds and runs it: a success would part the OLT's view from it */
+		break;              /* nothing there: the state the OLT asked for holds */
+	case OMCI_ACT_CREATE:
+		if (real)
+			return false;
+		e = acc_new(m->class_id, m->instance, ACC_CREATED);
+		if (!e)
+			return false;
+		if (e->me.cls)
+			dp_sbc_parse(e->me.cls, m, e->me.data);
+		else if (m->content_len)
+			raw_add(e, 0, m->content, m->content_len);   /* (mask 0: the set-by-create values, kept for the record) */
+		break;
+	default:   /* Set / Set table */
+		if (real) {
+			u8 stage[OMCID_ME_DATA_MAX];
+			u16 mask, fail, tm;
+			enum omci_result r2 = OMCI_MR_OK;
+			if (m->action == OMCI_ACT_SET_TABLE)
+				break;   /* a row the class refused on an ME it has: answered done, kept in the record (its table answers
+				          * what the module holds) */
+			/* a read-only, undefined or unsupported attribute: G.988's 9 stays (not configuration, W1066 §1) */
+			if (!real->cls || !omcid_set_front(mib, real, m, &scratch, &mask, stage, &r2))
+				return false;
+			fail = mask;
+			if (res == OMCI_MR_ATTR_FAILED && rsp->clen >= 5 && (get_be16(rsp->content + 1) | get_be16(rsp->content + 3)))
+				fail = mask & (u16)(get_be16(rsp->content + 1) | get_be16(rsp->content + 3));
+			tm = tbl_mask_of(m->class_id);
+			fail &= (u16)~tm;      /* a table row: answered done, kept in the record only */
+			if (fail) {
+				e = acc_find(m->class_id, m->instance);
+				if (!e && !(e = acc_new(m->class_id, m->instance, ACC_HELD)))
+					return false;
+				for (u8 i = 0; i < real->cls->nattr; i++) {
+					const struct me_attr *at = &real->cls->attrs[i];
+					if (fail & omci_attr_bit(at->number))
+						memcpy(e->me.data + at->offset, stage + at->offset, at->size);
+				}
+				e->held |= fail;
+			}
+			break;
+		}
+		{
+			/* (an entry of this id already: a LOCAL overlay instance answers the OLT as absent, so its Sets come here
+			 * each time rather than through omcid_accept_serve) */
+			struct acc_ent *had = acc_find(m->class_id, m->instance);
+			e = (had && had->kind == ACC_CONFIGURED) ? had : acc_new(m->class_id, m->instance, ACC_CONFIGURED);
+			if (!e)
+				return false;
+			if (!acc_write(mib, e, m, &scratch)) {
+				if (e != had)
+					acc_drop(e);
+				if (!scratch.clen)
+					return false;
+				/* W1079: the class refuses those attributes even where it exists (9): the answer an existing ME gives */
+				memcpy(rsp->content, scratch.content, scratch.clen);
+				rsp->clen = scratch.clen;
+				rsp->overflow = false;
+				omcid_persona_note(m, res);
+				return true;
+			}
+		}
+		break;
+	}
+	ok_rsp(rsp, m->action);
+	mib_data_sync_bump(mib);   /* a request answered done counts as one carried out (G.988 MIB data sync) */
+	omcid_persona_note(m, res);
+	return true;
+}
+
+u32 omcid_accept_stored(u32 *full)
+{
+	u32 n = 0;
+	for (u32 i = 0; i < ACC_N; i++)
+		n += g_acc[i].kind != ACC_FREE;
+	if (full)
+		*full = g_full;
+	return n;
+}
+
+/* the tests: an entry's kind (0 = none) and held mask */
+int omcid_accept_kind(u16 cls, u16 inst, u16 *held)
+{
+	const struct acc_ent *e = acc_find(cls, inst);
+	if (held)
+		*held = e ? e->held : 0;
+	return e ? e->kind : 0;
+}
+
+/* TASKS #696 (the placement's R5, omcid_place.c): what the OLT CREATED here that the module could not, read-only — the next
+ * stored entity of class cls after prev (NULL = the first) as an ME (its layout's image; a class with no layout is skipped),
+ * and its table rows of attribute attr in arrival order (row i; NULL past the last) */
+/* TASKS #717 (W1123): does the store hold an entity of class cls the OLT created or configured (any layout: the placement's
+ * SIP test — omcid models neither ME 150 nor 153, so the OLT's SIP provisioning lives only here) */
+bool omcid_accept_class_held(u16 cls)
+{
+	for (u32 i = 0; i < ACC_N; i++)
+		if ((g_acc[i].kind == ACC_CREATED || g_acc[i].kind == ACC_CONFIGURED) && g_acc[i].me.class_id == cls)
+			return true;
+	return false;
+}
+
+const struct me *omcid_accept_created_next(u16 cls, const struct me *prev)
+{
+	bool after = prev == NULL;
+	for (u32 i = 0; i < ACC_N; i++) {
+		const struct acc_ent *e = &g_acc[i];
+		if (!after) {
+			after = &e->me == prev;
+			continue;
+		}
+		if (e->kind == ACC_CREATED && e->me.class_id == cls && e->me.cls)
+			return &e->me;
+	}
+	return NULL;
+}
+
+const u8 *omcid_accept_row_at(const struct me *me, u8 attr, u32 i, u32 *len)
+{
+	const struct acc_ent *e = me ? acc_find(me->class_id, me->instance) : NULL;
+	for (u32 k = 0; e && k < e->nrows; k++)
+		if (e->rows[k].attr == attr && i-- == 0) {
+			if (len)
+				*len = e->rows[k].len;
+			return e->rows[k].v;
+		}
+	return NULL;
+}
+
+/* W1090 (TASKS #700, the placement's RF video service, omcid_place.c): the next entity of class cls the OLT CONFIGURED where
+ * nothing existed (a Set the default policy stored) after instance prev (-1 = the first): its instance, -1 past the last.
+ * *admin = its attribute 1 — a one-byte administrative state (G.988 9.13.1 / 9.13.2) — as the OLT last wrote it (-1 = no write
+ * carried it); a class with a layout: the stored image's value */
+s32 omcid_accept_configured_next(u16 cls, s32 prev, s32 *admin)
+{
+	bool after = prev < 0;
+	for (u32 i = 0; i < ACC_N; i++) {
+		const struct acc_ent *e = &g_acc[i];
+		if (e->kind != ACC_CONFIGURED || e->me.class_id != cls)
+			continue;
+		if (!after) {
+			after = (s32)e->me.instance == prev;
+			continue;
+		}
+		if (admin) {
+			*admin = -1;
+			if (e->me.cls) {
+				for (u8 k = 0; k < e->me.cls->nattr; k++)
+					if (e->me.cls->attrs[k].number == 1 && e->me.cls->attrs[k].size == 1)
+						*admin = e->me.data[e->me.cls->attrs[k].offset];
+			} else {
+				for (u8 k = 0; k < e->nraw; k++)   /* oldest first: the last write carrying attribute 1 stands */
+					if ((e->raw[k].mask & omci_attr_bit(1)) && e->raw[k].len)
+						*admin = e->raw[k].v[0];
+			}
+		}
+		return (s32)e->me.instance;
+	}
+	return -1;
+}

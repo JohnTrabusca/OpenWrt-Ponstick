@@ -104,7 +104,6 @@ function envDiffList(diff) {
 	return E('div', { 'class': 'pph-eds' }, out);
 }
 const callProcTop = rpc.declare({ object: 'luci.gpon', method: 'proc_top' });
-const callStickId = rpc.declare({ object: 'luci.gpon', method: 'stick_id' });   /* TASKS #640: once per page, never polled */
 /* #546 §10 (W656): the packet engine's learned-address table (1024 COP reads, ~9 ms; read with the SLOW refresh, never polled) */
 const callMacTable = rpc.declare({ object: 'luci.gpon', method: 'mac_table' });
 const PROC_MS = 30000;                     /* ~250 ms of the unit's CPU per proc_top (r594): every 30 s ≈ 0.8 % */
@@ -1364,14 +1363,13 @@ return view.extend({
 		this.procSeen = false;
 		this.procAt = 0;
 		this.insp = pps.inspector();
-		/* #531: the stick the image was built for, then (TASKS #640, W852 §10) the board this stick IS when stick_id is certain or
-		   likely of it — a firmware built for one stick can run on its sister */
-		gpon.board().then(function(b) { if (self.stick) self.stick.model(gpon.stickName(b)); }).then(function() {
-			return L.resolveDefault(callStickId(), null);
-		}).then(function(r) {
-			const m = gpon.stickModel(r && r.stick_id);
-			if (self.stick && m)
-				self.stick.model(m);
+		/* #531, TASKS #640, W1063: the stick as stick_id identifies it — its model, else its board family — not the stick this image
+		   was built for (a firmware built for one stick runs on its sisters); the device tree's model only when stick_id cannot be read */
+		Promise.all([ gpon.board(), gpon.stickId() ]).then(function(r) {
+			if (!self.stick)
+				return;
+			self.stick.model(gpon.stickTitle(r[1], r[0]));
+			self.stick.eeprom(gpon.stickEeprom(r[1]));
 		});
 		gpon.flashPart().then(function(f) { if (self.stick && f && f.label) self.stick.flash(f.label); });   /* W728: the part the kernel probed */
 		gpon.clockInfo().then(function(c) {   /* r630: the clocks, read; repaint the three places that show them */

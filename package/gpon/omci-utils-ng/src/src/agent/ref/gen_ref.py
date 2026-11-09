@@ -171,23 +171,42 @@ EFFECTS = [("reregister", "omcid re-registers with the OLT in process when what 
            ("unknown", "outside the registry (network, firewall, ...): what it does is not known here")]
 
 
+# W1116 (TASKS #702 item 10): every option is NAMED as try takes it — the registry's options are all UCI options, so each record
+# starts with the target uci:CFG.SEC.OPT (Laz's agent copied the bare name into try and was refused); agent_test's group keystry
+# proves every listed target is accepted by try --dry-run verbatim, but the O rows: the agent's own settings (agent.uc OWNER_ONLY),
+# which try refuses by design — flagged, so a reader never plans a change it cannot make. get key: takes the name after uci:.
+KEY_TARGET = "uci:"
+
+
+def owner_only_cfg():
+    m = re.search(r"^const OWNER_ONLY = '([a-z_]+)';", read(OUT_UC), re.M)
+    if not m:
+        raise SystemExit("gen_ref: agent.uc has no OWNER_ONLY (the configuration try refuses)")
+    return m.group(1)
+
+
 def topic_meanings(keys):
-    out = ["L: key meaning [default=V: the value the bring-up uses when the option is empty or refused]"]
+    out = ["L: target meaning [default=V: the value the bring-up uses when the option is empty or refused]. target = the option "
+           "as try takes it"]
     for k in keys:
-        out.append("%s %s%s" % (k["key"], k["meaning"], (" default=" + k["def"]) if k.get("def") else ""))
+        out.append("%s%s %s%s" % (KEY_TARGET, k["key"], k["meaning"], (" default=" + k["def"]) if k.get("def") else ""))
     return out
 
 
 def topic_keys(keys, also):
     # (W1022: the source file that reads an option told an owner's agent nothing: the owner column is who applies it)
-    out = ["L: key effect owner flags form [also=TEXT]. effect: " + "; ".join("%s = %s" % e for e in EFFECTS) +
+    out = ["L: target effect owner flags form [also=TEXT]. target = the option as try takes it: omng agent try TARGET=VALUE "
+           "(e.g. try uci:gpon.onu.uvlan=11). effect: " + "; ".join("%s = %s" % e for e in EFFECTS) +
            ". owner = the program that applies a change. flags: D declared to LuCI (its page says the effect), S secret (a credential: "
-           "counts as an attempt; never in history or a report), L written by a LuCI page, - none. form = the values the option takes "
+           "counts as an attempt; never in history or a report), L written by a LuCI page, O the owner's only (try refuses it: the agent "
+           "cannot change its own access; LuCI PON Logger page), - none. form = the values the option takes "
            "(the validator every writer calls refuses others; try's dry run asks it): u:LO-HI a number, e:A|B one of, text<=N / "
            "safe<=N / file<=N / ident<=N at most N characters, any other word = a grammar of its own (get key:KEY says it in words). "
-           "What each option means: help keys.meaning. A change goes through omng agent try uci:KEY=VALUE; get key:KEY = these facts."]
+           "What each option means: help keys.meaning. get key:NAME = these facts, NAME = the target without uci:."]
+    oo = owner_only_cfg()
     for k in keys:
-        rec = "%s %s %s %s %s" % (k["key"], k["effect"], k["owner"], k["flags"] or "-", k["form"])
+        flags = k["flags"] + ("O" if k["key"].split(".")[0] == oo else "")
+        rec = "%s%s %s %s %s %s" % (KEY_TARGET, k["key"], k["effect"], k["owner"], flags or "-", k["form"])
         if k["trigger"] != "change":
             rec += " trigger=" + k["trigger"]
         for a in also.get(k["key"], []):
@@ -315,15 +334,34 @@ DOC_LEGEND = ("L: path type class [u=unit] [v=values] [m=meaning]. path: a.b = n
               "(monotonic or epoch) is in its m= where known; no u= = no unit (a count, an id, a code).")
 
 
+RUN_DIR = "/var/run/omci-ng/"
+
+
+def doc_table():
+    """(name, file stem or None, src) per live status document — the ONE naming of get doc:NAME (TASKS #702 item 1: the topics said
+    doc.ngd_events while get read the file name doc:events). A src under /var/run/omci-ng named NAME-ish.json is a file get reads;
+    any other src (a command, a ubus call, a name with a dot of its own) is no file"""
+    S, DOC = schema()
+    out = []
+    for tool in S["tools"]:
+        if tool in DOC.get("retired", {}):
+            continue
+        src = DOC["tools"][tool]["src"]
+        m = re.match(re.escape(RUN_DIR) + r"([a-z0-9_]+)\.json$", src)
+        out.append((tool, m.group(1) if m else None, src))
+    return out
+
+
 def doc_topics(S, DOC):
     units = DOC["units"]
     tools = DOC["tools"]
     defs_used = set()
     topics = []
-    index = ["L: doc fields age=yes|no src | writer | cadence. src under /var/run/omci-ng: omng agent get doc:NAME (the file name "
-             "without .json); other src = the command that prints it. age=yes: the document carries updated_s and pid (its envelope, or "
-             "a bare document's own), so get doc: answers age_s (seconds since written) and writer_running; age=no: both null. Fields of "
-             "each: help doc.NAME (legend below)."]
+    index = ["L: doc fields age=yes|no src | writer | cadence. NAME (the first word) is the one name of a document: omng agent get "
+             "doc:NAME reads it when src is a file under /var/run/omci-ng, and help doc.NAME lists its fields (legend below); another "
+             "src = where it comes from (a command: omng agent inspect -- PROGRAM; the minute history: omng agent live). age=yes: the "
+             "document carries updated_s and pid (its envelope, or a bare document's own), so get doc: answers age_s (seconds since "
+             "written) and writer_running; age=no: both null."]
     for tool in S["tools"]:
         if tool in DOC.get("retired", {}):
             continue
@@ -363,8 +401,16 @@ def doc_topics(S, DOC):
 
 
 # ------------------------------------------------------------------------------------------------------------ the events
-EVENT_RING = {"ploam": ("ngd_events", "timeline[]"), "alarm": ("ngd_events", "alarms[]"), "link": ("ngd_events", "link[]"),
-              "optic": ("ngd_events", "optic_states[]")}
+EVENT_RING = {"ploam": ("ngd_events", "timeline[]"), "ploam_msg": ("ngd_events", "ploam[]"), "alarm": ("ngd_events", "alarms[]"),
+              "link": ("ngd_events", "link[]"), "optic": ("ngd_events", "optic_states[]")}
+EVENT_RING_WHAT = {"ploam": "the PLOAM O-state timeline (help terms: ostate)",
+                   "ploam_msg": "a PLOAM message (help terms: ploam.down / ploam.up), from the 48-entry ring and the ones it pushed "
+                                "out near a state change; count / last_ms = a run of the same message"}
+# a document's records as events (ag_events.c read_drops): their SCALAR members but mono_ms (the event's t_ms) and wall (the event's
+# own); the lists inside a record are the document's (get doc:TOOL)
+EVENT_DOC = {"drop": ("drops", "records", "a frozen drop record (one per exit from O5 or host-link drop, kept apart from every "
+                                          "ring): its summary; the PLOAM messages, alarms, OMCI and samples of its window: get doc:drops")}
+EVENT_DOC_SKIP = ("mono_ms", "wall")
 EVENT_DROP = ("mono_ms", "elapsed_ms", "driver_ms")   # ag_events.c read_ring: the time is t_ms; the driver's stamp is driver_mono_ms
 EVENT_OWN = {          # kind: (its fields beside t_ms and kind, what it is) — the fields agent_ref_check.py compares with ag_events.c
     "boot": ([], "this boot (t_ms 0)"),
@@ -373,7 +419,8 @@ EVENT_OWN = {          # kind: (its fields beside t_ms and kind, what it is) —
     "refused": (["seq", "class", "inst", "action", "result", "class_name", "action_name", "result_name", "count"],
                 "omcid answered with a result other than 0 (help terms: omci.action / omci.result); the same (class,action,result) "
                 "within 2 s is one event with count"),
-    "omcid_start": (["pid", "start", "mib_loaded", "mib_error", "running"], "omcid's start (from omcid.json); running = still alive"),
+    "omcid_start": (["pid", "start", "mib_loaded", "mib_error", "running"], "the running omcid's start (omcid.json start.mono_ms, "
+                    "stored once); running = still alive; an earlier omcid of this boot (start restart / respawn) is in lost[]"),
     "agent": (["id", "record", "phase", "by", "note", "changes_n", "outcome", "verdict", "by_close", "why", "action", "rc", "doors_n"],
               "the agent API's own record: record experiment|action|run, phase started|joined|closed (experiment) or done "
               "(action, run); started: by note changes_n · joined: changes_n · closed: outcome verdict by_close why changes_n · "
@@ -388,10 +435,27 @@ def event_kinds():
 
 
 def topic_events(S, units, DOC):
-    out = ["L: kind fields: meaning. Every event: t_ms (ms of this boot's monotonic clock, fixed: an event never changes) and kind; "
-           "a source's own `kind` member is renamed type. cursor = \"BOOT8.T_MS.K\" (K = rank among same-time events). The rings "
-           "keep the newest 32 entries (optic 8): lost[] names a ring that dropped entries newer than your cursor."]
+    out = ["L: kind fields: meaning. Every event: t_ms (ms of this boot's monotonic clock, stored by its source: an event never "
+           "changes), kind and wall (t_ms on the wall clock, UTC, through the clock of the reply: help exit clock); a source's own "
+           "`kind` member is renamed type. cursor = \"BOOT8.T_MS.K\" (K = rank among same-time events; BOOT8.T_MS.0 = from moment "
+           "T_MS). The rings keep their newest 32 entries (PLOAM messages 48 + 32 kept near state changes, optic 8), the OMCI "
+           "recording its newest records: lost[] says, per kind, what its source no longer holds (dropped, from_t_ms)."]
     for k in event_kinds():
+        if k in EVENT_DOC:
+            tool, sub, what = EVENT_DOC[k]
+            spec = S["tools"].get(tool, {}).get(sub)
+            if not spec:
+                out.append("%s: %s (no %s document on this image)" % (k, what, tool))
+                continue
+            fields = []
+            for f, v in spec[1].items():
+                if isinstance(v, str) and not v.startswith("$") and f not in EVENT_DOC_SKIP:
+                    ty, _ = leaf_type(v)
+                    note = DOC["tools"][tool].get("fields", {}).get("%s[].%s" % (sub, f)) or {}
+                    extra = unit_of(f, ty, units, note) or note.get("v") or ""
+                    fields.append("%s:%s%s" % (f, ty, ("(" + extra + ")") if extra else ""))
+            out.append("%s %s: %s; entry of %s %s[] (help doc.%s)" % (k, " ".join(fields), what, tool, sub, tool))
+            continue
         if k in EVENT_RING:
             tool, sub = EVENT_RING[k]
             rows = []
@@ -399,8 +463,14 @@ def topic_events(S, units, DOC):
             for part in sub.rstrip("[]").split("."):
                 spec = spec[part]
             walk(spec[1] if isinstance(spec, list) else spec, "", S, rows, set(), 10 ** 6)
-            fields = []
+            fields, nested = [], set()
             for path, ty, c in rows:
+                top = re.split(r"[.\[]", path, 1)[0]
+                if top != path:               # a member of a nested object (ploam's credential): the object, once
+                    if top not in nested and top not in EVENT_DROP:
+                        nested.add(top)
+                        fields.append("%s:o" % top)
+                    continue
                 if path in EVENT_DROP or c is None:
                     continue
                 name = "type" if path == "kind" else path
@@ -408,7 +478,8 @@ def topic_events(S, units, DOC):
                 u = unit_of(path, ty, units, note)
                 extra = u or note.get("v") or ""
                 fields.append("%s:%s%s" % (name, ty, ("(" + extra + ")") if extra else ""))
-            out.append("%s %s: entry of %s %s (help doc.%s)" % (k, " ".join(fields), tool, sub, tool))
+            what = EVENT_RING_WHAT.get(k)
+            out.append("%s %s: %sentry of %s %s (help doc.%s)" % (k, " ".join(fields), what + "; " if what else "", tool, sub, tool))
         else:
             fields, what = EVENT_OWN.get(k, ([], "UNDOCUMENTED: add it to gen_ref.py EVENT_OWN"))
             out.append("%s%s: %s" % (k, "".join(" " + f for f in fields), what))
@@ -473,8 +544,11 @@ def codes_of(cell):
 def topic_assist():
     md = read(P("src/assist/CODES.md"))
     out = ["L: kind code level [stage] | text [| fix: KIND · TIER · RISK · LABEL · EFFECT (finding)]. Run omci_assist --json: stages[] {id,state,code,facts}, "
-           "findings[] {id,code,severity,stage,facts,evidence[],fix}. stage levels: ok warn err wait unknown; finding severity err "
-           "warn info. omci_assist apply ID = apply a finding's fix (a trial of its own: omci_assist undo ID); prefer it."]
+           "findings[] {id,code,severity,stage,facts,evidence[],fix,quiet}. stage levels: ok warn err wait unknown; finding severity err "
+           "warn info; quiet true = the finding only explains how the module answers the OLT as the operator's own device would "
+           "(omcid.persona, omcid.accepted, omci.other_refused when every refusal is harmless): no fault, nothing to do. A refusal "
+           "line below with harmless=yes has no effect on the services. omci_assist apply ID = apply a finding's fix (a trial of its "
+           "own: omci_assist undo ID); prefer it."]
     stage_sect = md[md.index("## 1. Stage codes"):md.index("## 2. Finding codes")]
     for line in stage_sect.splitlines():
         if line.startswith("| `"):
@@ -523,7 +597,9 @@ def topic_safety():
     uc = read(P("src/agent/agent.uc"))
     rev = re.search(r"DEFAULT_REVERT_S = (\d+), MAX_REVERT_S = (\d+)", uc)
     fx = read(P("src/assist/fixes.uc"))
-    att = re.search(r"ATTEMPT_WARN = (\d+), ATTEMPT_REFUSE = (\d+)", fx)
+    att = {k: int(re.search(r"\b%s = (\d+)[,;]" % k, fx).group(1))
+           for k in ("ACCEPTED_ACK", "REFUSED_WARN", "REFUSED_ACK", "COOLDOWN_S", "HELD_S", "REJECT_K")}
+    att["PASSWORD_WINDOW_MS"] = int(re.search(r"\bPASSWORD_WINDOW_MS = (\d+);", read(P("src/assist/diagnose.uc"))).group(1))
     cred = sorted(re.findall(r"'((?:uci|env):[\w.]+)': true", uc[uc.index("const CRED"):uc.index("const HIDDEN_ONLY")]))
     hidden = sorted(re.findall(r"'((?:uci|env):[\w.]+)': true", uc[uc.index("const HIDDEN_ONLY"):uc.index("const NO_STOP")]))
     dt = door_table(uc)
@@ -531,6 +607,7 @@ def topic_safety():
     for d in dt["doors"]:
         n = d["name"]
         out.append("door %s %s" % (n, d["what"]))
+        out.append("ask.%s %s" % (n, dt["ask"][n]))
         out.append("door.%s.trial %s" % (n, "yes: try passes it with --accept-one-way=%s (the old value stored and read back before the "
                                             "write)" % n if d["trial"] else "no: try refuses it (rc 6 refused, the error gives the run "
                                             "command); run passes it with --accept-one-way=%s" % n))
@@ -566,12 +643,49 @@ def topic_safety():
         "revert.deadline the trial's time ran out without confirm (--keep-if-held: verdict held/better keeps it)",
         "revert.omcid omcid not running for %s s while it ran at the apply, or %s new omcid processes" % (t["AG_OMCID_DOWN_S"], t["AG_OMCID_RESTARTS"]),
         "revert.o5 the line was in O5 at the apply, left it, not back within %s s" % t["AG_O5_GRACE_S"],
-        "revert.reset_loop %s or more OLT MIB resets within %s s, counted from the first O5 after the apply" % (t["AG_RESETS_LOOP"], t["AG_RESETS_WINDOW_S"]),
+        "revert.o1 the line sits in O1 (no downstream sync: no light reaches the module, or its optics) for %s s without a break, once "
+        "it was synced (O2-O7) at the apply or since: reverted at once, whatever the trial changed (the OLT cannot put a module in "
+        "O1, and a revert in O1 costs no attempt); O2-O4 never trigger it (that is the OLT's pace: some take minutes)" % t["AG_O1_S"],
+        "revert.reset_loop %s or more OLT MIB resets within %s s after the change settled, on a line that had no reset loop before "
+        "it (fewer than %s OLT MIB resets in omcid's recording in the %s s before the apply). A line already looping is never "
+        "reverted early for looping on: its verdict says better or same" % (t["AG_RESETS_LOOP"], t["AG_RESETS_WINDOW_S"],
+                                                                           t["AG_RESETS_LOOP"], t["AG_RESETS_WINDOW_S"]),
         "revert.heartbeat --heartbeat S: no omng agent call for S s",
         "revert.retry a failed revert is retried 3 times (10, 30, 60 s), then left revert-failed for the next boot",
-        "verdict.settle held = O5 throughout and no OLT MIB reset after the first O5 + %s s; better = not in O5 at the apply, in O5 for %s s; "
-        "written every 10 s (status: open.verdict)" % (t["AG_SETTLE_S"], t["AG_BETTER_S"]),
-        "attempts.limit attempt %s within 24 h warns; attempt %s needs --i-understand (rc 3 attempt-limit)" % att.groups(),
+        "verdict.settle the change settles %s s after the first O5 that follows the apply (and the omcid restart it causes): the OLT "
+        "MIB resets before that are the re-registration's own and the loop the line may already have been in, never counted. held = "
+        "in O5 at the apply and now, no reset since it settled; better = a reset loop before (its rate from omcid's recording) stopped "
+        "or slowed to at most half, judged once the old rate would have brought 2 resets (at least %s s after settling), in O5 now — "
+        "or not in O5 at the apply, in O5 for %s s, no reset since it settled; same = the loop goes on; a trial closed before a "
+        "verdict while settling is too-short. Written every 10 s (status: open.verdict)" % (t["AG_SETTLE_S"], t["AG_SETTLE_S"],
+                                                                                         t["AG_BETTER_S"]),
+        "attempts.verdict each attempt's outcome, judged from the line's record after it (the module's own leave, down to O0/O1, "
+        "starts it; omci_assist --json attempts[] lists them)",
+        "attempts.window each outcome is decided over the whole %d s after the attempt, by persistence and the final result — never by "
+        "the first event: an OLT may reject a correct credential for a few discovery windows, then admit it (seen: a Nokia, 3)" %
+        att["COOLDOWN_S"],
+        "attempts.state.accepted at any point in the window an O5 held %d s with the OLT's OMCI in it, also after rejections" % att["HELD_S"],
+        "attempts.state.refused the window ended with no acceptance and at least one real rejection: a Deactivate_ONU-ID / "
+        "Disable_Serial_Number for the module within %d s after its upstream Password (events: ploam), the OLT's LOID verdict 2/3/4 "
+        "(doc:olt_requests logical_id_check), or O7" % (att["PASSWORD_WINDOW_MS"] // 1000),
+        "attempts.state.unknown the window ended with neither (or no record to judge it): counted with the accepted ones",
+        "attempts.state.pending the window has not ended, no acceptance yet (rejections so far decide nothing)",
+        "attempts.accepted %d accepted (or pending, unknown) in 24 h are free; the %dth needs --i-understand (rc 3 attempt-limit, limit "
+        "accepted)" % (att["ACCEPTED_ACK"] - 1, att["ACCEPTED_ACK"]),
+        "attempts.refused after %d refused in 24 h a warning; after %d the next needs --i-understand (rc 3 attempt-limit, limit "
+        "refused): some operators block a line after %d refused attempts" % (att["REFUSED_WARN"] - 1, att["REFUSED_ACK"] - 1,
+                                                                              att["REFUSED_ACK"]),
+        "attempts.cooldown every re-registration of yours (try, revert, do, the timer's revert at the deadline) waits for the previous "
+        "one's outcome: until it is accepted or %d s have passed, rc 3 attempt-limit, limit cooldown, retry_in_s = seconds left (wait, "
+        "or --i-understand after the owner agreed); taking back a change the OLT refused goes at once; the owner's own changes in LuCI "
+        "are never held" % att["COOLDOWN_S"],
+        "revert.refused_credentials a trial that changes a credential (the serial, the PLOAM password, the LOID pair) reverts after %d "
+        "CONSECUTIVE real rejections with no acceptance between them (one more than the 3 windows a Nokia rejected a correct password "
+        "for; a CTC OLT rejecting a wrong one every ~10 s reaches it in ~40 s), or at O7; never for not being admitted yet: its O5 "
+        "grace is %d s, not %s" % (att["REJECT_K"], int(t["AG_CRED_GRACE_S"]), t["AG_O5_GRACE_S"]),
+        "ask.accepted %s" % dt["ask"]["accepted"],
+        "ask.refused %s" % dt["ask"]["refused"],
+        "ask.cooldown %s" % dt["ask"]["cooldown"],
         "credentials (value never in history / agent.json; shown (hidden); a change counts as an attempt, but %s's — no registration "
         "reads them at once): " % " / ".join(hidden) + " ".join(cred),
     ]
@@ -587,7 +701,8 @@ def js_unq(t):
 
 def door_table(uc):
     """agent.uc's door table (between "// <door table" and "// </door table>"): DOORS — one entry per door, by EFFECT (what,
-    trial, env, value, uci, run) —, OWNER_ONLY + OWNER_SENTENCE (the latter from just below the block) and RUN_SAVE"""
+    trial, env, value, uci, run) —, OWNER_ONLY + OWNER_SENTENCE (the latter from just below the block), RUN_SAVE and ASK (what the
+    owner is told: a row per door and per attempt limit, TASKS #678)"""
     blk = uc[uc.index("// <door table"):uc.index("// </door table>")]
     S = JS_STR
     doors = []
@@ -612,11 +727,14 @@ def door_table(uc):
     sent = re.search(r"^const OWNER_SENTENCE = ((?:" + S + r"(?: \+\n\t)?)+);$", uc, re.M)
     save_b = blk[blk.index("const RUN_SAVE"):]
     triple = r"\[ '(\w+)', " + S + ", " + S + r" \]"
-    save = [(m.group(1), js_unq(m.group(3))) for m in re.finditer(triple, save_b)]
+    save = [(m.group(1), js_unq(m.group(3))) for m in re.finditer(triple, save_b[:save_b.index("const ASK")])]
+    ask_b = blk[blk.index("const ASK = {"):]
+    ask = {m.group(1): js_unq(m.group(2)) for m in re.finditer(r"^\t(\w+): " + S + ",?$", ask_b, re.M)}
     if (len(doors) < 4 or not owner or not sent or not save or any(len(r) != 2 for d in doors for r in d["run"]) or
-            any(len(r) != 4 for d in doors for r in d["uci"])):
-        raise SystemExit("gen_ref: agent.uc's door table could not be read")
-    return {"doors": doors, "owner": owner.group(1), "save": save,
+            any(len(r) != 4 for d in doors for r in d["uci"]) or
+            set(ask) != {d["name"] for d in doors} | {"accepted", "refused", "cooldown"}):
+        raise SystemExit("gen_ref: agent.uc's door table could not be read (every door and every attempt limit needs its ASK row)")
+    return {"doors": doors, "owner": owner.group(1), "save": save, "ask": ask,
             "owner_sentence": "".join(js_unq(x) for x in re.findall(S, sent.group(1)))}
 
 
@@ -708,8 +826,11 @@ def topic_targets(verbs):
         "service:NAME get,try a procd service: init_script, state (running|stopped|crash-loop or stopped), instances, running, procd",
         "driver:onu|optic VERB [ARGS] get a driver CLI GETTER (its name ends in g); the words after it up to the next option or target",
         "file:PATH get an absolute path, up to 64 KiB; /proc/driver/onu/{gtc,gtc_clear,merge} need --read-clears",
-        "doc:NAME get /var/run/omci-ng/NAME.json + age_s (seconds since written, monotonic; null for a bare document: help docs "
-        "age=no) + writer_running",
+        "persona: get,try the persona overlay (/etc/omci-ng/persona_overlay.json): get = its text + omcid's verdict (omcid.json "
+        "persona.library); try persona:FILE writes it after omcid's loader checked FILE, persona: removes it (change.persona)",
+        "doc:NAME get a status document by its name in help docs (the first word: doc:ngd_events is events.json) + age_s (seconds "
+        "since written, monotonic; null for a bare document: help docs age=no) + writer_running; a name that is not a file says where "
+        "it comes from; doc:live adds sample_age_s (its newest sample's age: help docs)",
     ]
 
 
@@ -734,7 +855,8 @@ def args_text(v):
         if o["type"] == "f" or o["name"].endswith("=DOOR"):
             parts.append("[%s]" % o["name"])
         else:
-            arg = {"--since": "C", "--kinds": "K,...", "--id": "EID", "--join": "EID", "--note": "TEXT", "--why": "TEXT"}.get(o["name"])
+            arg = {"--since": "C", "--kinds": "K,...", "--id": "EID", "--join": "EID", "--note": "TEXT", "--why": "TEXT",
+                   "--from-ms": "MS", "--metrics": "LIST"}.get(o["name"])
             if not arg and o["type"].startswith("e:"):
                 arg = o["type"][2:]                                     # an enum: its values (bug|feature)
             if not arg and o["type"].startswith("s"):
@@ -796,6 +918,13 @@ def gen_h(verbs, reads):
     for r in reads:
         opts = ("AGR_%s, ARRAY_LEN(AGR_%s)" % (r["name"], r["name"])) if r["opts"] else "NULL, 0"
         L.append("\t{ %s, %s, %s, %s }," % (c_str(r["name"]), c_str(r["run"]), c_str(r["pos"]), opts))
+    L.append("};")
+    L += ["", "/* the status documents (status_schema_v1.json tools + _doc.json src; TASKS #702 item 1): get doc:NAME takes the help doc.NAME",
+          " * topic's name; file = its file under /var/run/omci-ng without .json (NULL: no such file — src says where it comes from) */",
+          "struct ag_doc { const char *name, *file, *src; };",
+          "static const struct ag_doc AG_DOCS[] = {"]
+    for name, file, src in doc_table():
+        L.append("\t{ %s, %s, %s }," % (c_str(name), c_str(file), c_str(src)))
     L.append("};")
     L.append("")
     L.append("static const struct ag_verb VERBS[] = {")

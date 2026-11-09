@@ -1029,30 +1029,39 @@ static void test_spawn(void)
 	CHECK(pid > 0 && st == -ETIMEDOUT && dt < 2000, "timeout kills and reaps (%d, %llu ms)", st, (unsigned long long)dt);
 	CHECK((kill(pid, 0) != 0 && errno == ESRCH), "no zombie left behind");
 	/* D3 (r626, W715 P7): the pidfd wait (no back-off sleeps) and the forced fallback (the pre-r626 loop) give the same
-	 * answers: the exit status, the timeout + kill + reap */
+	 * answers: the exit status, the timeout + kill + reap.
+	 * W1056 (TASKS #677): the pidfd property is "no back-off sleep while the CHILD RUNS", not "no sleep at all": under a
+	 * ptracer (suite_stamp runs every row under strace) the pidfd reports the exit while the zombie is visible only to the
+	 * tracer, and the back-off loop then waits for the tracer's reap — 1 sleep in the r674 controls, by the tracer's
+	 * scheduling, not ours. Those sleeps are counted apart (proc_wait_backoff_sleeps_exited) and only they are allowed; the
+	 * fallback never has a pidfd, so never any of them. */
 	const char *argv8[] = { "/bin/sh", "-c", "sleep 0.3; exit 4", NULL };
 	for (int pass = 0; pass < 2; pass++) {
 		bool pidfd = pass == 0;
 		proc_wait_pidfd_set(pidfd);
-		u32 s0 = proc_wait_backoff_sleeps();
+		u32 s0 = proc_wait_backoff_sleeps(), x0 = proc_wait_backoff_sleeps_exited();
 		t0 = mono_ms();
 		pid = proc_spawn(argv8, NULL, NULL, NULL);
 		st = proc_wait(pid, 5000);
 		dt = mono_ms() - t0;
-		u32 ns = proc_wait_backoff_sleeps() - s0;
+		u32 ns = proc_wait_backoff_sleeps() - s0, nx = proc_wait_backoff_sleeps_exited() - x0;
 		CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 4 && dt >= 250 && dt < 3000,
 		      "%s: exit status 4 after ~300 ms (%d, %llu ms)", pidfd ? "pidfd" : "fallback", st, (unsigned long long)dt);
-		CHECK(pidfd ? ns == 0 : ns > 5, "%s: %u back-off sleeps (pidfd: none; fallback: the 1-20 ms loop)",
-		      pidfd ? "pidfd" : "fallback", ns);
+		CHECK(nx <= ns && (pidfd ? ns - nx == 0 : ns > 5 && nx == 0),
+		      "%s: %u back-off sleeps while the child ran, %u after its exit (pidfd: none while it ran, after it only for a "
+		      "tracer's reap; fallback: the 1-20 ms loop, never after an exit report)", pidfd ? "pidfd" : "fallback", ns - nx, nx);
 		s0 = proc_wait_backoff_sleeps();
+		x0 = proc_wait_backoff_sleeps_exited();
 		t0 = mono_ms();
 		pid = proc_spawn(argv5, NULL, NULL, NULL);
 		st = proc_wait(pid, 150);
 		dt = mono_ms() - t0;
 		ns = proc_wait_backoff_sleeps() - s0;
+		nx = proc_wait_backoff_sleeps_exited() - x0;
 		CHECK(pid > 0 && st == -ETIMEDOUT && dt >= 140 && dt < 2000 && (kill(pid, 0) != 0 && errno == ESRCH),
 		      "%s: timeout kills and reaps (%d, %llu ms)", pidfd ? "pidfd" : "fallback", st, (unsigned long long)dt);
-		CHECK(pidfd ? ns == 0 : ns > 0, "%s: %u back-off sleeps in the timeout path", pidfd ? "pidfd" : "fallback", ns);
+		CHECK(nx == 0 && (pidfd ? ns == 0 : ns > 0), "%s: %u back-off sleeps in the timeout path (%u after an exit report)",
+		      pidfd ? "pidfd" : "fallback", ns, nx);
 		const char *argv9[] = { "/bin/sh", "-c", "trap '' TERM; sleep 2", NULL };
 		t0 = mono_ms();
 		pid = proc_spawn(argv9, NULL, NULL, NULL);

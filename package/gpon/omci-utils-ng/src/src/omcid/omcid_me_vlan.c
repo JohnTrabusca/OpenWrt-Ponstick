@@ -24,6 +24,7 @@
 #include "omcid_rows.h"     /* W874: each table's rows grown under the memory floor */
 #include "omcid_overlay.h"  /* TASKS #672: the overlay's rows (W973) */
 #include "omcid_place.h"    /* TASKS #665 / #672 R4: omcid_place_veip_fallback */
+#include "omcid_persona.h"  /* TASKS #687: the persona's ME 171 TPID default */
 #include "base/base.h"
 #include <stdio.h>
 #include <string.h>
@@ -106,6 +107,7 @@ struct ev_inst {
 	u32 n, ndef;
 	struct ev_row *r;             /* n rows in list order (= rmem.p; NULL while empty) */
 	struct omcid_rows rmem;
+	bool sink;                    /* TASKS #687: associated with a persona's SINK (omcid_persona.h): stored, nothing driven */
 };
 static struct ev_inst ev_insts[OMCID_EV_INST_MAX];
 _Static_assert(OMCID_EV_INST_MAX >= 961u / 64u + 1u, "one ME 171 per ext-VLAN entry the driver can have (ev_create's bound)");
@@ -435,11 +437,22 @@ static int ev_entry_set(struct omci_ctx *ctx, struct ev_inst *in, const u8 *row,
 /* me_update (DATA: stock2 @0x416768). CORRECTED vs 4.5.0 (l.1109-1196): no mc_enable / multicast entries; the cfg call's
  * arguments are 7.5.1's (see omci_api_ext_vlan_cfg_data_update). */
 static u16 evcd_ptr(struct mib *mib, const struct me *me, const u8 *nd);
+/* the class association type t (G.988 9.3.13 attr 1) names (stock2's list, evcd_validate) */
+static const u16 ev_target[11] = { 47, 130, 11, 134, 98, 266, 281, 162, 91, 286, 329 };
+
 static int evcd_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *nd, u16 mask)
 {
 	struct ev_inst *in = ev_inst(me->instance);
 	if (!in)
 		return -4;
+	/* TASKS #687 (W1064): an ext-VLAN ME on a persona's SINK (the FGW6's VEIP, its router's internal port: W1062 §3) is the
+	 * OEM's to store and the module's never to drive — no ext-VLAN entry, no parser write (the FGW6 answers 0, stock2's
+	 * handler would refuse it: the VEIP has no LAN port here) */
+	if (nd[EV_D_ASSOC] <= 10 && omcid_persona_sink(ev_target[nd[EV_D_ASSOC]])) {
+		in->sink = true;
+		in->ds_mode = nd[EV_D_DS];
+		return 0;
+	}
 	if (mask & (u16)~EV_TBL_BIT) {
 		if (omci_api_ext_vlan_cfg_data_update(ctx, nd[EV_D_ASSOC], me->instance, evcd_ptr(mib, me, nd), get_be16(nd + EV_D_IN),
 						      get_be16(nd + EV_D_OUT), nd + EV_D_DSCP, nd[EV_D_DS]) != 0)
@@ -463,7 +476,7 @@ static int evcd_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, con
  * a type >= 11 or a missing target flags attributes 1 and 7 (0x8200). */
 static enum omci_result evcd_validate(struct mib *mib, const struct me *me, const u8 *d, u16 *exec)
 {
-	static const u16 target[11] = { 47, 130, 11, 134, 98, 266, 281, 162, 91, 286, 329 };
+	const u16 *target = ev_target;
 	u16 veip;
 	range_check(exec, 1, d[EV_D_ASSOC], 10);
 	range_check(exec, 5, d[EV_D_DS], 8);
@@ -517,6 +530,10 @@ static enum omci_result evcd_copy(struct omci_ctx *ctx, struct mib *mib, struct 
 static int evcd_teardown(struct omci_ctx *ctx, struct ev_inst *in)
 {
 	u16 me_id = in->me_id;
+	if (in->sink) {               /* TASKS #687: nothing was driven */
+		memset(in, 0, sizeof *in);
+		return 0;
+	}
 	for (u32 k = 0; k < in->n; k++)
 		(void)omci_api_ext_vlan_tag_oper_table_entry_remove(ctx, me_id, in->r[k].idx, in->ds_mode);
 	ev_rows_free(in);
@@ -535,6 +552,12 @@ static enum omci_result evcd_create(struct omci_ctx *ctx, struct mib *mib, struc
 	enum omci_result r;
 	int rc;
 	dp_sbc_parse(me->cls, req, me->data);
+	/* TASKS #687: the persona's OEM holds input / output TPID 0x8100 in a new ME 171 (the FGW6, W1062 #767); attributes 3 / 4
+	 * are not set by create, so a Create never names them */
+	if (omcid_persona_quirk(OMCID_PQ_EVTOCD_TPID_8100)) {
+		set_be16(me->data + EV_D_IN, 0x8100u);
+		set_be16(me->data + EV_D_OUT, 0x8100u);
+	}
 	r = create_validate(mib, me, rsp);
 	if (r != OMCI_MR_OK)
 		return r;
@@ -782,6 +805,11 @@ bool omcid_ev_row_find(u16 inst, const u8 *key, struct omcid_ev_rowinfo *ri)
 		}
 	return false;
 }
+
+/* TASKS #696: the table's own row semantics for a reader outside the group (the placement replays a VLAN operation the module
+ * stored for a point it lacks, omcid_place.c R5): the delete test and the filter-key compare */
+bool omcid_ev_row_is_delete(const u8 *row) { return ev_is_delete(row); }
+int  omcid_ev_row_key_cmp(const u8 *a, const u8 *b) { return ev_key_cmp(a, b); }
 
 /* the row decoder (G.988 9.3.13 attribute 6; the 14 values ev_filter reads, + the padding of treatment word 1) */
 void omcid_ev_row_decode(const u8 *row, struct omcid_ev_fields *f)

@@ -25,7 +25,8 @@ Groups (each check prints PASS/FAIL <name>; sid_mutate.py keys on the names):
   eeprom.*  the record of this boot (chip / none / nobus), of another boot, malformed; the sfp_i2c.json fallback (255 / 80 /
             other); nothing; the safety line (ok / collision from either source / unknown / not_applicable)
   corpus.*  every committed tester BUILD.scrubbed.txt (port_scoping/tester_logs) whose report holds the whole env: its env and
-            mtdparts through the core; the maker verdict pinned per tester from the design's table (§1.5), the board `likely`
+            mtdparts through the core; the maker and EEPROM verdicts pinned per report in test/corpus_pins.json (the design's
+            table, §1.5, by hand; `--pin DIR` adds a report's row with the core's evidence — TASKS #715), the board `likely`
   mips.*    the applet under qemu = the host core (cost aside) on every scenario; the env layer path (a redundant file image,
             U-Boot's selection) = the text path; READ-ONLY by `qemu -strace` (no open for writing but the env lock, no write
             but fd 1, no ioctl / unlink / rename / mkdir); usage rc 2; `omng stick_id`; the text summary
@@ -34,6 +35,8 @@ Groups (each check prints PASS/FAIL <name>; sid_mutate.py keys on the names):
             omng_strip, the logger's), with consent kept; the TEXT summary carries no personal value
   fuzz.*    the host core over mutated inputs (ASan/UBSan abort on a memory error)
 rc 0 all passed · 1 a check failed · 2 BROKEN PROBE (a tool or an input missing: nothing was measured).
+--pin DIR (TASKS #715): pins ONE report — rc 0 pinned (a row appended, or an existing row agrees, or no whole env: nothing to pin) ·
+1 REFUSED (the existing row disagrees, or a verdict the corpus check cannot hold) · 2 BROKEN PROBE.
 LIMITS: the trees are files; on the unit the env is mtd1 and U-Boot /dev/mtd0 — the mips group reads a file image through the
 same env layer, not the mtd ioctls. The maker pins of the corpus are the testers' SCRUBBED envs (a scrubbed gSerial reads as
 "present, vendor unreadable"). One G-010S-P sample exists (§6): its row is that unit's env.
@@ -399,6 +402,22 @@ def g_eeprom(R):
         ee = S(d).get("eeprom", {})
         got = (ee.get("verdict"), ee.get("basis"), ee.get("record"), ee.get("probe"), S(d).get("safety"))
         check("eeprom.%s" % name, got == (verdict, basis, record, probe, safety), got)
+    # W1060: "none" without the stored A0h image (a G-010S-P's env: sudo r674, Daniil's friend) is not "emulated"
+    g = env_base(ethaddr="00:06:b5:" + CAN["mac"], nSerial="ALCL" + CAN["nserial"])
+    for name, rec, sa0, verdict, basis, safety in (
+            ("noimg_rec_none", BOOT + " none a0=80\n", None, "undetermined", "boot_probe", "unknown"),
+            ("noimg_json80", None, 80, "undetermined", "a0_address", "unknown"),
+            ("noimg_rec_chip", BOOT + " chip a0=255\n", None, "chip", "boot_probe", "ok"),
+            ("noimg_rec_nobus", BOOT + " nobus a0=80\n", None, "not_measured", "boot_probe", "not_applicable")):
+        d = scen(R, "ee_" + name, env=g, cmdline=SPS_MAP, rec=rec, sfp=sfp_json(sa0) if sa0 is not None else None)
+        got = (S(d).get("eeprom", {}).get("verdict"), S(d).get("eeprom", {}).get("basis"), S(d).get("safety"))
+        check("eeprom.%s" % name, got == (verdict, basis, safety), got)
+    d = scen(R, "ee_noimg_fits", env=g, cmdline=SPS_MAP, rec=BOOT + " none a0=80\n")
+    check("eeprom.noimg_fits_every_model", sorted(S(d)["board"]["fits"]) == sorted(S(d)["board"]["models"]) and
+          "Nokia G-010S-P" in S(d)["board"]["fits"], S(d).get("board", {}).get("fits"))
+    d = scen(R, "ee_img_fits", env=e, cmdline=SPS_MAP, rec=BOOT + " none a0=80\n")
+    check("eeprom.img_fits_emulated_models", "Nokia G-010S-P" not in S(d)["board"]["fits"] and
+          "Huawei MA5671A" in S(d)["board"]["fits"], S(d).get("board", {}).get("fits"))
     d = scen(R, "ee_no_bootid", env=e, cmdline=SPS_MAP, rec=BOOT + " chip a0=255\n", boot=None)
     check("eeprom.no_boot_id_is_other_boot", S(d)["eeprom"]["record"] == "other_boot" and
           S(d)["eeprom"]["verdict"] == "not_measured", S(d).get("eeprom"))
@@ -408,17 +427,22 @@ def g_eeprom(R):
 
 
 # ------------------------------------------------------------------------------------------------ corpus
-# the maker verdict per tester, from the design's table (STICK_IDENTIFICATION.md §1.5 + the BUILD.scrubbed.txt keys)
-CORPUS_PINS = [(r"_fs_", "unknown"),                        # FS firmware history: no gSerial, no swlog
-               (r"_sudo_", "unknown"),                      # sudo's non-Huawei stick (2026-10-22 reports): no factory mark
-               (r"daniil_friend", "unknown"),               # Daniil's friend's stick (2026-10-24, CTC OLT): no gSerial, no swlog,
-                                                            #   an ALCL nSerial — not Daniil's unit (before the `daniil` row)
-               (r"pedro-live", "probably"),                 # the live unit: gSerial HWTC, no swlog
-               (r"anime4000_veip_multivlan|2026-10-17_anime4000_oltstick", "probably"),   # gSerial (scrubbed whole), no swlog
-               (r"_meo_jpatriarca", "probably"),            # MEO / Nokia tester (2026-10-28): gSerial HWTC, no swlog (W960)
-               (r"_micallan", "factory"),                   # Micallan (Huawei OLT, 2026-10-26..28, one unit): gSerial HWTC +
-                                                            #   swlog_0 (V8R017C00S201) + recordPointer (W960)
-               (r"wacke|tester2|daniil|anime4000_veip_2|anime4000_veip_voip|r660_anime4000", "factory")]   # r660_anime4000: gSerial + swlog (2026-10-26/27)
+# the maker / EEPROM verdict per tester report: corpus_pins.json (TASKS #715: rows by hand from the design's table, rows added by
+# `sid_test.py --pin DIR` — which tester_report.py --file runs — with the core's own evidence)
+PINS_FILE = os.path.join(HERE, "corpus_pins.json")
+
+
+def corpus_pins(path=PINS_FILE):
+    """[(compiled match, row)] in file order (the FIRST matching row decides); a malformed file is BROKEN PROBE"""
+    try:
+        rows = json.load(open(path, encoding="utf-8"))["pins"]
+        return [(re.compile(r["match"]), r) for r in rows if r["maker"] and r["eeprom"]]
+    except (OSError, ValueError, KeyError, TypeError, re.error) as e:
+        broken("%s: %s" % (path, e))
+
+
+def pin_of(tag, pins):
+    return next((r for rx, r in pins if rx.search(tag)), None)
 
 
 def corpus_env(path):
@@ -435,24 +459,114 @@ def g_corpus(R):
         check("corpus.present", False, "no --tester-logs directory")
         return
     files = sorted(glob.glob(os.path.join(R.a.tester_logs, "*", "*BUILD.scrubbed.txt")))
+    pins = corpus_pins()
     n = 0
     for f in files:
         env, cmd = corpus_env(f)
         if env is None:
             continue
         tag = os.path.basename(os.path.dirname(f))
-        want = next((v for rx, v in CORPUS_PINS if re.search(rx, tag)), None)
-        if want is None:
-            check("corpus.%s.pinned" % tag, False, "a tester report with an env but no pin: add it to CORPUS_PINS")
+        row = pin_of(tag, pins)
+        if row is None:
+            check("corpus.%s.pinned" % tag, False, "a tester report with an env but no pin: file it with "
+                  "`port_scoping/scripts/tester_report.py --file` (or `make test-stick_id-pin SID_PIN=%s`)" % tag)
             continue
         n += 1
-        root = tree(R.a.work, "corpus_" + tag, cmdline=cmd)
-        d, p = R.host(root, None, R.env_file(env))
-        got = (S(d).get("maker", {}).get("verdict"), S(d).get("maker", {}).get("vendor"), S(d).get("board", {}).get("verdict"),
-               S(d).get("board", {}).get("id"))
+        got, got_ee, p = corpus_verdicts(R, tag, env, cmd)
+        want = row["maker"]
         exp = (want, "HWTC" if want in ("factory", "probably") else None, "likely", "sps")
         check("corpus.%s" % tag, got == exp, (got, exp, (p.stderr or "")[-200:]))
+        # W1060: every unit's real probe read "none" (5 of 5 reads failed); with its own env that is "emulated" where the env holds
+        # the stored A0h image and "undetermined" on the two G-010S-P-history units (no image: sudo, Daniil's friend)
+        check("corpus.%s.eeprom" % tag, got_ee.get("verdict") == row["eeprom"], (got_ee, row["eeprom"]))
     check("corpus.measured", n >= 10, "only %d tester envs found" % n)
+
+
+def corpus_verdicts(R, tag, env, cmd):
+    """the host core over one report's env: ((maker verdict, vendor, board verdict, board id), the eeprom section with the probe
+    record `none a0=80`, the first run's process) — and the core's own document as R.last_doc"""
+    root = tree(R.a.work, "corpus_" + tag, cmdline=cmd)
+    d, p = R.host(root, None, R.env_file(env))
+    R.last_doc = S(d)
+    got = (S(d).get("maker", {}).get("verdict"), S(d).get("maker", {}).get("vendor"), S(d).get("board", {}).get("verdict"),
+           S(d).get("board", {}).get("id"))
+    root = tree(R.a.work, "corpus_ee_" + tag, cmdline=cmd, rec=BOOT + " none a0=80\n")
+    d2, _p2 = R.host(root, None, R.env_file(env))
+    return got, S(d2).get("eeprom", {}) or {}, p
+
+
+def mark_keys(env):
+    """the env keys the reference table's factory marks read (sticks.json marks[].key; a key ending in `_` is a prefix)"""
+    marks = json.load(open(os.path.join(HERE, "..", "sticks.json")))["marks"]
+    names = [ln.split("=", 1)[0] for ln in env.splitlines() if "=" in ln]
+    return sorted({k for k in names for m in marks if m.get("key") and (k == m["key"] or (m["key"].endswith("_") and k.startswith(m["key"])))})
+
+
+def pin_report(a):
+    """TASKS #715: `--pin DIR` — compute the maker / EEPROM verdict of ONE tester report (port_scoping/tester_logs/DIR) with the host
+    core, show it and the env keys it rests on, and pin it: a row already matching must agree (else REFUSED, rc 1: a human decides
+    whether the core or the pin is wrong); with none, a row for exactly this directory is appended to corpus_pins.json — refused
+    (rc 1) when the verdict is one the corpus check cannot hold (a maker verdict other than factory / probably / unknown, a factory
+    or probably maker not HWTC, a board not `likely sps`, an EEPROM verdict other than emulated / undetermined, several BUILD files
+    that disagree). A report without a whole env needs no pin (rc 0)."""
+    R = Runner(a)
+    R.last_doc = {}
+    d = os.path.join(a.tester_logs, a.pin)
+    files = sorted(glob.glob(os.path.join(d, "*BUILD.scrubbed.txt")))
+    if not os.path.isdir(d):
+        broken("--pin %s: no such tester_logs directory" % a.pin)
+    pins = corpus_pins()
+    seen = set()
+    for f in files:
+        env, cmd = corpus_env(f)
+        if env is None:
+            print("pin %s: %s holds no whole env — no stick_id pin needed" % (a.pin, os.path.basename(f)))
+            continue
+        got, ee, p = corpus_verdicts(R, a.pin, env, cmd)
+        if got[0] is None:
+            broken("the host core printed no document for %s: rc %s %s" % (f, p.returncode, (p.stderr or "")[-300:]))
+        mk = R.last_doc.get("maker", {}) or {}
+        ev = {"marks": [m.get("text") for m in mk.get("marks") or []], "gserial_vendor": mk.get("gserial_vendor"),
+              "swlog_entries": mk.get("swlog_entries"), "env_keys": mark_keys(env), "board": "%s %s" % (got[2], got[3])}
+        print("pin %s: maker %s (vendor %s), board %s %s, eeprom %s — rests on: marks %s; env keys %s; gSerial vendor %s; "
+              "swlog entries %s" % (a.pin, got[0], got[1], got[2], got[3], ee.get("verdict"), ev["marks"] or "none",
+                                    ev["env_keys"] or "none", ev["gserial_vendor"], ev["swlog_entries"]))
+        seen.add((got[0], ee.get("verdict"), json.dumps(ev, sort_keys=True)))
+        why = []
+        if got[0] not in ("factory", "probably", "unknown"):
+            why.append("maker verdict %r" % got[0])
+        if got[0] in ("factory", "probably") and got[1] != "HWTC":
+            why.append("a %s maker %r (the corpus check holds HWTC only)" % (got[0], got[1]))
+        if got[2:] != ("likely", "sps"):
+            why.append("board %s %s (the corpus check holds `likely sps`)" % got[2:])
+        if ee.get("verdict") not in ("emulated", "undetermined"):
+            why.append("eeprom verdict %r" % ee.get("verdict"))
+        if why:
+            print("pin %s: REFUSED — cannot be decided automatically: %s" % (a.pin, "; ".join(why)))
+            return 1
+    if not seen:
+        return 0
+    if len(seen) > 1:
+        print("pin %s: REFUSED — its BUILD files disagree: %s" % (a.pin, sorted(x[:2] for x in seen)))
+        return 1
+    maker, eev, evj = seen.pop()
+    row = pin_of(a.pin, pins)
+    if row is not None:
+        if (row["maker"], row["eeprom"]) == (maker, eev):
+            print("pin %s: already pinned by row %r (%s, %s) — agrees" % (a.pin, row["match"], maker, eev))
+            return 0
+        print("pin %s: REFUSED — row %r pins (%s, %s), the core says (%s, %s): a human decides which is wrong"
+              % (a.pin, row["match"], row["maker"], row["eeprom"], maker, eev))
+        return 1
+    doc = json.load(open(PINS_FILE, encoding="utf-8"))
+    doc["pins"].append({"match": "^%s$" % re.escape(a.pin), "maker": maker, "eeprom": eev, "filed": a.pin,
+                        "evidence": json.loads(evj)})
+    tmp = PINS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+    os.replace(tmp, PINS_FILE)
+    print("pin %s: row added to %s (maker %s, eeprom %s)" % (a.pin, os.path.relpath(PINS_FILE, TOP), maker, eev))
+    return 0
 
 
 # ------------------------------------------------------------------------------------------------ mips
@@ -604,6 +718,7 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--json-only", action="store_true")
     ap.add_argument("--status-json")
+    ap.add_argument("--pin", metavar="DIR", help="pin ONE tester report's stick_id verdict (TASKS #715; needs --host, --tester-logs)")
     a = ap.parse_args()
     a.work = os.path.abspath(a.work)
     os.makedirs(a.work, exist_ok=True)
@@ -617,6 +732,10 @@ def main():
     import atexit
     atexit.register(lambda: os.path.lexists(link) and os.unlink(link))
     a.work = link
+    if a.pin:
+        if not a.host or not os.access(a.host, os.X_OK) or not a.tester_logs:
+            broken("--pin needs --host and --tester-logs")
+        return pin_report(a)
     if a.json_only:
         if not (a.mips and a.status_json):
             broken("--json-only needs --mips and --status-json")

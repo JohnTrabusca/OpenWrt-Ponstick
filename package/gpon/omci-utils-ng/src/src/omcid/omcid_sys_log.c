@@ -36,8 +36,8 @@
 #include <sys/mman.h>
 
 _Static_assert(OMCID_ORIGIN_N + 1 == OLOG_O_N, "omci_log.h names every origin");
-_Static_assert(OLOG_F_EXT == OMIO_TRF_EXT && OLOG_F_CHANGED == OMIO_TRF_CHANGED && OLOG_F_DROPPED == OMIO_TRF_DROPPED &&
-		 OLOG_F_INTERNAL == OMIO_TRF_INTERNAL && OLOG_F_TRUNC == OMIO_TRF_TRUNC, "the record flags are the hook's");
+_Static_assert(OLOG_F_EXT == OMIO_TRF_EXT && OLOG_F_DROPPED == OMIO_TRF_DROPPED && OLOG_F_INTERNAL == OMIO_TRF_INTERNAL &&
+		 OLOG_F_TRUNC == OMIO_TRF_TRUNC, "the record flags are the hook's");
 
 #define OLOG_RETRY_EVERY 32u
 #define OLOG_LOOK_EVERY 256u

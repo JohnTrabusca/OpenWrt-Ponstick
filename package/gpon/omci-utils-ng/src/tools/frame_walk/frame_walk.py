@@ -135,8 +135,9 @@ def tags_desc(tags):
 
 
 class Model:
-    def __init__(self, st):
+    def __init__(self, st, probe_vids=()):
         self.st = st
+        self.probe_vids = tuple(probe_vids or ())     # VIDs a caller names (W1127): walked as their own class, never "other"
         vh = st["vlan_hw"]
         self.vh = vh
         self.bps = {b["idx"]: b for b in vh.get("bridge_ports", [])}
@@ -183,6 +184,7 @@ class Model:
         for f in self.fids or []:
             if f["vid"]:
                 v.add(f["vid"])
+        v.update(int(x) for x in self.probe_vids)
         v.discard(0)
         return sorted(x for x in v if 0 < x <= 4094)
 
@@ -596,9 +598,12 @@ def dest_text(d):
 
 
 # ---------------------------------------------------------------------------------------------------------- the run
-def run(st, base=None, sensitivity=True):
-    """base: a semantics dict (default BASE_SEM); sensitivity=False skips the alternative walks"""
-    m = Model(st)
+def run(st, base=None, sensitivity=True, probe_vids=()):
+    """base: a semantics dict (default BASE_SEM); sensitivity=False skips the alternative walks; probe_vids: VIDs the caller
+    names, enumerated as their own classes besides every VID the tables mention (W1127: the identity-only replay probes the
+    VLANs a tester's line needed, which no rule of the identity-only state names - without it they fall into the one "other"
+    class)"""
+    m = Model(st, probe_vids)
     B = base or BASE_SEM
     m.base_sem = B
     broken = m.broken()

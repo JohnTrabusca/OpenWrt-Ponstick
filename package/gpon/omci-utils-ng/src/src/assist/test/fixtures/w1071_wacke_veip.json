@@ -1,0 +1,2199 @@
+{
+ "gpon": {
+  "uni_type": "veip"
+ },
+ "last_errors": [
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 44,
+   "direction": "up",
+   "instance": 1,
+   "result": 5
+  },
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 41,
+   "direction": "up",
+   "instance": 1,
+   "result": 5
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 39,
+   "direction": "up",
+   "instance": 4,
+   "result": 5
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 39,
+   "direction": "up",
+   "instance": 3,
+   "result": 5
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 38,
+   "direction": "up",
+   "instance": 2,
+   "result": 5
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 38,
+   "direction": "up",
+   "instance": 1,
+   "result": 5
+  },
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 37,
+   "direction": "up",
+   "instance": 1,
+   "result": 5
+  },
+  {
+   "action": 9,
+   "class": 247,
+   "clock_s": 35,
+   "direction": "up",
+   "instance": 0,
+   "result": 5
+  }
+ ],
+ "mib": {
+  "last_upload_s": 0,
+  "resets": 1,
+  "uploads": 1
+ },
+ "persona": {
+  "accept": "default",
+  "accepted": [
+   {
+    "action": "set",
+    "class": 11,
+    "count": 1,
+    "instance": 1,
+    "last_s": 32,
+    "result": 5
+   },
+   {
+    "action": "set",
+    "class": 11,
+    "count": 1,
+    "instance": 2,
+    "last_s": 32,
+    "result": 5
+   },
+   {
+    "action": "set",
+    "class": 11,
+    "count": 1,
+    "instance": 3,
+    "last_s": 32,
+    "result": 5
+   },
+   {
+    "action": "set",
+    "class": 11,
+    "count": 1,
+    "instance": 4,
+    "last_s": 33,
+    "result": 5
+   }
+  ],
+  "accepted_unapplied": 4,
+  "ignored": [],
+  "label": null,
+  "name": null,
+  "not_applied": null,
+  "not_delivered": [],
+  "oem": null
+ },
+ "service_map": {
+  "conflicts": [],
+  "lan": {
+   "bridge": 1,
+   "port": 61440,
+   "rule": "R3"
+  },
+  "local": {
+   "mgmt_delivered": true,
+   "mgmt_placed": true,
+   "mgmt_vid": 4015,
+   "mgmt_why": "in force; a port towards the OLT in the router's bridge 0x0001 admits VLAN 4015",
+   "mgmt_reason": "in_force",
+   "refused": [],
+   "tvlan": [
+    {
+     "carried": "yes",
+     "olt_pcp": null,
+     "olt_vid": 47,
+     "placed": true,
+     "router_pcp": null,
+     "router_vid": 6,
+     "why": "in force; service bp:0x0101 carries VLAN 47 to the OLT",
+     "reason": "in_force"
+    }
+   ],
+   "untag": null
+  },
+  "overlay": [
+   {
+    "attr": null,
+    "class": 47,
+    "inst": 61440,
+    "note": "the router point's bridge port (the OLT made none on a UNI-side point)",
+    "op": "local",
+    "rule": "R3"
+   },
+   {
+    "attr": null,
+    "class": 171,
+    "inst": 61440,
+    "note": "the router point's ext-VLAN (the OLT made none): uvlan / tvlan",
+    "op": "local",
+    "rule": "R7"
+   },
+   {
+    "attr": 3,
+    "class": 171,
+    "inst": 61440,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 4,
+    "class": 171,
+    "inst": 61440,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 5,
+    "class": 171,
+    "inst": 61440,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 6,
+    "class": 171,
+    "inst": 61440,
+    "note": "tvlan 1",
+    "op": "row",
+    "rule": "R7"
+   },
+   {
+    "attr": null,
+    "class": 47,
+    "inst": 61441,
+    "note": "mgmt_vlan: the IP host's bridge port (TP type 4 -> ME 134 0)",
+    "op": "local",
+    "rule": "R7"
+   },
+   {
+    "attr": null,
+    "class": 84,
+    "inst": 61441,
+    "note": "mgmt_vlan: the IP host port admits the VID on egress (forward operation",
+    "op": "local",
+    "rule": "R7"
+   },
+   {
+    "attr": 1,
+    "class": 84,
+    "inst": 61441,
+    "note": "mgmt_vlan: the filter list",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 2,
+    "class": 84,
+    "inst": 61441,
+    "note": "mgmt_vlan: forward operation 0x16",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 3,
+    "class": 84,
+    "inst": 61441,
+    "note": "mgmt_vlan: one entry",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": null,
+    "class": 171,
+    "inst": 61441,
+    "note": "mgmt_vlan: the IP host's ext-VLAN (association 3 -> ME 134 0)",
+    "op": "local",
+    "rule": "R7"
+   },
+   {
+    "attr": 3,
+    "class": 171,
+    "inst": 61441,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 4,
+    "class": 171,
+    "inst": 61441,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 5,
+    "class": 171,
+    "inst": 61441,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 6,
+    "class": 171,
+    "inst": 61441,
+    "note": "mgmt_vlan: the VID added upstream, removed downstream",
+    "op": "row",
+    "rule": "R7"
+   },
+   {
+    "attr": 1,
+    "class": 171,
+    "inst": 61441,
+    "note": "association type 3 (IP host)",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 7,
+    "class": 171,
+    "inst": 61441,
+    "note": "associated ME: IP host config data 0",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 1,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 2,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 4,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 5,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 6,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 7,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 8,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 10,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   }
+  ],
+  "router_point": {
+   "class": 329,
+   "inst": 257
+  },
+  "services": [
+   {
+    "absent_uni": false,
+    "ani": {
+     "class": 266,
+     "inst": 261,
+     "me47": 257,
+     "port_num": 1
+    },
+    "bridge": 1,
+    "delivered": "yes",
+    "ds": [
+     {
+      "olt_vid": 47,
+      "router_vid": 6
+     },
+     {
+      "olt_vid": "any",
+      "router_vid": "any"
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 261,
+      "direction": "both",
+      "id": 261,
+      "pbits": [],
+      "queue": {
+       "inst": 32775,
+       "policy": "weighted",
+       "priority": 7,
+       "weight": 1
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 517,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     261
+    ],
+    "id": "bp:0x0101",
+    "igmp": null,
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [
+     {
+      "olt_vid": 47,
+      "pcp": null,
+      "router_vid": 6
+     },
+     {
+      "olt_vid": "any",
+      "pcp": null,
+      "router_vid": "any"
+     }
+    ],
+    "why": "reachable from the router point both ways"
+   },
+   {
+    "absent_uni": false,
+    "ani": {
+     "class": 281,
+     "inst": 4095,
+     "me47": 511,
+     "port_num": 31
+    },
+    "bridge": 1,
+    "delivered": "no",
+    "ds": [
+     {
+      "olt_vid": "any",
+      "router_vid": null
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 4095,
+      "direction": "down",
+      "id": 4095,
+      "pbits": [],
+      "queue": {
+       "inst": 32775,
+       "policy": "weighted",
+       "priority": 7,
+       "weight": 1
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 517,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     4095
+    ],
+    "id": "bp:0x01ff",
+    "igmp": {
+     "ds_ctrl": null,
+     "groups": 0,
+     "profile": null,
+     "subscriber": null,
+     "us_ctrl": null,
+     "version": null
+    },
+    "mc": true,
+    "role": "multicast",
+    "rules": [],
+    "us": [],
+    "why": "the OLT set up no multicast subscriber (ME 310) for the router's bridge port 0xf000"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "v": 1
+ },
+ "source": {
+  "clock": "relative to omcid's newest MIB reset (omci_stats.json mib.last_reset_s)",
+  "ring_records": 300,
+  "run": "tools/corpus/corpus_run.py run --image head (OUR omcid, the default policy)",
+  "session": "2026-10-23_r660_wacke_veip",
+  "uni_type": "veip",
+  "veip_layout": null
+ },
+ "trace": [
+  {
+   "class": 2,
+   "clock_s": 15,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 201,
+   "tci": 18240,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 15,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 203,
+   "tci": 18241,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 16,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 205,
+   "tci": 18242,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 16,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 207,
+   "tci": 18243,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 16,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 209,
+   "tci": 18244,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 16,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 211,
+   "tci": 18245,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 16,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 213,
+   "tci": 18246,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 16,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 215,
+   "tci": 18247,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 16,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 217,
+   "tci": 18248,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 17,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 219,
+   "tci": 18249,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 17,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 221,
+   "tci": 18250,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 17,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 223,
+   "tci": 18251,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 17,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 225,
+   "tci": 18252,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 17,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 227,
+   "tci": 18253,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 17,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 229,
+   "tci": 18254,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 18,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 231,
+   "tci": 18255,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 18,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 233,
+   "tci": 18256,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 18,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 235,
+   "tci": 18257,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 18,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 237,
+   "tci": 18258,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 18,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 239,
+   "tci": 18259,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 18,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 241,
+   "tci": 18260,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 18,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 243,
+   "tci": 18261,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 19,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 245,
+   "tci": 18262,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 19,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 247,
+   "tci": 18263,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 19,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 249,
+   "tci": 18264,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 19,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 251,
+   "tci": 18265,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 19,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 253,
+   "tci": 18266,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 19,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 255,
+   "tci": 18267,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 19,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 257,
+   "tci": 18268,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 20,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 259,
+   "tci": 18269,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 20,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 261,
+   "tci": 18270,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 20,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 263,
+   "tci": 18271,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 20,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 265,
+   "tci": 18272,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 20,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 267,
+   "tci": 18273,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 20,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 269,
+   "tci": 18274,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 21,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 271,
+   "tci": 18275,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 21,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 273,
+   "tci": 18276,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 21,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 275,
+   "tci": 18277,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 21,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 277,
+   "tci": 18278,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 21,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 279,
+   "tci": 18279,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 21,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 281,
+   "tci": 18280,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 21,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 283,
+   "tci": 18281,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 22,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 285,
+   "tci": 18282,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 22,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 287,
+   "tci": 18283,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 22,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 289,
+   "tci": 18284,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 22,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 291,
+   "tci": 18285,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 22,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 293,
+   "tci": 18286,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 22,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 295,
+   "tci": 18287,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 23,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 297,
+   "tci": 18288,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 23,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 299,
+   "tci": 18289,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 23,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 301,
+   "tci": 18290,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 23,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 303,
+   "tci": 18291,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 23,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 305,
+   "tci": 18292,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 23,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 307,
+   "tci": 18293,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 23,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 309,
+   "tci": 18294,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 24,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 311,
+   "tci": 18295,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 24,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 313,
+   "tci": 18296,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 24,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 315,
+   "tci": 18297,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 24,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 317,
+   "tci": 18298,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 24,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 319,
+   "tci": 18299,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 24,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 321,
+   "tci": 18300,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 24,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 323,
+   "tci": 18301,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 25,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 325,
+   "tci": 18302,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 25,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 327,
+   "tci": 18303,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 25,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 329,
+   "tci": 18304,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 25,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 331,
+   "tci": 18305,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 25,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 333,
+   "tci": 18306,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 25,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 335,
+   "tci": 18307,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 26,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 337,
+   "tci": 18308,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 26,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 339,
+   "tci": 18309,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 26,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 341,
+   "tci": 18310,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 26,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 343,
+   "tci": 18311,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 26,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 345,
+   "tci": 18312,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 26,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 347,
+   "tci": 18313,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 26,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 349,
+   "tci": 18314,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 27,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 351,
+   "tci": 18315,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 27,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 353,
+   "tci": 18316,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 27,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 355,
+   "tci": 18317,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 27,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 357,
+   "tci": 18318,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 27,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 359,
+   "tci": 18319,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 27,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 361,
+   "tci": 18320,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 28,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 363,
+   "tci": 18321,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 28,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 365,
+   "tci": 18322,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 28,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 367,
+   "tci": 18323,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 28,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 369,
+   "tci": 18324,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 28,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 371,
+   "tci": 18325,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 28,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 373,
+   "tci": 18326,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 28,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 375,
+   "tci": 18327,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 29,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 377,
+   "tci": 18328,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 29,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 379,
+   "tci": 18329,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 29,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 381,
+   "tci": 18330,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 29,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 383,
+   "tci": 18331,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 29,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 385,
+   "tci": 18332,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 29,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 387,
+   "tci": 18333,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 30,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 389,
+   "tci": 18334,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 30,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 391,
+   "tci": 18335,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 30,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 393,
+   "tci": 18336,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 30,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 395,
+   "tci": 18337,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 30,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 397,
+   "tci": 18338,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 30,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 399,
+   "tci": 18339,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 30,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 401,
+   "tci": 18340,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 31,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 403,
+   "tci": 18341,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 31,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 405,
+   "tci": 18342,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 31,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 407,
+   "tci": 18343,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 31,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 409,
+   "tci": 18344,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 31,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 411,
+   "tci": 18345,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 31,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 413,
+   "tci": 18346,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 31,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 415,
+   "tci": 18347,
+   "type": 14
+  },
+  {
+   "class": 131,
+   "clock_s": 32,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 417,
+   "tci": 18348,
+   "type": 8
+  },
+  {
+   "class": 272,
+   "clock_s": 32,
+   "dir": "down",
+   "inst": 4095,
+   "result": null,
+   "seq": 419,
+   "tci": 486,
+   "type": 4
+  },
+  {
+   "class": 133,
+   "clock_s": 32,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 421,
+   "tci": 487,
+   "type": 8
+  },
+  {
+   "class": 11,
+   "clock_s": 32,
+   "dir": "down",
+   "inst": 1,
+   "result": null,
+   "seq": 423,
+   "tci": 488,
+   "type": 8
+  },
+  {
+   "class": 11,
+   "clock_s": 32,
+   "dir": "down",
+   "inst": 2,
+   "result": null,
+   "seq": 425,
+   "tci": 489,
+   "type": 8
+  },
+  {
+   "class": 11,
+   "clock_s": 32,
+   "dir": "down",
+   "inst": 3,
+   "result": null,
+   "seq": 427,
+   "tci": 490,
+   "type": 8
+  },
+  {
+   "class": 11,
+   "clock_s": 33,
+   "dir": "down",
+   "inst": 4,
+   "result": null,
+   "seq": 429,
+   "tci": 491,
+   "type": 8
+  },
+  {
+   "class": 134,
+   "clock_s": 33,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 431,
+   "tci": 492,
+   "type": 8
+  },
+  {
+   "class": 329,
+   "clock_s": 33,
+   "dir": "down",
+   "inst": 257,
+   "result": null,
+   "seq": 433,
+   "tci": 493,
+   "type": 8
+  },
+  {
+   "attrs": [
+    {
+     "index": 1,
+     "raw": "0205",
+     "value": 517
+    }
+   ],
+   "class": 262,
+   "clock_s": 33,
+   "dir": "down",
+   "inst": 32768,
+   "result": null,
+   "seq": 435,
+   "tci": 494,
+   "type": 8
+  },
+  {
+   "class": 268,
+   "clock_s": 33,
+   "dir": "down",
+   "inst": 261,
+   "result": null,
+   "seq": 437,
+   "tci": 495,
+   "type": 4
+  },
+  {
+   "class": 268,
+   "clock_s": 33,
+   "dir": "down",
+   "inst": 4095,
+   "result": null,
+   "seq": 439,
+   "tci": 496,
+   "type": 4
+  },
+  {
+   "class": 45,
+   "clock_s": 33,
+   "dir": "down",
+   "inst": 1,
+   "result": null,
+   "seq": 441,
+   "tci": 497,
+   "type": 4
+  },
+  {
+   "class": 266,
+   "clock_s": 34,
+   "dir": "down",
+   "inst": 261,
+   "result": null,
+   "seq": 443,
+   "tci": 498,
+   "type": 4
+  },
+  {
+   "class": 281,
+   "clock_s": 34,
+   "dir": "down",
+   "inst": 4095,
+   "result": null,
+   "seq": 445,
+   "tci": 499,
+   "type": 4
+  },
+  {
+   "attrs": [
+    {
+     "index": 1,
+     "raw": "0001",
+     "value": 1
+    },
+    {
+     "index": 2,
+     "raw": "01",
+     "value": 1
+    },
+    {
+     "index": 3,
+     "raw": "05",
+     "value": 5
+    },
+    {
+     "index": 4,
+     "raw": "0105",
+     "value": 261
+    },
+    {
+     "index": 5,
+     "raw": "0000",
+     "value": 0
+    },
+    {
+     "index": 6,
+     "raw": "0001",
+     "value": 1
+    },
+    {
+     "index": 7,
+     "raw": "01",
+     "value": 1
+    },
+    {
+     "index": 8,
+     "raw": "01",
+     "value": 1
+    },
+    {
+     "index": 9,
+     "raw": "00",
+     "value": 0
+    },
+    {
+     "index": 13,
+     "raw": "00",
+     "value": 0
+    }
+   ],
+   "class": 47,
+   "clock_s": 34,
+   "dir": "down",
+   "inst": 257,
+   "result": null,
+   "seq": 447,
+   "tci": 500,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 34,
+   "dir": "up",
+   "inst": 257,
+   "result": 0,
+   "seq": 448,
+   "tci": 500,
+   "type": 4
+  },
+  {
+   "attrs": [
+    {
+     "index": 1,
+     "raw": "0001",
+     "value": 1
+    },
+    {
+     "index": 2,
+     "raw": "1f",
+     "value": 31
+    },
+    {
+     "index": 3,
+     "raw": "06",
+     "value": 6
+    },
+    {
+     "index": 4,
+     "raw": "0fff",
+     "value": 4095
+    },
+    {
+     "index": 5,
+     "raw": "0000",
+     "value": 0
+    },
+    {
+     "index": 6,
+     "raw": "0001",
+     "value": 1
+    },
+    {
+     "index": 7,
+     "raw": "01",
+     "value": 1
+    },
+    {
+     "index": 8,
+     "raw": "01",
+     "value": 1
+    },
+    {
+     "index": 9,
+     "raw": "00",
+     "value": 0
+    },
+    {
+     "index": 13,
+     "raw": "00",
+     "value": 0
+    }
+   ],
+   "class": 47,
+   "clock_s": 34,
+   "dir": "down",
+   "inst": 511,
+   "result": null,
+   "seq": 449,
+   "tci": 501,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 34,
+   "dir": "up",
+   "inst": 511,
+   "result": 0,
+   "seq": 450,
+   "tci": 501,
+   "type": 4
+  },
+  {
+   "class": 84,
+   "clock_s": 34,
+   "dir": "down",
+   "inst": 257,
+   "result": null,
+   "seq": 451,
+   "tci": 502,
+   "type": 4
+  },
+  {
+   "class": 2,
+   "clock_s": 34,
+   "dir": "down",
+   "inst": 0,
+   "mask": 32768,
+   "result": null,
+   "seq": 453,
+   "tci": 18349,
+   "type": 9
+  },
+  {
+   "class": 247,
+   "clock_s": 35,
+   "dir": "down",
+   "inst": 0,
+   "mask": 8192,
+   "result": null,
+   "seq": 455,
+   "tci": 18350,
+   "type": 9
+  },
+  {
+   "class": 247,
+   "clock_s": 35,
+   "dir": "up",
+   "inst": 0,
+   "result": 5,
+   "seq": 456,
+   "tci": 18350,
+   "type": 9
+  },
+  {
+   "class": 2,
+   "clock_s": 35,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 457,
+   "tci": 18351,
+   "type": 11
+  },
+  {
+   "class": 7,
+   "clock_s": 35,
+   "dir": "down",
+   "inst": 0,
+   "mask": 61440,
+   "result": null,
+   "seq": 459,
+   "tci": 18352,
+   "type": 9
+  },
+  {
+   "class": 7,
+   "clock_s": 35,
+   "dir": "down",
+   "inst": 1,
+   "mask": 61440,
+   "result": null,
+   "seq": 461,
+   "tci": 18353,
+   "type": 9
+  },
+  {
+   "class": 2,
+   "clock_s": 35,
+   "dir": "down",
+   "inst": 0,
+   "result": null,
+   "seq": 463,
+   "tci": 18354,
+   "type": 12
+  },
+  {
+   "class": 263,
+   "clock_s": 35,
+   "dir": "down",
+   "inst": 32769,
+   "mask": 76,
+   "result": null,
+   "seq": 465,
+   "tci": 18355,
+   "type": 9
+  },
+  {
+   "class": 263,
+   "clock_s": 35,
+   "dir": "down",
+   "inst": 32769,
+   "result": null,
+   "seq": 467,
+   "tci": 51124,
+   "type": 18
+  },
+  {
+   "class": 247,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 1,
+   "result": null,
+   "seq": 470,
+   "tci": 51125,
+   "type": 18
+  },
+  {
+   "class": 247,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 1,
+   "result": 5,
+   "seq": 471,
+   "tci": 51125,
+   "type": 18
+  },
+  {
+   "class": 11,
+   "clock_s": 38,
+   "dir": "down",
+   "inst": 1,
+   "mask": 17920,
+   "result": null,
+   "seq": 472,
+   "tci": 18358,
+   "type": 9
+  },
+  {
+   "class": 11,
+   "clock_s": 38,
+   "dir": "up",
+   "inst": 1,
+   "result": 5,
+   "seq": 473,
+   "tci": 18358,
+   "type": 9
+  },
+  {
+   "class": 11,
+   "clock_s": 38,
+   "dir": "down",
+   "inst": 2,
+   "mask": 17920,
+   "result": null,
+   "seq": 474,
+   "tci": 18359,
+   "type": 9
+  },
+  {
+   "class": 11,
+   "clock_s": 38,
+   "dir": "up",
+   "inst": 2,
+   "result": 5,
+   "seq": 475,
+   "tci": 18359,
+   "type": 9
+  },
+  {
+   "class": 11,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 3,
+   "mask": 17920,
+   "result": null,
+   "seq": 476,
+   "tci": 18360,
+   "type": 9
+  },
+  {
+   "class": 11,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 3,
+   "result": 5,
+   "seq": 477,
+   "tci": 18360,
+   "type": 9
+  },
+  {
+   "class": 11,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 4,
+   "mask": 17920,
+   "result": null,
+   "seq": 478,
+   "tci": 18361,
+   "type": 9
+  },
+  {
+   "class": 11,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 4,
+   "result": 5,
+   "seq": 479,
+   "tci": 18361,
+   "type": 9
+  },
+  {
+   "class": 263,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 32769,
+   "mask": 76,
+   "result": null,
+   "seq": 480,
+   "tci": 18362,
+   "type": 9
+  },
+  {
+   "class": 263,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 32769,
+   "result": null,
+   "seq": 482,
+   "tci": 51131,
+   "type": 18
+  },
+  {
+   "class": 247,
+   "clock_s": 41,
+   "dir": "down",
+   "inst": 1,
+   "result": null,
+   "seq": 485,
+   "tci": 51132,
+   "type": 18
+  },
+  {
+   "class": 247,
+   "clock_s": 41,
+   "dir": "up",
+   "inst": 1,
+   "result": 5,
+   "seq": 486,
+   "tci": 51132,
+   "type": 18
+  },
+  {
+   "class": 263,
+   "clock_s": 42,
+   "dir": "down",
+   "inst": 32769,
+   "mask": 76,
+   "result": null,
+   "seq": 487,
+   "tci": 18365,
+   "type": 9
+  },
+  {
+   "class": 263,
+   "clock_s": 42,
+   "dir": "down",
+   "inst": 32769,
+   "result": null,
+   "seq": 489,
+   "tci": 51134,
+   "type": 18
+  },
+  {
+   "class": 247,
+   "clock_s": 44,
+   "dir": "down",
+   "inst": 1,
+   "result": null,
+   "seq": 492,
+   "tci": 51135,
+   "type": 18
+  },
+  {
+   "class": 247,
+   "clock_s": 44,
+   "dir": "up",
+   "inst": 1,
+   "result": 5,
+   "seq": 493,
+   "tci": 51135,
+   "type": 18
+  },
+  {
+   "class": 263,
+   "clock_s": 45,
+   "dir": "down",
+   "inst": 32769,
+   "mask": 76,
+   "result": null,
+   "seq": 494,
+   "tci": 18368,
+   "type": 9
+  },
+  {
+   "class": 263,
+   "clock_s": 45,
+   "dir": "down",
+   "inst": 32769,
+   "result": null,
+   "seq": 496,
+   "tci": 51137,
+   "type": 18
+  },
+  {
+   "class": 256,
+   "clock_s": 51,
+   "dir": "down",
+   "inst": 0,
+   "mask": 32768,
+   "result": null,
+   "seq": 499,
+   "tci": 32256,
+   "type": 9
+  }
+ ]
+}

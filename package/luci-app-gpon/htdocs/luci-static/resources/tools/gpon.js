@@ -28,6 +28,7 @@
 const callStatus   = rpc.declare({ object: 'luci.gpon', method: 'status' });
 const callInfo     = rpc.declare({ object: 'luci.gpon', method: 'info' });
 const callBoard    = rpc.declare({ object: 'system', method: 'board' });
+const callStickId  = rpc.declare({ object: 'luci.gpon', method: 'stick_id' });
 const callFlashPart = rpc.declare({ object: 'luci.gpon', method: 'flash_part' });   /* W728: flashPart() below */
 const callClockInfo = rpc.declare({ object: 'luci.gpon', method: 'clock_info' });   /* r630: clockInfo() below */
 const callGoi      = rpc.declare({ object: 'luci.gpon', method: 'goi' });
@@ -365,6 +366,29 @@ function stickName(b) {
 	return String((b && b.model) || '').replace(/^SFP\s*-\s*/, '').trim();
 }
 
+/* TASKS #640 / W1063: the module's own identification (luci.gpon stick_id, STATUS_SCHEMA §33) — the ONE reader of every page:
+ * one request per document, never polled (0.2 s on the unit). Resolves to the rpc answer ({ stick_id } or { error }), null on failure. */
+let stickIdP = null;
+function stickId() {
+	if (!stickIdP)
+		stickIdP = L.resolveDefault(callStickId(), null);
+	return stickIdP;
+}
+/* W1063: the stick's name as the pages show it — stick_id's model when it singles one out (stickModel), else the board family it
+ * names (`board.name`), else '' (a board it does not recognise). Only without a stick_id document (the read failed) does the device
+ * tree's model (what this firmware was built for: stickName(b)) stand in. r = stickId()'s answer, b = board()'s. */
+function stickTitle(r, b) {
+	const d = r && r.stick_id;
+	if (!d)
+		return stickName(b);
+	return stickModel(d) || String((d.board && d.board.name) || '');
+}
+/* W1063: the EEPROM verdict of a stickId() answer ('chip' · 'emulated' · 'undetermined' · 'not_measured'), null without a document */
+function stickEeprom(r) {
+	const e = r && r.stick_id && r.stick_id.eeprom;
+	return (e && typeof e.verdict === 'string') ? e.verdict : null;
+}
+
 function hexBytes(hex, len) {
 	const out = [];
 	for (let i = 0; i < len; i++) {
@@ -689,7 +713,8 @@ function keyRefusal(spec, r) {
 	case 'ploam_text_long': return _('Text: at most 10 characters.');
 	case 'ploam_hex_char': return _('Hex: only the digits 0-9 and a-f, in pairs that may be separated by spaces or colons.');
 	case 'ploam_hex_len': return _('Hex: 20 hex digits (10 bytes), or 0x followed by fewer, padded with zeros.');
-	case 'omcc': return _('Enter a known OMCC version: 128-134, 150, 160-164 or 176-180.');
+	/* TASKS #707 (W1109): what the stock firmware sent for any other code — the refusal's second sentence (gpon_keys.c's too) */
+	case 'omcc': return _('Enter a known OMCC version: 128-134, 150, 160-164 or 176-180. For any other code the stock firmware sent 130 (0x82).');
 	case 'uvlan': return _('Enter a VLAN ID from 0 to 4094, or "u".');
 	case 'tvlan_many': return _('At most 16 pairs (%d given).').format(r.n);
 	case 'tvlan_pair': return _('Invalid entry "%s". Use pairs such as 2:41,3:43,4:u,5:44@5 (VLAN 0-4094, "u" = untagged, "@0-8" = priority).').format(r.text);
@@ -699,6 +724,8 @@ function keyRefusal(spec, r) {
 	case 'a0_oui': return _('Three hex bytes, e.g. 00:E0:4C.');
 	case 'a0_date': return _('YYMMDD, optionally followed by a 1-2 character lot code.');
 	case 'br': return _('Empty, "factory", or a number from 1 to 255 (units of 100 Mbit/s).');
+	/* W1153: gpon.onu.persona — a device this module's persona library does not have */
+	case 'enum': return _('Choose one of the values in the list.');
 	}
 	return _('Expecting: %s').format(String(spec));   /* (luci-base's words) a kind no field of ours uses: luci_key_forms_check S */
 }
@@ -1791,6 +1818,9 @@ return baseclass.extend({
 	board: board,
 	stickName: stickName,
 	stickModel: stickModel,
+	stickId: stickId,
+	stickTitle: stickTitle,
+	stickEeprom: stickEeprom,
 	flashPart: flashPart,
 	ubootBuild: ubootBuild,
 	clockInfo: clockInfo,
@@ -1801,6 +1831,7 @@ return baseclass.extend({
 	callSlotSwitch: callSlotSwitch,
 	callLoggerStatus: callLoggerStatus,
 	callServices: callServices,
+	callOmcidState: callOmcidState,
 	callMibTemplates: callMibTemplates,
 	callLoggerControl: callLoggerControl,
 	callLoggerPack: callLoggerPack,

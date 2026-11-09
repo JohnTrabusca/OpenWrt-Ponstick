@@ -135,6 +135,10 @@ u8   omcid_onu_g_traff_mgmt_latched(void);
 #define OMCID_ONUG_LOGICAL_DEFAULT true   /* the daemon's start value AND omcid_equip_config_reset()'s */
 void omcid_onu_g_logical_set(bool on);
 bool omcid_onu_g_logical_any_omcc(void);
+/* the owner's read-out of ONU-G (omcid_cli.c me_read: meg / meadg / me.get / mib.dump): attributes 10 / 11 as the OLT's Get
+ * answers them below OMCC 0xA1 (the configured pair, else the env — read now, never stored), so the read-out the validity
+ * rule opens (omcid_attr_valid) shows the OLT's value, not the ME's zeros (W1135). A no-op for another class. */
+void omcid_onu_g_logical_readout(const struct me *me, u8 *data);
 /* the OLT vendor id the last OLT-G Set of attr 1 left (stock2 ctx+2, 4 bytes; 0x41f71e) */
 const u8 *omcid_olt_vendor_id(void);
 void omcid_olt_vendor_set(const u8 vendor[4]);   /* (framework merge 2026-10-13) the one OLT-vendor store's setter */

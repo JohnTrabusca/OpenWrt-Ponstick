@@ -77,7 +77,6 @@ static struct {
 	bool have_bin; u32 ndrop; int drop_rc;
 	u32 nread; int read_rc;                 /* the End's reader 2 reading the kept capture back */
 	char saved[1024]; u32 savedlen; bool have_file; u32 nsave, ndel;
-	u32 mask, nmask;
 	u32 nrereg, rereg_ms;
 	u32 nlog; char last[300]; u32 npub;
 } T;
@@ -234,7 +233,6 @@ static int t_save(void *u, const struct omcid_swdl_pretend *p)
 	T.have_file = sb_ok(&sb);
 	return T.have_file ? 0 : -1;
 }
-static void t_mask(void *u, u32 m) { (void)u; T.mask = m; T.nmask++; }
 static int t_rereg(void *u, u32 ms, const char *why) { (void)u; (void)why; T.nrereg++; T.rereg_ms = ms; return 0; }
 static void t_log(void *u, int prio, const char *line) { (void)u; (void)prio; T.nlog++; strlcpy(T.last, line, sizeof T.last); }
 static void t_pub(void *u, const char *doc, u32 len) { (void)u; (void)doc; (void)len; T.npub++; }
@@ -298,7 +296,7 @@ static void setup(u32 mode, long mem)
 	sh.mem_yield = g_yield_on ? t_yield : NULL;
 	sh.cap_begin = t_cap_begin; sh.cap_write = t_cap_write; sh.cap_end = t_cap_end; sh.cap_drop = t_cap_drop;
 	sh.cap_read = t_cap_read;
-	sh.pretend_load = t_load; sh.pretend_save = t_save; sh.olt_mask = t_mask; sh.reregister = t_rereg;
+	sh.pretend_load = t_load; sh.pretend_save = t_save; sh.reregister = t_rereg;
 	omcid_swimage_hooks_set(&sh);
 	omcid_swimage_mode_set(mode);
 	memset(&oh, 0, sizeof oh);
@@ -423,7 +421,6 @@ static void t_swdl_pretend_full(void)
 	expect(T.ntm == 1 && T.tm_last, "swdl start: the driver's download test mode switched on once (baseline)");
 	expect(T.nbegin == 1 && T.cap_open, "swdl start: the RAM capture begun (40000 kB available >= 3 kB + 8 MiB)");
 	expect(d7(1)[16] == 0 && mib_data_sync_get(&g_mib) == (u8)(sync + 1u), "swdl start: RAM is_valid 0, data sync bumped");
-	expect(T.mask == 0 && T.nmask >= 1, "swdl start: no instance reports an OLT version");
 	for (u32 w = 0; w < nwindows(); w++)
 		all0 = all0 && driver_window(1, w) == 0;
 	expect(all0 && T.nwin == nwindows(), "swdl windows: every AR=1 section read the driver's window and answered 0");
@@ -434,7 +431,7 @@ static void t_swdl_pretend_full(void)
 	       "swdl end: CRC + size right -> [6] (stock2's busy while it stores, 0x4235c4)");
 	expect(d7(1)[16] == 1 && memcmp(d7(1), PUSHED_VER, 14) == 0 && d7(1)[14] == 0 && d7(1)[15] == 0,
 	       "swdl end: 7/1 valid with the image's version (size-142, stock2 0x440e04), not active, not committed");
-	expect(T.nkept == 1 && !T.cap_open && T.mask == 2u, "swdl end: the capture kept; omci_ngd told instance 1 shows an OLT version");
+	expect(T.nkept == 1 && !T.cap_open, "swdl end: the capture kept");
 	omcid_swimage_dl_status(&st);
 	sha256_init(&h);
 	sha256_update(&h, g_img, IMG_SIZE);
@@ -477,7 +474,6 @@ static void t_swdl_pretend_full(void)
 	       "swdl after the re-registration: 7/1 = the OLT's image, running, committed, valid");
 	expect(d7(0) && d7(0)[15] == 0 && d7(0)[14] == 0 && d7(0)[16] == 1 && memcmp(d7(0), "REAL-IMAGE0-V1", 14) == 0,
 	       "swdl after the re-registration: 7/0 = the real image0, neither running nor committed (the unit still runs it)");
-	expect(T.mask == 2u, "swdl after the re-registration: omci_ngd told instance 1 shows the OLT's version");
 	{
 		u8 v[14], cm, ac, va;
 		expect(omcid_swimage_real_values(0, v, &cm, &ac, &va) && ac == 1 && cm == 1 && memcmp(v, "REAL-IMAGE0-V1", 14) == 0,
@@ -778,7 +774,7 @@ static void t_swdl_reader(void)
 	T.have_file = false;
 	setup(OMCID_SWDL_PRETEND, 40000);
 	cramfs_image(true);
-	expect(push(1) == 6 && d7(1)[16] == 1 && memcmp(d7(1), want, 14) == 0 && T.nkept == 1 && T.mask == 2u,
+	expect(push(1) == 6 && d7(1)[16] == 1 && memcmp(d7(1), want, 14) == 0 && T.nkept == 1,
 	       "swdl reader: a cramfs push -> End [6], 7/1 valid with /etc/sys.cfg's SWVER, the bytes kept");
 	omcid_swimage_dl_status(&st);
 	expect(st.outcome == OMCID_SWDL_OUT_OK && st.have_version && st.fw.format == OMCID_FWVER_FMT_CRAMFS &&
@@ -1178,7 +1174,7 @@ static void t_swdl_timeout_reset(void)
 		g_cap.total = g_cap.n = 0;
 		(void)mib_me_create(&g_mib, 7, 0, NULL);
 		(void)mib_me_create(&g_mib, 7, 1, NULL);
-		expect(T.nend == nend && T.nkept == 1 && d7(1)[16] == 1 && memcmp(d7(1), "REAL-IMAGE1-V0", 14) == 0 && T.mask == 0,
+		expect(T.nend == nend && T.nkept == 1 && d7(1)[16] == 1 && memcmp(d7(1), "REAL-IMAGE1-V0", 14) == 0,
 		       "swdl MIB reset after a stored image: the file stays, ME 7 serves the boot values (stock2's static copies)");
 	}
 	expect_guard("swdl timeout / reset");
@@ -1199,8 +1195,9 @@ static void t_swdl_record(void)
 	/* the write allowlist */
 	expect(omcid_swdl_path_ok(OMCID_SWDL_CAPTURE_PART) && omcid_swdl_path_ok(OMCID_SWDL_CAPTURE_FILE) &&
 	       omcid_swdl_path_ok(OMCID_SWDL_STATE_PATH) && omcid_swdl_path_ok(OMCID_OLTREQ_PATH) &&
-	       omcid_swdl_path_ok(OMCID_SWDL_MASK_PATH ".tmp") && omcid_swdl_path_ok(OMCID_YIELD_REQ) &&
-	       omcid_swdl_path_ok(OMCID_YIELD_TMP) && omcid_swdl_path_ok(OMCID_YIELD_ACK),
+	       omcid_swdl_path_ok(OMCID_OLTREQ_PATH ".tmp") && omcid_swdl_path_ok(OMCID_YIELD_REQ) &&
+	       omcid_swdl_path_ok(OMCID_YIELD_TMP) && omcid_swdl_path_ok(OMCID_YIELD_ACK) &&
+	       !omcid_swdl_path_ok("/var/run/omci-ng/olt_fw.instances"),   /* W1099: its reader (omci_ngd's rules) is gone */
 	       "oltreq allowlist: the capture, the state, the documents, the memory request to the logger (W857)");
 	{
 		static const char *const no[] = { "/dev/mtd2", "/dev/mtdblock3", "/dev/mtd1", "/overlay/upper/etc/x", "/etc/config/gpon",

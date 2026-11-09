@@ -144,8 +144,9 @@ static void t_api_basics(void)
 	 * replaces this check with its own (omcid/test/t_svc*) when it fills the bodies */
 	req0(&r, OMCID_API_SERVICES);
 	expect(str_eq(api(&r), "{\"tool\":\"service_map\",\"v\":1,\"pid\":null,\"mib_gen\":null,\"compiled_ms\":null,\"router_point\":null,"
-			      "\"lan\":null,\"services\":[],\"tconts\":[],\"local\":{\"untag\":null,\"tvlan\":[],\"mgmt_vid\":null,"
-			      "\"mgmt_delivered\":null,\"mgmt_placed\":null,\"mgmt_why\":null,\"refused\":[]},\"overlay\":[],\"conflicts\":[],\"unknown\":[],\"updated_s\":null}"),
+			      "\"lan\":null,\"untagged\":null,\"service_check\":null,\"services\":[],\"tconts\":[],"
+			      "\"local\":{\"untag\":null,\"tvlan\":[],\"mgmt_vid\":null,"
+			      "\"mgmt_delivered\":null,\"mgmt_placed\":null,\"mgmt_why\":null,\"mgmt_reason\":null,\"refused\":[]},\"overlay\":[],\"conflicts\":[],\"unknown\":[],\"updated_s\":null}"),
 	       "api: services before any compile = the empty Service Map document");
 	omcid_test_cli_env_end();
 }
@@ -195,6 +196,24 @@ static void t_api_me_get(void)
 	r.have = OMCID_AH_INTERVAL;
 	r.interval = 3;
 	expect(has(api(&r), "\"errorcode\":-14"), "api: me.get interval 3 -> -14 (meg's)");
+	/* W1135 (TASKS #726 A1): me.get asks the OLT path's validity rule — ME 310 attribute 6 (OMCID-FIX(me310 a6 at any omcc))
+	 * at the env's -o 160 answers its rows, not "not_valid" -14 (sudo r677); attribute 7 stays refused -14 for both */
+	expect(str_startswith(omcid_test_cli_req("mec 45 1\n"), "errorcode=0") &&
+	       str_startswith(omcid_test_cli_req("mec 47 1 1 1 1 257 0 1 01 1 1\n"), "errorcode=0") &&
+	       str_startswith(omcid_test_cli_req("mec 310 1 0 0 64 0 0\n"), "errorcode=0"), "api: ME 45 / 47 / 310 instance 1 made");
+	req0(&r, OMCID_API_ME_GET);
+	r.cls = 310;
+	r.inst = 1;
+	r.have = OMCID_AH_ATTRS;
+	r.nattrs = 2;
+	r.attrs[0] = 6;
+	r.attrs[1] = 7;
+	s = api(&r);
+	expect(has(s, "\"6\":{\"rows\":[") && has(s, "\"refused\":{\"7\":{\"error\":\"not_valid\",\"errorcode\":-14}}") &&
+	       !has(s, "\"6\":{\"error\""), "api: me.get 310 attr 6 at OMCC 0xA0 -> its rows (the OLT's rule), attr 7 -> -14");
+	(void)omcid_test_cli_req("med 310 1\n");
+	(void)omcid_test_cli_req("med 47 1\n");
+	(void)omcid_test_cli_req("med 45 1\n");
 	omcid_test_cli_env_end();
 }
 OMCID_UTEST(t_api_me_get);

@@ -1038,10 +1038,12 @@ static void t_misc_65530(void)
 		       strstr(RD.doc, "\"status\":0,\"meaning\":\"not checked yet\",\"n\":5,") != NULL,
 		       "loid verdict 0: the OLT's reset of its verdict is said, a notice, nothing asked");
 		c[2] = 9;
-		expect(xfer(&ctx, &mib, 0x9a9, OMCI_ACT_SET, 65530, 0, c, 3, rsp, &r) == 0 && r.content[0] == OMCI_MR_PARAM_ERR &&
+		/* (the class refuses it with 3; the default policy answers the OLT done and HOLDS the value, never applied —
+		 * TASKS #689, omcid_accept.c) */
+		expect(xfer(&ctx, &mib, 0x9a9, OMCI_ACT_SET, 65530, 0, c, 3, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK &&
 		       RD.nlog == 5 && omcid_misc_credentials_status() == 0 &&
 		       strstr(RD.doc, "\"status\":0,\"meaning\":\"not checked yet\",\"n\":5,") != NULL,
-		       "loid verdict 9: outside stock2's code points 0-4 the Set is refused (3) and no verdict is recorded");
+		       "loid verdict 9: outside stock2's code points 0-4 the class refuses the value and no verdict is recorded");
 		/* an OLT Set of attribute 1 alone runs the update hook (the ME changed) but is no verdict */
 		set_be16(c, 0x8000); c[2] = 'C'; c[3] = 'T'; c[4] = 'C'; c[5] = 0;
 		expect(xfer(&ctx, &mib, 0x9aa, OMCI_ACT_SET, 65530, 0, c, 6, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK && RD.nlog == 5 &&

@@ -138,5 +138,9 @@ struct omcid_ev_fields {
 	u8  t_o_tpid, t_i_tpid;
 };
 void omcid_ev_row_decode(const u8 *row, struct omcid_ev_fields *f);
+/* the VLAN group's row semantics: a delete row (G.988 9.3.13: the treatment at every maximum) · two rows of the same filter
+ * (the fields a filter does not test ignored) = 0 */
+bool omcid_ev_row_is_delete(const u8 *row);
+int  omcid_ev_row_key_cmp(const u8 *a, const u8 *b);
 
 #endif

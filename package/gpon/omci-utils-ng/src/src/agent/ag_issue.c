@@ -4,13 +4,17 @@
  *
  *   omng agent issue --symptom TEXT [--kind bug|feature] [--last N] [--wait S] [--json]
  *
- * THE BODY (markdown): the owner's words (--symptom), the firmware (/etc/peterpon_release), the module (/tmp/sysinfo), the line
+ * THE BODY (markdown): the owner's words (--symptom), the firmware (/etc/peterpon_release), the module (`omng stick_id --json`:
+ * the board family, the models it fits, the EEPROM and the factory marks — W1135) and what the firmware was built for (/tmp/sysinfo:
+ * the device tree's model, which one DTB shares between the MA5671A, the G-010S-P and the FS stick), the line
  * (the monitor's PLOAM state, omcid's MIB resets and re-registrations), the OLT as omcid read it (vendor / equipment / version —
  * the three the user's decision names; no other identity value), the Connection assistant's verdict (`omci_assist --json`:
  * each stage's state and code, each finding's code / severity / stage — never its text), omcid's Service Map in counts and
  * the services not delivered with their reason, every agent experiment of this boot plus the last N before it, and what is
  * still wrong. A bug report attaches the logger's report — ONLY a no-consent pack (pon_watch.json `personal` 0): a pack made
- * with the owner's consent to personal data is never offered for a public page.
+ * with the owner's consent to personal data is never offered for a public page. The draft names the file's size AND its SHA-256
+ * (W1067, TASKS #683: a maintainer matches the attachment to the draft — the logger re-packs every few minutes, so the file the
+ * owner drags in may be a later one); size and digest come from ONE open of the file, so they describe the same pack.
  *
  * WHAT NEVER GOES IN (fail closed): the GPON serial, the PLOAM password, the LOID pair, MAC / IP addresses, goi_config, a
  * note or a `run` command's words (both free text, classed personal in agent.json), a U-Boot env value, and the old / new
@@ -25,6 +29,7 @@
 #include "ag.h"
 #include "io/io.h"
 #include "proc/proc.h"
+#include "sha256/sha256.h"
 #include "../common/omng_status.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -32,8 +37,38 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 /* ------------------------------------------------------------------------------------------- small helpers */
+/* the file's size and SHA-256 (64 lowercase hex digits + NUL into hex), from one descriptor: false when it cannot be read whole */
+static bool file_sha256(const char *path, long *bytes, char hex[65])
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return false;
+	struct sha256 h;
+	static u8 buf[16 * 1024];
+	u8 d[SHA256_LEN];
+	long total = 0;
+	ssize_t r;
+	sha256_init(&h);
+	while ((r = read(fd, buf, sizeof buf)) != 0) {
+		if (r < 0) {
+			if (errno == EINTR) continue;
+			close(fd);
+			return false;
+		}
+		sha256_update(&h, buf, (size_t)r);
+		total += (long)r;
+	}
+	close(fd);
+	sha256_final(&h, d);
+	for (u32 i = 0; i < SHA256_LEN; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
+	*bytes = total;
+	return true;
+}
+
 static void md_text(strbuf *sb, const char *s, u32 max)
 {
 	/* one line of plain text: control bytes become spaces; past max bytes cut on a UTF-8 boundary, with "..." */
@@ -149,6 +184,64 @@ static void wrong(const char *fmt, ...)
 	va_end(ap);
 }
 
+/* W1135 (TASKS #726 C): the module as `omng stick_id` identifies it — the board family it found (U-Boot + the flash map), the
+ * models of that board its EEPROM verdict fits, the EEPROM verdict and the factory marks' maker. Until W1135 this line was the
+ * device tree's model ("Huawei MA5671A" on every unit: the MA5671A, Nokia G-010S-P and FS images share ONE DTB —
+ * port_scoping/STICK_IDENTIFICATION.md §1.2), which said what is not true on a G-010S-P; that model now says only what the
+ * firmware was built for. Only the tool's DIAGNOSTIC values (never its user_set codes: no serial vendor, no EEPROM text). */
+static char g_sid[16 * 1024];
+static void part_module(strbuf *sb, const char *model, const char *board)
+{
+	const char *av[] = { ag_p(OMNG_PROGRAM_PATH), "stick_id", "--json", NULL };
+	int st = 0;
+	bool trunc = false;
+	struct stat fs;
+	long n = stat(av[0], &fs) ? -1 : proc_capture_ex(av, NULL, PROC_NULL, g_sid, sizeof g_sid, 15000, &st, &trunc);
+	struct jv d = n > 0 && !trunc && st == 0 ? jv_at(g_sid, g_sid + n) : (struct jv){ NULL, 0 }, arr, el;
+	struct jit it;
+	char name[96] = "", verdict[24] = "", eeprom[24] = "", mv[24] = "", mname[64] = "", m[64];
+	sb_puts(sb, "- module: ");
+	if (!d.n || !jv_get_str(d, "stick_id.board.verdict", verdict, sizeof verdict)) {
+		sb_puts(sb, "not identified (omng stick_id gave no answer)\n");
+	} else {
+		jv_get_str(d, "stick_id.board.name", name, sizeof name);
+		if (name[0]) {
+			/* the models the board's EEPROM verdict fits, else every model of the board */
+			bool any = false;
+			for (int pass = 0; pass < 2 && !any; pass++)
+				if (jv_get(d, pass ? "stick_id.board.models" : "stick_id.board.fits", &arr) && jit_start(arr, &it))
+					while (jit_next(&it, NULL, &el))
+						if (jv_str(el, m, sizeof m) && m[0]) {
+							sb_puts(sb, any ? " / " : "");
+							md_text(sb, m, 60);
+							any = true;
+						}
+			sb_puts(sb, any ? " (board " : "(board ");
+			md_text(sb, name, 80);
+			sb_printf(sb, ", %s)", verdict);
+		} else
+			sb_printf(sb, "an unknown FALC ON stick (board %s)", verdict);
+		if (jv_get_str(d, "stick_id.eeprom.verdict", eeprom, sizeof eeprom) && eeprom[0])
+			sb_printf(sb, "; EEPROM %s", eeprom);
+		jv_get_str(d, "stick_id.maker.verdict", mv, sizeof mv);
+		jv_get_str(d, "stick_id.maker.name", mname, sizeof mname);
+		if (mname[0] && (!strcmp(mv, "factory") || !strcmp(mv, "probably"))) {
+			sb_printf(sb, "; maker %s ", mv);
+			md_text(sb, mname, 60);
+		} else if (mv[0])
+			sb_printf(sb, "; maker %s", mv);
+		sb_putc(sb, '\n');
+	}
+	sb_puts(sb, "- firmware built for: ");
+	md_text(sb, model[0] ? model : "(model unknown)", 80);
+	if (board[0]) {
+		sb_puts(sb, " (board ");
+		md_text(sb, board, 60);
+		sb_putc(sb, ')');
+	}
+	sb_putc(sb, '\n');
+}
+
 /* the Connection assistant's verdict: stages + findings codes (never a text: those may quote an identity) */
 static void part_assistant(strbuf *sb)
 {
@@ -218,7 +311,18 @@ static void part_services(strbuf *sb)
 			if (ab) { absent++; continue; }
 			del[0] = 0;
 			jv_get_str(el, "delivered", del, sizeof del);
-			if (!strcmp(del, "yes")) { yes++; continue; }
+			if (!strcmp(del, "yes")) {
+				char ts[16] = "";
+				yes++;
+				/* TASKS #727 (W1136): "delivered" is the set-up's; a TV service whose frames were not seen reaching the router says so */
+				if (jv_get_str(el, "traffic.state", ts, sizeof ts) && !strcmp(ts, "not_seen") && listed++ < 12) {
+					id[0] = 0;
+					jv_get_str(el, "id", id, sizeof id);
+					sb_printf(sb, "- %s multicast: set up, no TV traffic seen reaching the router (%lld passed, %lld arrived)\n", id,
+						  (long long)jv_get_s64(el, "traffic.forwarded", 0), (long long)jv_get_s64(el, "traffic.arrived", 0));
+				}
+				continue;
+			}
 			if (!strcmp(del, "no")) no++; else unk++;
 			if (listed++ >= 12) continue;
 			id[0] = role[0] = why[0] = 0;
@@ -396,7 +500,7 @@ int ag_issue(int argc, char **argv)
 	sb_puts(&sb, "\n\n### Module\n");
 	sb_printf(&sb, "- firmware: Peter-Pon %s%s%s%s\n", rev[0] ? rev : "(revision unknown)", built[0] ? " (built " : "", built,
 		  built[0] ? ")" : "");
-	sb_printf(&sb, "- module: %s%s%s%s\n", model[0] ? model : "(model unknown)", board[0] ? " (board " : "", board, board[0] ? ")" : "");
+	part_module(&sb, model, board);
 
 	static struct ag_fbuf mb, ob2;
 	struct jv mon = jv_file_grow(ag_p(AG_D_MONITOR), &mb);
@@ -447,6 +551,7 @@ int ag_issue(int argc, char **argv)
 	/* the attachment: the logger's NO-CONSENT report only */
 	bool fresh = false, attach = false;
 	long bytes = -1, age = -1;
+	char sha[65] = "";
 	const char *note = NULL;
 	if (bug) {
 		static struct ag_fbuf pw;
@@ -462,10 +567,8 @@ int ag_issue(int argc, char **argv)
 		else {
 			struct jv after;
 			int r = ag_pack_now(wait, false, &fresh, &after);
-			struct stat st;
-			if (r == 0 && stat(ag_p(AG_REPORT), &st) == 0 && jv_get_s64(after, "personal", -1) == 0) {
+			if (r == 0 && jv_get_s64(after, "personal", -1) == 0 && file_sha256(ag_p(AG_REPORT), &bytes, sha)) {
 				attach = true;
-				bytes = (long)st.st_size;
 				s64 pu = jv_get_s64(after, "pack_up", -1);
 				u64 up = ag_uptime_ms() / 1000u;
 				age = pu >= 0 && up >= (u64)pu ? (long)(up - (u64)pu) : -1;
@@ -473,8 +576,9 @@ int ag_issue(int argc, char **argv)
 		}
 		sb_puts(&sb, "\n### Attachment\n");
 		if (attach)
-			sb_printf(&sb, "- %s (%ld bytes, %s): the logger's report WITHOUT personal data (serials, passwords, addresses and "
-				  "the OLT's identity are stripped)\n", AG_REPORT, bytes, fresh ? "packed just now" : "the previous pack");
+			sb_printf(&sb, "- %s (%ld bytes, SHA-256 %s, %s): the logger's report WITHOUT personal data (serials, passwords, "
+				  "addresses and the OLT's identity are stripped)\n", AG_REPORT, bytes, sha,
+				  fresh ? "packed just now" : "the previous pack");
 		else sb_printf(&sb, "- none: %s\n", note);
 	}
 
@@ -525,7 +629,7 @@ int ag_issue(int argc, char **argv)
 		if (attach) {
 			sb_puts(&o, "{\"path\":");
 			omng_json_str(&o, AG_REPORT);
-			sb_printf(&o, ",\"bytes\":%ld,\"fresh\":%s,\"age_s\":", bytes, fresh ? "true" : "false");
+			sb_printf(&o, ",\"bytes\":%ld,\"sha256\":\"%s\",\"fresh\":%s,\"age_s\":", bytes, sha, fresh ? "true" : "false");
 			if (age >= 0) sb_printf(&o, "%ld", age); else sb_puts(&o, "null");
 			sb_puts(&o, ",\"consent\":false}");
 		} else sb_puts(&o, "null");
@@ -542,7 +646,7 @@ int ag_issue(int argc, char **argv)
 		sb_puts(&o, "\n---\n");
 		if (have_page) sb_printf(&o, "New issue: %s\n", url);
 		sb_printf(&o, "How to send it: %s.\n", how);
-		if (attach) sb_puts(&o, "Attach: " AG_REPORT " (no personal data)\n");
+		if (attach) sb_printf(&o, "Attach: " AG_REPORT " (no personal data; SHA-256 %s)\n", sha);
 	}
 	return ag_out(&o);
 }

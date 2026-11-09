@@ -939,8 +939,10 @@ static int bp_uni_core(struct omci_ctx *ctx, u32 bridge_idx, u32 bp, u32 lan, u3
 		return OMCI_API_ERROR;   /* "US Color Marking get failed, lport=0x%02X, ret=%d" (0x48d354) */
 	if (color_marking_get(ctx, 2, (u8)lan, &cm_ds) != OMCI_API_SUCCESS)
 		return OMCI_API_ERROR;   /* "DS Color Marking get failed ..." (0x48d388) */
-	if (owner)
+	if (owner) {
 		(void)omci_api_lan_port_queue_marking_modify(ctx, (u16)lan, cm_ds);
+		omcid_place_lan_bound(ctx, bp_me_id);   /* TASKS #696: the compile re-runs the port it names when another holds the LAN */
+	}
 	(void)bp_ingress_color_marking_modify(ctx, bp, cm_us);
 	return OMCI_API_SUCCESS;
 }

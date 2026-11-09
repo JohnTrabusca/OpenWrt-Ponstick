@@ -51,9 +51,14 @@ THE AXES (each compared whole; a declaration names the ones it may change):
                 DESCRIPTION, not programming: a row naming only this axis carries `map` assertions (below) instead of a label
   (upload_extra   a pair the build uploads that the golden never did = a LOCAL instance leaking to the OLT: always UNEXPECTED)
   NOT AN AXIS - UNCALIBRATED (W1000, W991 G14): a run whose corpus_run `uncalibrated` marks are not empty (a value fed from the
-  report's MIB snapshot that equals a recorded recipe write: the OLT's own value is not recoverable) gets `UNCALIBRATED …` lines under
+  report's MIB snapshot that equals a recorded recipe write, or - W1126 - a value the report masked that the feed substituted:
+  the OLT's own value is not recoverable) gets `UNCALIBRATED …` lines under
   its verdict whatever its class, ` [UNCALIBRATED]` on every difference line under a Service Map member naming a marked ME, the marks
   in its --json row, and a summary line; pin-service-maps stores them beside the map. The class is never changed by it.
+  THE SERIAL CONTROL (W1095, not an axis): the runner replays every session with its report's serial maker code (corpus_run.py
+  serial_of: a synthetic serial, the code kept); a session with a code whose omcid.json persona.serial does not name that code - or
+  a run without the runner's serial record (older than W1095), or no persona at all - is BROKEN; otherwise its lines start
+  `persona: serial CODE -> device D, stack S`. The stack's answer changes are ordinary axis differences.
 
 THE DECLARATIONS (corpus_changes.json, DATA - the parts edit it, never this file): {"format": 1, "changes": [ROW…]}; a ROW is
   {"rule": "R6", "sessions": ["<exact session name>", …], "axes": [AXIS…], "label": {frame_walk --expect document} |
@@ -610,12 +615,17 @@ def uncal_lines(res):
     mk = u.get("marks") or []
     if not mk:
         return [], []
-    per = {}
-    for x in mk:
-        per.setdefault((x["class"], x["inst"]), set()).add(x["attr"])
-    lines = ["UNCALIBRATED %s: fed from the report's MIB snapshot and equal to a recorded recipe write - the OLT's own value "
-             "is not recoverable" % ", ".join("%d:0x%04x a%s" % (c, i, "/a".join(str(n) for n in sorted(at)))
-                                             for (c, i), at in sorted(per.items()))]
+    lines = []
+    for kind, text in (("recipe", "fed from the report's MIB snapshot and equal to a recorded recipe write"),
+                       ("masked", "masked in the report and fed as zeros / 'X' (W1126)")):
+        per = {}
+        for x in mk:
+            if x.get("kind", "recipe") == kind:
+                per.setdefault((x["class"], x["inst"]), set()).add(x["attr"])
+        if per:
+            lines.append("UNCALIBRATED %s: %s - the OLT's own value is not recoverable" % (
+                ", ".join("%d:0x%04x a%s" % (c, i, "/a".join(str(n) for n in sorted(at))) for (c, i), at in sorted(per.items())),
+                text))
     if u.get("in_map"):
         lines.append("UNCALIBRATED in the Service Map: %s" % ", ".join(u["in_map"]))
     return lines, [CR.map_path_prefix(p) for p in u.get("in_map") or []]
@@ -625,6 +635,23 @@ def tag_uncal(lines, prefixes):
     """a difference line whose path is (under) a Service Map member naming an UNCALIBRATED value gets ` [UNCALIBRATED]`"""
     return [x + " [UNCALIBRATED]" if any(x.lstrip().startswith(p + ".") or x.lstrip().startswith(p + ":") or
                                         x.lstrip().startswith(p + "[") for p in prefixes) else x for x in lines]
+
+
+def serial_control(res):
+    """W1095: the positive control that a session's serial reached omcid — None, or why not (BROKEN). The runner gives every
+    session its report's maker code (corpus_run.serial_of); omcid.json's persona.serial must then name that code. A run
+    without the runner's `serial` record predates W1095; a run whose omcid wrote no persona cannot be checked."""
+    s = (res.get("run") or {}).get("serial")
+    if s is None:
+        return "the run carries no serial record (a runner older than W1095)"
+    if not s.get("code"):
+        return None
+    p = res.get("persona")
+    if not isinstance(p, dict):
+        return "omcid.json carries no persona: the maker code %s cannot be shown to have reached omcid" % s["code"]
+    if p.get("maker_code") != s["code"]:
+        return "omcid read maker code %s, the runner fed %s" % (p.get("maker_code"), s["code"])
+    return None
 
 
 def gate(corpus, out, by, sessions=None, show=6, quiet=False):
@@ -643,6 +670,13 @@ def gate(corpus, out, by, sessions=None, show=6, quiet=False):
         except (OSError, ValueError, KeyError) as e:
             build = e
         c, lines = classify(s, build, gold, by.get(s, []), show)
+        sc = serial_control(res) if res is not None and not isinstance(build, Exception) else None
+        if sc:
+            c, lines = "BROKEN", ["serial: %s" % sc] + lines
+        elif res is not None and ((res.get("run") or {}).get("serial") or {}).get("code"):
+            sr, pe = res["run"]["serial"], res.get("persona") or {}
+            lines = ["persona: serial %s -> device %s, stack %s" % (sr["code"], pe.get("name") or "-",
+                                                                   pe.get("stack") or "-")] + lines
         if c == "WALK":
             c2, l2 = walk_rows(res, by[s])
             c, lines = c2, l2 + lines
@@ -1078,6 +1112,21 @@ def selftest(a, corpus):
            ["  .services.bp:0x0101.ani.inst: build 1 golden 2 [UNCALIBRATED]", "  .services.bp:0x1102.us: build 1 golden 2",
             "  .lan.port: build 1 golden 2 [UNCALIBRATED]"])
     expect("uncal: a run without the mark prints nothing", uncal_lines({"uncalibrated": {"marks": []}}), ([], []))
+    # W1126 (W1121's side finding): a value the report masked and the encoder substituted (SUBST) is marked `masked`, the OLT-G
+    #     vendor id patch_olt_vendor restored is not, a TEXT value is not; the gate prints the kind on its own line
+    def mframe(cls, inst, srcs, seq=30, act=4):
+        return {"act": act, "cls": cls, "inst": inst, "rec_seq": seq, "frame": bytes(48),
+                "parts": [{"off": 8 + k, "len": 1, "src": s_, "what": "attr %d x: recorded [masked: personal, no consent]" % (k + 1)}
+                          for k, s_ in enumerate(srcs)]}
+    mm_ = CR.masked_marks([mframe(78, 0x101, ["SUBST"] * 5), mframe(84, 1, ["TEXT", "TEXT"]),
+                           mframe(131, 0, ["SUBST", "SUBST"], seq=31, act=8)], [{"seq": 31, "vendor": "HWTC"}])
+    expect("uncal: masked - a masked ME 78 Create body: five marks of kind masked; TEXT none; the restored OLT-G vendor id none",
+           sorted((x["class"], x["attr"], x["kind"]) for x in mm_),
+           [(78, 1, "masked"), (78, 2, "masked"), (78, 3, "masked"), (78, 4, "masked"), (78, 5, "masked"), (131, 2, "masked")])
+    ulm, _ = uncal_lines({"uncalibrated": {"marks": [dict(x, kind="recipe") for x in mk] + mm_}})
+    expect("uncal: masked - the gate prints the recipe line and the masked line apart",
+           (len(ulm), ulm[0].startswith("UNCALIBRATED 47:0x0101 a3/a4: fed from"),
+            ulm[1].startswith("UNCALIBRATED 78:0x0101 a1/a2/a3/a4/a5, 131:0x0000 a2: masked in the report")), (2, True, True))
     # 9. BROKEN: the runner could not run it / the golden is incomplete
     expect("runner NOT RUN -> BROKEN", classify(SELF_SESSION, ValueError("NOT RUN: x"), gold, [])[0], "BROKEN")
     expect("golden without answers -> BROKEN", classify(SELF_SESSION, view(g), ValueError("no answer golden"), [])[0], "BROKEN")
@@ -1085,6 +1134,39 @@ def selftest(a, corpus):
     m["vlan_hw"]["ext_vlans"][0]["end_seen"] = False                  # a set read without its end bit (frame_walk: BROKEN)
     c, _l = walk_rows(m, [row])
     expect("frame walk cannot read the state -> BROKEN", c, "BROKEN")
+    # 9b. W1095: the serial control and the runner's derivation of the maker code (corpus_run.serial_of / serial_fixture)
+    sr = {"code": "HWTC", "where": "uci", "factory_code": "HWTC"}
+    pr = {"maker_code": "HWTC", "stack": "huawei"}
+    expect("serial: omcid read the fed code -> no finding", serial_control({"run": {"serial": sr}, "persona": pr}), None)
+    expect("serial: a run before W1095 (no record) -> BROKEN", bool(serial_control({"run": {}, "persona": pr})), True)
+    expect("serial: omcid read no code (mutant no-serial) -> BROKEN",
+           bool(serial_control({"run": {"serial": sr}, "persona": dict(pr, maker_code=None)})), True)
+    expect("serial: omcid read another code -> BROKEN",
+           bool(serial_control({"run": {"serial": sr}, "persona": dict(pr, maker_code="PTIN")})), True)
+    expect("serial: no persona in omcid.json -> BROKEN", bool(serial_control({"run": {"serial": sr}, "persona": None})), True)
+    expect("serial: a session without a code needs no persona",
+           serial_control({"run": {"serial": dict(sr, code=None)}, "persona": None}), None)
+    for name, txt, want in (
+            ("uci nSerial, gSerial other maker -> uci", "gSerial=HWTC<tester>\nnSerial=ALCL<tester>\n"
+             "gpon.onu.nSerial='ALCL<tester>'\n", ("ALCL", "uci", "HWTC")),
+            ("env nSerial only -> env", "gSerial=HWTC********\nnSerial=PTIN********\n", ("PTIN", "env", "HWTC")),
+            ("same code as gSerial -> uci", "gSerial=HWTC<tester>\ngpon.onu.nSerial='HWTC<tester>'\n", ("HWTC", "uci", "HWTC")),
+            ("gSerial only -> gserial", "gSerial=HWTC<tester>\n", ("HWTC", "gserial", "HWTC")),
+            ("gSerial masked whole -> no code", "gSerial=<vendor-sn>\n", (None, None, None)),
+            ("no serial -> no code", "", (None, None, None))):
+        r = CR.serial_of(txt)
+        expect("serial_of: " + name, (r["code"], r["where"], r["factory_code"]), want)
+    u, e = CR.serial_fixture(CR.serial_of("gSerial=HWTC<tester>\ngpon.onu.nSerial='HWTC<tester>'\n"))
+    expect("serial_fixture: uci nSerial -> it + a different gSerial",
+           (u, e), ({"nSerial": "HWTC" + CR.SERIAL_HEX_IN_USE}, {"gSerial": "HWTC" + CR.SERIAL_HEX_FACTORY}))
+    u, e = CR.serial_fixture(CR.serial_of("gSerial=HWTC<tester>\n"))
+    expect("serial_fixture: gSerial only -> gSerial = the serial in use", (u, e), ({}, {"gSerial": "HWTC" + CR.SERIAL_HEX_IN_USE}))
+    try:
+        CR.serial_fixture(CR.serial_of("nSerial=PTIN\n"), ["... PTIN%s ..." % CR.SERIAL_HEX_IN_USE.lower()])
+        got = "accepted"
+    except CR.Broken:
+        got = "refused"
+    expect("serial_fixture: a synthetic value found in the session's own files -> refused", got, "refused")
     # 10. the declarations: refusals, then the CLI's exit codes on a synthetic run directory
     rc = cli_selftest(a, corpus, g, expect)
     # 11. a killed gate leaves no runner (W991 §0): a spawn_tied chain dies with its top; plain Popen (the control) does not
@@ -1167,6 +1249,11 @@ def cli_selftest(a, corpus, g, expect):
             json.dump({"session": n, "service_map": x["service_map"]},
                       open(os.path.join(os.path.join(hd, "service_maps") if hh else md, CR.safe(n) + ".json"), "w"))
             os.makedirs(os.path.join(out, "work", CR.safe(n)))
+            # (W1095: the runner's serial record; HWTC + omcid's matching persona, the control's passing case)
+            x["run"] = dict(x.get("run") or {}, serial={"code": "HWTC", "where": "uci", "factory_code": "HWTC", "own": False,
+                                                       "placed": ["env:gSerial", "uci:nSerial"]})
+            x["persona"] = {"name": None, "accept": "default", "rule": "default", "stack": "huawei", "maker_code": "HWTC",
+                            "own": False}
             json.dump(dict(x, verdict="RUN"), open(os.path.join(out, CR.safe(n) + ".json"), "w"))
             json.dump({"replies": reps}, open(os.path.join(out, "work", CR.safe(n), "worker.json"), "w"))
         ch = os.path.join(tmp, "changes.json")
@@ -1189,6 +1276,18 @@ def cli_selftest(a, corpus, g, expect):
         expect("cli: a declaration for an unknown session -> rc 3", rc_of([dict(ok_row, sessions=["no_such_session"])]), 3)
         expect("cli: axis upload_extra -> rc 3", rc_of([dict(ok_row, axes=["upload_extra"])]), 3)
         expect("cli: an unused declaration -> rc 0", rc_of([ok_row]), 0)
+
+        def no_serial():          # W1095: the runner fed HWTC, omcid read none (the --mutant no-serial run's persona)
+            p = os.path.join(out, CR.safe(SELF_SESSION) + ".json")
+            x = jload(p)
+            x["persona"]["maker_code"], x["persona"]["stack"] = None, None
+            json.dump(x, open(p, "w"))
+        expect("cli: omcid never read the session's maker code -> rc 2 (BROKEN)", rc_of([], no_serial), 2)
+        p0 = os.path.join(out, CR.safe(SELF_SESSION) + ".json")
+        x0 = jload(p0)
+        x0["persona"]["maker_code"], x0["persona"]["stack"] = "HWTC", "huawei"
+        json.dump(x0, open(p0, "w"))
+        expect("cli: the serial restored -> rc 0", rc_of([]), 0)
 
         def hh_diff():
             p = os.path.join(out, "household_selftest.json")

@@ -13,7 +13,8 @@ omci.provisioned / omci.refused / omci.stall / recipe.run / policy.loaded fed th
 the stats page (sbx_omcid.py, gone); before N2.3 lib_hook's datagrams. The detections themselves (the refusal signatures, the
 silences, the set-up's quiet) are omcid's since N2.7: src/omcid/pol/test/pol_det_test.c. The refusal tally (#592, scenario `tally`
 until N2.7) is omcid's omci_stats.json: ngd_test t_tally + api_xdiff.py `counters`.
-The whole run is ONE user namespace (sbx_ubus.ensure_userns: ubusd lets uid 0 publish and subscribe).
+The whole run is ONE user namespace (sbx_ubus.ensure_userns: ubusd lets uid 0 publish and subscribe), with --root a tmpfs
+inside it (W1144: the unit's /var/run is one).
 Every assertion is named; the mutation runner (test/mutate.py) keys on these names. rc 0 all pass, 1 a failure,
 2 broken probe (the daemon never came up, a tool missing).
 
@@ -623,7 +624,7 @@ def main():
     for n in names:
         if n not in SCEN:
             print("integ: unknown scenario %s" % n); return 2
-    U.ensure_userns()                                # TASKS #632 N2.7: ubusd, the daemon and this harness as one uid 0
+    U.ensure_userns(top)                             # TASKS #632 N2.7: ubusd, the daemon and this harness as one uid 0 (W1144: top a tmpfs)
     U.broken_without_image()
     # TASKS #512: every scenario in its own process (sbx_par.py), output replayed in scenario order
     import sbx_par

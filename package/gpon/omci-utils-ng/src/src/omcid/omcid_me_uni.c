@@ -668,7 +668,16 @@ static void iph_apply(const u8 *nd)
  * back: proto 'static' + 0.0.0.0 into network.host, TASKS #674). */
 static int iph_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *nd, u16 mask, bool initializing)
 {
-	(void)ctx; (void)mib;
+	(void)ctx;
+	/* TASKS #717 (W1123): whether the OLT itself configured this IP host's addressing — its Set naming IP options (attr 1) or
+	 * the IP address (attr 4) left DHCP on or an address (OMCI_ME_F_OLT_ADDR, read by the placement: omcid_place.h R8). Before
+	 * the interface test: an instance with no interface is still the OLT's to address */
+	if (!initializing && mib && mib->origin == OMCID_ORIGIN_OLT && (mask & 0x9000u)) {
+		if ((nd[0] & 1u) || !all_zero(nd + 32, 4))
+			me->flags |= OMCI_ME_F_OLT_ADDR;
+		else
+			me->flags &= ~OMCI_ME_F_OLT_ADDR;
+	}
 	if (!iph_ifname(me))
 		return 0;
 	if ((mask & 0xbf06u) == 0)
@@ -951,7 +960,7 @@ static void iph_refresh(struct omci_ctx *ctx, struct mib *mib, struct me *me, u1
 /* ============================================================================== 347 IPv6 host config data == */
 /* the IPv6 text forms (INFERENCE: what uClibc's inet_ntop/inet_pton print/accept — RFC 4291 text, the longest run of >= 2
  * zero groups compressed, lower-case hex, the BSD v4-tail forms ::a.b.c.d / ::ffff:a.b.c.d) */
-static void v6_fmt(char *out, u32 cap, const u8 a[16])
+void omcid_v6_fmt(char *out, u32 cap, const u8 a[16])
 {
 	u16 w[8];
 	int best = -1, blen = 0;
@@ -1131,26 +1140,26 @@ static bool ip6h_cfg_build(struct ip6h_cfg *c, const u8 *nd)
 	}
 	if (!st)
 		return true;
-	v6_fmt(c->a6, sizeof c->a6, nd + 48);
+	omcid_v6_fmt(c->a6, sizeof c->a6, nd + 48);
 	c->o[c->n++] = (struct omcid_net_opt){ "ip6addr", OMCID_NET_LIST, 1, { c->a6, NULL } };
 	if (!all_zero(nd + 194, 16) && nd[193] != 0) {
 		char p[48];
-		v6_fmt(p, sizeof p, nd + 194);
+		omcid_v6_fmt(p, sizeof p, nd + 194);
 		snprintf(c->pfx, sizeof c->pfx, "%s/%u", p, nd[193]);
 		c->o[c->n++] = (struct omcid_net_opt){ "ip6prefix", OMCID_NET_LIST, 1, { c->pfx, NULL } };
 	}
 	if (!all_zero(nd + 64, 16)) {
-		v6_fmt(c->gw6, sizeof c->gw6, nd + 64);
+		omcid_v6_fmt(c->gw6, sizeof c->gw6, nd + 64);
 		c->o[c->n++] = (struct omcid_net_opt){ "ip6gw", OMCID_NET_STR, 1, { c->gw6, NULL } };
 	}
 	if (!all_zero(nd + 80, 16) || !all_zero(nd + 96, 16)) {
 		struct omcid_net_opt d = { "dns", OMCID_NET_LIST, 0, { NULL, NULL } };
 		if (!all_zero(nd + 80, 16)) {
-			v6_fmt(c->d1, sizeof c->d1, nd + 80);
+			omcid_v6_fmt(c->d1, sizeof c->d1, nd + 80);
 			d.v[d.n++] = c->d1;
 		}
 		if (!all_zero(nd + 96, 16) && (all_zero(nd + 80, 16) || memcmp(nd + 80, nd + 96, 16) != 0)) {
-			v6_fmt(c->d2, sizeof c->d2, nd + 96);
+			omcid_v6_fmt(c->d2, sizeof c->d2, nd + 96);
 			d.v[d.n++] = c->d2;
 		}
 		c->o[c->n++] = d;

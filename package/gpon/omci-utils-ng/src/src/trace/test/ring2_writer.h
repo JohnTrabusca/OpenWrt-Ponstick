@@ -8,7 +8,7 @@
 #include "omci_counters.h"
 #include "base/base.h"
 
-/* Record one message (m, len = its real length) into t (NULL = no ring: nothing happens). flags: OMIO_TRF_CHANGED from the
+/* Record one message (m, len = its real length) into t (NULL = no ring: nothing happens). flags: DROPPED / INTERNAL from the
  * caller; TRUNC / EXT are computed here. */
 void omio_trace_put(struct omio_trace *t, u32 dir, const u8 *m, u32 len, u32 flags, const struct omio_stats *st);
 /* One upstream exchange {u32 length; u8 message[]} as passed to the send ioctl. */

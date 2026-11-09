@@ -1,0 +1,396 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "8a1449bd (HEAD when pinned: the run's tree records no commit)",
+  "run": "/home/pedro/ma5671a_scratch_keep/agents/W1123/extra_after",
+  "why": "W1123 (TASKS #717): thaad's session pinned for the first time on the build that delivers VLAN 30 (the OLT ends it at the ONT's own IP host) to the router both ways with no setting \u2014 R8's IP-host arm; label port_scoping/frame_walk/labels/2026-11-05_r674_fs_thaad__0060.json holds on this run and fails on f98ba813's (GEM 3997 vid 30 reached LAN 4 only)"
+ },
+ "service_map": {
+  "conflicts": [
+   {
+    "rule": "R9",
+    "text": "the untagged VLAN's row not placed: LAN 0's VLAN operation slot is held by ME 78 0x0101"
+   }
+  ],
+  "lan": {
+   "bridge": 0,
+   "port": 4,
+   "rule": "R1"
+  },
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_placed": null,
+   "mgmt_vid": null,
+   "mgmt_why": null,
+   "refused": [],
+   "tvlan": [],
+   "untag": null
+  },
+  "overlay": [
+   {
+    "attr": 1,
+    "class": 84,
+    "inst": 4,
+    "note": "the router's port also admits the VLANs the OLT ends at the module's IP",
+    "op": "attr",
+    "rule": "R8"
+   },
+   {
+    "attr": 3,
+    "class": 84,
+    "inst": 4,
+    "note": "the router's port also admits the VLANs the OLT ends at the module's IP",
+    "op": "attr",
+    "rule": "R8"
+   }
+  ],
+  "router_point": {
+   "class": 11,
+   "held": false,
+   "inst": 257,
+   "plan": [
+    {
+     "bridge": 0,
+     "class": 11,
+     "inst": 257,
+     "port": 4,
+     "present": true,
+     "services": 3
+    }
+   ],
+   "source": "plan",
+   "why": "the OLT's services (3) are on bridge 0x0000, whose port 0x0004 is on this point"
+  },
+  "service_check": {
+   "answers": 0,
+   "proto": null,
+   "reason": null,
+   "requests": 0,
+   "since_s": null,
+   "state": "off",
+   "vid": null,
+   "watch_on": false
+  },
+  "services": [
+   {
+    "absent_uni": false,
+    "ani": {
+     "class": 266,
+     "inst": 1,
+     "me47": 1,
+     "port_num": 1
+    },
+    "bridge": 0,
+    "decision": "passed",
+    "delivered": "yes",
+    "delivery": {
+     "by": "engine",
+     "choice": "tagged",
+     "olt_vid": 10
+    },
+    "ds": [
+     {
+      "olt_vid": 10,
+      "router_vid": 10
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 2,
+      "direction": "both",
+      "id": 1418,
+      "pbits": [],
+      "queue": {
+       "inst": 32775,
+       "policy": null,
+       "priority": 7,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 266,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     1418
+    ],
+    "id": "bp:0x0001",
+    "igmp": null,
+    "ip_host": null,
+    "mc": false,
+    "plan": {
+     "any": false,
+     "olt": [],
+     "point": {
+      "class": 11,
+      "inst": 257,
+      "present": true
+     },
+     "vids": [
+      10
+     ]
+    },
+    "purpose": "internet",
+    "purpose_src": "only_service",
+    "reason": null,
+    "role": "unicast",
+    "router": {
+     "pcp": null,
+     "vid": 10
+    },
+    "rules": [],
+    "stored": false,
+    "us": [
+     {
+      "olt_vid": 10,
+      "pcp": null,
+      "router_vid": 10
+     }
+    ],
+    "why": "the router point's VLAN operation (ME 78 0x0101): frames pass as sent upstream, frames as received downstream"
+   },
+   {
+    "absent_uni": false,
+    "ani": {
+     "class": 266,
+     "inst": 2,
+     "me47": 2,
+     "port_num": 2
+    },
+    "bridge": 0,
+    "decision": "not_delivered",
+    "delivered": "no",
+    "delivery": {
+     "by": "engine",
+     "choice": "none",
+     "olt_vid": 20
+    },
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 3,
+      "direction": "both",
+      "id": 2698,
+      "pbits": [],
+      "queue": {
+       "inst": 32783,
+       "policy": null,
+       "priority": 7,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 522,
+       "inst": 32769
+      }
+     }
+    ],
+    "gems": [
+     2698
+    ],
+    "id": "bp:0x0002",
+    "igmp": null,
+    "ip_host": null,
+    "mc": false,
+    "plan": {
+     "any": false,
+     "olt": [],
+     "point": {
+      "class": 11,
+      "inst": 257,
+      "present": true
+     },
+     "vids": [
+      20
+     ]
+    },
+    "purpose": "unknown",
+    "purpose_src": null,
+    "reason": "no_vlan_match",
+    "role": "unicast",
+    "router": null,
+    "rules": [],
+    "stored": false,
+    "us": [],
+    "why": "the router point's VLAN operation (ME 78 0x0101: frames pass as sent upstream) leaves no VLAN both its filter and the router's bridge port's ad"
+   },
+   {
+    "absent_uni": false,
+    "ani": {
+     "class": 266,
+     "inst": 3,
+     "me47": 3,
+     "port_num": 3
+    },
+    "bridge": 0,
+    "decision": "passed",
+    "delivered": "yes",
+    "delivery": {
+     "by": "engine",
+     "choice": "tagged",
+     "olt_vid": 30
+    },
+    "ds": [
+     {
+      "olt_vid": 30,
+      "router_vid": 30
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 4,
+      "direction": "both",
+      "id": 3997,
+      "pbits": [],
+      "queue": {
+       "inst": 32791,
+       "policy": null,
+       "priority": 7,
+       "weight": 0
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 778,
+       "inst": 32770
+      }
+     }
+    ],
+    "gems": [
+     3997
+    ],
+    "id": "bp:0x0003",
+    "igmp": null,
+    "ip_host": {
+     "address": null,
+     "class": 134,
+     "inst": 0,
+     "kept": null,
+     "mac": "ac:9a:96:00:02:00",
+     "passed": true,
+     "port": 5,
+     "sip": false,
+     "vid": 30
+    },
+    "mc": false,
+    "plan": {
+     "any": false,
+     "olt": [],
+     "point": {
+      "class": 11,
+      "inst": 257,
+      "present": true
+     },
+     "vids": [
+      30
+     ]
+    },
+    "purpose": "unknown",
+    "purpose_src": null,
+    "reason": null,
+    "role": "unicast",
+    "router": {
+     "pcp": null,
+     "vid": 30
+    },
+    "rules": [
+     "R8"
+    ],
+    "stored": false,
+    "us": [
+     {
+      "olt_vid": 30,
+      "pcp": null,
+      "router_vid": 30
+     }
+    ],
+    "why": "the router point's VLAN operation (ME 78 0x0101): frames pass as sent upstream, frames as received downstream"
+   },
+   {
+    "absent_uni": false,
+    "ani": {
+     "class": 281,
+     "inst": 1,
+     "me47": null,
+     "port_num": null
+    },
+    "bridge": null,
+    "decision": "not_delivered",
+    "delivered": "unknown",
+    "delivery": {
+     "by": "engine",
+     "choice": null,
+     "olt_vid": null
+    },
+    "ds": [
+     {
+      "olt_vid": "any",
+      "router_vid": null
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 1,
+      "direction": "down",
+      "id": 4095,
+      "pbits": [],
+      "queue": null,
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": null
+     }
+    ],
+    "gems": [
+     4095
+    ],
+    "id": "mc:0x0001",
+    "igmp": {
+     "ds_ctrl": null,
+     "groups": 0,
+     "profile": null,
+     "subscriber": null,
+     "us_ctrl": null,
+     "version": null
+    },
+    "ip_host": null,
+    "mc": true,
+    "plan": {
+     "any": false,
+     "olt": [],
+     "point": null,
+     "vids": []
+    },
+    "purpose": "tv",
+    "purpose_src": "multicast",
+    "reason": "no_bridge",
+    "role": "multicast",
+    "router": null,
+    "rules": [],
+    "stored": false,
+    "us": [],
+    "why": "the multicast GEM port is on no bridge (no bridge port of TP type 6)"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "untagged": {
+   "candidates": [
+    10
+   ],
+   "olt_vid": 10,
+   "pcp": 0,
+   "source": "auto",
+   "trial": null,
+   "why": "the OLT's rule for untagged frames reaches no service; VLAN 10 is the only service VLAN: the router's untagged frames go there"
+  },
+  "v": 1
+ },
+ "session": "2026-11-05_r674_fs_thaad",
+ "uncalibrated": [],
+ "uncalibrated_in_map": []
+}

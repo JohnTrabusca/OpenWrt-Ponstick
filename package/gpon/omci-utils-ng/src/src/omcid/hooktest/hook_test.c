@@ -710,7 +710,7 @@ int main(int argc, char **argv)
 		CHECK("tx.counted_upstream", pg.dir[1].action[8] == 1u && pg.dir[1].result[4] == 1u && pg.dir[0].arak[2] == 0u);
 		CHECK("tx.log_created_by_omcid", have_log && olog_check(lg, sizeof lg) == 0 &&
 		      ((const struct olog_hdr *)(const void *)lg)->enabled == 1u);
-		CHECK("tx.recorded_as_sent", log_head() == 1u && last_rec(&r) && r.dir == OMIO_DIR_UP && !(r.flags & OMIO_TRF_CHANGED) &&
+		CHECK("tx.recorded_as_sent", log_head() == 1u && last_rec(&r) && r.dir == OMIO_DIR_UP && !(r.flags & (OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL)) &&
 		      r.len == 44u && r.msg[8] == 4 && !r.before);
 		CHECK("counts.tx_one_answer", omci_counts(&mib, &oc) && oc.ans == 1u && oc.down == 0u && oc.fail == 0u);
 	}

@@ -6,8 +6,8 @@
 // command line is fixed text plus that path: `timeout 28 /usr/sbin/omng agent --argv-file <tmp>/argv`. `stdin` (a string) goes
 // to <tmp>/stdin, the program's standard input (a rules file's text: `rules:NAME=@-`).
 //
-//   ubus call omci.agent <verb> '{"args":["…", …], "stdin"?: "…"}'   verb: help status state events trace get history report
-//                                                                    issue inspect (read ACL) · try confirm revert extend do run
+//   ubus call omci.agent <verb> '{"args":["…", …], "stdin"?: "…"}'   verb: help status state events trace live get history
+//                                                                    report issue inspect (read ACL) · try confirm revert extend do run
 //                                                                    (write ACL). rpcd checks the declared argument TYPES before
 //                                                                    this code runs: args not a list / stdin not a string is ubus
 //                                                                    status 2 with no answer object (W1022 33; the reference's http
@@ -30,6 +30,10 @@
 // Bounds: rpcd ends a call after 30 s (its deferred request's guard timer) — the program is stopped at 28 s (`events` / `trace` /
 // `inspect` wait at most 25 s). A WRITE verb is never stopped half-done (W1032 F5): `omng agent` runs it as a child of its own
 // and, still running at 25 s, answers rc 8 code `running` while the child goes on to its end (agent.c door_ucode).
+// SIZE (TASKS #702 item 4): ubus carries a reply of at most 1 MiB of blobmsg, about 1.6 x its JSON text; a larger one was lost
+// between req.reply and uhttpd — the caller read `result [0]` with no object, no error. The paging verbs (events, trace, live)
+// stop below AG_REPLY_MAX (ag.h, 384 KiB) and say more; any answer over REPLY_MAX here is replaced by code too-large (rc 6) with
+// its size and what to ask instead — never an empty success.
 'use strict';
 
 import { mkdtemp, open, unlink, rmdir, readfile, chmod } from 'fs';
@@ -42,7 +46,8 @@ const TOKEN = (getenv('OMNG_AGENT_ROOT') ?? '') + '/etc/omci_agent.token';
 const LOGIN_USER = 'omci-agent';
 const TMP = '/tmp';
 const SECS = 28;
-const READ = [ 'help', 'status', 'state', 'events', 'trace', 'get', 'history', 'report', 'issue', 'inspect' ];
+const REPLY_MAX = 512 * 1024;
+const READ = [ 'help', 'status', 'state', 'events', 'trace', 'live', 'get', 'history', 'report', 'issue', 'inspect' ];
 const WRITE = [ 'try', 'confirm', 'revert', 'extend', 'do', 'run' ];
 
 function refusal(code, error) {
@@ -103,7 +108,12 @@ function run_async(verb, words, stdin, done) {
 		// (busybox timeout runs the program in its own process and SIGTERMs it: the shell reads 143, never coreutils' 124 —
 		// W1032 F5: the `timeout` answer could never fire)
 		const stopped = rc == 143 || rc == 124;
-		if (type(d) != 'object')
+		if (length(out) > REPLY_MAX)
+			d = { ok: false, code: 'too-large', rc: 6, bytes: length(out),
+				error: sprintf('the answer is %d bytes, more than one HTTP reply carries (%d): ask for less — trace --last N / ' +
+					'--since SEQ, events --max N, live --metrics LIST, one get target per call — or read it over ssh',
+					length(out), REPLY_MAX) };
+		else if (type(d) != 'object')
 			d = { ok: false, code: stopped ? 'timeout' : 'failed', rc: rc,
 				error: stopped ? 'the call took longer than 28 seconds and was stopped' : 'the agent program gave no answer' };
 		else
@@ -142,12 +152,14 @@ function method(verb) {
 
 // the copy-paste prompt (the LuCI page's AI agent card; <= 6 lines): an AI reader's first message — dense and exact; the
 // reference itself is `omng agent help` (an index; topics on demand). Line 2 carries the agent's own login while the API is on
-// (and its token is readable); the root password is never asked for
+// (and its token is readable); the root password is never asked for. It names the API only and states no rule (TASKS #678: a
+// rule the owner cannot read is jargon to them; the API's own refusals ask the owner, with a plain why, when it matters —
+// agent_ref_check.py clause P)
 const PROMPT_HEAD = 'You are helping me with my GPON SFP module (MA5671A, Peter-Pon firmware) at %s.\n';
 const PROMPT_LOGIN = 'Connect: JSON-RPC at http://%s/ubus, object "omci.agent", login user "%s" password "%s" (it reaches only this API and ends when I switch access off); or ssh root@%s if I give you ssh.\n';
 const PROMPT_NOLOGIN = 'Connect: ssh root@%s, or JSON-RPC at http://%s/ubus, object "omci.agent" (its own login is shown here once agent access is on).\n';
 const PROMPT_TAIL = 'Run `omng agent help`: it prints an index; fetch only the topics the task needs with `omng agent help TOPIC[,TOPIC]`.\n' +
-	'Make every change with `omng agent try` (it undoes itself unless confirmed). Ask me before a one-way door and before re-registering more than twice in a day.\n' +
+	'Make every change with `omng agent try` (it undoes itself unless confirmed).\n' +
 	'When done: run `omng agent report`, tell me which file to send, and remind me to switch agent access off. A bug for the firmware: `omng agent issue --symptom "..."`.\n';
 
 // the token (line 1 of the token file, 32 hex digits) — only while the API is on and the login is ready

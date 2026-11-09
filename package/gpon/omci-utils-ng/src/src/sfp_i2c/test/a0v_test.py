@@ -153,8 +153,9 @@ MUTANTS = [
      ("hup",)),
     ("sfp_daemon.c", "hup_no_save", "\t\t\tsave_mark(0);\n\t\t\tslog(LOG_NOTICE, \"SIGHUP: A0", "\t\t\tslog(LOG_NOTICE, \"SIGHUP: A0",
      ("hup",)),
-    ("sfp_daemon.c", "hup_no_identity", "\t\tidentity_refresh();                                       /* the status identity", "\t\t/* the status identity",
-     ("hup_none",)),
+    # hup_no_identity RETIRED 2026-11-05: equivalent since TASKS #681 (W1055, a5d3fa92) — every publish re-reads the identity
+    # (identity_follow), so the SIGHUP's identity_refresh() no longer changes what hup_none observes; the re-read itself is
+    # guarded by test-sfp_i2c-authmode-mutate ("a re-read without a rebuild"). The redundant call was removed (TASKS #716).
     ("sfp_daemon.c", "hup_unloaded_writes", "\tif (!sfp_region_loaded(0, img)) {", "\tif (0) {", ("hup_unloaded",)),
     ("sfp_daemon.c", "hup_no_stored_check", "if (got == 1 && sfp_a0v_apply(st, want, set)) {",
      "if ((void)got, 0) {", ("write_fail",)),

@@ -3,6 +3,7 @@
  * PURE tier (host + mips). The credentials' rules are config_onu's (src/config_onu/co_pure.c, linked into omcid: ONE copy,
  * W762's — IMPL_CONFIG_ONU §11.9). */
 #include "omcid_reload.h"
+#include "omcid_persona.h"     /* W1153: the device in force, by name */
 #include "omcid_alarm.h"       /* omcid_notify_enable: notifications off while the MIB is rebuilt, as at a start */
 #include "omcid_mcc.h"         /* omci_mcc_reinit: the multicast core's start-up step of a new process */
 #include "omcid_swimage.h"     /* OMCID_SWDL_* */
@@ -100,6 +101,8 @@ static void ident_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const
 		why(p, a, b, K_VER, ARRAY_LEN(K_VER));
 	if (x->tm != y->tm)
 		why(p, a, b, K_TM, ARRAY_LEN(K_TM));
+	if (x->omcc != y->omcc)   /* TASKS #687: the OMCC version a persona presents (ONU2-G attr 2) */
+		omcid_rl_add(p, "omcc_version");
 	if (x->me6 != y->me6 || x->me6_version_set != y->me6_version_set || x->me6_all != y->me6_all ||
 	    (y->me6_version_set && memcmp(x->me6_version, y->me6_version, sizeof x->me6_version)) ||
 	    (y->me6_all && (memcmp(x->me6_a_version, y->me6_a_version, sizeof x->me6_a_version) ||
@@ -147,7 +150,8 @@ void omcid_rl_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const str
 		}
 		if (slot && sdiff(a->pon_slot, b->pon_slot))
 			omcid_rl_add(p, "pon_slot");
-		if ((tmpl || prx || slot) && p->n == n0)
+		/* (TASKS #687: a persona that came or went moved the template with the identity keys, which name it below) */
+		if ((tmpl || prx || slot) && p->n == n0 && a->persona == b->persona)
 			omcid_rl_add(p, "mib_file");   /* the effect moved with no key changing (a template file appeared) */
 		/* W866 (TASKS #633 MT1): the IP host config data instances added (omcid_config.h "ip_hosts"), by effect — 1, unset
 		 * and an ignored text all add none */
@@ -155,12 +159,31 @@ void omcid_rl_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const str
 			omcid_rl_add(p, "ip_hosts");
 	}
 	ident_plan(p, a, b);
+	/* W1091 (TASKS #695): the persona library changed — the shipped file, or the owner's / an agent's overlay: what the OLT
+	 * is answered by may have changed, so the line re-registers and the OLT asks again (a library whose files are unchanged is
+	 * the same one: omcid_library.h) */
+	if (a->from_uci && b->from_uci && a->lib != b->lib)
+		omcid_rl_add(p, "persona");
+	/* W1153: the owner's choice (gpon.onu.persona) moved the device in force — by effect, as the identity: a choice that keeps
+	 * the device (auto -> the device the identity already names) re-registers nothing. Compared by name (a reloaded library
+	 * holds the same device at another address) */
+	if (a->from_uci && b->from_uci && sdiff(a->persona_opt, b->persona_opt) &&
+	    sdiff(a->persona ? a->persona->name : NULL, b->persona ? b->persona->name : NULL))
+		omcid_rl_add(p, "persona");
+	/* ... a NEW name the library does not have is answered as refused (the start's rule: the automatic choice runs) */
+	if (b->persona_bad && (!a->persona_bad || sdiff(a->persona_opt, b->persona_opt))) {
+		char why[160];
+		snprintf(why, sizeof why, "'%s' is not a device of the persona library: the identity chooses the device",
+			 b->persona_opt);
+		omcid_rl_refuse(p, "persona", why);
+	}
 	/* -o / -i / -g as parsed (the values omcid runs with) */
 	/* W1036: a NEW text the registry refuses is answered as refused, naming it and what runs instead (omcid_config.c
 	 * omcc_bad / iop_bad_*: the start's rule — the default, or the next source) */
 	if (b->omcc_bad && (!a->omcc_bad || !str_eq(a->omcc_raw, b->omcc_raw))) {
 		char why[160];
-		snprintf(why, sizeof why, "'%s' is not an OMCC version omcid knows: omcid uses %s", b->omcc_raw, OMCID_OMCC_DEFAULT_TEXT);
+		snprintf(why, sizeof why, "'%s' is not an OMCC version omcid knows: ignored, as if empty (" CO_OMCC_STOCK_ELSE ")",
+			 b->omcc_raw);
 		omcid_rl_refuse(p, "omcc_version", why);
 	}
 	if (b->iop_bad_uci && (!a->iop_bad_uci || !str_eq(a->iop_uci, b->iop_uci))) {
@@ -426,13 +449,12 @@ static u64 rr_now(const struct omcid_rr_ops *o) { return o && o->now_ms ? o->now
 static void rr_sleep(const struct omcid_rr_ops *o, u32 ms) { if (o && o->sleep_ms && ms) o->sleep_ms(o->user, ms); }
 
 /* TASKS #672 (3) (W970 §1.3): step 3's leave is omng_line_leave's — the ONE deliberate leave of the line (src/common/omng_line.h:
- * Dying_Gasp off by default = 7.5.1, the line switched off and read back) — on omcid's own handle */
-struct rr_line { struct omci_ctx *ctx; const struct omcid_rr_ops *ops; };
+ * the line switched off and read back) — on omcid's own handle. No Dying_Gasp: a re-registration never sends one (TASKS #688,
+ * W1107 — the line is back within a second, and on the MEO Nokia OLT a Dying_Gasp before a quick return delayed re-admission) */
 static int rr_line_ioctl(void *u, u32 req, void *buf, u32 len)
 {
-	return omci_api_issue_fd(((struct rr_line *)u)->ctx, OMCID_FD_ONU, req, buf, len);
+	return omci_api_issue_fd(u, OMCID_FD_ONU, req, buf, len);
 }
-static void rr_line_sleep(void *u, u32 ms) { rr_sleep(((struct rr_line *)u)->ops, ms); }
 
 void omcid_rereg_run(struct omci_ctx *ctx, struct omcid_cred *cred, const struct omcid_rr_ops *ops, struct omcid_rr_res *r)
 {
@@ -452,11 +474,11 @@ void omcid_rereg_run(struct omci_ctx *ctx, struct omcid_cred *cred, const struct
 		ops->teardown(ops->user);
 	/* 3: the line off (and read back off) — omng_line_leave, the one leave (TASKS #672 (3)) */
 	if (r->line == 1) {
-		struct rr_line rl = { ctx, ops };
-		const struct omng_line_ops lo = { rr_line_ioctl, rr_line_sleep, &rl };
+		const struct omng_line_ops lo = { rr_line_ioctl, NULL, ctx };
 		struct omng_line_res lr;
-		toff = rr_now(ops);
-		(void)omng_line_leave(&lo, OMNG_LINE_REREGISTER, OMNG_LINE_DYING_GASP_DEFAULT, &lr);
+		(void)omng_line_leave(&lo, OMNG_LINE_REREGISTER, false, &lr);
+		toff = rr_now(ops);           /* the line went off: step 6's gap counts from here */
+		r->dg = lr.dg;
 		r->down = lr.line_asked && lr.line_off;
 		if (!r->down)
 			r->up = line_get(ctx) == 1;   /* never switched off: whatever it reads is what it is */

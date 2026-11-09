@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/file.h>
+#include <sys/sysmacros.h>
 
 #if defined(__mips__)
 #define LOCK_PATH "/var/lock/fw_printenv.lock"   /* fw_env_main.c's, the one both images' fw_* tools take */
@@ -57,7 +58,52 @@ static void lock_drop(struct omng_uenv *x)
 	x->lockfd = -1;
 }
 
-/* the same file, open flags and flock(LOCK_EX) as fw_env_main.c and uenv: every fw_* tool serialises with us */
+/* TASKS #732 (W1147): who holds the lock on the file fd is open on — /proc/locks (fs/locks.c lock_get_status: "N: FLOCK  ADVISORY
+ * WRITE <pid> <major>:<minor>:<inode> 0 EOF", major / minor in hex; a WAITER's line "N: -> FLOCK ..." has one field more, so its
+ * pid field reads "WRITE" and the pattern does not match it) matched by the file's device and inode, the name from
+ * /proc/<pid>/comm: "pid 1234 (fw_printenv)", else "another process" (the holder gone, or not visible from here). Read in
+ * pieces, so a long /proc/locks is never cut. */
+static void lock_holder(int fd, char *out, u32 cap)
+{
+	struct stat st;
+	char buf[1024], line[256];
+	u32 ll = 0;
+	long pid = -1;
+	strlcpy(out, "another process", cap);
+	if (fstat(fd, &st)) return;
+	int lf = open("/proc/locks", O_RDONLY | O_CLOEXEC);
+	if (lf < 0) return;
+	while (pid <= 0) {
+		ssize_t n;
+		do n = read(lf, buf, sizeof buf); while (n < 0 && errno == EINTR);
+		if (n <= 0) break;
+		for (ssize_t i = 0; i < n && pid <= 0; i++) {
+			if (buf[i] != '\n') {
+				if (ll < sizeof line - 1) line[ll++] = buf[i];
+				continue;
+			}
+			line[ll] = 0;
+			ll = 0;
+			long p;
+			unsigned maj, min;
+			unsigned long long ino;
+			if (sscanf(line, "%*u: %*s %*s %*s %ld %x:%x:%llu", &p, &maj, &min, &ino) == 4 &&
+			    maj == major(st.st_dev) && min == minor(st.st_dev) && ino == (unsigned long long)st.st_ino && p > 0)
+				pid = p;
+		}
+	}
+	close(lf);
+	if (pid <= 0) return;
+	char cp[32], comm[24];
+	snprintf(cp, sizeof cp, "/proc/%ld/comm", pid);
+	long cn = io_read_file(cp, comm, sizeof comm);
+	while (cn > 0 && (comm[cn - 1] == '\n' || comm[cn - 1] == ' ')) comm[--cn] = 0;
+	if (cn > 0) snprintf(out, cap, "pid %ld (%s)", pid, comm);
+	else snprintf(out, cap, "pid %ld", pid);
+}
+
+/* the same file, open flags and flock(LOCK_EX) as fw_env_main.c and uenv: every fw_* tool serialises with us. A bounded wait
+ * says nothing for OMNG_UENV_LOCK_NOTICE_MS (a reader's normal hold), then names the holder (omng_env.h) */
 static int lock_take(struct omng_uenv *x, const char *lock, u32 lock_ms, const char *tag)
 {
 	const char *path = lock ? lock : LOCK_PATH;
@@ -65,9 +111,20 @@ static int lock_take(struct omng_uenv *x, const char *lock, u32 lock_ms, const c
 	if (fd < 0) return -errno;
 	int r = io_flock_timeout(fd, LOCK_EX, 0);
 	if (r == -EWOULDBLOCK) {
-		slog(LOG_NOTICE, "%s%sU-Boot environment lock %s is held by another process: waiting up to %u s",
-			  tag ? tag : "", tag ? ": " : "", path, lock_ms / 1000);
-		r = io_flock_timeout(fd, LOCK_EX, lock_ms);
+		u32 quiet = lock_ms < OMNG_UENV_LOCK_NOTICE_MS ? lock_ms : OMNG_UENV_LOCK_NOTICE_MS;
+		char who[64];
+		r = io_flock_timeout(fd, LOCK_EX, quiet);
+		if (r == -ETIMEDOUT && lock_ms > quiet) {
+			lock_holder(fd, who, sizeof who);
+			slog(LOG_NOTICE, "%s%sU-Boot environment lock %s held by %s for %u ms already: waiting up to %u ms more",
+				  tag ? tag : "", tag ? ": " : "", path, who, quiet, lock_ms - quiet);
+			r = io_flock_timeout(fd, LOCK_EX, lock_ms - quiet);
+		}
+		if (r == -ETIMEDOUT) {
+			lock_holder(fd, who, sizeof who);
+			slog(LOG_WARNING, "%s%sU-Boot environment lock %s still held by %s after %u ms: gave up waiting",
+				  tag ? tag : "", tag ? ": " : "", path, who, lock_ms);
+		}
 	}
 	if (r) { close(fd); return r; }
 	x->lockfd = fd;

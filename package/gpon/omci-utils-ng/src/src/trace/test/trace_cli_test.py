@@ -120,7 +120,7 @@ def main():
         check("golden.json_version_2", doc.get("version") == 2 and doc.get("masked") is False, {k: doc.get(k) for k in ("version", "masked")})
         check("golden.json_result_names", by[18]["result"] == 7 and by[18]["result_name"] == "instance exists" and
               by[25]["result_name"] == "unknown ME" and by[25]["class_name"] is None, (by.get(18), by.get(25)))
-        check("golden.json_flags", by[26]["changed"] and by[27]["extended"] and by[27]["truncated"] and by[27]["len"] == 60,
+        check("golden.json_flags", "changed" not in by[26] and by[27]["extended"] and by[27]["truncated"] and by[27]["len"] == 60,
               (by.get(26), by.get(27)))
     # pcap
     pf = os.path.join(W, "golden.pcap")
@@ -286,7 +286,7 @@ def v3_suite(a, W, run, trace, holds):
         check("v3.golden.%s" % mode, r.stdout == open(gp, "rb").read())
     doc = json.loads(outs["json"])
     by = {x["seq"]: x for x in doc["records"]}
-    check("v3.golden.json_extras", doc["ring"].get("format") == 3 and by[26]["changed"] and by[26].get("before") and
+    check("v3.golden.json_extras", doc["ring"].get("format") == 3 and "changed" not in by[26] and by[26].get("before") and
           by[26]["before"][16:18] == "03" and by[27]["extended"] and not by[27]["truncated"] and by[27]["len"] == 60 and
           len(by[27]["hex"]) == 120 and all(x.get("origin") == "olt" and x.get("mono_ms") == x["clock_s"] * 1000
                                             for x in doc["records"]),

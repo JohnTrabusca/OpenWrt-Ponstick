@@ -6,6 +6,7 @@
 #include "str/str.h"
 #include "parse/parse.h"
 #include <string.h>
+#include <stdio.h>
 #include <errno.h>
 
 /* ------------------------------------------------------------------------------------------------------- helpers */
@@ -86,7 +87,8 @@ int fh_parse_status(const char *text, struct fh_status *s)
 {
 	bool bad = false, have_jedec = false;
 	memset(s, 0, sizeof *s);
-	s->sr1 = s->sr2 = s->sr3 = s->cr1 = -1;
+	s->sr1 = s->sr2 = s->sr3 = s->cr1 = s->scur = -1;
+	s->sfdp = -1;
 	s->p_err = s->e_err = -1;
 	for (const char *p = text; p && *p;) {
 		const char *nl = strchr(p, '\n');
@@ -125,6 +127,12 @@ int fh_parse_status(const char *text, struct fh_status *s)
 			if (!reg_value(v, le, &s->sr3)) bad = true;
 		} else if (kv_is(k, kn, "cr1")) {
 			if (!reg_value(v, le, &s->cr1)) bad = true;
+		} else if (kv_is(k, kn, "scur")) {            /* W1129: the Macronix security register */
+			if (!reg_value(v, le, &s->scur)) bad = true;
+		} else if (kv_is(k, kn, "sfdp")) {            /* W1129: "present" / "absent" */
+			if (le - v == 7 && !strncmp(v, "present", 7)) s->sfdp = 1;
+			else if (le - v == 6 && !strncmp(v, "absent", 6)) s->sfdp = 0;
+			else bad = true;
 		} else if (kv_is(k, kn, "err_latch")) {
 			if (latch_value(v, le, &s->p_err, &s->e_err)) {
 				s->latch_seen = s->latch_supported = true;
@@ -210,6 +218,98 @@ bool fh_debugfs_mounted(const char *mounts)
 		p = nl ? nl + 1 : NULL;
 	}
 	return false;
+}
+
+/* --------------------------------------------------------------------------------------------- the sfdp file (W1129) */
+static u32 le32_at(const u8 *b)
+{
+	return (u32)b[0] | (u32)b[1] << 8 | (u32)b[2] << 16 | (u32)b[3] << 24;
+}
+
+/* JESD216: the header (signature, revision, NPH) at 0, parameter headers of 8 bytes from 8 (ID LSB, minor, major, length in
+ * DWORDs, 24-bit pointer, ID MSB); the basic table (id 0xff00): DWORD1 bits 16/20/21/22 = 1-1-2/1-2-2/1-4-4/1-1-4 fast read,
+ * DWORD3 = the 1-4-4 and 1-1-4 dummy clocks + opcodes, DWORD5 bits 0/4 = 2-2-2/4-4-4, DWORD15 bits 22:20 = QER; the Macronix
+ * table (id 0xffc2): DWORD2 bits 12/13 = program/erase suspend (every c22018 datasheet that publishes it: same layout) */
+int fh_sfdp_decode(const u8 *b, u32 n, struct fh_sfdp *s)
+{
+	memset(s, 0, sizeof *s);
+	s->bfpt_dwords = s->op114 = s->dummy114 = s->qer = -1;
+	s->r112 = s->r122 = s->r114 = s->r144 = s->r222 = s->r444 = s->mx_suspend = -1;
+	if (n < 8) return -1;
+	if (b[0] != 'S' || b[1] != 'F' || b[2] != 'D' || b[3] != 'P') return 0;
+	s->signature = true;
+	s->minor = b[4];
+	s->major = b[5];
+	s->nhdr = (u32)b[6] + 1;
+	for (u32 i = 0; i < s->nhdr && i < FH_SFDP_HDRS; i++) {
+		const u8 *h = b + 8 + 8 * i;
+		if (8 + 8 * i + 8 > n) break;
+		struct fh_sfdp_hdr *d = &s->hdr[s->ndec++];
+		d->id = (u16)(h[7] << 8 | h[0]);
+		d->minor = h[1];
+		d->major = h[2];
+		d->dwords = h[3];
+		d->ptr = (u32)h[4] | (u32)h[5] << 8 | (u32)h[6] << 16;
+	}
+	for (u32 i = 0; i < s->ndec; i++) {
+		const struct fh_sfdp_hdr *d = &s->hdr[i];
+		u32 len = 4u * d->dwords;
+		if (d->id == 0xff84) s->has_4bait = true;
+		if (!d->dwords || d->ptr >= n || len > n - d->ptr) continue;    /* the table must lie inside the bytes read */
+		const u8 *t = b + d->ptr;
+		if (d->id == 0xff00 && s->bfpt_dwords < 0) {
+			s->bfpt_dwords = d->dwords;
+			if (d->dwords >= 1) {
+				u32 w1 = le32_at(t);
+				s->r112 = (s8)!!(w1 & 1u << 16);
+				s->r122 = (s8)!!(w1 & 1u << 20);
+				s->r144 = (s8)!!(w1 & 1u << 21);
+				s->r114 = (s8)!!(w1 & 1u << 22);
+			}
+			if (d->dwords >= 3 && s->r114 == 1) {
+				u32 w3 = le32_at(t + 8);
+				s->dummy114 = (s32)(w3 >> 16 & 0x1f);
+				s->op114 = (s32)(w3 >> 24);
+			}
+			if (d->dwords >= 5) {
+				u32 w5 = le32_at(t + 16);
+				s->r222 = (s8)!!(w5 & 1u);
+				s->r444 = (s8)!!(w5 & 1u << 4);
+			}
+			if (d->dwords >= 15) s->qer = (s32)(le32_at(t + 56) >> 20 & 7);
+		} else if (d->id == 0xffc2 && s->mx_suspend < 0 && d->dwords >= 2) {
+			u32 w2 = le32_at(t + 4);
+			s->mx_suspend = (s8)((w2 >> 12 & 3) == 3);
+		}
+	}
+	s->match = fh_sfdp_match(s);
+	return 0;
+}
+
+/* the SFDP tables Macronix PUBLISHES for its c22018 parts (datasheet table pages): revision, headers, basic-table DWORDs, 4BAIT,
+ * the 1-1-2 / 1-2-2 / 1-4-4 / 1-1-4 / 4-4-4 bits, Macronix-table suspend. Every row differs from every other in one field at least. */
+static const struct {
+	const char *part;
+	u8 major, minor, nhdr, dwords, bait, r112, r122, r144, r114, r444, susp;
+} MX_SFDP[] = {
+	{"MX25L12835E", 1, 0, 2, 9, 0, 1, 1, 1, 1, 0, 0},   /* MX25L12835E rev 1.3 pp. 64-67 (Tables 9-11) */
+	{"MX25L12836E", 1, 0, 2, 9, 0, 1, 0, 0, 1, 0, 0},   /* MX25L12836E rev 1.7 pp. 36-39 (Tables a-c) */
+	{"MX25L12845E", 1, 0, 2, 9, 0, 0, 1, 1, 0, 0, 0},   /* MX25L12845E rev 1.9 pp. 37-40 (Tables a-c) */
+	{"MX25L12873F", 1, 0, 2, 9, 0, 1, 1, 1, 1, 1, 1},   /* MX25L12873F rev 1.2 pp. 77-80 */
+	{"MX25L12845G", 1, 6, 3, 16, 1, 1, 1, 1, 1, 1, 1},  /* MX25L12845G rev 1.8 pp. 83-94 (Tables 16-19) */
+};
+
+const char *fh_sfdp_match(const struct fh_sfdp *s)
+{
+	if (!s->signature) return NULL;
+	for (u32 i = 0; i < ARRAY_LEN(MX_SFDP); i++) {
+		if (s->major == MX_SFDP[i].major && s->minor == MX_SFDP[i].minor && s->nhdr == MX_SFDP[i].nhdr &&
+		    s->bfpt_dwords == MX_SFDP[i].dwords && s->has_4bait == !!MX_SFDP[i].bait && s->r112 == MX_SFDP[i].r112 &&
+		    s->r122 == MX_SFDP[i].r122 && s->r144 == MX_SFDP[i].r144 && s->r114 == MX_SFDP[i].r114 &&
+		    s->r444 == MX_SFDP[i].r444 && s->mx_suspend == MX_SFDP[i].susp)
+			return MX_SFDP[i].part;
+	}
+	return NULL;
 }
 
 /* ---------------------------------------------------------------------------------------------------------- the scan */
@@ -384,6 +484,9 @@ static const struct {
 	{FH_E_SCAN_UNREADABLE_MAX, "scan_unreadable_limit"},
 	{FH_E_SCAN_SHORT, "scan_short"},
 	{FH_E_SCAN_REFUSED, "scan_refused"},
+	{FH_E_SFDP_BUSY, "sfdp_busy"},
+	{FH_E_SFDP_READ, "sfdp_read"},
+	{FH_E_SFDP_MISMATCH, "sfdp_mismatch"},
 };
 
 static void key(strbuf *sb, const char *k)
@@ -495,6 +598,73 @@ static void render_scan(strbuf *sb, const struct fh_scan *s)
 	sb_putc(sb, '}');
 }
 
+static void key_s8(strbuf *sb, const char *k, s8 v)            /* 1/0 -> true/false, -1 -> null */
+{
+	key(sb, k);
+	if (v < 0) sb_puts(sb, "null");
+	else omng_json_bool(sb, v == 1);
+}
+
+static void key_i(strbuf *sb, const char *k, s32 v)             /* -1 -> null */
+{
+	key(sb, k);
+	if (v < 0) sb_puts(sb, "null");
+	else sb_putu(sb, (u32)v);
+}
+
+/* W1129: the sfdp object (STATUS_SCHEMA §23) */
+static void render_sfdp(strbuf *sb, const struct fh_run *r)
+{
+	static const char HX[] = "0123456789abcdef";
+	const struct fh_sfdp *s = &r->sfdp;
+	char rev[8];
+	sb_puts(sb, "{\"present\":");
+	omng_json_bool(sb, s->signature);
+	key(sb, "revision");
+	if (s->signature) {
+		snprintf(rev, sizeof rev, "%u.%u", s->major, s->minor);
+		omng_json_str(sb, rev);
+	} else {
+		sb_puts(sb, "null");
+	}
+	key_u(sb, "headers", s->signature ? s->nhdr : 0);
+	key(sb, "tables");
+	sb_putc(sb, '[');
+	for (u32 i = 0; i < s->ndec; i++) {
+		sb_puts(sb, i ? ",{\"id\":" : "{\"id\":");
+		sb_putu(sb, s->hdr[i].id);
+		snprintf(rev, sizeof rev, "%u.%u", s->hdr[i].major, s->hdr[i].minor);
+		key_str(sb, "revision", rev);
+		key_u(sb, "dwords", s->hdr[i].dwords);
+		key_u(sb, "ptr", s->hdr[i].ptr);
+		sb_putc(sb, '}');
+	}
+	sb_putc(sb, ']');
+	key_i(sb, "bfpt_dwords", s->bfpt_dwords);
+	key_s8(sb, "read_1_1_2", s->r112);
+	key_s8(sb, "read_1_2_2", s->r122);
+	key_s8(sb, "read_1_1_4", s->r114);
+	key_s8(sb, "read_1_4_4", s->r144);
+	key_s8(sb, "read_4_4_4", s->r444);
+	key_i(sb, "op_1_1_4", s->op114);
+	key_i(sb, "dummy_1_1_4", s->dummy114);
+	key_i(sb, "qer", s->qer);
+	key_b(sb, "four_byte_table", s->has_4bait);
+	key_s8(sb, "suspend", s->mx_suspend);
+	key_str(sb, "published_match", s->match);
+	/* the bytes in address order, one DWORD (8 hex digits) per word: JESD216's own unit, and no 32-digit hex run, so the
+	 * logger's credential rule (pon_watch hex_run32) keeps this part-type constant; it holds no unit identity */
+	key(sb, "bytes");
+	sb_putc(sb, '"');
+	for (u32 i = 0; i < r->sfdp_len; i++) {
+		if (i && !(i & 3)) sb_putc(sb, ' ');
+		sb_putc(sb, HX[r->sfdp_raw[i] >> 4]);
+		sb_putc(sb, HX[r->sfdp_raw[i] & 15]);
+	}
+	sb_putc(sb, '"');
+	sb_putc(sb, '}');
+}
+
 void fh_render(strbuf *sb, const struct fh_run *r)
 {
 	const struct fh_status *st = &r->st;
@@ -515,6 +685,7 @@ void fh_render(strbuf *sb, const struct fh_run *r)
 	key_reg(sb, "sr2", st->sr2, sr);
 	key_reg(sb, "sr3", st->sr3, sr);
 	key_reg(sb, "cr1", st->cr1, sr);
+	key_reg(sb, "scur", st->scur, sr);
 	sb_putc(sb, '}');
 	key(sb, "err_latch");
 	sb_puts(sb, "{\"supported\":");
@@ -533,6 +704,9 @@ void fh_render(strbuf *sb, const struct fh_run *r)
 	key_str(sb, "unique_id", r->uid_read ? r->uid : NULL);
 	key(sb, "unique_id_bits");
 	if (r->uid_read) sb_putu(sb, (u32)r->uid_bits);
+	else sb_puts(sb, "null");
+	key(sb, "sfdp");
+	if (r->sfdp_read) render_sfdp(sb, r);
 	else sb_puts(sb, "null");
 	key(sb, "scan");
 	if (r->scan.mode == FH_SCAN_NONE) sb_puts(sb, "null");
@@ -580,7 +754,18 @@ void fh_render_text(strbuf *sb, const struct fh_run *r)
 		reg_text(sb, "sr2", st->sr2);
 		reg_text(sb, "sr3", st->sr3);
 		reg_text(sb, "cr1", st->cr1);
+		reg_text(sb, "scur", st->scur);
 		sb_putc(sb, '\n');
+		if (r->sfdp_read && r->sfdp.signature) {
+			const struct fh_sfdp *f = &r->sfdp;
+			sb_printf(sb, "  SFDP            : revision %u.%u, %u table(s), basic table %d DWORDs", f->major, f->minor,
+				     f->nhdr, (int)f->bfpt_dwords);
+			if (f->match) sb_printf(sb, "; the published table of %s", f->match);
+			else sb_puts(sb, "; no published Macronix table");
+			sb_putc(sb, '\n');
+		} else if (r->sfdp_read) {
+			sb_puts(sb, "  SFDP            : absent (an MX25L12805D)\n");
+		}
 		if (st->latch_supported)
 			sb_printf(sb, "  error latches   : P_ERR %d  E_ERR %d\n", (int)st->p_err, (int)st->e_err);
 		else

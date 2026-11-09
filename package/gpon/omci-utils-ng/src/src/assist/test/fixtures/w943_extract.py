@@ -13,9 +13,13 @@ records of the recording, a record repeated by the logger's overlapping dumps dr
   micallan_mock     W942 rec2: the same with 350 in "Mock ME classes" — answered 0 with no attribute, the same TCI sent 3x
   fs_r647           port_scoping/tester_logs/2026-10-12_fs_r647: the same OLT model, 4 -> restarts in bursts of resets
   micallan_counters Micallan's report 2026-10-27 (pon_report_20261027T034121Z): its tick's counters + timeline (no recording)
+  micallan_1026     TASKS #697 (W1096): the corpus session tester_logs/2026-10-26_r660_micallan — its recording from just after
+  micallan_1027     its first MIB reset to its last (3 restarts each); and tester_logs/2026-10-27_r660_micallan likewise
 
 usage: w943_extract.py --rec DIR (W942's rec/, rec0 + rec2 .scrubbed.txt) --report DIR (Micallan's scrubbed report dir)
                        [--logs DIR] [--last N]     (re-run only when a source changes; the fixture is committed)
+       w943_extract.py --corpus-only [--logs DIR]  (W1096: rewrite only the corpus cases micallan_1026 / micallan_1027 in the
+                       committed fixture — W942's scrubbed rec/ is not kept, so the other cases stay as committed)
 """
 import argparse
 import json
@@ -45,6 +49,27 @@ def records(path, last):
                     int(res[1]) if res else None, int(mask[1], 16) if (mask and down and ACT[m[5]] == 9) else None])
     out.sort(key=lambda r: r[0])
     return out[-last:]
+
+
+def loop_cycles(path):
+    """the records of a recording from just after its FIRST downstream MIB reset to its LAST one (a burst of back-to-back
+    resets ends at the burst's last): the loop's whole restart cycles, each with its run-up"""
+    recs = records(path, 10 ** 9)
+    idx = [i for i, r in enumerate(recs) if r[2] == 0 and r[4] == 15]
+    if len(idx) < 2:
+        raise SystemExit("w943_extract: %s holds fewer than two MIB resets" % path)
+    first = idx[0]
+    while first + 1 < len(recs) and recs[first + 1][2] == 1:      # (its answer)
+        first += 1
+    return recs[first + 1:idx[-1] + 1]
+
+
+CORPUS = {"micallan_1026": "2026-10-26_r660_micallan", "micallan_1027": "2026-10-27_r660_micallan"}
+
+
+def corpus_cases(logs):
+    return {k: {"source": "tester_logs/%s/run-omci_trace.scrubbed.txt" % d,
+                "records": loop_cycles(os.path.join(logs, d, "run-omci_trace.scrubbed.txt"))} for k, d in CORPUS.items()}
 
 
 def section(text, name):
@@ -81,23 +106,31 @@ def strings(o):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rec", required=True)
-    ap.add_argument("--report", required=True)
+    ap.add_argument("--rec")
+    ap.add_argument("--report")
     ap.add_argument("--logs", default=LOGS)
     ap.add_argument("--last", type=int, default=1500)
+    ap.add_argument("--corpus-only", action="store_true")
     a = ap.parse_args()
-    fx = {
-        "micallan_r4": {"source": "W942 rec0.scrubbed.txt", "records": records(os.path.join(a.rec, "rec0.scrubbed.txt"), a.last)},
-        "micallan_mock": {"source": "W942 rec2.scrubbed.txt", "records": records(os.path.join(a.rec, "rec2.scrubbed.txt"), a.last)},
-        "fs_r647": {"source": "tester_logs/2026-10-12_fs_r647/run-omci_trace.scrubbed.txt",
-                    "records": records(os.path.join(a.logs, "2026-10-12_fs_r647/run-omci_trace.scrubbed.txt"), a.last)},
-        "micallan_counters": counters_case(a.report)}
+    out = os.path.join(HERE, "w943_loops.json")
+    if a.corpus_only:
+        fx = json.load(open(out))
+        fx.update(corpus_cases(a.logs))
+    else:
+        if not a.rec or not a.report:
+            ap.error("--rec and --report are required (or --corpus-only)")
+        fx = {
+            "micallan_r4": {"source": "W942 rec0.scrubbed.txt", "records": records(os.path.join(a.rec, "rec0.scrubbed.txt"), a.last)},
+            "micallan_mock": {"source": "W942 rec2.scrubbed.txt", "records": records(os.path.join(a.rec, "rec2.scrubbed.txt"), a.last)},
+            "fs_r647": {"source": "tester_logs/2026-10-12_fs_r647/run-omci_trace.scrubbed.txt",
+                        "records": records(os.path.join(a.logs, "2026-10-12_fs_r647/run-omci_trace.scrubbed.txt"), a.last)},
+            "micallan_counters": counters_case(a.report)}
+        fx.update(corpus_cases(a.logs))
     # no identity value: the only strings are keys, the case sources, the PLOAM timeline's sources and the refusal directions
     allowed = re.compile(r"^[a-z_0-9]+$|^W942 rec\d\.scrubbed\.txt$|^tester_logs/[\w./-]+$|^pon_report_\w+-\w+/\d{4}\.scrubbed\.txt$")
     bad = sorted(set(s for s in strings(fx) if not allowed.match(s)))
     if bad:
         raise SystemExit("w943_extract: refusing a fixture with free strings %r" % bad[:10])
-    out = os.path.join(HERE, "w943_loops.json")
     with open(out, "w") as f:
         f.write("{\n" + ",\n".join(json.dumps(k) + ": " + json.dumps(v, separators=(",", ":")) for k, v in fx.items()) + "\n}\n")
     print("w943_extract: wrote %s (%s)" % (out, ", ".join("%s %d records" % (k, len(v.get("records", []))) for k, v in fx.items())))

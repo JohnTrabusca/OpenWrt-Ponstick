@@ -6,12 +6,41 @@
  "compiled_ms": 158006259,
  "router_point": {
   "class": 11,
-  "inst": 257
+  "inst": 257,
+  "source": "plan",
+  "held": false,
+  "why": "the OLT's services (1) are on bridge 0x0101, whose port 0x0101 is on this point",
+  "plan": [
+   {
+    "port": 257,
+    "bridge": 257,
+    "class": 11,
+    "inst": 257,
+    "present": true,
+    "services": 1
+   }
+  ]
  },
  "lan": {
   "bridge": 257,
   "port": 257,
   "rule": "R1"
+ },
+ "untagged": {
+  "olt_vid": 100,
+  "pcp": null,
+  "source": "olt",
+  "why": "the OLT's own rule for untagged frames reaches a service: kept"
+ },
+ "service_check": {
+  "answers": 0,
+  "proto": null,
+  "reason": null,
+  "requests": 0,
+  "since_s": null,
+  "state": "off",
+  "vid": null,
+  "watch_on": false
  },
  "services": [
   {
@@ -182,7 +211,48 @@
    "why": "reachable from the router point both ways",
    "rules": [],
    "absent_uni": false,
-   "igmp": null
+   "igmp": null,
+   "traffic": null,
+   "stored": false,
+   "plan": {
+    "any": false,
+    "olt": [
+     {
+      "olt_vid": 100,
+      "router_vid": 0
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": 100
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": "untagged"
+     }
+    ],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": [
+     100
+    ]
+   },
+   "decision": "translated",
+   "reason": null,
+   "purpose": "internet",
+   "purpose_src": "olt_rule",
+   "router": {
+    "pcp": null,
+    "vid": "untagged"
+   },
+   "delivery": {
+    "choice": "untagged",
+    "by": "engine",
+    "olt_vid": 100
+   },
+   "ip_host": null
   },
   {
    "id": "bp:0x110a",
@@ -237,7 +307,54 @@
     "us_ctrl": 0,
     "ds_ctrl": 1,
     "groups": 446
-   }
+   },
+   "traffic": {
+    "state": "unknown",
+    "reason": "not_read",
+    "forwarded": null,
+    "arrived": null,
+    "since_s": null,
+    "checked_s": null,
+    "channels": 0
+   },
+   "stored": false,
+   "plan": {
+    "any": true,
+    "olt": [
+     {
+      "olt_vid": 100,
+      "router_vid": 0
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": 100
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": "untagged"
+     }
+    ],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": []
+   },
+   "decision": "passed",
+   "reason": null,
+   "purpose": "tv",
+   "purpose_src": "multicast",
+   "router": {
+    "pcp": null,
+    "vid": "untagged"
+   },
+   "delivery": {
+    "choice": "untagged",
+    "by": "engine",
+    "olt_vid": null
+   },
+   "ip_host": null
   },
   {
    "id": "bp:0x110b",
@@ -284,7 +401,48 @@
    "why": "downstream only (a broadcast GEM port): its filter admits the router point's VLANs listed",
    "rules": [],
    "absent_uni": false,
-   "igmp": null
+   "igmp": null,
+   "traffic": null,
+   "stored": false,
+   "plan": {
+    "any": false,
+    "olt": [
+     {
+      "olt_vid": 100,
+      "router_vid": 0
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": 100
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": "untagged"
+     }
+    ],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": [
+     100
+    ]
+   },
+   "decision": "passed",
+   "reason": null,
+   "purpose": "unknown",
+   "purpose_src": null,
+   "router": {
+    "pcp": null,
+    "vid": 0
+   },
+   "delivery": {
+    "choice": "vlan",
+    "by": "engine",
+    "olt_vid": null
+   },
+   "ip_host": null
   }
  ],
  "tconts": [],
@@ -295,13 +453,14 @@
   "mgmt_delivered": null,
   "mgmt_placed": null,
   "mgmt_why": null,
+  "mgmt_reason": null,
   "refused": []
  },
  "overlay": [],
  "conflicts": [],
  "unknown": [],
  "_source": {
-  "what": "TASKS #672 (W998): the Service Map omcid's placement compile WROTE for sudo's CIG line (r660, 2026-10-24): priority-tagged (VID 0), VLAN 100 and untagged rows into VLAN 100, four of them filtered on the frame type (W998 G10: us[].ethertype ipv4 / pppoe / arp / ipv6), a multicast service (IGMPv3) and a broadcast port judged downstream — /var/run/omci-ng/service_map.json of the corpus gate's run of session 2026-10-24_r660_sudo_cig on f42d7fa6 (corpus_gate.py run, corpus_run.py, the session's recording cut at its last MIB reset). Regenerate it the same way when the compile's output changes.",
+  "what": "TASKS #672 (W998): the Service Map omcid's placement compile WROTE for sudo's CIG line (r660, 2026-10-24): priority-tagged (VID 0), VLAN 100 and untagged rows into VLAN 100, four of them filtered on the frame type (W998 G10: us[].ethertype ipv4 / pppoe / arp / ipv6), a multicast service (IGMPv3) and a broadcast port judged downstream — /var/run/omci-ng/service_map.json of the corpus gate's run of session 2026-10-24_r660_sudo_cig on f42d7fa6 (corpus_gate.py run, corpus_run.py, the session's recording cut at its last MIB reset). Regenerate it the same way when the compile's output changes. W1089 (TASKS #696): router_point's source / held / why / plan[] from the corpus gate's run of this session on 756ed71d (the rest as before). W1123 (TASKS #717): every service's delivery {choice, by, olt_vid} and ip_host from the corpus gate's run of this session on the W1123 build (the rest as before). TASKS #727 (W1136): services[].traffic added by hand with the value omcid's compile writes before the tick's first bridge-port read (a multicast service on a bridge port: unknown / not_read, its counts null, channels 0 — the corpus run's multicast core holds no group; an mc: service: unknown / no_bridge_port; null otherwise); the rest as before.",
   "personal_data": "none: ME / port / VID / GEM ids only (D12 'keep structure')"
  },
  "updated_s": 158006

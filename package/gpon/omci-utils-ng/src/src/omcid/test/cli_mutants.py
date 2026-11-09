@@ -30,10 +30,31 @@ _mcast.c, _vlan.c, _pm.c, _misc.c, _bounds.c; `w878 copies` = the ONE table-copy
 group's since W878 — eviction, keying, the 60-s timeout, a failed copy, a Delete: omcid_test_misc.c t_w878_copies; `onu3g:` =
 the OEM ONT's refusal of ONU3-G, ME 441 (result 4, every other content byte 0), W936: omcid_test_onu3g.c t_onu3g_oem; `w1035 …` =
 the overlay's mechanisms after the r671 review (W1030 F1-F6: R6 per port, a refused write or undo, the LOCAL family's yield, the
-LOCAL ids, the HWTC rows, the OLT's Set on its own image, R4's candidate, the compile's upper bound): omcid_test_place.c; `omcc 80 and 81`
+LOCAL ids, the HWTC rows, the OLT's Set on its own image, R4's candidate, the compile's upper bound): omcid_test_place.c; `plan:` /
+`owner:` / `route:` / `then-own:` / `held:` / `two points` = the router point from the OLT's own plan (the services decide it, one LAN owner, R5's
+routing of a point the module lacks, our LOCAL VLAN operation yielding to the OLT's, the hysteresis), TASKS #696: omcid_test_place.c; `omcc 80 and 81`
 = OMCC 0x80 / 0x81 at 0x86's bit, TASKS #666: t_eq_omcc, t_fw_omcc, t_fw_omcc_80; `mib build fallback` = the fallback configuration
 and the document's mib_fallback, TASKS #666: omcid_test_config.c t_cfg_fallback; `loid verdict` = the OLT's LOID verdict, ME 65530
-attribute 4 — its origin, attribute 4 moved, one line per change, the meanings and levels, TASKS #656: omcid_test_misc.c t_misc_65530) — or the test died (a sanitizer
+attribute 4 — its origin, attribute 4 moved, one line per change, the meanings and levels, TASKS #656: omcid_test_misc.c t_misc_65530; `persona` = the
+persona mechanism and the FGW6 persona, each OEM answer rule off in turn, TASKS #687: omcid_test_persona.c; `hgu cu` / `hgu veip` /
+`hgu ctc` / `untag:` / `check:` / `g1 (TASKS #693)` / `rf:` = W1090's R8 (the OLT's service VLANs passed to the router as they are), the
+router-frame observer, the service-level check, the one multicast rule with the core and the RF video service, TASKS #692 / #693 /
+#700: omcid_test_place.c; `r9 delivery` = W1131's R9 (the router's untagged frames as the OLT or the owner's PVID has them, never a
+VLAN the module chooses; thaad's line tagged as his OLT set it): t_place_r9_delivery;
+`me78 undefined:` / `me78 valid:` = an ME 78 with modes G.988 does not define is stored, never realised, and leaves the owner's
+settings placed; a valid one keeps the slot (TASKS #730, W1147): t_place_me78_undefined_modes; the local settings' reason codes
+(TASKS #732) are `local:` / `local` checks of t_place_local_state;
+`unavailable:` / `observer ok:` / `pre-bridge:` = W1112's observer precondition (no exception
+bit unless the redirection rows copy to the exc queues; the bound LAN profile) and W1108 F2's untagged.why before a bridge:
+omcid_test_place.c t_untag_unavailable / t_svc_untagged_pre_bridge;
+`ety slot` = OMCID-FIX(ety slot), TASKS #703: an ext-VLAN Ethertype code n in custom slot n, code 5 = EAPOL 0x888E, the other words
+as read back: omcid_test_vlan.c t_vlan171_ety_slot / t_vlan_find_rule; `tbs driver kept` = OMCID-FIX(driver shapers kept), W1151:
+the upstream shapers never take mod_onu's own 64-66: omcid_test_qos.c t_qos_tbs_driver_kept; `g10:` = the Service Map's `ethertype` names,
+omcid_test_place.c t_svc_ethertype; `310: read-out` / `api: me.get 310 attr 6` / `onu-g logical: read-out` = the ONE
+attribute-validity rule the OLT path and the owner's read-out share (omcid_attr_valid, W1135): omcid_test_mcast.c t_mc_310,
+omcid_test_api.c t_api_me_get, omcid_test_equip.c t_eq_onu_g_logical; `tv ` = the TV document and the multicast core's output-only
+state behind it, W1150: omcid_test_place.c t_tv_*) —
+or the test died (a sanitizer
 abort, reported as such). The needle must occur exactly once in its file (else BROKEN PROBE).
 rc 0 every mutant caught · 1 a mutant survived or the control failed · 2 BROKEN PROBE (build failed, needle not unique) ·
 3 usage (an unknown --only id). All four measured 2026-10-14 (rc 1 with a known-equivalent mutant added to a copy).
@@ -118,15 +139,22 @@ O3 = "onu3g:"
 # the fallback configuration and the document's mib_fallback (omcid_test_config.c t_cfg_fallback; the daemon's half is
 # tools/omcid_exec_diff/fallback_mutants.py, make test-omcid-fallback-mutants)
 O8, FB = "omcc 80 and 81", "mib build fallback"
+PE = "persona"                 # TASKS #687 (W1064): omcid_test_persona.c's checks (each one is named "persona ...")
+AC = "accept"                  # TASKS #689 (W1066): omcid_test_accept.c's checks (each one is named "accept ...")
+MD = "mode"                    # W1079: omcid_test_mode.c's checks (each one is named "mode ...")
+ES, G10 = "ety slot", "g10:"   # TASKS #703 (W1104): OMCID-FIX(ety slot) — omcid_test_vlan.c; the Service Map name — t_svc_ethertype
+TV = "tv "                     # W1150: the TV document — omcid_test_place.c t_tv_* (each check is named "tv ...")
+TK = "tbs driver kept"         # W1151: OMCID-FIX(driver shapers kept) — omcid_test_qos.c t_qos_tbs_driver_kept
 
 # the re-registration's step 2 (the teardown, line on) + step 3 (the switch-off), and step 6 (the switch-on) + step 7 (the
 # build): the two ORDER mutants move a MIB step into the line-off window
 # step 3 (TASKS #672 (3): omng_line_leave, the one leave of the line)
 _RR_OFF = ("\t/* 3: the line off (and read back off) — omng_line_leave, the one leave (TASKS #672 (3)) */\n\tif (r->line == 1) {\n"
-           "\t\tstruct rr_line rl = { ctx, ops };\n"
-           "\t\tconst struct omng_line_ops lo = { rr_line_ioctl, rr_line_sleep, &rl };\n"
-           "\t\tstruct omng_line_res lr;\n\t\ttoff = rr_now(ops);\n"
-           "\t\t(void)omng_line_leave(&lo, OMNG_LINE_REREGISTER, OMNG_LINE_DYING_GASP_DEFAULT, &lr);\n"
+           "\t\tconst struct omng_line_ops lo = { rr_line_ioctl, NULL, ctx };\n"
+           "\t\tstruct omng_line_res lr;\n"
+           "\t\t(void)omng_line_leave(&lo, OMNG_LINE_REREGISTER, false, &lr);\n"
+           "\t\ttoff = rr_now(ops);           /* the line went off: step 6's gap counts from here */\n"
+           "\t\tr->dg = lr.dg;\n"
            "\t\tr->down = lr.line_asked && lr.line_off;\n\t\tif (!r->down)\n"
            "\t\t\tr->up = line_get(ctx) == 1;   /* never switched off: whatever it reads is what it is */\n\t}\n")
 _RR_TD = ("\tomcid_notify_enable(false);\n\tif (ops && ops->teardown)\n\t\tops->teardown(ops->user);\n"
@@ -382,6 +410,17 @@ MUTANTS = [
     # the plan: a changed omcc_version not seen (no re-registration for it)
     ("rl_omcc_unseen", "omcid_reload.c", "\tif (ao->omcc != bo->omcc)\n\t\tomcid_rl_add(p, \"omcc_version\");",
      "\tif (0)\n\t\tomcid_rl_add(p, \"omcc_version\");", RL),
+    # W1091 (TASKS #695): a changed persona library (an overlay) re-registers
+    ("rl_persona_unseen", "omcid_reload.c", "\tif (a->from_uci && b->from_uci && a->lib != b->lib)\n\t\tomcid_rl_add(p, \"persona\");",
+     "\tif (0)\n\t\tomcid_rl_add(p, \"persona\");", RL),
+    # W1153: the owner's device (gpon.onu.persona) — its change not seen, seen by its TEXT (not by the device in force), a name
+    # the library lacks not refused
+    ("rl_persona_owner_unseen", "omcid_reload.c",
+     "\tif (a->from_uci && b->from_uci && sdiff(a->persona_opt, b->persona_opt) &&\n", "\tif (0 &&\n", RL),
+    ("rl_persona_owner_by_text", "omcid_reload.c",
+     "\t    sdiff(a->persona ? a->persona->name : NULL, b->persona ? b->persona->name : NULL))\n", "\t    1)\n", RL),
+    ("rl_persona_owner_bad_unrefused", "omcid_reload.c",
+     "\tif (b->persona_bad && (!a->persona_bad || sdiff(a->persona_opt, b->persona_opt))) {", "\tif (0) {", RL),
     # the plan: iopmask's direction lost (ON re-registers too)
     # the plan: a log level >= 5 applied instead of refused (re-aimed by W871: since W855 the range lives in the reader,
     # omcid_log_level_parse — the old needle in omcid_reload.c was gone, a BROKEN PROBE that stopped every later mutant)
@@ -396,6 +435,14 @@ MUTANTS = [
     ("rereg_build_before_line_on", "omcid_reload.c", _RR_ON + _RR_C7 + _RR_BUILD, _RR_C7 + _RR_BUILD + _RR_ON, LO),
     # THE ORDER: the teardown inside the line-off window (after the switch-off): its port clear meets the line off
     ("rereg_teardown_in_window", "omcid_reload.c", _RR_TD, _RR_TD_LATE, LO),
+    # TASKS #688 (W1107): step 3 never sends a Dying_Gasp (no persona, the FGW6, ma5671a_own: t_rereg_seq) — re-enabled from
+    # the caller (the leave passed off as a reboot with the decision on) or in the one leave (src/common/omng_line.c's guard
+    # inverted: a re-registration always announces). A caller passing true is no mutant: the guard ignores it (test-line).
+    # (rereg_dying_gasp_never / _always / _not_recorded RETIRED, W1107: step 3 passes no decision — "never" is the code itself,
+    #  "always" is ignored by the guard, and the recorded word is "off" whether recorded or not)
+    ("rereg_dying_gasp_as_reboot", "omcid_reload.c", "OMNG_LINE_REREGISTER, false, &lr);", "OMNG_LINE_REBOOT, true, &lr);", RR),
+    ("rereg_dying_gasp_guard_inverted", "../common/omng_line.c", "if (why == OMNG_LINE_REREGISTER) announce = false;",
+     "if (why == OMNG_LINE_REREGISTER) announce = true;", RR),
     # the multicast core's re-init after the rebuild reads the state the MIB build cleared (the defect omcid_exec_diff found)
     ("rereg_mcc_io_forgotten", "omcid_mcc.c", "\tif (!kept_io_ok)\n\t\treturn -1;\n\tio = kept_io;",
      "\tif (!mcc.inited)\n\t\treturn -1;\n\tio = mcc.io;", RR),
@@ -684,10 +731,26 @@ MUTANTS = [
     # ---- W871 (TASKS #648 (2)): the ME 309 / 65531 ACL tables have no row bound (stock2 mallocs a node per row key); they grow
     # in omcid_rows.h's mappings under the memory floor
     # the old 64-node pool back (sudo's OLT: 382 of 446 DACL rows refused with 3)
-    # TASKS #672 (W975, W955 F6): OMCID-FIX(me310 a6 empty table) — the Get of ME 310 attribute 6 outside its OMCC version
-    ("me310_a6_gated_again", "omcid_table.c",
-     "\t\tif ((!at || !at->readable || !(valid & bit) || (nsup & bit)) && !f6_a6(me, n, at, nsup, bit)) {\n\t\t\texec |= bit;",
-     "\t\tif (!at || !at->readable || !(valid & bit) || (nsup & bit)) {\n\t\t\texec |= bit;", "310: Get of attr 6 at OMCC 0xA0"),
+    # W1060 (W955 F6, sudo r674): OMCID-FIX(me310 a6 at any omcc) — ME 310 attribute 6 valid at every OMCC version (Get AND Set)
+    ("me310_a6_gated_again", "omcid_mib.c", "\tif (class_id == 310 && n == 6)\n\t\treturn true;\n", "",
+     "310: attr 6 at OMCC 0xA0 -> 0, the row kept"),
+    # W1135 (TASKS #726 A1): the read-out back on the model's OMCC mask alone — two validity rules again; sudo's r677
+    # `get me:310.257.6` -14 on rows his OLT had set
+    ("readout_own_rule", "omcid_cli.c", "\t\ta->valid = omcid_attr_valid(ctx, class_id, n);",
+     "\t\ta->valid = (ma->omcc_mask & omcid_omcc_mask(ctx)) != 0;", "310: read-out"),
+    # the same, seen through the ubus API's me.get
+    ("readout_own_rule_api", "omcid_cli.c", "\t\ta->valid = omcid_attr_valid(ctx, class_id, n);",
+     "\t\ta->valid = (ma->omcc_mask & omcid_omcc_mask(ctx)) != 0;", "api: me.get 310 attr 6"),
+    # the read-out opens ONU-G 10 / 11 but shows the ME's zeros, not what the OLT's Get reads
+    ("readout_onug_not_read", "omcid_cli.c", "\tomcid_onu_g_logical_readout(me, data);\n", "",
+     "onu-g logical: read-out of attr 10"),
+    # the read-out's ONU-G read put into meads' read-modify-write: the LOID pair stored in the ME
+    ("readout_onug_into_write", "omcid_cli.c", "\tmemcpy(image + ma->offset, av[k].val, ma->size);",
+     "\tomcid_onu_g_logical_readout(me, image);\n\t\tmemcpy(image + ma->offset, av[k].val, ma->size);", "onu-g logical: read-out"),
+    # the W975 half-fix back: the Get passes, the Set front still refuses the row (what sudo's ALCL OLT met on r674)
+    ("me310_a6_get_only", "omcid_me_base.c", "\tif ((mask & (u16)~valid) || (mask & nsup) || (mask & (u16)~wr)) {",
+     "\tif ((mask & (u16)~(valid & (me->class_id == 310 ? 0xfbffu : 0xffffu))) || (mask & nsup) || (mask & (u16)~wr)) {",
+     "310: attr 6 at OMCC 0xA0 -> 0, the row kept"),
     ("mop_pool_64", "omcid_me_mcast.c", "\treturn omcid_rows_fit(mem, (n + 1u) * esize, what) != 0 ? OMCID_MCAST_ERR_MEM : 0;",
      "\treturn n >= 64u || omcid_rows_fit(mem, (n + 1u) * esize, what) != 0 ? OMCID_MCAST_ERR_MEM : 0;", MO),
     # the memory floor ignored (a growth admitted whatever MemAvailable reads)
@@ -755,12 +818,38 @@ MUTANTS = [
     ("qos_map_cap_128", "omcid_api_qos.c", "idx > max || qm_find_id(m, id) >= 0 || qm_find_idx(m, idx) >= 0 || m->n >= OMCID_MAP_CAP)",
      "idx > max || qm_find_id(m, id) >= 0 || qm_find_idx(m, idx) >= 0 || m->n >= 128u)", W8M),
     ("map22_cap_32", "omcid_api_mcast.c", "#define MAP22_CAP 256u", "#define MAP22_CAP 32u", W8M),
+    # W1151: the pq_tbs allocator back to stock2's (the driver's shapers 64-66 handed out), and one past its first / short of
+    # its last reserved index
+    ("tbs_driver_handed_out", "omcid_api_qos.c", "\t\tif (!qmap_reserved(t, v) && qm_find_idx(m, v) < 0) {",
+     "\t\tif (qm_find_idx(m, v) < 0) {", TK),
+    ("tbs_driver_first_65", "omcid_api_qos.c", "v >= OMCID_TBS_DRIVER_FIRST && v <= OMCID_TBS_DRIVER_LAST",
+     "v > OMCID_TBS_DRIVER_FIRST && v <= OMCID_TBS_DRIVER_LAST", TK),
+    ("tbs_driver_last_65", "omcid_api_qos.c", "v >= OMCID_TBS_DRIVER_FIRST && v <= OMCID_TBS_DRIVER_LAST",
+     "v >= OMCID_TBS_DRIVER_FIRST && v < OMCID_TBS_DRIVER_LAST", TK),
     # ME 171: 128 rows back; its Get limited to 4,096 B; CUSTOM_SET's 84-B exchange back (the ledger snapshot's bound went with
     # omcid_ev_state_*, TASKS #672 Part 1)
     ("ev_rows_128", "omcid_me_vlan.c", "\tif (omcid_rows_fit(&in->rmem, need * (u32)sizeof(struct ev_row), what) != 0)",
      "\tif (need > 128u || omcid_rows_fit(&in->rmem, need * (u32)sizeof(struct ev_row), what) != 0)", W8V),
     ("ev_no_need", "omcid_me_vlan.c", "\t.need = evcd_need,\n", "", W8V),
     ("custom_set_84", "omcid_api_vlan.c", "OMCID_IOC_GPE_EXT_VLAN_CUSTOM_SET, w, 32u)", "OMCID_IOC_GPE_EXT_VLAN_CUSTOM_SET, w, 84u)", W8V),
+    # TASKS #703 (W1104), OMCID-FIX(ety slot): stock2's first-empty slot back; code 5 unmatched / realised as stock2's literal 1;
+    # the slot's upper half or the other words not kept; a slot holding another value overwritten; the no-op check gone
+    ("ety_first_empty", "omcid_api_vlan.c",
+     "\tif ((w[n] & 0xffffu) == v)   /* w[n] = word 0x300 + n (DWARF gpe_ext_vlan_custom: ety1..5 = words 1..5) */\n"
+     "\t\treturn OMCI_API_SUCCESS;\n\tif ((w[n] & 0xffffu) != 0)\n\t\treturn OMCI_API_ERROR;   /* slot n holds another Ethertype */\n",
+     "\tfor (u32 i = 1; i <= EV_ETY_CODES; i++)\n\t\tif ((w[i] & 0xffffu) == v)\n\t\t\treturn OMCI_API_SUCCESS;\n"
+     "\tfor (n = 1; n <= EV_ETY_CODES && (w[n] & 0xffffu); n++)\n\t\t;\n\tif (n > EV_ETY_CODES)\n\t\treturn OMCI_API_ERROR;\n", ES),
+    ("ety_code5_unmatched", "omcid_api_vlan.c", "\t\t\tif (v - 1u >= EV_ETY_CODES)", "\t\t\tif (v - 1u >= 4u)", ES),
+    ("ety_code5_literal", "omcid_api_vlan.c", "0x86dd, 0x888e };", "0x86dd, 1 };", ES),
+    ("ety_mask_dropped", "omcid_api_vlan.c", "\tw[n] = (w[n] & 0xffff0000u) | v;", "\tw[n] = v;", ES),
+    ("ety_words_zeroed", "omcid_api_vlan.c", "\tw[n] = (w[n] & 0xffff0000u) | v;",
+     "\tw[0] = w[6] = w[7] = 0;\n\tw[n] = (w[n] & 0xffff0000u) | v;", ES),
+    ("ety_conflict_overwritten", "omcid_api_vlan.c",
+     "\tif ((w[n] & 0xffffu) != 0)\n\t\treturn OMCI_API_ERROR;   /* slot n holds another Ethertype */\n", "", ES),
+    ("ety_always_set", "omcid_api_vlan.c",
+     "\tif ((w[n] & 0xffffu) == v)   /* w[n] = word 0x300 + n (DWARF gpe_ext_vlan_custom: ety1..5 = words 1..5) */\n"
+     "\t\treturn OMCI_API_SUCCESS;\n", "", ES),
+    ("svc_eapol_unnamed", "omcid_svc.c", "\tif (ety >= 1 && ety < 6) {", "\tif (ety >= 1 && ety < 5) {", G10),
     # the 128 PM contexts back
     ("pm_slots_128", "omcid_me_pm.c", "\tif (pm.nslot >= omcid_pool_cap(&pm_slots) && omcid_pool_grow(&pm_slots) != 0)",
      "\tif (pm.nslot >= PM_SLOTS)", W8P),
@@ -825,6 +914,21 @@ MUTANTS = [
     ("local_carried_any_port", "omcid_place.c", " || !s->ngem ||\n\t\t    !port_takes_v(s->me47, ov))", " || !s->ngem)", "local mutant:"),
     ("local_own_slot_is_olts", "omcid_place.c", " &&\n\t\t\t    !omcid_overlay_is_local((u16)(key / 65536u), (u16)(key % 65536u))) {", ") {",
      "local:"),
+    # ---- TASKS #730 / #732 (W1147; omcid_test_place.c t_place_me78_undefined_modes, t_place_local_state): an ME 78 whose modes
+    # G.988 does not define REALISED (the class's mode bounds gone: it then holds the router port's slot and the owner's choice is
+    # refused — the Huawei OLTs' 15 / 15), the slot-held refusal coded as the ME 78 one, a judged state coded wrong, and the codes
+    # missing from the Service Map document
+    # (the mode bounds sit in TWO layers — stock2's value table, omcid_validate_tbl.c vd_at_78, and vtocd_validate's range_check
+    # — so one layer alone is not load-bearing: dropping vtocd_validate's two range_checks SURVIVED, measured W1147, the table
+    # still refuses 15 / 15; the mutant is the Create that skips validation)
+    ("me78_create_unvalidated", "omcid_me_vlan.c",
+     "\tr = create_validate(mib, me, rsp);\n\tif (r != OMCI_MR_OK)\n\t\treturn r;\n\tif (vtocd_update(",
+     "\tr = OMCI_MR_OK;\n\tif (r != OMCI_MR_OK)\n\t\treturn r;\n\tif (vtocd_update(", "me78 undefined:"),
+    ("reason_slot_as_me78", "omcid_place.c", "intent_why(in, OMCID_PL_R_LAN_SLOT_HELD,", "intent_why(in, OMCID_PL_R_OLT_ME78,",
+     "me78 valid:"),
+    ("reason_carried_code", "omcid_place.c", "st_why(st, OMCID_PL_R_IN_FORCE,", "st_why(st, OMCID_PL_R_NOT_CARRIED,", "local:"),
+    ("reason_not_in_doc", "omcid_svc.c", "\tif (st->why[0] && st->reason)\n", "\tif (0)\n", "local:"),
+    ("mgmt_reason_not_in_doc", "omcid_svc.c", "\t\tif (m->mgmt_st.why[0] && m->mgmt_st.reason)\n", "\t\tif (0)\n", "local"),
     # W1023 OMCID-FIX(host link kept): ME 11's teardown clears the host link's port again (stock2's) — every re-registration
     # and every stop takes the router's link down (W1022 20 / 53, W1020 O4)
     # W1035 (W1042 F1): the host link's GPE LAN-port row made invalid at the teardown again (W1023 kept that half): lct0's rx
@@ -875,6 +979,103 @@ MUTANTS = [
     ("w1035_r4_any_uni", "omcid_place.c", "\t\treturn p && r2_candidate(p);\n\t}\n\treturn false;\n}",
      "\t\treturn p && uni_side(p->tp);\n\t}\n\treturn false;\n}", "w1035 r4"),
     ("w1035_tick_no_max", "omcid_svc.c", " && (u32)(now_ms - g_write_since) < SVC_READS_MS))", "))", "w1035 tick"),
+    # ---- TASKS #696 (W1089): the router point from the OLT's plan (omcid_test_place.c t_place_plan_point, t_place_plan_owner,
+    # t_place_route, t_place_route_then_own, t_place_plan_held): the template's order instead of the services; R5 never routing a
+    # point the module lacks; every port at P owning the LAN after a compile; the chosen port's update not re-run; its hook gone;
+    # our LOCAL ME 171 not yielding the slot to the OLT's own; the hysteresis off; the copy without the OLT's rows; a write kept
+    # by the default policy not asking for a compile
+    ("plan_template_order", "omcid_place.c", "\tif (a->svc != b->svc)\n\t\treturn a->svc > b->svc;\n", "", "plan:"),
+    ("plan_presence_first", "omcid_place.c", "\tif (a->svc != b->svc)\n\t\treturn a->svc > b->svc;\n\tif (a->kind != b->kind)",
+     "\tif ((a->kind != PK_ROUTE) != (b->kind != PK_ROUTE))\n\t\treturn a->kind != PK_ROUTE;\n\tif (a->svc != b->svc)\n"
+     "\t\treturn a->svc > b->svc;\n\tif (a->kind != b->kind)", "two points:"),
+    ("plan_route_over_olt_slot", "omcid_place.c", "best->kind == PK_ROUTE && !route_slot_free(&key)) {",
+     "best->kind == PK_ROUTE && 0) {", "two points mutant"),
+    ("plan_never_route", "omcid_place.c", "\tif (best && !best->svc && best->kind == PK_ROUTE)\n",
+     "\tif (best && best->kind == PK_ROUTE)\n", "route:"),
+    ("plan_owner_any_at_p", "omcid_place.c", "\tif (g_dec.valid && g_dec.gen == mib->gen && g_dec.has_owner)\n\t\treturn bp_inst",
+     "\tif (0)\n\t\treturn bp_inst", "owner:"),
+    ("plan_no_refresh", "omcid_place.c", "\tif (M.has_lan && M.lan_rule == 1 && (!g_bound.any", "\tif (0 && M.has_lan && M.lan_rule == 1 && (!g_bound.any",
+     "owner:"),
+    ("plan_bound_hook_gone", "omcid_api_bridge.c", "\t\tomcid_place_lan_bound(ctx, bp_me_id);", "\t\t;", "owner:"),
+    ("plan_no_slot_yield", "omcid_place.c", "\t\tomcid_overlay_yield(ctx, mib, 171, (u16)key);\n}", "\t\t;\n}", "then-own:"),
+    ("plan_no_hysteresis", "omcid_place.c", " && (g_dec.traffic || bridge_traffic(prev->bridge))) {", " && 0) {", "held:"),
+    ("plan_route_no_rows", "omcid_place.c", "\t\t\twant_row(5, id, rows[i], note);", "\t\t\t;", "route:"),
+    # W1090 (TASKS #692 / #693 / #700): R8 (the OLT's service VLANs pass to the router as they are), the service-level check,
+    # the multicast rule shared with the core, the per-service decision codes
+    ("hgu_no_pass", "omcid_place.c", "\tif (!M.has_lan || !M.has_p171)\n\t\treturn;   /* no VLAN operation at P: frames cross",
+     "\tif (1)\n\t\treturn;   /* no VLAN operation at P: frames cross", "hgu cu"),
+    ("hgu_pass_dup", "omcid_place.c", "if (o == (s32)v[k] || r6_takers(v[k]) > 1 || o >= 0)", "if (o == (s32)v[k] || o >= 0)",
+     "g7 mutant"),
+    ("hgu_any_no_pass", "omcid_place.c", "r < 0 || row_out(r, 4095) != PL_OUT_DISCARD)", "r < 0 || 1)", "hgu ctc"),
+    ("hgu_decision_flat", "omcid_place.c", "\t\t\ts->decision = tr ? \"translated\" : \"passed\";", "\t\t\ts->decision = \"passed\";",
+     "hgu ctc"),
+    # W1131 (R9 reports the OLT's handling, never chooses a VLAN): the owner's PVID ignored -> the map calls the OLT's rule in
+    # force; a LOCAL ME 171 made with no setting of the owner's (the r677 regression's shape: a VLAN operation the OLT never asked)
+    ("r9_owner_ignored", "omcid_place.c", "\tif (in->has_untag) {\n\t\tu->source = OMCID_PL_UT_OWNER;",
+     "\tif (0) {\n\t\tu->source = OMCID_PL_UT_OWNER;", "r9 delivery uvlan"),
+    ("r9_local_ev_always", "omcid_place.c", "\tif (!in->has_untag && !in->n_tr)\n\t\treturn;\n\tif (!M.has_p171) {",
+     "\tif (!M.has_p171) {", "r9 delivery olt"),
+    ("untag_answer_any_mac", "omcid_untag.c", "\tif (!mac_known(f->client) && !mac_known(f->dst))\n\t\treturn;\n", "", "check:"),
+    ("untag_exc_never", "omcid_untag.c", "\tif (ctx && want != U.exc && ", "\tif (0 && ctx && want != U.exc && ", "check:"),
+    ("untag_stop_noop", "omcid_untag.c", "\trc = exc_set(ctx, false);\n\tif (rc == 0)\n\t\tU.exc = false;",
+     "\trc = 0;\n\tif (rc == 0)\n\t\tU.exc = false;", "check:"),
+    ("untag_parse_unbounded", "omcid_untag.c", "if (b + 240 > end || b[236] != 99", "if (b[236] != 99", "untag:"),
+    # W1112 (TASKS #692 safety): the observer's precondition — rows COPY to 176..183, the bound LAN profile, the GEM profile,
+    # read again right before the write; the check's `unavailable` (never no_request); untagged.why before a bridge (W1108 F2)
+    ("untag_snoop_ignored", "omcid_untag.c", "!= 0 || q[2] != 1u ||", "!= 0 ||", "unavailable:"),
+    ("untag_queue_ignored", "omcid_untag.c", "q[1] < OMCID_UT_EXC_QUEUE_LO || q[1] > OMCID_UT_EXC_QUEUE_HI)",
+     "q[1] > 0xffu)", "unavailable:"),
+    ("untag_gem_unchecked", "omcid_untag.c", "a.ds_exception_profile != OMCID_UT_GEM_PROFILE)", "0)", "unavailable:"),
+    ("untag_lan_profile_fixed", "omcid_untag.c", "OMCID_LAN_EXC_NO_PORT, U.lan_prof, set,", "OMCID_LAN_EXC_NO_PORT, 0, set,",
+     "observer ok:"),
+    ("untag_no_reread", "omcid_untag.c", "\t\tif (want && !obs_ready(ctx))\n", "\t\tif (0)\n", "unavailable:"),
+    ("untag_unavail_no_request", "omcid_untag.c", "\t\ts->check = OMCID_UT_C_UNAVAILABLE;", "\t\ts->check = OMCID_UT_C_NO_REQUEST;",
+     "unavailable:"),
+    ("svc_untag_why_null", "omcid_place.c", "\t\tsnprintf(g_map.ut.why, sizeof g_map.ut.why, \"%s\", M.has_p ?",
+     "\t\tif (0) snprintf(g_map.ut.why, sizeof g_map.ut.why, \"%s\", M.has_p ?", "pre-bridge:"),
+    ("check_never_armed", "omcid_svc.c", "\tif (g_started && router_side_differs(&prev, &g_intent))", "\tif (0)", "check:"),
+    ("check_armed_at_start", "omcid_svc.c", "\tif (g_started && router_side_differs(&prev, &g_intent))",
+     "\tif (router_side_differs(&prev, &g_intent))", "check:"),
+    ("rf_never", "omcid_place.c", "\tsvc_stored();\n\tsvc_video();\n", "\tsvc_stored();\n", "rf:"),
+    ("rf_locked_counts", "omcid_place.c", "\t\tif (admin != 1)   /* (1 = locked", "\t\tif (admin != 99)   /* (1 = locked", "rf:"),
+    ("rf_first_write_stands", "omcid_accept.c", "\t\t\t\t\t\t*admin = e->raw[k].v[0];",
+     "\t\t\t\t\t\t{ *admin = e->raw[k].v[0]; break; }", "rf:"),
+    # TASKS #717 (W1123): R8's IP-host arm (a VLAN the OLT ends at the ONT's own IP host also admitted at the router's port, never
+    # offered to the router's untagged frames; kept for the owner's mgmt_vlan, the OLT's own addressing of the IP host, two takers, a TCI list),
+    # defect A (an IP host sharing the router's bridge recognised), defect B (a pair only where the router's port admits the
+    # VID), the purpose never guessed, the delivery member: omcid_test_place.c t_place_host*
+    ("host_never", "omcid_place.c", "\t\thost_read(in);                    /* R8's IP-host arm", "\t\t;   /* R8's IP-host arm",
+     "host:"),
+    ("host_never_placed", "omcid_place.c", "\twant_attr(8, 84, M.lan_me, 1, list, 24, note);\n", "", "host:"),
+    ("host_no_mgmt_exception", "omcid_place.c", "e->kept = v[j] == in->mgmt_vid ? HK_MGMT :", "e->kept = 0 ? HK_MGMT :",
+     "host mgmt"),
+    ("host_no_addr_exception", "omcid_place.c", "hm && (hm->flags & OMCI_ME_F_OLT_ADDR) ? HK_ADDR :", "0 ? HK_ADDR :", "host addr"),
+    ("host_addr_never_flagged", "omcid_me_uni.c", "\t\t\tme->flags |= OMCI_ME_F_OLT_ADDR;", "\t\t\t;", "host addr"),
+    ("host_addr_sticky", "omcid_me_uni.c", "\t\t\tme->flags &= ~OMCI_ME_F_OLT_ADDR;", "\t\t\t;", "host addr"),
+    ("host_two_takers", "omcid_place.c", "r6_takers(v[j]) > 1 ? HK_DUP :", "0 ? HK_DUP :", "host dup"),
+    ("host_tci_list", "omcid_place.c", "&& !(fl & 0xc0u) && mask == 0x0fffu;", "&& !(fl & 0xc0u);", "host filter"),
+    ("host_shared_unseen", "omcid_place.c", "\t\t\tif (M.host[i].ani == p->me || port_takes(p->me, M.host[i].vid)) {",
+     "\t\t\tif (0) {", "host:"),
+    ("host_dup_one_said", "omcid_place.c", "\t\t\tif (M.host[i].ani == p->me || port_takes(p->me, M.host[i].vid)) {",
+     "\t\t\tif (M.host[i].ani == p->me) {", "host dup"),
+    ("host_other_bridge_unseen", "omcid_place.c", "\t\t\tif (q->tp == 4 && !h)\n\t\t\t\th = q;", "\t\t\t;", "host bridge"),
+    ("host_purpose_guessed", "omcid_place.c", "\t\t} else if (host && s->host.sip) {", "\t\t} else if (host) {", "host:"),
+    ("host_named_internet", "omcid_place.c", "!strcmp(s->purpose, \"unknown\") && !host && yes", "!strcmp(s->purpose, \"unknown\") && yes",
+     "host owner"),
+    ("host_sip_store_unread", "omcid_place.c", "|| omcid_accept_class_held(150) ||", "||", "host sip"),
+    ("host_defect_b", "omcid_place.c", " || !port_takes(p->me, (u16)ov) || !port_takes(M.lan_me, (u16)ov)) {",
+     " || !port_takes(p->me, (u16)ov)) {", "defect b"),
+    ("host_delivery_by", "omcid_place.c", "\ts->d_by = (s->rules & (1u << 6)) ? \"owner\" : \"engine\";", "\ts->d_by = \"engine\";",
+     "host owner"),
+    ("host_delivery_vlan", "omcid_place.c", "\t\t\t\ts->d_choice = a[k].olt_vid == s->r_vid ? \"tagged\" : \"vlan\";",
+     "\t\t\t\ts->d_choice = \"tagged\";", "host owner"),
+    ("mc_rule_split", "omcid_place.c", "\t\ts->delivered = \"yes\";\n\t\tsnprintf(s->why, sizeof s->why, \"the OLT set up no multicast subscriber",
+     "\t\ts->delivered = \"no\";\n\t\tsnprintf(s->why, sizeof s->why, \"the OLT set up no multicast subscriber", "g1 (TASKS #693)"),
+    ("plan_local_read_by_olt", "omcid_dispatch.c", "\t\t\t} else {\n\t\t\t\tme = NULL;\n\t\t\t}", "\t\t\t} else {\n\t\t\t\t;\n\t\t\t}",
+     "route: the OLT's Get of our port"),
+    ("plan_stored_write_silent", "omcid_dispatch.c",
+     "\t\tomcid_svc_olt_frame(m.class_id, m.action);   /* TASKS #696: a write kept there", "\t\t;   /* TASKS #696: a write kept there",
+     "route:"),
     # W1035 OMCID-FIX(lct punt kept): ME 83's teardown clears lct0's management punt again (stock2's locked update) — every
     # stop, crash-loop exit and in-process MIB rebuild cut local management (W1028 F1)
     ("lct_punt_cleared_at_teardown", "omcid_me_lct.c",
@@ -892,6 +1093,177 @@ MUTANTS = [
     ("lct_rule_no_netifd", "omcid_config.c", "\t\t    io->lct_netifd(io->user, nd, sizeof nd) != 0)\n", "\t\t    1)\n", "cfg lct:"),
     ("local_17th_silent", "../common/omng_intent.c", "\t\t\t\trefused(out, \"tvlan\", grp, \"more than 16 pairs: this pair and every later one are not used\");\n",
      "", "local:"),
+    # TASKS #687 (W1064): the persona mechanism and the FGW6 persona (omcid_persona.h; omcid_test_persona.c) — each rule of
+    # the OEM's answers off, one at a time (make test-omcid-persona-mutants)
+    ("persona_equip_not_matched", "omcid_persona.c",
+     "str_eq(v, id->vendor) && !strncmp(e, id->equip, strlen(id->equip))", "str_eq(v, id->vendor)", PE),
+    # W1153: THE OWNER'S CHOICE (gpon.onu.persona; omcid_test_persona.c t_persona_owner) — the option ignored, a refused name
+    # taken (no validator), generic keeping the identity's device, the overlay no longer named, identity_match not computed or
+    # matching on anything, the document's device list empty, a refused name not logged, the reserved names let into a library
+    ("persona_owner_ignored", "omcid_config.c", "\tif (c->persona_opt[0] && !str_eq(c->persona_opt, \"auto\")) {", "\tif (0) {", PE),
+    ("persona_owner_unvalidated", "omcid_config.c",
+     "if (gk_check(\"gpon.onu.persona\", c->persona_opt, NULL, NULL, NULL, 0) != GK_OK) {", "if (0) {", PE),
+    ("persona_owner_generic_keeps_device", "omcid_config.c", "\t\t\tc->persona_seen = NULL;\n\t\t\tc->persona_generic = true;",
+     "\t\t\tc->persona_generic = true;", PE),
+    ("persona_owner_overlay_unnamed", "omcid_config.c", "\t\tc->persona_by = OMCID_PBY_OVERLAY;\n", "", PE),
+    ("persona_identity_match_always", "omcid_config.c",
+     "c->persona_idmatch = (s8)omcid_persona_ids_match(c->persona, c->vendor_id, c->equipment_id);",
+     "c->persona_idmatch = c->persona ? 1 : -1;", PE),
+    ("persona_ids_match_any", "omcid_persona.c", "return ident_pair(vendor, equip, v, e) && ids_hit(p, v, e) ? 1 : 0;", "return 1;", PE),
+    ("persona_doc_no_devices", "omcid_persona.c", "\tdevices_render(rb, lib);",
+     "\trb->array_open(rb->u, \"devices\");\n\trb->array_close(rb->u);", PE),
+    ("persona_owner_bad_unlogged", "omcid_config.c", "\tif (c->persona_bad) {\n\t\tsnprintf(l, sizeof l,", "\tif (0) {\n\t\tsnprintf(l, sizeof l,",
+     PE),
+    ("persona_library_reserved_names", "omcid_library.c",
+     "\t\tif (str_eq(p[i].name, \"auto\") || str_eq(p[i].name, \"generic\"))\n", "\t\tif (0)\n", PE),
+    ("persona_mib_file_loses", "omcid_config.c",
+     "if (omcid_persona_shape(c->persona_seen) && (c->mib_env_file || uci_named))", "if (0)", PE),
+    ("persona_no_tm", "omcid_config.c", "\tif (c->persona && c->id.tm < 0 && c->persona->tm >= 0)",
+     "\tif (0 && c->persona && c->id.tm < 0 && c->persona->tm >= 0)", PE),
+    ("persona_promisc_off", "omcid_persona.c", "memset(r->content, 0, r->clen);", "return false;", PE),
+    ("persona_promisc_no_mds", "omcid_persona.c", "if (mib && m->action != OMCI_ACT_GET)", "if (0)", PE),
+    ("persona_promisc_get_all", "omcid_dispatch.c", "if (keep != mk) {", "if (0) {", PE),
+    ("persona_classes_unregistered", "omcid_mib.c", "\tfor (u32 i = 0; (pc = omcid_persona_class_at(i)) != NULL; i++)",
+     "\tfor (u32 i = 0; 0 && (pc = omcid_persona_class_at(i)) != NULL; i++)", PE),
+    ("persona_router_veip", "omcid_place.c", "u16 pr = omcid_persona_router();", "u16 pr = 0;", PE),
+    ("persona_no_tpid", "omcid_me_vlan.c", "if (omcid_persona_quirk(OMCID_PQ_EVTOCD_TPID_8100)) {", "if (0) {", PE),
+    ("persona_tbl_get_alone", "omcid_table.c",
+     "if (result == OMCI_MR_OK && !req->extended && omcid_persona_quirk(OMCID_PQ_TBL_GET_WITH_OTHERS) &&",
+     "if (0 &&", PE),
+    ("persona_cp_vendor_ident", "omcid_me_equip.c", "if (!omcid_persona_quirk(OMCID_PQ_CP_VENDOR_FROM_MIB))   /* TASKS #687",
+     "if (1)   /* TASKS #687", PE),
+    ("persona_cp_type_checked", "omcid_validate.c",
+     "if ((me->class_id == 5 || me->class_id == 6) && omcid_persona_quirk(OMCID_PQ_CP_TYPE_ANY))", "if (0)", PE),
+    ("persona_sink_ext_vlan_driven", "omcid_me_vlan.c",
+     "if (nd[EV_D_ASSOC] <= 10 && omcid_persona_sink(ev_target[nd[EV_D_ASSOC]])) {", "if (0) {", PE),
+    ("persona_get_values_off", "omcid_persona.c", "memcpy(tmp.data + me->cls->attrs[k].offset, g->v, g->len);", ";", PE),
+    ("persona_me_types_ours", "omcid_me_equip.c", "u32 n = omcid_persona_me_types(buf, cap);", "u32 n = 0;", PE),
+    ("persona_omcc_not_presented", "omcid_me_equip.c", "if (id && id->omcc >= 0)", "if (0)", PE),
+    # W1091 (TASKS #694 / #695): THE loader (omcid_library.c) — the overlay's delta, the schema fence, the fallbacks
+    ("persona_lib_overlay_ignored", "omcid_library.c", "\tif (member(e->over, key, &v)) {\n\t\tif (jv_is_null(v))",
+     "\tif (0 && member(e->over, key, &v)) {\n\t\tif (jv_is_null(v))", PE),
+    ("persona_lib_unknown_field", "omcid_library.c",
+     "\t\tif (!is_text_key(kt) && !in_list(kt, allowed))\n\t\t\treturn fail(c, \"%s: unknown field \\\"%s\\\"\", what, kt);",
+     "\t\tif (0)\n\t\t\treturn false;", PE),
+    ("persona_lib_no_fallback", "omcid_library.c", "\t\tL = attempt(shipped, slen, NULL, 0, tmpl_dir, rd, user, e2, sizeof e2);",
+     "\t\tL = NULL;", PE),
+    ("persona_lib_new_entry_dropped", "omcid_library.c", "\t\t\t\tif (dup)\n\t\t\t\t\tcontinue;\n\t\t\t\te.ship = x;",
+     "\t\t\t\tcontinue;\n\t\t\t\te.ship = x;", PE),
+    ("persona_lib_use_ignored", "omcid_config.c", "\tif (c->lib->use_device) {\n\t\tc->persona_seen =",
+     "\tif (0) {\n\t\tc->persona_seen =", PE),
+    ("persona_lib_cache_by_text", "omcid_library.c", "\t\tif (!memcmp(g_cache[i]->key, key, sizeof key))", "\t\tif (0)", PE),
+    # W1092's dying_gasp rule, now the loader's: absent = on, false only with its evidence
+    ("persona_lib_dying_gasp_default_off", "omcid_library.c", "\tbool b = true;\n\tp->dying_gasp = true;",
+     "\tbool b = true;\n\tp->dying_gasp = false;", PE),
+    ("persona_lib_dying_gasp_src_unchecked", "omcid_library.c", "\tif (!b && !field(e, \"dying_gasp_src\", &v))", "\tif (0)", PE),
+    # TASKS #688 (W1092): the persona's Dying_Gasp property ignored / not published in omcid.json
+    ("persona_dying_gasp_ignored", "omcid_persona.c",
+     "return p ? p->dying_gasp : OMNG_LINE_DYING_GASP_NO_PERSONA;", "return OMNG_LINE_DYING_GASP_NO_PERSONA;", PE),
+    ("persona_doc_no_dying_gasp", "omcid_persona.c", "\trb->boolean(rb->u, \"dying_gasp\", omcid_persona_dying_gasp_of(p));\n",
+     "\t(void)omcid_persona_dying_gasp_of;\n", PE),
+    # TASKS #689 (W1066): THE DEFAULT POLICY (omcid_persona.h; omcid_accept.c; omcid_test_accept.c) — each rule off in turn
+    ("accept_off", "omcid_accept.c",
+     "\tif (omcid_persona_replaces_policy() || !mib || !m || !rsp || !rsp->clen)\n\t\treturn false;\n\tres",
+     "\treturn false;\n\tres", AC),
+    ("accept_no_mds", "omcid_accept.c", "\tmib_data_sync_bump(mib);   /* a request answered done counts", "\t;   /*", AC),
+    ("accept_identity_stored", "omcid_accept.c", "return cls == 2 || cls == 7 || cls == 256 || cls == 257;", "return cls == 2;", AC),
+    ("accept_held_not_read", "omcid_accept.c", "\t\t\t\tmemcpy(rsp->content + off, e->me.data + at->offset, at->size);",
+     "\t\t\t\t;", AC),
+    ("accept_held_kept", "omcid_accept.c", "e->held &= (u16)~get_be16(m->content);", "e->held &= 0xffffu;", AC),
+    ("accept_rows_dropped", "omcid_accept.c", "\tif (len > ACC_ROW_MAX)\n\t\treturn;", "\tif (1)\n\t\treturn;", AC),
+    ("accept_raw_not_read", "omcid_accept.c", "if (e->raw[i].mask == mask && mask) {", "if (0) {", AC),
+    ("accept_not_reset", "omcid_mib.c", "\t\t\tomcid_accept_reset();   /* TASKS #689", "\t\t\t;   /* TASKS #689", AC),
+    ("accept_not_served", "omcid_dispatch.c", "if (olt && !me && omcid_accept_serve(ctx, mib, &m, &r)) {", "if (0) {", AC),
+    ("accept_cli_frames", "omcid_dispatch.c", "g_olt_msg = olt ? &m : NULL;   /* (TASKS #687)", "g_olt_msg = &m;   /* (TASKS #687)", AC),
+    ("accept_unbounded", "omcid_accept.c", "\tg_full++;\n\treturn NULL;", "\tg_full++;\n\treturn &g_acc[0];", AC),
+    # W1071: the record's last_s and its cap (the Connection assistant reads the current set-up's entries by last_s)
+    ("accept_note_unstamped", "omcid_persona.c", "\t\t\tg_note[i].last_s = now;\n", "\t\t\t;\n", AC),
+    ("accept_note_frozen_at_cap", "omcid_persona.c", "\telse {\n\t\t/* W1071: full",
+     "\telse if (1)\n\t\treturn;\n\telse {\n\t\t/* W1071: full", AC),
+    # W1079: which identity selects which answer rule (Q3), coherence (Q1), the resource refusal (Q2) — omcid_test_mode.c
+    # (TASKS #707: the stick's own serial selects no device — the serial in use, wherever it is, names the maker's stack)
+    ("mode_env_serial_skipped", "omcid_config.c", "\t\t\t\teget(io, src[i], raw, sizeof raw);", "\t\t\t\traw[0] = 0;", MD),
+    ("mode_factory_fallback_dropped", "omcid_config.c", "{ \"gpon.onu.nSerial\", \"nSerial\", \"gSerial\" };",
+     "{ \"gpon.onu.nSerial\", \"nSerial\", \"\" };", MD),
+    # W1091: the loader reads ma5671a_own's `accept: strict` (the compiled table's row until W1091)
+    ("mode_own_lenient", "omcid_library.c", "\t\tif (!word_of(c, v, ACC, \"accept\", &w))\n\t\t\treturn false;\n\t\tp->accept = (u8)w;",
+     "\t\tif (!word_of(c, v, ACC, \"accept\", &w))\n\t\t\treturn false;\n\t\tp->accept = w == OMCID_PA_STRICT ? OMCID_PA_PROMISC : (u8)w;", MD),
+    ("mode_answer_set_aside", "omcid_config.c", "if (omcid_persona_shape(c->persona_seen) && (c->mib_env_file || uci_named))",
+     "if (c->persona_seen && (c->mib_env_file || uci_named))", MD),
+    ("mode_answer_template", "omcid_config.c", "} else if (omcid_persona_shape(c->persona)) {", "} else if (c->persona) {", MD),
+    ("mode_answer_layout_dropped", "omcid_config.c",
+     "(named in persona_ignored) */\n\tif (omcid_persona_shape(c->persona)) {",
+     "(named in persona_ignored) */\n\tif (c->persona) {", MD),
+    ("mode_probe_not_faked", "omcid_accept.c", "\tif (is_probe(m->action))\n\t\treturn fake_probe(mib, m, rsp, res);",
+     "\tif (is_probe(m->action))\n\t\treturn false;", MD),
+    ("mode_probe_row_ignored", "omcid_accept.c", "\tif ((row = omcid_persona_refusal(m->class_id, m->action)) != NULL)\n",
+     "\tif ((row = omcid_persona_refusal(m->class_id, m->action)) != NULL && 0)\n", MD),
+    # W1091: the refusal rows and the class sets are the STOCK ONT's (the device / the stack in force) — each rule off in turn
+    ("mode_known_ignored", "omcid_persona.c", "\treturn in_sorted(k->known, k->nknown, cls) ||", "\treturn 1 ||", MD),
+    ("mode_stack_unselected", "omcid_config.c", "\t\tc->stack = omcid_persona_stack_of(c->serial_prefix);",
+     "\t\tc->stack = NULL;", MD),
+    # TASKS #707: the stack's OMCC version (Huawei's 0x85) — read, presented after the device's, never over the owner's
+    ("mode_stack_omcc_unread", "omcid_library.c", "\t\t\tif (apply)\n\t\t\t\tp->omcc = (int)i64;",
+     "\t\t\tif (0)\n\t\t\t\tp->omcc = (int)i64;", MD),
+    ("mode_stack_omcc_not_presented", "omcid_config.c", "\t\t} else if (c->stack && c->stack->omcc >= 0) {",
+     "\t\t} else if (0) {", MD),
+    ("mode_stack_omcc_over_device", "omcid_config.c", "\t\tif (c->persona && c->persona->omcc >= 0) {",
+     "\t\tif (0) {", MD),
+    ("mode_stack_omcc_over_owner", "omcid_config.c", "\tc->omcc_by = OMCID_OMCC_BY_RUN;\n\tif (c->omcc_src == OMCID_SRC_DEFAULT) {",
+     "\tc->omcc_by = OMCID_OMCC_BY_RUN;\n\tif (1) {", MD),
+    ("mode_omcc_refused_not_as_empty", "omcid_config.c",
+     "\tc->omcc_by = OMCID_OMCC_BY_RUN;\n\tif (c->omcc_src == OMCID_SRC_DEFAULT) {",
+     "\tc->omcc_by = OMCID_OMCC_BY_RUN;\n\tif (c->omcc_src == OMCID_SRC_DEFAULT && !c->omcc_bad) {", MD),
+    ("mode_stack_rows_ignored", "omcid_persona.c", "\tconst struct omcid_persona *const two[2] = { g_p, g_s };\n\tif (action >= 32)",
+     "\tconst struct omcid_persona *const two[2] = { g_p, NULL };\n\tif (action >= 32)", MD),
+    ("mode_defaults_dropped", "omcid_accept.c", "\t\tmemcpy(tmp.data, lc->def, sizeof tmp.data);", "\t\t;", MD),
+    ("mode_layout_dropped", "omcid_accept.c", "\tif (!tmp.cls && lc && lc->cls.attrs)\n\t\ttmp.cls = &lc->cls;",
+     "\tif (0)\n\t\ttmp.cls = &lc->cls;", MD),
+    ("mode_oem_result_dropped", "omcid_accept.c", "\trsp->content[0] = (u8)r->result;\n\treturn true;", "\treturn false;", MD),
+    ("mode_write_unknown_stored", "omcid_accept.c", "\t\tif (!omcid_persona_known(m->class_id))\n\t\t\treturn false;\n\t}",
+     "\t\tif (0)\n\t\t\treturn false;\n\t}", MD),
+    ("mode_provisional_applied", "omcid_library.c",
+     "\t*apply = w != OMCID_PEV_PROVISIONAL || applied_by_overlay(c, pname);", "\t*apply = true;", MD),
+    ("mode_default_device_replaces", "omcid_persona.c",
+     "bool omcid_persona_replaces_policy(void) { return g_p && g_p->accept != OMCID_PA_DEFAULT; }",
+     "bool omcid_persona_replaces_policy(void) { return g_p != NULL; }", MD),
+    ("mode_probe_unrecorded", "omcid_accept.c", "\t}\n\tomcid_persona_note(m, res);\n\treturn true;\n}\n\n/* -----",
+     "\t}\n\treturn true;\n}\n\n/* -----", MD),
+    ("mode_probe_mask_uncut", "omcid_accept.c", "set_be16(cc, get_be16(m->content) & keep);",
+     "set_be16(cc, get_be16(m->content));", MD),
+    ("mode_probe_test_refused", "omcid_accept.c",
+     "\tif (m->action == OMCI_ACT_TEST || (!tmp.cls && m->action == OMCI_ACT_GET_NEXT))",
+     "\tif (m->action == OMCI_ACT_TEST)\n\t\treturn false;\n\tif (!tmp.cls && m->action == OMCI_ACT_GET_NEXT)", MD),
+    ("mode_set_get_incoherent", "omcid_accept.c", "if (e->kind != ACC_CREATED && e->kind != ACC_CONFIGURED)",
+     "if (e->kind != ACC_CREATED)", MD),
+    ("mode_res_unmarked", "omcid_api_gem.c",
+     "\t\tint rc = ctx->dev_issue(ctx, cmd, data, size);\n\t\tif (rc < 0)\n\t\t\tomcid_resource_mark(OMCID_RES_DRIVER);",
+     "\t\tint rc = ctx->dev_issue(ctx, cmd, data, size);\n\t\tif (rc < 0)\n\t\t\t;", MD),
+    ("mode_res_mem_unmarked", "omcid_rows.c", "\tomcid_resource_mark(OMCID_RES_MEMORY);", "\t;", MD),
+    ("mode_res_answered_done", "omcid_persona.c",
+     "\t\trefusal(m, r->content[0], cause);\n\t\tif (!g_p || g_p->accept != OMCID_PA_PROMISC)",
+     "\t\trefusal(m, r->content[0], cause);\n\t\tif (0)", MD),
+    ("mode_res_promisc_refused", "omcid_persona.c",
+     "\t\trefusal(m, r->content[0], cause);\n\t\tif (!g_p || g_p->accept != OMCID_PA_PROMISC)",
+     "\t\trefusal(m, r->content[0], cause);\n\t\tif (1)", MD),
+    ("mode_res_unrecorded", "omcid_persona.c", "\t\trefusal(m, r->content[0], cause);\n", "\t\t;\n", MD),
+    ("mode_res_not_begun", "omcid_dispatch.c", "\tomcid_resource_begin();        /* W1079", "\t;        /* W1079", MD),
+    # W1150: the TV document's derivations — a line without multicast reads nothing; the codes, offsets and modes it words;
+    # the reader's cadence; the multicast core's output-only state (report time, leaves, *any* not a source); its bound
+    # (the tick's `mc &&` before the counter read is not a mutant: ctr_read reads only multicast services' GEM ports and the LAN
+    #  total only when it found one — the same guard twice, so removing either is equivalent; the service test is the one below)
+    ("tv_unicast_as_tv", "omcid_tv.c", "static bool tv_svc(const struct omcid_pl_svc *s) { return s->mc && !s->video; }",
+     "static bool tv_svc(const struct omcid_pl_svc *s) { return !s->video; }", TV),
+    ("tv_ds_action_order", "omcid_tv.c", '{ "as_sent", "strip_tag", "add_tag",', '{ "strip_tag", "as_sent", "add_tag",', TV),
+    ("tv_acl_first_offset", "omcid_tv.c", '\t\tip4_json(rb, "first", p0 + 10);', '\t\tip4_json(rb, "first", p0 + 6);', TV),
+    ("tv_cadence_ignores_reader", "omcid_tv.c", "\tevery = T.watched ? TV_READ_WATCHED_MS : TV_READ_IDLE_MS;",
+     "\tevery = TV_READ_IDLE_MS;", TV),
+    ("tv_ubus_marks_no_reader", "omcid_tv.c", "\tT.watched = true;\n\tT.watch_ms = T.now_ms;", "\tT.watched = false;\n\tT.watch_ms = T.now_ms;", TV),
+    ("tv_mode_swapped", "omcid_tv.c", '"mode", g->exclude ? "exclude" : "include"', '"mode", g->exclude ? "include" : "exclude"', TV),
+    ("tv_present_always", "omcid_tv.c", '\t\trb->boolean(rb->u, "present", nmc > 0);', '\t\trb->boolean(rb->u, "present", true);', TV),
+    ("mcc_report_time_kept", "omcid_mcc.c", "\tg->report_ms = omci_mcc_now_ms();   /* W1150 (output only) */", "\t;", TV),
+    ("mcc_leaves_uncounted", "omcid_mcc.c", "\t\t\tg_mcc_st.leaves++;", "\t\t\t;", TV),
+    ("mcc_any_as_source", "omcid_mcc.c", "\t\t\t\t\tif (ip_is_any(e->sa))\n\t\t\t\t\t\tcontinue;", "\t\t\t\t\tif (0)\n\t\t\t\t\t\tcontinue;", TV),
 ]
 
 
@@ -944,8 +1316,12 @@ def main():
     a = ap.parse_args()
     a.top = os.path.abspath(a.top)
     if a.list:
-        for m in MUTANTS:
-            print("%-26s %-16s %s" % (m[0], m[1], m[4]))
+        try:
+            for m in MUTANTS:
+                print("%-26s %-16s %s" % (m[0], m[1], m[4]))
+            sys.stdout.flush()
+        except BrokenPipeError:   # `--list | head`: the reader left; not an error of the list (W1135)
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
     only = set(x for x in a.only.split(",") if x)
     muts = [m for m in MUTANTS if not only or m[0] in only]

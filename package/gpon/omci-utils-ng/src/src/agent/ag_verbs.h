@@ -24,7 +24,14 @@ static const struct ag_opt AGO_events[] = {
 static const struct ag_opt AGO_trace[] = {
 	{ "--since", AGO_U32, 0, 0 },
 	{ "--last", AGO_U32, 1, 0 },
+	{ "--from-ms", AGO_STR, 0, 0 },
 	{ "--wait", AGO_U32, 0, 25 },
+};
+static const struct ag_opt AGO_live[] = {
+	{ "--since", AGO_U32, 0, 0 },
+	{ "--last", AGO_U32, 1, 1440 },
+	{ "--from-ms", AGO_STR, 0, 0 },
+	{ "--metrics", AGO_STR, 0, 0 },
 };
 static const struct ag_opt AGO_get[] = {
 	{ "--read-clears", AGO_FLAG, 0, 0 },
@@ -120,12 +127,54 @@ static const struct ag_read AG_READS[] = {
 	{ "logread", "/sbin/logread", NULL, AGR_logread, ARRAY_LEN(AGR_logread) },
 };
 
+/* the status documents (status_schema_v1.json tools + _doc.json src; TASKS #702 item 1): get doc:NAME takes the help doc.NAME
+ * topic's name; file = its file under /var/run/omci-ng without .json (NULL: no such file — src says where it comes from) */
+struct ag_doc { const char *name, *file, *src; };
+static const struct ag_doc AG_DOCS[] = {
+	{ "cred_change", "cred_change", "/var/run/omci-ng/cred_change.json" },
+	{ "monitor", "monitor", "/var/run/omci-ng/monitor.json" },
+	{ "sfp_i2c", "sfp_i2c", "/var/run/omci-ng/sfp_i2c.json" },
+	{ "omci_ngd", "ngd", "/var/run/omci-ng/ngd.json" },
+	{ "ngd_events", "events", "/var/run/omci-ng/events.json" },
+	{ "live", "live_now", "/var/run/omci-ng/live_now.json" },
+	{ "live_slow", NULL, "omng agent live (ubus call omci_ngd live, watch false)" },
+	{ "live_inv", "live_inv", "/var/run/omci-ng/live_inv.json" },
+	{ "qos_hw", NULL, "omng qos_hw --json" },
+	{ "vlan_hw", NULL, "omng vlan_hw --json" },
+	{ "slot_inspect", NULL, "omng slot_inspect /dev/mtdN --json" },
+	{ "uboot_inspect", NULL, "omng uboot_inspect --json" },
+	{ "mib", "mib", "/var/run/omci-ng/mib.json" },
+	{ "qos_prov", NULL, "omci_qos_prov --json" },
+	{ "us_grant", NULL, "omng us_grant --json" },
+	{ "mgmt_probe", NULL, "omng mgmt_probe --json" },
+	{ "flash_health", NULL, "omng flash_health --json" },
+	{ "flash_test", "flash_test", "/var/run/omci-ng/flash_test.json" },
+	{ "flash_map", "flash_map", "/var/run/omci-ng/flash_map.json" },
+	{ "service_map", "service_map", "/var/run/omci-ng/service_map.json" },
+	{ "tv", "tv", "/var/run/omci-ng/tv.json" },
+	{ "slot_verify", NULL, "/var/run/omci-ng/slot_verify.SLOT.json" },
+	{ "omcid", "omcid", "/var/run/omci-ng/omcid.json" },
+	{ "omci_stats", "omci_stats", "/var/run/omci-ng/omci_stats.json" },
+	{ "olt_requests", "olt_requests", "/var/run/omci-ng/olt_requests.json" },
+	{ "unit_env", NULL, "omng unit_env plan --json" },
+	{ "unit_env_vars", NULL, "omng unit_env plan --json" },
+	{ "unit_env_reset", "unit_env_reset", "/var/run/omci-ng/unit_env_reset.json" },
+	{ "unit_env_envtest", "unit_env_envtest", "/var/run/omci-ng/unit_env_envtest.json" },
+	{ "unit_env_calgate", NULL, "omng unit_env calgate --json" },
+	{ "stick_id", NULL, "omng stick_id --json" },
+	{ "boot", "boot", "/var/run/omci-ng/boot.json" },
+	{ "assist", NULL, "omci_assist --json" },
+	{ "agent", "agent", "/var/run/omci-ng/agent.json" },
+	{ "drops", "drops", "/var/run/omci-ng/drops.json" },
+};
+
 static const struct ag_verb VERBS[] = {
 	{ "help", "[TOPIC[,TOPIC...]] [--all] [--json]", false, false, false, AGO_help, ARRAY_LEN(AGO_help) },
 	{ "status", "[--json]", false, false, false, NULL, 0 },
 	{ "state", "[--full] [--json]", false, false, false, AGO_state, ARRAY_LEN(AGO_state) },
 	{ "events", "[--since C] [--wait S] [--kinds K,...] [--max N] [--json]", false, false, false, AGO_events, ARRAY_LEN(AGO_events) },
-	{ "trace", "[--since C] [--last N] [--wait S] [--json]", false, false, false, AGO_trace, ARRAY_LEN(AGO_trace) },
+	{ "trace", "[--since C] [--last N] [--from-ms MS] [--wait S] [--json]", false, false, false, AGO_trace, ARRAY_LEN(AGO_trace) },
+	{ "live", "[--since C] [--last N] [--from-ms MS] [--metrics LIST] [--json]", false, false, false, AGO_live, ARRAY_LEN(AGO_live) },
 	{ "get", "TARGET... [--read-clears] [--reveal] [--json]", false, false, false, AGO_get, ARRAY_LEN(AGO_get) },
 	{ "history", "[--last N] [--id EID] [--json]", false, false, false, AGO_history, ARRAY_LEN(AGO_history) },
 	{ "report", "[--wait S] [--json]", false, false, false, AGO_report, ARRAY_LEN(AGO_report) },
@@ -133,14 +182,14 @@ static const struct ag_verb VERBS[] = {
 	{ "inspect", "-- PROGRAM ARGS... [--timeout S] [--json]", false, false, false, AGO_inspect, ARRAY_LEN(AGO_inspect) },
 	{ "try", "CHANGE... [--dry-run] [--revert-after S] [--permanent] [--keep-if-held] [--across-reboot] [--heartbeat S] [--join EID] [--note TEXT] [--i-understand] [--accept-one-way=DOOR] [--json]", true, false, true, NULL, 0 },
 	{ "confirm", "[EID] [--json]", true, false, true, NULL, 0 },
-	{ "revert", "[EID] [--force] [--why TEXT] [--json]", true, false, true, NULL, 0 },
+	{ "revert", "[EID] [--force] [--why TEXT] [--i-understand] [--json]", true, false, true, NULL, 0 },
 	{ "extend", "[EID] --by S [--json]", true, false, true, NULL, 0 },
 	{ "do", "reregister|restart:SERVICE|reboot [--why TEXT] [--i-understand] [--json]", true, false, true, NULL, 0 },
 	{ "run", "[--why TEXT] [--timeout S] [--accept-one-way=DOOR] [--json] -- COMMAND ARGS...", true, false, true, NULL, 0 },
 	{ "timer", "[--json]", false, true, false, NULL, 0 },
 	{ "boot", "[--json]", false, true, false, NULL, 0 },
 	{ "off", "[--json]", false, true, false, NULL, 0 },
-	{ "close", "revert timer|switch, or keep timer [--why TEXT] [--json]", false, true, true, NULL, 0 },
+	{ "close", "revert timer|switch, or keep timer [--why TEXT] [--trigger deadline|refused|disabled] [--json]", false, true, true, NULL, 0 },
 	{ "fingerprint", "[--json]", false, true, false, NULL, 0 },
 	{ "auth", "[--json]", false, true, false, NULL, 0 },
 	{ "idle", "[--json]", false, true, false, NULL, 0 },

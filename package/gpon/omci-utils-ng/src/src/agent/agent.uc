@@ -156,8 +156,25 @@ const RUN_SAVE = [
 	[ 'config', '(^|[ /])uci .*(commit|import|batch)', 'uci commit / import / batch (a configuration file)' ],
 	[ 'cancel', 'unit_env reset .*--go', 'omng unit_env reset --go (the reset waits for the next start: until then revert cancels it)' ]
 ];
+// WHAT THE OWNER IS TOLD (TASKS #678, user 2026-11-02): every refusal that needs the owner's consent answers, in this order, "ask the
+// owner" (ask_owner below), then ONE plain sentence for the owner from this table — what will happen, and why it cannot be undone or
+// why the operator may lock the line — and only then the flag that passes it. A row per door (goi_config, uboot, slot, wipe: the
+// --accept-one-way doors of try, its dry run and run) and per limit of the attempt rule (fixes.uc attempt_gate: accepted,
+// refused, cooldown — the --i-understand of try, do and revert). The copy-paste prompt carries no rule: the API says it when it
+// matters. Plain words for a person who knows nothing of GPON (the agent repeats them)
+const ASK = {
+	goi_config: 'this rewrites the laser calibration, which exists only on this module: a wrong value stops the laser, and only the old value kept by this trial can bring it back',
+	uboot: 'this rewrites the boot loader itself: if the write fails or the new one does not start, the module never starts again until someone connects a serial cable to it',
+	slot: 'this changes which firmware the module starts, or whether it starts one at all: if that firmware does not start, nothing can undo it without a serial cable',
+	wipe: 'this erases every setting of the module, with the saved old values that undo every other change: nothing can be restored afterwards',
+	accepted: 'the module has already re-registered with the operator several times today: each time cuts the connection for a moment, and a line that keeps doing it can look faulty to the operator',
+	refused: 'the operator has already refused this module more than once today, and some operators block a line after three refused attempts until a technician unblocks it',
+	cooldown: 'the operator has not finished with the last re-registration yet, and coming back before it has can make it hold the line for several more minutes'
+};
 // </door table>
 // the credentials (D38's cloning values) and the calibration: their VALUES never reach history.jsonl or agent.json
+// what the router's own frames meet (TASKS #692, W1090): a trial changing one of these is judged by the service too (ag_timer.c)
+const ROUTER_SIDE = { 'uci:gpon.onu.uvlan': true, 'uci:gpon.onu.tvlan': true, 'uci:gpon.onu.mgmt_vlan': true };
 const CRED = { 'uci:gpon.onu.nSerial': true, 'uci:gpon.onu.ploam_password': true, 'uci:gpon.onu.omci_loid': true,
 	'uci:gpon.onu.omci_lpwd': true, 'uci:gpon.ploam.nPassword': true, 'env:nSerial': true, 'env:nPassword': true,
 	'env:omci_loid': true, 'env:omci_lpwd': true, 'env:goi_config': true, 'env:sfp_a2_info': true };
@@ -176,23 +193,23 @@ const NO_STOP = { omci_agent: true };
 const OPTS = {
 	try: { accept: [ 'goi_config' ], flags: [ 'dry-run', 'permanent', 'keep-if-held', 'across-reboot', 'i-understand' ], values: [ 'revert-after', 'heartbeat', 'join', 'note' ] },
 	confirm: { accept: [  ], flags: [  ], values: [  ] },
-	revert: { accept: [  ], flags: [ 'force' ], values: [ 'why' ] },
+	revert: { accept: [  ], flags: [ 'force', 'i-understand' ], values: [ 'why' ] },
 	extend: { accept: [  ], flags: [  ], values: [ 'by' ] },
 	do: { accept: [  ], flags: [ 'i-understand' ], values: [ 'why' ] },
 	run: { accept: [ 'goi_config', 'uboot', 'slot', 'wipe' ], flags: [  ], values: [ 'why', 'timeout' ] },
-	close: { accept: [  ], flags: [  ], values: [ 'why' ] },
+	close: { accept: [  ], flags: [  ], values: [ 'why', 'trigger' ] },
 	doc: { accept: [  ], flags: [  ], values: [  ] },
 };
 // each write verb's reply members (its `out` line + the envelope ok code error rc; a nested object's / list item's members):
 // reply() refuses to answer with a member this table lacks (rc 6 internal) — the reference documents every member
 const OUT = {
-	try: { attempts_24h: true, changes: [ 'also', 'door', 'effect', 'from', 'note', 'olt_visible', 'owner', 'target', 'to' ], costs: [ 'counted', 'host_link', 'reregistrations', 'verdict', 'why' ], errors: true, id: true, needs: true, needs_reboot: true, revert_costs: true, trial: [ 'across_reboot', 'heartbeat_s', 'keep_if_held', 'revert_in_s' ], warning: true },
+	try: { ask: true, attempts_24h: true, changes: [ 'also', 'door', 'effect', 'from', 'note', 'olt_visible', 'owner', 'target', 'to' ], costs: [ 'counted', 'host_link', 'reregistrations', 'verdict', 'why' ], errors: true, id: true, limit: true, needs: true, needs_reboot: true, retry_in_s: true, revert_costs: true, trial: [ 'across_reboot', 'heartbeat_s', 'keep_if_held', 'revert_in_s' ], warning: true },
 	confirm: { id: true },
-	revert: { failed: [ 'target', 'why' ], id: true, kept: [ 'target', 'why' ], restarted: true, restored: [ 'from', 'target', 'to' ] },
+	revert: { attempts_24h: true, failed: [ 'target', 'why' ], id: true, kept: [ 'target', 'why' ], limit: true, restarted: true, restored: [ 'from', 'target', 'to' ], retry_in_s: true },
 	extend: { id: true, revert_in_s: true, warning: true },
-	do: { action: true, attempts_24h: true, id: true, warning: true },
+	do: { action: true, attempts_24h: true, id: true, limit: true, retry_in_s: true, warning: true },
 	run: { doors: true, duration_ms: true, exit: true, id: true, needs: true, revertible: true, saved: true, stderr_tail: true, stdout_tail: true, warning: true },
-	close: { failed: [ 'target', 'why' ], id: true, kept: [ 'target', 'why' ], restarted: true, restored: [ 'from', 'target', 'to' ] },
+	close: { attempts_24h: true, failed: [ 'target', 'why' ], id: true, kept: [ 'target', 'why' ], limit: true, restarted: true, restored: [ 'from', 'target', 'to' ], retry_in_s: true },
 	doc: {  },
 };
 // </generated verbs>
@@ -207,7 +224,6 @@ const A = {
 	run: ROOT + '/var/run/omci-ng',
 	doc: ROOT + '/var/run/omci-ng/agent.json',
 	verdict: ROOT + '/var/run/omci-ng/agent.verdict',
-	ram_old: ROOT + '/var/run/omci-ng/agent.old',
 	init: ROOT + '/etc/init.d/omci_agent',
 	uptime: ROOT + '/proc/uptime',
 	boot_id: ROOT + '/proc/sys/kernel/random/boot_id',
@@ -216,6 +232,10 @@ const A = {
 	proc: ROOT + '/proc',
 	config_onu: ROOT + '/usr/sbin/config_onu',
 	fw_setenv: ROOT + '/usr/sbin/fw_setenv',
+	// W1091 (TASKS #695): the persona overlay omcid reads at every configuration load (omcid_library.h), and THE loader that
+	// checks one before it is written (`omcid --check-persona FILE`); OMNG_AGENT_OMCID: a test's stand-in
+	overlay: ROOT + '/etc/omci-ng/persona_overlay.json',
+	omcid: getenv('OMNG_AGENT_OMCID') ?? (ROOT + '/usr/sbin/omcid'),
 	// the reboot (omng reboot_unit, the ONE reboot mechanism); OMNG_AGENT_REBOOT: a test's stand-in (a sandbox must never reach
 	// a real reboot — qemu-user falls back to the HOST for a program missing from the box, 2026-10-14)
 	reboot_unit: getenv('OMNG_AGENT_REBOOT') ?? SELF
@@ -327,7 +347,7 @@ function shown(target, v) {
 		return '(hidden)';
 	const t = (type(v) == 'array') ? sprintf('%J', v) : '' + v;
 	// a file's text (it may hold a credential: /etc/config/gpon) and any long value: its size only
-	if (substr('' + target, 0, 5) == 'file:' || length(t) > 120)
+	if (substr('' + target, 0, 5) == 'file:' || substr('' + target, 0, 8) == 'persona:' || length(t) > 120)
 		return sprintf('(%d bytes)', length(t));
 	return t;
 }
@@ -370,9 +390,9 @@ function costs_of(changes, line, permanent) {
 		push(why, 'no light reaches the module: the line cannot reach O5 during the trial, so the trial ends undecided');
 	}
 	if (rr)
-		push(why, sees ? sprintf('the OLT sees the re-registration: it counts against the daily limit (%s)', permanent ?
+		push(why, sees ? sprintf('the OLT sees the re-registration: it counts under the attempt limits, help safety (%s)', permanent ?
 			'the apply' : 'the apply, and the automatic revert unless you confirm') :
-			'the line is in O1: the OLT cannot see a re-registration now, so none counts against the daily limit');
+			'the line is in O1: the OLT cannot see a re-registration now, so none counts under the attempt limits');
 	return { reregistrations: rr ? (permanent ? 1 : 2) : 0, counted: rr && sees, verdict: verdict, host_link: null, why: why };
 }
 
@@ -569,8 +589,9 @@ function view_of(c) {
 }
 
 // the verdict a CLOSED experiment keeps: the timer's last one; `pending` (or none: the timer never judged) becomes `undecided` —
-// the trial ended before the line showed a result — and a trial whose every change has effect `none` (an option no program
-// reads) is `no-effect`. `pending` is a word for an open trial only.
+// the trial ended before the line showed a result —, `settling` becomes `too-short` (TASKS #712: it ended while the change's
+// re-registration was still settling: too short to judge, never worse), and a trial whose every change has effect `none` (an
+// option no program reads) is `no-effect`. `pending` and `settling` are words for an open trial only.
 function final_verdict(e) {
 	if (e.kind == 'run')
 		return null;                                    // (a command is no trial: the timer never judged it)
@@ -578,7 +599,7 @@ function final_verdict(e) {
 	if (length(chs) && !length(filter(chs, (c) => c.effect != 'none')))
 		return 'no-effect';
 	const v = trim(fs.readfile(A.verdict) ?? '');
-	return (v == '' || v == 'pending') ? 'undecided' : v;
+	return (v == '' || v == 'pending') ? 'undecided' : (v == 'settling') ? 'too-short' : v;
 }
 
 // this boot's id, as history and the events name it (8 characters)
@@ -615,8 +636,6 @@ function prune_old(keep) {
 		if (type(e) == 'object' && length(filter(e.changes ?? [], (c) => c.target == 'env:goi_config')))
 			continue;
 		used -= (fs.stat(A.old + '/' + f) ?? { size: 0 }).size;
-		for (let c in (type(e) == 'object' ? e.changes ?? [] : []))
-			if (c.old_file) fs.unlink(c.old_file);
 		fs.unlink(A.old + '/' + f);
 	}
 }
@@ -683,19 +702,29 @@ function render_doc() {
 
 // ---------------------------------------------------------------------------------------------- changes: parse
 function parse_change(s, k) {
-	const i = index(s, '=');
+	// W1091 (TASKS #695): `persona:FILE` (no `=`: a path may hold one) = the persona overlay FILE, checked by omcid's own loader
+	// and written as /etc/omci-ng/persona_overlay.json; `persona:` alone = the overlay removed
+	const pers = substr(s, 0, 8) == 'persona:';
+	const i = pers ? 7 : index(s, '=');
 	if (i < 1)
 		refuse(2, 'usage', sprintf('"%s" is not a change (TARGET=VALUE, e.g. uci:gpon.onu.omcc_version=160)', s));
-	let lhs = substr(s, 0, i), val = substr(s, i + 1), op = 'set';
+	let lhs = pers ? 'persona:overlay' : substr(s, 0, i), val = substr(s, i + 1), op = 'set';
 	const last = substr(lhs, -1);
-	if (last == '+' || last == '-') {
+	if (!pers && (last == '+' || last == '-')) {
 		op = (last == '+') ? 'list-add' : 'list-del';
 		lhs = substr(lhs, 0, -1);
 	}
-	const m = match(lhs, /^(uci|env|service):(.+)$/);
+	const m = match(lhs, /^(uci|env|service|persona):(.+)$/);
 	if (!m)
-		refuse(2, 'usage', sprintf('"%s": a change targets uci:, env: or service:', s));
+		refuse(2, 'usage', sprintf('"%s": a change targets uci:, env:, service: or persona:', s));
 	const c = { k: k, target: lhs, kind: m[1], op: (op == 'set' && val == '') ? 'delete' : op };
+	if (c.kind == 'persona') {
+		if (val != '' && substr(val, 0, 1) != '/')
+			refuse(2, 'usage', sprintf('"%s": persona:FILE takes an absolute path (persona: alone removes the overlay)', s));
+		c.src = (val == '') ? null : val;
+		c.op = 'set';
+		return c;
+	}
 	if (c.kind == 'uci') {
 		const u = match(m[2], /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$/);
 		if (!u)
@@ -1011,14 +1040,33 @@ function key_refusals(changes) {
 	return r.refused;
 }
 
-// a door that a trial cannot hold, on try: the refusal (rc 6) naming the run command — the only route, when the user asks
+// THE OWNER'S CONSENT, in the order TASKS #678 fixed: ask the owner; the owner's sentence (the door table's ASK, a row per door or
+// limit; detail = what this call found, in a parenthesis); only then the flag (how: the words after "Only if they agree, "). keys:
+// one or more ASK rows. Every refusal needing consent (try / dry run / run doors, the attempt rule's limits) is worded here
+function ask_owner(keys, detail, how) {
+	const why = join('; and ', map(keys, (k) => ASK[k]));
+	return sprintf('Ask the owner first. Tell them: %s%s. Only if they agree, %s.', why, detail ? ' (' + detail + ')' : '', how);
+}
+
+// the attempt rule's refusal (fixes.uc attempt_gate's limit) for an AI reader: the owner's question, then --i-understand; the
+// cool-down also says how long waiting takes
+function attempt_ask(g) {
+	if (g.limit == 'cooldown')
+		return ask_owner([ 'cooldown' ], sprintf('its outcome is not known yet; waiting %d s needs no one', g.retry_in_s),
+			sprintf('pass --i-understand; otherwise call again in %d s', g.retry_in_s));
+	if (g.limit == 'refused')
+		return ask_owner([ 'refused' ], sprintf('%d re-registrations refused by the operator in the last 24 hours', g.refused),
+			'pass --i-understand');
+	return ask_owner([ 'accepted' ], sprintf('%d re-registrations in the last 24 hours', g.accepted + g.pending + g.unknown), 'pass --i-understand');
+}
+
+// a door that a trial cannot hold, on try: the refusal (rc 6) naming the run command — the only route, when the owner agrees
 function not_trial(c, why) {
 	const how = (c.kind == 'env') ? sprintf('omng agent run --accept-one-way=%s -- fw_setenv %s%s', c.door, c.name,
 		(c.new == null) ? '' : ' ' + q(c.new)) : sprintf('omng agent run --accept-one-way=%s -- COMMAND', c.door);
 	c.note = sprintf('not a trial: %s (one-way door %s, through run only)', why ?? DOORS[c.door].what, c.door);
-	return sprintf('%s: %s — a trial cannot hold it: no revert would run after it%s. Only when the user asks for it, and is near ' +
-		'the module: %s', c.target, why ?? DOORS[c.door].what, (c.door == 'slot') ? ', and the agent API has no slot features' : '',
-		how);
+	return ask_owner([ c.door ], sprintf('%s: %s', c.target, why ?? DOORS[c.door].what), sprintf('and with the owner near the module: ' +
+		'%s — a trial cannot hold it: no revert would run after it%s', how, (c.door == 'slot') ? ', and the agent API has no slot features' : ''));
 }
 
 // every change's old value, effect and checks (nothing written): the plan; doors and checker refusals collected. A uci route of
@@ -1104,6 +1152,40 @@ function plan(changes, accept) {
 				continue;
 			}
 		}
+		else if (c.kind == 'persona') {
+			// W1091 (TASKS #695): THE loader checks the file first (`omcid --check-persona`: the schema fence, the overlay over
+			// the shipped library) — a file it refuses writes nothing, and its sentence is the error. Applied by omcid's reload:
+			// the OLT is answered by other rules, so the line re-registers (effect reregister)
+			c.old = fs.readfile(A.overlay);
+			c.effect = 'reregister';
+			c.owner = 'omcid';
+			if (c.src == null) {
+				c.new = null;
+				c.note = 'the persona overlay removed: omcid answers by its shipped device profiles again';
+			}
+			else {
+				const txt = fs.readfile(c.src);
+				if (txt == null || length(txt) > 32768) {
+					push(errors, sprintf('%s: %s %s', c.target, c.src, (txt == null) ? 'cannot be read' : 'is larger than 32 KiB'));
+					continue;
+				}
+				const r = sh(argv_cmd([ A.omcid, '--check-persona', c.src ]), 30);
+				let v = null;
+				try { v = json(trim(r.out)); } catch (e) { v = null; }
+				if (type(v) != 'object') {
+					push(errors, sprintf('%s: omcid could not check %s (exit %d)', c.target, c.src, r.rc));
+					continue;
+				}
+				if (!v.ok) {
+					push(errors, sprintf('%s: the overlay is refused: %s', c.target, (type(v.overlay) == 'object' &&
+						v.overlay.error) ? v.overlay.error : (v.error ?? 'omcid\'s loader refused it')));
+					continue;
+				}
+				c.new = txt;
+				c.note = sprintf('the persona overlay %s (sha256 %s), checked by omcid\'s own loader', c.src,
+					(type(v.overlay) == 'object') ? v.overlay.sha256 : '?');
+			}
+		}
 		c.olt_visible = rereg(c);
 	}
 	F.uci_done(cu);
@@ -1161,6 +1243,7 @@ function now_value(c) {
 		return { ok: e.ok, v: e.value };
 	}
 	if (c.kind == 'file') return { ok: true, v: fs.readfile(ROOT + c.path) };
+	if (c.kind == 'persona') return { ok: true, v: fs.readfile(A.overlay) };   // W1091: absent = null
 	if (c.kind == 'cancel') return { ok: true, v: c.new };      // (the pending action: nothing reads it back; the revert cancels it)
 	return { ok: true, v: svc_state(c.name) };
 }
@@ -1171,6 +1254,20 @@ function same(a, b) {
 
 // write value v for change c. announce: the config.change event (not at boot). -> null, or the error
 function put(c, v, announce) {
+	if (c.kind == 'persona') {
+		// W1091 (TASKS #695): the overlay's text back (absent = removed), then omcid reads it: its reload (`ubus call omcid
+		// reload`; omcid re-registers for the new answers). Not running (or at boot): it reads the file when it starts
+		let ok = true;
+		if (v == null)
+			ok = fs.unlink(A.overlay) || !fs.stat(A.overlay);
+		else
+			ok = write_atomic(A.overlay, v, 0644);
+		if (!ok)
+			return 'cannot write ' + A.overlay;
+		if (announce)
+			F.bus_call(P, 'omcid', 'reload', {});
+		return null;
+	}
 	if (c.kind == 'file') {
 		// a configuration file a `run` changed: its saved text back (absent = removed), then the change announced to its owner
 		let ok = true;
@@ -1271,8 +1368,6 @@ function close_open(e, outcome, why, by) {
 	history_append(entry_of(e, outcome, why, { by_close: by }));
 	fs.unlink(A.open);
 	fs.unlink(A.verdict);
-	for (let c in (e.changes ?? []))
-		if (c.old_file && index(c.old_file, A.ram_old) == 0) fs.unlink(c.old_file);
 }
 
 function do_revert(e, by, why, force, from_old) {
@@ -1297,8 +1392,6 @@ function do_revert(e, by, why, force, from_old) {
 	}
 	if (from_old) {
 		history_append(entry_of(e, outcome, why, { by_close: by }));
-		for (let c in (e.changes ?? []))
-			if (c.old_file) fs.unlink(c.old_file);
 		fs.unlink(A.old + '/' + e.id + '.json');
 	}
 	else
@@ -1309,16 +1402,18 @@ function do_revert(e, by, why, force, from_old) {
 }
 
 // ---------------------------------------------------------------------------------------------- the attempt budget
-function attempts_check(counted, ack) {
+// THE ATTEMPT RULE is fixes.uc's (attempt_gate: the OLT's verdicts, the limits, the cool-down — one copy, the assistant's too).
+// Every agent re-registration is AUTOMATED (the cool-down holds it). counted false (no re-registration, or one the OLT cannot see):
+// no gate. what: apply | undo; undo_of: the id an undo takes back (its refused apply passes at once). dry: report, never refuse
+// -> { n, limit (dry only), warning, …the gate's counts }; a limit not acknowledged = the refusal (rc 3 attempt-limit)
+function attempts_check(counted, ack, what, undo_of, dry) {
 	const st = D.read_state(P);
-	const n = F.attempts_24h(st);
 	if (!counted)
-		return { n: n };
-	if (n + 1 >= F.ATTEMPT_REFUSE && !ack)
-		refuse(3, 'attempt-limit', sprintf('this would be re-registration attempt %d within 24 hours; some operators block a line ' +
-			'after 3. Ask the user, then pass --i-understand', n + 1), { attempts_24h: n });
-	return { n: n, warning: (n + 1 >= F.ATTEMPT_WARN) ?
-		sprintf('re-registration attempt %d within 24 hours: some operators block a line after 3 failed attempts', n + 1) : null };
+		return { n: F.attempts_24h(st), limit: null, warning: null };
+	const g = F.attempt_gate(P, st, { what: what, automated: true, undo_of: undo_of, ack: !!ack });
+	if (g.limit && !dry)
+		refuse(3, 'attempt-limit', attempt_ask(g), { attempts_24h: g.n, limit: g.limit, retry_in_s: g.retry_in_s });
+	return g;
 }
 
 // THE ATTEMPT RULE is fixes.uc's (line_state / olt_sees / attempt_apply / attempt_undo — one copy, the assistant's too): a
@@ -1375,19 +1470,23 @@ function cmd_try(args) {
 		// it writes nothing, so it REPORTS the flags the real call would need — needs[]: each door's --accept-one-way, and
 		// --i-understand when the attempt limit would ask for it
 		if (o.dry_run) {
-			const at = attempts_check(counted, true);
+			const at = attempts_check(counted, o.i_understand, 'apply', null, true);
 			const need = map(p.needs, (d) => '--accept-one-way=' + d);
-			if (counted && at.n + 1 >= F.ATTEMPT_REFUSE && !o.i_understand)
+			const asks = [];
+			if (length(p.needs))
+				push(asks, ask_owner(p.needs, null, 'pass ' + join(' ', need)));
+			if (at.limit) {
 				push(need, '--i-understand');
+				push(asks, attempt_ask(at));
+			}
 			return { ok: true, code: 'dry-run', changes: view, attempts_24h: at.n, needs_reboot: needs_reboot, warning: at.warning,
-				costs: costs, needs: need, rc: 0 };
+				costs: costs, needs: need, ask: length(asks) ? join(' ', asks) : null, rc: 0 };
 		}
 		if (length(p.needs))
 			return { ok: false, code: 'needs-ack', needs: map(p.needs, (d) => '--accept-one-way=' + d), rc: 3,
 				changes: view, costs: costs,
-				error: sprintf('this cannot be undone by the module: ask the user, then pass %s',
-					join(' ', map(p.needs, (d) => '--accept-one-way=' + d))) };
-		const at = attempts_check(counted, o.i_understand);
+				error: ask_owner(p.needs, null, 'pass ' + join(' ', map(p.needs, (d) => '--accept-one-way=' + d))) };
+		const at = attempts_check(counted, o.i_understand, 'apply', null);
 		// nothing to change
 		if (!length(filter(changes, (c) => !same(c.old, c.new))))
 			return { ok: true, code: 'unchanged', changes: view, attempts_24h: at.n, rc: 0 };
@@ -1417,6 +1516,16 @@ function cmd_try(args) {
 			push(e.changes, { target: c.target, kind: c.kind, cfg: c.cfg, sec: c.sec, opt: c.opt, name: c.name,
 				op: c.op, old: c.old, new: c.new, effect: c.effect, owner: c.owner, door: c.door, derived: c.derived });
 		}
+		// TASKS #679 (c): a credential trial (the GPON serial, the PLOAM password, the LOID pair — a CRED target the OLT reads at
+		// registration) reverts at the OLT's FIRST refusal, not on the timer's later triggers: the revert timer reads this flag
+		// (ag_timer.c) — every discovery window repeats a refused credential, and only taking it back stops it (W1050 §4.3)
+		if (length(filter(e.changes, (c) => !!CRED[c.target] && !HIDDEN_ONLY[c.target] && !same(c.old, c.new))))
+			e.credential = true;
+		// TASKS #692 (W1090): a ROUTER-SIDE trial (what the router's frames meet: uvlan, tvlan, mgmt_vlan) is judged by the
+		// service as well — the timer reads omcid's service-level check (service_map.json service_check): the router's own DHCP /
+		// PPPoE requests answered = better, asked and never answered = revert; the PLOAM state alone always read "held"
+		if (length(filter(e.changes, (c) => !!ROUTER_SIDE[c.target] && !same(c.old, c.new))))
+			e.router_side = true;
 		if (!jwrite(A.open, e))
 			return { ok: false, code: 'failed', error: 'cannot write the journal ' + A.open + ' (flash full?)', rc: 6 };
 		test_stop('after-applying');
@@ -1525,14 +1634,45 @@ function keep_open(want, by) {
 	return { ok: true, code: 'kept', id: e.id, rc: 0 };
 }
 
-// the attempts a revert spends (counted, never refused) — THE attempt rule's undo (fixes.uc attempt_undo): only where the OLT
-// sees it, after an apply it did not see
+// the attempts a revert spends — THE attempt rule's undo (fixes.uc attempt_undo): only where the OLT sees it, after an apply it
+// did not see. Never refused by a count; the cool-down is undo_gate's
 function count_undo(e) {
 	if (!length(filter(e.changes ?? [], rereg)))
 		return;
 	const st = D.read_state(P);
 	if (F.attempt_undo(P, st, 'agent:' + e.id, e))
 		F.state_save(P, st);
+}
+
+// MAY THIS REVERT RE-REGISTER NOW (TASKS #679 b): a revert that the OLT will see is an automated attempt — the agent's own revert,
+// and the timer's at the trial's DEADLINE — so it waits for the apply's outcome (the cool-down: accepted, or 10 min), unless the
+// OLT REFUSED the change it takes back (then at once). Never held back: the timer's other triggers (the line or omcid broken, the
+// heartbeat, the OLT refusing new credentials — trigger refused, which first stores that verdict on the apply's attempt: the
+// timer saw it from the driver), the switch going off (the owner), the boot. -> null = go, else the refusal object (rc 3)
+function undo_gate(e, by, trigger, ack) {
+	if (!length(filter(e.changes ?? [], rereg)) || !F.olt_sees(F.line_state(P)))
+		return null;
+	const st = D.read_state(P);
+	// the timer's refusal candidate: THE attempt rule counts the CONSECUTIVE real rejections (after our Password, the LOID verdict)
+	// since the apply and its last accepted O5; the credential trial reverts at REJECT_K (an OLT may reject a correct one for a few
+	// windows, then admit it). O7 (disabled) reverts by itself: the OLT switched the module off, no window will come.
+	// Fewer = the trial goes on (rc 3 pending; the timer asks again at the next fall)
+	if (by == 'timer' && (trigger == 'refused' || trigger == 'disabled')) {
+		const n = (trigger == 'refused') ? F.attempt_rejections(P, st, 'agent:' + e.id) : F.REJECT_K;
+		if (n < F.REJECT_K)
+			return { ok: false, code: 'pending', rc: 3, id: e.id,
+				error: sprintf('the OLT rejected the change %d time(s) in a row; it reverts at %d: the trial goes on', n, F.REJECT_K) };
+		if (F.attempt_mark(st, 'agent:' + e.id, 'refused'))
+			F.state_save(P, st);
+	}
+	if (!(by == 'person' || (by == 'timer' && trigger == 'deadline')))
+		return null;
+	const g = F.attempt_gate(P, st, { what: 'undo', automated: true, undo_of: 'agent:' + e.id, ack: !!ack });
+	if (!g.limit)
+		return null;
+	return { ok: false, code: 'attempt-limit', rc: 3, id: e.id, attempts_24h: g.n, limit: g.limit, retry_in_s: g.retry_in_s,
+		error: (by == 'person') ? attempt_ask(g) : sprintf('the revert waits for the outcome of the change it takes back (%d s at most)',
+			g.retry_in_s) };
 }
 
 // what an experiment id names when it is neither open nor kept: closed (and how), or never made
@@ -1564,11 +1704,15 @@ function person_note(e, text) {
 		e.note = (e.note != null && e.note != '') ? e.note + ' | revert: ' + text : 'revert: ' + text;
 }
 
-// undo the open experiment (or a kept one by id); by: person | timer | switch
-function revert_open(want, by, why, force) {
+// undo the open experiment (or a kept one by id); by: person | timer | switch; trigger (the timer's): deadline | refused | null;
+// ack: the person's --i-understand (the cool-down)
+function revert_open(want, by, why, force, trigger, ack) {
 	const p = pick_id(want);
 	const sys_why = (by == 'person') ? null : why;
 	if (p.open && (!p.want || p.want == p.open.id)) {
+		const held = undo_gate(p.open, by, trigger, ack);
+		if (held)
+			return held;
 		if (by == 'person') person_note(p.open, why);
 		count_undo(p.open);
 		const res = do_revert(p.open, by, sys_why, !!force, false);
@@ -1580,6 +1724,9 @@ function revert_open(want, by, why, force) {
 		const rec = readjson(A.old + '/' + p.want + '.json');
 		if (type(rec) != 'object')
 			return closed_why(p.want);
+		const held = undo_gate(rec, by, trigger, ack);
+		if (held)
+			return held;
 		if (by == 'person') person_note(rec, why);
 		count_undo(rec);
 		const res = do_revert(rec, by, sys_why, !!force, true);
@@ -1601,17 +1748,21 @@ function cmd_revert(args) {
 	const o = opts_parse(args, OPTS.revert);
 	if (length(o.words) > 1)
 		refuse(2, 'usage', 'revert takes at most one experiment id');
-	const r = locked(() => revert_open(o.words[0], 'person', o.why, o.force));
+	const r = locked(() => revert_open(o.words[0], 'person', o.why, o.force, null, o.i_understand));
 	reply(r.rc, r);
 }
 
-// `close revert timer|switch [--why TEXT]` · `close keep timer`: the system's closes (above); never an API verb
+// `close revert timer|switch [--why TEXT] [--trigger deadline|refused]` · `close keep timer`: the system's closes (above); never an
+// API verb. --trigger (the timer's): deadline = the trial's time ran out (the cool-down may hold it: rc 3, the timer calls again);
+// refused = the OLT refused the trial's new credentials (ag_timer.c: seen from the driver — stored on the apply's attempt)
 function cmd_close(args) {
 	const o = opts_parse(args, OPTS.close);
 	const act = o.words[0], by = o.words[1];
 	if (length(o.words) != 2 || !((act == 'revert' && (by == 'timer' || by == 'switch')) || (act == 'keep' && by == 'timer')))
-		refuse(2, 'usage', 'close revert timer|switch [--why TEXT], or close keep timer');
-	const r = locked(() => (act == 'keep') ? keep_open(null, by) : revert_open(null, by, o.why, false));
+		refuse(2, 'usage', 'close revert timer|switch [--why TEXT] [--trigger deadline|refused|disabled], or close keep timer');
+	if (o.trigger != null && !(by == 'timer' && act == 'revert' && index([ 'deadline', 'refused', 'disabled' ], o.trigger) >= 0))
+		refuse(2, 'usage', '--trigger is the timer\'s revert only: deadline, refused or disabled');
+	const r = locked(() => (act == 'keep') ? keep_open(null, by) : revert_open(null, by, o.why, false, o.trigger, false));
 	reply(r.rc, r);
 }
 
@@ -1671,7 +1822,7 @@ function cmd_do(args) {
 			return { ok: false, code: 'usage', error: sprintf('unknown action "%s" (reregister, restart:SERVICE, reboot)', act), rc: 2 };
 		if (act == 'restart:omci_agent')
 			return { ok: false, code: 'refused', error: 'omci_agent runs the revert timer: restarting it is never needed', rc: 6 };
-		const at = attempts_check(counted && F.olt_sees(F.line_state(P)), o.i_understand);
+		const at = attempts_check(counted && F.olt_sees(F.line_state(P)), o.i_understand, 'apply', null);
 		const id = next_id();
 		const start = started_now();
 		let rc = 0, detail = null;
@@ -1743,8 +1894,8 @@ function cmd_run(args) {
 		const missing = filter(doors, (d) => !o.accept[d]);
 		if (length(missing))
 			return { ok: false, code: 'needs-ack', rc: 3, needs: map(missing, (d) => '--accept-one-way=' + d),
-				error: sprintf('this command looks like it cannot be undone (%s: %s): ask the user, then pass %s', join(', ', missing),
-					join('; ', scan.why), join(' ', map(missing, (d) => '--accept-one-way=' + d))) };
+				error: ask_owner(missing, 'the command: ' + join('; ', scan.why), 'pass ' + join(' ', map(missing,
+					(d) => '--accept-one-way=' + d))) };
 		// THE RAIL (RUN_SAVE): the state the command rewrites, read before it runs — a read that fails runs nothing (W1032 F4:
 		// unknown is never "absent")
 		const sv = run_saves(words);

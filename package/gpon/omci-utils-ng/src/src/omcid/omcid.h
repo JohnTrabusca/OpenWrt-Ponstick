@@ -1003,6 +1003,10 @@ enum omci_result omcid_fb_delete(struct omci_ctx *ctx, struct mib *mib, struct m
                                             * — bound to NO interface: its init reads no UCI, its update writes none and runs no
                                             * ifup, its get hooks read no interface, its shutdown reverts nothing, an ifup event
                                             * never reaches it (omcid_me_uni.c iph_ifname). OURS: stock2 has no such instance */
+#define OMCI_ME_F_OLT_ADDR  0x00100000u   /* TASKS #717 (W1123): an IP host config data (134) whose addressing the OLT itself
+                                            * configured — its last Set naming IP options / IP address left DHCP enabled or an
+                                            * address (omcid_me_uni.c iph_update): the operator reaches the ONT there, so the
+                                            * placement keeps that IP host's VLANs on the module (omcid_place.h R8). OURS */
 /* stock2 mib_me_create flags (the template line's first token: a class number -> 0x4000, '?' -> 0x4001, '*' -> 0;
  * DATA: the line parser 0x403d3c-0x403d68) */
 #define OMCID_MECREATE_ACTIVE 0x4000u
@@ -1061,8 +1065,11 @@ me_validate_fn omcid_class_validate(const struct me_class *cls);
  * of unchanged values: the reply is still OK and the data sync still counts it). An ME still in its init (the template
  * or Create path) always counts every attribute (it returns ~inv_mask). */
 u16  omcid_me_changed(const struct me *me, const u8 *data, u16 attr_mask);
-/* every attribute the class has that the MIB's OMCC version (omcid_omcc_mask(mib->ctx)) supports (stock2 ~inv_attr_mask,
- * mib_create @0x40c91a) */
+/* THE attribute-validity rule (omcid_mib.c): attribute n of the class valid at the session's OMCC version — stock2's OMCC
+ * mask (mib_create @0x40c91a) plus our OMCID-FIX exceptions. The OLT path (omcid_me_valid_mask) and the owner's read-out
+ * (omcid_cli.c attr_info: the pipe, me.get, mib.dump, the agent) both ask it, so they never disagree (W1135). */
+bool omcid_attr_valid(const struct omci_ctx *ctx, u16 class_id, u8 n);
+/* every attribute the class has that is valid at the MIB's OMCC version (omcid_attr_valid; stock2 ~inv_attr_mask) */
 u16  omcid_me_valid_mask(const struct mib *mib, const struct me_class *cls);
 /* mib_create @0x40c83c: register every class (groups first, then model fallbacks), then mib_reset(force). */
 int  mib_init_ex(struct omci_ctx *ctx, struct mib *m);

@@ -3,7 +3,7 @@
  "about": "TASKS #672 (W970 §3, W974): the DECLARED differences of the corpus gate (corpus_gate.py). One row per intended change: {rule, sessions (exact names; never a household session), axes (what it may alter: canon.gem_ports canon.lan_ports canon.bridge_ports canon.tagging_filters canon.ext_vlans bridges tables_other api tconts answers upload_missing service_map), label (a frame_walk --expect document, or the repo-relative path of one: the services that must be delivered; a row whose only axis is service_map needs none), answers ({classes, results} - only with the axis answers), map ([{path, is | absent | present}] - required with the axis service_map: what omcid's Service Map must now say, W995), why (the reason and its source)}. A session no row names must come out SAME; a named one may differ only on its rows' axes and must meet every row's label.",
  "changes": [
   {
-   "rule": "F6 (OMCID-FIX(me310 a6 empty table))",
+   "rule": "F6 (OMCID-FIX(me310 a6 at any omcc))",
    "sessions": [
     "2026-10-24_r660_sudo_cig",
     "2026-10-26_r660_sudo_c"
@@ -20,10 +20,10 @@
     ]
    },
    "label": "port_scoping/frame_walk/labels/2026-10-24_r660_sudo_cig__0132.json",
-   "why": "TASKS #672 Part 2 (W975; W955 F6, W970 §1.2): a Get of ME 310 attribute 6 (service package table) outside its OMCC version answers the empty table (result 0, size 0) where stock2 answers 1 — G.988 9.3.28 makes it a plain R/W table; the canon is unchanged (the same OLT and unit as the sudo_cig label: untagged internet on GEM 268)"
+   "why": "TASKS #672 Part 2 (W975; W955 F6, W970 §1.2): a Get of ME 310 attribute 6 (service package table) outside stock2's OMCC version answers the table the ONU holds (here empty: result 0, size 0) where stock2 answers 1 — G.988 9.3.28 makes it a plain R/W table, valid at every version for a Get and a Set alike (W1060); the canon is unchanged (the same OLT and unit as the sudo_cig label: untagged internet on GEM 268)"
   },
   {
-   "rule": "F6 (OMCID-FIX(me310 a6 empty table))",
+   "rule": "F6 (OMCID-FIX(me310 a6 at any omcc))",
    "sessions": [
     "2026-10-25_r660_sudo_a",
     "2026-10-26_r660_sudo_b"
@@ -40,7 +40,7 @@
     ]
    },
    "label": {
-    "_label": "sudo r660 sessions a / b (W975): the end state of these recordings as the golden holds it (canon unchanged) — VID 100 both ways on GEM 268, as the frame walk of the run reads it; no label file of its own (the sudo_cig label is the later, untagged state)",
+    "_label": "sudo r660 sessions a / b (W975): the end state of these recordings as the golden holds it (canon unchanged) — VID 100 both ways on GEM 268, as the frame walk of the run reads it (W1131: no row of the module's for the router's untagged frames; the OLT's own rows, which map them to 100 on the real line, are masked in these reports — 171:0x0101 a6 UNCALIBRATED); no label file of its own (the sudo_cig label is the later, untagged state)",
     "up": [
      {
       "lan": 0,
@@ -66,10 +66,10 @@
      "VOID_LAN_ENTRY"
     ]
    },
-   "why": "TASKS #672 Part 2 (W975; W955 F6, W970 §1.2): a Get of ME 310 attribute 6 (service package table) outside its OMCC version answers the empty table (result 0, size 0) where stock2 answers 1 — G.988 9.3.28 makes it a plain R/W table; the canon is unchanged (their end state: VID 100 both ways on GEM 268)"
+   "why": "TASKS #672 Part 2 (W975; W955 F6, W970 §1.2): a Get of ME 310 attribute 6 (service package table) outside stock2's OMCC version answers the table the ONU holds (here empty: result 0, size 0) where stock2 answers 1 — G.988 9.3.28 makes it a plain R/W table, valid at every version for a Get and a Set alike (W1060); the canon is unchanged (their end state: VID 100 both ways on GEM 268)"
   },
   {
-   "rule": "F6 (OMCID-FIX(me310 a6 empty table))",
+   "rule": "F6 (OMCID-FIX(me310 a6 at any omcc))",
    "sessions": [
     "2026-10-28_r660_meo_jpatriarca"
    ],
@@ -372,14 +372,18 @@
    "map": [
     {
      "path": "services[role=multicast].delivered",
-     "is": "no"
+     "is": "yes"
     },
     {
      "path": "services[role=multicast].igmp.subscriber",
      "is": null
+    },
+    {
+     "path": "services[role=multicast].decision",
+     "is": "passed"
     }
    ],
-   "why": "The OLT set up no multicast subscriber (ME 310) for the router's bridge port, so no IGMP join is admitted: the map says `no` with that why, where the fixed `unknown` hid it (every ZTE line and Daniil's / tester2's). Description only. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G1"
+   "why": "The OLT set up no multicast subscriber (ME 310) for the router's bridge port. TASKS #693 (W1090): ONE rule with the multicast core - omcid_mcc.c rec_process (stock2 @0x42d3e4): no ME 310 = the router's joins are not restricted - so the map says `yes` with that why (it said `no`, stricter than the datapath; DATA W1068: the CTC OLT sends ~27 Mbit/s on GEM 4095 with no ME 309 / 310). Description only (every ZTE line and Daniil's / tester2's). W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W995 G1, W1090"
   },
   {
    "rule": "W995 G1 (multicast: a subscriber naming no profile)",
@@ -640,14 +644,8 @@
      "is": "yes"
     },
     {
-     "path": "services[id=bp:0x1102].us",
-     "is": [
-      {
-       "router_vid": 100,
-       "olt_vid": 100,
-       "pcp": null
-      }
-     ]
+     "path": "services[id=bp:0x1102].us[router_vid=100].olt_vid",
+     "is": 100
     },
     {
      "path": "services[id=bp:0x110b].delivered",
@@ -658,7 +656,7 @@
      "is": []
     }
    ],
-   "why": "sudo's scrubbed reports leave P's ME 171 with its three default rows only (the replayed MIB: the OLT's rows were scrubbed, W961 limit 3), and the single-tagged default passes: tagged 100 crosses P unchanged to the port that filters 100 - yes, where it was unknown; the broadcast port downstream likewise. Description of the replayed MIB, not of sudo's real line. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W998 G7"
+   "why": "sudo's scrubbed reports leave P's ME 171 with its three default rows only (the replayed MIB: the OLT's rows were scrubbed, W961 limit 3), and the single-tagged default passes: tagged 100 crosses P unchanged to the port that filters 100 (100 > 100) - yes, where it was unknown; the broadcast port downstream likewise. Description of the replayed MIB, not of sudo's real line. W991 (~/ma5671a_scratch_keep/agents/W991/W991_service_map_gaps.md), W998 G7"
   },
   {
    "rule": "W1010 (Service Map local: where each setting stands)",
@@ -866,6 +864,2592 @@
     }
    ],
    "why": "W1010: Micallan's three translation pairs are not in force (the OLT's ME 78 holds LAN 0's VLAN slot): each says so in why, carried null; nothing placed, nothing moves"
+  },
+  {
+   "rule": "W1066 default accept + W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_veip"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     11,
+     247
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "Wacke's internet: router VLAN 6 <-> provider 47 on GEM 261 (the end state every Wacke golden holds; ISSUE_604)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     }
+    ],
+    "down": [
+     {
+      "gem": 261,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the ZTE OLT's Sets of PPTP 0x0001-0x0004 the module lacks (5 -> 0; its Gets of them stay probes, 5) W1079 (the user 2026-11-03, final: 'if the OLT asks for a ME, we should always assume the OEM ONT has it and we should fake, unless ... we have data'): a probe of an item nobody created is answered as present too (omcid_accept.c fake_probe), unless a documented refusal row keeps omcid's answer (ME 441 on a Nokia OLT, ME 247's Test on a ZTE OLT)."
+  },
+  {
+   "rule": "W1066 default accept + W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-26_r660_wacke_hostdown"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     11,
+     247
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-10-16_wacke_tr069_omcid__0252.json",
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the ZTE OLT's Sets of PPTP 0x0001-0x0004 the module lacks (5 -> 0; its Gets of them stay probes, 5) W1079 (the user 2026-11-03, final: 'if the OLT asks for a ME, we should always assume the OEM ONT has it and we should fake, unless ... we have data'): a probe of an item nobody created is answered as present too (omcid_accept.c fake_probe), unless a documented refusal row keeps omcid's answer (ME 441 on a Nokia OLT, ME 247's Test on a ZTE OLT)."
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-03_r605_pedro-live"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     281,
+     292,
+     334
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 12",
+      "reaches": [
+       391
+      ],
+      "paths": 1,
+      "gem_frame": "12"
+     }
+    ],
+    "down": [
+     {
+      "gem": 391,
+      "frame": "vid 12",
+      "lan": 0,
+      "lan_frame": "12",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Huawei OLT's Create of ME 292 Dot1X PM (4 -> 0, no layout: stored as sent), its Creates of ME 334 Ethernet frame extended PM 0x0003 / 0x0004 (1 -> 0, stored), its Set of ME 281 attribute 9 (a table row the class refuses, 3 -> 0: in the owner's record only)"
+  },
+  {
+   "rule": "W1066 default accept + W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-26_r660_sudo_c"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     281,
+     349
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-10-24_r660_sudo_cig__0132.json",
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Nokia OLT's Set of ME 281 attribute 9 (3 -> 0) W1079 (the user 2026-11-03, final: 'if the OLT asks for a ME, we should always assume the OEM ONT has it and we should fake, unless ... we have data'): a probe of an item nobody created is answered as present too (omcid_accept.c fake_probe), unless a documented refusal row keeps omcid's answer (ME 441 on a Nokia OLT, ME 247's Test on a ZTE OLT)."
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_sudo_b"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     281,
+     309
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "sudo r660 sessions a / b (W975): the end state of these recordings as the golden holds it (canon unchanged) — VID 100 both ways on GEM 268, as the frame walk of the run reads it (W1131: no row of the module's for the router's untagged frames; the OLT's own rows, which map them to 100 on the real line, are masked in these reports — 171:0x0101 a6 UNCALIBRATED); no label file of its own (the sudo_cig label is the later, untagged state)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 100",
+      "reaches": [
+       268
+      ],
+      "paths": 1,
+      "gem_frame": "100"
+     }
+    ],
+    "down": [
+     {
+      "gem": 268,
+      "frame": "vid 100",
+      "lan": 0,
+      "lan_frame": "100",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): ME 281 attribute 9 (3 -> 0) and the Sets of ME 309 0x0101, an instance the module lacks in this snapshot feed (5 -> 0)"
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     281,
+     351
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-10-28_r660_micallan_stable__0000.json",
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Huawei OLT's Create of its ME 351 (4 -> 0, stored as sent) and the ME 281 attribute 9 Set (3 -> 0); its Sets of ME 278 attribute 3 (stock2's record: read-only) keep 9"
+  },
+  {
+   "rule": "W1066 default accept + W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-28_r660_meo_jpatriarca"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     5,
+     6,
+     90,
+     281
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 10",
+      "reaches": [
+       315
+      ],
+      "not_reaches": [
+       319
+      ],
+      "paths": 1,
+      "gem_frame": "724"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 12",
+      "reaches": [
+       319
+      ],
+      "not_reaches": [
+       315
+      ],
+      "paths": 1,
+      "gem_frame": "724"
+     }
+    ],
+    "down": [
+     {
+      "gem": 315,
+      "frame": "vid 724",
+      "lan": 0,
+      "lan_frame": "10",
+      "only": true
+     },
+     {
+      "gem": 319,
+      "frame": "vid 724",
+      "lan": 0,
+      "lan_frame": "12",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "UNREACHABLE_RULE",
+     "NO_RETURN_PATH"
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Nokia OLT's Sets of a cardholder / circuit pack instance the module lacks (5 -> 0) and ME 281 attribute 9 (3 -> 0) W1079 (the user 2026-11-03, final: 'if the OLT asks for a ME, we should always assume the OEM ONT has it and we should fake, unless ... we have data'): a probe of an item nobody created is answered as present too (omcid_accept.c fake_probe), unless a documented refusal row keeps omcid's answer (ME 441 on a Nokia OLT, ME 247's Test on a ZTE OLT)."
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-02_r604_tester2_veip"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     84
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       540
+      ],
+      "paths": 1,
+      "gem_frame": "2007"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 2007",
+      "reaches": [
+       540
+      ],
+      "paths": 1,
+      "gem_frame": "2007"
+     }
+    ],
+    "down": [
+     {
+      "gem": 540,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 4000/4000",
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the OLT's Create of ME 84 at an id with no ME 47 (the VEIP's id: stock2 refuses it, 3 -> 0, stored, nothing made); the label is the frame walk of this session's unchanged end state"
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-15_daniil_run2"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     84
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       540
+      ],
+      "paths": 1,
+      "gem_frame": "2007"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 2007",
+      "reaches": [
+       540
+      ],
+      "paths": 1,
+      "gem_frame": "2007"
+     }
+    ],
+    "down": [
+     {
+      "gem": 540,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 4000/4000",
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the OLT's Create of ME 84 at an id with no ME 47 (the VEIP's id: stock2 refuses it, 3 -> 0, stored, nothing made); the label is the frame walk of this session's unchanged end state"
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-23_r660_daniil_veip"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     84
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       540
+      ],
+      "paths": 1,
+      "gem_frame": "2007"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 2007",
+      "reaches": [
+       540
+      ],
+      "paths": 1,
+      "gem_frame": "2007"
+     }
+    ],
+    "down": [
+     {
+      "gem": 540,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "gem": 4094,
+      "frame": "vid 4000/4000",
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the OLT's Create of ME 84 at an id with no ME 47 (the VEIP's id: stock2 refuses it, 3 -> 0, stored, nothing made); the label is the frame walk of this session's unchanged end state"
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-11_anime4000_veip_2"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     6,
+     11,
+     171,
+     281
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 209",
+      "reaches": [
+       285
+      ],
+      "paths": 1,
+      "gem_frame": "209"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 500",
+      "reaches": [
+       264
+      ],
+      "paths": 1,
+      "gem_frame": "500"
+     }
+    ],
+    "down": [
+     {
+      "gem": 263,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "gem": 264,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "gem": 283,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 284,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 285,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Nokia OLT's 4-port provisioning of a module with one UNI: Sets of PPTP / circuit pack instances the module lacks (5 -> 0), ME 171 Creates associated with them (3 -> 0) and their rule Sets (5 -> 0, stored with their rows), ME 281 attribute 9 (3 -> 0); the label is the frame walk of this session's unchanged end state"
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-13_anime4000_veip_multivlan"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     6,
+     11,
+     171,
+     281
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 209",
+      "reaches": [
+       285
+      ],
+      "paths": 1,
+      "gem_frame": "209"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 400",
+      "reaches": [
+       283
+      ],
+      "paths": 1,
+      "gem_frame": "400"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 500",
+      "reaches": [
+       264
+      ],
+      "paths": 1,
+      "gem_frame": "500"
+     }
+    ],
+    "down": [
+     {
+      "gem": 263,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "gem": 264,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "gem": 283,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 284,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 285,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Nokia OLT's 4-port provisioning of a module with one UNI: Sets of PPTP / circuit pack instances the module lacks (5 -> 0), ME 171 Creates associated with them (3 -> 0) and their rule Sets (5 -> 0, stored with their rows), ME 281 attribute 9 (3 -> 0); the label is the frame walk of this session's unchanged end state"
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-16_anime4000_veip_voip"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     6,
+     11,
+     171,
+     281
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 209",
+      "reaches": [
+       285
+      ],
+      "paths": 1,
+      "gem_frame": "209"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 400",
+      "reaches": [
+       283
+      ],
+      "paths": 1,
+      "gem_frame": "400"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 500",
+      "reaches": [
+       264
+      ],
+      "paths": 1,
+      "gem_frame": "500"
+     }
+    ],
+    "down": [
+     {
+      "gem": 264,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "gem": 283,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 285,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Nokia OLT's 4-port provisioning of a module with one UNI: Sets of PPTP / circuit pack instances the module lacks (5 -> 0), ME 171 Creates associated with them (3 -> 0) and their rule Sets (5 -> 0, stored with their rows), ME 281 attribute 9 (3 -> 0); the label is the frame walk of this session's unchanged end state"
+  },
+  {
+   "rule": "W1066 default accept (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-26_r660_anime4000_veip"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     6,
+     11,
+     171,
+     281
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 209",
+      "reaches": [
+       285
+      ],
+      "paths": 1,
+      "gem_frame": "209"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 400",
+      "reaches": [
+       283
+      ],
+      "paths": 1,
+      "gem_frame": "400"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 500",
+      "reaches": [
+       264
+      ],
+      "paths": 1,
+      "gem_frame": "500"
+     }
+    ],
+    "down": [
+     {
+      "gem": 264,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "gem": 283,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 285,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Nokia OLT's 4-port provisioning of a module with one UNI: Sets of PPTP / circuit pack instances the module lacks (5 -> 0), ME 171 Creates associated with them (3 -> 0) and their rule Sets (5 -> 0, stored with their rows), ME 281 attribute 9 (3 -> 0); the label is the frame walk of this session's unchanged end state"
+  },
+  {
+   "rule": "W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-02_r604_wacke_pptp"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "label": {
+    "_label": "W1079: the services this session's end state delivers, as the frame walk of W1079's run reads it (end states equal to W1066's run: W1066/ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "untagged"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 47",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     }
+    ],
+    "down": [
+     {
+      "gem": 261,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000/4000",
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     }
+    ]
+   },
+   "answers": {
+    "classes": [
+     247
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "why": "W1079 (the user 2026-11-03, final): Wacke's ZTE OLT Gets ME 247 instance 0 (nobody created it): answered as present (result 0, the attributes stock2's placeholder layout knows: none); its Test of ME 247 keeps omcid's 5 (the refusal row: ZTE's own F601 refuses it, ISPC12 Z12-05)."
+  },
+  {
+   "rule": "W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-05_r614_wacke_pptp"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "label": {
+    "_label": "W1079: the services this session's end state delivers, as the frame walk of W1079's run reads it (end states equal to W1066's run: W1066/ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "untagged"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 47",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     }
+    ],
+    "down": [
+     {
+      "gem": 261,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000/4000",
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     }
+    ]
+   },
+   "answers": {
+    "classes": [
+     247
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "why": "W1079 (the user 2026-11-03, final): Wacke's ZTE OLT Gets ME 247 instance 0 (nobody created it): answered as present (result 0, the attributes stock2's placeholder layout knows: none); its Test of ME 247 keeps omcid's 5 (the refusal row: ZTE's own F601 refuses it, ISPC12 Z12-05)."
+  },
+  {
+   "rule": "W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-07_r621_wacke_pptp"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "label": {
+    "_label": "W1079: the services this session's end state delivers, as the frame walk of W1079's run reads it (end states equal to W1066's run: W1066/ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "untagged"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 47",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     }
+    ],
+    "down": [
+     {
+      "gem": 261,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000/4000",
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     }
+    ]
+   },
+   "answers": {
+    "classes": [
+     247
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "why": "W1079 (the user 2026-11-03, final): Wacke's ZTE OLT Gets ME 247 instance 0 (nobody created it): answered as present (result 0, the attributes stock2's placeholder layout knows: none); its Test of ME 247 keeps omcid's 5 (the refusal row: ZTE's own F601 refuses it, ISPC12 Z12-05)."
+  },
+  {
+   "rule": "W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-23_r657_wacke_pptp"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "label": {
+    "_label": "W1079: the services this session's end state delivers, as the frame walk of W1079's run reads it (end states equal to W1066's run: W1066/ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "untagged"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 47",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 4015",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "4015"
+     },
+     {
+      "lan": 4,
+      "frame": "untagged",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "4015"
+     },
+     {
+      "lan": 4,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "6"
+     }
+    ],
+    "down": [
+     {
+      "gem": 261,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000/4000",
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     }
+    ]
+   },
+   "answers": {
+    "classes": [
+     247
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "why": "W1079 (the user 2026-11-03, final): Wacke's ZTE OLT Gets ME 247 instance 0 (nobody created it): answered as present (result 0, the attributes stock2's placeholder layout knows: none); its Test of ME 247 keeps omcid's 5 (the refusal row: ZTE's own F601 refuses it, ISPC12 Z12-05)."
+  },
+  {
+   "rule": "W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-23_r660_wacke_pptp"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "label": {
+    "_label": "W1079: the services this session's end state delivers, as the frame walk of W1079's run reads it (end states equal to W1066's run: W1066/ana/endstate_cmp.py)",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "untagged"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 47",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "47"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 4015",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "4015"
+     },
+     {
+      "lan": 4,
+      "frame": "untagged",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "4015"
+     },
+     {
+      "lan": 4,
+      "frame": "vid 6",
+      "reaches": [
+       261
+      ],
+      "paths": 1,
+      "gem_frame": "6"
+     }
+    ],
+    "down": [
+     {
+      "gem": 261,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000",
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "gem": 261,
+      "frame": "vid 4000/4000",
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 6",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     },
+     {
+      "gem": 4095,
+      "frame": "vid 47",
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     }
+    ]
+   },
+   "answers": {
+    "classes": [
+     247
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "why": "W1079 (the user 2026-11-03, final): Wacke's ZTE OLT Gets ME 247 instance 0 (nobody created it): answered as present (result 0, the attributes stock2's placeholder layout knows: none); its Test of ME 247 keeps omcid's 5 (the refusal row: ZTE's own F601 refuses it, ISPC12 Z12-05)."
+  },
+  {
+   "rule": "W1079 probes (OMCID-FIX(default accept))",
+   "sessions": [
+    "2026-10-24_daniil_friend_cn"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "label": {
+    "_label": "W1079: the CTC session delivers no bridged service in the corpus's frame walk; the walk must find no duplicate upstream",
+    "no_findings": [
+     "DUP_UPSTREAM"
+    ]
+   },
+   "answers": {
+    "classes": [
+     247
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "why": "W1079 (the user 2026-11-03, final): the CTC OLT's Gets of ME 247 (nobody created it) are answered as present."
+  },
+  {
+   "rule": "W1089 router point from the plan: described (one point of the module's)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-03_r605_pedro-live",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_anime4000_veip",
+    "2026-10-26_r660_sudo_b",
+    "2026-10-26_r660_sudo_c",
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_meo_jpatriarca",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "why": "TASKS #696 (W1089): the Service Map's router_point says how P was chosen (source / held / why) and lists the OLT's UNI-side points with their unicast services (plan[]) - a description added, the choice unchanged on this session (DATA ~/ma5671a_scratch_keep/agents/W1089/W1089_report.md section 1: the OLT bridged its services on one of the module's points)",
+   "map": [
+    {
+     "path": "router_point.source",
+     "is": "plan"
+    },
+    {
+     "path": "router_point.held",
+     "is": false
+    },
+    {
+     "path": "router_point.plan",
+     "present": true
+    }
+   ]
+  },
+  {
+   "rule": "W1089 router point from the plan: described (the module's own point)",
+   "sessions": [
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_veip",
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-12_fs_r647",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-24_daniil_friend_cn",
+    "2026-10-26_r660_wacke_hostdown",
+    "2026-10-27_r660_anime4000_oltstick"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "why": "TASKS #696 (W1089): as above; no point of the OLT's carries a service on this session (the OLT bridged no UNI-side port, or no service yet), so P stays the module's own point P0 (R3 where the OLT made no UNI-side port)",
+   "map": [
+    {
+     "path": "router_point.source",
+     "is": "module"
+    },
+    {
+     "path": "router_point.held",
+     "is": false
+    }
+   ]
+  },
+  {
+   "rule": "W1089 router point from the plan: the bridge with the most services holds the LAN",
+   "sessions": [
+    "2026-10-11_anime4000_veip_2",
+    "2026-10-13_anime4000_veip_multivlan"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "why": "TASKS #696 (W1089): two bridges have their UNI-side port on the module's one VEIP (UNCALIBRATED: ME 47 0x0101's TP comes from the snapshot, which holds the old recipe's re-point); R1 now names the port whose bridge carries the most unicast services - bridge 0x0e01 (3: VIDs 500 / 400 / 209) - where it took the first port at P (bridge 0x0101, 2); bridge 0x0101's VIDs are all in 0x0e01's, so the R5 merge conflict goes (W1089 report section 1)",
+   "map": [
+    {
+     "path": "router_point.source",
+     "is": "plan"
+    },
+    {
+     "path": "lan.bridge",
+     "is": 3585
+    },
+    {
+     "path": "lan.port",
+     "is": 3585
+    },
+    {
+     "path": "lan.rule",
+     "is": "R1"
+    }
+   ]
+  },
+  {
+   "rule": "W1089 router point from the plan: a compile between the OLT's bursts routes UNI-1, the next one puts the LAN on the VEIP",
+   "sessions": [
+    "2026-10-16_anime4000_veip_voip"
+   ],
+   "axes": [
+    "canon.gem_ports",
+    "canon.lan_ports",
+    "canon.bridge_ports",
+    "bridges",
+    "api"
+   ],
+   "label": {
+    "_label": "W1089: the services this session's end state delivers - the W1066 row's frame walk of the same end state (the LAN on the VEIP's own port 0x0e01, no overlay), unchanged by the GPE indexes' order",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 209",
+      "reaches": [
+       285
+      ],
+      "paths": 1,
+      "gem_frame": "209"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 400",
+      "reaches": [
+       283
+      ],
+      "paths": 1,
+      "gem_frame": "400"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 500",
+      "reaches": [
+       264
+      ],
+      "paths": 1,
+      "gem_frame": "500"
+     }
+    ],
+    "down": [
+     {
+      "gem": 264,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "gem": 283,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 285,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #696 (W1089): the replay keeps the recording's gap between the OLT's bursts (t=38 s / t=40 s), so a compile runs with only the UNI-1 bridge (PPTP 0x0101, which the module lacks, 2 services): R5 routes it (a LOCAL ME 47 + a LOCAL ME 171 copying its stored VLAN operation). The VEIP burst then makes our copy yield the LAN's slot to the OLT's own ME 171 0x0e01, and the next compile puts the LAN on the VEIP's own port (R1, 3 services) and deletes the LOCALs. The end state's Service Map equals the golden's on the choice (router_point 329/0x0e01, lan R1 0x0e01, no overlay); what differs is the GPE bridge-port indexes (the LOCAL port took one meanwhile: 89 more driver requests, the first at request 2466 of 5862) and the last multicast-forwarding port request; the frame walk below is the W1066 row's, i.e. the services delivered are the same (W1089 report section 3)"
+  },
+  {
+   "rule": "W1089 router point from the plan: a compile between the OLT's bursts routes UNI-1, the next one puts the LAN on the VEIP",
+   "sessions": [
+    "2026-10-26_r660_anime4000_veip"
+   ],
+   "axes": [
+    "canon.gem_ports",
+    "canon.lan_ports",
+    "canon.bridge_ports",
+    "bridges",
+    "api"
+   ],
+   "label": {
+    "_label": "W1089: the services this session's end state delivers - the W1066 row's frame walk of the same end state (the LAN on the VEIP's own port 0x0e01, no overlay), unchanged by the GPE indexes' order",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 209",
+      "reaches": [
+       285
+      ],
+      "paths": 1,
+      "gem_frame": "209"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 400",
+      "reaches": [
+       283
+      ],
+      "paths": 1,
+      "gem_frame": "400"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 500",
+      "reaches": [
+       264
+      ],
+      "paths": 1,
+      "gem_frame": "500"
+     }
+    ],
+    "down": [
+     {
+      "gem": 264,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "gem": 283,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 285,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 209",
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 400",
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "gem": 2046,
+      "frame": "vid 500",
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     }
+    ]
+   },
+   "why": "TASKS #696 (W1089): the replay keeps the recording's gap between the OLT's bursts (t=38 s / t=40 s), so a compile runs with only the UNI-1 bridge (PPTP 0x0101, which the module lacks, 2 services): R5 routes it (a LOCAL ME 47 + a LOCAL ME 171 copying its stored VLAN operation). The VEIP burst then makes our copy yield the LAN's slot to the OLT's own ME 171 0x0e01, and the next compile puts the LAN on the VEIP's own port (R1, 3 services) and deletes the LOCALs. The end state's Service Map equals the golden's on the choice (router_point 329/0x0e01, lan R1 0x0e01, no overlay); what differs is the GPE bridge-port indexes (the LOCAL port took one meanwhile: 89 more driver requests, the first at request 2466 of 5862) and the last multicast-forwarding port request; the frame walk below is the W1066 row's, i.e. the services delivered are the same (W1089 report section 3)"
+  },
+  {
+   "rule": "W1090 Service Map: the router's untagged frames, the service check, the three columns (described)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-03_r605_pedro-live",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-07_r621_wacke_veip",
+    "2026-10-11_anime4000_veip_2",
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-12_fs_r647",
+    "2026-10-13_anime4000_veip_multivlan",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-24_daniil_friend_cn",
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_anime4000_veip",
+    "2026-10-26_r660_sudo_b",
+    "2026-10-26_r660_sudo_c",
+    "2026-10-26_r660_wacke_hostdown",
+    "2026-10-27_r660_anime4000_oltstick",
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_meo_jpatriarca",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "untagged.source",
+     "present": true
+    },
+    {
+     "path": "service_check.state",
+     "is": "off"
+    },
+    {
+     "path": "service_check.watch_on",
+     "is": false
+    },
+    {
+     "path": "service_check.reason",
+     "is": null
+    }
+   ],
+   "why": "TASKS #692 / #700 (W1090): the Service Map says how the router's untagged frames are handled (untagged: source / olt_vid / pcp / why; W1131: candidates / trial gone with R9's choice), the service-level check of a router-side change (service_check: off - the replay changes no setting after the start) and per service the OLT's plan, the decision, the reason, the purpose and what the router sends (stored / plan / decision / reason / purpose / purpose_src / router; us[] router_pcp where a row keys on the router's priority). Description: no programming moves on these sessions unless another W1090 row says so (W1090 report ~/ma5671a_scratch_keep/agents/W1090/W1090_report.md section 2). W1112: service_check and untagged.trial also carry `reason` (null unless the router-frame observer could not watch: no replay starts a trial or a check, so null here), and untagged.why is a string before the OLT's first bridge too (W1108 F2: 2026-10-24_daniil_friend_cn's replay ends there, null -> \"the OLT has set up no bridge yet\")"
+  },
+  {
+   "rule": "W1090 Service Map: each service's decision and purpose (described)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-03_r605_pedro-live",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-07_r621_wacke_veip",
+    "2026-10-11_anime4000_veip_2",
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-13_anime4000_veip_multivlan",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_anime4000_veip",
+    "2026-10-26_r660_sudo_b",
+    "2026-10-26_r660_sudo_c",
+    "2026-10-26_r660_wacke_hostdown",
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_meo_jpatriarca",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[0].decision",
+     "present": true
+    },
+    {
+     "path": "services[0].purpose",
+     "present": true
+    },
+    {
+     "path": "services[0].plan.olt",
+     "present": true
+    }
+   ],
+   "why": "TASKS #700 (W1090): every service of the map carries its decision code (passed / translated / routed / stored_only / owner_override / not_delivered), its reason code when not delivered, its purpose (internet / tv / voice / management / unknown, purpose_src how) and the router side to send (router {vid, pcp}) - codes the Connection page translates"
+  },
+  {
+   "rule": "OMCID-FIX(ety slot)",
+   "sessions": [
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-26_r660_sudo_c"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": "port_scoping/frame_walk/labels/2026-10-24_r660_sudo_cig__0132.json",
+   "why": "TASKS #703 (W1104): an ext-VLAN Ethertype filter's value now goes in the custom Ethertype slot its G.988 code names (the 7.5.1 driver labels word 0x300 + n \"ETY n\", W1103) where stock2 used the first empty slot. These two sessions register IPv6, IPv4, ARP, PPPoE in that order; the corpus fake driver answers the custom GET with zeros, so the last FIO_GPE_EXT_VLAN_CUSTOM_SET (IPv6, code 4) carries 0x86DD in word 4 instead of word 1. The rules (canon), the Service Map and the delivery are unchanged (the sudo_cig label)."
+  },
+  {
+   "rule": "TASKS #707: an HWTC serial presents the Huawei stack's OMCC version 0x85",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-12_fs_r647",
+    "2026-10-13_anime4000_veip_multivlan",
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-26_r660_anime4000_veip",
+    "2026-10-27_r660_anime4000_oltstick"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     257
+    ],
+    "results": [
+     "00",
+     "01"
+    ]
+   },
+   "label": {
+    "_label": "TASKS #707: only ONU2-G attribute 2 moves (the MIB upload's ONU2-G record and a Get of it); no programming changes, so the canon axes stay undeclared (any move there is UNEXPECTED) and the label only asserts what every one of these goldens' end states holds by its frame walk: no duplicate upstream path",
+    "no_findings": [
+     "DUP_UPSTREAM"
+    ]
+   },
+   "why": "TASKS #707 (the user, 2026-11-05: an HWTC serial answers as a Huawei ONT, never automatically as the MA5671A): the huawei stack now carries the OMCC version every Huawei ONT build read stores in ONU2-G attribute 2 (0x85: W1086 §1 / §3, W1081 V3 / V5), presented when gpon.onu.omcc_version is absent or refused (omcid_config.c; omcid itself still runs -o 160). These nine HWTC sessions set no omcc_version, so their ONU2-G now reads 0x85 instead of 0xA0: the MIB upload record (requests on ME 2) and any Get of ME 257 differ in that byte, results unchanged. (The gate's \"result\" of a MIB upload next answer is its content byte 0, the uploaded ME's class high byte: 01 for ONU2-G = 0x0101 - corpus_run.py replies[].result = reply[16:18].) The other HWTC sessions (2026-10-11_anime4000_veip_2, 2026-10-15_daniil_run1 / run2: omcc_version 160; 2026-10-27_r660_micallan, 2026-10-28_r660_micallan_stable: 134) keep the owner's value and stay SAME"
+  },
+  {
+   "rule": "W1123 delivery + ip_host (TASKS #717: each service's delivery and its IP host, described)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-03_r605_pedro-live",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-07_r621_wacke_veip",
+    "2026-10-11_anime4000_veip_2",
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-13_anime4000_veip_multivlan",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-16_anime4000_veip_voip",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-24_r660_sudo_cig",
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_anime4000_veip",
+    "2026-10-26_r660_sudo_b",
+    "2026-10-26_r660_sudo_c",
+    "2026-10-26_r660_wacke_hostdown",
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_meo_jpatriarca",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[role=unicast].delivery.by",
+     "present": true
+    },
+    {
+     "path": "services[role=unicast].delivery.choice",
+     "present": true
+    },
+    {
+     "path": "services[role=unicast].ip_host",
+     "is": null
+    }
+   ],
+   "why": "TASKS #717 (W1123): the Service Map says per service how it reaches the router and whose choice that is (delivery: choice / by / olt_vid) and the IP host the OLT ends one of its VLANs at (ip_host). No OLT of these sessions ends a VLAN at the module's IP host (W1123's data pass over every recording: only thaad's does, a session with its own golden), so every ip_host is null. Measured: the A/B of f98ba813 and the W1123 build over the whole corpus through the gate's own view (corpus_gate.build_view) — canon, bridges, tables_other, api, tconts, the answers and the MIB upload SAME in all 40 sessions, and the Service Map without these two members SAME too"
+  },
+  {
+   "rule": "W1123 delivery by the owner (TASKS #717: a service a uvlan / tvlan row of the tester's gives its pair)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-07_r621_wacke_veip",
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-15_daniil_run1",
+    "2026-10-15_daniil_run2",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-23_r660_daniil_veip",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-23_r660_wacke_veip",
+    "2026-10-26_r660_wacke_hostdown"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "map": [
+    {
+     "path": "services[decision=owner_override].delivery.by",
+     "is": "owner"
+    }
+   ],
+   "why": "TASKS #717 (W1123): `delivery.by` is `owner` exactly where a row of the owner's uvlan / tvlan gives the service its pair (decision owner_override) — Wacke's tvlan and Daniil's / tester2's uvlan 2007 in these reports' configuration; every other service of the corpus says `engine`"
+  },
+  {
+   "rule": "W1131 R9 reports the OLT's handling of the router's untagged frames (never a VLAN of the module's choosing)",
+   "sessions": [
+    "2026-11-05_r674_fs_thaad",
+    "2026-11-05_r674_jpatriarca_night"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "why": "TASKS #717 (W1131; the user 2026-11-06: \"We should deliver the traffic as the OLT requests unless we cannot do it physically because the hardware is not capable. If so then we deliver as it can be delivered.\"): R9 no longer gives the router's untagged frames a service VLAN by itself (W1090's one-candidate `auto`, several -> the passive `trial`): the map says the OLT's handling (`olt`: its rule, its filter, or no VLAN operation) or the owner's PVID. thaad: r677 mapped his untagged frames to VLAN 10 and stripped 10 downstream while his router ran PPPoE on a tagged VLAN 10 (his message 2026-11-06; W1131 replayed this recording through r677's omcid with his refused ME 78 left out and got his r677 map); here the zero-fed ME 78 (UNCALIBRATED) held LAN 0's slot, so only the description moves: source auto -> olt, the R9 conflict gone, VLAN 10 still tagged both ways. jpatriarca's night: source none -> olt (the OLT's rule, which reaches no service), no programming moved. Description only (canon / api SAME: W1131 A/B of the whole corpus)",
+   "map": [
+    {
+     "path": "untagged.source",
+     "is": "olt"
+    },
+    {
+     "path": "untagged.candidates",
+     "absent": true
+    },
+    {
+     "path": "untagged.trial",
+     "absent": true
+    },
+    {
+     "path": "conflicts",
+     "is": []
+    }
+   ]
+  },
+  {
+   "rule": "W1131 thaad: VLAN 10 tagged both ways, as his OLT set the router's port",
+   "sessions": [
+    "2026-11-05_r674_fs_thaad"
+   ],
+   "axes": [
+    "service_map"
+   ],
+   "why": "TASKS #717 (W1131): his OLT gives the router's bridge port 0x0004 a VLAN filter of 10 (forward operation 4: tagged by VID, untagged discarded) and no VLAN operation — VLAN 10 reaches the router tagged, as on r674 where his PPPoE on a tagged VLAN 10 worked; VLAN 30 (the OLT's IP host) tagged too (W1123)",
+   "map": [
+    {
+     "path": "services[id=bp:0x0001].ds[olt_vid=10].router_vid",
+     "is": 10
+    },
+    {
+     "path": "services[id=bp:0x0001].delivery.choice",
+     "is": "tagged"
+    },
+    {
+     "path": "services[id=bp:0x0003].delivery.choice",
+     "is": "tagged"
+    }
+   ]
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-12_fs_r647",
+    "2026-10-23_r660_daniil_pptp",
+    "2026-10-27_r660_anime4000_oltstick"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "_label": "TASKS #707: only ONU2-G attribute 2 moves (the MIB upload's ONU2-G record and a Get of it); no programming changes, so the canon axes stay undeclared (any move there is UNEXPECTED) and the label only asserts what every one of these goldens' end states holds by its frame walk: no duplicate upstream path",
+    "no_findings": [
+     "DUP_UPSTREAM"
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-15_daniil_run2",
+    "2026-10-23_r660_daniil_veip"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "down": [
+     {
+      "frame": "vid 2007",
+      "gem": 540,
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "frame": "vid 2007",
+      "gem": 4094,
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "frame": "vid 4000",
+      "gem": 4094,
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "frame": "vid 4000/4000",
+      "gem": 4094,
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "frame": "vid 2007",
+      "gem": 4095,
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "frame": "vid 4000",
+      "gem": 4095,
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     }
+    ],
+    "up": [
+     {
+      "frame": "untagged",
+      "gem_frame": "2007",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       540
+      ]
+     },
+     {
+      "frame": "vid 2007",
+      "gem_frame": "2007",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       540
+      ]
+     }
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-02_r604_wacke_pptp",
+    "2026-10-02_r604_wacke_veip",
+    "2026-10-05_r614_wacke_pptp",
+    "2026-10-05_r614_wacke_veip",
+    "2026-10-07_r621_wacke_pptp",
+    "2026-10-07_r621_wacke_veip"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "_label": "Wacke's internet: router VLAN 6 <-> provider 47 on GEM 261 (the end state every Wacke golden holds; ISSUE_604)",
+    "down": [
+     {
+      "frame": "vid 47",
+      "gem": 261,
+      "lan": 0,
+      "lan_frame": "6",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ],
+    "up": [
+     {
+      "frame": "vid 6",
+      "gem_frame": "47",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       261
+      ]
+     }
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-03_r605_pedro-live"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "down": [
+     {
+      "frame": "vid 12",
+      "gem": 391,
+      "lan": 0,
+      "lan_frame": "12",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ],
+    "up": [
+     {
+      "frame": "vid 12",
+      "gem_frame": "12",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       391
+      ]
+     }
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-11_anime4000_veip_2"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "down": [
+     {
+      "frame": "vid 500",
+      "gem": 263,
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "frame": "vid 500",
+      "gem": 264,
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "frame": "vid 400",
+      "gem": 283,
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "frame": "vid 209",
+      "gem": 284,
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "frame": "vid 209",
+      "gem": 285,
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "frame": "vid 400",
+      "gem": 2046,
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     }
+    ],
+    "up": [
+     {
+      "frame": "vid 209",
+      "gem_frame": "209",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       285
+      ]
+     },
+     {
+      "frame": "vid 500",
+      "gem_frame": "500",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       264
+      ]
+     }
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-11_wacke_tr069",
+    "2026-10-11_wacke_tr069_run2",
+    "2026-10-16_wacke_tr069_omcid",
+    "2026-10-22_r657_wacke_veip",
+    "2026-10-23_r657_wacke_pptp",
+    "2026-10-23_r660_wacke_pptp",
+    "2026-10-23_r660_wacke_veip"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": "port_scoping/frame_walk/labels/2026-10-16_wacke_tr069_omcid__0252.json",
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-13_anime4000_veip_multivlan"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "down": [
+     {
+      "frame": "vid 500",
+      "gem": 263,
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "frame": "vid 500",
+      "gem": 264,
+      "lan": 0,
+      "lan_frame": "500",
+      "only": true
+     },
+     {
+      "frame": "vid 400",
+      "gem": 283,
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     },
+     {
+      "frame": "vid 209",
+      "gem": 284,
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "frame": "vid 209",
+      "gem": 285,
+      "lan": 0,
+      "lan_frame": "209",
+      "only": true
+     },
+     {
+      "frame": "vid 400",
+      "gem": 2046,
+      "lan": 0,
+      "lan_frame": "400",
+      "only": true
+     }
+    ],
+    "up": [
+     {
+      "frame": "vid 209",
+      "gem_frame": "209",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       285
+      ]
+     },
+     {
+      "frame": "vid 400",
+      "gem_frame": "400",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       283
+      ]
+     },
+     {
+      "frame": "vid 500",
+      "gem_frame": "500",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       264
+      ]
+     }
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-24_daniil_friend_cn"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "_label": "W1079: the CTC session delivers no bridged service in the corpus's frame walk; the walk must find no duplicate upstream",
+    "no_findings": [
+     "DUP_UPSTREAM"
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_sudo_b"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "_label": "sudo r660 sessions a / b (W975): the end state of these recordings as the golden holds it (canon unchanged) — VID 100 both ways on GEM 268, as the frame walk of the run reads it (W1131: no row of the module's for the router's untagged frames; the OLT's own rows, which map them to 100 on the real line, are masked in these reports — 171:0x0101 a6 UNCALIBRATED); no label file of its own (the sudo_cig label is the later, untagged state)",
+    "down": [
+     {
+      "frame": "vid 100",
+      "gem": 268,
+      "lan": 0,
+      "lan_frame": "100",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "VOID_LAN_ENTRY"
+    ],
+    "up": [
+     {
+      "frame": "vid 100",
+      "gem_frame": "100",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       268
+      ]
+     }
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": "port_scoping/frame_walk/labels/2026-10-28_r660_micallan_stable__0000.json",
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-28_r660_meo_jpatriarca"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "down": [
+     {
+      "frame": "vid 724",
+      "gem": 315,
+      "lan": 0,
+      "lan_frame": "10",
+      "only": true
+     },
+     {
+      "frame": "vid 724",
+      "gem": 319,
+      "lan": 0,
+      "lan_frame": "12",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "UNREACHABLE_RULE",
+     "NO_RETURN_PATH"
+    ],
+    "up": [
+     {
+      "frame": "vid 10",
+      "gem_frame": "724",
+      "lan": 0,
+      "not_reaches": [
+       319
+      ],
+      "paths": 1,
+      "reaches": [
+       315
+      ]
+     },
+     {
+      "frame": "vid 12",
+      "gem_frame": "724",
+      "lan": 0,
+      "not_reaches": [
+       315
+      ],
+      "paths": 1,
+      "reaches": [
+       319
+      ]
+     }
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services an existing row of this session already asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-10-15_daniil_run1"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": "port_scoping/frame_walk/labels/2026-10-15_daniil_run1__1548.json",
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services its frame-walk label file asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-11-05_r674_fs_thaad"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": "port_scoping/frame_walk/labels/2026-11-05_r674_fs_thaad__0060.json",
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services its frame-walk label file asserts)"
+  },
+  {
+   "rule": "W1151 driver shapers kept",
+   "sessions": [
+    "2026-11-05_r674_jpatriarca_night"
+   ],
+   "axes": [
+    "api"
+   ],
+   "label": {
+    "_label": "jpatriarca r674 night (W1151): this recording's end state delivers no service in the frame walk (services [], findings []) — the build's walk equals the golden's byte for byte (2026-11-07); asserted: none of the four structural findings appears",
+    "no_findings": [
+     "DUP_UPSTREAM",
+     "UNREACHABLE_RULE",
+     "NO_RETURN_PATH",
+     "VOID_LAN_ENTRY"
+    ]
+   },
+   "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services its own end state supports (no service delivered))"
   }
  ]
 }

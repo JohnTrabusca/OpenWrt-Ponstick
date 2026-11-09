@@ -9,6 +9,7 @@
 #include "omcid_validate.h"   /* omcid_vd_class: the A4 layout (TASKS #629) */
 #include "omcid_oltreq.h"     /* the log hook: the ME 336 capability bound (TASKS #629) */
 #include "omcid_equip.h"
+#include "omcid_cli.h"      /* the read-out's core (W1135) */
 #include "omcid_alarm.h"   /* the ARC timer (omcid_alarm_tick / _next_deadline) */
 #include "omcid_qos.h"
 #include "omcid_config.h"   /* the identity omcid sets (TASKS #621) */
@@ -523,6 +524,27 @@ static void t_eq_onu_g_logical(void)
 	expect(r.content[0] == OMCI_MR_OK && get_be16(r.content + 1) == 0x0020 && memcmp(r.content + 3, "pw", 2) == 0 &&
 	       r.content[5] == 0 && r.content[14] == 0, "onu-g logical: Get attr 11 at 0xA0 -> the env's omci_lpwd, NUL padded");
 	expect(g->data[32] == 0 && g->data[56] == 0, "onu-g logical: the Get's values are never stored in the ME");
+	/* W1135: the owner's read-out (meadg / me.get / mib.dump) asks the same validity rule and reads 10 / 11 as the Get does */
+	{
+		u8 v[32];
+		u32 sz = 0;
+		expect(omcid_core_attr_get(&ctx, &mib, 256, 0, 10, v, sizeof v, &sz) == 0 && sz == 24 &&
+		       memcmp(v, "LOIDTEST0123456789ABCDEF", 24) == 0,
+		       "onu-g logical: read-out of attr 10 at 0xA0 -> the Get's value (the env's omci_loid)");
+		expect(omcid_core_attr_get(&ctx, &mib, 256, 0, 11, v, sizeof v, &sz) == 0 && sz == 12 && memcmp(v, "pw\0", 3) == 0,
+		       "onu-g logical: read-out of attr 11 at 0xA0 -> the Get's value (the env's omci_lpwd)");
+		expect(omcid_core_attr_check(&ctx, &mib, 256, 0, 13) == -14,
+		       "onu-g logical: read-out of attr 13 at 0xA0 -> -14 (gated for the OLT too)");
+		expect(g->data[32] == 0 && g->data[56] == 0, "onu-g logical: the read-out's values are never stored in the ME");
+		/* an owner's write of attribute 12 (meads / the API's set: a read-modify-write of the whole image) stores 12 and
+		 * never the LOID pair the read-out shows */
+		v[0] = 1;
+		expect(omcid_core_attr_set(&ctx, &mib, 256, 0, 12, v, 1, false, NULL, NULL) == 0 && g->data[68] == 1 &&
+		       g->data[32] == 0 && g->data[56] == 0,
+		       "onu-g logical: read-out: an owner's Set of attr 12 stores it, never the LOID pair");
+		v[0] = 0;
+		(void)omcid_core_attr_set(&ctx, &mib, 256, 0, 12, v, 1, false, NULL, NULL);
+	}
 	{
 		/* D37 (W804): the configured LOID answers the Get-time read too (the same pair ME 65530 answers) */
 		static struct omcid_ident id;

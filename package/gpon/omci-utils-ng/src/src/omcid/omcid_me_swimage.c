@@ -89,8 +89,7 @@ static struct swim_boot {
 } g_boot;
 
 static struct omcid_swdl_pretend g_pr;   /* the pretence in force (PRETEND mode) */
-static u32 g_olt;                        /* bit i: instance i's RAM data holds an OLT-pushed version (for omci_ngd's rules) */
-static u32 g_olt_pub = 0xffffffffu;      /* what the olt_mask hook was last told */
+static u32 g_olt;                        /* bit i: instance i's RAM data holds an OLT-pushed version */
 static struct { u8 sha[32]; u32 size; } g_img[2];   /* the stored download per instance (the pretence's information) */
 
 /* stock2's env read 0x440850: popen("fw_printenv <name> 2>&-"), fread 65 B, sscanf "%*[^=]=%64[^\n]" — 0 on a match, -1
@@ -174,15 +173,6 @@ u32 omcid_swimage_running_from_mtd(const char *text)
 		p = strchr(e, '\n');
 	}
 	return 0;
-}
-
-static void olt_mask_sync(void)
-{
-	if (g_olt == g_olt_pub)
-		return;
-	g_olt_pub = g_olt;
-	if (g_hooks.olt_mask)
-		g_hooks.olt_mask(g_hooks.user, g_olt);
 }
 
 /* PRETEND: lay a persisted pretence over the real snapshot — unless the real state moved under it */
@@ -612,7 +602,6 @@ void omcid_swimage_config_reset(void)
 	memset(&g_pr, 0, sizeof g_pr);
 	memset(g_img, 0, sizeof g_img);
 	g_olt = 0;
-	g_olt_pub = 0xffffffffu;
 	g_cap_owner = -1;
 	g_cap_file = CAPF_NONE;
 	g_cap_gen = 0;
@@ -696,7 +685,6 @@ static void swimage_init(struct mib *mib, struct me *me)
 		g_olt |= 1u << img;
 	else
 		g_olt &= ~(1u << img);
-	olt_mask_sync();
 }
 
 /* the template path (the template's "7 0" / "7 1" lines, mib_me_create_ex): stock2's init 0x422f68 builds its image on
@@ -851,7 +839,6 @@ static enum omci_result swim_start(struct omci_ctx *ctx, struct mib *mib, struct
 	 * fallback slot before a byte has arrived. Ours: no env write, ever; REFUSE holds no image at all, PRETEND streams the
 	 * bytes to a RAM file (start_pretend), never a malloc of the OLT's size. */
 	ram_invalidate(me);                                   /* 0x4238e0-0x4238ec: RAM is_valid 0, version zeroed */
-	olt_mask_sync();
 	mib_data_sync_bump(mib);                              /* 0x4238ee -> 0x40c3c8 (ONU-Data(2) attr 1 ++) */
 	dl_arm(dl);                                           /* 0x423924: 900000 ms */
 	dl->state = SWIM_DOWNLOADING;                         /* 0x423958 internal+16 = 1 */
@@ -1062,8 +1049,7 @@ static enum omci_result end_pretend_ok(struct mib *mib, struct me *me, struct sw
 		me->data[OMCID_SWIMAGE_OFF_VALID] = 1;
 		memcpy(me->data + OMCID_SWIMAGE_OFF_VERSION, g_st.version, OMCID_SWIMAGE_VERSION_LEN);
 		g_olt |= 1u << img;
-		olt_mask_sync();
-		memcpy(g_img[img].sha, g_st.sha256, 32);
+			memcpy(g_img[img].sha, g_st.sha256, 32);
 		g_img[img].size = dl->size;
 		dl->state = SWIM_STORED;
 		g_st.state = SWIM_STORED;
@@ -1086,8 +1072,7 @@ static enum omci_result end_pretend_ok(struct mib *mib, struct me *me, struct sw
 		/* the store fails as stock2's would (0x440cc0 -> -1; the callback's failure arm @0x4236ea: is_valid 0, version
 		 * zeroed, state 0) — the bytes, CRC-good, stay kept for the user (stock2 unlinks its /tmp file, 0x440e44) */
 		ram_invalidate(me);
-		olt_mask_sync();
-		dl->state = SWIM_IDLE;
+			dl->state = SWIM_IDLE;
 		g_st.state = SWIM_IDLE;
 		g_st.outcome = OMCID_SWDL_OUT_REJECTED;
 		snprintf(line, sizeof line, "[omcid] OLT software download END: ME 7 instance %u, %u bytes, CRC %08x ok, but %s: "

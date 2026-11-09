@@ -61,6 +61,11 @@
 #define PM_IOC_BP_COUNTER_GET         0xc0340465u /* nr 0x65 IOWR 52;  stock2 litpool 0x43d4a8 */
 #define PM_IOC_SCE_COUNTER_GET        0xc00c046au /* nr 0x6a IOWR 12;  stock2 litpool 0x4374c4 */
 #define PM_IOC_GEM_TOTAL_COUNTER_GET  0xc024046du /* nr 0x6d IOWR 36;  stock2 litpool 0x4375bc */
+/* TASKS #727 (W1136): gpe_bridge_port_total_counter_get — DATA: 7.5.1 mod_onu's ioctl table, .rodata+0x1a108 {0xc02c046f, in 4,
+ * out 0x2c}; OUR drv_onu_abi751_tables.c nr 111 the same. in {u32 index}; out {u32 index (echo), gpe_cnt_bridge_port_val (40 B, packed
+ * at +4: learning_discard, ibp_good, ibp_discard, ebp_good, ebp_discard)} — 64-bit totals, never cleared by a read (no reset mask;
+ * port_scoping/LOGGER_COVERAGE_2026-10-01.md §2: class MBX, the logger's `gpebptcg`). Not a stock2 call: ours only */
+#define PM_IOC_BP_TOTAL_COUNTER_GET   0xc02c046fu /* nr 0x6f IOWR 44 */
 /* GTC magic 3 */
 #define PM_IOC_GTC_STATUS_GET         0x402c0304u /* nr 0x04 IOR 44;   stock2 litpool 0x43adcc */
 #define PM_IOC_GTC_COUNTER_GET        0xc0b0030eu /* nr 0x0e IOWR 176; stock2 litpool 0x43add0 */
@@ -213,6 +218,15 @@ int omci_api_mac_bridge_pmhd_cnt_get(struct omci_ctx *ctx, u16 me_id, bool reset
 int omci_api_mac_bridge_pmhd_thr_set(struct omci_ctx *ctx, u16 me_id, u32 thr0);
 int omci_api_mac_bridge_port_pmhd_cnt_get(struct omci_ctx *ctx, u16 me_id, bool curr, bool reset, u64 *fwd, u64 *delay,
 					   u64 *recv, u64 *recv_discard);
+/* TASKS #727 (W1136): a MAC bridge port's 64-bit TOTALS since the driver loaded (PM_IOC_BP_TOTAL_COUNTER_GET; never reset): the
+ * frames that entered the bridge through it (good: every frame received, the discarded ones included — DATA, sudo r677: the LAN
+ * port's egress good = the sum over the other ports of good - discard, to the frame) and those of them it discarded. 0, or < 0
+ * (no GPE index for the ME 47, a driver error) */
+int omci_api_mac_bridge_port_total_get(struct omci_ctx *ctx, u16 me_id, u64 *in_good, u64 *in_discard);
+/* W1150 (the TV document): a GEM port's received totals (frames, bytes) and a LAN port's multicast frames sent toward the router,
+ * both 64-bit since the driver loaded and never cleared by the read (omcid_api_pm.c). 0, or < 0 */
+int omci_api_gem_rx_total_get(struct omci_ctx *ctx, u32 gpix, u64 *frames, u64 *bytes);
+int omci_api_lan_tx_mc_total_get(struct omci_ctx *ctx, u32 lan, u64 *mc);
 int omci_api_mac_bridge_port_eth_pmhd_mtu_exceeded_discard_cnt_get(struct omci_ctx *ctx, u16 pptp_me_id, bool curr,
 								    bool reset, u64 *cnt);
 /* the GEM port PMHDs take the GEM port index (gpix) the me layer resolved with omci_pm_gemctp_gpix (the CTP map, stock2's
