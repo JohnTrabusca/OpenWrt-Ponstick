@@ -250,6 +250,14 @@ test-sfp_i2c-stopflush-mutate: $(BM)/sfp_i2c.sbx
 	$(SCRATCH_LOCK) --ex $(abspath $(SCRATCH))/sfp_i2c_stopflush_mut -- python3 $(SFP_DIR)/test/stopflush_mutate.py --make-dir $(CURDIR) \
 	        --mut-dir $(abspath $(SCRATCH))/sfp_i2c_stopflush_mut --sandbox $(TOP)/port_scoping/omci_utils/sandbox_w472
 
+# TASKS #681 (W1047 F1): the status identity (auth_mode among it) follows the EEPROM when the sfp_i2c CLI writes it from another
+# process (no driver event): sbx_diff's dm_auth_cli_clear / dm_auth_cli_set must BITE — two mutants of sfp_daemon.c (the old
+# refresh rule; a re-read that does not rebuild the document), ~1 min
+.PHONY: test-sfp_i2c-authmode-mutate
+test-sfp_i2c-authmode-mutate: $(BM)/sfp_i2c.sbx
+	$(SCRATCH_LOCK) --ex $(abspath $(SCRATCH))/sfp_i2c_authmode_mut -- python3 $(SFP_DIR)/test/authmode_mutate.py --make-dir $(CURDIR) \
+	        --mut-dir $(abspath $(SCRATCH))/sfp_i2c_authmode_mut --sandbox $(TOP)/port_scoping/omci_utils/sandbox_w472
+
 # W862 (r659 nosy F14): the stored A2 image changes only in bytes someone owns — the run-time bytes (DDM, flags, the daemon-start
 # bytes) never cause a write (S1) and a due save keeps the STORED ones (sfp_img_keep_stored_volatile), so a LOID set + clear leaves
 # sfp_a2_info byte-identical. The rows are config_onu's cred_test w862_* (part of test-config_onu-cred); this target proves they

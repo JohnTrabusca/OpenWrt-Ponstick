@@ -11,8 +11,8 @@
  * /dev/optic0 (the same open files: ngd_drv_suspend on them stops the drivers cloning into the daemon's FIFOs). What it covers
  * is what the fork covered — it is a separate process: the daemon stopped (SIGSTOP), blocked in a system call, or looping in a
  * bug cannot beat, and the guardian suspends the handles after NGD_EV_STALL_MS without a heartbeat, or NGD_EV_GRACE_MS after
- * ONU data became pending with no new heartbeat. It dies with the daemon (PR_SET_PDEATHSIG, set here: the exec keeps it but
- * this program cannot know who set it) and exits when its parent changes. It prints nothing once running (the daemon logs the
+ * ONU data became pending with no ONU drain finished since (the page's `drained`, W1144). It dies with the daemon
+ * (PR_SET_PDEATHSIG, set here: the exec keeps it but this program cannot know who set it) and exits when its parent changes. It prints nothing once running (the daemon logs the
  * suspension when it is back); before that, a usage error (rc 2), a page it cannot map (rc 1) or a page of another layout
  * (rc 3) — an exit before `ready` is set is what the daemon reads as "the guardian could not start" (it gives the handles up).
  *
@@ -62,6 +62,24 @@ static void guard_suspend(u32 now)
 	__atomic_store_n(&guard->suspended, 1u, __ATOMIC_RELEASE);
 }
 
+#ifdef NGD_SANDBOX
+/* TEST BUILD ONLY (W1144): ./guard.delay (ms, read once at start) makes the guardian that late between seeing ONU data and
+ * starting its grace — events_sbx.py ev_guard_race: the daemon drains the data first, the case the drain count read before
+ * the poll covers */
+static u32 sbx_guard_delay;
+
+static u32 sbx_guard_delay_ms(void)
+{
+	char b[16];
+	long n = io_read_file("./guard.delay", b, sizeof b - 1);
+	u32 v = 0;
+	if (n <= 0) return 0;
+	b[n] = 0;
+	while (n > 0 && (b[n - 1] == '\n' || b[n - 1] == ' ')) b[--n] = 0;
+	return parse_u32_full(b, 10, &v) == 0 && v <= 10000u ? v : 0;
+}
+#endif
+
 static _Noreturn void guard_loop(int parent)
 {
 	for (;;) {
@@ -83,17 +101,26 @@ static _Noreturn void guard_loop(int parent)
 			mono_sleep_ms(NGD_EV_STALL_MS - age + 10u);
 			continue;
 		}
+		/* the daemon's ONU drain count BEFORE waiting for data (W1144, TASKS #724). Taken after the poll — as the heartbeat
+		 * was until W1144 — it could already include the drain of the very data the poll reported: the daemon wakes on the
+		 * same clone and, on the other CPU or first in the scheduler's order, drains it before this process runs again; an
+		 * element arriving just before the check then read as "data pending, no progress" and a daemon that had read
+		 * everything within milliseconds was suspended (its element deleted with the FIFO). */
+		u32 d0 = __atomic_load_n(&guard->drained, __ATOMIC_ACQUIRE);
 		/* wait for ONU data, at most until the daemon could first be declared stalled */
 		struct pollfd p = { dev_fd[NGD_DEV_ONU], POLLIN, 0 };
 		int r = poll(&p, 1, (int)(NGD_EV_STALL_MS - age) + 10);
 		if (r <= 0 || !(p.revents & POLLIN)) continue;
-		/* data is pending. A live daemon wakes on the same clone, beats and drains within milliseconds: if after
-		 * NGD_EV_GRACE_MS there is still data and no new heartbeat, it is not reading -> suspend. */
-		u32 b0 = __atomic_load_n(&guard->beat_ms, __ATOMIC_RELAXED);
+#ifdef NGD_SANDBOX
+		if (sbx_guard_delay) mono_sleep_ms(sbx_guard_delay);
+#endif
+		/* data is pending. A live daemon wakes on the same clone and drains it within milliseconds: if after
+		 * NGD_EV_GRACE_MS there is still data and the daemon has finished no ONU drain since before the poll, it is not
+		 * reading -> suspend. */
 		mono_sleep_ms(NGD_EV_GRACE_MS);
 		p.revents = 0;
 		r = poll(&p, 1, 0);
-		if (r > 0 && (p.revents & POLLIN) && __atomic_load_n(&guard->beat_ms, __ATOMIC_RELAXED) == b0)
+		if (r > 0 && (p.revents & POLLIN) && __atomic_load_n(&guard->drained, __ATOMIC_ACQUIRE) == d0)
 			guard_suspend((u32)mono_ms());
 	}
 }
@@ -164,6 +191,9 @@ int main(int argc, char **argv, char **envp)
 		return 3;
 	}
 	/* nothing but the two handles stays open (the mapping keeps the page) */
+#ifdef NGD_SANDBOX
+	sbx_guard_delay = sbx_guard_delay_ms();
+#endif
 	for (int fd = 0; fd < 1024; fd++)
 		if (fd != dev_fd[0] && fd != dev_fd[1]) close(fd);
 	__atomic_store_n(&guard->ready, 1u, __ATOMIC_RELEASE);

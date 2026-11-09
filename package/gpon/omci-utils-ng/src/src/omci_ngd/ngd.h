@@ -44,10 +44,11 @@
                                      * ticks = ~1.7 s at the measured ~18 ticks/s, so 0.5 s leaves 1.2 s of margin */
 /* The overflow guard (omci_ngd.c, W490 X1: an overflow of OUR ONU handle prints the line stock's monitor reboots on).
  * Rate x latency and the envelope: IMPL_STATUS_HUB.md §9.3.
- *  · the stall guardian, a child process sharing the handles: ONU data pending for NGD_EV_GRACE_MS with no heartbeat
- *    from the daemon (it beats at every wake-up, and a live daemon wakes within milliseconds of a clone), or no
- *    heartbeat for NGD_EV_STALL_MS (a live daemon wakes at least every NGD_CHECK_MS = 2 s) -> it stops the drivers
- *    cloning into our handles (ONU mask 0 / optic disable) until the daemon is back and re-enables them;
+ *  · the stall guardian, a child process sharing the handles: ONU data pending for NGD_EV_GRACE_MS with no ONU drain by
+ *    the daemon since before the guardian saw it (the page's `drained`: a live daemon wakes and drains within milliseconds
+ *    of a clone), or no heartbeat for NGD_EV_STALL_MS (it beats at every wake-up and wakes at least every NGD_CHECK_MS =
+ *    2 s) -> it stops the drivers cloning into our handles (ONU mask 0 / optic disable) until the daemon is back and
+ *    re-enables them;
  *  · an overflow episode the daemon itself sees (the driver's flag) -> ONU mask 0 at once, re-enabled after
  *    NGD_EV_OVF_COOLDOWN_MS; after NGD_EV_OVF_MAX episodes in one boot (counted in NGD_OVF_PATH, RAM) the ONU
  *    handle is given up until the next boot. */
@@ -71,7 +72,6 @@
 
 /* Wake's per-field byte limits (DATA: lib_hook.so get_uci_val a3 arguments, IMPL_OMCI_NGD.md E5). */
 #define NGD_LIM_FLAG   16u
-#define NGD_LIM_MOCK   256u
 
 /* ---- config ----
  * W1023 (W1020: the readers of options TASKS #672 Part 2 retired): the gpon flags block — lib_hook's cfg page payload (struct
@@ -86,26 +86,11 @@
  * Returns true if the key and a closing quote were found (out written), false otherwise (out untouched). */
 bool ngd_uci_val(const char *content, size_t len, const char *key, u8 *out, size_t max);
 
-/* uClibc 0.9.33 atoi (== strtol(s, NULL, 10), 32-bit long, saturating) followed by Wake's (uint16_t) cast. */
-u16 ngd_atoi_u16(const char *s);
-
-/* The class list of a mock_mibs value (Wake's split: space/tab separated, uClibc atoi + (uint16_t)), at most max. */
-u32 ngd_class_list(const char *text, u16 *out, u32 max);
-/* The raw text of the first "option KEY '…'" (no decoding), at most cap-1 bytes, NUL-terminated; false = absent. */
-bool ngd_uci_raw(const char *content, size_t len, const char *key, char *out, size_t cap);
-
-/* ---- the rules environment (TASKS #464, src/rules/rules.h struct rl_env): gpon.onu values exactly as this daemon's
- * cfg parse reads them. ctx = a struct ngd_gpon_text. ---- */
-struct ngd_gpon_text { const char *buf; size_t len; };
-bool ngd_env_uci(void *ctx, const char *opt, u8 *out, u32 cap);         /* ngd_uci_val, out zeroed first */
-bool ngd_env_uci_raw(void *ctx, const char *opt, char *out, u32 cap);   /* ngd_uci_raw */
-u32 ngd_env_classes(void *ctx, const char *opt, u16 *out, u32 max);     /* ngd_uci_val (256 B) + ngd_class_list */
-
 /* gpon.onu.omci_record (the first "option omci_record '…'", as every flag here): 0 for "0", "no", "off", "false",
  * "disabled"; 1 for any other value and when the option is absent (recording is on by default, DESIGN §2.1). */
 u32 ngd_trace_enabled(const char *buf, size_t len);
 
-/* ---- helpers (omcid links them too: src/omcid/pol/pol_trig.c) ---- */
+/* ---- helpers ---- */
 /* 8 lowercase hex digits of olt[0..3], NUL-terminated (Wake: "%02x%02x%02x%02x"). */
 void ngd_hex8(const u8 olt[4], char out[9]);
 
@@ -235,13 +220,15 @@ static inline u32 ngd_guard_age(u32 now, u32 beat)
  * without memfd, an unlinked file in NGD_DIR — mapped MAP_SHARED by both) as numbered descriptors:
  *   NGD_GUARD_PROG ngd_guard --parent PID --page FD [--onu FD] [--optic FD]
  * The page: `magic` (written by the daemon before the first start: a guardian of another layout exits 3), the daemon's heartbeat
- * `beat_ms`, the guardian's `suspended` + `suspended_at`, and `ready` (cleared by the daemon before each start, set by the
- * guardian once it holds only the handles and the page: an EXIT before it = "the guardian could not start"). */
+ * `beat_ms`, the guardian's `suspended` + `suspended_at`, `ready` (cleared by the daemon before each start, set by the
+ * guardian once it holds only the handles and the page: an EXIT before it = "the guardian could not start"), and `drained`
+ * (W1144, layout 2): the number of ONU drains the daemon has finished, stored after each drain's reads — the grace rule's
+ * evidence that the daemon READ, where the heartbeat (stored before the drains) only says it woke. */
 #define NGD_GUARD_PROG  "/usr/sbin/omng"
-#define NGD_GUARD_MAGIC 0x4e47e001u          /* "NG", page layout 1 */
+#define NGD_GUARD_MAGIC 0x4e47e002u          /* "NG", page layout 2 (W1144: `drained`) */
 #define NGD_GUARD_PAGE  4096u                /* bytes mapped (the kernel rounds up to its page) */
 #define NGD_GUARD_FD_MAX 1023u               /* the highest descriptor number ngd_guard accepts (and its close loop's end) */
-struct ngd_guard { u32 magic, beat_ms, suspended, suspended_at, ready, pad_[3]; };
+struct ngd_guard { u32 magic, beat_ms, suspended, suspended_at, ready, drained, pad_[2]; };
 
 /* Text form of the state ("key=value\n" lines) — the daemon's status file and its restart memory. */
 u32 ngd_state_format(const struct ngd_state *s, char *buf, u32 cap);

@@ -27,6 +27,13 @@
  *   gsvg.serviceLanes(map, o)   -> spec { kind:'lanes', … }  PURE: service_map.json (W970 §2.2) -> lanes; o = { olt/onu/router:
  *                                                            { title, subtitle, status, tip }, fibre/cable: { label, status }, title }
  *   gsvg.laneLayout(spec, width)-> geometry                  PURE; render()/mount() draw a spec whose kind is 'lanes'
+ *   gsvg.laneFlow(root, rates, fmt)                          the live traffic on the drawn lanes: dots run along a lane, faster as its
+ *                                                            rate grows; the router's third shows fmt(down, up) (TASKS #700)
+ *   THE ENGINE'S THREE COLUMNS (TASKS #700, the user 2026-11-04: "designing the display the same way the engine works"): under each
+ *   lane one caption per third — what the OLT set up (its GEM ports, the point it bound them to: the VEIP, the Ethernet port, or a port
+ *   this module lacks — router_point.plan[]) · what the module decided (rerouted to its port, a local setting) · what the router gets (the
+ *   live rate). A service the OLT set up that the module does not deliver runs from the OLT and STOPS at the module ("not delivered"),
+ *   its reason under the router's third.
  *   gsvg.flashLayout(spec, width) -> geometry                PURE; render()/mount() draw a spec whose kind is 'flash' (TASKS #497:
  *                                                            the flash partitions, each slot's kernel, U-Boot's read window)
  *   CURVES (TASKS #539, the calibration page): kind 'curves' = y over x for a few series, with axes, a "now" marker and a hover
@@ -126,12 +133,29 @@ function injectStyle() {
 		'.gsvg-lanes .lane-arrow { fill:none; stroke:var(--background-color-high, #fff); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round }',
 		'.gsvg-lanes .pill.side rect { fill:var(--background-color-high, #fff); stroke:var(--lc); stroke-width:1.8 }',
 		'.gsvg-lanes .pill.side text { font-size:12px; font-weight:bold }',
+		/* the owner's delivery choice (TASKS #717): the router-side label of a changeable service opens Change… */
+		'.gsvg-lanes .pill.act { cursor:pointer }',
+		'.gsvg-lanes .lane.act { cursor:pointer }',
+		'.gsvg-lanes .pill.act:hover rect, .gsvg-lanes .pill.act:focus-visible rect { fill:color-mix(in oklch, var(--lc) 18%, var(--background-color-high, #fff)) }',
+		'.gsvg-lanes .pill.act:focus-visible { outline:2px solid var(--lc); outline-offset:2px }',
+		'.gsvg-lanes .pill.act .act-dot { fill:var(--background-color-high, #fff); stroke:var(--lc); stroke-width:1.8 }',
+		'.gsvg-lanes .pill.act .ic { stroke:var(--lc); stroke-width:2.4 }',
 		/* an operation pill: the lane colour pulled 40 % toward the pole (black on a light page, white on a dark one) under text
 		 * in the page background — white on the plain lane orange was 2.47:1 (#498) */
 		'.gsvg-lanes .pill.op rect { fill:var(--lc); fill:color-mix(in oklch, var(--lc) 60%, var(--pp-pole, #000)); ' +
 			'stroke:var(--background-color-high, #fff); stroke-width:2 }',
 		'.gsvg-lanes .pill.op text { font-size:12px; font-weight:bold; fill:var(--background-color-high, #fff) }',
-		'.gsvg-lanes .sent { font-size:13px }',		/* full text colour: .9 fill-opacity was 4.49:1 on the legacy openwrt theme (#498) */
+		'.gsvg-lanes .sent { font-size:13px }',
+		/* TASKS #700: the engine's captions, the lane that stops at the module, the live flow */
+		'.gsvg-lanes .cap { font-size:11.5px } .gsvg-lanes .cap.hl { font-weight:bold }',
+		'.gsvg-lanes .head { font-size:11.5px; font-weight:bold; fill:var(--pp-muted-fg, currentColor) }',
+		'.gsvg-lanes .lane-line.cut { stroke-dasharray:7 6; stroke-opacity:.5 }',
+		'.gsvg-lanes .pill.stop rect { fill:var(--background-color-high, #fff); stroke:currentColor; stroke-opacity:.55; stroke-width:1.5; stroke-dasharray:3 3 }',
+		'.gsvg-lanes .pill.stop text { font-size:12px; font-weight:bold }',
+		'.gsvg-lanes .lane-flow { fill:none; stroke:var(--background-color-high, #fff); stroke-width:2.4; stroke-linecap:round; stroke-dasharray:.1 13; opacity:0 }',
+		'.gsvg-lanes .lane-flow.on { opacity:.95; animation:gsvg-flow var(--fd, 2s) linear infinite }',
+		'@keyframes gsvg-flow { to { stroke-dashoffset:-13.1 } }',
+		'@media (prefers-reduced-motion: reduce) { .gsvg-lanes .lane-flow.on { animation:none } }',		/* full text colour: .9 fill-opacity was 4.49:1 on the legacy openwrt theme (#498) */
 		/* a halo in the background colour so the dotted pillars never run through a word */
 		/* flash map (flashLayout) */
 		'.gsvg-flash .kern { fill:var(--primary-color-high, #1976d2); fill-opacity:.22; stroke:none }',
@@ -423,7 +447,7 @@ const LANE_STATUS = { yes: 'ok', no: 'err' };
 
 /* the frame types a service's upstream rows admit (`us[].ethertype`, a row that filters on the Ethernet type): technical names, not
  * translated; [] = no row filters on it */
-const ETHERTYPE = { ipv4: 'IPv4 (IPoE)', pppoe: 'PPPoE', arp: 'ARP', ipv6: 'IPv6' };
+const ETHERTYPE = { ipv4: 'IPv4 (IPoE)', pppoe: 'PPPoE', arp: 'ARP', ipv6: 'IPv6', eapol: 'EAPOL (802.1X)' };   /* eapol: G.988 3/2020 code 5 (#703) */
 function ethertypes(svc) {
 	const out = [];
 	(Array.isArray(svc.us) ? svc.us : []).forEach(function(r) {
@@ -437,6 +461,74 @@ function ethertypes(svc) {
 /* omcid's Service Map (service_map.json, luci.gpon `services`; W970 §2.2) -> a lanes spec: one lane per service, named by what the
  * map establishes (the router's VLAN; multicast; broadcast) — never a guessed "Internet" or "Voice": the OLT does not say.
  * o = { olt: { title, subtitle, status }, onu: {…}, router: {…}, fibre: { label, status }, cable: {…}, title, desc, empty } */
+/* the OLT's plan for one service (TASKS #700: the display follows the engine): the UNI-side point of its bridge — the module's own
+ * (present) before one it lacks — from router_point.plan[] (TASKS #696) -> { cls, inst, present } | null */
+function laneBinding(map, svc) {
+	const pt = (svc.plan && svc.plan.point && typeof svc.plan.point === 'object') ? svc.plan.point : null;
+	if (pt)
+		return { cls: pt['class'], inst: pt.inst, present: !!pt.present };
+	const plan = (map && map.router_point && Array.isArray(map.router_point.plan)) ? map.router_point.plan : [];
+	const own = plan.filter(function(p) { return p && svc.bridge != null && p.bridge === svc.bridge; });
+	const b = own.filter(function(p) { return p.present; })[0] || own[0];
+	return b ? { cls: b['class'], inst: b.inst, present: !!b.present } : null;
+}
+
+/* what the router gets, by purpose (W1090: services[].purpose — omcid decides it from the plan; unknown = say what the map shows) */
+function purposeName(p) {
+	switch (p) {
+	case 'internet': return _('Internet');
+	case 'tv': return _('TV');
+	case 'voice': return _('Voice');
+	case 'management': return _('Operator management');
+	}
+	return null;
+}
+
+/* why a service the OLT set up does not reach the router (W1090: services[].reason, a code) -> { text, normal }: normal = what this
+ * module never delivers (no phone port, no RF output, the operator's own management of its ONT) — information, not a fault */
+function reasonText(code, svc) {
+	switch (code) {
+	case 'needs_uni': return { text: _('needs an Ethernet port this module does not have'), normal: true };
+	case 'needs_phone': return { text: _('needs a phone port this module does not have'), normal: true };
+	case 'needs_rf': return { text: _('needs a TV coax output this module does not have'), normal: true };
+	case 'module_ip_host': return { text: _('ends at the module: the operator manages its device with it'), normal: true };
+	case 'no_bridge': return { text: _('the OLT connected it to no port'), normal: false };
+	case 'no_router_point': return { text: _('not connected to the router\'s port'), normal: false };
+	case 'no_gem_port': return { text: _('the OLT gave it no GEM port'), normal: false };
+	case 'olt_incomplete': return { text: _('the OLT\'s set-up is incomplete'), normal: false };
+	case 'owner_setting': return { text: _('a local VLAN setting replaced it'), normal: false };
+	case 'no_vlan_match': return { text: _('no VLAN from the router reaches it'), normal: false };
+	case 'duplicate_upstream': return { text: _('two services take the same VLAN'), normal: false };
+	case 'not_realised': return { text: _('kept, not carried out'), normal: true };
+	}
+	return { text: (svc && svc.absent_uni) ? _('needs an Ethernet port this module does not have') : _('does not reach the router'), normal: !!(svc && svc.absent_uni) };
+}
+
+/* TASKS #727 (W1136): a TV (multicast) service's frames toward the router (services[].traffic, STATUS_SCHEMA §39). Its `delivered`
+ * yes is STRUCTURAL — the set-up can reach the router —, so the lane says "Delivered" only once omcid counted TV frames passing
+ * the module to the router (seen); otherwise "set up", and what the counters show. 1000 = omcid_svc.c SVC_MC_SEEN_FRAMES
+ * -> 'seen' | 'waiting' (counted, nothing arrived) | 'arrives' (arrives, the module holds no channel for the router) | 'blocked'
+ * (arrives, channels held, none passes) | 'pending' (not read yet: the first seconds after a set-up) | 'unknown' (not counted,
+ * or a map before #727) */
+function tvTraffic(svc) {
+	const t = (svc && svc.traffic && typeof svc.traffic === 'object') ? svc.traffic : null;
+	if (t && t.state === 'unknown' && t.reason === 'not_read')
+		return 'pending';
+	if (!t || (t.state !== 'seen' && t.state !== 'not_seen'))
+		return 'unknown';
+	if (t.state === 'seen')
+		return 'seen';
+	const arr = (typeof t.arrived === 'number') ? t.arrived : 0, ch = (typeof t.channels === 'number') ? t.channels : 0;
+	return (arr < 1000) ? 'waiting' : ch ? 'blocked' : 'arrives';
+}
+
+/* a local setting (ONU Configuration: PVID / VLAN translation) the compile placed on this service's VLANs */
+function laneLocal(map, ov) {
+	const lo = (map && map.local) || {};
+	const rows = [].concat(lo.untag ? [ lo.untag ] : [], Array.isArray(lo.tvlan) ? lo.tvlan : []);
+	return rows.some(function(r) { const k = r && r.placed ? vidKey(r.olt_vid) : null; return k != null && ov.indexOf(k) >= 0; });
+}
+
 function serviceLanes(map, o) {
 	o = o || {};
 	const svcs = (map && Array.isArray(map.services)) ? map.services : [];
@@ -445,16 +537,26 @@ function serviceLanes(map, o) {
 	const lanes = svcs.map(function(svc) {
 		const kind = (svc.mc || svc.role === 'multicast') ? 'tv' : 'other';
 		const r = sideVids(svc, 'router_vid'), ov = sideVids(svc, 'olt_vid');
-		const op = laneOp(r, ov);
+		/* a TV lane runs downstream: the operator's VLAN taken off is "− tag" there, not the upstream "+ tag" (W1140 O4) */
+		const op0 = laneOp(r, ov);
+		const op = (kind === 'tv') ? ((op0 === 'add') ? 'remove' : (op0 === 'remove') ? 'add' : op0) : op0;
 		/* short: the title also names the service's box in the QoS diagram (tools/pp_qos.js); the tip says the rest */
-		const title = (kind === 'tv') ? _('Multicast (TV)')
+		const pn = purposeName(svc.purpose);
+		const title = (pn && kind !== 'tv') ? pn
+			: (kind === 'tv') ? _('Multicast (TV)')
 			: (svc.role === 'broadcast') ? _('Broadcast')
 			: (r.length === 1 && r[0] !== 'any') ? ((r[0] === 'u') ? _('Untagged at the router') : (r[0] === 'p') ? _('Priority-tagged at the router')
 				: _('VLAN %d at the router').format(+r[0]))
 			: _('Service %d').format(tone + 1);
 		const gems = gemText(svc.gems);
 		/* a service the OLT set up for an Ethernet port this module does not have (absent_uni) is neither working nor broken here */
-		const st = svc.absent_uni ? null : (LANE_STATUS[svc.delivered] || null);
+		const why0 = (svc.absent_uni || svc.delivered === 'no') ? reasonText(svc.reason, svc) : null;
+		/* a service this module never delivers by design (no phone port, no RF output, …) is neither working nor broken here */
+		const st0 = (svc.absent_uni || (why0 && why0.normal) || svc.role === 'broadcast') ? null : (LANE_STATUS[svc.delivered] || null);
+		/* TASKS #727: a TV lane is 'ok' only on counted frames; set up without them it is information ('info'), and a warning when
+		 * TV arrives and channels are held for the router, yet none passes */
+		const tv = (kind === 'tv' && st0 === 'ok') ? tvTraffic(svc) : null;
+		const st = !tv ? st0 : (tv === 'seen') ? 'ok' : (tv === 'blocked') ? 'warn' : 'info';
 		const ig = (svc.igmp && typeof svc.igmp === 'object') ? svc.igmp : null;
 		const ety = ethertypes(svc);
 		const tip = [
@@ -465,15 +567,36 @@ function serviceLanes(map, o) {
 			ety.length ? _('Only these frame types reach the operator: %s.').format(ety.join(', ')) : null,
 			gems ? _('GEM ports %s: the operator\'s channels for this service.').format(gems) : null,
 			svc.absent_uni ? _('The OLT set this service up for another Ethernet port. This module has one port, so it does not reach the router.')
+				: (tv === 'seen') ? _('Delivered: TV traffic reaches the router.')
+				: (tv === 'blocked') ? _('Set up for the router, but no TV traffic reaches it: TV arrives from the operator and channels are held for the router, yet none passes.')
+				: (tv === 'arrives') ? _('Set up for the router. No TV traffic has reached it yet: TV arrives from the operator, possibly other subscribers\' channels, and the module holds no channel request from the router.')
+				: (tv === 'waiting') ? _('Set up for the router. No TV traffic has reached it yet: a channel passes once the router asks for it.')
+				: (tv === 'pending') ? _('Set up for the router. The module has not counted its TV traffic yet.')
+				: tv ? _('Set up for the router. The module cannot count its TV traffic, so it cannot tell whether TV reaches the router.')
 				: (st === 'ok') ? ((kind === 'tv' || svc.role === 'broadcast') ? _('Delivered: it reaches the router.')
 					: _('Delivered both ways: the router\'s traffic reaches the operator on this service, and the replies come back.'))
 				: (st === 'err') ? _('Not delivered: the findings below say what is missing.')
 				: _('Not known yet whether this service reaches the router.')
 		].filter(function(x) { return x; }).join('\n');
 		titles[String(svc.id)] = title;
+		/* TASKS #700 — the engine's three columns under the lane: what the OLT set up (its GEM ports and the point it bound them
+		 * to) · what the module decided (rerouted / a local setting) · what the router gets (the live rate, or why nothing) */
+		const bind = laneBinding(map, svc);
+		const cut = svc.absent_uni || svc.delivered === 'no';
+		const where = !bind ? null : !bind.present ? _('on a port this module lacks')
+			: (bind.cls === 329) ? _('on the VEIP') : (bind.cls === 11) ? _('on the Ethernet port') : null;
+		const plan = gems ? (where ? _('GEM %s · %s').format(gems, where) : _('GEM %s').format(gems)) : (where || '');
+		const olt = (svc.plan && Array.isArray(svc.plan.olt)) ? svc.plan.olt : null;
+		const decision = cut ? null
+			: (svc.decision === 'routed' || (svc.decision == null && bind && !bind.present)) ? _('rerouted to its port')
+			: (svc.decision === 'owner_override' || (svc.decision == null && laneLocal(map, ov))) ? _('local setting')
+			: (svc.decision === 'passed' && olt && !olt.length && op !== 'unknown') ? _('passed on for the router')
+			: null;
+		const why = cut ? why0.text : null;
 		return { id: String(svc.id), members: [ String(svc.id) ], kind: kind, tone: (kind === 'other') ? (tone++ % 3) : 0,
-			title: title, name: title, left: sideText(ov), right: sideText(r), mid: vlanOp(op), op: op,
-			dir: (kind === 'tv') ? 'down' : 'both', text: laneSentence(kind, r, ov, op), status: st, tip: tip, gems: gems };
+			title: title, name: title, left: sideText(ov), right: cut ? '' : sideText(r), mid: cut ? _('not delivered') : vlanOp(op), op: op,
+			dir: (kind === 'tv') ? 'down' : 'both', text: laneSentence(kind, r, ov, op), status: st, tip: tip, gems: gems,
+			cut: cut, plan: plan, planHl: !!(bind && !bind.present), decision: decision, why: why };
 	});
 	const spec = {
 		kind: 'lanes',
@@ -489,13 +612,14 @@ function serviceLanes(map, o) {
 		links: [ Object.assign({ label: _('fibre'), style: 'fibre' }, o.fibre || {}), Object.assign({ label: _('cable'), style: 'solid' }, o.cable || {}) ],
 		lanes: lanes,
 		titles: titles,
+		heads: [ _('What the OLT set up'), _('What the module does'), _('What the router gets') ],
 		empty: o.empty || _('No service is set up yet.')
 	};
 	spec.desc = o.desc || lanes.map(function(l) { return l.title + ': ' + l.text; }).join(' ') || spec.empty;
 	return spec;
 }
 
-const LANE = { R: 24, TOP: 8, LINE: 17, TITLE: 14, PILL: 12, SENT: 13, EDGE: 8, INDENT: 24 };
+const LANE = { R: 24, TOP: 8, LINE: 17, TITLE: 14, PILL: 12, SENT: 13, EDGE: 8, INDENT: 24, CAP: 11.5 };
 
 /* geometry of a lanes spec drawn <width> px wide (PURE): { width, height, xs: [3 x], ends: [{x, y, r, title, subtitle}],
  * links: [{x1, x2, y, label}], lanes: [{ y, lineY, title, text: [lines], left: {x, w, text}, right: {…}, mid: {x, w, text} }],
@@ -516,6 +640,14 @@ function laneLayout(spec, width) {
 		return { x1: x1, x2: x2, y: LANE.TOP + R, label: fit(l.label || '', Math.max(0, x2 - x1 - 4), 12), style: l.style || 'solid', status: l.status || null, full: l };
 	});
 	let y = LANE.TOP + 2 * R + 36 + 22;
+	/* TASKS #700: the three columns named over the lanes — the engine's own steps (the OLT's plan, the module's decision, the delivery) */
+	/* only where a third has room for its words: below 600 px the three end nodes already name the columns */
+	const heads = (spec && spec.heads && (spec.lanes || []).length && W >= 600) ? spec.heads.slice(0, 3).map(function(h, i) {
+		const cx = [ (lx[0] + xs[1]) / 2, xs[1], (xs[1] + lx[1]) / 2 ][i];
+		return { x: cx, y: y + 4, text: fit(h || '', Math.max(40, (lx[1] - lx[0]) / 3 - 8), LANE.CAP, true) };
+	}) : [];
+	if (heads.length)
+		y += 22;
 	const lanes = ((spec && spec.lanes) || []).map(function(l) {
 		const ly = { y: y, full: l };
 		ly.title = fit(l.title, W - 2 * E0 - LANE.INDENT, LANE.TITLE, true);
@@ -529,9 +661,20 @@ function laneLayout(spec, width) {
 		ly.x2 = lx[1];
 		ly.left = { x: (lx[0] + xs[1] - midW / 2) / 2, w: lw, text: fit(l.left || '', lw - 10, LANE.PILL, true) };
 		ly.right = { x: (xs[1] + midW / 2 + lx[1]) / 2, w: rw, text: fit(l.right || '', rw - 10, LANE.PILL, true) };
+		/* TASKS #700: one caption under each third — the OLT's plan, the module's decision, what the router gets (a cut lane:
+		 * why it gets nothing) — each cut to its third */
+		const third = Math.max(40, (lx[1] - lx[0]) / 3 - 8);
+		ly.capY = ly.lineY + 24;
+		ly.caps = [
+			{ x: ly.left.x, text: fit(l.plan || '', third, LANE.CAP), hl: !!l.planHl },
+			{ x: xs[1], text: fit(l.decision || '', third, LANE.CAP), hl: true },
+			{ x: ly.right.x, text: fit(l.cut ? (l.why || '') : '', third, LANE.CAP), hl: false, rate: !l.cut }
+		];
+		ly.third = third;
+		ly.cutX = xs[1] - midW / 2;
 		ly.text = wrap(l.text || '', W - 2 * E0 - LANE.INDENT, LANE.SENT);
-		ly.textY = ly.lineY + 30;
-		ly.h = 34 + 30 + Math.max(0, ly.text.length - 1) * LANE.LINE + 22;
+		ly.textY = ly.lineY + 46;
+		ly.h = 34 + 46 + Math.max(0, ly.text.length - 1) * LANE.LINE + 22;
 		y += ly.h;
 		return ly;
 	});
@@ -541,7 +684,7 @@ function laneLayout(spec, width) {
 		emptyY = y + 14;
 		y += 34 + emptyText.length * LANE.LINE;
 	}
-	return { width: W, height: Math.ceil(y + E0), xs: xs, cw: cw, ends: ends, links: links, lanes: lanes, emptyY: emptyY, emptyText: emptyText,
+	return { width: W, height: Math.ceil(y + E0), xs: xs, cw: cw, ends: ends, links: links, lanes: lanes, heads: heads, emptyY: emptyY, emptyText: emptyText,
 		pillars: { y1: LANE.TOP + 2 * R + 44, y2: lanes.length ? lanes[lanes.length - 1].lineY : emptyY + emptyText.length * LANE.LINE + 6 } };
 }
 /* FLASH MAP (TASKS #497, the U-Boot page): the 16 MiB SPI flash as one bar of partitions, each slot's kernel extent filled
@@ -688,6 +831,7 @@ function drawLink(g, vertical) {
 
 /* ---------------------------------------------------------------- drawing: lanes */
 const LANE_ICONS = {
+	pencil: '<path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
 	building: '<path d="M4 21V6.5L12 3l8 3.5V21M2 21h20M9.5 21v-4h5v4M8 8.5h2M14 8.5h2M8 12.5h2M14 12.5h2"/>',
 	stick: '<rect x="2" y="8" width="15" height="8" rx="1.5"/><path d="M17 10h4.5v4H17M5 12h6"/>',
 	router: '<rect x="3" y="12.5" width="18" height="7" rx="2"/><path d="M7 16h.1M10.5 16h.1M8 12.5L6 6.5M16 12.5l2-6"/>',
@@ -707,6 +851,23 @@ function pill(p, y, cls) {
 		el('rect', { 'x': (p.x - p.w / 2).toFixed(1), 'y': y - 11, 'width': p.w.toFixed(1), 'height': 22, 'rx': 11 }),
 		el('text', { 'x': p.x.toFixed(1), 'y': y + 4, 'text-anchor': 'middle' }, [ p.text ])
 	]);
+}
+
+/* TASKS #717: the router-side label as a button — click, Enter or Space opens the page's Change… for that service; a pencil
+ * beside it says it can be changed (spec.change[id] = its accessible name, spec.onchange(id) = the action) */
+function actPill(p, y, label, act) {
+	const g = pill(p, y, 'side act');
+	g.setAttribute('tabindex', '0');
+	g.setAttribute('role', 'button');
+	g.setAttribute('aria-label', label);
+	g.insertBefore(el('title', {}, [ label ]), g.firstChild);
+	g.appendChild(el('circle', { 'class': 'act-dot', 'cx': (p.x + p.w / 2 + 16).toFixed(1), 'cy': y, 'r': 11 }));
+	g.appendChild(iconAt('pencil', p.x + p.w / 2 + 16, y, 13));
+	g.addEventListener('click', function(ev) { ev.stopPropagation(); act(); });
+	g.addEventListener('keydown', function(ev) {
+		if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); act(); }
+	});
+	return g;
 }
 
 function renderLanes(spec, width) {
@@ -747,6 +908,9 @@ function renderLanes(spec, width) {
 			e.subtitle ? el('text', { 'class': 's sub', 'x': e.x, 'y': e.subY, 'text-anchor': 'middle' }, [ e.subtitle ]) : null
 		]));
 	});
+	L.heads.forEach(function(h) {
+		svg.appendChild(el('text', { 'class': 'head', 'x': h.x.toFixed(1), 'y': h.y, 'text-anchor': 'middle' }, [ h.text ]));
+	});
 	L.lanes.forEach(function(ly) {
 		const l = ly.full, x0 = ly.x0, x2 = ly.x2, y = ly.lineY;
 		const g = el('g', { 'class': 'lane lk-' + (l.kind || 'other') + (l.tone ? ' lt-' + l.tone : '') + (l.status ? ' st-' + l.status : ''), 'tabindex': '0', 'role': 'group',
@@ -755,18 +919,46 @@ function renderLanes(spec, width) {
 			iconAt(l.kind || 'other', LANE.EDGE + 10, ly.y + 11, 20, 'lane-ic'),
 			el('text', { 'class': 't', 'x': LANE.EDGE + LANE.INDENT, 'y': ly.y + 16 }, [ ly.title ])
 		]);
+		/* the TV lane opens the page's TV section (spec.ontv, W1150): click, Enter or Space */
+		if (l.kind === 'tv' && spec.ontv) {
+			g.setAttribute('role', 'button');
+			g.setAttribute('class', g.getAttribute('class') + ' act');
+			g.addEventListener('click', function() { spec.ontv(); });
+			g.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); spec.ontv(); } });
+		}
 		if (l.status === 'warn' || l.status === 'err')
 			g.appendChild(el('circle', { 'class': 'dot ' + l.status, 'cx': LANE.EDGE + LANE.INDENT + textWidth(ly.title, LANE.TITLE, true) * 1.08 + 12, 'cy': ly.y + 11, 'r': 5 }));
-		g.appendChild(el('path', { 'class': 'lane-line' + ((l.op === 'unknown' || l.op === 'unset' || l.op === 'blocked') ? ' unknown' : ''), 'd': 'M' + x0 + ',' + y + ' L' + x2 + ',' + y }));
-		g.appendChild(el('circle', { 'class': 'lane-stop', 'cx': x0, 'cy': y, 'r': 6 }));
-		g.appendChild(el('circle', { 'class': 'lane-stop', 'cx': x2, 'cy': y, 'r': 6 }));
-		if (l.dir === 'down')
-			g.appendChild(el('path', { 'class': 'lane-arrow', 'd': 'M' + (x2 - 22) + ',' + (y - 6) + ' L' + (x2 - 12) + ',' + y + ' L' + (x2 - 22) + ',' + (y + 6) }));
-		else if (l.dir === 'up')
-			g.appendChild(el('path', { 'class': 'lane-arrow', 'd': 'M' + (x0 + 22) + ',' + (y - 6) + ' L' + (x0 + 12) + ',' + y + ' L' + (x0 + 22) + ',' + (y + 6) }));
-		g.appendChild(pill(ly.left, y, 'side'));
-		g.appendChild(pill(ly.right, y, 'side'));
-		g.appendChild(pill(ly.mid, y, 'op'));
+		if (l.cut) {
+			/* TASKS #700: a service the OLT set up that the module does not deliver runs from the OLT and stops at the module */
+			g.appendChild(el('path', { 'class': 'lane-line cut', 'd': 'M' + x0 + ',' + y + ' L' + ly.cutX + ',' + y }));
+			g.appendChild(el('circle', { 'class': 'lane-stop', 'cx': x0, 'cy': y, 'r': 6 }));
+			g.appendChild(pill(ly.left, y, 'side'));
+			g.appendChild(pill(ly.mid, y, 'stop'));
+		}
+		else {
+			g.appendChild(el('path', { 'class': 'lane-line' + ((l.op === 'unknown' || l.op === 'unset' || l.op === 'blocked') ? ' unknown' : ''), 'd': 'M' + x0 + ',' + y + ' L' + x2 + ',' + y }));
+			/* the live traffic (TASKS #700): dots running along the lane, ↓ to the router above the centre line, ↑ to the operator
+			 * below it; off until setFlow() is given a rate — the page feeds it from its live poller */
+			if (l.dir !== 'up')
+				g.appendChild(el('path', { 'class': 'lane-flow dn', 'data-lane': l.id, 'd': 'M' + x0 + ',' + (y - 1.5) + ' L' + x2 + ',' + (y - 1.5) }));
+			if (l.dir === 'both')
+				g.appendChild(el('path', { 'class': 'lane-flow up', 'data-lane': l.id, 'd': 'M' + x2 + ',' + (y + 1.5) + ' L' + x0 + ',' + (y + 1.5) }));
+			g.appendChild(el('circle', { 'class': 'lane-stop', 'cx': x0, 'cy': y, 'r': 6 }));
+			g.appendChild(el('circle', { 'class': 'lane-stop', 'cx': x2, 'cy': y, 'r': 6 }));
+			if (l.dir === 'down')
+				g.appendChild(el('path', { 'class': 'lane-arrow', 'd': 'M' + (x2 - 22) + ',' + (y - 6) + ' L' + (x2 - 12) + ',' + y + ' L' + (x2 - 22) + ',' + (y + 6) }));
+			else if (l.dir === 'up')
+				g.appendChild(el('path', { 'class': 'lane-arrow', 'd': 'M' + (x0 + 22) + ',' + (y - 6) + ' L' + (x0 + 12) + ',' + y + ' L' + (x0 + 22) + ',' + (y + 6) }));
+			g.appendChild(pill(ly.left, y, 'side'));
+			g.appendChild((spec.onchange && spec.change && spec.change[l.id]) ? actPill(ly.right, y, spec.change[l.id], function() { spec.onchange(l.id); })
+				: pill(ly.right, y, 'side'));
+			g.appendChild(pill(ly.mid, y, 'op'));
+		}
+		ly.caps.forEach(function(c) {
+			if (c.text || c.rate)
+				g.appendChild(el('text', { 'class': 'cap' + (c.hl ? ' hl' : ''), 'x': c.x.toFixed(1), 'y': ly.capY, 'text-anchor': 'middle',
+					'data-lane-rate': c.rate ? l.id : null, 'data-w': c.rate ? ly.third.toFixed(0) : null }, [ c.text ]));
+		});
 		ly.text.forEach(function(t, i) {
 			g.appendChild(el('text', { 'class': 'sent', 'x': LANE.EDGE + LANE.INDENT, 'y': ly.textY + i * LANE.LINE }, [ t ]));
 		});
@@ -780,6 +972,31 @@ function renderLanes(spec, width) {
 		});
 	}
 	return svg;
+}
+
+/* TASKS #700: the live traffic on the lanes drawn inside <root>: rates = { <lane id>: { down, up } } (kbit/s, null = not counted),
+ * fmt(down, up) -> the caption under the router's third (or null). A lane with a rate > 0 in a direction runs its dots that way, faster
+ * as the rate grows (one dot gap per 2 s at 1 kbit/s down to 0.25 s at 100 Mbit/s and more); 0 or null stops them. The animation is CSS:
+ * no timer, and none at all under prefers-reduced-motion */
+function laneFlow(root, rates, fmt) {
+	if (!root || !root.querySelectorAll)
+		return;
+	const dur = function(k) { return (2 - 1.75 * Math.min(1, Math.log10(1 + k) / 5)).toFixed(2) + 's'; };
+	Object.keys(rates || {}).forEach(function(id) {
+		const r = rates[id] || {}, sel = String(id).replace(/["\\]/g, '');
+		[ [ 'dn', r.down ], [ 'up', r.up ] ].forEach(function(d) {
+			root.querySelectorAll('.lane-flow.' + d[0] + '[data-lane="' + sel + '"]').forEach(function(p) {
+				const on = typeof d[1] === 'number' && d[1] > 0;
+				p.classList.toggle('on', on);
+				if (on)
+					p.style.setProperty('--fd', dur(d[1]));
+			});
+		});
+		const t = fmt ? fmt(r.down, r.up) : null;
+		root.querySelectorAll('.cap[data-lane-rate="' + sel + '"]').forEach(function(c) {
+			c.textContent = t ? fit(t, +c.getAttribute('data-w') || 120, LANE.CAP) : '';
+		});
+	});
 }
 
 /* ---------------------------------------------------------------- drawing: flash map */
@@ -1000,9 +1217,10 @@ function mount(container, spec) {
 
 /* ---------------------------------------------------------------- the STICK (TASKS #498 phase 3, DESIGN_LIVE_PAGES_498.md §14.1)
  *
- *   gsvg.stick({ small?, onblock?(name), title?, model?, global? (its theme watcher lives as long as the document) }) -> { node, update(values), model(name), layout(), state(), blocks(), destroy() }
- *   model: the stick this image was built for (gpon.stickName(board): the device tree's model, #531/#541), engraved on the shell; model(name)
- *   sets it later (the board arrives after the drawing). Empty: only "GPON SFP".
+ *   gsvg.stick({ small?, onblock?(name), title?, model?, eeprom?, global? (its theme watcher lives as long as the document) }) -> { node, update(values), model(name), eeprom(verdict), layout(), state(), blocks(), destroy() }
+ *   model: the stick's name (gpon.stickTitle: stick_id's model or board family, the device tree's model only without stick_id — #531,
+ *   #541, W1063), engraved on the shell; model(name) sets it later (it arrives after the drawing). Empty: only "GPON SFP".
+ *   eeprom: stick_id's EEPROM verdict (gpon.stickEeprom) for the edge connector's tooltip; eeprom(verdict) sets it later.
  *
  * The MA5671A drawn as an object, cut away: fibre + connector → BOSA (laser 1310 nm ↑ · photodiode 1490 nm ↓) → GTC → GPE →
  * SGMII → edge connector → your router, and above the data path the control plane (CPU: VPE0 = Linux CPU0 with the GPON drivers,
@@ -1183,6 +1401,15 @@ function skWorst(levels) {
 	return 'unknown';
 }
 
+/* W1063: the edge connector's EEPROM line follows stick_id's verdict (gpon.stickEeprom): emulated only when stick_id says so */
+function skEeprom(v) {
+	return (v === 'emulated') ? _('emulated by the EEPROM engine (thread context 2)')
+		: (v === 'chip') ? _('A physical EEPROM chip answers the router.')
+		: (v === 'undetermined') ? _('Whether the EEPROM is emulated could not be decided.')
+		: (v === 'not_measured') ? _('Not measured in this start.')
+		: '—';
+}
+
 /* the model of every block for a set of values: { name: { title, sub?, lines: [text], narrow?: [text], health, tip: [[label, value]],
  * note? } } — `sub` is a second, muted name ("PON MAC"), drawn on its own line where the block is tall enough; `narrow` replaces
  * `lines` in the tall layout's narrow column */
@@ -1210,7 +1437,7 @@ function skModel(v, x) {
 			tip: rows([ 'uni.tx_pps', 'uni.rx_pps', 'gtc.drop_ps' ]) },
 		sgmii: { title: 'SGMII', sub: _('host lane'), lines: [ F('uni.link') ], health: H('uni.link'), tip: rows([ 'uni.link', 'uni.duplex' ]) },
 		edge: { title: _('Edge connector'), lines: [ F('optic.vcc_mv') ], health: H('optic.vcc_mv'),
-			tip: [ [ ppm.get('optic.vcc_mv').label, F('optic.vcc_mv') ], [ _('Module EEPROM'), _('emulated by the EEPROM engine (thread context 2)') ] ] },
+			tip: [ [ ppm.get('optic.vcc_mv').label, F('optic.vcc_mv') ], [ _('Module EEPROM'), skEeprom(x && x.eeprom) ] ] },
 		router: { title: _('The router'), lines: [ linkUp === null ? '—' : (linkUp ? _('connected') : _('no link')) ], health: null,
 			tip: rows([ 'uni.link', 'uni.tx_kbps', 'uni.rx_kbps' ]) },
 		cpu: { title: 'CPU', sub: 'MIPS 34Kc', lines: [ F('cpu.util_pm') ], health: skWorst([ H('cpu.util_pm'), H('soc.die_c100') ]),
@@ -1233,6 +1460,7 @@ function stick(o) {
 	const tipEl = E('div', { 'class': 'sk-tip', 'role': 'tooltip', 'id': id + '-tip', 'hidden': 'hidden' });
 	let values = {}, kind = null, refs = null, tipFor = null, ro = null, stopWatch = null, raf = 0, rateKey = null;
 	let mdl = String(o.model || '');
+	let eepV = o.eeprom || null;               /* W1063: stick_id's EEPROM verdict (gpon.stickEeprom), null = unknown */
 	let flashLbl = String(o.flash || '');           /* W728: the flash part the kernel probed (gpon.flashPart), never a name from memory */
 	const engrave = function() { return (mdl !== '' ? mdl.toUpperCase() + ' · ' : '') + 'GPON SFP'; };
 	const shortName = function() { const w = mdl.split(/\s+/); return w.length > 1 ? w.slice(1).join(' ') : mdl; };
@@ -1577,7 +1805,7 @@ function stick(o) {
 		if (!refs || !refs.blocks[name])
 			return;
 		tipFor = name;
-		const m = skModel(values, { flash: flashLbl })[name];
+		const m = skModel(values, { flash: flashLbl, eeprom: eepV })[name];
 		while (tipEl.firstChild) tipEl.removeChild(tipEl.firstChild);
 		tipEl.appendChild(E('b', {}, [ m.title ]));
 		tipEl.appendChild(E('table', {}, m.tip.map(function(r) { return E('tr', {}, [ E('td', {}, [ r[0] ]), E('td', {}, [ r[1] ]) ]); })));
@@ -1643,7 +1871,7 @@ function stick(o) {
 	function paint() {
 		if (!refs)
 			return;
-		const m = skModel(values, { flash: flashLbl });
+		const m = skModel(values, { flash: flashLbl, eeprom: eepV });
 		for (const name in refs.blocks) {
 			const r = refs.blocks[name], b = m[name];
 			if (!b) continue;
@@ -1713,6 +1941,10 @@ function stick(o) {
 			flashLbl = String(label || '');
 			if (tipFor === 'flash') showTip('flash');
 		},
+		eeprom: function(verdict) {
+			eepV = verdict || null;
+			if (tipFor === 'edge') showTip('edge');
+		},
 		model: function(name) {
 			mdl = String(name || '');
 			node.querySelectorAll('.sk-model').forEach(function(t) { t.textContent = engrave(); });
@@ -1751,6 +1983,8 @@ return baseclass.extend({
 	stick: stick,
 	flashLayout: flashLayout,
 	serviceLanes: serviceLanes,
+	purposeName: purposeName,
+	laneFlow: laneFlow,
 	vidKey: vidKey,
 	vlanText: sideText,
 	laneLayout: laneLayout,

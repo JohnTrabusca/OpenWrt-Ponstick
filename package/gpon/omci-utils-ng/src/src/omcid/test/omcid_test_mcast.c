@@ -332,6 +332,12 @@ static u32 mk_igmp(u8 *f, u8 port, bool up, u16 cvid, u16 tag, u32 src, u32 dst,
 	return 8 + l2 + 24 + n;
 }
 
+/* W1150: the same frame for another group's test (omcid_test.h) */
+u32 omcid_test_igmp_frame(u8 *f, u8 port, bool up, u16 cvid, u16 tag, u32 src, u32 dst, const u8 *ig, u32 n)
+{
+	return mk_igmp(f, port, up, cvid, tag, src, dst, ig, n);
+}
+
 static u32 igmp2(u8 *f, u8 type, u8 port, u32 src, u32 grp, u32 dst)
 {
 	u8 ig[8] = { type, 100, 0, 0, 0, 0, 0, 0 };
@@ -646,18 +652,45 @@ static void t_mc_310(void)
 	expect(omci_api_ext_vlan_idx_get(&ctx, 0x01350102u, 0, &us) == 0 && ev_num(us) == 3 &&
 	       rowget(&M.cap, OMCID_GPE_TBL_LAN_PORT, 1, 3, 31, 1) == 1, "310: the profile's US control programs LAN 1's MC ext-VLAN");
 	/* the service package table: a row (key 1, VID 100, max groups 3, max BW 0, MOP ptr 1). Attribute 6's OMCC mask is
-	 * 0x300: at stock2's launch default (-o 160, bit 0x80) the Set front refuses it with 9 (record+0x658 word 0 — the
-	 * Set core @0x429e5a), so this session runs at OMCC 0xA2 (bit 0x200) */
-	set_be16(c, 0x0400); c[2] = 0x40; c[3] = 1; set_be16(c + 4, 100);
-	expect(act_ext(&ctx, &mib, OMCI_ACT_SET, 310, 0x0102, c, 22, &r) == OMCI_MR_ATTR_FAILED && omci_mcast_msc(0x0102)->n == 0,
-	       "310: attr 6 at OMCC 0xA0 -> 9 (OMCC-gated), no row");
-	/* OMCID-FIX(me310 a6 empty table) (TASKS #672, W955 F6): a GET of attribute 6 at the same version answers the table the ONU
-	 * holds — empty — where stock2 answers 1 */
+	 * 0x300 in stock2's record: at its launch default (-o 160, bit 0x80) the Set front refuses it with 9 (record+0x658 word 0 —
+	 * the Set core @0x429e5a) and a Get answers 1. OMCID-FIX(me310 a6 at any omcc) (W1060; W955 F6): valid at every OMCC
+	 * version — the Get answers the table the ONU holds and a Set keeps its row (sudo's ALCL OLT at 0xA0, r674) */
 	expect(tbl_size(&ctx, &mib, 310, 0x0102, 6) == 0, "310: Get of attr 6 at OMCC 0xA0 -> 0, size 0 (the empty table, not 1)");
-	/* attribute 7 Allowed preview groups table (TASKS #629, 8.19.3's record: OMCC mask 0xf00 = 0x300 here): gated alike */
+	memset(c, 0, 22);
+	set_be16(c, 0x0400); c[2] = 0x40; c[3] = 1; set_be16(c + 4, 100); set_be16(c + 6, 3); set_be16(c + 12, 1);
+	expect(act_ext(&ctx, &mib, OMCI_ACT_SET, 310, 0x0102, c, 22, &r) == OMCI_MR_OK && omci_mcast_msc(0x0102)->n == 1 &&
+	       get_be16(omci_mcast_msc(0x0102)->pkg[0] + 10) == 1, "310: attr 6 at OMCC 0xA0 -> 0, the row kept (stock2: 9)");
+	expect(tbl_size(&ctx, &mib, 310, 0x0102, 6) == 20, "310: Get of attr 6 at OMCC 0xA0 -> 1 x 20");
+	/* W1135 (TASKS #726 A1, sudo r677: `get me:310.257.6` answered -14 on the rows his OLT had set): the owner's read-out
+	 * (meadg / me.get / mib.dump / the agent) asks the OLT path's rule, omcid_attr_valid — attribute 6 valid and its row in
+	 * the dump; attribute 7 refused -14 by both at 0xA0 */
+	{
+		struct omcid_mer *rec = omcid_mer_scratch();
+		bool a6 = false, a7 = false;
+		u32 tlen6 = 0;
+		expect(omcid_core_attr_check(&ctx, &mib, 310, 0x0102, 6) == 0 && omcid_core_attr_check(&ctx, &mib, 310, 0x0102, 7) == -14,
+		       "310: read-out of attr 6 at OMCC 0xA0 -> valid (the OLT's rule), attr 7 -> -14 (gated for both)");
+		expect(omcid_mer_collect(&ctx, &mib, 310, 0x0102, 0, 0xFFFFu, true, rec) == 0, "310: read-out: the dump collects the ME");
+		for (u8 k = 0; k < rec->nattr; k++) {
+			a6 |= rec->at[k].n == 6;
+			a7 |= rec->at[k].n == 7;
+			if (rec->at[k].n == 6)
+				tlen6 = rec->at[k].tlen;
+		}
+		expect(a6 && !a7 && tlen6 == 20, "310: read-out: the dump carries attr 6 with its row (20 B), not attr 7");
+		expect(omcid_me_valid_mask(&mib, mib_me_find(&mib, 310, 0x0102)->cls) & 0x0400u,
+		       "310: read-out: the OLT path's mask and the read-out agree on attr 6");
+	}
+	c[2] = 0x80;
+	expect(act_ext(&ctx, &mib, OMCI_ACT_SET, 310, 0x0102, c, 22, &r) == OMCI_MR_OK && omci_mcast_msc(0x0102)->n == 0,
+	       "310: the row deleted at OMCC 0xA0");
+	/* attribute 7 Allowed preview groups table (TASKS #629, 8.19.3's record: OMCC mask 0xf00 = 0x300 here): still gated */
 	set_be16(c, 0x0200);
 	expect(act(&ctx, &mib, OMCI_ACT_GET, 310, 0x0102, c, 2) == OMCI_MR_PROC_ERR,
-	       "310: Get of attr 7 at OMCC 0xA0 -> 1 (OMCC-gated, as attr 6)");
+	       "310: Get of attr 7 at OMCC 0xA0 -> 1 (OMCC-gated)");
+	memset(c, 0, 24);
+	set_be16(c, 0x0200); c[2] = 0x40; c[3] = 1;
+	expect(act(&ctx, &mib, OMCI_ACT_SET, 310, 0x0102, c, 24) == OMCI_MR_ATTR_FAILED, "310: Set of attr 7 at OMCC 0xA0 -> 9");
 	ctx.omcc_mask = 0x200u;
 	/* OMCID-FIX(msc preview table): at 0xA2 the Get answers the empty table (8.19.3's tbl_copy fails it, -20 -> 9) and a Set
 	 * of a 22-byte row is accepted and kept nowhere (8.19.3's update acts on 0x400 only) */
@@ -1068,6 +1101,12 @@ static u32 mk_mld(u8 *f, u8 port, bool up, const u8 *dst16, const u8 *m, u32 n, 
 	ip[40] = 58; ip[41] = 0; ip[42] = 5; ip[43] = 2; ip[46] = 1;
 	memcpy(ip + 48, m, n + extra);
 	return 8 + 14 + 48 + n + extra;
+}
+
+/* W1150: the same frame for another group's test (omcid_test.h) */
+u32 omcid_test_mld_frame(u8 *f, u8 port, bool up, const u8 *dst16, const u8 *m, u32 n)
+{
+	return mk_mld(f, port, up, dst16, m, n, 0);
 }
 
 /* an MLDv2 report of one record (type rt, no source) for the group grp16 */
@@ -1694,6 +1733,167 @@ static void t_w874_mcc_groups(void)
 	omci_tbl_copy_reset();
 }
 OMCID_UTEST(t_w874_mcc_groups);
+
+/* =========================================================== W1138 (TASKS #728): sudo's r677 multicast provisioning, a join
+ * The OLT's own frames from tester_logs/2026-11-06_r677_sudo_nokia/run-omci_trace.scrubbed.txt (#442-#590; the Nokia ISAM at
+ * OMCC 0xA0): the UNI bridge port 0x0101 (TP type 1 -> LAN 0) and the multicast one 0x110a (TP type 6 -> ME 281 0x0001 -> CTP
+ * 0x07ff, GEM port 2047) on bridge 0x0101; ME 309 0x0101 IGMPv3, US TCI 0 / control 0, rate 15, DS control 1, unauthorised
+ * joins forwarded (attr 15 = 1), its DACL rows as recorded (GEM 2047, ANI VID 99, any source, one group each); ME 310 0x0101
+ * {max 22 groups, 25,500,000 B/s, enforced} whose default profile the OLT then sets to 0 and whose three package rows (UNI VID
+ * 100 / 0 / 4096) all name 0x0101 (#558-#565). ME 281's IPv4 address table (#444) is masked in every report of his — the
+ * variants below are what the code does with each kind of row. An ALCL OLT puts the MCC in VLAN-UNAWARE mode, so the filter
+ * row's FID is 0 (an OLT of another vendor: AWARE, the FID of the DACL row's ANI VID 99 — case d). Expected values by hand from the MCC's steps (omcid_mcc.c
+ * rec_process: profile -> whitelist -> restrict -> ME 281 table -> flow / group -> filter row). */
+static const char *const nokia_dacl[] = {   /* trace #570-#588: the first ten rows as sent */
+	"400007ff006300000000e0002701e000270100652a700000", "400107ff006300000000e0002702e000270200652a700000",
+	"400207ff006300000000e0002703e000270300652a700000", "400307ff006300000000e0002704e000270400652a700000",
+	"400407ff006300000000e0002706e000270600652a700000", "400507ff006300000000e0002707e000270700652a700000",
+	"400607ff006300000000e0002708e000270800652a700000", "400707ff006300000000e0002709e000270900652a700000",
+	"400807ff006300000000e000270ee000270e00652a700000", "400907ff006300000000e0002715e000271500652a700000",
+};
+static const char *const nokia_pkg[] = {    /* trace #560 / #562 / #564: UNI VID 100, 0, 4096 -> MOP 0x0101 */
+	"4000006400000000000001010000000000000000", "4001000000000000000001010000000000000000",
+	"4002100000000000000001010000000000000000",
+};
+static void nokia_hex(u8 *out, const char *h, u32 n)
+{
+	for (u32 i = 0; i < n; i++) {
+		unsigned v = 0;
+		(void)sscanf(h + 2 * i, "%2x", &v);
+		out[i] = (u8)v;
+	}
+}
+/* an IGMPv3 report of one record (type rt, no source) for grp, from LAN `port`, untagged; cvid 0 = no client VID in the
+ * exception header (p_cvid -> 4096) */
+static u32 igmp3(u8 *f, u8 port, u16 cvid, u8 rt, u32 grp)
+{
+	u8 ig[16];
+	memset(ig, 0, sizeof ig);
+	ig[0] = 0x22; set_be16(ig + 6, 1);
+	ig[8] = rt; set_be32(ig + 12, grp);
+	return mk_igmp(f, port, true, cvid, 0, IP4(192, 168, 1, 2), IP4(224, 0, 0, 22), ig, 16);
+}
+static void nokia_r677_ex(struct omci_ctx *ctx, struct mib *mib, bool pkg_rows)
+{
+	struct me *ctp;
+	u8 c[32], row[24];
+	(void)omci_map_explicit(ctx, OMCI_MAP_MACBRIDGE, 0x0101, 0);
+	mk_bp47(mib, 0x0101, 0x0101, 1, 0x0101);
+	ctp = mib_me_create(mib, 268, 0x07ff, NULL);
+	if (ctp)
+		set_be16(ctp->data, 2047);
+	memset(c, 0, sizeof c);
+	set_be16(c, 0x07ff);
+	expect(act(ctx, mib, OMCI_ACT_CREATE, 281, 0x0001, c, 11) == OMCI_MR_OK, "nokia r677: ME 281 0x0001 on CTP 0x07ff (#442)");
+	mk_bp47(mib, 0x110a, 0x0101, 6, 0x0001);
+	(void)omci_api_ani_exception_meter_create(ctx);
+	omcid_olt_vendor_set((const u8 *)"ALCL");   /* his OLT-G vendor (masked in the trace; corpus_labels.json: ALCL) — the MCC's
+						     * VLAN mode is UNAWARE for an ALCL OLT (mop_create_common, stock2 @0x41ce6c) */
+	mop_content(c, 3, 0, 0, 15, 0, 0);
+	expect(act(ctx, mib, OMCI_ACT_CREATE, 309, 0x0101, c, 26) == OMCI_MR_OK, "nokia r677: ME 309 0x0101 IGMPv3 (#462)");
+	c[0] = 0x00; c[1] = 0x02; c[2] = 1;                       /* attr 15 = 1 (#466) */
+	(void)act(ctx, mib, OMCI_ACT_SET, 309, 0x0101, c, 3);
+	c[0] = 0x00; c[1] = 0x01; c[2] = 1; c[3] = 0; c[4] = 0;   /* attr 16 = 01 0000 (#546) */
+	(void)act(ctx, mib, OMCI_ACT_SET, 309, 0x0101, c, 5);
+	for (u32 i = 0; i < ARRAY_LEN(nokia_dacl); i++) {
+		nokia_hex(row, nokia_dacl[i], 24);
+		expect(set_row(ctx, mib, 309, 0x0101, 7, row, 24) == OMCI_MR_OK, "nokia r677: a recorded DACL row");
+	}
+	expect(mk_msc(ctx, mib, 0x0101, 0x0101, 22, 25500000u, 1) == OMCI_MR_OK, "nokia r677: ME 310 0x0101 (#468)");
+	c[0] = 0x40; c[1] = 0x00; c[2] = 0; c[3] = 0;              /* attr 2 = 0x0000 (#558) */
+	(void)act(ctx, mib, OMCI_ACT_SET, 310, 0x0101, c, 4);
+	for (u32 i = 0; pkg_rows && i < ARRAY_LEN(nokia_pkg); i++) {
+		nokia_hex(row, nokia_pkg[i], 20);
+		expect(set_row(ctx, mib, 310, 0x0101, 6, row, 20) == OMCI_MR_OK, "nokia r677: a recorded service package row");
+	}
+	c[0] = 0;
+	(void)act(ctx, mib, OMCI_ACT_CREATE, 311, 0x0101, c, 1);
+}
+static void nokia_r677(struct omci_ctx *ctx, struct mib *mib) { nokia_r677_ex(ctx, mib, true); }
+/* the IPv4 address table row of ME 281 0x0001 (#444's shape: GEM port, secondary index, range) */
+static u8 mgi_row(struct omci_ctx *ctx, struct mib *mib, u16 gem, u16 sec, u32 start, u32 stop)
+{
+	u8 c[14];
+	set_be16(c, 0x0080); set_be16(c + 2, gem); set_be16(c + 4, sec); set_be32(c + 6, start); set_be32(c + 10, stop);
+	return act(ctx, mib, OMCI_ACT_SET, 281, 0x0001, c, 14);
+}
+static void t_mcc_nokia_r677(void)
+{
+	struct mib mib;
+	struct omci_ctx ctx;
+	static u8 f[2048];
+	const struct mlog *l;
+	u32 n;
+	/* (a) no ME 281 address row: an untagged join of a listed channel — no client VID (4096) and VID 100 alike */
+	for (u32 v = 0; v < 2; v++) {
+		u16 cvid = v ? 100 : 0;
+		char nm[160];
+		mfix(&ctx, &mib);
+		nokia_r677(&ctx, &mib);
+		M.n = 0;
+		n = igmp3(f, 0, cvid, 4, IP4(224, 0, 39, 1));          /* CHANGE_TO_EXCLUDE {} = join */
+		snprintf(nm, sizeof nm, "nokia r677: an IGMPv3 join of 224.0.39.1 (client VID %s) holds the group on LAN 0",
+			 v ? "100" : "none");
+		expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 1, nm);
+		l = nth(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD, 0);
+		snprintf(nm, sizeof nm, "nokia r677: ... and writes its filter row {fid 0, bridge 0, port map 1, 224.0.39.1, EXCLUDE "
+			 "none} (client VID %s)", v ? "100" : "none");
+		expect(l && lw(l, 4) == 0 && lw(l, 8) == 0 && lw(l, 12) == 1 && get_be32(l->b + 20) == IP4(224, 0, 39, 1) &&
+		       lw(l, 24) == 0 && lw(l, 28) == 0, nm);
+		/* the read-out (meg / me.get / the agent / the logger's MIB) of ME 311 shows the core's counters LIVE, as stock2's
+		 * me_data_read runs the record's attribute 2 / 3 / 4 get hooks (W1138) — no OLT Get of 311 has run here */
+		if (v == 0) {
+			static u8 d[OMCID_ME_DATA_MAX];
+			struct me *msm = mib_me_find(&mib, 311, 0x0101);
+			if (msm)
+				omcid_me_data_read(&ctx, &mib, msm, d);
+			expect(msm && get_be32(d + MSM_D_JOINS) == 1 && get_be32(d + MSM_D_CURBW) == 0x00652a70u &&
+			       get_be32(msm->data + MSM_D_JOINS) == 0,
+			       "nokia r677: the read-out of ME 311 shows join counter 1 and the group's imputed bandwidth, live (the "
+			       "stored copy still 0: no OLT Get)");
+		}
+		/* a group the DACL does not list: unauthorised, forwarded to the OLT (attr 15 = 1), no group */
+		n = igmp3(f, 0, cvid, 4, IP4(239, 1, 2, 3));
+		expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 1,
+		       "nokia r677: an unlisted group is re-injected (unauthorised joins forwarded) and holds no group");
+	}
+	/* (b) a whole-range ME 281 row on GEM 2047 restricts nothing the DACL allows */
+	mfix(&ctx, &mib);
+	nokia_r677(&ctx, &mib);
+	expect(mgi_row(&ctx, &mib, 2047, 0, IP4(224, 0, 0, 0), IP4(239, 255, 255, 255)) == OMCI_MR_OK,
+	       "nokia r677: ME 281 row {GEM 2047, 224.0.0.0 - 239.255.255.255}");
+	n = igmp3(f, 0, 0, 4, IP4(224, 0, 39, 2));
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 1 && count_cmd(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD) == 1,
+	       "nokia r677: with the whole-range ME 281 row the join holds its group and writes the filter row");
+	/* (c) an ME 281 row whose range or GEM port does not cover the channel: the record is skipped SILENTLY — the report is
+	 * still re-injected (no unauthorised / discarded record), no group, no filter row: from outside, a join that reached
+	 * the core looks like one that never came */
+	mfix(&ctx, &mib);
+	nokia_r677(&ctx, &mib);
+	(void)mgi_row(&ctx, &mib, 4095, 0, IP4(224, 0, 0, 0), IP4(239, 255, 255, 255));
+	n = igmp3(f, 0, 0, 4, IP4(224, 0, 39, 3));
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 0 && count_cmd(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD) == 0,
+	       "nokia r677: an ME 281 row on another GEM port -> the join is re-injected, no group, no filter row");
+	/* (e) stock2's shape of the same session: at its OMCC 160 it refuses the three attribute-6 Sets (9, omcid_exec_diff on
+	 * this recording: frames 278-280), so ME 310 has no package row and its default profile is the 0x0000 the OLT set —
+	 * no profile: the record fails (-11, rec_process) and the report is NOT re-injected (stock2 mcc_pkt_receive's "packet
+	 * process failed"): on this line stock2 drops every join at the stick, the OLT never sees one. Ours keeps the rows
+	 * (OMCID-FIX(me310 a6 at any omcc), case a). */
+	mfix(&ctx, &mib);
+	nokia_r677_ex(&ctx, &mib, false);
+	n = igmp3(f, 0, 0, 4, IP4(224, 0, 39, 5));
+	expect(omci_mcc_rx(&ctx, f, n) == 0 && omci_mcc_port_groups(0) == 0 && M.sent == 0,
+	       "nokia r677, stock2's shape (no package row, default profile 0): the join is dropped, not re-injected, no group");
+	/* (d) the same provisioning from a non-ALCL OLT: VLAN-AWARE, the filter row in the FID of VID 99 (the fake: VID + 16) */
+	mfix(&ctx, &mib);
+	nokia_r677(&ctx, &mib);
+	omcid_olt_vendor_set((const u8 *)"\0\0\0\0");
+	(void)omci_mcc_vlan_mode_set(&ctx, OMCI_MCC_VLAN_AWARE);   /* what mop_create_common picks for a non-ALCL OLT */
+	n = igmp3(f, 0, 0, 4, IP4(224, 0, 39, 4));
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && (l = nth(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD, 0)) != NULL && lw(l, 4) == 99u + 16u,
+	       "nokia r677 (non-ALCL OLT): VLAN-aware, the filter row in the FID of the DACL's ANI VID 99");
+}
+OMCID_UTEST(t_mcc_nokia_r677);
 
 #if !defined(__mips__)
 /* =================================================================== W871: sudo's RECORDED DACL session through OUR ME 309

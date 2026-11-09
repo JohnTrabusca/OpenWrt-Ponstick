@@ -1,0 +1,86 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "c99e2595",
+  "run": "/tmp/claude-1000/-home-pedro--code-vibecoding-OpenWRT-MA5671A/ad58666c-7ac1-4107-b1f4-b745e26d9d9d/scratchpad/w1128/run_night_head",
+  "why": "W1128: jpatriarca's r674 night session (MEO, Nokia OLT, serial PTIN: stack ptin) added as a regression - the ME 47 inst 4 Create (TP type 4, on a bridge 0 the OLT never created) r674 answered 1 eight times, each followed by a MIB reset; HEAD answers 0 (the default policy stores it). No service reaches a UNI: the recording's provisioning ends at that Create"
+ },
+ "service_map": {
+  "conflicts": [],
+  "lan": {
+   "bridge": 2,
+   "port": 3,
+   "rule": "R1"
+  },
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_placed": null,
+   "mgmt_vid": null,
+   "mgmt_why": null,
+   "refused": [],
+   "tvlan": [],
+   "untag": null
+  },
+  "overlay": [],
+  "router_point": {
+   "class": 11,
+   "held": false,
+   "inst": 257,
+   "plan": [
+    {
+     "bridge": 2,
+     "class": 11,
+     "inst": 257,
+     "port": 3,
+     "present": true,
+     "services": 0
+    }
+   ],
+   "source": "module",
+   "why": "no service of the OLT's is on a bridge with an Ethernet UNI or VEIP yet: the module's own point"
+  },
+  "service_check": {
+   "answers": 0,
+   "proto": null,
+   "reason": null,
+   "requests": 0,
+   "since_s": null,
+   "state": "off",
+   "vid": null,
+   "watch_on": false
+  },
+  "services": [],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "untagged": {
+   "candidates": [],
+   "olt_vid": "untagged",
+   "pcp": null,
+   "source": "none",
+   "trial": null,
+   "why": "the OLT's rule for untagged frames reaches no service, and no service VLAN is free to give them"
+  },
+  "v": 1
+ },
+ "session": "2026-11-05_r674_jpatriarca_night",
+ "uncalibrated": [
+  {
+   "attr": 3,
+   "class": 131,
+   "fed": "5858585858585858585858585858",
+   "inst": 0,
+   "kind": "masked",
+   "seq": 19595
+  },
+  {
+   "attr": 11,
+   "class": 309,
+   "fed": "58585858",
+   "inst": 3,
+   "kind": "masked",
+   "seq": 19609
+  }
+ ],
+ "uncalibrated_in_map": []
+}

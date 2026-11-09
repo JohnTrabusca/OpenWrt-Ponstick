@@ -16,6 +16,7 @@
 #include "omcid_alarm.h"     /* omcid_notify_enabled */
 #include "omcid_hook.h"    /* omio_inproc_tap*: the omcid.omci events the hook's record points call */
 #include "omcid_svc.h"     /* TASKS #672: the `services` method's document */
+#include "omcid_tv.h"      /* W1150: the `tv` method's document */
 #include "omci_cred.h"    /* the recorder's credential rule (omio_tr_whole) — ONE rule for the ring, the dump, the events */
 #include "../common/omci_cli.h"   /* W914: the `cli` method's contract */
 #include "str/str.h"
@@ -105,7 +106,7 @@ const char *omcid_origin_name(u8 o) { return o < OMCID_ORIGIN_N ? g_origin_name[
 const char *omcid_reset_by_name(u8 by) { return by < OMCID_RESET_BY_N ? g_origin_name[by] : "onu"; }
 
 static const char *const g_kind_name[OMCID_API__N] = {
-	"", "status", "mib.state", "mib.dump", "me.get", "cli", "services",
+	"", "status", "mib.state", "mib.dump", "me.get", "cli", "services", "tv",
 };
 
 u8 omcid_mib_origin(struct mib *m, u8 origin)
@@ -937,6 +938,7 @@ void omcid_api_run(struct omci_ctx *ctx, struct mib *mib, const struct omcid_api
 	case OMCID_API_ME_GET:      m_me_get(ctx, mib, r, rb); break;
 	case OMCID_API_CLI:          m_cli(ctx, mib, r, rb); break;   /* W914: stock2's command line */
 	case OMCID_API_SERVICES:     omcid_svc_ubus(rb); break;       /* TASKS #672 (W970 §2.2): the Service Map document */
+	case OMCID_API_TV:           omcid_tv_ubus(rb); break;        /* W1150: the TV / multicast overview (tv.json's members) */
 	default:
 		fail(rb, "invalid", 0, "unknown method");
 		break;
@@ -1056,8 +1058,6 @@ void omcid_api_omci_event(u32 dir, const u8 *m, u32 len, u32 flags, s32 ring_n)
 	rb->u32(rb->u, "len", len);
 	rb->hex(rb->u, "hex", m, len);
 	rb->array_open(rb->u, "flags");
-	if (flags & OMIO_TRF_CHANGED)
-		rb->str(rb->u, NULL, "changed");
 	if (flags & OMIO_TRF_DROPPED)
 		rb->str(rb->u, NULL, "held");
 	if (flags & OMIO_TRF_INTERNAL)

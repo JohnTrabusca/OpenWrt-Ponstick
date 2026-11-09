@@ -73,10 +73,17 @@ struct omng_uenv {
 	bool locked;          /* opened and not yet unlocked (the lock is held) */
 };
 #define OMNG_UENV_RT_LOCK 0xffffffffu   /* lock_ms: uenv takes the lock itself (its fixed 10-s bound) */
+/* TASKS #732 (W1147): a lock taken HERE (a bounded lock_ms) that another process holds is waited for SILENTLY this long first:
+ * a reader holds the lock only while it reads both copies — DATA: a whole fw_printenv process lived 71 ms on the busy live unit
+ * (port_scoping/ISSUE_LIVE_PON_DROPS_R660.md step 8, fork .588 -> exit .659), the logger's fw_printenv + uci show learn takes
+ * ~40 ms on the spare (W819) — so a wait shorter than this is the lock protocol working, as fw_printenv itself waits without a
+ * word. Past it a NOTICE names the holder (pid and name, from /proc/locks) and the wait goes on to lock_ms; when lock_ms runs
+ * out a WARNING names it again. (Until W1147 the notice fired on ANY contention, a millisecond one included.) */
+#define OMNG_UENV_LOCK_NOTICE_MS 1000u
 /* Open the env: cfg / lock NULL = /etc/fw_env.config, /var/lock/fw_printenv.lock; uenv_flags = UENV_*; writer = also
  * map the work image (uenv_setvars needs it). A mapping x already holds is reused (same address); otherwise one is
  * made. Returns 0 (the lock is held) or -errno with nothing locked (the mapping is kept until omng_uenv_release).
- * `tag` (may be NULL) names the program in the "waiting for the lock" notice of a lock taken here. */
+ * `tag` (may be NULL) names the program in the "waiting for the lock" notice of a lock taken here (OMNG_UENV_LOCK_NOTICE_MS). */
 int omng_uenv_open(struct omng_uenv *x, const char *cfg, const char *lock, u32 uenv_flags, bool writer, u32 lock_ms,
 		  const char *tag);
 /* uenv_close + the lock released; the images stay readable (a snapshot) until omng_uenv_release */

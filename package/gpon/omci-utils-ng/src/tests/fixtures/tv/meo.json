@@ -1,0 +1,103 @@
+{
+ "_source": {
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-10-28_r660_meo_jpatriarca (corpus_run.py prepare --labels head at e20130f2, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), then the members W1150 moved out of the document (delivered / delivery / ds / us, traffic state / arrived / forwarded / since_s: the Service Map keeps them) deleted and pid nulled. SYNTHETIC on top: traffic carries the household live unit's GEM 4095 totals as read 2026-11-07 (W1149 §0.1: 1,105,525 frames, 1,449,568,952 bytes) with a rate of ~4.9 Mbit/s over 60 s (INFERENCE: that ratio over the live uptime) and 2 frames to the router — the MEO-like shape: the OLT set TV up, every subscriber's channels arrive, the router joined none. The replay itself read the GEM total once and the fake driver refused it (null)."
+ },
+ "tool": "tv",
+ "v": 1,
+ "pid": null,
+ "mib_gen": 1,
+ "present": true,
+ "why": "the OLT set up 1 multicast service",
+ "services": [
+  {
+   "service": "bp:0x110a",
+   "source": "olt",
+   "gems": [
+    2047
+   ],
+   "profile": {
+    "class": 309,
+    "inst": 257,
+    "version": 2,
+    "protocol": "IGMPv2",
+    "function": "snooping",
+    "immediate_leave": true,
+    "robustness": 2,
+    "querier": "88.88.88.88",
+    "query_interval_s": 125,
+    "max_response_ds": 100,
+    "last_member_ds": 0,
+    "unauth_join": "forward",
+    "up": {
+     "ctrl": 0,
+     "action": "as_sent",
+     "tci": 0,
+     "vid": null,
+     "pcp": null,
+     "rate_pps": 16
+    },
+    "down": {
+     "ctrl": 3,
+     "action": "replace_tag",
+     "realised": null,
+     "tci": 40972,
+     "vid": 12,
+     "pcp": 5
+    }
+   },
+   "acl": [
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 0,
+     "source": null,
+     "first": "224.0.0.0",
+     "last": "239.255.255.255",
+     "imputed_bw": 0
+    }
+   ],
+   "acl_total": 1,
+   "ranges": [],
+   "ranges_total": 0,
+   "subscriber": {
+    "inst": 257,
+    "max_groups": 64,
+    "max_bw": null,
+    "enforce": false,
+    "lan": 0,
+    "packages": [],
+    "packages_total": 0
+   },
+   "monitor": null,
+   "traffic": {
+    "source": "measured",
+    "gem_rx_packets": 1105525,
+    "gem_rx_bytes": 1449568952,
+    "rx_kbps": 4943,
+    "rx_pps": 471,
+    "lan": 0,
+    "to_router_packets": 2,
+    "to_router_pps": 0,
+    "window_s": 60,
+    "read_s": 875844
+   }
+  }
+ ],
+ "services_total": 1,
+ "watching": {
+  "source": "router",
+  "channels": [],
+  "total": 0
+ },
+ "igmp": {
+  "source": "module",
+  "reports": 0,
+  "leaves": 0,
+  "queries": 0,
+  "rate_dropped": 0,
+  "refused": 0,
+  "malformed": 3,
+  "failed": 0
+ },
+ "updated_s": 875844
+}

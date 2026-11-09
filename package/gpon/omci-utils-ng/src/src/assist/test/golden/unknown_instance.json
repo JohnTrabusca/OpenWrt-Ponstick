@@ -18,7 +18,8 @@
    "facts": {
     "answers": 1,
     "current": null,
-    "slot": 2
+    "slot": 2,
+    "stored": 0
    },
    "fix": {
     "effect": "reregister",
@@ -46,7 +47,7 @@
   {
    "applied": false,
    "code": "omci.other_refused",
-   "detail": "These do not affect the internet service. The OLT keeps requesting counters and features this module does not have, and the module declines each one.",
+   "detail": "No other finding explains them. The message recording has the details.",
    "evidence": [
     {
      "code": "ev.other_refused",
@@ -56,7 +57,7 @@
       "reads": 0,
       "writes": 1
      },
-     "text": "A feature this module does not keep (item 11): the module declined 1 set-up request."
+     "text": "Item 11: the module refused 1 set-up request."
     },
     {
      "code": "ev.other_refused",
@@ -66,7 +67,7 @@
       "reads": 0,
       "writes": 1
      },
-     "text": "A feature this module does not keep (item 84): the module declined 1 set-up request."
+     "text": "Item 84: the module refused 1 set-up request."
     }
    ],
    "facts": {
@@ -84,6 +85,7 @@
       "writes": 1
      }
     ],
+    "harmless": false,
     "reads": 0,
     "writes": 2
    },
@@ -96,9 +98,10 @@
     "tier_label": null
    },
    "id": "omci.other_refused",
+   "quiet": false,
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT also requests data this module does not keep."
+   "text": "The module refused 2 other requests of the OLT."
   }
  ],
  "guard": {
@@ -169,7 +172,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "counters",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   }
  ],
  "stages": [
@@ -236,7 +239,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

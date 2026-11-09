@@ -8,7 +8,8 @@ daemons: the startup ioctl stream, every reply, every frame's ioctls. The daemon
     omcid_exec_diff.py --stock2 <rootfs> --cc <cross-gcc> (--recording <run-omci_trace.scrubbed.txt> | --hand)
                        [--lct] [--mib <template>] [--ours <build/mips/omcid_xdiff>] [--controls] [--max-frames N]
                        [--max-silent N] [--selftest-rc2 no-loop|no-pop] [--abi-dir D] [--debug-level 0-4]
-                       [--trace-dec FILE] [--work DIR] [--keep] [--json OUT] [--strace] [--quiet S] [--frame-timeout S]
+                       [--trace-dec FILE] [--work DIR] [--keep] [--json OUT] [--strace] [--env-opens] [--quiet S]
+                       [--frame-timeout S]
                        [--reload PKG.SECTION.OPTION=VALUE ... [--reload-via ubus|sighup] [--reload-only]] [--fallback]
                        [--ours-b <B build> [--ours-b-mutant SPEC] [--uci OPTION=VALUE ...]]   (README "two builds of OUR omcid")
 
@@ -70,6 +71,13 @@ again cost no driver call and no re-registration (refused); the good template is
 the bad template is refused WITH the previous MIB rebuilt (reregistered, mib_fallback {reload, previous}, the last LAN-port call of
 the step an ENABLE after the line came back on, no LAN-port call inside the line-off window) and the second feed answered as the
 first. CONTROL: a build without the fallback fails the start (init failed) — run it with --ours <that build>.
+
+THE ENV OPENS (TASKS #732, W1147, --env-opens with --ours --reload): OUR omcid reads its U-Boot variables from ONE env open
+(one lock acquisition) per phase — the start (configuration, software images, the first MIB build), a reload's plan, a
+re-registration's build, any other MIB build (omcid_main.c env_phase_begin). Counted on qemu's strace (the lock file's open
+in omng_env.c, one per env open) of the config-change step's three sessions: rl_old and rl_new one each, rl = 1 + its later
+builds + its two reload plans. Until W1147 each variable opened the env itself (10 opens at the hand feed's start). Mutants:
+tools/omcid_exec_diff/fallback_mutants.py --set envopen.
 
 THE RECORDING SETTING (W1011, --record-setting with --ours): gpon.onu.omci_record is read by OUR omcid at its start and at every
 reload (omcid_main.c record_apply -> omcid_sys_log.c omcid_log_enable). Two sessions on the same feed, configuring themselves (no
@@ -951,6 +959,14 @@ class Root:
             except (FileNotFoundError, omcid_runtime.NotElf) as e:
                 broken("OUR omcid's runtime libraries: %s" % e)
             self.omcid_md5 = __import__("hashlib").md5(open(ours, "rb").read()).hexdigest()
+            # W1091 (TASKS #694): the persona library our omcid reads at every configuration load — THIS tree's, installed
+            # where the package installs it (/usr/share/omci-ng/personas.json + persona/<template>); an older tree has none
+            lib = os.path.join(HERE, "..", "..", "src", "presets")
+            if os.path.isfile(os.path.join(lib, "personas.json")):
+                os.makedirs(self.p("usr/share/omci-ng/persona"), exist_ok=True)
+                shutil.copyfile(os.path.join(lib, "personas.json"), self.p("usr/share/omci-ng/personas.json"))
+                for t in sorted(os.listdir(os.path.join(lib, "persona"))):
+                    shutil.copyfile(os.path.join(lib, "persona", t), self.p("usr/share/omci-ng/persona/" + t))
         if sabotage == "no-onu-dev":             # rc-2 self-test: the daemon cannot open /dev/onu0
             os.unlink(self.p("dev/onu0"))
         open(self.p("fix/feed/release"), "w").write("0")
@@ -1872,11 +1888,14 @@ EXPECTED = [
               "copies of these two requests are dropped, never asserted"},
     {"id": "pm-poll-counter-reads", "kind": "periodic", "dev": "onu",
      "names": ("FIO_GPE_TMU_COUNTER_GET", "FIO_LAN_TOTAL_COUNTER_GET", "FIO_GPE_SCE_COUNTER_GET", "FIO_LAN_COUNTER_GET",
-               "FIO_GTC_COUNTER_GET", "FIO_GPE_BRIDGE_PORT_COUNTER_GET", "FIO_GTC_STATUS_GET"),
+               "FIO_GTC_COUNTER_GET", "FIO_GPE_BRIDGE_PORT_COUNTER_GET", "FIO_GTC_STATUS_GET",
+               "FIO_GPE_GEM_TOTAL_COUNTER_GET"),
      "cause": "the daemons' PM threads read these counters on a TIMER (INFERENCE: they land in frames whose request has "
               "nothing to do with counters - a Create of ME 296 or 273 - and in a different frame each run), so a frame's "
               "list splits them by time: they are taken out of the PER-FRAME comparison on both sides and their run "
-              "totals are reported instead (the startup stream keeps them)"},
+              "totals are reported instead (the startup stream keeps them). W1150: ours's TV document reads the multicast "
+              "GEM port's totals (FIO_GPE_GEM_TOTAL_COUNTER_GET) and the LAN port's (FIO_LAN_TOTAL_COUNTER_GET) on its own "
+              "60-s timer once a multicast service is compiled - read-only, nothing cleared"},
     {"id": "me-type-table-dup", "kind": "table", "cls": 287, "inst": 0, "mask": 0x8000, "entry": 2, "dup": "009d",
      "cause": "OMCID-FIX(me type table dup): stock2's ME 287 attr 1 (ME type table) lists class 157 twice (its class "
               "table 0x44f670); ours lists it once - the Get's table size is 2 more on stock2's side and the Get next "
@@ -1913,6 +1932,16 @@ EXPECTED = [
               "+0x30) - never +0xc (the searched types 2 / 3 go through cop_search and are NOT in this set). stock2 puts "
               "the ME id there in its bridge-port (PE 65) writes (r604 k220-k222: 0x0101 / 0x01ff / 0x2081) and stack "
               "words in COP 11 / 33 writes (anime4000 k244: 0x00001102, k260: 0x0044f210), ours 0"},
+] + [
+    # W1151: the index of the 65th upstream shaper — stock2 64, ours 67 — in each token-bucket shaper request that carries
+    # it (word 0 of gpe_token_bucket_shaper / _cfg): masked on both sides only when it is one of the two
+    {"id": "driver-shapers-kept-%s" % n, "kind": "noise", "dev": "onu", "req": r, "in_ids": frozenset([64, 67]),
+     "mask": (0, 4),
+     "cause": "OMCID-FIX(driver shapers kept) (W1151): stock2 maps the 65th shaper (64 upstream priority queues + the DS "
+              "scheduler 67's) to index 64 — the driver's own shaper of the host netdev's path (7.5.1 gpe_shaper_create "
+              "@0x29778, pool from 64) — and ours to 67, past the driver's 64-66; " + n + " of that shaper"}
+    for n, r in (("create", 0x80080446), ("delete", 0x80080447), ("cfg-set", 0x801c0422))
+] + [
     {"id": "pm-thr-at-create", "kind": "extra", "side": "ours", "act": 4,
      "classes": frozenset([24, 52, 89, 267, 276, 296, 312, 321, 322, 341, 343]),
      "names": frozenset(["FIO_LAN_COUNTER_THRESHOLD_GET", "FIO_LAN_COUNTER_THRESHOLD_SET", "FIO_GPE_BRIDGE_COUNTER_THRESHOLD_GET",
@@ -2636,6 +2665,17 @@ EXPECTED += [
 ]
 
 
+# OMCID-FIX(default accept) — W1079, the user's rule (2026-11-03): a PROBE (a Get of an instance nobody created) is answered as an
+# existing ME would — result 0, the mask cut to the model's attributes, the stock ONT's default values (zeros here) — where stock2
+# answers 5 (unknown instance) and nothing. The hand IP-host feed's k6: Get of ME 135 (IP host PM history) instance 0, attr 3.
+EXPECTED += [
+    {"id": "default-accept-probe-135", "kind": "action-reply", "cls": 135, "act": 9, "span": (8, 40), "a": "05" + "00" * 31,
+     "b": None, "b_re": r"00[0-9a-f]{4}0{58}",
+     "cause": "OMCID-FIX(default accept): a Get of ME 135 instance 0 that nobody created — stock2 5 (unknown instance), ours "
+              "0 + the mask + zero values (the default policy answers a probe as present, OMCI_ENGINE_DECISIONS §0)"},
+]
+
+
 # OMCID-FIX(onu-g logical at any omcc), 2026-10-17: below OMCC 0xA1 stock2 answers a Get of ONU-G attribute 10 / 11 / 12 with
 # result 1 and every mask 0 (its OMCC gate, record 0x46ac78 mask 0x300) and refuses a Set of 12 with 9 + exec 0x0010; ours answers
 # the Get (10 / 11 = the env's omci_loid / omci_lpwd, what ME 65530 answers; 12 = the stored code point 0..4) and takes the
@@ -3113,6 +3153,8 @@ def main():
     ap.add_argument("--record-setting", action="store_true", help="W1011 (needs --ours): gpon.onu.omci_record is OBEYED — off "
                     "from the start records nothing, and a reload that switches it off stops the recording (the docstring's "
                     "THE RECORDING SETTING); skips phase 2")
+    ap.add_argument("--env-opens", action="store_true", help="TASKS #732 (needs --ours and --reload): OUR omcid opens the "
+                    "U-Boot env ONCE per phase — counted on qemu's strace (implies --strace; the docstring's THE ENV OPENS)")
     ap.add_argument("--strace", action="store_true", help="QEMU_STRACE=1 (to <tag>.stderr)")
     ap.add_argument("--work", default=None)
     ap.add_argument("--keep", action="store_true")
@@ -3162,6 +3204,10 @@ def main():
         broken("give --recording PATH, --from-mib MIB.json or --hand")
     if a.reload and not a.ours:
         broken("--reload needs --ours (the config-change step runs OUR omcid)")
+    if a.env_opens and not (a.ours and a.reload):
+        broken("--env-opens needs --ours and --reload (it counts the opens of the config-change step's three sessions)")
+    if a.env_opens:
+        a.strace = True
     a.reload_kv = [reload_spec(x) for x in a.reload]
     if a.selftest_rc2 in ("no-loop", "no-pop") and not a.ours:
         broken("--selftest-rc2 %s needs --ours" % a.selftest_rc2)
@@ -3356,6 +3402,8 @@ def main():
             phase2(a, build, work, frames, recs, abi, result, root, res, mroot, mres)
         if a.ours and a.reload:
             phase_reload(a, build, work, frames, abi, result)
+        if a.ours and a.env_opens:
+            phase_env_opens(a, work, result)
         if a.ours and a.fallback:
             phase_fallback(a, build, work, frames, abi, result)
         if a.ours and a.record_setting:
@@ -3924,6 +3972,36 @@ def reload_step(a, work, change, kv=None):
         except OSError:
             rec["syslog"] = ""
     return fn
+
+
+ENV_LOCK_OPEN = 'open("/var/lock/fw_printenv.lock",'   # qemu's strace line of omng_env.c lock_take's open (one per env open)
+
+
+def phase_env_opens(a, work, result):
+    """TASKS #732 (W1147): THE ENV OPENS (the docstring) — one U-Boot env open per phase of OUR omcid, counted on qemu's strace of
+    the config-change step's sessions"""
+    print("=== THE ENV OPENS (TASKS #732): one U-Boot env open per phase (the start, a reload's plan, a re-registration's build)")
+    got = {}
+    for tag in ("rl_old", "rl_new", "rl"):
+        try:
+            txt = open(os.path.join(work, tag + ".stderr"), "rb").read().decode("latin-1")
+            slog = open(os.path.join(work, tag + ".syslog"), "rb").read().decode("latin-1")
+        except OSError as e:
+            broken("env opens: %s's strace / syslog unreadable (%s)" % (tag, e))
+        if "exit_group(" not in txt and " open(" not in txt:
+            broken("env opens: %s.stderr holds no strace (QEMU_STRACE not in effect)" % tag)
+        opens = txt.count(ENV_LOCK_OPEN)
+        builds = slog.count("Reading MIB configuration from")
+        if builds < 1:
+            broken("env opens: %s built no MIB (no 'Reading MIB configuration' line)" % tag)
+        # the phases: the start (its first MIB build inside it), each later build (a re-registration's), each reload's plan
+        # (rl: the change and the no-change reload, reload_step x2)
+        plans = 2 if tag == "rl" else 0
+        want = 1 + (builds - 1) + plans
+        got[tag] = {"opens": opens, "builds": builds, "plans": plans, "want": want}
+        check("env opens: %s opened the U-Boot env %d time(s) = the start + %d later MIB build(s) + %d reload plan(s) (%d)" % (
+              tag, opens, builds - 1, plans, want), opens == want)
+    result["env_opens"] = got
 
 
 def phase_reload(a, build, work, frames, abi, result):

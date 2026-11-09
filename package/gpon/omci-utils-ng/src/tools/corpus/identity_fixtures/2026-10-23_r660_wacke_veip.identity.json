@@ -1,0 +1,460 @@
+{
+ "config": {
+  "base": "image",
+  "image_defaults": [
+   "disable_rx_los_status",
+   "lan_policer",
+   "lan_watchdog",
+   "o1_watchdog",
+   "olt_fw_download"
+  ],
+  "kept": [
+   "equipment_id",
+   "ont_version",
+   "vendor_id"
+  ],
+  "mode": "identity",
+  "reset": [
+   {
+    "key": "asc",
+    "omcid_reads": false
+   },
+   {
+    "key": "disable_sigstatus",
+    "omcid_reads": false
+   },
+   {
+    "key": "engine",
+    "omcid_reads": false
+   },
+   {
+    "key": "engine_auto",
+    "omcid_reads": false
+   },
+   {
+    "key": "igmp_version",
+    "omcid_reads": false
+   },
+   {
+    "key": "ignore_rx_loss",
+    "omcid_reads": false
+   },
+   {
+    "key": "iopmask",
+    "omcid_reads": false
+   },
+   {
+    "key": "lct_restart_try",
+    "omcid_reads": false
+   },
+   {
+    "key": "mgmt_vlan",
+    "omcid_reads": true,
+    "value": "4015"
+   },
+   {
+    "key": "omcidrestart",
+    "omcid_reads": false
+   },
+   {
+    "key": "rebootlog",
+    "omcid_reads": false
+   },
+   {
+    "key": "total_lct_try",
+    "omcid_reads": false
+   },
+   {
+    "key": "total_lct_wait",
+    "omcid_reads": false
+   },
+   {
+    "key": "totalomcidtry",
+    "omcid_reads": false
+   },
+   {
+    "key": "trackip1",
+    "omcid_reads": false
+   },
+   {
+    "key": "trackip2",
+    "omcid_reads": false
+   },
+   {
+    "key": "tvlan",
+    "omcid_reads": true,
+    "value": "6:47"
+   },
+   {
+    "key": "uni_type",
+    "omcid_reads": true,
+    "value": "veip"
+   },
+   {
+    "key": "vlandebug",
+    "omcid_reads": false
+   }
+  ],
+  "rules_dropped": [
+   "main"
+  ],
+  "set": []
+ },
+ "inputs": {
+  "uci": {}
+ },
+ "run": {
+  "result_mismatch": [
+   {
+    "k": 211,
+    "label": "",
+    "ours": 0,
+    "seq": 428,
+    "unit": 5
+   },
+   {
+    "k": 212,
+    "label": "",
+    "ours": 0,
+    "seq": 430,
+    "unit": 5
+   },
+   {
+    "k": 213,
+    "label": "",
+    "ours": 0,
+    "seq": 432,
+    "unit": 5
+   },
+   {
+    "k": 214,
+    "label": "",
+    "ours": 0,
+    "seq": 434,
+    "unit": 5
+   }
+  ]
+ },
+ "service_map": {
+  "conflicts": [],
+  "lan": {
+   "bridge": 1,
+   "port": 61440,
+   "rule": "R3"
+  },
+  "local": {
+   "mgmt_delivered": null,
+   "mgmt_placed": null,
+   "mgmt_vid": null,
+   "mgmt_why": null,
+   "mgmt_reason": null,
+   "refused": [],
+   "tvlan": [],
+   "untag": null
+  },
+  "overlay": [
+   {
+    "attr": null,
+    "class": 47,
+    "inst": 61440,
+    "note": "the router point's bridge port (the OLT made none on a UNI-side point)",
+    "op": "local",
+    "rule": "R3"
+   }
+  ],
+  "router_point": {
+   "class": 11,
+   "held": false,
+   "inst": 257,
+   "plan": [],
+   "source": "module",
+   "why": "the OLT made no port on an Ethernet UNI or VEIP: the module's own point, with a port of the module's in bridge 0x0001"
+  },
+  "service_check": {
+   "answers": 0,
+   "proto": null,
+   "reason": null,
+   "requests": 0,
+   "since_s": null,
+   "state": "off",
+   "vid": null,
+   "watch_on": false
+  },
+  "services": [
+   {
+    "absent_uni": false,
+    "ani": {
+     "class": 266,
+     "inst": 261,
+     "me47": 257,
+     "port_num": 1
+    },
+    "bridge": 1,
+    "decision": "passed",
+    "delivered": "yes",
+    "ds": [
+     {
+      "olt_vid": "any",
+      "router_vid": "any"
+     },
+     {
+      "olt_vid": "untagged",
+      "router_vid": "untagged"
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 261,
+      "direction": "both",
+      "id": 261,
+      "pbits": [],
+      "queue": {
+       "inst": 32775,
+       "policy": "weighted",
+       "priority": 7,
+       "weight": 1
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 517,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     261
+    ],
+    "id": "bp:0x0101",
+    "igmp": null,
+    "mc": false,
+    "plan": {
+     "any": true,
+     "olt": [],
+     "point": null,
+     "vids": []
+    },
+    "purpose": "internet",
+    "purpose_src": "olt_rule",
+    "reason": null,
+    "role": "unicast",
+    "router": {
+     "pcp": null,
+     "vid": "untagged"
+    },
+    "rules": [],
+    "stored": false,
+    "us": [
+     {
+      "olt_vid": "any",
+      "pcp": null,
+      "router_vid": "any"
+     },
+     {
+      "olt_vid": "untagged",
+      "pcp": null,
+      "router_vid": "untagged"
+     }
+    ],
+    "why": "no VLAN operation at the router point: frames pass unchanged both ways"
+   },
+   {
+    "absent_uni": false,
+    "ani": {
+     "class": 281,
+     "inst": 4095,
+     "me47": 511,
+     "port_num": 31
+    },
+    "bridge": 1,
+    "decision": "passed",
+    "delivered": "yes",
+    "ds": [
+     {
+      "olt_vid": "any",
+      "router_vid": "any"
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 4095,
+      "direction": "down",
+      "id": 4095,
+      "pbits": [],
+      "queue": {
+       "inst": 32775,
+       "policy": "weighted",
+       "priority": 7,
+       "weight": 1
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 517,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     4095
+    ],
+    "id": "bp:0x01ff",
+    "igmp": {
+     "ds_ctrl": null,
+     "groups": 0,
+     "profile": null,
+     "subscriber": null,
+     "us_ctrl": null,
+     "version": null
+    },
+    "mc": true,
+    "plan": {
+     "any": true,
+     "olt": [],
+     "point": null,
+     "vids": []
+    },
+    "purpose": "tv",
+    "purpose_src": "multicast",
+    "reason": null,
+    "role": "multicast",
+    "router": {
+     "pcp": null,
+     "vid": "any"
+    },
+    "rules": [],
+    "stored": false,
+    "us": [],
+    "why": "the OLT set up no multicast subscriber (ME 310) for the router's bridge port 0xf000: the module does not restrict the router's joins"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "untagged": {
+   "candidates": [],
+   "olt_vid": "untagged",
+   "pcp": null,
+   "source": "olt",
+   "trial": null,
+   "why": "the OLT's own rule for untagged frames reaches a service: kept"
+  },
+  "v": 1
+ },
+ "session": "2026-10-23_r660_wacke_veip",
+ "tables": {
+  "0x0b:0": "03ff0000",
+  "0x0b:1": "03ff0000",
+  "0x0b:2": "03ff0000",
+  "0x19:0": "00000000 00000000 0c000000 80000006",
+  "0x19:1": "00000001 00000000 0c000000 80100006",
+  "0x21:0": "00400007 80000000",
+  "0x41:0": "80000300 00000000 00000000 00000101",
+  "0x41:1": "80000301 00000000 00000000 00000510",
+  "0x41:2": "80000000 00000000 00000000 02000101",
+  "0x43:0": "80000000 00000000 00000003 00000000 00008002",
+  "0x4c:0": "00000000 00000000 7f7f7f7f 7f7f7f7f 7f7f7f00 7f7f7f02 00110000"
+ },
+ "verdict": "RUN",
+ "vlan_hw": {
+  "bridge_ports": [
+   {
+    "bridge": 0,
+    "egress_filter": null,
+    "egress_untagged_drop": 0,
+    "idx": 0,
+    "ingress_filter": null,
+    "ingress_untagged_drop": 0,
+    "state": 0,
+    "tp": 0,
+    "tp_type": 3
+   },
+   {
+    "bridge": 0,
+    "egress_filter": null,
+    "egress_untagged_drop": 0,
+    "idx": 1,
+    "ingress_filter": null,
+    "ingress_untagged_drop": 0,
+    "state": 0,
+    "tp": 1,
+    "tp_type": 3
+   },
+   {
+    "bridge": 0,
+    "egress_filter": null,
+    "egress_untagged_drop": 0,
+    "idx": 2,
+    "ingress_filter": null,
+    "ingress_untagged_drop": 0,
+    "state": 0,
+    "tp": 0,
+    "tp_type": 0
+   }
+  ],
+  "calls": 4198,
+  "errors": [],
+  "ext_vlans": [],
+  "gem_ports": [
+   {
+    "direction": 3,
+    "ds": null,
+    "id": 34,
+    "idx": 255,
+    "is_mc": 0,
+    "is_omci": 1,
+    "us": null
+   },
+   {
+    "direction": 3,
+    "ds": {
+     "bridge_ports": [
+      0
+     ],
+     "ext_vlan": null,
+     "lan_port": 0
+    },
+    "id": 261,
+    "idx": 0,
+    "is_mc": 0,
+    "is_omci": 0,
+    "us": {
+     "ext_vlan": null,
+     "incremental": 0
+    }
+   },
+   {
+    "direction": 2,
+    "ds": {
+     "bridge_ports": [
+      1
+     ],
+     "ext_vlan": null,
+     "lan_port": 0
+    },
+    "id": 4095,
+    "idx": 1,
+    "is_mc": 1,
+    "is_omci": 0,
+    "us": null
+   }
+  ],
+  "lan_ports": [
+   {
+    "egress": null,
+    "egress2": null,
+    "idx": 0,
+    "incremental": 0,
+    "ingress": null,
+    "interworking": {
+     "base_queue": 128,
+     "bridge_port": 2,
+     "option": 0
+    },
+    "mc_egress": null,
+    "mc_ingress": null
+   }
+  ],
+  "tagging_filters": []
+ }
+}

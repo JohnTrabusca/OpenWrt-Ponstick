@@ -269,8 +269,7 @@ int slog_logger(const char *tag, const char *prio_spec, const char *msg)
 	strlcpy(saved, L.tag, sizeof saved);
 	if (tag) strlcpy(L.tag, tag, sizeof L.tag);
 	if (T && tag) T->tag = L.tag;
-	L.flags &= ~SLOG_PID;      /* logger(1) without -i: no [pid], whatever the calling process opened its log with
-	                               * (TASKS #632 N2.2: the recipe executor's "[vlan_injector]" lines from inside omcid) */
+	L.flags &= ~SLOG_PID;      /* logger(1) without -i: no [pid], whatever the calling process opened its log with */
 	slog(pri, "%s", msg);
 	L.flags = flags;
 	strlcpy(L.tag, saved, sizeof L.tag);

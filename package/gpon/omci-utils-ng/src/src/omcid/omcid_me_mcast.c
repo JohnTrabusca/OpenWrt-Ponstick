@@ -1367,6 +1367,24 @@ static enum omci_result msm_get(struct omci_ctx *ctx, struct mib *mib, struct me
 	return hooked_get(ctx, mib, me, req, rsp, failed);
 }
 
+/* me_data_read for the read-out (meg / mib.dump / me.get / the agent / the logger's MIB) and the MIB-upload snapshot. stock2's
+ * me_data_read 0x40ab28 runs every attribute's get hook on each whole-ME read (W874, measured on ME 281: k1137), and the 311
+ * record @0x468f68 holds hooks for attributes 2 / 3 / 4 at descriptor +0x14 (DATA: 0x41f2b1 / 0x41f281 / 0x41f251, the same
+ * slot as 281's attribute 6 hook 0x41bed1 that W874's mgi_data_read mirrors). Ours had no data_read until W1138 (TASKS #728),
+ * so every read-out showed the counters the OLT's last Get had stored — sudo's r677: join counter 0, no OLT Get of 311 in
+ * his session, whatever the multicast core had counted. The live values into the copy; a failing hook leaves its stored
+ * value (the read-out has no per-attribute result). */
+static void msm_data_read(struct omci_ctx *ctx, struct mib *mib, const struct me *me, u8 *data)
+{
+	static const u8 off[3] = { MSM_D_CURBW, MSM_D_JOINS, MSM_D_BWEXC };
+	(void)mib;
+	for (u8 t = 0; t < 3; t++) {
+		u32 v = 0;
+		if (omci_mcc_port_monitor_data_get(ctx, me->instance, t, &v) == 0)
+			set_be32(data + off[t], v);
+	}
+}
+
 /* Create = me_init (DATA: stock2 @0x41f46c): ME type other than 0 -> -1; the ME 47 of the same instance must exist; the data
  * written. Shutdown @0x41f444 does nothing. */
 static enum omci_result msm_create(struct omci_ctx *ctx, struct mib *mib, struct me *me,
@@ -1613,6 +1631,7 @@ static const struct me_class me_msm = {
 	.attrs = msm_attrs, .nattr = (u8)ARRAY_LEN(msm_attrs), .data_size = MSM_SIZE,
 	.sbc_mask = 0x8000,   /* attr 1 */
 	.validate = msm_validate,
+	.data_read = msm_data_read,   /* attrs 2 / 3 / 4 get hooks @0x41f2b0 / @0x41f280 / @0x41f250 (W1138) */
 	.tbl = &msm_tbl,
 	.actions = {
 		[OMCI_ACT_CREATE] = msm_create, [OMCI_ACT_DELETE] = omcid_generic_delete, [OMCI_ACT_SET] = omci_tbl_set,

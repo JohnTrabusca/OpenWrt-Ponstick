@@ -15,7 +15,8 @@
 #        no "restore original OMCID" (it undid a binary patch only older firmware made), the software / OMCC versions
 #        plain fields, no stock lib_hook.so hex-log switch, no raw VLAN dump;
 #      · English source strings rewritten from the author's Chinese (his English msgids had typos and
-#        several wrong meanings), a tooltip on every field, and zh_Hans, ru and ms catalogues (po/<lang>/gpon.po);
+#        several wrong meanings), a tooltip on every field, and zh_Hans, ru, ms and pt catalogues (po/<lang>/gpon.po; the image
+#        ships English only: a unit gets them in package/luci-i18n-peterpon's one package per language, TASKS #713);
 #      · the PLOAM password gets a Text / Hex format (gpon.onu.ploam_password_fmt, 2026-10-06; absent = text, so an old
 #        /etc/config/gpon reads the same): stock2's field took up to 10 characters of a narrow safe set, as a C string; the ONU
 #        sends exactly 10 bytes, so text = up to 10 printable ASCII characters padded with 0x00 and hex = the 10 bytes as 20

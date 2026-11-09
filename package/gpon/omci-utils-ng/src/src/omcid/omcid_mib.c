@@ -28,6 +28,7 @@
 #include "omcid_alarm.h"   /* omcid_notify_format_reset: the ONE notification-format latch (ctx+4420) */
 #include "omcid_ubusapi.h" /* TASKS #632 N1.0: the generation pair (omcid_mib_built / omcid_mib_touch) and the ME origin */
 #include "omcid_pool.h"     /* W874: the nodes and upload entries past the static parts */
+#include "omcid_persona.h"  /* TASKS #687: a persona's classes register first */
 #include "base/base.h"
 #include <stddef.h>
 #include <string.h>
@@ -531,23 +532,44 @@ u32 omcid_get_read_count(const struct me *me, u16 mask, bool extended)
 	return n;
 }
 
+/* THE attribute-validity rule (W1135, TASKS #726 A1): is attribute n of class class_id valid at the session's OMCC version?
+ * ONE function for every path that decides it — the OLT's Get / Set / Get-next (omcid_me_valid_mask below: the Get
+ * pre-check, omci_tbl_get_attr, the Set front) AND the owner's read-out (omcid_cli.c attr_info: meg / mda / meadg / meads,
+ * the ubus API's me.get and mib.dump, the agent). Until W1135 the read-out tested the model's OMCC mask alone, so an
+ * attribute an OMCID-FIX below opens for the OLT answered -14 "not_valid" there (sudo r677: `get me:310.257.6` -14 on the
+ * rows his OLT had set). An attribute the model does not carry is valid (stock2's record has no mask for it).
+ * Stock2's own rule is the OMCC mask (mib_create @0x40c91e); the exceptions are ours: */
+bool omcid_attr_valid(const struct omci_ctx *ctx, u16 class_id, u8 n)
+{
+	const struct omcid_model_attr *ma = omcid_model_attr(omcid_model_find(class_id), n);
+	if (!ma || (ma->omcc_mask & omcid_omcc_mask(ctx)))
+		return true;
+	/* ONU-G attributes 10-12 valid at every OMCC version — OMCID-FIX(onu-g logical at any omcc), omcid_me_equip.c (Get /
+	 * Set and the read-out; the MIB upload's own OMCC test, me_copy below, is stock2's) */
+	if (class_id == 256 && n >= 10 && n <= 12 && omcid_onu_g_logical_any_omcc())
+		return true;
+	/* OMCID-FIX(me310 a6 at any omcc) — ME 310 attribute 6 (Multicast service package table) valid at every OMCC version:
+	 * stock2's record gives it OMCC mask 0x300 (0xA1 / 0xA2 only), so at the default -o 160 a Get answered 1 and a Set 9. G.988
+	 * 9.3.28 makes it a plain R/W table, and the Nokia (ALCL) OLTs run it at 0xA0: they Get it, and when the Get succeeds they
+	 * move the subscriber's profile into its rows (attribute 2 set to null) and Set them. Get and Set must agree: W975 opened the
+	 * Get alone and sudo's r674 OLT then nulled attribute 2 and had its three row Sets refused — no profile, no IPTV (W1060).
+	 * The rows are stock2's own msp_tbl_entry_set (omcid_me_mcast.c msc_pkg_set). Attribute 7 keeps its gate: the G-010G-R's
+	 * libmib lists it (AllowPreGrpTable, RW), but that table format carries no OMCC version, so it says nothing about 0xA0
+	 * (W1135), and no recorded OLT has sent it. */
+	if (class_id == 310 && n == 6)
+		return true;
+	return false;
+}
+
+/* every attribute the class has that is valid at the MIB's OMCC version (omcid_attr_valid) */
 u16 omcid_me_valid_mask(const struct mib *mib, const struct me_class *cls)
 {
-	const struct omcid_model_class *mc;
 	u16 mask = 0;
 	if (!cls)
 		return 0;
-	mc = omcid_model_find(cls->class_id);
-	for (u8 i = 0; i < cls->nattr; i++) {
-		const struct omcid_model_attr *ma = omcid_model_attr(mc, cls->attrs[i].number);
-		if (ma && !(ma->omcc_mask & omcid_omcc_mask(mib->ctx)))
-			continue;   /* unsupported at this OMCC version = invalid (mib_create @0x40c91e) */
-		mask |= (u16)(0x8000u >> (cls->attrs[i].number - 1));
-	}
-	/* ONU-G attributes 10-12 valid at every OMCC version — OMCID-FIX(onu-g logical at any omcc), omcid_me_equip.c (Get /
-	 * Set only: the MIB upload's own OMCC test, me_copy below, is stock2's) */
-	if (cls->class_id == 256 && omcid_onu_g_logical_any_omcc())
-		mask |= 0x0070u;
+	for (u8 i = 0; i < cls->nattr; i++)
+		if (omcid_attr_valid(mib->ctx, cls->class_id, cls->attrs[i].number))
+			mask |= (u16)(0x8000u >> (cls->attrs[i].number - 1));
 	return mask;
 }
 
@@ -686,10 +708,15 @@ static void mib_register_class(struct mib *m, const struct me_class *cls)
 }
 
 /* every handler group's classes first (they win), then the model fallback of every other stock2 class: the MIB holds
- * stock2's whole class set (its 99 distinct classes) whatever groups have landed */
+ * stock2's whole class set (its 99 distinct classes) whatever groups have landed. TASKS #687 (W1064): under a persona its
+ * classes come FIRST — a sink class's store-only stand-in in place of the group's, and the OEM's classes omcid lacks
+ * (omcid_persona.h); none without one */
 static void mib_register_classes(struct mib *m)
 {
+	const struct me_class *pc;
 	m->nclass = 0;
+	for (u32 i = 0; (pc = omcid_persona_class_at(i)) != NULL; i++)
+		mib_register_class(m, pc);
 	for (u32 g = 0; g < omcid_group_count(); g++) {
 		const struct omcid_group *grp = omcid_group_at(g);
 		for (u32 i = 0; i < grp->nclasses; i++)
@@ -786,6 +813,8 @@ int mib_reset_ex(struct omci_ctx *ctx, struct mib *m, bool force)
 		if (rc == 0) {
 			struct me *od;
 			u8 org;
+			omcid_accept_reset();   /* TASKS #689 (W1066): what the default policy stored for the OLT goes with its MIB */
+			omcid_persona_record_reset();   /* W1140 F2: and the record of what was kept / refused for it */
 			mib_data_sync_set(m, 0);
 			m->copy_num = 0;
 			m->copy_expire_ms = 0;

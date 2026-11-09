@@ -693,6 +693,36 @@ def scen_slow_wake(top, binary, keep):
     t.stop()
 
 
+def scen_guard_race(top, binary, keep):
+    """W1144 (TASKS #724): a daemon that reads every ONU element inside the grace is never suspended. The race: the guardian
+    sees element A pending, the daemon drains A before the guardian takes its baseline of the daemon's progress, and element
+    B lands just before the guardian's check -> "data pending, no progress since the baseline" although B waited a few ms (the
+    suspension deletes B with the FIFO). The test-only ./guard.delay (the guardian 80 ms late after it saw data) and
+    ./react.delay (the daemon reading each element 50 ms after it arrives, well inside the 200 ms grace) hold that window open:
+    B is sent 255 ms after A, before the guardian's check (~281 ms) and the daemon's read of it (~306 ms). The guardian takes
+    the daemon's drain count BEFORE its poll, so A's drain is progress; test/mutate.py guard_baseline_after_poll is the old
+    order"""
+    t = Tree(top, "ev_guard_race", binary)
+    onu, _ = t.dev("onu0"), t.dev("optic0")
+    open(t.p("react.delay"), "w").write("50\n")  # both read once, as the daemon and its guardian start
+    open(t.p("guard.delay"), "w").write("80\n")
+    t.start()
+    t.dump(lambda s: s["onu"]["subscribed"] and s["guard"]["running"])
+    time.sleep(1.0)
+    n = 0
+    for _ in range(6):
+        onu.send(rei(n))
+        time.sleep(0.255)
+        onu.send(rei(n + 1))
+        n += 2
+        time.sleep(0.9)                         # the guardian back in its poll before the next A
+    s = t.dump(lambda s: s["onu"]["by_id"][2] >= n, 8)
+    check("events.guard_race_no_suspension", s["guard"]["suspends"] == 0 and onu.susp == 0 and onu.lost == 0 and
+          s["onu"]["by_id"][2] == n, "susp %d lost %d by_id %s of %d guard %s" % (onu.susp, onu.lost, s["onu"]["by_id"][2], n,
+                                                                              s["guard"]))
+    t.stop()
+
+
 def scen_lazy(top, binary, keep):
     """r626 (W713 F2/P3): a MATERIAL change (a new PLOAM entry) is in the file within NGD_PUB_MIN_MS as before; a COUNTERS-only
     change (a REI repeat: its run's count) waits NGD_EV_LAZY_MS (12 s in NGD_SANDBOX) after the last rendering, even once the
@@ -1341,13 +1371,174 @@ def scen_api(top, binary, keep):
     check("events.api_sigterm_rc0", rc == 0, rc)
 
 
+# ------------------------------------------------------------------------------------------------ TASKS #701: the drop recorder
+DROPS = "var/run/omci-ng/drops.json"
+
+
+def olog_write(path, msgs):
+    """omcid's format-3 log (src/common/omci_log.h) written whole, big-endian (what the MIPS daemon reads natively), replaced by
+    rename like omcid makes it: msgs = [(dir, mono_s_float, origin, message bytes)], seq 1..n"""
+    size = 131072
+    D = size - 64
+    data = bytearray()
+    for i, (d, t, origin, m) in enumerate(msgs):
+        need = (20 + len(m) + 3) // 4 * 4
+        data += struct.pack(">IIHHHHBBBB", i + 1, int(t), int(t * 1000) % 1000, need, len(m), 0, d, 0, origin, 0)
+        data += m + bytes(need - 20 - len(m))
+    hdr = struct.pack(">12I", 0x4F4D4C47, 3, size, 64, D, len(msgs), len(data), 0, 1, 0, 1, 1) + bytes(16)
+    open(path + ".tmp", "wb").write(hdr + bytes(data) + bytes(D - len(data)))
+    os.rename(path + ".tmp", path)
+
+
+def omci_msg(tid, mt, cls, inst, content=b""):
+    return struct.pack(">HBBHH", tid, mt, 0x0a, cls, inst) + (content + bytes(36))[:36] + bytes(4)
+
+
+def paced(dev, elements, timeout=60.0):
+    """send every element without ever overflowing the handle's FIFO (an overflow would trip the daemon's pause): each waits for
+    room. Returns how many were delivered."""
+    end, n = time.time() + timeout, 0
+    for e in elements:
+        while time.time() < end:
+            with dev.lock:
+                room = dev.conn is not None and dev.mask and dev.used + cost(e) <= dev.capacity()
+            if room:
+                break
+            time.sleep(0.005)
+        n += bool(dev.send(e))
+    return n
+
+
+def frozen(rec):
+    """a drop record minus what ngd_drop renders from the clocks at each write (ngd_drop.h: wall times = mono + the offset NOW,
+    clock_moved_ms = that offset minus the record's own): the part a closed record must never change"""
+    if isinstance(rec, dict):
+        return {k: frozen(v) for k, v in rec.items() if not (k.startswith("wall") and k != "wall_off_ms") and k != "clock_moved_ms"}
+    if isinstance(rec, list):
+        return [frozen(v) for v in rec]
+    return rec
+
+
+def scen_drops(top, binary, keep):
+    """TASKS #701 (W1097): a replayed drop through the FAKE driver — the OLT's Deactivate_ONU-ID x3 and O5 -> O2, the host link
+    down, the re-ranging of this ONU and of a neighbour, the OLT's MIB resets in omcid's log — leaves ONE frozen record in
+    drops.json (schema-valid, no serial or credential byte in it); a burst of ring traffic many times every ring's size does not
+    move it; a daemon restart keeps it; under the memory floor the document waits and comes once memory is back. (The sandbox
+    build runs the windows on a short scale: ngd_drop.h NGD_SANDBOX.)"""
+    t = Tree(top, "ev_drops", binary)
+    onu, _ = t.dev("onu0", pstate=(5, 4, 1)), t.dev("optic0")
+    os.makedirs(t.p("proc"))
+    open(t.p("etc/drops_s5.test"), "w").write("1\n")           # the sandbox build's 5-s read runs only with it (ngd_live_sys.c)
+    meminfo = lambda kb: open(t.p("proc/meminfo"), "w").write("MemTotal: 58464 kB\nMemFree: 9000 kB\nMemAvailable: %d kB\n" % kb)
+    meminfo(30000)
+    t.start()
+    t.dump(lambda s: s.get("onu", {}).get("subscribed"))
+    doc = lambda: (lambda b: json.loads(b) if b else None)(t.raw(DROPS))
+    d0 = wait_for(doc, 6)
+    check("drops.document_at_start", bool(d0) and (d0.get("drops") or {}).get("records") == [] and
+          not status_check.validate_text(t.raw(DROPS).decode("latin1"), "drops", ["NOCANARYYET"]), d0)
+    onu.send(ploam("us", 7, 0x01, SN + b"\x00\x05"))            # our Serial_Number_ONU: the reference for target=self
+    onu.send(ploam("us", 7, 0x02, PW))                          # the Password (a credential): never in a record
+    time.sleep(2.0)                                             # 5-s samples (0.5 s here) before the drop
+    log, t0 = t.p("var/run/omci-ng/omci.log"), time.monotonic()
+    msgs = [(0, t0 - 0.5, 3, omci_msg(0x2000, 0x49, 256, 0, b"\xff\xf0")), (1, t0 - 0.5, 1, omci_msg(0x2000, 0x29, 256, 0, b"\x00\xff\xf0"))]
+    olog_write(log, msgs)
+    for _ in range(3):
+        onu.send(ploam("ds", 7, 0x05))                          # THE CAUSE: Deactivate_ONU-ID x3 to ONU-ID 7
+    onu.send(el(3, w(2, 5, 1000)))                              # O5 -> O2
+    onu.send(el(13, w(0, 1, 0, 5, 1)))                          # the host link follows (up -> down)
+    time.sleep(0.4)
+    for k in range(3):
+        onu.send(ploam("ds", 255, 0x03, bytes([7]) + SN))       # Assign_ONU-ID: ours
+    for k in range(5):
+        onu.send(ploam("ds", 255, 0x03, bytes([14]) + NEIGHBOUR))   # and a neighbour's
+    onu.send(el(3, w(3, 2, 1100)))
+    onu.send(el(3, w(4, 3, 1200)))
+    onu.send(el(3, w(5, 4, 1300)))
+    onu.send(el(13, w(0, 0, 1, 5, 1)))
+    t1 = time.monotonic()
+    msgs += [(0, t1, 3, omci_msg(0x3000 + r, 0x4f, 2, 0)) for r in range(2)] + [(1, t1, 1, omci_msg(0x3000 + r, 0x2f, 2, 0)) for r in range(2)]
+    msgs += [(k & 1, t1 + 0.01 * k, 3 if not k & 1 else 1, omci_msg(0x3100 + k // 2, 0x4e if not k & 1 else 0x2e, 2, 0)) for k in range(40)]
+    olog_write(log, msgs)
+    closed = lambda d: d and (d.get("drops") or {}).get("records") and d["drops"]["records"][0].get("state") == "closed"
+    end = time.time() + 20
+    while time.time() < end and not closed(doc()):
+        t.proc.send_signal(signal.SIGUSR1)
+        time.sleep(0.5)
+    d = doc() or {}
+    raw = t.raw(DROPS) or b""
+    recs = (d.get("drops") or {}).get("records") or [{}]
+    r = recs[0]
+    pl = r.get("ploam") or []
+    names = [e.get("name") for e in pl]
+    check("drops.one_record_closed", closed(d) and len(recs) == 1 and r.get("trigger") == "o5_exit" and r.get("from") == 5 and
+          r.get("to") == 2 and r.get("exits") == 1 and r.get("link_drops") == 1, {k: r.get(k) for k in ("state", "trigger", "exits", "link_drops")})
+    errs = status_check.validate_text(raw.decode("latin1"), "drops", [PW.decode()])
+    check("drops.schema_valid_no_password", not errs, "; ".join(errs[:3]))
+    check("drops.cause_and_both_ways", any(e.get("name") == "Deactivate_ONU-ID" and e.get("count") == 3 and e.get("onu_id") == 7
+                                          for e in pl) and any(e.get("dir") == "us" for e in pl), names)
+    check("drops.self_and_neighbour_maker_only",
+          any(e.get("info") == "assign=7 target=self" and e.get("maker") == "HWTC" for e in pl) and
+          any(e.get("info") == "assign=14 target=other" and e.get("maker") == "NBRX" for e in pl) and
+          not any(f in raw for f in leak_forms(SN[4:]) + leak_forms(NEIGHBOUR[4:]) + leak_forms(PW)), names)
+    om = r.get("omci") or []
+    check("drops.omci_window", any(e.get("action_name") == "Get" and e.get("cls") == 256 for e in om) and
+          sum(e.get("action_name") == "MIB reset" for e in om) == 4 and
+          any(e.get("action_name") == "MIB upload next" and e.get("count") == 20 for e in om), om[:3])
+    s5 = (r.get("samples_5s") or {}).get("mono_ms") or []
+    check("drops.samples_and_wall", len(s5) >= 6 and r.get("wall") and
+          any(e.get("state") == 2 and e.get("previous") == 5 and e.get("wall") for e in r.get("timeline") or []),
+          (len(s5), r.get("wall")))
+    before = json.dumps(frozen(r), sort_keys=True)
+    # a burst of ring traffic many times every ring's size, no trigger (link coming UP only; alarms set / cleared)
+    burst = []
+    for i in range(1500):
+        burst.append(ploam("ds", 7, 0x0a, bytes([i >> 4 & 0xff, (i & 15) << 4, 1])))   # Assign_Alloc-ID / Encrypted_Port-ID
+        burst.append(ploam("ds", 7, 0x08, bytes([1, i >> 4 & 0xff, (i & 15) << 4])))   # alternating: no run merges them
+        if i % 10 == 0:
+            burst += [el(13, w(1, 0, 1, 5, 1)), el(18, w(0, 1)), el(18, w(0, 0)), el(6, b"\x00\x01")]
+    sent = paced(onu, burst)
+    s = t.dump(lambda s: (s.get("lost") or {}).get("ploam", 0) > 1000, 30)
+    d = doc() or {}
+    recs = (d.get("drops") or {}).get("records") or [{}]
+    check("drops.burst_went_through_the_rings", sent == len(burst) and (s.get("lost") or {}).get("ploam", 0) > 1000 and
+          (s.get("lost") or {}).get("link", 0) > 100, (sent, len(burst), s.get("lost")))
+    b0, r1 = json.loads(before), frozen(recs[0])
+    changed = sorted(k for k in set(b0) | set(r1) if b0.get(k) != r1.get(k))
+    check("drops.record_unchanged_by_the_burst", len(recs) == 1 and json.dumps(r1, sort_keys=True) == before,
+          (len(recs), (d.get("drops") or {}).get("recorded"),
+           {k: (str(b0.get(k))[:160], str(r1.get(k))[:160]) for k in changed}))
+    # a restart: the store is kept (drops.bin), the record with it
+    t.stop(close_devs=False)
+    t.start()
+    d = wait_for(lambda: (lambda x: x if x and (x.get("drops") or {}).get("restarts") == 1 else None)(doc()), 8) or {}
+    recs = (d.get("drops") or {}).get("records") or [{}]
+    check("drops.restart_keeps_the_record", len(recs) == 1 and json.dumps(frozen(recs[0]), sort_keys=True) == before,
+          ((d.get("drops") or {}).get("restarts"), len(recs)))
+    # the floor: under it a new record is not published (it waits in the store), above it it is
+    meminfo(5000)
+    time.sleep(1.5)
+    onu.send(el(13, w(0, 3, 0, 5, 1)))                          # the host link goes down: a second record
+    s = wait_for(lambda: (lambda x: x if any(e.get("kind") == "link" and e.get("old") == 3 for e in (x.get("link") or [])) else None)(t.sec()), 8)
+    time.sleep(1.0)
+    d = doc() or {}
+    held = len((d.get("drops") or {}).get("records") or []) == 1
+    meminfo(30000)
+    d2 = wait_for(lambda: (lambda x: x if len((x.get("drops") or {}).get("records") or []) == 2 else None)(doc() or {}), 10) or {}
+    r2 = ((d2.get("drops") or {}).get("records") or [{}, {}])[-1]
+    check("drops.floor_holds_the_document_then_publishes", bool(s) and held and r2.get("trigger") == "host_link_down" and
+          r2.get("from") == 3 and (d2.get("drops") or {}).get("memory_low") is False, (bool(s), held, r2.get("trigger")))
+    t.stop()
+
+
 SCEN = {"ev_basic": scen_basic, "ev_seed": scen_seed, "ev_bad": scen_bad, "ev_ovf_cap": scen_ovf_cap, "ev_rings": scen_rings,
         "ev_missing": scen_missing, "ev_enable_fail": scen_enable_fail, "ev_gone": scen_gone, "ev_throttle": scen_throttle,
         "ev_stall": scen_stall, "ev_blocked": scen_blocked, "ev_guard_fail": scen_guard_fail, "ev_burst": scen_burst, "ev_guard_life": scen_guard_life, "ev_kept": scen_kept,
-        "ev_slow_wake": scen_slow_wake, "ev_lazy": scen_lazy, "ev_api": scen_api}
+        "ev_slow_wake": scen_slow_wake, "ev_guard_race": scen_guard_race, "ev_lazy": scen_lazy, "ev_api": scen_api,
+        "ev_drops": scen_drops}
 # seconds per scenario, measured one per process 2026-10-01 (sbx_par.py starts the long ones first; order only)
 EST = {"ev_throttle": 14, "ev_lazy": 24, "ev_slow_wake": 12, "ev_seed": 8, "ev_bad": 11, "ev_missing": 9, "ev_stall": 8, "ev_blocked": 12, "ev_guard_fail": 16, "ev_enable_fail": 8, "ev_guard_life": 8,
-       "ev_ovf_cap": 7, "ev_gone": 3, "ev_burst": 2, "ev_api": 25}
+       "ev_ovf_cap": 7, "ev_gone": 3, "ev_burst": 2, "ev_guard_race": 12, "ev_api": 25, "ev_drops": 40}
 
 
 def main():
@@ -1367,7 +1558,7 @@ def main():
     for n in names:
         if n not in SCEN:
             print("events_sbx: unknown scenario %s" % n); return 2
-    U.ensure_userns()                             # TASKS #632 N2.7: ubusd, the daemon and this harness as one uid 0
+    U.ensure_userns(top)                          # TASKS #632 N2.7: ubusd, the daemon and this harness as one uid 0 (W1144: top a tmpfs)
     # TASKS #512: every scenario in its own process (sbx_par.py), output replayed in scenario order
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import sbx_par

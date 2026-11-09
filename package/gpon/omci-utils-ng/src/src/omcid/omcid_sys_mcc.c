@@ -11,6 +11,7 @@
  * Threads (INFERENCE): stock runs this in its "mcc_pkt" thread; ours is one more fd in the daemon's poll loop.
  */
 #include "omcid_mcc.h"
+#include "omcid_untag.h"   /* W1090: the router's DHCP / PPPoE discovery frames (observed, sent on unchanged) */
 #include "mono/mono.h"
 #include <string.h>
 #include <errno.h>
@@ -119,6 +120,15 @@ int omci_mcc_sys_rx(struct omci_ctx *ctx)
 	if (n < 0) n = -errno;
 	if (n <= 0)
 		return n < 0 ? (int)n : 0;
+	/* W1090 / W1112 (TASKS #692): a DHCP / PPPoE-discovery exception (set only while the router-frame observer watches, and
+	 * only over redirection rows that COPY the frame — omcid_untag.h, THE OBSERVER'S PRECONDITION) — observed, never sent on
+	 * (OMCID-FIX(router discovery watch)): the packet engine forwarded the frame itself, so a send would deliver it twice */
+	if (omcid_ut_index(buf, (u32)n)) {
+		struct omcid_ut_frame f;
+		if (omcid_ut_parse(buf, (u32)n, &f) == 0)
+			omcid_ut_observe(&f, (u32)mono_ms());
+		return 0;
+	}
 	return omci_mcc_rx(ctx, buf, (u32)n);
 }
 #endif

@@ -17,16 +17,22 @@
 //                               Every value equal to the one stored (a serial number entered again) -> `unchanged`: a
 //                               success, nothing written, recorded or counted — also when the ask is applied already
 //                               (other values: already-applied, undo first).
-//                     tier 2 -> an attempt: counted in the state file; the 2nd within 24 h warns, the 3rd is refused
-//                               unless opts.i_understand (design §4.4: Movistar blacklists after 3).
+//                     tier 2 -> an attempt (a re-registration), judged and counted by THE ATTEMPT RULE below (attempt_gate,
+//                               the ONE copy the agent API calls too): the OLT's verdict on each earlier attempt decides
+//                               (accepted: 4 free per 24 h, the 5th needs opts.i_understand; refused: the 2nd warns, the 3rd
+//                               needs it), and an automated attempt waits for the previous one's outcome (the cool-down).
 //                     tier 2 with fix.counts_attempts false (nothing reaches the provider) is not counted as an attempt;
-//                     nor is one the OLT cannot see (O1): the attempt rule below (line_state / olt_sees / attempt_apply /
-//                     attempt_undo), the ONE copy the agent API calls too.
+//                     nor is one the OLT cannot see (O1).
 //                     (TASKS #672: a finding with several alternative fixes — `fixes[]`, `choice`, switching — went with the
 //                     VLAN split and the emulated items; every finding offers one fix.)
+//                     trial  -> TASKS #697: a REMEDY of the closed table (diagnose.uc find_remedy, finding omci.remedy_<row>): its persona
+//                               overlay tried through the agent API's journal (apply_remedy below) — the trial reverts by itself
+//                               unless the line then holds; recorded in the state file's `remedies` (a row once a day)
 //   undo(id, opts)    restores exactly what apply changed: every UCI option back to its recorded previous value (absent stays
+//                     absent; a remedy: its experiment reverted through the journal, undo_remedy) —
 //                     absent). Refused when the user changed an option since (opts.force overrides). A tier-2 undo is
-//                     recorded as an attempt, never refused.
+//                     recorded as an attempt, never refused: the owner taking back a change from the page or the command line
+//                     is the owner's own action, like LuCI's Save & Apply (no cool-down).
 //   explain(id, doc)  the finding and what its fix would change, for `omci_assist explain`.
 // opts: { root, values: {option: text}, i_understand, force, doc, trace, no_trace, ubus } (ubus: the caller's
 //         connection — rpcd's —, else this process opens its own)
@@ -42,8 +48,18 @@ const D = loadfile(DIR + '/diagnose.uc')();
 
 const CREDENTIAL = { ploam_password: true, omci_lpwd: true, omci_loid: true, nPassword: true };
 
+// THE ATTEMPT RULE's numbers (TASKS #679, from the evidence of W1050: a fix took 1-2 re-registrations; no OLT on record locked a
+// line out for any count; the one lockout source counts BAD attempts — "after 3 bad attempts the SLID and PON port will be
+// blacklisted"; the one slow OLT punishes a return that comes too CLOSE to a leave, not a number of them)
 const DAY_S = 86400;
-const ATTEMPT_WARN = 2, ATTEMPT_REFUSE = 3;        // the 2nd warns, the 3rd within 24 h is refused
+const ACCEPTED_ACK = 5;                  // OLT-accepted re-registrations: 4 free per 24 h, the 5th needs i_understand
+const REFUSED_WARN = 2, REFUSED_ACK = 3; // OLT-refused ones: the one that could be the 2nd warns, the 3rd needs i_understand
+const COOLDOWN_S = 600;                  // an AUTOMATED attempt waits for the previous one's outcome, or this long
+const HELD_S = 60;                       // accepted = an O5 held this long, with the OLT's OMCI in it (ag_timer.c AG_SETTLE_S)
+// a credential trial reverts after this many CONSECUTIVE rejections with no acceptance between them: one more than the most a
+// correct credential has met (DATA: MEO's Nokia rejected a correct password for up to 3 discovery windows after a leave of
+// ours, then admitted it — ISSUE_MEO_NOKIA_REJOIN.md F1/F3); a CTC OLT rejecting a wrong one every ~10 s reaches it in ~40 s
+const REJECT_K = 4;
 
 function shown(opt, v) {
 	return CREDENTIAL[opt] ? '(hidden)' : v;
@@ -208,12 +224,32 @@ function attempts_24h(st) {
 	return length(filter(st.attempts, (a) => in_window(a.time_s, now)));
 }
 
-// THE ATTEMPT RULE — ONE copy: the assistant's tier-2 fixes (apply_locked, undo_locked) and the agent API's trials and actions
-// (agent.uc) call these (W1024). A re-registration counts against an operator's failed-attempt limit only when the OLT can SEE
-// it: not in O1, where the module has no downstream sync and sends nothing upstream (an ONU transmits only once the OLT has given
-// it the upstream overhead, G.984.3's activation; W1022 41: a credential trial in O1 spent 2 of the 3 daily attempts on nothing).
-// An apply the OLT did not see is marked on its own record (rec.apply_uncounted) and counted at its undo when the line has come
-// back by then (the OLT then saw that identity). A line state that cannot be read counts (the safe side).
+// THE ATTEMPT RULE — ONE copy: the assistant's tier-2 fixes (apply_locked, undo_locked) and the agent API's trials, reverts and
+// actions (agent.uc) call these (W1024, TASKS #679). It answers two questions about a re-registration: does the OLT SEE it, and
+// may it go ahead now.
+// SEEN: a re-registration counts only when the OLT can see it — not in O1, where the module has no downstream sync and sends
+// nothing upstream (an ONU transmits only once the OLT has given it the upstream overhead, G.984.3's activation; W1022 41: a
+// credential trial in O1 spent 2 of the 3 daily attempts on nothing). An apply the OLT did not see is marked on its own record
+// (rec.apply_uncounted) and counted at its undo when the line has come back by then. A line state that cannot be read counts.
+// GO AHEAD (attempt_gate), from the OLT's verdict on every earlier attempt of the last 24 h (attempt_outcome):
+//   THE OUTCOME IS DECIDED OVER THE WHOLE WINDOW (COOLDOWN_S from the attempt), by persistence and the final result — never
+//   by the first event (W1053, the orchestrator: MEO's Nokia rejects a CORRECT password for 1-3 windows, then admits it):
+//   accepted  at any point in the window the module reached O5 and held it HELD_S with the OLT's OMCI in it — also after
+//             rejections. 4 accepted are free; the 5th needs the acknowledgement (an anti-runaway rail: no OLT on record punished
+//             any count). Known as soon as it happens
+//   refused   the window ENDED with no acceptance and at least one REAL rejection in it: a Deactivate_ONU-ID /
+//             Disable_Serial_Number for us within PASSWORD_WINDOW_MS after our upstream Password (the OLT read the credential and
+//             turned it down: omci_ngd's PLOAM ring, diagnose.uc's own reader), the OLT's LOID verdict 2 / 3 / 4 (omcid's
+//             olt_requests.json logical_id_check), or O7. The one that could be the 2nd warns; the 3rd needs the acknowledgement
+//   unknown   the window ended with neither (not admitted, never rejected — or no record of the line): counted with the accepted
+//   pending   the window has not ended and no acceptance yet (rejections so far decide nothing: an OLT may still admit it)
+//   (the agent's credential trial does not wait for the window: it reverts after REJECT_K consecutive rejections —
+//   attempt_rejections)
+// THE COOL-DOWN (automated attempts only: the assistant's tier-2 fixes, the agent's trials, reverts and actions — never the owner's
+// own Save & Apply, which applies at once): none until the previous attempt's outcome is known as accepted, or COOLDOWN_S has
+// passed. The one exception is taking back the change the OLT refused (undo_of = that attempt's id): at once — every discovery
+// window repeats a refused credential, and only taking it back stops it (W1050 §4.3). An acknowledgement passes every limit.
+// An outcome once known (accepted / refused) is stored on the record (attempt_resolve) and never judged again.
 // the line as the monitor reports it (its document, while its writer runs): { ploam, los }, null = not known
 function line_state(P) {
 	const m = D.readjson(P.monitor);
@@ -226,10 +262,208 @@ function olt_sees(line) {
 	return line.ploam == null || line.ploam != 1;
 }
 
+function boot_now(P) {
+	return trim(fs.readfile(P.boot_id) ?? '');
+}
+
+// a status document's section while its writer runs (STATUS_SCHEMA §3), else null
+function live_section(P, path, tool) {
+	const d = D.readjson(path);
+	return (type(d) == 'object' && d.schema == 'omci-ng/1' && d.tool == tool && type(d[tool]) == 'object' && D.alive(P, d.pid)) ?
+		d[tool] : null;
+}
+
+// what the line did, as the judgement reads it: omci_ngd's PLOAM timeline of this boot (O-state changes, OLDEST first; null = no
+// record), omcid's last downstream OMCI message (omci_stats.json down.last_s, CLOCK_MONOTONIC s; null = none), now, the boot
+function line_record(P) {
+	const ev = live_section(P, P.events, 'ngd_events');
+	const os = live_section(P, P.omci_stats, 'omci_stats');
+	const oq = live_section(P, P.oltreq, 'olt_requests');
+	const la = oq ? oq.logical_id_check : null;
+	let tl = null;
+	if (ev && type(ev.timeline) == 'array') {
+		tl = filter(ev.timeline, (t) => type(t) == 'object' && t.source == 'event' && type(t.mono_ms) == 'int' && type(t.state) == 'int');
+		sort(tl, (a, b) => a.mono_ms - b.mono_ms);
+	}
+	const last = (os && type(os.down) == 'object' && type(os.down.last_s) == 'int' && os.down.last_s > 0) ? os.down.last_s : null;
+	const up = D.read_uptime(P);
+	// the OLT's rejections, oldest first, each { mono_ms }: a stop for us after our Password (diagnose.uc ploam_facts / stop_is_ours)
+	let rej = null;
+	if (ev) {
+		const pf = D.ploam_facts(ev);
+		rej = [];
+		for (let st in pf.stops) {
+			if (type(st.mono_ms) != 'int' || !D.stop_is_ours(st, pf.onu_id))
+				continue;
+			for (let pw in pf.password)
+				if (type(pw.from) == 'int' && st.mono_ms >= pw.from && st.mono_ms - (pw.to ?? pw.from) <= D.PASSWORD_WINDOW_MS) {
+					push(rej, { mono_ms: st.mono_ms, pw_ms: pw.from });
+					break;
+				}
+		}
+		sort(rej, (a, b) => a.mono_ms - b.mono_ms);
+	}
+	const loid = (type(la) == 'object' && (la.status == 2 || la.status == 3 || la.status == 4) && type(la.last_s) == 'int') ?
+		la.last_s * 1000 : null;
+	return { timeline: tl, rejections: rej, loid_ms: loid, omci_s: last, now_ms: (up == null) ? null : int(up * 1000),
+		boot: boot_now(P) };
+}
+
+// the attempt's age in s: on this boot's monotonic clock when it was made on this boot, else the wall clock (never below 0)
+function attempt_age_s(a, L) {
+	if (a.boot == L.boot && type(a.up_ms) == 'int' && L.now_ms != null)
+		return max(0, int((L.now_ms - a.up_ms) / 1000));
+	return max(0, time() - a.time_s);
+}
+
+// the judgement's start for an attempt: { from (ms), tl (the timeline from it, oldest first) } — the attempt, or the module's own
+// leave after it (down to O0 / O1): what came before is the previous session's. An attempt of an earlier boot: this whole boot
+function judged_from(a, L) {
+	let from = (a.boot == L.boot) ? a.up_ms : 0;
+	let tl = filter(L.timeline, (t) => t.mono_ms > from);
+	for (let i = 0; i < length(tl); i++)
+		if (tl[i].state <= 1) {
+			from = tl[i].mono_ms - 1;
+			tl = slice(tl, i);
+			break;
+		}
+	return { from: from, tl: tl };
+}
+
+// the O5 sessions of tl that were ACCEPTED (held HELD_S with the OLT's OMCI in them), each { from, to (null: still on) }
+function accepted_sessions(L, tl) {
+	const out = [];
+	for (let i = 0; i < length(tl); i++) {
+		const t = tl[i];
+		if (t.state != 5 || t.previous == 5)
+			continue;
+		const end = (i + 1 < length(tl)) ? tl[i + 1].mono_ms : null;
+		const held = ((end ?? L.now_ms ?? t.mono_ms) - t.mono_ms) >= HELD_S * 1000;
+		const omci = L.omci_s != null && L.omci_s * 1000 + 999 >= t.mono_ms && (end == null || L.omci_s * 1000 <= end + 999);
+		if (held && omci)
+			push(out, { from: t.mono_ms, to: end });
+	}
+	return out;
+}
+
+// every real rejection in (from, to] (ms), oldest first: the OLT turning our Password down, its LOID verdict, O7
+function rejections(L, from, to, tl) {
+	const out = [];
+	for (let r in (L.rejections ?? []))
+		if (r.mono_ms > from && r.pw_ms > from && (to == null || r.mono_ms <= to))
+			push(out, r.mono_ms);
+	if (L.loid_ms != null && L.loid_ms > from && (to == null || L.loid_ms <= to))
+		push(out, L.loid_ms);
+	for (let x in tl)
+		if (x.state == 7 && (to == null || x.mono_ms <= to))
+			push(out, x.mono_ms);
+	sort(out, (a, b) => a - b);
+	return out;
+}
+
+// one attempt's outcome: accepted | refused | pending | unknown (the rule's comment above)
+function attempt_outcome(a, L) {
+	if (a.outcome == 'accepted' || a.outcome == 'refused')
+		return a.outcome;
+	const late = attempt_age_s(a, L) >= COOLDOWN_S;
+	if (type(a.boot) != 'string' || type(a.up_ms) != 'int' || L.timeline == null)
+		return late ? 'unknown' : 'pending';
+	const j = judged_from(a, L);
+	const wend = j.from + COOLDOWN_S * 1000;
+	if (length(filter(accepted_sessions(L, j.tl), (x) => x.from <= wend)))
+		return 'accepted';
+	if (!late)
+		return 'pending';
+	return length(rejections(L, j.from, wend, j.tl)) ? 'refused' : 'unknown';
+}
+
+// store every outcome now known on its record -> true when one was stored
+function attempt_resolve(st, L) {
+	let changed = false;
+	for (let a in st.attempts) {
+		if (a.outcome == 'accepted' || a.outcome == 'refused')
+			continue;
+		const o = attempt_outcome(a, L);
+		if (o == 'accepted' || o == 'refused') {
+			a.outcome = o;
+			a.outcome_s = time();
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+// the last 24 h by outcome; accepted counts the pending and the unknown ones too (an attempt counts as accepted until the OLT
+// rejects it)
+function attempt_counts(st, L) {
+	const now = time();
+	const c = { n: 0, accepted: 0, refused: 0, pending: 0, unknown: 0 };
+	for (let a in st.attempts) {
+		if (!in_window(a.time_s, now))
+			continue;
+		c.n++;
+		c[attempt_outcome(a, L)]++;
+	}
+	return c;
+}
+
+// seconds the next automated attempt still waits (0 = none): the newest attempt's outcome not known as accepted, younger than
+// COOLDOWN_S — unless this attempt takes back that refused change (undo_of = its id)
+function cooldown_left(st, L, undo_of) {
+	const now = time();
+	let last = null;
+	for (let a in st.attempts)
+		if (in_window(a.time_s, now))
+			last = a;
+	if (last == null)
+		return 0;
+	const o = attempt_outcome(last, L);
+	if (o == 'accepted' || (o == 'refused' && undo_of != null && last.id == undo_of))
+		return 0;
+	return max(0, COOLDOWN_S - attempt_age_s(last, L));
+}
+
+// MAY THIS RE-REGISTRATION GO AHEAD NOW. o: { what: 'apply' | 'undo', automated, undo_of, ack }. The outcomes now known are stored
+// (and saved: every caller holds the shared lock). -> { n, accepted, refused, pending, unknown (the counts before this one),
+// limit: null | 'accepted' | 'refused' | 'cooldown' (what needs the acknowledgement; null when o.ack passed it), retry_in_s (the
+// cool-down's seconds left, else null), warning }. An undo is never held back by a count, only by the cool-down
+function attempt_gate(P, st, o) {
+	const L = line_record(P);
+	if (attempt_resolve(st, L))
+		state_save(P, st);
+	const c = attempt_counts(st, L);
+	const acc = c.accepted + c.pending + c.unknown, ref = c.refused;
+	let limit = null;
+	if (o.what != 'undo' && ref + 1 >= REFUSED_ACK)
+		limit = 'refused';
+	else if (o.what != 'undo' && acc + 1 >= ACCEPTED_ACK)
+		limit = 'accepted';
+	const cd = o.automated ? cooldown_left(st, L, o.undo_of) : 0;
+	if (limit == null && cd > 0)
+		limit = 'cooldown';
+	let warning = (ref + 1 >= REFUSED_WARN) ?
+		sprintf('the OLT refused %d re-registration%s of this module in the last 24 hours; some operators block a line after %d refused attempts',
+			ref, (ref == 1) ? '' : 's', REFUSED_ACK) : null;
+	if (limit != null && o.ack) {
+		warning = (warning ? warning + '; ' : '') + ((limit == 'cooldown') ?
+			'acknowledged: the OLT had not finished with the previous re-registration' :
+			sprintf('acknowledged past the limit (%d accepted, %d refused in 24 hours)', acc, ref));
+		limit = null;
+	}
+	return { n: c.n, accepted: c.accepted, refused: c.refused, pending: c.pending, unknown: c.unknown, limit: limit,
+		retry_in_s: (cd > 0) ? cd : null, warning: warning };
+}
+
+// a new attempt record: when (wall s, this boot's monotonic ms, the boot) — what the judgement needs
+function attempt_record(P, id, what) {
+	const up = D.read_uptime(P);
+	return { time_s: time(), id: id, what: what, up_ms: (up == null) ? null : int(up * 1000), boot: boot_now(P) };
+}
+
 // an apply (or an action) that re-registers: pushed on st.attempts when the OLT sees it (true), else rec.apply_uncounted = true
 function attempt_apply(P, st, id, rec) {
 	if (olt_sees(line_state(P))) {
-		push(st.attempts, { time_s: time(), id: id, what: 'apply' });
+		push(st.attempts, attempt_record(P, id, 'apply'));
 		return true;
 	}
 	if (rec)
@@ -242,11 +476,58 @@ function attempt_undo(P, st, id, rec) {
 	if (!olt_sees(line_state(P)))
 		return false;
 	if (rec && rec.apply_uncounted) {
-		push(st.attempts, { time_s: time(), id: id, what: 'apply' });
+		push(st.attempts, attempt_record(P, id, 'apply'));
 		rec.apply_uncounted = false;
 	}
-	push(st.attempts, { time_s: time(), id: id, what: 'undo' });
+	push(st.attempts, attempt_record(P, id, 'undo'));
 	return true;
+}
+
+// a verdict observed directly (the agent's revert timer saw the OLT refuse a trial's new credentials, from the driver): stored on
+// the newest attempt of `id` whose outcome is not known yet -> true when one was marked
+function attempt_mark(st, id, outcome) {
+	for (let i = length(st.attempts) - 1; i >= 0; i--) {
+		const a = st.attempts[i];
+		if (a.id != id)
+			continue;
+		if (a.outcome == 'accepted' || a.outcome == 'refused')
+			return false;
+		a.outcome = outcome;
+		a.outcome_s = time();
+		return true;
+	}
+	return false;
+}
+
+// the CONSECUTIVE rejections of the change of `id` (its newest apply attempt): the real rejections since its judgement started
+// and since its last accepted O5 session — the agent's revert timer asks this at each fall it sees, and reverts a credential trial
+// at REJECT_K
+function attempt_rejections(P, st, id) {
+	const L = line_record(P);
+	for (let i = length(st.attempts) - 1; i >= 0; i--) {
+		const a = st.attempts[i];
+		if (a.id != id || a.what != 'apply')
+			continue;
+		if (type(a.up_ms) != 'int' || L.timeline == null)
+			return 0;
+		const j = judged_from(a, L);
+		let from = j.from;
+		for (let x in accepted_sessions(L, j.tl))
+			from = max(from, x.to ?? (L.now_ms ?? x.from));
+		return length(rejections(L, from, null, filter(j.tl, (t) => t.mono_ms > from)));
+	}
+	return 0;
+}
+
+// the attempt list as a report carries it (omci_assist --json `attempts`, the logger's assist.json): every attempt of the last
+// 24 h, oldest first, with its outcome judged now (read only: nothing stored)
+function attempt_list(P) {
+	const st = D.read_state(P);
+	const L = line_record(P);
+	const now = time();
+	return map(filter(st.attempts, (a) => in_window(a.time_s, now)), (a) => ({ time_s: a.time_s, age_s: attempt_age_s(a, L),
+		by: (substr('' + a.id, 0, 6) == 'agent:') ? 'agent' : 'assistant', id: a.id, what: a.what ?? 'apply',
+		outcome: attempt_outcome(a, L) }));
 }
 
 // ---------------------------------------------------------------------------------------------- uci
@@ -337,6 +618,19 @@ function same_values(P, rec, vals) {
 }
 
 // ---------------------------------------------------------------------------------------------- apply / undo
+// the assistant's attempt-limit text (the owner reads it on the Connection page or the command line; the agent API words its own
+// for an AI reader, agent.uc's door table): what the gate found, then how to go on
+function attempt_refusal_text(g) {
+	if (g.limit == 'cooldown')
+		return sprintf('the OLT has not finished with the previous re-registration (its outcome is not known yet): wait %d s, or ' +
+			'confirm with --i-understand', g.retry_in_s);
+	if (g.limit == 'refused')
+		return sprintf('the OLT refused %d re-registrations of this module in the last 24 hours; some operators block a line after ' +
+			'%d refused attempts. Confirm with --i-understand', g.refused, REFUSED_ACK);
+	return sprintf('the module re-registered %d times in the last 24 hours without the OLT rejecting it; %d are free, more look ' +
+		'like a module that keeps re-registering. Confirm with --i-understand', g.accepted + g.pending + g.unknown, ACCEPTED_ACK - 1);
+}
+
 // a refusal: `error` is the English reason, never empty (CODES.md §6 — the page shows it; assist_test.py group `refusals`)
 function refuse(id, code, error, extra) {
 	const r = { ok: false, id: id, code: code, error: error };
@@ -442,16 +736,15 @@ function apply_locked(P, id, opts) {
 		return refuse(id, 'bad-fix', 'unknown fix kind ' + fix.kind);
 	// tier 2: identity / re-ranging. Every apply is an attempt the provider sees — unless the fix says nothing reaches the
 	// provider (counts_attempts false: reg.power_stepping)
-	const n = attempts_24h(st);
 	const rereg = fix.tier == 2 && fix.counts_attempts !== false;
-	// (the attempt rule above: counted only where the OLT sees it — then the limit applies)
+	// (the attempt rule above: counted only where the OLT sees it — then the gate applies; an assistant fix is AUTOMATED: the
+	// cool-down holds it too)
 	const counted = rereg && olt_sees(line_state(P));
 	if (counted) {
-		if (n + 1 >= ATTEMPT_REFUSE && !opts.i_understand)
-			return refuse(id, 'attempt-limit', sprintf('this would be attempt %d within 24 hours; some operators block a line after 3. Confirm with --i-understand', n + 1),
-				{ attempts_24h: n });
-		if (n + 1 >= ATTEMPT_WARN)
-			warning = sprintf('attempt %d within 24 hours: some operators block a line after 3 failed attempts', n + 1);
+		const g = attempt_gate(P, st, { what: 'apply', automated: true, undo_of: null, ack: !!opts.i_understand });
+		if (g.limit)
+			return refuse(id, 'attempt-limit', attempt_refusal_text(g), { attempts_24h: g.n, limit: g.limit, retry_in_s: g.retry_in_s });
+		warning = g.warning;
 	}
 	const mark = {};
 	const pushed = rereg && attempt_apply(P, st, id, mark);
@@ -476,10 +769,10 @@ function undo_locked(P, id, opts) {
 	if (!rec)
 		return refuse(id, 'not-applied', 'this fix is not applied');
 	let warning = null;
-	if (rec.tier == 2 && rec.counts_attempts !== false) {
-		const n = attempts_24h(st);
-		if (attempt_undo(P, st, id, rec) && attempts_24h(st) >= ATTEMPT_WARN)
-			warning = sprintf('attempt %d within 24 hours: some operators block a line after 3 failed attempts', attempts_24h(st));
+	if (rec.tier == 2 && rec.counts_attempts !== false && olt_sees(line_state(P))) {
+		// the owner's own undo: counted, never held back (no cool-down: automated: false); its warning is the gate's
+		warning = attempt_gate(P, st, { what: 'undo', automated: false, undo_of: id, ack: false }).warning;
+		attempt_undo(P, st, id, rec);
 	}
 	const cu = uci_cursor(P);
 	const changed = [];
@@ -500,12 +793,112 @@ function undo_locked(P, id, opts) {
 		changes: map(rec.uci, (c) => ({ option: sprintf('%s.%s.%s', c[0], c[1], c[2]), from: shown(c[2], c[4]), to: shown(c[2], c[3]) })) };
 }
 
+// ---------------------------------------------------------------------------------------------- the remedy trials
+// TASKS #697 (W1096; OMCI_ENGINE_DECISIONS_2026-11-03 Q11): a remedy (diagnose.uc find_remedy — a row of the closed table,
+// offered only on a failing line, never over an owner value) is a persona OVERLAY tried through the agent API's journal: THE trial
+// mechanism — the old overlay saved, the change made, the revert timer judging it and keeping it only if the line then holds
+// (--keep-if-held), and every revert path a trial has (the timer, a crash, an unannounced reboot). Its budget is THE attempt rule
+// above: the journal's try calls attempt_gate (automated: the cool-down holds it; i_understand passes a limit, as for every fix).
+// The assistant runs agent.uc ITSELF, as the system's other users of the journal do (the revert timer, the boot step, the switch
+// going off): `omng agent`'s switch guards an AI agent's access, and a change the module offers by itself is no agent call. The
+// journal records it with the note "remedy <row>". ⛔ Never under the assistant's lock: the journal takes the same one (lock()).
+// OMCI_ASSIST_AGENT: a test's stand-in for the journal (an executable run as it is).
+const AGENT_UCODE = '/usr/bin/ucode';
+
+function agent_call(P, words, secs) {
+	const alt = getenv('OMCI_ASSIST_AGENT');
+	const prog = alt ?? (P.root + '/usr/share/omci-ng/agent/agent.uc');
+	if (!fs.stat(prog))
+		return { rc: -1, r: null, missing: true };
+	const env = (P.root != '') ? 'OMNG_AGENT_ROOT=' + D.shellquote(P.root) + ' ' : '';
+	const x = sh(env + join(' ', map([ ...(alt ? [] : [ AGENT_UCODE ]), prog, ...words, '--json' ], (w) => D.shellquote(w))), secs);
+	let r = null;
+	try { r = json(trim(x.out)); } catch (e) { r = null; }
+	return { rc: x.rc, r: (type(r) == 'object') ? r : null, missing: false };
+}
+
+function remedy_refusal(id, a, what) {
+	if (a.missing)
+		return refuse(id, 'no-trials', 'the trial mechanism (the agent API\'s journal, package omci-utils-ng-assist) is not installed');
+	const r = a.r;
+	if (!r)
+		return refuse(id, 'trial-failed', sprintf('the %s could not run (exit %d)', what, a.rc));
+	const extra = {};
+	for (let k in [ 'limit', 'retry_in_s', 'attempts_24h' ])
+		if (r[k] != null) extra[k] = r[k];
+	const code = (r.code == 'attempt-limit') ? 'attempt-limit' : (r.code == 'experiment-open') ? 'trial-open' :
+		(r.code == 'nothing-open' || r.code == 'nothing') ? 'not-applied' : 'trial-failed';
+	return refuse(id, code, (type(r.error) == 'string' && r.error != '') ? r.error : sprintf('the %s failed', what), extra);
+}
+
+function apply_remedy(P, id, opts) {
+	const doc = opts.doc ?? D.run({ root: P.root, service_map: opts.service_map, trace: opts.trace, no_trace: opts.no_trace });
+	const f = find(doc, id);
+	if (!f)
+		return refuse(id, 'unknown-id', 'no current finding has this id');
+	const fix = f.fix;
+	if (fix.kind != 'trial' || type(fix.remedy) != 'string')
+		return refuse(id, 'bad-fix', 'this finding\'s fix is not a remedy trial');
+	// the row's overlay, from the table (the finding names the row only)
+	const T = D.remedy_table(P, null);
+	const row = filter(T.rows, (r) => r.id == fix.remedy && r.active)[0];
+	if (!row)
+		return refuse(id, 'unknown-id', 'the remedy table has no active row ' + fix.remedy + (T.error ? ': ' + T.error : ''));
+	// the overlay the trial reads (RAM: the journal keeps the text it writes, and the old one, itself)
+	const dir = P.run + '/remedy', file = dir + '/' + fix.remedy + '.json';
+	if (!mkdir_p(dir) || !write_atomic(file, sprintf('%J\n', row.remedy.overlay), 0644))
+		return refuse(id, 'write-failed', 'cannot write ' + file);
+	const words = [ 'try', 'persona:' + file, '--keep-if-held', '--revert-after', '' + fix.revert_after_s,
+		'--note', 'remedy ' + fix.remedy ];
+	if (opts.i_understand)
+		push(words, '--i-understand');
+	const a = agent_call(P, words, 120);
+	if (!a.r || !a.r.ok)
+		return remedy_refusal(id, a, 'trial');
+	const r = a.r;
+	// the row once a day (diagnose.uc rm_blocked `tried`), and its experiment for the undo
+	if (lock(P)) {
+		const st = D.read_state(P);
+		st.remedies[fix.remedy] = { time_s: time(), experiment: r.id };
+		state_save(P, st);
+		unlock(P);
+	}
+	logline(P, sprintf('remedy %s: trial %s started', fix.remedy, r.id));
+	return { ok: true, id: id, code: 'trial', mode: 'trial', tier: 2, effect: 'reregister', experiment: r.id,
+		revert_in_s: (type(r.trial) == 'object') ? r.trial.revert_in_s : null, attempts_24h: r.attempts_24h, warning: r.warning,
+		changes: [ { option: 'persona overlay', from: null, to: 'remedy ' + fix.remedy } ] };
+}
+
+function undo_remedy(P, id, opts) {
+	const rid = substr(id, 12);
+	const rec = D.read_state(P).remedies[rid];
+	if (type(rec) != 'object' || type(rec.experiment) != 'string')
+		return refuse(id, 'not-applied', 'this remedy was not tried');
+	const words = [ 'revert', rec.experiment, '--why', 'the remedy ' + rid + ' undone from the Connection assistant' ];
+	if (opts.force)
+		push(words, '--force');
+	const a = agent_call(P, words, 120);
+	if (!a.r || !a.r.ok)
+		return remedy_refusal(id, a, 'revert');
+	logline(P, sprintf('remedy %s: trial %s reverted', rid, rec.experiment));
+	return { ok: true, id: id, code: 'undone', effect: 'reregister', experiment: rec.experiment, warning: a.r.warning ?? null,
+		changes: [ { option: 'persona overlay', from: 'remedy ' + rid, to: null } ] };
+}
+
 function apply(id, opts) {
 	opts = opts ?? {};
 	bus_use(opts);
 	const P = D.paths(opts.root ?? getenv('OMCI_ASSIST_ROOT') ?? '');
 	if (type(id) != 'string' || !match(id, /^[a-z0-9_.-]{1,44}$/))
 		return refuse(id, 'bad-id', 'not a finding id');
+	if (substr(id, 0, 12) == 'omci.remedy_') {
+		// TASKS #697: the journal takes the lock itself
+		try {
+			return apply_remedy(P, id, opts);
+		} catch (e) {
+			return refuse(id, 'internal', 'the assistant failed: ' + e.message);
+		}
+	}
 	if (!lock(P))
 		return refuse(id, 'busy', 'another assistant action is running');
 	let res = null;
@@ -524,6 +917,13 @@ function undo(id, opts) {
 	const P = D.paths(opts.root ?? getenv('OMCI_ASSIST_ROOT') ?? '');
 	if (type(id) != 'string' || !match(id, /^[a-z0-9_.-]{1,44}$/))
 		return refuse(id, 'bad-id', 'not a finding id');
+	if (substr(id, 0, 12) == 'omci.remedy_') {
+		try {
+			return undo_remedy(P, id, opts);
+		} catch (e) {
+			return refuse(id, 'internal', 'the assistant failed: ' + e.message);
+		}
+	}
 	if (!lock(P))
 		return refuse(id, 'busy', 'another assistant action is running');
 	let res = null;
@@ -556,14 +956,19 @@ function explain(id, doc) {
 		for (let k in (fix.preset ?? []))
 			push(out.changes, sprintf('set gpon.onu.%s = <the preset\'s value> (only from a preset that carries it)', k));
 	}
+	else if (fix.kind == 'trial')
+		push(out.changes, sprintf('try the persona overlay of remedy %s (the remedy table\'s row) for %d s: kept only if the line '
+			+ 'then holds', fix.remedy, fix.revert_after_s));
 	return out;
 }
 
 // the API (omci_assist, luci.gpon's assist_apply / assist_undo, the tests)
 return { apply: apply, undo: undo, explain: explain, key_check: key_check, D: D, lock: lock, unlock: unlock, state_save: state_save,
 	write_atomic: write_atomic, mkdir_p: mkdir_p, logline: logline, bus_use: bus_use, bus_call: bus_call, uci_write: uci_write,
-	shown: shown, CREDENTIAL: CREDENTIAL, ATTEMPT_WARN: ATTEMPT_WARN, ATTEMPT_REFUSE: ATTEMPT_REFUSE,
+	shown: shown, CREDENTIAL: CREDENTIAL,
 	// the agent API (src/agent/agent.uc) acts through the same rails
 	uci_cursor: uci_cursor, uci_done: uci_done, attempts_24h: attempts_24h,
-	// the attempt rule (one copy, above)
-	line_state: line_state, olt_sees: olt_sees, attempt_apply: attempt_apply, attempt_undo: attempt_undo };
+	// the attempt rule (one copy, above): its numbers, the gate, the records, the list a report carries
+	ACCEPTED_ACK: ACCEPTED_ACK, REFUSED_WARN: REFUSED_WARN, REFUSED_ACK: REFUSED_ACK, COOLDOWN_S: COOLDOWN_S, HELD_S: HELD_S, REJECT_K: REJECT_K,
+	line_state: line_state, olt_sees: olt_sees, attempt_gate: attempt_gate, attempt_apply: attempt_apply,
+	attempt_undo: attempt_undo, attempt_mark: attempt_mark, attempt_rejections: attempt_rejections, attempt_list: attempt_list };

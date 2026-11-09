@@ -30,8 +30,9 @@
  * omcid_restart_run, TASKS #494: "O5, but no internet"). config_onu's restart therefore cycles the PON line between the old
  * omcid's exit and the new one's start; procd's respawn does not. So omio_crash_init(), in the NEXT omcid (before its main —
  * the old one is gone: procd reaps before it respawns), consumes the crash marker and does what config_onu does at that point:
- * if the line is enabled, `onules 0`, 200 ms, `onules 1` through the driver's CLI ioctl (the same three command strings), one
- * log line. Not when config_onu began a restart within OMIO_CRASH_RESTART_SLACK_S of the crash (it cycles the line itself:
+ * if the line is enabled (`onuleg`), the line off — omng_line_leave, the one deliberate leave of the line (FIO_ONU_LINE_ENABLE_SET
+ * 0 read back; no Dying_Gasp: a re-registration never sends one, TASKS #688 / W1107) — 200 ms,
+ * `onules 1` through the driver's CLI ioctl, one log line. Not when config_onu began a restart within OMIO_CRASH_RESTART_SLACK_S of the crash (it cycles the line itself:
  * TASKS #584's crash of a DYING omcid), nor when the line is off or unreadable (config_onu leaves those alone too).
  *
  * The source marker for DEVIATIONS.md §G: OMIO-FAILFAST. Tests: src/omcid/hooktest/crash_inproc.py (make test-omcid-hook-crash):
@@ -42,6 +43,7 @@
 #include "base/base.h"
 #include "str/str.h"
 #include "gpon/gpon.h"
+#include "../common/omng_line.h"   /* TASKS #688: the cycle's off half is the one leave of the line */
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
@@ -411,7 +413,20 @@ static int line_state(int fd, char *buf)
 	return e[7] != '0';
 }
 
-/* the line cycle itself, through the driver's CLI (config_onu's commands): OMIO_LC_* */
+/* TASKS #672 (3): the cycle's off half is THE leave (src/common/omng_line.h omng_line_leave: FIO_ONU_LINE_ENABLE_SET 0, read
+ * back), its typed ioctls on this handle; no Dying_Gasp — a re-registration never sends one (TASKS #688, W1107: the line is back
+ * within a second). The read and the switch-on stay the driver's CLI (config_onu's commands) */
+static int lc_ioctl(void *user, u32 req, void *data, u32 len)
+{
+	struct gpon_exchange x = { 0, len, data };
+	if (CLI_IOCTL(*(int *)user, req, &x) < 0) return -errno;
+	return x.error;
+}
+
+static u8 g_start_dg;   /* the last cycle's enum omng_line_dg (omio_start_dg) */
+u8 omio_start_dg(void) { return g_start_dg; }
+
+/* the line cycle itself: OMIO_LC_* */
 enum { OMIO_LC_CYCLED = 1, OMIO_LC_NOT_ENABLED, OMIO_LC_UNREADABLE, OMIO_LC_NOT_OFF, OMIO_LC_NOT_ON, OMIO_LC_NO_DEV,
        OMIO_LC_NO_MEM };
 static int line_cycle(void)
@@ -431,7 +446,11 @@ static int line_cycle(void)
 	if (st != 1) {
 		rc = st == 0 ? OMIO_LC_NOT_ENABLED : OMIO_LC_UNREADABLE;
 	} else {
-		bool down = cli(fd, buf, "onules 0") == 1, up;
+		const struct omng_line_ops lo = { lc_ioctl, NULL, &fd };
+		struct omng_line_res lr;
+		(void)omng_line_leave(&lo, OMNG_LINE_REREGISTER, false, &lr);
+		g_start_dg = lr.dg;
+		bool down = lr.line_asked && lr.line_off, up;
 		if (down) nanosleep(&gap, NULL);
 		up = cli(fd, buf, "onules 1") == 1;
 		if (!up || line_state(fd, buf) != 1) {         /* never leave the ONU off the PON */

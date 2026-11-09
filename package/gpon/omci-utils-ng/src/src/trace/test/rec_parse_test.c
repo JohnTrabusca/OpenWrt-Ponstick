@@ -82,8 +82,10 @@ static void make(struct trc_rec *r, u32 seq, u32 shape, u16 cls)
 	}
 	if (r->dir) {
 		if (r->len == 44u) { m[40] = 0; m[41] = 0; m[42] = 0; m[43] = 0x28; for (u32 i = 44; i < 48; i++) m[i] = 0; }
-		if (rnd() % 7u == 0u) r->flags |= OMIO_TRF_CHANGED;
-		else if (rnd() % 9u == 0u) r->flags |= OMIO_TRF_DROPPED | (rnd() & 1u ? OMIO_TRF_INTERNAL : 0u);
+		/* the draws of the generator before W1099 are kept, so every case stays the case it was: a 1-in-7 draw that set
+		 * CHANGED (gone with the rules) now leaves the record as it is; DROPPED is always with INTERNAL (the one held kind) */
+		if (rnd() % 7u == 0u) { /* (was CHANGED) */ }
+		else if (rnd() % 9u == 0u) { (void)(rnd() & 1u); r->flags |= OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL; }
 	}
 	/* the masks and the values that the decoder walks: a mask whose attributes fit (and sometimes do not) */
 	if (shape == 0 || shape == 1 || shape == 4 || shape == 8) { m[8] = (u8)rnd(); m[9] = (u8)rnd(); }
@@ -123,10 +125,8 @@ static void roundtrip(void)
 					       "class %u shape %u form %u: seq/dir/clock", classes[ci], shape, form);
 					EXPECT(out[0].len == orig.len || (!raw && orig.len == 48u && !orig.dir),
 					       "class %u shape %u form %u: len %u vs %u", classes[ci], shape, form, out[0].len, orig.len);
-					EXPECT((out[0].flags & (OMIO_TRF_CHANGED | OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL | OMIO_TRF_EXT |
-								OMIO_TRF_TRUNC)) ==
-					       (orig.flags & (OMIO_TRF_CHANGED | OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL | OMIO_TRF_EXT |
-							      OMIO_TRF_TRUNC)),
+					EXPECT((out[0].flags & (OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL | OMIO_TRF_EXT | OMIO_TRF_TRUNC)) ==
+					       (orig.flags & (OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL | OMIO_TRF_EXT | OMIO_TRF_TRUNC)),
 					       "class %u shape %u form %u: flags 0x%02x vs 0x%02x\n%s", classes[ci], shape, form,
 					       out[0].flags, orig.flags, buf);
 					for (i = 0; i < 48; i++) {

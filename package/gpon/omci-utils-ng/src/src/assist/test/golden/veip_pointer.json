@@ -12,13 +12,14 @@
       "refused": 1,
       "slot": 14
      },
-     "text": "The module refused VLAN settings for a virtual port in slot 14, which it does not have."
+     "text": "The module refused VLAN settings for a virtual port in slot 14 (no such port here)."
     }
    ],
    "facts": {
     "answers": 1,
     "current": null,
-    "slot": 14
+    "slot": 14,
+    "stored": 0
    },
    "fix": {
     "effect": "reregister",
@@ -46,7 +47,7 @@
   {
    "applied": false,
    "code": "omci.other_refused",
-   "detail": "These do not affect the internet service. The OLT keeps requesting counters and features this module does not have, and the module declines each one.",
+   "detail": "No other finding explains them. The message recording has the details.",
    "evidence": [
     {
      "code": "ev.other_refused",
@@ -56,7 +57,7 @@
       "reads": 0,
       "writes": 1
      },
-     "text": "A feature this module does not keep (item 171): the module declined 1 set-up request."
+     "text": "Item 171: the module refused 1 set-up request."
     }
    ],
    "facts": {
@@ -68,6 +69,7 @@
       "writes": 1
      }
     ],
+    "harmless": false,
     "reads": 0,
     "writes": 1
    },
@@ -80,9 +82,10 @@
     "tier_label": null
    },
    "id": "omci.other_refused",
+   "quiet": false,
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT also requests data this module does not keep."
+   "text": "The module refused 1 other request of the OLT."
   }
  ],
  "guard": {
@@ -183,7 +186,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 329,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 329,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

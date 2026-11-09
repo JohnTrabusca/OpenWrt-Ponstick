@@ -6,7 +6,8 @@
  *   omng agent status [--json]                switched on?, the open experiment, the timer, the attempts; always answers
  *   omng agent state [--full] [--json]        one snapshot from the status documents (no driver call)            ag_state.c
  *   omng agent events [--since C] [--wait S] [--kinds K,…] [--max N] [--json]   what happened, with a cursor   ag_events.c
- *   omng agent trace [--since SEQ] [--last N] [--wait S] [--json]                the OMCI recording               ag_events.c
+ *   omng agent trace [--since SEQ | --last N | --from-ms T] [--wait S] [--json]    the OMCI recording          ag_events.c
+ *   omng agent live [--since SEQ | --last N | --from-ms T] [--metrics LIST] [--json] the minute history       ag_events.c
  *   omng agent get TARGET… [--read-clears] [--json]                              one value per target            ag_state.c
  *   omng agent history [--last N] [--id EID] [--json]                            the experiment log
  *   omng agent report [--wait S] [--json]                                        the logger's report, packed now
@@ -51,6 +52,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/timex.h>
 
 /* ------------------------------------------------------------------------------------------------- shared helpers */
 const char *ag_root(void)
@@ -241,6 +243,62 @@ void ag_json_head(strbuf *sb, bool ok, const char *code)
 {
 	sb_printf(sb, "{\"ok\":%s,\"code\":", ok ? "true" : "false");
 	omng_json_str(sb, code);
+}
+
+/* THE WALL CLOCK BESIDE THE MONOTONIC ONE (TASKS #702 item 5, W1098; W1094: every time an answer carried was this boot's uptime,
+ * and an agent mapped them to the owner's "two hours ago" through one kernel line of syslog). A moment of this boot (ms of the
+ * clock t_ms / mono_ms / uptime use) is put on the wall clock through the offset of THIS call: wall now - uptime now. So a moment
+ * from before the boot's first NTP step reads right once the clock is set; `synced` says whether it is (the kernel's NTP status,
+ * adjtimex: busybox ntpd clears STA_UNSYNC with every update it makes — ntpd.c update_local_clock). */
+static s64 wall_offset_ms(void)
+{
+	/* ONE offset per call of the program: every wall time of a reply (its clock's, each event's) is on the same mapping */
+	static s64 off;
+	static bool have;
+	struct timespec ts;
+	if (!have) {
+		if (clock_gettime(CLOCK_REALTIME, &ts)) return INT64_MIN;
+		off = (s64)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 - (s64)ag_uptime_ms();
+		have = true;
+	}
+	return off;
+}
+
+bool ag_wall(u64 t_ms, char *out, u32 cap)
+{
+	s64 off = wall_offset_ms();
+	out[0] = 0;
+	if (off == INT64_MIN) return false;
+	s64 w = off + (s64)t_ms;
+	time_t s = (time_t)(w / 1000);
+	struct tm tm;
+	if (w < 0 || !gmtime_r(&s, &tm)) return false;
+	snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min,
+		 tm.tm_sec, (int)(w % 1000));
+	return true;
+}
+
+void ag_put_wall(strbuf *sb, u64 t_ms)
+{
+	char w[40];
+	sb_puts(sb, ",\"wall\":");
+	if (ag_wall(t_ms, w, sizeof w)) omng_json_str(sb, w); else sb_puts(sb, "null");
+}
+
+void ag_json_clock(strbuf *sb)
+{
+	u64 up = ag_uptime_ms();
+	struct timex tx;
+	memset(&tx, 0, sizeof tx);
+	int st = adjtimex(&tx);
+	char tz[64] = "";
+	long n = io_read_file(ag_p("/tmp/TZ"), tz, sizeof tz);
+	if (n > 0) tz[strcspn(tz, "\n")] = 0; else tz[0] = 0;
+	sb_printf(sb, ",\"clock\":{\"mono_ms\":%llu", (unsigned long long)up);
+	ag_put_wall(sb, up);
+	sb_printf(sb, ",\"synced\":%s,\"tz\":", st < 0 ? "null" : st != TIME_ERROR && !(tx.status & STA_UNSYNC) ? "true" : "false");
+	if (tz[0]) omng_json_str(sb, tz); else sb_puts(sb, "null");
+	sb_putc(sb, '}');
 }
 
 int ag_fail(int rc, bool json, const char *code, const char *fmt, ...)
@@ -687,6 +745,7 @@ static int cmd_status(int argc, char **argv)
 	if (paused) jb += (u32)st.st_size;
 	if (json) {
 		ag_json_head(&sb, true, "status");
+		ag_json_clock(&sb);
 		sb_puts(&sb, ",\"version\":");
 		omng_json_str(&sb, AG_VERSION);
 		sb_printf(&sb, ",\"enabled\":%s,\"http\":%s,\"guide_path\":", en ? "true" : "false", http_installed() ? "true" : "false");
@@ -751,7 +810,8 @@ static int cmd_status(int argc, char **argv)
 	}
 	sb_printf(&sb, "open experiment: %s\n", o.buf);
 	sb_printf(&sb, "revert timer: %s\n", timer_running() ? "running" : "stopped");
-	sb_printf(&sb, "re-registration attempts in the last 24 h: %u (some operators block a line after 3)\n", attempts_24h());
+	sb_printf(&sb, "re-registration attempts in the last 24 h: %u (their limits and outcomes: help safety, omci_assist --json)\n",
+		  attempts_24h());
 	sb_printf(&sb, "history: %u entries\nreference: omng agent help\n", jn);
 	return ag_out(&sb);
 }
@@ -805,6 +865,7 @@ static int cmd_history(int argc, char **argv)
 	bool open_shown = od.n && jv_get_str(od, "id", oid, sizeof oid) && (!id || str_eq(oid, id));
 	if (json) {
 		ag_json_head(&sb, true, "history");
+		ag_json_clock(&sb);
 		sb_puts(&sb, ",\"entries\":[");
 		for (u32 i = from; i < k; i++) {
 			if (i > from) sb_putc(&sb, ',');
@@ -1367,6 +1428,7 @@ int main(int argc, char **argv, char **envp)
 	if (str_eq(v, "state")) return ag_state(argc, argv);
 	if (str_eq(v, "events")) return ag_events(argc, argv);
 	if (str_eq(v, "trace")) return ag_trace(argc, argv);
+	if (str_eq(v, "live")) return ag_live(argc, argv);
 	if (str_eq(v, "get")) return ag_get(argc, argv);
 	if (str_eq(v, "history")) return cmd_history(argc, argv);
 	if (str_eq(v, "report")) return cmd_report(argc, argv);

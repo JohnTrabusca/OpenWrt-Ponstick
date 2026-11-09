@@ -45,18 +45,46 @@ tree read, stat'ed, listed, looked up or executed: a later check re-fingerprints
     stock2's) where it exists. An input that changed WHILE the suite ran, written by nothing the suite traced, is not stamped (the
     row ran against bytes it no longer has) — a regular file whose ctime moved but whose mtime did not was linked, not rewritten,
     and counts as unchanged.
-  · FINGERPRINTS (r662): a stat'ed regular file is compared by size, mtime and mode — never ctime or inode (the image boxes
-    hard-link the staging rootfs, which moves its ctimes); a recipe's text reads status_json.<pid> as one token; a process inside an
-    image box (pivot_root) reaching a path through a directory fd, an fchdir / getdents64 fd or a cwd strace cannot name is
-    skipped and counted (its reads are of the box's copy, which the row's traced process made).
-  · A row that FAILS under tracing is re-run untraced and that run is the verdict (tracing never manufactures a result); a row that
-    passes only untraced is reported, not stamped, and its traced run's logs are kept and named. A trace that cannot be parsed is reported and the row is not stamped (it runs
+  · FINGERPRINTS (r662, W1143 — a key moves only when what the row saw can have moved): an OPENED file is keyed by its sha256
+    (bvj_cache); a STAT'ed regular file by "regc:" size + mtime + mode + sha256 — unchanged while size, mode and mtime are (the stat
+    is the fast pre-check, the old key's own rule), and when only the mtime moved, unchanged if the bytes are the same (r678: a rootfs
+    re-install wrote identical files and rows re-ran on `stat …/root-lantiq/usr/bin/cmp changed`; a branch deletion rewrote an
+    unchanged .git/config); never ctime or inode (the image boxes hard-link the staging rootfs, which moves its ctimes). Under the
+    system prefixes (/usr /lib /etc /bin /sbin /opt) a file, opened or stat'ed, is keyed by size + mtime + mode (a package upgrade
+    moves them; a PATH search stats dozens of binaries per row). A version-control INDEX (…/.git/index, …/.git/worktrees/<w>/index)
+    is keyed by its ENTRIES — path, mode, object id, stage, flags — and its non-cache extensions (git_index_fp): every `git status`
+    rewrites the index's stat cache, which changes no answer git gives; one it cannot parse (a split index) by its bytes. The only
+    reader of an index in the suites is `check` (spdx_check's `git ls-files`, traced); .git/config, HEAD, packed-refs and refs stay
+    inputs by content — git's answers depend on them. A stamp written before W1143 keeps its old key form until its row runs again.
+    This tool's own `git status` runs with GIT_OPTIONAL_LOCKS=0, so it never rewrites the index it may be judging. A recipe's text
+    reads status_json.<pid> as one token; a process inside an image box (pivot_root) reaching a path through a directory fd, an
+    fchdir / getdents64 fd or a cwd strace cannot name is skipped and counted (its reads are of the box's copy, which the row's
+    traced process made).
+  · A row that FAILS under tracing is re-run untraced and that run is the verdict (tracing never manufactures a result). A row that
+    passes untraced is traced ONCE MORE with its trace in RAM (TRACE_RETRY_ROOT = /dev/shm, W1143 + W1144: a traced timing row
+    stalls when strace blocks on its own writes to a disk trace under fsync load — W1144's lv_latency failed 3/3 on ext4, passed 3/3
+    on tmpfs), when twice its first trace fits min(RETRY_MAX_MB, the tmpfs's free space, MemAvailable − PARSE_RESERVE_MB); a pass
+    there is stamped from that trace merged with the first (more inputs, never fewer). The rest of a run's traces stays on DISK: a
+    mutants run writes 5-20 GB (W1143's 2-row sample alone 4.8 GB, one row's single line 3.1 GB) on a 22 GB machine with 7-10 GB
+    available, and parsing during the rows would load the very timing rows it is meant to spare. A row that passes only untraced
+    is reported, not stamped, and its disk-traced run's logs are kept and named. A trace that cannot be parsed is reported and the row is not stamped (it runs
     again next time) — never guessed.
 TRACES (W1052, 2026-11-02): a full mutants run writes ~20 GB of strace output. Each target's traces are parsed ONCE, as a stream
 (bvj_cache.parse_trace: a time-ordered merge of the per-process files, line by line — the old whole-trace list reached 8.5 GB of RAM
 and the low-memory reaper killed the stamping), and deleted as soon as they are read; a `finally` deletes the rest whatever ends the
 run (a failing row keeps its logs, never its traces). A run killed outright leaves them: its work dir's `owner` file (pid + start
 time) lets the next `run` delete the trace/ of every suite_*.* work dir whose owner is gone.
+PARSE POOL (W1143): r678's stamping parsed 5-7 GB of traces on ONE core — 25+ min after the omci-utils-ng rows, over an hour after
+the mutants rows, the machine otherwise idle. The rows are over by then, so the traces are parsed by a pool of worker processes, one
+recipe line per unit, largest first (parse_traces): min(16, the CPUs this process may run on, (MemAvailable − PARSE_RESERVE_MB) /
+PARSE_MB, the number of units) — bv_jobs.sh's rule; SUITE_STAMP_PARSE_JOBS=N overrides it (1 = the serial parse, in this process).
+The result is the serial parse's exactly (a target's inputs in line order, the written set the union; selftest). A worker that dies
+breaks the pool: the failed units go round again, then each alone, so only a unit that kills its own worker ends BROKEN — its
+target's rows are not stamped, a trace is never dropped; the parent deletes each line's trace once it holds the result. Then each
+(kind, path) — not an input / changed mid-run / its fingerprint — is decided ONCE for every row that lists it (the mutants goals
+share their compile targets' closure), and each target's sanitiser scan runs once. bvj_cache's argument tokenizer takes runs of plain
+characters in one step (5.8x on 1.9M real trace lines, the same answers). One line reports the phase: `stamping N s — sanitiser scan,
+trace parse (units, GB, workers), inputs judged and fingerprinted`.
 DIRTY: an uncommitted change in omci-utils-ng (the package builds from `git archive HEAD`) or the two sandboxes stamps nothing in the
 real store (rc 3): a passing run would describe bytes the image does not carry.
 EVERY TARGET RUNS SOMEWHERE (`targets`, W912 — `make test` showed targets broken for days that no suite ran). From make's own rule
@@ -80,10 +108,17 @@ fd or a cwd strace cannot name is skipped and counted (W932: its reads are of th
 path read inside a chroot is recorded at its in-box name (the box's sources
 are recorded where the row copied them from), time and randomness, an environment variable (the row's command text is part of its
 identity; its environment is not), a file a make recipe #includes that make's database does not list (stale for make itself too).
+A stat'ed file whose size, mode and mtime are unchanged is not re-read (as before W1143: an edit that keeps all three is not seen); a
+system-prefix file is judged by its metadata. The index key holds every entry of the repository, so `check` (spdx_check's
+`git ls-files .` in omci-utils-ng) re-runs on any commit that changes a tracked path or blob anywhere, not only under its pathspec —
+a seconds-long row. A row that failed traced and passed untraced, whose RAM retry failed too or did not fit (retry_fits), is not
+stamped: no passing run of it recorded inputs.
 Stamps: <store>/<suite>/rows/<sha of the row>.json; a `make clean` forgets them. SUITE_STAMP_TOP overrides the repo root (selftest).
-Exit codes as above; 2 usage; 3 also a REFUSED waiver.
+RUN LOCK (W1142): `run` on the real store holds the repo's run lock (port_scoping/scripts/run_lock.py) for the run, or runs inside
+the bless / zip that holds it (their RUN_LOCK_TOKEN); another holder -> rc 4 REFUSED, nothing runs. --stamps / SUITE_STAMP_TOP: no lock.
+Exit codes as above; 2 usage; 3 also a REFUSED waiver; 4 REFUSED (the run lock is held by another run).
 """
-import glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
+import glob, hashlib, json, os, re, shlex, shutil, stat as stat_mod, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))                    # where the tools live (port_scoping/scripts), whatever TOP is
@@ -115,6 +150,8 @@ TARGET_EXEMPT = {
     "test-vexd-only": "a selector: test-vendor-exec-diff for TOOL=<name> only",
     "test-slot_inspect-rpc": "a subset re-run: test-slot_inspect runs the same slot_inspect_rpc.py --mutants",
     "test-uboot_inspect-rpc": "a subset re-run: test-uboot_inspect-mutants runs the same uboot_inspect_rpc.py --mutants",
+    "test-stick_id-pin": "a filer (TASKS #715): tester_report.py --file runs it with SID_PIN=<report> to add that report's pin",
+    "test-qos_prov-pin": "a filer (TASKS #715): tester_report.py --file runs it with QOS_PROV_REC=<report> to write its golden",
 }
 
 
@@ -284,8 +321,23 @@ def row_path(suite, name, cmd, store=None):
 
 
 def _git(*args):
-    r = subprocess.run(["git", "-C", TOP] + list(args), capture_output=True, text=True)
+    # GIT_OPTIONAL_LOCKS=0 (W1143): this tool's own `git status` must not rewrite the index it may be judging — a status refreshes
+    # the index's stat cache and writes it back, which made a row reading .git/index ("check": spdx_check's `git ls-files`) read
+    # "an input changed while the suite ran" (the selftest's content-key clauses caught it)
+    r = subprocess.run(["git", "-C", TOP] + list(args), capture_output=True, text=True, env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
     return r.returncode, r.stdout.strip()
+
+
+def index_paths():
+    """the version-control index files of TOP: its own git dir's (a worktree's lives under the common dir's worktrees/<name>/) and the
+    common dir's — the ones a row reading the tree's index reads"""
+    out = []
+    for a in ("--absolute-git-dir", "--git-common-dir"):
+        rc, o = _git("rev-parse", "--path-format=absolute", a)
+        p = os.path.join(o, "index") if rc == 0 and o else None
+        if p and p not in out and os.path.isfile(p):
+            out.append(p)
+    return out
 
 
 def dirty_paths(suite):
@@ -299,16 +351,162 @@ def dirty_paths(suite):
 
 
 class Fp:
-    """fingerprints, memoised for one check (a row's inputs overlap heavily with its neighbours')"""
+    """fingerprints, memoised for one check (a row's inputs overlap heavily with its neighbours'). `fp(kind, path)` is the fingerprint
+    a NEW stamp stores; `fp.holds(kind, path, stored)` asks whether a STORED one still holds, in the form it was stored in (a stamp
+    written before W1143 keeps its old stat key until its row runs again).
+    W1143 — keys that move only when CONTENT moves (r678: rows re-ran for `stat …/root-lantiq/usr/bin/cmp changed` after a rootfs
+    re-install wrote identical bytes, and for `stat …/.git/config changed` after a branch deletion rewrote the file unchanged):
+      · a regular file a row STAT'ed (or lstat'ed) outside the system prefixes is keyed "regc:size:mtime:mode:sha256" — the stat is
+        the fast pre-check (same size, mode and mtime: unchanged, exactly as the old "reg:" key judged it), and a moved mtime is a
+        change only if the bytes moved. The system prefixes (/usr /lib /etc /bin /sbin /opt) keep bvj's size + mtime key, as an
+        opened system file does (a package upgrade moves them; hashing every binary a PATH search stats would cost seconds per row).
+      · a version-control index (…/.git/index, …/.git/worktrees/<w>/index) is keyed by its ENTRIES — path, mode, object id, stage,
+        assume-valid / skip-worktree / intent-to-add — and its non-cache extensions (git_index_fp): every `git status` rewrites the
+        stat cache, which changes no answer a git command gives. An index this parser does not know (split index, unknown version or
+        checksum) is keyed by its bytes, as before."""
     def __init__(self):
         import bvj_cache
-        self.fp, self.memo = bvj_cache.fingerprint, {}
+        self.fp, self.memo, self.sha, self.bvj = bvj_cache.fingerprint, {}, {}, {}
+        self.mode, self.sysp = bvj_cache._mode, bvj_cache.SYSTEM_PREFIXES
 
     def __call__(self, kind, p):
         k = (kind, p)
         if k not in self.memo:
-            self.memo[k] = recipe_fp(p) if kind == "recipe" else self.fp(kind, p)
+            self.memo[k] = recipe_fp(p) if kind == "recipe" else self._content_fp(kind, p)
         return self.memo[k]
+
+    def _bvj(self, kind, p):
+        k = (kind, p)
+        if k not in self.bvj:
+            self.bvj[k] = self.fp(kind, p)
+        return self.bvj[k]
+
+    def _content_fp(self, kind, p):
+        if kind in ("file", "stat", "lstat") and GIT_INDEX.search(p):
+            g = git_index_fp(p)
+            if g is not None:
+                return g
+        f = self._bvj(kind, p)
+        if kind in ("stat", "lstat") and isinstance(f, str) and f.startswith("reg:") and not p.startswith(self.sysp):
+            h = self._sha(kind, p)
+            if h is None:
+                return None
+            _, size, mt, _ct, mode = f.split(":")
+            return "regc:%s:%s:%s:%s" % (size, mt, mode, h)
+        return f
+
+    def _sha(self, kind, p):
+        """the sha256 of a regular file, None when it changed while being hashed (size or mtime moved) or vanished"""
+        if p not in self.sha:
+            h, ok = hashlib.sha256(), False
+            try:
+                s0 = os.lstat(p) if kind == "lstat" else os.stat(p)
+                with open(p, "rb") as f:
+                    for b in iter(lambda: f.read(1 << 20), b""):
+                        h.update(b)
+                s1 = os.lstat(p) if kind == "lstat" else os.stat(p)
+                ok = (s0.st_size, s0.st_mtime_ns, s0.st_ino) == (s1.st_size, s1.st_mtime_ns, s1.st_ino)
+            except OSError:
+                pass
+            self.sha[p] = h.hexdigest() if ok else None
+        return self.sha[p]
+
+    def holds(self, kind, p, stored):
+        """does the stored fingerprint of (kind, p) still hold?"""
+        if not isinstance(stored, str):
+            return False
+        if stored.startswith("regc:"):
+            _, size, mt, mode, h = stored.split(":", 4)
+            try:
+                s = os.lstat(p) if kind == "lstat" else os.stat(p)
+            except OSError:
+                return False
+            if not stat_mod.S_ISREG(s.st_mode) or str(s.st_size) != size or self.mode(s) != mode:
+                return False
+            return str(s.st_mtime_ns) == mt or self._sha(kind, p) == h
+        if stored.startswith("gitidx:"):
+            return self(kind, p) == stored
+        # a stamp's other forms, and every pre-W1143 one: as before
+        return same(kind, stored, self(kind, p) if kind == "recipe" else self._bvj(kind, p))
+
+
+# a version-control index file (the main checkout's or a worktree's); git_index_fp's extensions that are pure caches (W1143)
+GIT_INDEX = re.compile(r"/\.git/(?:worktrees/[^/]+/)?index$")
+GIT_INDEX_CACHES = (b"TREE", b"UNTR", b"FSMN", b"EOIE", b"IEOT")
+
+
+def git_index_fp(p, out=None):
+    """a git index -> "gitidx:<sha256 over its entries and non-cache extensions>", or None when this parser does not know the file
+    (the caller then keys it by its bytes). Read per gitformat-index(5): versions 2, 3, 4 (v4's prefix-compressed names); an entry
+    contributes its name, mode, object id, stage and the assume-valid / skip-worktree / intent-to-add bits — NOT its stat cache
+    (ctime, mtime, dev, ino, uid, gid, size), which `git status` refreshes without changing any answer; the extensions TREE, UNTR,
+    FSMN, EOIE, IEOT are caches of the entries / the work tree and are skipped, every other one (REUC, sdir, an unknown one) is
+    keyed by its bytes; a split index ("link": its entries live in another file) or a checksum that is neither SHA-1 nor SHA-256 of
+    the file -> None. `out` (a list: the selftest's known-answer check against `git ls-files -s`) receives (name, mode, oid, stage)."""
+    import struct
+    try:
+        data = open(p, "rb").read()
+    except OSError:
+        return None
+    if len(data) < 32 or data[:4] != b"DIRC":
+        return None
+    hl = 20 if hashlib.sha1(data[:-20]).digest() == data[-20:] else (
+        32 if len(data) >= 44 and hashlib.sha256(data[:-32]).digest() == data[-32:] else 0)
+    if not hl:
+        return None
+    ver, n = struct.unpack(">II", data[4:12])
+    if ver not in (2, 3, 4):
+        return None
+    end, off, prev, h = len(data) - hl, 12, b"", hashlib.sha256(b"gitidx1\0")
+    try:
+        for _ in range(n):
+            e0 = off
+            mode = data[e0 + 24:e0 + 28]
+            oid = data[e0 + 40:e0 + 40 + hl]
+            flags = struct.unpack(">H", data[e0 + 40 + hl:e0 + 42 + hl])[0]
+            off = e0 + 42 + hl
+            xflags = 0
+            if flags & 0x4000:
+                if ver < 3:
+                    return None
+                xflags = struct.unpack(">H", data[off:off + 2])[0]
+                off += 2
+            if ver == 4:
+                b = data[off]
+                off += 1
+                strip = b & 0x7f
+                while b & 0x80:
+                    b = data[off]
+                    off += 1
+                    strip = ((strip + 1) << 7) | (b & 0x7f)
+                if strip > len(prev):
+                    return None
+                z = data.index(b"\0", off, end)
+                name = prev[:len(prev) - strip] + data[off:z]
+                off = z + 1
+            else:
+                z = data.index(b"\0", off, end)
+                name = data[off:z]
+                off = e0 + ((off - e0 + len(name) + 8) & ~7)
+            prev = name
+            if out is not None:
+                out.append((name.decode("utf-8", "surrogateescape"), "%o" % struct.unpack(">I", mode)[0], oid.hex(), (flags >> 12) & 3))
+            h.update(name + b"\0" + mode + oid + struct.pack(">HH", flags & 0xb000, xflags & 0x6000))
+        while off + 8 <= end:
+            sig, size = data[off:off + 4], struct.unpack(">I", data[off + 4:off + 8])[0]
+            body = data[off + 8:off + 8 + size]
+            if len(body) != size:
+                return None
+            if sig == b"link":
+                return None
+            if sig not in GIT_INDEX_CACHES:
+                h.update(sig + struct.pack(">I", size) + body)
+            off += 8 + size
+    except (IndexError, ValueError, struct.error):
+        return None
+    if off != end:
+        return None
+    return "gitidx:" + h.hexdigest()
 
 
 def recipe_fp(p):
@@ -344,7 +542,7 @@ def row_state(suite, name, cmd, fp, store=None):
     for kind, path, f in rec.get("inputs", []):
         if ignored_input(path, ()):
             continue      # not an input (any more): a stamp written before the rule still lists it
-        if f is None or not same(kind, f, fp(kind, path)):
+        if f is None or not fp.holds(kind, path, f):
             return False, "%s %s changed" % (kind, os.path.relpath(path, TOP) if path.startswith(TOP + "/") else path)
     return True, rec
 
@@ -497,27 +695,181 @@ def ignored_input(p, extra):
 def trace_inputs(tdir, written, broken):
     """every line trace under tdir (suite_profile's <target>/<line>/tr.<pid>) -> [(kind, path)]; `written` collects every path
     the traced processes created or wrote; a trace that cannot be parsed adds its reason to `broken`"""
-    import bvj_cache
     out = []
     for line in sorted(glob.glob(os.path.join(tdir, "*"))):
-        files = glob.glob(os.path.join(line, "tr.*"))
-        if not files:
-            broken.append("no trace files in %s" % os.path.relpath(line, os.path.dirname(tdir)))
-            continue
-        try:
-            cwd = open(os.path.join(line, "cwd")).read().strip()
-            boxed = []
-            ins, _why = bvj_cache.analyse(bvj_cache.parse_trace(files), cwd, written=written, boxed=boxed)
-            out += ins
-            if boxed:
-                # W932: a process inside tools/image_box.py runs under pivot_root, so strace names neither its directory fds nor its
-                # cwd; what such a process reads is the box's copy, made by the row's own (traced) process outside the box from the
-                # sources and the rootfs it copied in — those reads ARE recorded. The unresolvable events are skipped and counted.
-                print("suite_stamp: %s: %d box-internal event(s) the tracer could not name, skipped (first: %s)"
-                      % (os.path.relpath(line, os.path.dirname(tdir)), len(boxed), boxed[0][:80]))
-        except (bvj_cache.Broken, OSError, IndexError, ValueError, AssertionError) as e:
-            broken.append("unparsable trace (%s)" % str(e)[:120])
+        ins, msg, _n = line_inputs(tdir, line, written, broken)
+        out += ins
+        if msg:
+            print(msg)
     return out
+
+
+def line_inputs(tdir, line, written, broken):
+    """one recipe line's trace dir (<tdir>/<line>/tr.<pid>…) -> (its inputs [(kind, path)], the box-internal note or None, the number of
+    trace files read); `written` and `broken` as trace_inputs'"""
+    import bvj_cache
+    files = glob.glob(os.path.join(line, "tr.*"))
+    if not files:
+        broken.append("no trace files in %s" % os.path.relpath(line, os.path.dirname(tdir)))
+        return [], None, 0
+    try:
+        cwd = open(os.path.join(line, "cwd")).read().strip()
+        boxed = []
+        ins, _why = bvj_cache.analyse(bvj_cache.parse_trace(files), cwd, written=written, boxed=boxed)
+        if boxed:
+            # W932: a process inside tools/image_box.py runs under pivot_root, so strace names neither its directory fds nor its
+            # cwd; what such a process reads is the box's copy, made by the row's own (traced) process outside the box from the
+            # sources and the rootfs it copied in — those reads ARE recorded. The unresolvable events are skipped and counted.
+            return ins, ("suite_stamp: %s: %d box-internal event(s) the tracer could not name, skipped (first: %s)"
+                         % (os.path.relpath(line, os.path.dirname(tdir)), len(boxed), boxed[0][:80])), len(files)
+        return ins, None, len(files)
+    except (bvj_cache.Broken, OSError, IndexError, ValueError, AssertionError) as e:
+        broken.append("unparsable trace (%s)" % str(e)[:120])
+        return [], None, len(files)
+
+
+# ---------------------------------------------------------------------------------------------- the parse pool (W1143)
+PARSE_MB = 512          # one parse worker's RAM budget (W1143: a line trace's parse peaked at 17-31 MB on behaviour rows, 165 MB and 310 MB on
+                        # the 1.7 GB and 3.1 GB single-line mutants rows;
+                        # a worker the low-memory reaper kills anyway is retried alone, parse_traces)
+PARSE_RESERVE_MB = 3072  # MemAvailable kept for the desktop and the stamping process itself, as bv_jobs.sh keeps
+
+
+def parse_jobs(units):
+    """how many parse workers: $SUITE_STAMP_PARSE_JOBS when set (1 = the serial parse, in this process), else min(16, the CPUs
+    this process may run on, (MemAvailable − PARSE_RESERVE_MB) / PARSE_MB, the number of units) — bv_jobs.sh's CPU and RAM rule"""
+    env = os.environ.get("SUITE_STAMP_PARSE_JOBS", "")
+    if env.isdigit() and int(env) > 0:
+        return max(1, min(int(env), units))
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        avail = [int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:")][0]
+    except (OSError, IndexError, ValueError):
+        avail = 0
+    return max(1, min(16, cpus, (avail - PARSE_RESERVE_MB) // PARSE_MB, units))
+
+
+TRACE_RETRY_ROOT = "/dev/shm"   # tmpfs: where a row that failed traced and passed untraced is traced once more (W1143 + W1144)
+RETRY_MAX_MB = 2048             # never more than this in RAM for the retry, whatever is free
+
+
+def _tree_size(d):
+    n = 0
+    for root, _dirs, files in os.walk(d):
+        for f in files:
+            try:
+                n += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return n
+
+
+def retry_fits(need):
+    """-> (True, "") when a retry trace of about `need` bytes (its first trace's size) may live in RAM: twice it under RETRY_MAX_MB,
+    under the tmpfs's free space and under MemAvailable less PARSE_RESERVE_MB; else (False, why). The bulk of a suite's traces does
+    not fit (r678: 5-7 GB per mutants run on a 22 GB machine with 7-10 GB available; W1143's 2-row mutants sample alone wrote 4.8 GB)"""
+    if not os.path.isdir(TRACE_RETRY_ROOT):
+        return False, "no %s" % TRACE_RETRY_ROOT
+    try:
+        avail = [int(l.split()[1]) * 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:")][0]
+        free = shutil.disk_usage(TRACE_RETRY_ROOT).free
+    except (OSError, IndexError, ValueError) as e:
+        return False, "RAM not measurable (%s)" % e
+    want = 2 * max(need, 1 << 20)
+    limit = min(RETRY_MAX_MB << 20, free, avail - (PARSE_RESERVE_MB << 20))
+    if want > limit:
+        return False, "their first trace was %.0f MB; twice that exceeds the RAM bound (%.0f MB: %d MB cap, %s free %.0f MB, " \
+                      "MemAvailable − %d MB = %.0f MB)" % (need / 1e6, limit / 1e6, RETRY_MAX_MB, TRACE_RETRY_ROOT, free / 1e6,
+                                                         PARSE_RESERVE_MB, (avail - (PARSE_RESERVE_MB << 20)) / 1e6)
+    return True, ""
+
+
+def _unit_size(line):
+    try:
+        with os.scandir(line) as it:
+            return sum(e.stat(follow_symlinks=False).st_size for e in it)
+    except OSError:
+        return 0
+
+
+def _parse_unit(tdir, t, line):
+    """a pool worker: parse one line trace -> (t, line, inputs, written, broken, note, trace files read). The PARENT deletes the
+    trace once it holds the result: a worker killed after its parse (the pool terminates every worker when one dies) loses no trace"""
+    written, broken = set(), []
+    ins, msg, n = line_inputs(os.path.join(tdir, t), line, written, broken)
+    return t, line, ins, written, broken, msg, n
+
+
+def _pool_unit(tdir, t, line):
+    """what a worker runs: _parse_unit looked up in the worker's (forked) module, so a selftest mutant of it reaches the pool"""
+    return globals()["_parse_unit"](tdir, t, line)
+
+
+def parse_traces(tdir, jobs=None):
+    """every target's traces under tdir, each read ONCE and deleted as soon as it is read -> ({target: (inputs, broken)}, written,
+    {target: trace files read}, jobs, trace bytes, units). The units are the recipe lines (<target>/<line>), largest first, over `jobs` worker
+    processes (parse_jobs): r678's mutants stamping parsed 5-7 GB of traces on ONE core for over an hour with the machine idle.
+    The result is the serial parse's, exactly: a target's inputs are its lines' in sorted line order, `broken` likewise, `written`
+    the union, the box notes printed in that order. A unit whose worker died (the low-memory reaper, a crash) is BROKEN for its
+    target — a trace is never dropped silently: its row is not stamped and runs again."""
+    targets = sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []
+    units = [(t, line) for t in targets for line in sorted(glob.glob(os.path.join(tdir, t, "*")))]
+    jobs = jobs or parse_jobs(len(units))
+    size = {u: _unit_size(u[1]) for u in units}
+    got, written = {}, set()
+    if jobs <= 1:
+        for t, line in units:
+            got[(t, line)] = _parse_unit(tdir, t, line)
+            shutil.rmtree(line, ignore_errors=True)
+    else:
+        import concurrent.futures, multiprocessing
+        ctx = multiprocessing.get_context("fork")
+        todo, why = sorted(units, key=lambda u: -size[u]), {}
+        # a worker that DIES (the low-memory reaper, a crash) breaks the whole pool: every unit not finished then fails with it. So
+        # the failed units go round again — once more in a pool, then each ALONE in its own worker, so only the unit that kills its
+        # worker ends BROKEN (its target's rows are not stamped) and the others are parsed
+        for attempt in (1, 2, 3):
+            if not todo:
+                break
+            fail = []
+            for batch in ([todo] if attempt < 3 else [[u] for u in todo]):
+                with concurrent.futures.ProcessPoolExecutor(max_workers=min(jobs, len(batch)), mp_context=ctx) as ex:
+                    fut = {ex.submit(_pool_unit, tdir, t, line): (t, line) for t, line in batch}
+                    for f in concurrent.futures.as_completed(fut):
+                        try:
+                            got[fut[f]] = f.result()
+                            shutil.rmtree(fut[f][1], ignore_errors=True)      # read: deleted now, by the parent
+                        except Exception as e:  # BrokenProcessPool, MemoryError, a pickling failure: the unit was not parsed
+                            fail.append(fut[f])
+                            why[fut[f]] = "%s: %s" % (e.__class__.__name__, str(e)[:80])
+            todo = sorted(fail, key=lambda u: -size[u])
+        for t, line in todo:
+            got[(t, line)] = (t, line, [], set(), ["trace parse worker failed on %s (%s)" % (os.path.relpath(line, tdir),
+                                                                                          why[(t, line)])], None, 0)
+    parsed, ntr, of = {}, {}, {}
+    for u in units:
+        of.setdefault(u[0], []).append(u)
+    for t in targets:
+        ins, broken = [], []
+        for u in of.get(t, ()):
+            r = got.get(u)
+            if r is None:
+                broken.append("trace of %s was not parsed" % os.path.relpath(u[1], tdir))
+                continue
+            ins += r[2]
+            written |= r[3]
+            broken += r[4]
+            if r[5]:
+                print(r[5])
+            ntr[t] = ntr.get(t, 0) + r[6]
+        # first occurrences only, in order: a target's lines read the same files over and over (a compile target's 372 lines), and
+        # every row's inputs are deduplicated the same way after the concatenation — the same list, first occurrence first
+        parsed[t] = (list(dict.fromkeys(ins)), broken)
+        shutil.rmtree(os.path.join(tdir, t), ignore_errors=True)
+    return parsed, written, ntr, jobs, sum(size.values()), len(units)
 
 
 def esc(t):
@@ -731,10 +1083,12 @@ def own_trace(out):
 def prune_stale_traces(tmp=None):
     """delete the trace/ dir of every earlier run whose owner is gone (W1052: a run killed before its stamps — the low-memory
     reaper, a SIGKILL — left 17-22 GB per mutants run in /tmp, four of them at once); its logs stay. A work dir without an owner
-    file (written before W1052) is never touched: nothing says its run is over -> [deleted trace dirs]"""
+    file (written before W1052) is never touched: nothing says its run is over. A dead run's RAM retry dir (TRACE_RETRY_ROOT,
+    W1143) goes whole -> [deleted trace dirs]"""
     gone = []
-    for d in glob.glob(os.path.join(tmp or tempfile.gettempdir(), "suite_*.*")):
-        tr, own = os.path.join(d, "trace"), os.path.join(d, "owner")
+    ram = [] if tmp else glob.glob(os.path.join(TRACE_RETRY_ROOT, "suite_*.retry.*"))
+    for d in glob.glob(os.path.join(tmp or tempfile.gettempdir(), "suite_*.*")) + ram:
+        tr, own = (d if d in ram else os.path.join(d, "trace")), os.path.join(d, "owner")
         try:
             pid, start = open(own).read().split()
             pid = int(pid)
@@ -764,11 +1118,15 @@ def do_run(suite, run_all=False, store=None):
     prune_stale_traces()
     out = tempfile.mkdtemp(prefix="suite_%s." % suite)
     own_trace(out)
+    retry_dir = None              # the RAM trace of the traced-failed rows' second run (W1143), if any
     try:
         t0 = time.time()
         # a make goal's expanded recipes before the run: one that differs after it (a makefile edited meanwhile) is not stamped
         recipe_before = ({c: recipe_fp("%s::%s" % (os.path.join(TOP, SUITES[suite]["dir"]), c)) for _, c in todo}
                          if SUITES[suite]["kind"] == "make" else {})
+        # the tree's version-control index(es) by their entries before the run: a `git status` anyone runs meanwhile rewrites the stat
+        # cache and moves the file's times, which alone is not "an input changed while the suite ran" (W1143; judge() below)
+        index_before = {p: git_index_fp(p) for p in index_paths()}
         res = run_rows(suite, todo, out)
         # a row that fails UNDER TRACING is re-run untraced: that run is its verdict (tracing never manufactures a result)
         failed = [(n, c) for n, c in todo if res[n] != 0]
@@ -786,14 +1144,23 @@ def do_run(suite, run_all=False, store=None):
         db = make_db(os.path.join(TOP, sp["dir"])) if sp["kind"] == "make" else None
         tdir = os.path.join(out, "trace")
         # rows whose traced run loaded a sanitiser runtime ran with leak detection OFF: their verdict is an untraced run with it on
-        asan = []
+        t_san = time.time()
+        asan, san_of = [], {}
+
+        def sanitised(t):
+            # one scan per target (W1143: a target in many goals' closures — the 372-line compile targets of the mutants suite — was
+            # grepped again for every goal that did not short-circuit on an earlier one)
+            if t not in san_of:
+                san_of[t] = subprocess.run(["grep", "-rlqE", r"lib[almt]san\.so", os.path.join(tdir, esc(t))],
+                                           capture_output=True).returncode == 0
+            return san_of[t]
         for n, c in todo:
             if res[n] != 0 or n in only_traced:
                 continue
             names = [n] if sp["kind"] == "cmds" else [t for t in closure(db[0], [c]) if os.path.isdir(os.path.join(tdir, esc(t)))]
-            if any(subprocess.run(["grep", "-rlqE", r"lib[almt]san\.so", os.path.join(tdir, esc(t))], capture_output=True).returncode == 0
-                   for t in names):
+            if any(sanitised(t) for t in names):
                 asan.append((n, c))
+        t_san = time.time() - t_san
         if asan:
             print("suite_stamp: %d row(s) ran a sanitised program (leak detection is off under strace): their verdict is an untraced run"
                   % len(asan), flush=True)
@@ -803,19 +1170,52 @@ def do_run(suite, run_all=False, store=None):
                 res[n] = res3[n]
             if all(res3[n] == 0 for n, _ in asan):
                 shutil.rmtree(out3, ignore_errors=True)
-        written, ins_of, broken_of = set(), {}, {}
+        # W1143 + W1144: a row that failed TRACED and passed untraced is, for the timing rows, strace blocking on its own writes to a
+        # disk trace under fsync load (W1144: lv_latency failed 3/3 with the trace on ext4, passed 3/3 on tmpfs). Such rows get ONE
+        # more traced run with the trace in RAM (TRACE_RETRY_ROOT), when their first trace's size fits the RAM bound; a pass there
+        # is stamped from THAT trace (merged with the first one's — more inputs, never fewer). The bulk of a run's traces stays on
+        # disk: a mutants run writes 5-20 GB, more than this machine's RAM (retry_fits). Their verdict is already the untraced run
+        # (leak detection on), so they skip the sanitiser re-run above.
+        retried = set()
+        if only_traced:
+            rows_ = [(n, c) for n, c in todo if n in only_traced]
+            need = sum(_tree_size(os.path.join(tdir, esc(t))) for t in sorted({t for n, c in rows_ for t in (
+                [n] if sp["kind"] == "cmds" else closure(db[0], [c]))}))
+            ok, why_not = retry_fits(need)
+            if ok:
+                print("suite_stamp: %d row(s) failed traced and passed untraced: one more traced run with the trace in RAM (%s, %.0f MB "
+                      "expected): %s" % (len(rows_), TRACE_RETRY_ROOT, need / 1e6, ", ".join(n for n, _ in rows_)), flush=True)
+                retry_dir = tempfile.mkdtemp(prefix="suite_%s.retry." % suite, dir=TRACE_RETRY_ROOT)
+                own_trace(retry_dir)
+                res4 = run_rows(suite, rows_, retry_dir)
+                for n, _ in rows_:
+                    if res4[n] == 0:
+                        retried.add(n)
+                only_traced -= retried
+            else:
+                print("suite_stamp: %d row(s) failed traced and passed untraced, not re-run in RAM: %s" % (len(rows_), why_not),
+                      flush=True)
         # every path ANY traced process of this run created or wrote (failed rows included) — the suite's own work, never an
         # input that "changed while the suite ran"; analysed once, before any row's inputs are judged. Each target's traces are read
         # ONCE (W1052: a target in many goals' closures was re-parsed per goal) and deleted as soon as they are read — tens of GB on a
-        # mutants run; what a row's stamp needs (its inputs, the parse failures) is kept per target
-        parsed = {}
-        for t in (sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []):
-            b = []
-            parsed[t] = (trace_inputs(os.path.join(tdir, t), written, b), b)
-            shutil.rmtree(os.path.join(tdir, t), ignore_errors=True)
-        for n, c in todo:
-            if res[n] != 0 or n in only_traced:
-                continue
+        # mutants run; what a row's stamp needs (its inputs, the parse failures) is kept per target. W1143: in a pool of workers,
+        # one recipe line per unit (parse_traces) — the run's rows are over, the machine is otherwise idle
+        t_parse = time.time()
+        parsed, written, _ntr, pjobs, pbytes, punits = parse_traces(tdir)
+        if retry_dir:
+            rp, rw, _n, _j, rb, ru = parse_traces(os.path.join(retry_dir, "trace"))
+            for t, (ins_, br_) in rp.items():
+                a_ins, a_br = parsed.get(t, ([], []))
+                parsed[t] = (list(dict.fromkeys(a_ins + ins_)), a_br + br_)
+            written |= rw
+            pbytes, punits = pbytes + rb, punits + ru
+            shutil.rmtree(retry_dir, ignore_errors=True)
+        t_parse = time.time() - t_parse
+        t_judge = time.time()
+
+        def row_inputs(n, c):
+            """-> (the row's observed inputs, its parse failures) — built when the row is judged, never all rows at once (a mutants
+            goal's list held every compile line's inputs: W1143)"""
             broken = []
             if sp["kind"] == "cmds":
                 got, b = parsed.get(esc(n), ([], []))
@@ -835,34 +1235,61 @@ def do_run(suite, run_all=False, store=None):
                         if os.path.isfile(p):
                             ins.append(("file", os.path.normpath(p)))
                 ins.append(("recipe", "%s::%s" % (os.path.join(TOP, sp["dir"]), c)))
-            ins_of[n], broken_of[n] = ins, broken
+            return ins, broken
         extra = [out, os.path.dirname(store_dir(suite, store))]
         written_dirs = {os.path.dirname(w) for w in written}
         fp = Fp()
         stamped, unstamped = [], []
         dirty = dirty_paths(suite)
-        import bvj_cache
+        # W1143: what is decided about one (kind, path) — not an input / changed mid-run / its fingerprint — and its in-box names do
+        # not depend on the row, and the goals of a make suite share most of their closure (every mutants goal holds the same
+        # compile targets' inputs): each is decided once, for every row that lists it
+        expanded, judged = {}, {}
+
+        def expand(ins):
+            out_ = []
+            for x in ins:
+                r = expanded.get(x)
+                if r is None:
+                    r = expanded[x] = expand_inputs([x])
+                out_ += r
+            return out_
+
+        def judge(kind, p):
+            r = judged.get((kind, p))
+            if r is None:
+                if ignored_input(p, extra) or own_work(kind, p, written, written_dirs) or ignored_listing(kind, p):
+                    r = ("skip",)
+                elif mid_run(kind, p, t0) and not (index_before.get(p) is not None and fp(kind, p) == index_before[p]):
+                    r = ("mid",)
+                else:
+                    r = ("fp", fp(kind, p))
+                judged[(kind, p)] = r
+            return r
         for n, c in todo:
             if res[n] != 0:
                 continue
             if n in only_traced:
                 unstamped.append((n, "the traced run failed and the untraced re-run passed (an input changed in between, or tracing "
-                                     "interfered — the row runs again next time)"))
+                                     "interfered — the row runs again next time)%s" % (
+                                         "; the traced run with the trace in RAM failed too" if retry_dir else "")))
                 continue
-            if broken_of[n]:
-                unstamped.append((n, broken_of[n][0]))
+            ins_n, broken_n = row_inputs(n, c)
+            if broken_n:
+                unstamped.append((n, broken_n[0]))
                 continue
             if dirty and not store and not os.environ.get("SUITE_STAMP_STORE"):
                 unstamped.append((n, "the tree became DIRTY during the run"))
                 continue
             inputs, nwhy = [], None  # not `why`: that is the waiver's reason, printed below (W1052)
-            for kind, p in dict.fromkeys(expand_inputs(ins_of[n])):
-                if ignored_input(p, extra) or own_work(kind, p, written, written_dirs) or ignored_listing(kind, p):
+            for kind, p in dict.fromkeys(expand(ins_n)):
+                j = judge(kind, p)
+                if j[0] == "skip":
                     continue
-                if mid_run(kind, p, t0):
+                if j[0] == "mid":
                     nwhy = "an input changed while the suite ran (written by nothing it traced): %s %s" % (kind, p)
                     break
-                f = fp(kind, p)
+                f = j[1]
                 if kind == "recipe" and f != recipe_before.get(c):
                     nwhy = "its recipes changed while the suite ran (a makefile was edited)"
                     break
@@ -877,7 +1304,11 @@ def do_run(suite, run_all=False, store=None):
                 continue
             write_stamp(suite, n, c, inputs, 0.0, store)
             stamped.append((n, len(inputs)))
+        t_judge = time.time() - t_judge
         shutil.rmtree(tdir, ignore_errors=True)      # the traces (GBs on a full suite) are read; a failure keeps only the row logs
+        print("suite_stamp: stamping %.0f s — sanitiser scan %.0f s, trace parse %.0f s (%d line trace(s), %.1f GB, %d worker(s)), "
+              "inputs judged and fingerprinted %.0f s (%d distinct)" % (t_san + t_parse + t_judge, t_san, t_parse, punits, pbytes / 1e9,
+                                                                       pjobs, t_judge, len(judged)), flush=True)
         bad = [(n, res[n]) for n, _ in todo if res[n] != 0]
         for n, w in unstamped:
             print("suite_stamp: NOT STAMPED %s — %s" % (n, w))
@@ -903,6 +1334,8 @@ def do_run(suite, run_all=False, store=None):
         # the traces (GBs on a full suite) never outlive the run, whatever ended it — a failing row keeps its logs, not its
         # traces; a run that was KILLED cannot get here, and the next run deletes its traces (prune_stale_traces)
         shutil.rmtree(os.path.join(out, "trace"), ignore_errors=True)
+        if retry_dir:
+            shutil.rmtree(retry_dir, ignore_errors=True)     # in RAM: never left behind
 
 def do_forget(suite, since, store=None):
     n = 0
@@ -915,6 +1348,34 @@ def do_forget(suite, since, store=None):
             pass
     print("suite_stamp: %s — %d row stamp(s) written since %d deleted" % (suite, n, since))
     return 0
+
+
+def run_lock_take(what, store):
+    """W1142: a run of the REAL store holds the repo's run lock (port_scoping/scripts/run_lock.py) — the tree must not move while
+    the rows read it. Inside a bless / zip (their token in the environment) nothing is taken; another run holding it -> False
+    (refused, said). An experiment's own --stamps store and the selftest's SUITE_STAMP_TOP take no lock. -> fd, None or False"""
+    if store or os.environ.get("SUITE_STAMP_TOP"):
+        return None
+    try:
+        import run_lock
+    except ImportError:
+        return None
+    try:
+        fd, _tok = run_lock.acquire(what, REPO)
+    except run_lock.Held as e:
+        print("suite_stamp: REFUSED — %s holds the run lock; %s not started (port_scoping/scripts/run_lock.py status)" % (
+            run_lock.describe(e.args[0]), what), file=sys.stderr)
+        return False
+    except OSError as e:
+        print("suite_stamp: WARNING — the run lock cannot be taken (%s); running without it" % e, file=sys.stderr)
+        return None
+    return fd
+
+
+def run_lock_drop(fd):
+    if fd:
+        import run_lock
+        run_lock.release(fd, REPO)
 
 
 def main(argv):
@@ -940,7 +1401,13 @@ def main(argv):
     if argv == ["check"] or argv == ["check", "--explain"]:
         return do_check(suite, explain=len(argv) == 2, store=store)[0]
     if argv in (["run"], ["run", "--all"]):
-        return do_run(suite, run_all=len(argv) == 2, store=store)
+        lk = run_lock_take("suite_stamp.py --suite %s run" % suite, store)
+        if lk is False:
+            return 4
+        try:
+            return do_run(suite, run_all=len(argv) == 2, store=store)
+        finally:
+            run_lock_drop(lk)
     if argv == ["rows"]:
         rows = suite_rows(suite)
         if rows is None:
@@ -1023,21 +1490,22 @@ def selftest():
                        not ignored_listing("listdir", os.path.join(d, "omci-utils-ng/build/mips/sub")) and
                        not ignored_listing("listdir", os.path.join(d, "omci-utils-ng/src")) and
                        not ignored_listing("file", os.path.join(d, "omci-utils-ng/build/mips"))))
-        seen_tr, _ti = [], G["trace_inputs"]
+        seen_tr, _pt = [], G["parse_traces"]
 
-        def spy(td, written, broken):
-            seen_tr.append((td, len(glob.glob(os.path.join(td, "*", "tr.*")))))
-            return _ti(td, written, broken)
-        G["trace_inputs"] = spy
+        def spy(td, jobs=None):
+            r = _pt(td, jobs)
+            seen_tr.append((td, dict(r[2])))
+            return r
+        G["parse_traces"] = spy
         try:
             rc, o = run("--suite", "fc", "--stamps", store, "run")
         finally:
-            G["trace_inputs"] = _ti
+            G["parse_traces"] = _pt
         checks.append(("cmds: a cold run runs every row and stamps them (rc 0)", rc == 0 and ran() == ["ra", "rb", "rc"]
                        and run("--suite", "fc", "--stamps", store, "check")[0] == 0))
         checks.append(("traces (W1052): each row's traces are read ONCE (they existed, with strace files) and are gone after the "
-                       "stamping, the run's work dir too", sorted(os.path.basename(t) for t, _ in seen_tr) == ["ra", "rb", "rc"]
-                       and all(k > 0 for _, k in seen_tr) and not any(os.path.exists(t) for t, _ in seen_tr)
+                       "stamping, the run's work dir too", len(seen_tr) == 1 and sorted(seen_tr[0][1]) == ["ra", "rb", "rc"]
+                       and all(k > 0 for k in seen_tr[0][1].values()) and not glob.glob(os.path.join(seen_tr[0][0], "*"))
                        and not glob.glob(os.path.join(d, "suite_fc.*"))))
         rc, o = run("--suite", "fc", "--stamps", store, "run")
         checks.append(("cmds: a second run runs NOTHING (every input unchanged)", rc == 0 and ran() == []))
@@ -1190,6 +1658,220 @@ def selftest():
         checks.append(("cmds: a row failing only under tracing → rc 0, not stamped, its traced logs kept and named",
                        rc == 0 and ran() == ["rt"] and kept is not None and os.path.isdir(kept.group(1))
                        and run("--suite", "ft", "--stamps", store, "check")[0] == 1))
+        # W1143 + W1144: a row that fails only while its trace goes to DISK (a timing row strace stalls on its own writes): it fails
+        # traced, passes untraced, passes again traced with the trace in RAM — and is stamped from that trace. Mutant: no RAM
+        # retry (retry_fits refusing) → not stamped. retry_fits refuses a trace larger than the RAM bound, naming it
+        w("port_scoping/suites/r.tsv", "rr\tcat inputs/a.txt >/dev/null && case \"${SUITE_TRACE_DIR:-}\" in \"\"|%s/*) echo rr >> %s ;; "
+          "*) exit 1 ;; esac\n" % (TRACE_RETRY_ROOT, log))
+        SUITES["fr"] = {"kind": "cmds", "list": "port_scoping/suites/r.tsv", "jobs": 1, "dirty": ["omci-utils-ng"]}
+        rc, o = run("--suite", "fr", "--stamps", store, "run")
+        rec = json.load(open(row_path("fr", "rr", list_rows(os.path.join(d, "port_scoping/suites/r.tsv"))[0][1], store))) \
+            if rc == 0 and "NOT STAMPED" not in o else {}
+        ram_left = glob.glob(os.path.join(TRACE_RETRY_ROOT, "suite_fr.retry.*"))
+        checks.append(("RAM retry: a row failing only with its trace on disk → re-run traced in %s, stamped from that trace (inputs/a.txt "
+                       "among its inputs), nothing left in RAM" % TRACE_RETRY_ROOT,
+                       rc == 0 and ran() == ["rr", "rr"] and "trace in RAM" in o and any(p_.endswith("/inputs/a.txt") for _, p_, _f in
+                                                                                     rec.get("inputs", [])) and not ram_left))
+        _rf = G["retry_fits"]
+        G["retry_fits"] = lambda need: (False, "mutant")
+        run("--suite", "fr", "--stamps", store, "forget-since", "0")
+        rc, o = run("--suite", "fr", "--stamps", store, "run")
+        G["retry_fits"] = _rf
+        ran()
+        checks.append(("RAM retry mutant: no retry → the row is not stamped (the clause above bites)", rc == 0 and "NOT STAMPED rr" in o))
+        big = retry_fits(1 << 40)
+        checks.append(("RAM retry: a 1 TB first trace does not fit, and the reason names the bound (%s)" % big[1][:60],
+                       not big[0] and "RAM bound" in big[1]))
+        # W1143 — content keys. ru STATS a file (never opens it); rg lists the index (git ls-files reads .git/index)
+        def stored(suite, row, kind, rel):
+            try:
+                rec = json.load(open(row_path(suite, row, dict(list_rows(os.path.join(d, "port_scoping/suites/u.tsv")))[row], store)))
+            except OSError:
+                return []
+            return [f for k, p, f in rec["inputs"] if k == kind and p == os.path.join(d, rel)]
+
+        def gitc(*a):
+            r = subprocess.run(["git", "-C", d] + list(a), capture_output=True, env=env)
+            time.sleep(0.3)              # as w(): an index written just now would read as "changed while the suite ran"
+            return r
+        w("inputs/s.txt", "S1\n")
+        gitc("add", "inputs/s.txt")
+        gitc("commit", "-qm", "s")
+        w("port_scoping/suites/u.tsv", "ru\ttest -s inputs/s.txt && echo ru >> %s\nrg\tgit ls-files inputs >/dev/null && echo rg >> %s\n"
+          % (log, log))
+        SUITES["fu"] = {"kind": "cmds", "list": "port_scoping/suites/u.tsv", "jobs": 2, "dirty": ["omci-utils-ng"]}
+        rc, o = run("--suite", "fu", "--stamps", store, "run")
+        st0, ix0 = stored("fu", "ru", "stat", "inputs/s.txt"), stored("fu", "rg", "file", ".git/index")
+        checks.append(("content keys: a stat'ed regular file is stored as regc (stat + sha256), the index by its entries (gitidx)",
+                       rc == 0 and ran() == ["rg", "ru"] and len(st0) == 1 and st0[0].startswith("regc:")
+                       and len(ix0) == 1 and ix0[0].startswith("gitidx:")))
+        mt0 = os.stat(os.path.join(d, "inputs/s.txt")).st_mtime_ns
+        w("inputs/s.txt", "S1\n")                                   # the same bytes, written again (a rootfs re-install)
+        moved = os.stat(os.path.join(d, "inputs/s.txt")).st_mtime_ns != mt0
+        rc, o = run("--suite", "fu", "--stamps", store, "check")
+        checks.append(("content keys: a stat'ed file rewritten with the SAME bytes (its mtime moved: %s) → no row misses" % moved,
+                       moved and rc == 0))
+        _holds = Fp.holds
+        Fp.holds = lambda self, kind, p, s_: (str(os.stat(p).st_mtime_ns) == s_.split(":")[2]) if s_.startswith("regc:") \
+            else _holds(self, kind, p, s_)
+        mrc = run("--suite", "fu", "--stamps", store, "check")[0]
+        Fp.holds = _holds
+        checks.append(("content keys mutant: the old mtime key → the identical rewrite misses (rc 1): the clause above bites", mrc == 1))
+        w("inputs/s.txt", "S2\n")                                   # one byte changed, same size
+        rc, o = run("--suite", "fu", "--stamps", store, "check")
+        Fp.holds = lambda self, kind, p, s_: (str(os.stat(p).st_size) == s_.split(":")[1]) if s_.startswith("regc:") \
+            else _holds(self, kind, p, s_)
+        mrc = run("--suite", "fu", "--stamps", store, "check")[0]
+        Fp.holds = _holds
+        checks.append(("content keys: a stat'ed file whose CONTENT changed (same size) → that row misses; mutant (size + mode only, "
+                       "no hash) → it does not", rc == 1 and "ru (stat inputs/s.txt changed)" in o and "rg (" not in o and mrc == 0))
+        w("inputs/s.txt", "S1\n")
+        ran()
+        _gi = G["git_index_fp"]
+
+        def refresh():
+            """a tracked file's stat moves and `git status` refreshes the index's stat cache: did the index's BYTES move?"""
+            ib = open(os.path.join(d, ".git/index"), "rb").read()
+            os.utime(os.path.join(d, "inputs/a.txt"))
+            time.sleep(1.1)
+            gitc("status", "--porcelain")
+            return open(os.path.join(d, ".git/index"), "rb").read() != ib
+        # each mutant STAMPS under its own key first (a key compared only at check time would miss by its form alone)
+        G["git_index_fp"] = lambda p, out=None: None                # mutant: the index keyed by its bytes, as before W1143
+        run("--suite", "fu", "--stamps", store, "run")
+        m_moved = refresh()
+        mrc = run("--suite", "fu", "--stamps", store, "check")[0]
+        G["git_index_fp"] = _gi
+        run("--suite", "fu", "--stamps", store, "run")
+        rc0 = run("--suite", "fu", "--stamps", store, "check")[0]
+        raw_moved = refresh()
+        rc1 = run("--suite", "fu", "--stamps", store, "check")[0]
+        checks.append(("content keys: `git status` rewrote the index's stat cache (bytes moved: %s) → no row misses; mutant (the "
+                       "index by its bytes) → rg misses [rc %s %s, mutant moved %s rc %s]" % (raw_moved, rc0, rc1, m_moved, mrc),
+                       rc0 == 0 and raw_moved and rc1 == 0 and m_moved and mrc == 1))
+        # this tool's own `git status` (dirty_paths, run after the rows and before their inputs are judged) leaves the index alone;
+        # the control — git's default status, refresh() — rewrites it in the same state
+        ib = open(os.path.join(d, ".git/index"), "rb").read()
+        os.utime(os.path.join(d, "inputs/a.txt"))
+        time.sleep(1.1)
+        dirty_paths("fu")
+        own_kept = open(os.path.join(d, ".git/index"), "rb").read() == ib
+        ctl = refresh()
+        checks.append(("content keys: this tool's own `git status` (GIT_OPTIONAL_LOCKS=0) does not rewrite the index (kept: %s); git's "
+                       "default status does (control: %s)" % (own_kept, ctl), own_kept and ctl))
+        G["git_index_fp"] = lambda p, out=None: "gitidx:constant"   # mutant: a key blind to the entries
+        run("--suite", "fu", "--stamps", store, "run")
+        w("inputs/n.txt", "N\n")
+        gitc("add", "inputs/n.txt")                                 # a new entry: `git ls-files inputs` answers differently
+        mrc = run("--suite", "fu", "--stamps", store, "check")[0]
+        G["git_index_fp"] = _gi
+        run("--suite", "fu", "--stamps", store, "run")
+        w("inputs/n2.txt", "N2\n")
+        gitc("add", "inputs/n2.txt")
+        rc, o = run("--suite", "fu", "--stamps", store, "check")
+        ran()
+        checks.append(("content keys: a new index ENTRY → rg misses, ru does not; mutant (a constant key) → it does not [rc %s %r, "
+                       "mutant rc %s]" % (rc, o.strip()[-90:], mrc),
+                       rc == 1 and "rg (file .git/index changed)" in o and "ru (" not in o and mrc == 0))
+        # someone else's `git status` DURING the run (the orchestrator's, another session's) rewrites the index's stat cache: not "an
+        # input changed while the suite ran"; a new ENTRY during the run still is. Mutant: no snapshot before the run → it is
+        _rr = G["run_rows"]
+
+        def rr_then(act):
+            def rr(suite, todo, out, traced=True):
+                r = _rr(suite, todo, out, traced)
+                if traced:
+                    act()
+                return r
+            return rr
+        G["run_rows"] = rr_then(refresh)
+        rc, o = run("--suite", "fu", "--stamps", store, "run", "--all")
+        _ip = G["index_paths"]
+        G["index_paths"] = lambda: []
+        mo = run("--suite", "fu", "--stamps", store, "run", "--all")[1]
+        G["index_paths"] = _ip
+        k = [0]
+
+        def add_entry():
+            k[0] += 1
+            w("inputs/m%d.txt" % k[0], "M\n")
+            gitc("add", "inputs/m%d.txt" % k[0])
+        G["run_rows"] = rr_then(add_entry)
+        eo = run("--suite", "fu", "--stamps", store, "run", "--all")[1]
+        G["run_rows"] = _rr
+        ran()
+        checks.append(("content keys: a `git status` by someone else DURING the run → rg stamped; a new index entry during the run → "
+                       "not stamped; mutant (no index snapshot before the run) → the refresh alone unstamps it",
+                       rc == 0 and "NOT STAMPED" not in o and "NOT STAMPED rg — an input changed while the suite ran" in eo
+                       and "NOT STAMPED rg — an input changed while the suite ran" in mo))
+        run("--suite", "fu", "--stamps", store, "run")
+        ran()
+        # the index parser against git's own answer, in v2 and in v4 (prefix-compressed names): the entries git lists, one key for both
+        lsf = []
+        for l in gitc("ls-files", "-s", "-z").stdout.split(b"\0"):
+            if l:
+                meta, path_ = l.split(b"\t", 1)
+                m_, oid_, st_ = meta.split()
+                lsf.append((path_.decode("utf-8", "surrogateescape"), m_.decode(), oid_.decode(), int(st_)))
+        e2 = []
+        k2 = git_index_fp(os.path.join(d, ".git/index"), e2)
+        gitc("update-index", "--index-version", "4")
+        e4 = []
+        k4 = git_index_fp(os.path.join(d, ".git/index"), e4)
+        v4 = open(os.path.join(d, ".git/index"), "rb").read()[4:8] == b"\0\0\0\4"
+        gitc("update-index", "--index-version", "2")
+        checks.append(("index parser: v2 and v4 (v4 written: %s) list exactly `git ls-files -s`'s %d entries, and give one key"
+                       % (v4, len(lsf)), v4 and len(lsf) >= 8 and e2 == lsf and e4 == lsf and k2 == k4 and k2 is not None))
+        gitc("commit", "-qm", "n")
+        # W1143 — the parse pool: the same traces parsed serially and by a pool of 3 workers give the same inputs, written set and
+        # trace counts; a worker that fails marks its target BROKEN; mutant — a unit dropped silently → the pool differs
+        ptr = os.path.join(d, "pooltrace")
+
+        def mk_traces():
+            shutil.rmtree(ptr, ignore_errors=True)
+            for t in range(4):
+                for ln in range(3):
+                    ld = os.path.join(ptr, "t%d" % t, "%d.%d" % (100 + ln, ln))
+                    os.makedirs(ld)
+                    open(os.path.join(ld, "cwd"), "w").write(d + "\n")
+                    if (t, ln) == (3, 2):
+                        continue                                    # a line with no trace files: BROKEN for t3, in both
+                    for k in range(2 + ln):
+                        open(os.path.join(ld, "tr.%d" % (1000 + k)), "w").write("".join(
+                            '%.6f openat(AT_FDCWD<%s>, "inputs/f%d_%d_%d", O_RDONLY) = 3<%s/inputs/f%d_%d_%d>\n'
+                            % (10 + t + ln * 0.01 + k * 1e-4 + j * 1e-6, d, t, ln, j, d, t, ln, j) for j in range(5))
+                           + '%.6f openat(AT_FDCWD<%s>, "out/w%d_%d", O_WRONLY|O_CREAT|O_EXCL, 0644) = 4<%s/out/w%d_%d>\n'
+                           % (10.5 + t + ln * 0.01 + k * 1e-4, d, t, ln, d, t, ln))
+        with contextlib.redirect_stdout(io.StringIO()):
+            mk_traces()
+            ser = parse_traces(ptr, jobs=1)
+            mk_traces()
+            pool = parse_traces(ptr, jobs=3)
+            gone = not glob.glob(os.path.join(ptr, "*"))
+            _pu = G["_parse_unit"]
+
+            def drop(tdir, t, line):
+                r = _pu(tdir, t, line)
+                return r[:2] + ([] if (t, os.path.basename(line)) == ("t1", "101.1") else r[2],) + r[3:]
+            G["_parse_unit"] = drop
+            mk_traces()
+            mut = parse_traces(ptr, jobs=3)
+
+            def dies(tdir, t, line):
+                if (t, os.path.basename(line)) == ("t2", "100.0"):
+                    os._exit(9)                                      # a worker killed mid-unit (the low-memory reaper)
+                return _pu(tdir, t, line)
+            G["_parse_unit"] = dies
+            mk_traces()
+            died = parse_traces(ptr, jobs=3)
+            G["_parse_unit"] = _pu
+        checks.append(("parse pool: 3 workers == the serial parse (inputs per target in line order, written set, trace counts, the "
+                       "empty line BROKEN), every line trace deleted", ser[:3] == pool[:3] and pool[3] == 3 and ser[3] == 1 and gone
+                       and len(ser[0]["t0"][0]) == 15 and bool(ser[0]["t3"][1]) and not ser[0]["t0"][1] and len(ser[1]) == 11))
+        checks.append(("parse pool mutant: a unit dropped silently → the result differs from the serial one: the clause above bites",
+                       mut[0] != ser[0]))
+        checks.append(("parse pool: a worker that dies → its target BROKEN (the row is not stamped), the other targets complete",
+                       bool(died[0]["t2"][1]) and all(died[0]["t%d" % i] == ser[0]["t%d" % i] for i in (0, 1, 3))))
         # make suites: the goal's closure FILES are inputs even when nothing rebuilt them
         rc, o = run("--suite", "fm", "--stamps", store, "run")
         checks.append(("make: a cold run runs both goals and stamps them", rc == 0 and ran() == ["test-x", "test-y"]))

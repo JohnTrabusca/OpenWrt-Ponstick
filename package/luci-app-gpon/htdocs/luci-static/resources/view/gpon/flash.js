@@ -64,7 +64,7 @@ function resetRefusal(c) {
 	case 'ram_boot': return _('This firmware runs from RAM: there are no settings in flash to reset.');
 	case 'boot_unknown':
 	case 'slot_unknown': return _('Which flash image is running could not be determined, so nothing is reset.');
-	case 'switch_pending': return _('The module is set to start the other image next (a firmware change or a trial is pending). Finish or undo that first.');
+	case 'switch_pending': return _('The module is set to start the other image next (a firmware change is pending). Finish or undo that first.');
 	case 'no_overlay': return _('This firmware has no settings partition to erase.');
 	case 'marker_other_slot': return _('A reset is already pending for the other image.');
 	case 'marker_invalid': return _('A pending reset is recorded in the boot loader settings, but it cannot be read.');

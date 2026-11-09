@@ -58,9 +58,10 @@
 #define OMIO_TRF_SECRET    0x02u   /* NEVER SET BY THE WRITER since W815 (D38). A reader's mark: a parsed recording whose line
                                     * said [secret] (rules/replay_parse.c), honoured by trc_prepare (fail closed) */
 #define OMIO_TRF_EXT       0x04u   /* device id 0x0B (extended message) */
-#define OMIO_TRF_CHANGED   0x08u   /* upstream: the library's answer rules rewrote it; the bytes are what was SENT */
-#define OMIO_TRF_DROPPED   0x10u   /* upstream: a notification rule dropped it (TASKS #486 P5): omcid was told it was sent,
-                                    * nothing reached the driver */
+/* (0x08u was OMIO_TRF_CHANGED — an answer the policy stage's rules rewrote; no writer since TASKS #672, removed W1099. A
+ *  recording from an image that still had the rules shows such a record without the mark.) */
+#define OMIO_TRF_DROPPED   0x10u   /* upstream, always with INTERNAL: not sent — omcid was told it was sent, nothing reached
+                                    * the driver (a notification rule's drop, DROPPED alone, went with the rules engine) */
 #define OMIO_TRF_INTERNAL  0x20u   /* upstream, with DROPPED: an answer to a message that did not come from the OLT: an
                                     * `rmr` frame of omcid's command pipe with an injection id (0xB3DD-0xB3DF / 0xFE00-0xFEFF;
                                     * omcid_core.c, OMCID-FIX(rmr injection answers held) since TASKS #632 N2.4 — lib_hook's

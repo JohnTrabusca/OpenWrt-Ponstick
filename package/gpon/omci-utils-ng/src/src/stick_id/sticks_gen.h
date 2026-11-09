@@ -65,6 +65,7 @@ static const struct sid_vendor_row SID_VENDORS[] = {
 	{ "ISKT", "Iskratel", NULL },
 	{ "NOKA", "Nokia", NULL },
 	{ "NOKW", "Nokia", NULL },
+	{ "PTIN", "Altice Labs (PT Inovacao)", NULL },
 	{ "RTKG", "Realtek", NULL },
 	{ "SMBS", "Sercomm", NULL },
 	{ "TMBB", "Tibit", NULL },

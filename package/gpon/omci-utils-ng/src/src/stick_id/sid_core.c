@@ -221,8 +221,17 @@ static void eval_eeprom(const struct sid_in *in, struct sid_out *o)
 		o->eeprom_basis = "none";
 		o->eeprom_verdict = "not_measured";
 	}
-	/* the safety line: a chip present and OUR A0h at 0x50 (either source) = two slaves at one address */
-	if (!str_eq(o->eeprom_verdict, "chip")) o->safety = "not_applicable";
+	/* W1060: "no chip answered" proves only that none answers on the SoC's own bus (GPIO 37/38); it is "emulated" when the env also
+	 * holds the stored A0h image the emulation serves (sfp_a0_low_128: every Huawei and FS unit of ours and of the testers). Two
+	 * units whose env carries a G-010S-P's history — no stored A0h image, Source Photonics MAC, one with Nokia's G-010S-P firmware
+	 * version 3FE56853BOPD09 (Daniil's friend, 2026-10-24) — read "none" too (sudo r674: "5 of 5 reads failed"), so without that
+	 * image the EEPROM is not decided (DATA: STICK_IDENTIFICATION.md §1.4) */
+	if (str_eq(o->eeprom_verdict, "emulated") && in->env_readable && !sid_env_get(in, "sfp_a0_low_128", NULL))
+		o->eeprom_verdict = "undetermined";
+	/* the safety line: a chip present and OUR A0h at 0x50 (either source) = two slaves at one address; undetermined = a chip may
+	 * be there beside our A0h: unknown */
+	if (str_eq(o->eeprom_verdict, "undetermined")) o->safety = "unknown";
+	else if (!str_eq(o->eeprom_verdict, "chip")) o->safety = "not_applicable";
 	else if (o->rec_a0 == 0x50 || o->json_a0 == 0x50) o->safety = "collision";
 	else if (o->rec_a0 >= 0x80 || o->json_a0 >= 0x80) o->safety = "ok";
 	else o->safety = "unknown";
@@ -370,6 +379,12 @@ static void eval_user(const struct sid_in *in, struct sid_out *o)
 	}
 }
 
+/* W1060: a verdict that names one kind of EEPROM (chip / emulated); not_measured and undetermined fit every model */
+static bool eeprom_decided(const struct sid_out *o)
+{
+	return str_eq(o->eeprom_verdict, "chip") || str_eq(o->eeprom_verdict, "emulated");
+}
+
 void sid_eval(const struct sid_in *in, struct sid_out *o)
 {
 	memset(o, 0, sizeof *o);
@@ -385,7 +400,7 @@ void sid_eval(const struct sid_in *in, struct sid_out *o)
 		const struct sid_board_row *b = &SID_BOARDS[o->board_row];
 		bool any = false;
 		for (u32 i = 0; i < b->nmodels; i++) {
-			bool fits = str_eq(o->eeprom_verdict, "not_measured") || str_eq(b->model_eeprom[i], "unknown") ||
+			bool fits = !eeprom_decided(o) || str_eq(b->model_eeprom[i], "unknown") ||
 				    str_eq(b->model_eeprom[i], o->eeprom_verdict);
 			if (!fits) continue;
 			u32 ml = (u32)strlen(b->models[i]);
@@ -403,8 +418,7 @@ static void jint(strbuf *sb, s32 v) { if (v < 0) sb_puts(sb, "null"); else sb_pu
 
 static bool model_fits(const struct sid_out *o, const struct sid_board_row *b, u32 i)
 {
-	return str_eq(o->eeprom_verdict, "not_measured") || str_eq(b->model_eeprom[i], "unknown") ||
-	       str_eq(b->model_eeprom[i], o->eeprom_verdict);
+	return !eeprom_decided(o) || str_eq(b->model_eeprom[i], "unknown") || str_eq(b->model_eeprom[i], o->eeprom_verdict);
 }
 
 /* a user value: printable ASCII only, at most 64 bytes (a firmware name), else null */
@@ -602,6 +616,9 @@ void sid_render_text(const struct sid_in *in, const struct sid_out *o, strbuf *s
 	sb_puts(sb, "EEPROM:  ");
 	if (str_eq(o->eeprom_verdict, "chip")) sb_puts(sb, "a physical EEPROM chip on the module");
 	else if (str_eq(o->eeprom_verdict, "emulated")) sb_puts(sb, "emulated by the SoC (no chip)");
+	else if (str_eq(o->eeprom_verdict, "undetermined"))
+		sb_puts(sb, "not decided: no chip answered the EEPROM check, but the module's settings hold no stored EEPROM image, as on a "
+			    "Nokia G-010S-P, whose chip that check does not always see; the emulated EEPROM is switched on");
 	else sb_puts(sb, "not measured");
 	if (str_eq(o->eeprom_basis, "boot_probe")) sb_puts(sb, " - from this boot's EEPROM check\n");
 	else if (str_eq(o->eeprom_basis, "a0_address")) sb_puts(sb, " - from the A0h address the EEPROM service started with\n");

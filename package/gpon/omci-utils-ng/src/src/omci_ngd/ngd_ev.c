@@ -264,6 +264,8 @@ static void ploam(struct ngd_ev *m, u64 now, u32 dir, const u8 *p)
 			info(n.info, "gem=%u power=%u", (c[9] >> 2) & 1u, c[9] & 3u);
 			n.ident_kind = NGD_IDENT_SN; n.ident_len = 8; memcpy(n.ident, c, 8);
 			memcpy(m->own_sn, c, 8);    /* our own: the reference for the downstream ones */
+			n.has_maker = 1;            /* TASKS #701: its maker code for the drop record */
+			memcpy(n.maker, c, 4);
 			m->has_own_sn = true;
 			break;
 		case 0x07:
@@ -282,6 +284,8 @@ static void ploam(struct ngd_ev *m, u64 now, u32 dir, const u8 *p)
 	/* ⛔ a downstream serial that is not this ONU's own belongs to a neighbour on the PON: not kept */
 	if (dir == NGD_DIR_DS && n.ident_kind == NGD_IDENT_SN) {
 		bool own = m->has_own_sn && memcmp(n.ident, m->own_sn, 8) == 0;
+		n.has_maker = 1;                       /* TASKS #701: the maker code alone outlives the serial (ngd_ev.h) */
+		memcpy(n.maker, n.ident, 4);
 		u32 l = (u32)strlen(n.info);
 		snprintf(n.info + l, NGD_EV_INFO - l, "%starget=%s", l ? " " : "", own ? "self" : m->has_own_sn ? "other" : "unknown");
 		if (!own) {
@@ -310,9 +314,14 @@ static void ploam(struct ngd_ev *m, u64 now, u32 dir, const u8 *p)
 		o->count = cnt;
 		return;
 	}
-	/* a run of the same direction + type is one entry: the latest decode, a count and the last time */
+	/* a run of the same direction + type is one entry: the latest decode, a count and the last time — but a downstream
+	 * serial-carrying message (Serial_Number_Mask, Assign_ONU-ID, Disable_Serial_Number) joins only a run with the SAME
+	 * decode and maker code (TASKS #701, W1097: the OLT assigning ONU-IDs to this ONU and to a neighbour back to back is
+	 * two facts — "re-ranged several ONUs" vs "kicked only us" — and a merged run kept only the last one's target) */
 	struct ngd_ev_pl *e = NEWEST(m, pl, pl_n, NGD_EV_PL_N);
-	if (e && e->dir == n.dir && e->id == n.id && e->count < 0xffffffffu) {
+	bool sn_msg = n.dir == NGD_DIR_DS && (n.id == 0x02u || n.id == 0x03u || n.id == 0x06u);
+	if (e && e->dir == n.dir && e->id == n.id && e->count < 0xffffffffu &&
+	    (!sn_msg || (str_eq(e->info, n.info) && e->has_maker == n.has_maker && !memcmp(e->maker, n.maker, 4)))) {
 		u64 t0 = e->t_ms;
 		u32 cnt = e->count + 1u;
 		if (!pl_same_decode(e, &n) && !(n.dir == NGD_DIR_US && n.id == 0x08u)) m->dirty = true;   /* a new decode: material */

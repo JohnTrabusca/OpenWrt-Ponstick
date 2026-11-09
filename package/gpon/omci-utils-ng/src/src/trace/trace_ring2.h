@@ -14,11 +14,10 @@
  * OMIO_TRACE_PATH (struct omio_trace, 64 KiB, native big-endian) is created by `omci_ngd --prepare` (temp + rename) and
  * mapped READ-WRITE shared by the library with the stats page's retry machinery (omio_entry.c try_map). Every OMCI
  * message both ways is written into one 64-byte slot: downstream = each event-fifo element with id 4 (after the kernel
- * filled the buffer), upstream = each send the driver accepted (rc >= 0), as it was sent (after the answer rules; flag
- * OMIO_TRF_CHANGED when the library rewrote it). Only the first OMIO_TRACE_MSG bytes are kept, AS THEY WERE, credentials
- * included, and the writer marks nothing (DECISIONS D38, user 2026-10-18: inside the unit nothing is hidden from its owner;
- * the ONE place that strips is the logger's export — so the credential rule below runs only where a recording is EXPORTED,
- * `omci_trace --mask`; until W815 the writer also flagged OMIO_TRF_SECRET on every message the rule marks, a second
+ * filled the buffer), upstream = each send the driver accepted (rc >= 0), as it was sent. Only the first OMIO_TRACE_MSG
+ * bytes are kept, AS THEY WERE, credentials included, and the writer marks nothing (DECISIONS D38, user 2026-10-18: inside
+ * the unit nothing is hidden from its owner; the ONE place that strips is the logger's export — so the credential rule
+ * below runs only where a recording is EXPORTED, `omci_trace --mask`; until W815 the writer also flagged OMIO_TRF_SECRET on every message the rule marks, a second
  * evaluation on the hot path nothing on the unit needed). ⛔ The file therefore holds credentials: never copy it off the
  * unit raw — export it through `omci_trace --mask`.
  * Writer (omio_trace_put): n = atomic fetch-and-increment of head; slot rec[n % OMIO_TRACE_SLOTS]; seq = 0, fence, the

@@ -200,7 +200,6 @@ bool omcid_swdl_path_ok(const char *path);
 #define OMCID_SWDL_CAPTURE_PART "/tmp/olt_fw/olt_image.part"     /* while it downloads */
 #define OMCID_SWDL_CAPTURE_FILE "/tmp/olt_fw/olt_image.bin"      /* the kept image: what LuCI downloads */
 #define OMCID_SWDL_STATE_PATH   "/etc/omci-ng/olt_fw.state"      /* the pretence (flash; written only at Activate / Commit) */
-#define OMCID_SWDL_MASK_PATH    "/var/run/omci-ng/olt_fw.instances"   /* the instances reporting an OLT image, for omci_ngd */
 /* TASKS #643 (W857): omcid's memory request to the logger before a capture (omng_yield.h: OMNG_YIELD_DIR "/omcid.req", written
  * through its temporary; the answer is read and removed) — RAM files in the logger's door, nothing else there */
 #define OMCID_YIELD_REQ  "/var/run/pon_watch.yield/omcid.req"

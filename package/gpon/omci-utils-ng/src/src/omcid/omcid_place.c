@@ -3,9 +3,11 @@
  *
  * OMCID-FIX(placement overlay): stock2 programs the GPE from the OLT's MIB alone; ours realises the overlay R2-R7 decide over it
  * (the recipe it replaces wrote the same changes INTO the MIB, where the OLT could read them).
- * One compile: read the OLT's view of the MIB into a small model (P, the bridge ports, the ext-VLAN MEs, the filters), decide
- * R2-R4, R6 and R7 into an overlay set, realise it (omcid_overlay_apply), then describe what results — the Service Map's model.
- * R1 is not decided here: bp_uni_core asks omcid_place_lan_owner on every write of a UNI-side bridge port.
+ * One compile: read the OLT's view of the MIB into a small model (P0, the bridge ports, the ext-VLAN MEs, the filters), choose
+ * the router point from the OLT's plan (plan_read / plan_choose, with the hysteresis: TASKS #696), decide R1-R7 into an overlay
+ * set, realise it (omcid_overlay_apply), re-run the chosen R1 port's update when another port holds the LAN, then describe what
+ * results — the Service Map's model. R1 is applied at once: bp_uni_core asks omcid_place_lan_owner on every write of a
+ * UNI-side bridge port, which answers with the last compile's choice.
  * Bounded static arrays throughout (the daemon has no heap); a MIB larger than a bound is placed as far as it fits and the
  * rest is listed as a conflict.
  */
@@ -17,6 +19,10 @@
 #include "omcid_mcast.h" /* W995 (G1): the multicast handlers' own state (the subscriber's LAN, the ACL rows) */
 #include "omcid_vlan.h"  /* W998 (G5): the ME 84 forward operation's table (omcid_tf_op_mask) */
 #include "omcid_equip.h" /* ... and the OMCC version's bit that picks it */
+#include "omcid_persona.h" /* TASKS #687: a persona's router point; TASKS #696: the default policy's store (R5) */
+#include "omcid_qos.h"     /* TASKS #696: the GEM port network CTP map (the hysteresis reads its GEM ports' counters) */
+#include "omcid_pm.h"
+#include "omcid_ubusapi.h" /* omcid_mib_origin: the touch of R1 runs under origin policy */
 #include <stdio.h>
 #include <string.h>
 
@@ -28,9 +34,15 @@
 #define PL_LOCAL_P171 0xF000u
 #define PL_LOCAL_M171 0xF001u
 #define PL_LOCAL_R6   0xF010u
+#define PL_HOSTS      12u       /* R8's IP-host VIDs (a router port's ME 84 holds 12 VIDs at most) */
 
 struct pl_port { u16 me, bridge, ptr; u8 pn, tp; };
 struct pl_ev { u16 me, ptr; u8 assoc; };
+/* TASKS #696: one of the OLT's UNI-side bridge ports — a point of the plan. kind: AT = on a point of the module that is realised
+ * on the LAN P0 is (R1 can bind it as it is) · RE = on another point the module has (another LAN, or a VEIP id the MIB lacks
+ * that resolves to the module's only VEIP: R2 re-points it) · ROUTE = on a point the module lacks (R5 routes its bridge) */
+enum { PK_AT = 1, PK_RE, PK_ROUTE };
+struct pl_cand { u16 me, bridge, cls, inst; u8 kind, svc; };
 
 static struct omcid_pl_map g_map;
 static struct omcid_ov_set g_want;
@@ -41,6 +53,8 @@ void omcid_place_reset(void)
 {
 	memset(&g_map, 0, sizeof g_map);
 	g_map.mgmt_delivered = -1;
+	g_map.ut.vid = OMCID_PL_VID_NULL;
+	g_map.ut.pcp = -1;
 	g_map.untag_st.carried = g_map.mgmt_st.carried = -1;
 	for (u32 i = 0; i < OMCID_INTENT_TR_MAX; i++)
 		g_map.tr_st[i].carried = -1;
@@ -92,13 +106,43 @@ static struct me *olt_find(struct mib *mib, u16 cls, u16 inst)
 	return omcid_overlay_is_local(cls, inst) ? NULL : mib_me_find(mib, cls, inst);
 }
 
+/* P0, the module's OWN point (the head comment): where the router point is when the OLT's plan names none of the module's points
+ * — the VEIP first, else the PPTP, unless the running persona names its class (TASKS #687, omcid_persona.h: an HGU persona's
+ * MIB holds BOTH, and its VEIP is the OEM router's internal port, a sink here): then that class's first instance when the MIB has
+ * one. It also breaks a tie between two of the plan's points, and is where R2 / R3 / R5 realise the LAN. -> the ME, *cls */
+static struct me *p_default(struct mib *mib, u16 *cls)
+{
+	struct me *me;
+	u16 pr = omcid_persona_router();
+	if (pr && (me = olt_next(mib, pr, NULL)) != NULL) {
+		*cls = pr;
+		return me;
+	}
+	if ((me = olt_next(mib, 329, NULL)) != NULL) {
+		*cls = 329;
+		return me;
+	}
+	if ((me = olt_next(mib, 11, NULL)) != NULL) {
+		*cls = 11;
+		return me;
+	}
+	return NULL;
+}
+
 /* ---- the model of one compile ---- */
 static struct {
 	struct mib *mib;
 	struct omci_ctx *ctx;              /* the compile's (W998: the LAN map is per context; mib->ctx is set only inside a handler) */
 	u16 p_cls, p_inst;
 	u8  p_tp, p_assoc;                 /* ME 47 TP type / ME 171 association type naming P */
-	bool has_p;
+	bool has_p;                        /* the module has a point of its own (P0): nothing is placed without one */
+	u16 p0_cls, p0_inst;               /* P0 (p_default) */
+	/* TASKS #696: the plan's points (the OLT's UNI-side ports) and the choice */
+	u32 ncand;
+	struct pl_cand cand[PL_PORTS];
+	const struct pl_cand *pick;        /* the point the LAN follows (NULL: none of the OLT's) */
+	u8  src;                           /* OMCID_PL_SRC_* */
+	bool held;                         /* the choice was kept: traffic has passed on it */
 	u32 nport;
 	struct pl_port port[PL_PORTS];
 	u32 nev;
@@ -119,6 +163,13 @@ static struct {
 	struct omcid_ov *r6e[PL_PORTS];    /* ... its want (its note names the translation, or how many it holds) */
 	u8  r6n[PL_PORTS];
 	u16 mgmt_port, mgmt_ev;            /* W1010: the management VLAN's LOCAL ME 47 / ME 171 (0 = not placed) */
+	/* W1090: P's rows as the OLT made them (before any of the overlay's: the Service Map's plan.olt) */
+	u32 nrow0;
+	u8  row0[PL_ROWS][16];
+	/* TASKS #717 (W1123): R8's IP-host arm — the VIDs the OLT ends at the ONT's own IP host in P's bridge (host_read), each
+	 * with that IP-host port, the ANI port that carries it and why it is kept on the module (HK_PASS: passed to the router) */
+	u32 nhost;
+	struct pl_host { u16 vid, port, ani; u8 kept; } host[PL_HOSTS];
 } M;
 
 static void conflict(u8 rule, const char *fmt, ...) ATTR_PRINTF(2, 3);
@@ -335,23 +386,27 @@ bool omcid_place_row_tvlan(const struct omcid_vid_map *m, u8 row[16])
 }
 
 /* ---- the model ---- */
+/* P (and the TP type / association type that name it) */
+static void p_set(u16 cls, u16 inst)
+{
+	M.p_cls = cls;
+	M.p_inst = inst;
+	M.p_tp = cls == 329 ? 11 : 1;
+	M.p_assoc = cls == 329 ? 10 : 2;
+}
+
 static void model_read(struct mib *mib)
 {
 	struct me *me;
+	u16 pc = 0;
 	memset(&M, 0, sizeof M);
 	M.mib = mib;
-	if ((me = olt_next(mib, 329, NULL)) != NULL) {
+	if ((me = p_default(mib, &pc)) != NULL) {
 		M.has_p = true;
-		M.p_cls = 329;
-		M.p_inst = me->instance;
-		M.p_tp = 11;
-		M.p_assoc = 10;
-	} else if ((me = olt_next(mib, 11, NULL)) != NULL) {
-		M.has_p = true;
-		M.p_cls = 11;
-		M.p_inst = me->instance;
-		M.p_tp = 1;
-		M.p_assoc = 2;
+		M.p0_cls = pc;
+		M.p0_inst = me->instance;
+		p_set(pc, me->instance);   /* until the plan is read (plan_choose) */
+		M.src = OMCID_PL_SRC_MODULE;   /* (no bridge yet: the plan is not read) */
 	}
 	for (me = olt_next(mib, 47, NULL); me; me = olt_next(mib, 47, me)) {
 		struct pl_port *p;
@@ -403,70 +458,231 @@ static u8 span_of(u16 bridge)
 	return b ? (u8)olt_num(b, 1) : 0;
 }
 
-/* R1-R3: which bridge port is the LAN's */
-/* R2's candidate (r2_candidate; R4's is the same test, ev_uni_side): a port on a UNI-side point the module HAS (G.988: a TP
- * pointer names an existing ME) — a PPTP UNI that exists, or a VEIP (one the module lacks too, when it has exactly one: TASKS
- * #665's case). A port on a PPTP the module lacks (an ALCL OLT's UNI-2..4 bridges; anime4000's UNI-1 port on a prx126 layout,
- * whose PPTP is 0x0e01) cannot be realised by stock2 either (its map misses) and is not re-pointed: re-pointing it while the OLT
- * is still building the line (a compile between bursts) moved the router's LAN into that bridge until the OLT's own VEIP port
- * came (anime4000 10-16 / 10-26) */
+/* ---- R1-R3, R5: which bridge port is the LAN's ---- */
+static u8 gems_of(const struct pl_port *p, struct omcid_pl_gem *gem, u8 max);
+/* does the module have the UNI-side point (cls, ptr)? G.988: a TP pointer names an existing ME — a PPTP UNI that exists, or a
+ * VEIP (one the module lacks too when it has exactly one and P0 is its VEIP: TASKS #665's case, omcid_place_veip_fallback) */
 static bool uni_point_has(u16 cls, u16 ptr, u16 self)
 {
 	u16 v;
 	if (cls == 11)
 		return olt_find(M.mib, 11, ptr) != NULL;
 	if (cls == 329)
-		return olt_find(M.mib, 329, ptr) != NULL || (M.p_cls == 329 && omcid_place_veip_fallback(M.mib, self, ptr, &v));
+		return olt_find(M.mib, 329, ptr) != NULL || (M.p0_cls == 329 && omcid_place_veip_fallback(M.mib, self, ptr, &v));
 	return false;
 }
 
+/* R2's / R4's test: a port on a UNI-side point the module has */
 static bool r2_candidate(const struct pl_port *p)
 {
 	return p->tp == 1 ? uni_point_has(11, p->ptr, 0xffffu) : p->tp == 11 && uni_point_has(329, p->ptr, 0xffffu);
 }
 
+/* the LAN a point of the module is realised on (its PPTP UNI map / VEIP map): false = the module lacks it, or it maps none */
+static bool point_lan(u16 cls, u16 inst, u32 *lan)
+{
+	struct omci_ctx *c = M.ctx ? M.ctx : M.mib->ctx;
+	if (!olt_find(M.mib, cls, inst))
+		return false;
+	return cls == 11 ? c && omci_map_index_get(c, OMCI_MAP_PPTPETHUNI, inst, lan) == OMCI_API_SUCCESS :
+	       omcid_uni_map_index_get(OMCID_UNI_MAP_VEIP, inst, lan) == OMCI_API_SUCCESS;
+}
+
+/* is a downstream broadcast GEM port behind an ANI-side port (GEM IW TP interworking option 6)? */
+static bool port_bcast(const struct pl_port *q)
+{
+	struct me *gi = q->tp == 5 ? olt_find(M.mib, 266, q->ptr) : NULL;
+	return gi && olt_num(gi, 2) == 6;
+}
+
+/* the OLT's unicast services on a bridge: its ANI-side ports on a mapper or a GEM IW TP with a GEM port behind them (a downstream
+ * broadcast GEM and multicast excluded) — the Service Map's unicast services of that bridge */
+static u8 bridge_unicast(u16 bridge)
+{
+	struct omcid_pl_gem g[OMCID_PL_GEMS];
+	u32 n = 0;
+	for (u32 i = 0; i < M.nport; i++) {
+		const struct pl_port *q = &M.port[i];
+		if (q->bridge != bridge || (q->tp != 3 && q->tp != 5) || omcid_overlay_is_local(47, q->me) || port_bcast(q))
+			continue;
+		if (gems_of(q, g, OMCID_PL_GEMS))
+			n++;
+	}
+	return n > 255u ? 255u : (u8)n;
+}
+
+/* TASKS #696: the plan's points — every UNI-side bridge port of the OLT's, its kind and its bridge's unicast services */
+static void plan_read(void)
+{
+	u32 p0lan = 0xffffffffu;
+	bool p0map = M.has_p && point_lan(M.p0_cls, M.p0_inst, &p0lan);
+	M.ncand = 0;
+	for (u32 i = 0; i < M.nport && M.ncand < PL_PORTS; i++) {
+		const struct pl_port *p = &M.port[i];
+		struct pl_cand *c;
+		u32 lan;
+		if (!uni_side(p->tp) || omcid_overlay_is_local(47, p->me))
+			continue;
+		c = &M.cand[M.ncand++];
+		c->me = p->me;
+		c->bridge = p->bridge;
+		c->cls = p->tp == 1 ? 11 : 329;
+		c->inst = p->ptr;
+		c->svc = bridge_unicast(p->bridge);
+		c->kind = p0map && point_lan(c->cls, c->inst, &lan) && lan == p0lan ? PK_AT : r2_candidate(p) ? PK_RE : PK_ROUTE;
+	}
+}
+
+/* the order of two of the plan's points: more services (W1089's identity-only replay: anime4000 10-16 / 10-26 put 3 on the VEIP
+ * the module lacks, 2 on its PPTP — the VEIP bridge carries the internet the line uses); then the module's own point on P0's LAN
+ * (AT), another of its points (RE), one it lacks (ROUTE: plan_choose falls back to the module's points when P0's VLAN slot is
+ * the OLT's); P0 itself; the lower bridge-port id */
+static bool cand_better(const struct pl_cand *a, const struct pl_cand *b)
+{
+	if (a->svc != b->svc)
+		return a->svc > b->svc;
+	if (a->kind != b->kind)
+		return a->kind < b->kind;
+	if ((a->cls == M.p0_cls && a->inst == M.p0_inst) != (b->cls == M.p0_cls && b->inst == M.p0_inst))
+		return a->cls == M.p0_cls && a->inst == M.p0_inst;
+	return a->me < b->me;
+}
+
+/* R5's condition: P0's LAN holds no ext-VLAN of the OLT's (a ME 171 / 78 bound to it keeps the slot the routed VLAN operation
+ * needs, and its rows are that other UNI's): the slot free, or held by the overlay's own ME 171 */
+static bool route_slot_free(u32 *key)
+{
+	u32 lan = 0;
+	*key = 0;
+	if (!point_lan(M.p0_cls, M.p0_inst, &lan))
+		return false;
+	return !omcid_ev_lan_held(lan, key) || omcid_overlay_is_local((u16)(*key >> 16), (u16)*key);
+}
+
+/* ---- TASKS #696: the choice and its hysteresis ---- */
+/* what the last compile of this MIB chose: the LAN owner R1 answers for, and the choice the hysteresis keeps */
+static struct {
+	bool valid;
+	u32 gen;
+	bool has_owner;
+	u16 owner;                         /* the LAN port it named (the OLT's, or a LOCAL one) */
+	bool has_pick;
+	u16 pick, bridge;                  /* the plan's point it followed: the OLT's UNI-side port and its bridge */
+	bool traffic;                      /* traffic has passed on that bridge's services (sticky for this choice) */
+} g_dec;
+static struct { bool any; u32 gen; u16 bp; } g_bound;   /* the port that last wrote the LAN port's own row */
+
+/* has traffic passed on a bridge's unicast services? Their GEM ports' frame counters, both ways, the current and the previous
+ * interval (read, never cleared: reset 0). The compile's only driver read, made only when a later plan would move a choice */
+static bool bridge_traffic(u16 bridge)
+{
+	struct omci_ctx *c = M.ctx ? M.ctx : M.mib->ctx;
+	struct omcid_pl_gem g[OMCID_PL_GEMS];
+	if (!c)
+		return false;
+	for (u32 i = 0; i < M.nport; i++) {
+		const struct pl_port *q = &M.port[i];
+		u8 n;
+		if (q->bridge != bridge || (q->tp != 3 && q->tp != 5) || omcid_overlay_is_local(47, q->me) || port_bcast(q))
+			continue;
+		n = gems_of(q, g, OMCID_PL_GEMS);
+		for (u8 k = 0; k < n; k++) {
+			u32 v = 0;
+			if (omci_qos_map_index_get(c, QOS_MAP_GEMCTP, g[k].ctp, &v) != OMCI_API_SUCCESS)
+				continue;
+			for (int cur = 1; cur >= 0; cur--) {
+				u64 tx = 0, rx = 0;
+				if (omci_api_gem_port_pmhd_cnt_get(c, v & 0xffffu, false, cur != 0, &tx, &rx, NULL, NULL, NULL) == 0 &&
+				    (tx || rx))
+					return true;
+			}
+		}
+	}
+	return false;
+}
+
+static void plan_choose(void)
+{
+	const struct pl_cand *best = NULL;
+	u32 key;
+	M.pick = NULL;
+	M.held = false;
+	for (u32 i = 0; i < M.ncand; i++)
+		if (!best || cand_better(&M.cand[i], best))
+			best = &M.cand[i];
+	if (best && best->svc && best->kind == PK_ROUTE && !route_slot_free(&key)) {
+		conflict(5, "the OLT's services on %s 0x%04x (bridge 0x%04x) are not routed to the router point: its VLAN operation "
+			 "slot is held by ME %u 0x%04x", best->cls == 329 ? "VEIP" : "UNI", (unsigned)best->inst,
+			 (unsigned)best->bridge, (unsigned)(key >> 16), (unsigned)(key & 0xffffu));
+		best = NULL;
+		for (u32 i = 0; i < M.ncand; i++)   /* the best of the module's own points */
+			if (M.cand[i].kind != PK_ROUTE && (!best || cand_better(&M.cand[i], best)))
+				best = &M.cand[i];
+	}
+	if (best && !best->svc && best->kind == PK_ROUTE)
+		best = NULL;   /* only points the module lacks, none with a service: the OLT is building its line its own way */
+	/* the hysteresis: a choice traffic has passed on is kept while its port and its services are there */
+	if (g_dec.valid && g_dec.gen == M.mib->gen && g_dec.has_pick && (!best || best->me != g_dec.pick)) {
+		const struct pl_cand *prev = NULL;
+		for (u32 i = 0; i < M.ncand && !prev; i++)
+			if (M.cand[i].me == g_dec.pick && M.cand[i].bridge == g_dec.bridge && M.cand[i].svc)
+				prev = &M.cand[i];
+		if (prev && (prev->kind != PK_ROUTE || route_slot_free(&key)) && (g_dec.traffic || bridge_traffic(prev->bridge))) {
+			g_dec.traffic = true;
+			best = prev;
+			M.held = true;
+		}
+	}
+	M.pick = best;
+	if (best && best->kind == PK_AT)
+		p_set(best->cls, best->inst);
+	else if (M.has_p)
+		p_set(M.p0_cls, M.p0_inst);
+	M.src = best && best->svc ? (best->kind == PK_AT ? OMCID_PL_SRC_PLAN : OMCID_PL_SRC_ROUTED) : OMCID_PL_SRC_MODULE;
+}
+
 static void place_lan(void)
 {
-	const struct pl_port *own = NULL, *uni = NULL;
-	bool any_uni = false;
-	for (u32 i = 0; i < M.nport; i++) {
-		const struct pl_port *p = &M.port[i];
-		if (p->tp == M.p_tp && p->ptr == M.p_inst && !own)
-			own = p;
-		any_uni = any_uni || uni_side(p->tp);
-		if (r2_candidate(p) && !uni)
-			uni = p;
-	}
-	if (own) {
+	const struct pl_cand *c = M.pick;
+	if (c && c->kind == PK_AT) {
 		M.has_lan = true;
-		M.lan_me = own->me;
-		M.lan_bridge = own->bridge;
+		M.lan_me = c->me;
+		M.lan_bridge = c->bridge;
 		M.lan_rule = 1;
 		return;
 	}
-	if (uni) {
+	if (c && c->kind == PK_RE) {
+		/* R2: the port is realised at P (ME 47 attrs 3 / 4); its own point is the module's, so the OLT's value stays
+		 * realisable when the override goes */
 		u8 v[2] = { (u8)(M.p_inst >> 8), (u8)M.p_inst };
 		char note[OMCID_OV_NOTE];
-		snprintf(note, sizeof note, "bridge port 0x%04x (TP type %u -> 0x%04x) placed at the router point", (unsigned)uni->me,
-			 (unsigned)uni->tp, (unsigned)uni->ptr);
-		want_attr(2, 47, uni->me, 3, &M.p_tp, 1, note);
-		want_attr(2, 47, uni->me, 4, v, 2, note);
+		snprintf(note, sizeof note, "bridge port 0x%04x (TP %s 0x%04x) placed at the router point", (unsigned)c->me,
+			 c->cls == 329 ? "VEIP" : "PPTP", (unsigned)c->inst);
+		want_attr(2, 47, c->me, 3, &M.p_tp, 1, note);
+		want_attr(2, 47, c->me, 4, v, 2, note);
 		M.has_lan = true;
-		M.lan_me = uni->me;
-		M.lan_bridge = uni->bridge;
+		M.lan_me = c->me;
+		M.lan_bridge = c->bridge;
 		M.lan_rule = 2;
 		return;
 	}
-	/* R3: no port on a UNI-side point at all — ours, in the bridge that carries the ANI ports (the most of them). (The OLT made
-	 * a UNI-side port, on a point the module lacks: it is building the line its own way — nothing placed) */
-	if (any_uni)
+	/* R3: no port on a UNI-side point at all — ours, in the bridge that carries the ANI ports (the most of them). R5: the OLT's
+	 * services are on a point the module lacks — ours, in that point's bridge (the OLT's own port there is never realised: its
+	 * TP names no ME). The OLT made UNI-side ports only on points the module lacks, none with a service: it is building the
+	 * line its own way — nothing placed */
+	if (!c && M.ncand)
 		return;
 	{
 		u16 best = 0;
 		u32 bestn = 0;
 		u16 id;
+		u8 rule = c ? 5 : 3;
 		struct omcid_ov *e;
-		for (struct me *b = olt_next(M.mib, 45, NULL); b; b = olt_next(M.mib, 45, b)) {
+		if (c) {
+			best = c->bridge;
+			bestn = c->svc;
+		}
+		for (struct me *b = c ? NULL : olt_next(M.mib, 45, NULL); b; b = olt_next(M.mib, 45, b)) {
 			u32 n = 0;
 			for (u32 i = 0; i < M.nport; i++)
 				if (M.port[i].bridge == b->instance && ani_side(M.port[i].tp))
@@ -480,14 +696,19 @@ static void place_lan(void)
 			return;
 		id = local_id(47, PL_LOCAL_R3, (u32)M.p_tp << 16 | best);
 		if (!id) {
-			conflict(3, "no free LOCAL ME 47 id: the router point gets no bridge port");
+			conflict(rule, "no free LOCAL ME 47 id: the router point gets no bridge port");
 			return;
 		}
 		{
 			u8 pn = bridge_max_pn(best);
+			char note[OMCID_OV_NOTE];
 			pn = pn >= 255 ? 255 : (u8)(pn + 1u);
-			e = want_local(3, 47, id, (u32)M.p_tp << 16 | best,
-				       "the router point's bridge port (the OLT made none on a UNI-side point)");
+			if (c)
+				snprintf(note, sizeof note, "the router point's bridge port (the OLT's services are on %s 0x%04x)",
+					 c->cls == 329 ? "VEIP" : "UNI", (unsigned)c->inst);
+			else
+				snprintf(note, sizeof note, "the router point's bridge port (the OLT made none on a UNI-side point)");
+			e = want_local(rule, 47, id, (u32)M.p_tp << 16 | best, note);
 			img_port(e, best, pn, M.p_tp, M.p_inst, span_of(best));
 			/* (the port is in the model from here: a later LOCAL port numbers after it) */
 			if (M.nport < PL_PORTS) {
@@ -502,7 +723,7 @@ static void place_lan(void)
 		M.has_lan = true;
 		M.lan_me = id;
 		M.lan_bridge = best;
-		M.lan_rule = 3;
+		M.lan_rule = rule;
 	}
 }
 
@@ -580,6 +801,8 @@ static void rows_read(void)
 		M.row_rule[M.nrow] = 0;
 		M.nrow++;
 	}
+	memcpy(M.row0, M.row, sizeof M.row0);
+	M.nrow0 = M.nrow;
 }
 
 static bool row_held(const u8 *row)
@@ -617,29 +840,45 @@ static bool p_lan(u32 *lan)
 }
 
 /* W1010: the PVID and every translation pair were not placed, for one reason: each one's plain `why` (the Service Map's
- * local.untag.why / tvlan[].why; conflicts[] keeps the engineer's text) */
-static void intent_why(const struct omcid_intent *in, const char *fmt, ...) ATTR_PRINTF(2, 3);
-static void intent_why(const struct omcid_intent *in, const char *fmt, ...)
+ * local.untag.why / tvlan[].why; conflicts[] keeps the engineer's text) and, TASKS #732, its code (`reason`: OMCID_PL_R_*) */
+static void intent_why(const struct omcid_intent *in, const char *reason, const char *fmt, ...) ATTR_PRINTF(3, 4);
+static void intent_why(const struct omcid_intent *in, const char *reason, const char *fmt, ...)
 {
 	char b[sizeof g_map.untag_st.why];
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(b, sizeof b, fmt, ap);
 	va_end(ap);
-	if (in->has_untag)
+	if (in->has_untag) {
 		snprintf(g_map.untag_st.why, sizeof g_map.untag_st.why, "%s", b);
-	for (u32 i = 0; i < in->n_tr && i < OMCID_INTENT_TR_MAX; i++)
+		g_map.untag_st.reason = reason;
+	}
+	for (u32 i = 0; i < in->n_tr && i < OMCID_INTENT_TR_MAX; i++) {
 		snprintf(g_map.tr_st[i].why, sizeof g_map.tr_st[i].why, "%s", b);
+		g_map.tr_st[i].reason = reason;
+	}
+}
+
+/* a local setting's state: its code and its sentence together (TASKS #732) */
+static void st_why(struct omcid_pl_local *st, const char *reason, const char *fmt, ...) ATTR_PRINTF(3, 4);
+static void st_why(struct omcid_pl_local *st, const char *reason, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(st->why, sizeof st->why, fmt, ap);
+	va_end(ap);
+	st->reason = reason;
 }
 
 /* ... and the management VLAN's */
-static void mgmt_why(const char *fmt, ...) ATTR_PRINTF(1, 2);
-static void mgmt_why(const char *fmt, ...)
+static void mgmt_why(const char *reason, const char *fmt, ...) ATTR_PRINTF(2, 3);
+static void mgmt_why(const char *reason, const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(g_map.mgmt_st.why, sizeof g_map.mgmt_st.why, fmt, ap);
 	va_end(ap);
+	g_map.mgmt_st.reason = reason;
 }
 
 /* the three rows a ME 171 holds from its create (G.988 9.3.13: untagged / single- / double-tagged frames, no treatment — the
@@ -650,12 +889,284 @@ static const u8 pl_defaults[3][16] = {
 	{ 0xe8, 0, 0, 0, 0xe8, 0, 0, 0, 0, 0x0f, 0, 0, 0, 0x0f, 0, 0 },
 };
 
+/* R5: the ME 171 the OLT associated with the routed point (association 2 / 10 to it, or 0 to its bridge port) — in the MIB,
+ * or (a Create the module refused: its TP names no ME) in the default policy's store; NULL = none */
+static bool route_ev_names(const struct me *e, const struct pl_cand *c)
+{
+	u8 as = (u8)olt_num(e, 1);
+	u16 ptr = (u16)olt_num(e, 7);
+	return (as == (c->cls == 329 ? 10 : 2) && ptr == c->inst) || (as == 0 && ptr == c->me);
+}
+
+static const struct me *route_ev(const struct pl_cand *c, bool *stored)
+{
+	const struct me *e;
+	*stored = false;
+	for (struct me *m = olt_next(M.mib, 171, NULL); m; m = olt_next(M.mib, 171, m))
+		if (route_ev_names(m, c))
+			return m;
+	for (e = omcid_accept_created_next(171, NULL); e; e = omcid_accept_created_next(171, e))
+		if (route_ev_names(e, c)) {
+			*stored = true;
+			return e;
+		}
+	return NULL;
+}
+
+/* R5: the routed point's VLAN operation, realised at the router point — a LOCAL ME 171 at P (its association and pointer P's)
+ * with the OLT's TPIDs, downstream mode, DSCP map and rows. The rows: the MIB's as the OLT programmed them; the store's in
+ * arrival order with the table's own semantics (a later row of the same filter replaces the earlier one, a delete row removes
+ * it). The OLT's ME stays as it is (unrealised: its TP names no ME); it reads nothing of ours */
+static void place_route_ev(void)
+{
+	static u8 rows[PL_ROWS][16];
+	const struct me *src;
+	struct omcid_ov *e;
+	char note[OMCID_OV_NOTE];
+	u8 b[24];
+	u32 n = 0;
+	bool stored;
+	u16 id;
+	if (!M.pick || M.lan_rule != 5)
+		return;
+	if (!(src = route_ev(M.pick, &stored)))
+		return;   /* the OLT made no VLAN operation there: frames cross P unchanged (R7 may still place the intent's) */
+	id = local_id(171, PL_LOCAL_P171, (u32)M.p_assoc << 16 | M.p_inst);
+	if (!id) {
+		conflict(5, "no free LOCAL ME 171 id: the VLAN operation of %s 0x%04x is not realised at the router point",
+			 M.pick->cls == 329 ? "VEIP" : "UNI", (unsigned)M.pick->inst);
+		return;
+	}
+	snprintf(note, sizeof note, "the VLAN operation of %s 0x%04x (ME 171 0x%04x) at the router point",
+		 M.pick->cls == 329 ? "VEIP" : "UNI", (unsigned)M.pick->inst, (unsigned)src->instance);
+	e = want_local(5, 171, id, (u32)M.p_assoc << 16 | M.p_inst, note);
+	img_set(e, 1, M.p_assoc);
+	img_set(e, 7, M.p_inst);
+	olt_bytes(src, 3, b, 2);
+	want_attr(5, 171, id, 3, b, 2, note);
+	olt_bytes(src, 4, b, 2);
+	want_attr(5, 171, id, 4, b, 2, note);
+	olt_bytes(src, 5, b, 1);
+	want_attr(5, 171, id, 5, b, 1, note);
+	if (attr_of(src->cls, 8)) {
+		olt_bytes(src, 8, b, 24);
+		want_attr(5, 171, id, 8, b, 24, note);
+	}
+	if (!stored) {
+		n = omcid_ev_olt_rows(src->instance, rows, PL_ROWS);
+	} else {
+		const u8 *r;
+		u32 len;
+		for (u32 i = 0; (r = omcid_accept_row_at(src, 6, i, &len)) != NULL; i++) {
+			u32 k = 0;
+			if (len != 16)
+				continue;
+			while (k < n && omcid_ev_row_key_cmp(rows[k], r))
+				k++;
+			if (omcid_ev_row_is_delete(r)) {
+				if (k < n) {
+					memmove(rows[k], rows[k + 1], (n - k - 1u) * 16u);
+					n--;
+				}
+			} else if (k < n) {
+				memcpy(rows[k], r, 16);
+			} else if (n < PL_ROWS) {
+				memcpy(rows[n++], r, 16);
+			}
+		}
+	}
+	M.has_p171 = true;
+	M.p171 = id;
+	M.p171_local = true;
+	M.nrow = 0;
+	for (u32 d = 0; d < 3; d++)
+		row_model(pl_defaults[d], 0);
+	for (u32 i = 0; i < n; i++) {
+		struct omcid_ev_fields f;
+		if (!row_held(rows[i]))
+			want_row(5, id, rows[i], note);
+		row_model(rows[i], 0);
+		omcid_ev_row_decode(rows[i], &f);
+		if (f.pad)
+			unknown(171, src->instance, "row padding", f.pad);   /* R6's per-port binding is not made on a routed copy */
+	}
+	memcpy(M.row0, M.row, sizeof M.row0);   /* (the OLT's own operation for that point: the map's plan.olt) */
+	M.nrow0 = M.nrow;
+}
+
+/* ---- W1090 (TASKS #692): what P's rows do to one router frame ---- */
+static bool port_takes(u16 me47, u16 t);
+static bool port_takes_v(u16 me47, s32 t);
+static u8 filter_of(u16 me47, u16 *vid, u8 max, bool *has);
+static bool rows_take(u16 vid, bool olt);
+static bool port_filter(u16 me47, u16 *v, u8 *n, u16 *mask, u8 *fl);
+static bool port_any(u16 me47);
+static u32 r6_takers(u16 t);
+static bool r6_bound(u16 me47);
+static bool host_vid(u16 v);
+static bool filter_now(u16 me47, u8 list[24], u8 *cnt, u8 *op);
+#define PL_OUT_UNTAGGED (-1)   /* leaves untagged */
+#define PL_OUT_DISCARD  (-2)
+#define PL_OUT_OTHER    (-3)   /* another shape (a second tag, a copied VID with no tag to copy) */
+/* the row of P's (M.row) a frame from the router takes: untagged (vid < 0) or single-tagged VID vid with priority 0, of
+ * Ethertype class ety (G.988 9.3.13: 0 any, 1 IPoE, 2 PPPoE, 3 ARP, 4 IPv6). The most specific filter first — a VID over any
+ * VID, a priority over any priority, an Ethertype over none — then the default row of its tag count. -1 = no row */
+static int row_take(s32 vid, u8 ety)
+{
+	int best = -1, bscore = -1, dflt = -1;
+	for (u32 r = 0; r < M.nrow; r++) {
+		struct omcid_ev_fields f;
+		int sc = 0;
+		omcid_ev_row_decode(M.row[r], &f);
+		if (f.f_o_prio != 15 || (f.f_ety && f.f_ety != ety))
+			continue;
+		if (vid < 0) {
+			if (f.f_i_prio != 15)
+				continue;
+			sc = f.f_ety ? 1 : 0;
+			if (!f.f_ety) {
+				dflt = (int)r;
+				continue;
+			}
+		} else {
+			if (f.f_i_prio == 15)
+				continue;
+			if (f.f_i_prio == 14) {
+				dflt = (int)r;
+				continue;
+			}
+			if (f.f_i_prio != 8 && f.f_i_prio != 0)
+				continue;
+			if (f.f_i_vid != 4096 && (s32)f.f_i_vid != vid)
+				continue;
+			sc = (f.f_i_vid != 4096 ? 4 : 0) + (f.f_i_prio != 8 ? 2 : 0) + (f.f_ety ? 1 : 0);
+		}
+		if (sc > bscore) {
+			bscore = sc;
+			best = (int)r;
+		}
+	}
+	return best >= 0 ? best : dflt;
+}
+
+/* what row r does to that frame: a VID, PL_OUT_UNTAGGED, PL_OUT_DISCARD or PL_OUT_OTHER */
+static s32 row_out(int r, s32 vid)
+{
+	struct omcid_ev_fields f;
+	if (r < 0)
+		return vid < 0 ? PL_OUT_UNTAGGED : vid;
+	omcid_ev_row_decode(M.row[r], &f);
+	if (f.t_remove == 3)
+		return PL_OUT_DISCARD;
+	if (f.t_o_prio != 15)
+		return PL_OUT_OTHER;
+	if (vid < 0)
+		return f.t_i_prio == 15 ? PL_OUT_UNTAGGED : f.t_i_vid < 4096 ? (s32)f.t_i_vid : PL_OUT_OTHER;
+	if (!f.t_remove)
+		return f.t_i_prio == 15 ? vid : PL_OUT_OTHER;
+	if (f.t_i_prio == 15)
+		return PL_OUT_UNTAGGED;
+	return f.t_i_vid < 4096 ? (s32)f.t_i_vid : f.t_i_vid == 4096 ? vid : PL_OUT_OTHER;
+}
+
+/* a unicast port of P's bridge (the OLT's mapper / GEM IW TP, not a downstream broadcast GEM, with a GEM port) */
+static bool unicast_port(const struct pl_port *q)
+{
+	struct omcid_pl_gem g[OMCID_PL_GEMS];
+	return q->bridge == M.lan_bridge && (q->tp == 3 || q->tp == 5) && !omcid_overlay_is_local(47, q->me) && !port_bcast(q) &&
+	       gems_of(q, g, OMCID_PL_GEMS) > 0;
+}
+
+/* does what the router point sends (ov: a VID, or untagged) reach a unicast service of P's bridge (P's own port admits it —
+ * its ME 84 sees the treated frame — and the service's port takes it)? */
+static bool svc_takes(s32 ov)
+{
+	if (ov == PL_OUT_DISCARD || ov == PL_OUT_OTHER || !port_takes_v(M.lan_me, ov))
+		return false;
+	for (u32 i = 0; i < M.nport; i++)
+		if (unicast_port(&M.port[i]) && port_takes_v(M.port[i].me, ov))
+			return true;
+	return false;
+}
+
+/* R9: P's untagged rule as the OLT made it reaches a service (the plain untagged row, or one for IPoE / PPPoE frames: what a
+ * router's DHCP / PPPoE request is); *ov = what the plain row sends the OLT */
+static bool untag_reaches(s32 *ov)
+{
+	static const u8 ety[3] = { 0, 1, 2 };
+	bool any = false;
+	*ov = row_out(row_take(-1, 0), -1);
+	for (u32 k = 0; k < 3; k++)
+		any = any || svc_takes(row_out(row_take(-1, ety[k]), -1));
+	return any;
+}
+
+/* an OLT ME 78 runs P's VLAN operation (place_intent_rows' test): the OLT's rule stands for the untagged frames too */
+static const struct me *p_me78(void)
+{
+	for (struct me *t = olt_next(M.mib, 78, NULL); t; t = olt_next(M.mib, 78, t)) {
+		u8 as = (u8)olt_num(t, 4);
+		u16 ptr = (u16)olt_num(t, 5);
+		if ((as == 10 && M.p_cls == 11 && ptr == M.p_inst) || (as == 11 && M.p_cls == 329 && ptr == M.p_inst) ||
+		    (as == 3 && M.has_lan && ptr == M.lan_me))
+			return t;
+	}
+	return NULL;
+}
+
+/* R9 (W1131, the user 2026-11-06: "We should deliver the traffic as the OLT requests unless we cannot do it physically
+ * because the hardware is not capable"): how the router's untagged frames are handled is REPORTED, never chosen — g_map.ut.
+ * The OLT's own handling of the router point stands — its ME 171 rows, its ME 78, the router port's VLAN filter (thaad's
+ * ME 84 on bridge port 0x0004: VLAN 10 by VID, untagged frames discarded, is an instruction, not "no rule"), or no VLAN
+ * operation at all (frames cross unchanged, the transparent bridge of an ONT with no rules); only the owner's uvlan changes it.
+ * (W1090's automatic choice — one candidate VLAN, or a passive trial between several — gave thaad's tagged VLAN 10 to the
+ * router's untagged frames on r677 and stripped the tag downstream: tester message 2026-11-06) */
+static void place_untag_choice(const struct omcid_intent *in)
+{
+	struct omcid_pl_untag *u = &g_map.ut;
+	const struct me *t78;
+	s32 ov = OMCID_PL_VID_NULL;
+	bool reach;
+	u->source = OMCID_PL_UT_NONE;
+	u->vid = OMCID_PL_VID_NULL;
+	u->pcp = -1;
+	if (!M.has_lan) {
+		snprintf(u->why, sizeof u->why, "the router's port is on no bridge of the OLT's yet");
+		return;
+	}
+	if (!M.has_p171 && (t78 = p_me78()) != NULL) {
+		u->source = OMCID_PL_UT_OLT;
+		snprintf(u->why, sizeof u->why, "the OLT sets the router port's VLAN handling with the older VLAN tagging ME 78 (0x%04x)",
+			 (unsigned)t78->instance);
+		return;
+	}
+	if (in->has_untag) {
+		u->source = OMCID_PL_UT_OWNER;
+		u->vid = in->untag.to_pcp == 15 ? OMCID_PL_VID_UNTAGGED : (s32)in->untag.to_vid;
+		u->pcp = in->untag.to_pcp == 15 ? -1 : in->untag.to_pcp;
+		snprintf(u->why, sizeof u->why, "the PVID setting decides");
+		return;
+	}
+	reach = !M.has_p171 ? svc_takes(PL_OUT_UNTAGGED) : untag_reaches(&ov);
+	if (!M.has_p171)
+		ov = PL_OUT_UNTAGGED;
+	u->source = OMCID_PL_UT_OLT;
+	u->vid = ov >= 0 || ov == PL_OUT_UNTAGGED ? ov : OMCID_PL_VID_NULL;
+	if (reach)
+		snprintf(u->why, sizeof u->why, "the OLT's own rule for untagged frames reaches a service");
+	else if (!M.has_p171)
+		snprintf(u->why, sizeof u->why, "no VLAN operation at the router's port: untagged frames cross unchanged, and no service "
+			 "of the OLT's takes them; the OLT's VLANs reach the router as it sent them");
+	else
+		snprintf(u->why, sizeof u->why, "as the OLT set up the router's port: its rule for untagged frames reaches no service; "
+			 "the OLT's VLANs reach the router as it sent them");
+}
+
 /* R7: the intent's rows at P (a LOCAL ME 171 at P when the OLT made none) */
 static void place_intent_rows(const struct omcid_intent *in)
 {
 	u8 row[16];
-	bool any = in->has_untag || in->n_tr;
-	if (!any)
+	if (!in->has_untag && !in->n_tr)
 		return;
 	if (!M.has_p171) {
 		u16 id;
@@ -669,7 +1180,7 @@ static void place_intent_rows(const struct omcid_intent *in)
 			    (as == 3 && M.has_lan && ptr == M.lan_me)) {
 				conflict(7, "uvlan / tvlan not placed: the OLT sets the router point's VLAN operation with ME 78 0x%04x "
 					 "(G.988 9.3.12), whose rows stand", (unsigned)t->instance);
-				intent_why(in, "not in force: the OLT sets the VLAN handling of the router port with the older VLAN tagging "
+				intent_why(in, OMCID_PL_R_OLT_ME78, "not in force: the OLT sets the VLAN handling of the router port with the older VLAN tagging "
 					   "ME 78 (0x%04x), and the module keeps the OLT's rule there", (unsigned)t->instance);
 				return;
 			}
@@ -683,9 +1194,9 @@ static void place_intent_rows(const struct omcid_intent *in)
 			 * translation alternated in force / not in force with each OLT burst) */
 			if (p_lan(&lan) && omcid_ev_lan_held(lan, &key) &&
 			    !omcid_overlay_is_local((u16)(key / 65536u), (u16)(key % 65536u))) {
-				conflict(7, "uvlan / tvlan not placed: LAN %u's VLAN operation slot is held by ME %u 0x%04x", (unsigned)lan,
-					 (unsigned)(key / 65536u), (unsigned)(key % 65536u));
-				intent_why(in, "not in force: the VLAN handling of the router's port (LAN %u) is already taken by ME %u 0x%04x "
+				conflict(7, "uvlan / tvlan not placed: LAN %u's VLAN operation slot is held by ME %u 0x%04x",
+					 (unsigned)lan, (unsigned)(key / 65536u), (unsigned)(key % 65536u));
+				intent_why(in, OMCID_PL_R_LAN_SLOT_HELD, "not in force: the VLAN handling of the router's port (LAN %u) is already taken by ME %u 0x%04x "
 					   "of the OLT's", (unsigned)lan, (unsigned)(key / 65536u), (unsigned)(key % 65536u));
 				return;
 			}
@@ -695,7 +1206,7 @@ static void place_intent_rows(const struct omcid_intent *in)
 		static const u8 tpid[2] = { 0x81, 0x00 }, ds0 = 0;
 		if (!id) {
 			conflict(7, "no free LOCAL ME 171 id: uvlan / tvlan not placed");
-			intent_why(in, "not in force: the module has no free instance for its own VLAN rule");
+			intent_why(in, OMCID_PL_R_NO_LOCAL_ID, "not in force: the module has no free instance for its own VLAN rule");
 			return;
 		}
 		e = want_local(7, 171, id, (u32)M.p_assoc << 16 | M.p_inst,
@@ -734,6 +1245,176 @@ static void place_intent_rows(const struct omcid_intent *in)
 		}
 }
 
+/* R8 (Q13): the OLT's service VLANs no row of P's carries pass to the router as they are (omcid_place.h) */
+static void place_pass(const struct omcid_intent *in)
+{
+	s32 uv;
+	bool any_done = false;
+	if (!M.has_lan || !M.has_p171)
+		return;   /* no VLAN operation at P: frames cross it unchanged both ways already */
+	uv = row_out(row_take(-1, 0), -1);   /* what the router's untagged frames become (the OLT's or the owner's row) */
+	for (u32 i = 0; i < M.nport; i++) {
+		const struct pl_port *q = &M.port[i];
+		u16 v[12], mask;
+		u8 n, fl;
+		if (!unicast_port(q) || r6_bound(q->me))
+			continue;   /* (a port R6 put a LOCAL ME 171 behind drops every VID but its rows': nothing to pass to it) */
+		if (!port_filter(q->me, v, &n, &mask, &fl) || (fl & 0x80u) || !(mask & 0x0fffu) || !(fl & 0x20u)) {
+			/* a port that takes every VID (no filter; tagged frames passed; the VID not compared; negative filtering):
+			 * the row a tagged frame of a VID no explicit row names takes, if it discards, passes it instead */
+			int r = row_take(4095, 0);
+			u8 row[16];
+			char note[OMCID_OV_NOTE];
+			static const u8 pass[8] = { 0, 0x0f, 0, 0, 0, 0x0f, 0, 0 };
+			if (any_done || !port_any(q->me) || !port_any(M.lan_me) || r < 0 || row_out(r, 4095) != PL_OUT_DISCARD)
+				continue;
+			memcpy(row, M.row[r], 8);
+			memcpy(row + 8, pass, 8);
+			snprintf(note, sizeof note, "tagged frames pass to the router as they are (bridge port 0x%04x takes every VLAN)",
+				 (unsigned)q->me);
+			want_row(8, M.p171, row, note);
+			memcpy(M.row[r], row, 16);
+			M.row_rule[r] = 8;
+			any_done = true;
+			continue;
+		}
+		for (u8 k = 0; k < n; k++) {
+			struct omcid_vid_map m = { v[k], v[k], -1, -1 };
+			u8 row[16];
+			char note[OMCID_OV_NOTE];
+			s32 o;
+			/* (the owner's tvlan rows are placed already: rows_take sees their OLT side, row_take their router side) */
+			if (!port_takes(q->me, v[k]) || !port_takes(M.lan_me, v[k]) || v[k] == in->mgmt_vid || (s32)v[k] == uv ||
+			    rows_take(v[k], true))
+				continue;
+			o = row_out(row_take(v[k], 0), v[k]);
+			/* not passed (the service's plan.vids and its empty router side say so; conflicts[] is for what could not be
+			 * realised): a row (the default included) carries it already; two services take it — passed as it is it would go
+			 * up both (a duplicate upstream), only a row per GEM port (R6, from the OLT's padding) could steer it; a row of the
+			 * OLT's takes the router's VLAN of that number elsewhere */
+			if (o == (s32)v[k] || r6_takers(v[k]) > 1 || o >= 0)
+				continue;
+			if (!omcid_place_row_tvlan(&m, row))
+				continue;
+			snprintf(note, sizeof note, "VLAN %u passes to the router as it is (bridge port 0x%04x)", (unsigned)v[k],
+				 (unsigned)q->me);
+			if (!row_held(row))
+				want_row(8, M.p171, row, note);
+			row_model(row, 8);
+		}
+	}
+}
+
+/* ---- TASKS #717 (W1123): R8's IP-host arm (omcid_place.h) ---- */
+/* why a VID the OLT ends at the module's IP host is not passed to the router (the service's ip_host.kept; HK_PASS = passed) */
+enum { HK_PASS = 0, HK_MGMT, HK_ADDR, HK_DUP, HK_FILTER, HK_BRIDGE };
+static const char *const host_kept[] = { NULL, "mgmt_vlan", "olt_address", "two_services", "router_filter", "other_bridge" };
+
+/* the IP host an IP-host bridge port names (G.988 9.3.4, TP type 4: an IP host config data, ME 134 — or an IPv6 host config
+ * data, ME 347, when no ME 134 has that id) -> the ME (NULL: neither), *cls its class */
+static struct me *host_me(u16 ptr, u16 *cls)
+{
+	struct me *m = olt_find(M.mib, 134, ptr);
+	*cls = 134;
+	if (!m && (m = olt_find(M.mib, 347, ptr)) != NULL)
+		*cls = 347;
+	return m;
+}
+
+/* the OLT's IP-host bridge port (TP type 4, not ours) in `bridge` that takes VID v */
+static const struct pl_port *host_port_of(u16 bridge, u16 v)
+{
+	for (u32 i = 0; i < M.nport; i++) {
+		const struct pl_port *q = &M.port[i];
+		if (q->bridge == bridge && q->tp == 4 && !omcid_overlay_is_local(47, q->me) && port_takes(q->me, v))
+			return q;
+	}
+	return NULL;
+}
+
+/* is v one of R8's IP-host VIDs (passed or kept)? */
+static bool host_vid(u16 v)
+{
+	for (u32 i = 0; i < M.nhost; i++)
+		if (M.host[i].vid == v)
+			return true;
+	return false;
+}
+
+/* the VIDs an ANI-side unicast port of P's bridge carries that the OLT ends at the ONT's own IP host — an IP-host port of the
+ * OLT's in P's bridge takes it, P's own port (its ME 84 as the OLT made it: nothing of this compile has touched it yet) does
+ * not — and why each is kept on the module, if it is */
+static void host_read(const struct omcid_intent *in)
+{
+	u16 v[12], mask;
+	u8 n, fl;
+	/* P's port can take one VID more: a positive list compared on the VID alone (a TCI list would admit the VID at one
+	 * priority only: voice runs at another) */
+	bool open = port_filter(M.lan_me, v, &n, &mask, &fl) && (fl & 0x20u) && !(fl & 0xc0u) && mask == 0x0fffu;
+	M.nhost = 0;
+	if (!M.has_lan)
+		return;
+	for (u32 i = 0; i < M.nport; i++) {
+		const struct pl_port *q = &M.port[i];
+		bool has;
+		u8 k;
+		if (!unicast_port(q))
+			continue;
+		k = filter_of(q->me, v, 12, &has);
+		for (u8 j = 0; j < k; j++) {
+			const struct pl_port *h;
+			struct pl_host *e;
+			struct me *hm;
+			u16 hc;
+			if (!port_takes(q->me, v[j]) || port_takes(M.lan_me, v[j]) || host_vid(v[j]) || M.nhost >= PL_HOSTS ||
+			    !(h = host_port_of(M.lan_bridge, v[j])))
+				continue;
+			hm = host_me(h->ptr, &hc);
+			e = &M.host[M.nhost++];
+			e->vid = v[j];
+			e->port = h->me;
+			e->ani = q->me;
+			e->kept = v[j] == in->mgmt_vid ? HK_MGMT : hm && (hm->flags & OMCI_ME_F_OLT_ADDR) ? HK_ADDR :
+				  r6_takers(v[j]) > 1 ? HK_DUP : !open ? HK_FILTER : HK_PASS;
+		}
+	}
+}
+
+/* the passed VIDs into P's own port's ME 84 list (attributes 1 / 3: a LOCAL overlay — the OLT reads back its own list) */
+static void place_host(void)
+{
+	u8 list[24], cnt, op, n0;
+	char note[OMCID_OV_NOTE];
+	u16 port = 0;
+	if (!M.nhost || !filter_now(M.lan_me, list, &cnt, &op))
+		return;
+	n0 = cnt;
+	for (u32 i = 0; i < M.nhost; i++) {
+		struct pl_host *h = &M.host[i];
+		if (h->kept != HK_PASS)
+			continue;
+		if (cnt >= 12) {
+			h->kept = HK_FILTER;
+			continue;
+		}
+		list[2u * cnt] = (u8)(h->vid >> 8);
+		list[2u * cnt + 1u] = (u8)h->vid;
+		cnt++;
+		if (!port)
+			port = h->port;
+	}
+	for (u32 i = 0; i < M.nhost; i++)
+		if (M.host[i].kept == HK_FILTER)
+			conflict(8, "VLAN %u ends at the module's IP host (bridge port 0x%04x): the router's bridge port 0x%04x's filter "
+				 "cannot admit it", (unsigned)M.host[i].vid, (unsigned)M.host[i].port, (unsigned)M.lan_me);
+	if (cnt == n0)
+		return;
+	snprintf(note, sizeof note, "the router's port also admits the VLANs the OLT ends at the module's IP host (bridge port 0x%04x)",
+		 (unsigned)port);
+	want_attr(8, 84, M.lan_me, 1, list, 24, note);
+	want_attr(8, 84, M.lan_me, 3, &cnt, 1, note);
+}
+
 /* R7: mgmt_vlan — the IP-host port on P's bridge (vi_core.c ip_host_port, every write in its order) */
 static void place_mgmt(const struct omcid_intent *in)
 {
@@ -749,25 +1430,25 @@ static void place_mgmt(const struct omcid_intent *in)
 		if (M.port[i].tp == 4 && !omcid_overlay_is_local(47, M.port[i].me)) {
 			conflict(7, "mgmt_vlan %u not placed: the OLT provisions the IP host port itself (ME 47 0x%04x)",
 				 (unsigned)in->mgmt_vid, (unsigned)M.port[i].me);
-			mgmt_why("not in force: the OLT sets up the module's own management port itself (ME 47 0x%04x), and "
+			mgmt_why(OMCID_PL_R_OLT_MGMT_PORT, "not in force: the OLT sets up the module's own management port itself (ME 47 0x%04x), and "
 				 "its setup stands", (unsigned)M.port[i].me);
 			return;
 		}
 	if (!M.has_lan) {
 		conflict(7, "mgmt_vlan %u not placed: the router point has no bridge", (unsigned)in->mgmt_vid);
-		mgmt_why("not in force: the OLT has put the router's port on no bridge yet");
+		mgmt_why(OMCID_PL_R_NO_BRIDGE, "not in force: the OLT has put the router's port on no bridge yet");
 		return;
 	}
 	if (!olt_find(M.mib, 134, 0)) {
 		conflict(7, "mgmt_vlan %u not placed: the MIB has no IP host config data (ME 134 0)", (unsigned)in->mgmt_vid);
-		mgmt_why("not in force: the MIB file in use has no IP host (ME 134 0) to terminate the VLAN on");
+		mgmt_why(OMCID_PL_R_NO_IP_HOST, "not in force: the MIB file in use has no IP host (ME 134 0) to terminate the VLAN on");
 		return;
 	}
 	port = local_id(47, PL_LOCAL_MGMT, 4u << 16 | M.lan_bridge);
 	ev = local_id(171, PL_LOCAL_M171, 3u << 16);
 	if (!port || !ev) {
 		conflict(7, "mgmt_vlan %u not placed: no free LOCAL id", (unsigned)in->mgmt_vid);
-		mgmt_why("not in force: the module has no free instance for its management port");
+		mgmt_why(OMCID_PL_R_NO_LOCAL_ID, "not in force: the module has no free instance for its management port");
 		return;
 	}
 	pn = bridge_max_pn(M.lan_bridge);
@@ -1194,18 +1875,20 @@ static void note_r5(void)
 /* ---- the Service Map's services ---- */
 /* one pair into a list (once; W998 G10: a row's Ethertype filter makes its own entry — sudo's IPoE / PPPoE / ARP / IPv6 rows
  * that all tag VID 100 are four, not one) */
-static void svc_vid_ety(struct omcid_pl_vid *a, u8 *n, s32 router, s32 olt, s8 pcp, u8 ety)
+static struct omcid_pl_vid *svc_vid_ety(struct omcid_pl_vid *a, u8 *n, s32 router, s32 olt, s8 pcp, u8 ety)
 {
 	for (u8 i = 0; i < *n; i++)
 		if (a[i].router_vid == router && a[i].olt_vid == olt && a[i].ety == ety)
-			return;
+			return &a[i];
 	if (*n < OMCID_PL_VIDS) {
 		a[*n].router_vid = router;
 		a[*n].olt_vid = olt;
 		a[*n].pcp = pcp;
+		a[*n].rpcp = -1;
 		a[*n].ety = ety;
-		(*n)++;
+		return &a[(*n)++];
 	}
+	return NULL;
 }
 
 static void svc_vid(struct omcid_pl_vid *a, u8 *n, s32 router, s32 olt, s8 pcp)
@@ -1246,7 +1929,10 @@ static bool port_takes(u16 me47, u16 t)
 	return match ? (fl & 0x20u) != 0 : !(fl & 0x20u);
 }
 
-/* the VIDs a unicast service of P's bridge carries: P's rows naming this port (R6), else the rows whose treated VID it takes */
+/* the VIDs a unicast service of P's bridge carries: P's rows naming this port (R6), else the rows whose treated VID it takes —
+ * and P's own bridge port admits too (TASKS #717, W1123, defect B of W1121 §3: its ME 84 sees the frame as the bridge does —
+ * the treated VID, R6's kept one —, so a row whose VID it drops reaches no service; every other judge of P's traffic — R8,
+ * judge_carried — already tested it, and the map called thaad's tvlan 30:30 delivered while the router's port dropped 30) */
 static void svc_vids_unicast(struct omcid_pl_svc *s, const struct pl_port *p)
 {
 	for (u32 r = 0; r < M.nrow; r++) {
@@ -1258,21 +1944,37 @@ static void svc_vids_unicast(struct omcid_pl_svc *s, const struct pl_port *p)
 		if (f.t_remove == 3 || f.f_o_prio != 15 || f.f_i_prio == 14)
 			continue;   /* a discard, a double-tag filter, a default rule */
 		rv = f.f_i_prio == 15 ? OMCID_PL_VID_UNTAGGED : f.f_i_vid < 4096 ? (s32)f.f_i_vid : OMCID_PL_VID_NULL;
-		if (rv == OMCID_PL_VID_NULL)
+		if (rv == OMCID_PL_VID_NULL) {
+			/* W1090 (R8): a row that passes a tagged frame of ANY VID unchanged (an any-VID row turned into a pass) reaches
+			 * a port that takes every VID as {any -> any} */
+			if (f.f_i_vid == 4096 && f.f_i_prio != 15 && !f.t_remove && f.t_i_prio == 15 && port_any(p->me) &&
+			    port_any(M.lan_me)) {
+				svc_vid(s->us, &s->nus, OMCID_PL_VID_ANY, OMCID_PL_VID_ANY, -1);
+				svc_vid(s->ds, &s->nds, OMCID_PL_VID_ANY, OMCID_PL_VID_ANY, -1);
+				if (M.row_rule[r] >= 7)
+					s->rules |= (u16)(1u << (M.row_rule[r] - 1u));
+			}
 			continue;
+		}
 		if (f.t_i_prio == 15)
 			ov = f.t_remove ? OMCID_PL_VID_UNTAGGED : rv;
 		else
 			ov = f.t_i_vid < 4096 ? (s32)f.t_i_vid : f.t_i_vid == 4096 ? rv : OMCID_PL_VID_NULL;
 		pcp = f.t_i_prio < 8 ? (s8)f.t_i_prio : -1;
 		if (M.row_rule[r] == 6) {
-			if (f.pad != p->pn)
+			if (f.pad != p->pn || (rv >= 0 && !port_takes(M.lan_me, (u16)rv)))
 				continue;
 			s->rules |= 1u << 5;
-		} else if (ov < 0 || !port_takes(p->me, (u16)ov)) {
+		} else if (ov < 0 || !port_takes(p->me, (u16)ov) || !port_takes(M.lan_me, (u16)ov)) {
 			continue;
 		}
-		svc_vid_ety(s->us, &s->nus, rv, ov, pcp, f.f_ety);
+		if (M.row_rule[r] >= 7)   /* W1090: the owner's (R7) or R8's row gives it this pair */
+			s->rules |= (u16)(1u << (M.row_rule[r] - 1u));
+		{
+			struct omcid_pl_vid *e = svc_vid_ety(s->us, &s->nus, rv, ov, pcp, f.f_ety);
+			if (e && f.f_i_prio < 8 && rv >= 0)
+				e->rpcp = (s8)f.f_i_prio;   /* the row keys on the router's priority */
+		}
 		svc_vid(s->ds, &s->nds, rv, ov, -1);
 	}
 }
@@ -1301,7 +2003,7 @@ static u32 svc_vids_broadcast(struct omcid_pl_svc *s, const struct pl_port *p)
 		if (ov < 0)
 			continue;
 		cand++;
-		if (port_takes(p->me, (u16)ov))
+		if (port_takes(p->me, (u16)ov) && port_takes(M.lan_me, (u16)ov))   /* (W1123: P's port too, as for a unicast one) */
 			svc_vid(s->ds, &s->nds, rv, ov, -1);
 	}
 	return cand;
@@ -1675,8 +2377,11 @@ static void mc_describe(struct omcid_pl_svc *s, const struct pl_port *p)
 	}
 	if (!s->nds)
 		svc_vid(s->ds, &s->nds, OMCID_PL_VID_NULL, OMCID_PL_VID_ANY, -1);
+	/* (no subscriber on a port of P's bridge: no profile sets a downstream control — the frames leave as the OLT sends them,
+	 * control 0's; a port elsewhere, or on no bridge, reaches no router side at all) */
 	for (u8 i = 0; i < s->nds; i++)
-		s->ds[i].router_vid = !prof || g->zte ? OMCID_PL_VID_NULL :
+		s->ds[i].router_vid = !sub && p && M.has_lan && p->bridge == M.lan_bridge ? s->ds[i].olt_vid :
+				      !prof || g->zte ? OMCID_PL_VID_NULL :
 				      g->ds_ctrl == 0 ? s->ds[i].olt_vid : mc_ds_router(g->ds_ctrl, g->ds_tci, s->ds[i].olt_vid);
 	if (prof)
 		svc_vid(s->us, &s->nus, OMCID_PL_VID_ANY,
@@ -1689,10 +2394,16 @@ static void mc_describe(struct omcid_pl_svc *s, const struct pl_port *p)
 	} else if (p->bridge != M.lan_bridge || !M.has_lan) {
 		s->delivered = "no";
 		snprintf(s->why, sizeof s->why, "its bridge 0x%04x holds no port at the router point", (unsigned)p->bridge);
-	} else if (!sub) {
+	} else if (!s->ngem) {
 		s->delivered = "no";
-		snprintf(s->why, sizeof s->why, "the OLT set up no multicast subscriber (ME 310) for the router's bridge port "
-			 "0x%04x", (unsigned)M.lan_me);
+		snprintf(s->why, sizeof s->why, "no GEM port behind its TP");
+	} else if (!sub) {
+		/* TASKS #693: ONE rule with the multicast core — omcid_mcc.c rec_process (stock2 @0x42d3e4): no ME 310 on the
+		 * router's bridge port = its joins are not restricted (the flow is made in the FID of its VLAN). DATA (W1068): the
+		 * CTC OLT sends ~27 Mbit/s on GEM 4095 with no ME 309 / 310 */
+		s->delivered = "yes";
+		snprintf(s->why, sizeof s->why, "the OLT set up no multicast subscriber (ME 310) for the router's bridge port 0x%04x: "
+			 "the module does not restrict the router's joins", (unsigned)M.lan_me);
 	} else if (!prof) {
 		s->delivered = "no";
 		snprintf(s->why, sizeof s->why, "its multicast subscriber (ME 310 0x%04x) names no multicast operations profile",
@@ -1701,9 +2412,6 @@ static void mc_describe(struct omcid_pl_svc *s, const struct pl_port *p)
 		s->delivered = "no";
 		snprintf(s->why, sizeof s->why, "its multicast subscriber (ME 310 0x%04x) is bound to no LAN port",
 			 (unsigned)sub->instance);
-	} else if (!s->ngem) {
-		s->delivered = "no";
-		snprintf(s->why, sizeof s->why, "no GEM port behind its TP");
 	} else if (g->zte) {
 		s->delivered = "yes";
 		snprintf(s->why, sizeof s->why, "%s (ME %u 0x%04x); downstream tags as the OLT's ME 65282 0x%04x sets them",
@@ -1745,6 +2453,7 @@ static void dup_check(struct omcid_pl_svc *s, const struct pl_port *p, bool whol
 			}
 			if (port_takes_v(q->me, t)) {
 				s->delivered = "no";
+				s->reason = "duplicate_upstream";
 				if (t >= 0)
 					snprintf(s->why, sizeof s->why, "VID %d also reaches bridge port 0x%04x (a duplicate upstream)",
 						 (int)t, (unsigned)q->me);
@@ -1755,6 +2464,20 @@ static void dup_check(struct omcid_pl_svc *s, const struct pl_port *p, bool whol
 			}
 		}
 	}
+}
+
+/* W1090: a port whose filter lists VIDs (positive) none of which the router point's own bridge port admits (the treated frame
+ * meets that filter: whatever P's rows do, a frame of the service's VLANs never leaves the router's port) */
+static bool p_admits_none(const struct pl_port *p)
+{
+	u16 v[12], mask;
+	u8 n, fl;
+	if (!M.has_lan || !port_filter(p->me, v, &n, &mask, &fl) || !n || (fl & 0x80u) || !(mask & 0x0fffu) || !(fl & 0x20u))
+		return false;
+	for (u8 k = 0; k < n; k++)
+		if (port_takes(p->me, v[k]) && port_takes(M.lan_me, v[k]))
+			return false;
+	return true;
 }
 
 static void services(void)
@@ -1856,6 +2579,9 @@ static void services(void)
 			s->delivered = "unknown";
 			snprintf(s->why, sizeof s->why, "the router point's VLAN operation slot is held by ME %u 0x%04x, which the map "
 				 "cannot read", (unsigned)(held >> 16), (unsigned)(held & 0xffffu));
+		} else if (!s->nus && p_admits_none(p)) {
+			s->delivered = "no";
+			snprintf(s->why, sizeof s->why, "the router's bridge port 0x%04x admits none of its VLANs", (unsigned)M.lan_me);
 		} else if (!s->nus) {
 			s->delivered = "unknown";
 			snprintf(s->why, sizeof s->why, "no row of the router point's ext-VLAN reaches it");
@@ -1890,6 +2616,344 @@ static void services(void)
 			gem_add(ctp, -1, false, s->gem, &s->ngem, OMCID_PL_GEMS);
 		mc_describe(s, NULL);
 	}
+}
+
+/* ---- TASKS #700 (W1090): per service, the Connection page's three columns from data alone — the OLT's PLAN (its point, its
+ * operator VLANs, the pairs the OLT's own rows give it), the compiler's DECISION and REASON (codes), what the router GETS
+ * (purpose, the VID or untagged to send, the priority a row keys on). Codes: STATUS_SCHEMA.md §39 ---- */
+/* the OLT's own UNI-side port in a bridge (the plan's pick first): its point */
+static void svc_point(struct omcid_pl_svc *s)
+{
+	const struct pl_port *u = NULL;
+	if (M.pick && M.pick->bridge == s->bridge)
+		u = port_of(M.pick->me);
+	for (u32 i = 0; i < M.nport && !u; i++)
+		if (M.port[i].bridge == s->bridge && uni_side(M.port[i].tp) && !omcid_overlay_is_local(47, M.port[i].me))
+			u = &M.port[i];
+	if (!u)
+		return;
+	s->plan.has_point = true;
+	s->plan.point_cls = u->tp == 1 ? 11 : 329;
+	s->plan.point_inst = u->ptr;
+	s->plan.point_present = r2_candidate(u);
+}
+
+/* the pairs the OLT's own rows at P (M.row0: before the overlay's) give one port */
+static void svc_olt_pairs(struct omcid_pl_svc *s, const struct pl_port *p)
+{
+	for (u32 r = 0; r < M.nrow0 && s->plan.nolt < OMCID_PL_VIDS; r++) {
+		struct omcid_ev_fields f;
+		s32 rv, ov;
+		bool dup = false;
+		omcid_ev_row_decode(M.row0[r], &f);
+		if (f.t_remove == 3 || f.f_o_prio != 15 || f.f_i_prio == 14)
+			continue;
+		rv = f.f_i_prio == 15 ? OMCID_PL_VID_UNTAGGED : f.f_i_vid < 4096 ? (s32)f.f_i_vid : OMCID_PL_VID_NULL;
+		if (rv == OMCID_PL_VID_NULL)
+			continue;
+		if (f.t_o_prio != 15)
+			continue;
+		ov = f.t_i_prio == 15 ? (f.t_remove ? OMCID_PL_VID_UNTAGGED : rv) :
+		     f.t_i_vid < 4096 ? (s32)f.t_i_vid : f.t_i_vid == 4096 ? rv : OMCID_PL_VID_NULL;
+		if (ov == OMCID_PL_VID_NULL || !port_takes_v(p->me, ov))
+			continue;
+		for (u8 k = 0; k < s->plan.nolt && !dup; k++)
+			dup = s->plan.olt[k].router_vid == rv && s->plan.olt[k].olt_vid == ov;
+		if (!dup) {
+			s->plan.olt[s->plan.nolt].router_vid = rv;
+			s->plan.olt[s->plan.nolt].olt_vid = ov;
+			s->plan.nolt++;
+		}
+	}
+}
+
+/* TASKS #717 (W1123, defect A of W1121 §2): does the OLT end one of this service's VLANs at the ONT's own IP host — and which?
+ * In P's bridge: one of R8's IP-host VIDs carried by this port (an IP-host port of the OLT's takes it, P's own port as the OLT
+ * made it does not: thaad's VLAN 30 shares the router's bridge). In another bridge: its IP-host port when the bridge has no
+ * UNI-side port of the OLT's (MEO's PTIN plan: the IP host alone on its bridge) — kept: no port of the router's is there.
+ * Fills s->host (has false = none) */
+static void svc_host(struct omcid_pl_svc *s, const struct pl_port *p)
+{
+	const struct pl_port *h = NULL;
+	struct me *hm;
+	u16 hv = 0;
+	u8 kept = HK_BRIDGE;
+	memset(&s->host, 0, sizeof s->host);
+	if (!p)
+		return;
+	if (M.has_lan && p->bridge == M.lan_bridge) {
+		for (u32 i = 0; i < M.nhost && !h; i++)
+			if (M.host[i].ani == p->me || port_takes(p->me, M.host[i].vid)) {   /* (two takers: each one's) */
+				h = port_of(M.host[i].port);
+				hv = M.host[i].vid;
+				kept = M.host[i].kept;
+			}
+	} else {
+		u16 v[12];
+		bool has;
+		u8 k = filter_of(p->me, v, 12, &has);
+		for (u32 i = 0; i < M.nport; i++) {
+			const struct pl_port *q = &M.port[i];
+			if (q->bridge != p->bridge || omcid_overlay_is_local(47, q->me))
+				continue;
+			if (uni_side(q->tp))
+				return;
+			if (q->tp == 4 && !h)
+				h = q;
+		}
+		for (u8 j = 0; h && j < k && !hv; j++)
+			if (port_takes(p->me, v[j]) && port_takes(h->me, v[j]))
+				hv = v[j];
+	}
+	if (!h)
+		return;
+	s->host.has = true;
+	s->host.port = h->me;
+	s->host.inst = h->ptr;
+	s->host.vid = hv;
+	s->host.passed = kept == HK_PASS;
+	s->host.kept = host_kept[kept];
+	/* a SIP agent / SIP user of the OLT's: in the MIB (a template that models them) or, omcid modelling neither class, the
+	 * OLT's Create the default policy stored (TASKS #689) — the MIB alone never saw one */
+	s->host.sip = olt_next(M.mib, 150, NULL) || olt_next(M.mib, 153, NULL) || omcid_accept_class_held(150) ||
+		      omcid_accept_class_held(153);
+	hm = host_me(h->ptr, &s->host.cls);
+	if (hm && s->host.cls == 134) {
+		u8 b[6];
+		if (hm->flags & OMCI_ME_F_OLT_ADDR) {
+			olt_bytes(hm, 1, b, 1);
+			s->host.address = (b[0] & 1u) ? "dhcp" : "static";
+		}
+		olt_bytes(hm, 2, b, 6);
+		s->host.has_mac = !!(b[0] | b[1] | b[2] | b[3] | b[4] | b[5]);
+		if (s->host.has_mac)
+			memcpy(s->host.mac, b, 6);
+	}
+}
+
+/* TASKS #717 (W1123): the service's `delivery` — the operator VID an owner's choice keys on (P's bridge only: the owner's
+ * uvlan / tvlan act at P; the service's one VID, which no other unicast service of the bridge takes), what the router gets in
+ * force and whose rule gave it (R7's row: the owner's; anything else: the engine's) */
+static void svc_delivery(struct omcid_pl_svc *s, const struct pl_port *p, bool yes)
+{
+	s->d_olt_vid = OMCID_PL_VID_NULL;
+	if (p && M.has_lan && p->bridge == M.lan_bridge && !s->mc && !strcmp(s->role, "unicast") && !s->plan.any &&
+	    s->plan.nvids == 1 && !other_takes(p, s->plan.vids[0]))
+		s->d_olt_vid = s->plan.vids[0];
+	s->d_by = (s->rules & (1u << 6)) ? "owner" : "engine";
+	if (!strcmp(s->delivered, "unknown")) {
+		s->d_choice = NULL;
+	} else if (!yes || s->r_vid == OMCID_PL_VID_NULL) {
+		s->d_choice = "none";
+	} else if (s->r_vid == OMCID_PL_VID_UNTAGGED) {
+		s->d_choice = "untagged";
+	} else if (s->r_vid == OMCID_PL_VID_ANY) {
+		s->d_choice = "any";
+	} else {
+		const struct omcid_pl_vid *a = s->mc ? s->ds : s->us;
+		u8 n = s->mc ? s->nds : s->nus;
+		s->d_choice = "vlan";
+		for (u8 k = 0; k < n; k++)
+			if (a[k].router_vid == s->r_vid) {
+				s->d_choice = a[k].olt_vid == s->r_vid ? "tagged" : "vlan";
+				break;
+			}
+	}
+}
+
+static void svc_columns(const struct omcid_intent *in)
+{
+	struct omcid_pl_svc *only = NULL;
+	u32 nuni = 0;
+	bool internet = false;
+	for (u32 i = 0; i < g_map.nsvc; i++) {
+		struct omcid_pl_svc *s = &g_map.svc[i];
+		const struct pl_port *p;
+		bool yes, host;
+		s->r_vid = OMCID_PL_VID_NULL;
+		s->r_pcp = -1;
+		if (s->video) {   /* W1090: an RF video UNI — no bridge, no VLAN: the point it names, a TV service, not delivered */
+			s->plan.has_point = true;
+			s->plan.point_cls = s->tp_cls;
+			s->plan.point_inst = s->tp_inst;
+			s->plan.point_present = false;
+			s->purpose = "tv";
+			s->purpose_src = "rf_video";
+			s->decision = "not_delivered";
+			s->d_olt_vid = OMCID_PL_VID_NULL;
+			s->d_choice = "none";
+			s->d_by = "engine";
+			continue;
+		}
+		p = s->unbridged || s->stored ? NULL : port_of(s->me47);
+		yes = !strcmp(s->delivered, "yes");
+		svc_host(s, p);
+		host = s->host.has;
+		if (!s->unbridged)
+			svc_point(s);
+		if (p) {
+			bool has;
+			s->plan.any = port_any(p->me);
+			if (!s->plan.any)
+				s->plan.nvids = filter_of(p->me, s->plan.vids, 12, &has);
+			if (M.has_lan && p->bridge == M.lan_bridge)
+				svc_olt_pairs(s, p);
+		}
+		/* the purpose */
+		s->purpose = "unknown";
+		s->purpose_src = NULL;
+		if (s->mc) {
+			s->purpose = "tv";
+			s->purpose_src = "multicast";
+		} else if (host && s->host.sip) {
+			/* the OLT set up SIP: the IP host is the operator's VoIP client. W1123: without SIP the purpose stays unknown — an
+			 * IP host carries the operator's voice as often as its management (thaad's VLAN 30 is his phones, the OLT sent no
+			 * SIP ME: W1121), and the map names only what the OLT sent */
+			s->purpose = "voice";
+			s->purpose_src = "sip";
+		} else if (host && s->host.kept == host_kept[HK_MGMT]) {
+			s->purpose = "management";
+			s->purpose_src = "mgmt_vlan";
+		} else if (in->mgmt_vid && g_map.mgmt_placed && p && p->bridge == M.lan_bridge && port_takes(p->me, in->mgmt_vid)) {
+			s->purpose = "management";
+			s->purpose_src = "mgmt_vlan";
+		}
+		/* what the router sends */
+		if (yes && !s->mc) {
+			for (u8 k = 0; k < s->nus; k++)
+				if (s->us[k].router_vid == OMCID_PL_VID_UNTAGGED) {
+					s->r_vid = OMCID_PL_VID_UNTAGGED;
+					s->r_pcp = -1;
+					break;
+				} else if (s->r_vid == OMCID_PL_VID_NULL && s->us[k].router_vid >= 0) {
+					s->r_vid = s->us[k].router_vid;
+					s->r_pcp = s->us[k].rpcp;
+				} else if (s->r_vid == OMCID_PL_VID_NULL && s->us[k].router_vid == OMCID_PL_VID_ANY) {
+					s->r_vid = OMCID_PL_VID_ANY;
+				}
+			if (!strcmp(s->role, "broadcast") && s->r_vid == OMCID_PL_VID_NULL && s->nds)
+				s->r_vid = s->ds[0].router_vid;
+		} else if (yes && s->nds) {
+			s->r_vid = s->ds[0].router_vid;   /* multicast: what the router receives */
+		}
+		/* (W1123: a VLAN the OLT ends at the IP host is never named the internet — not by the router's untagged frames, which
+		 * the owner may send there, nor as the one unnamed service) */
+		if (!strcmp(s->purpose, "unknown") && !host && yes && !strcmp(s->role, "unicast") && s->r_vid == OMCID_PL_VID_UNTAGGED) {
+			s->purpose = "internet";
+			s->purpose_src = g_map.ut.source == OMCID_PL_UT_OWNER ? "owner" : "olt_rule";
+			internet = true;
+		}
+		if (yes && !host && !strcmp(s->role, "unicast") && !strcmp(s->purpose, "unknown")) {
+			nuni++;
+			only = s;
+		}
+		if (yes && s->host.passed)
+			s->rules |= 1u << 7;   /* R8's IP-host arm admits its VLAN at the router's port */
+		/* the decision and, not delivered, the reason */
+		if (s->stored) {
+			s->decision = "stored_only";
+			s->reason = "not_realised";
+		} else if (!yes) {
+			s->decision = "not_delivered";
+			if (s->reason)
+				;   /* set where it was judged (a duplicate upstream) */
+			else if (s->absent_uni)
+				s->reason = "needs_uni";
+			else if (host && !s->host.passed)
+				s->reason = s->host.sip ? "needs_phone" : "module_ip_host";
+			else if (s->unbridged)
+				s->reason = "no_bridge";
+			else if (!M.has_lan || s->bridge != M.lan_bridge)
+				s->reason = "no_router_point";
+			else if (!s->ngem)
+				s->reason = "no_gem_port";
+			else if (s->mc)
+				s->reason = "olt_incomplete";
+			else if (!strcmp(s->delivered, "unknown"))
+				s->reason = "unknown";
+			else if (s->plan.nolt && (g_map.untag_placed || g_map.tr_placed))
+				s->reason = "owner_setting";
+			else
+				s->reason = "no_vlan_match";
+		} else if (M.lan_rule == 5 && s->bridge == M.lan_bridge) {
+			s->decision = "routed";
+		} else if (s->rules & (1u << 6)) {
+			s->decision = "owner_override";
+		} else {
+			bool tr = (s->rules & (1u << 5)) != 0;
+			for (u8 k = 0; k < s->nus && !tr; k++)
+				tr = s->us[k].router_vid != s->us[k].olt_vid;
+			s->decision = tr ? "translated" : "passed";
+		}
+		svc_delivery(s, p, yes);
+	}
+	if (!internet && nuni == 1 && only) {
+		only->purpose = "internet";
+		only->purpose_src = "only_service";
+	}
+}
+
+/* TASKS #689: the bridge ports the OLT created that the module only STORED (omcid_accept: the default policy answered done) —
+ * on the map as services that are not realised, so the page lists every service the OLT set up */
+static void svc_stored(void)
+{
+	for (const struct me *e = omcid_accept_created_next(47, NULL); e; e = omcid_accept_created_next(47, e)) {
+		struct omcid_pl_svc *s;
+		u8 tp = e->data[3];
+		if (!ani_side(tp))
+			continue;
+		if (g_map.nsvc >= OMCID_PL_SVC_MAX)
+			break;
+		s = &g_map.svc[g_map.nsvc++];
+		memset(s, 0, sizeof *s);
+		s->stored = true;
+		s->me47 = e->instance;
+		s->bridge = get_be16(e->data);
+		s->port_num = e->data[2];
+		s->tp_cls = tp == 3 ? 130 : tp == 5 ? 266 : 281;
+		s->tp_inst = get_be16(e->data + 4);
+		s->mc = tp == 6;
+		s->role = s->mc ? "multicast" : "unicast";
+		s->delivered = "no";
+		snprintf(s->why, sizeof s->why, "the OLT asked for this bridge port; the module answered done and kept the request, but "
+			 "could not carry it out");
+	}
+}
+
+/* W1090 (TASKS #700): an RF video output the OLT set up — a PPTP video UNI (ME 82, G.988 9.13.1) unlocked by the OLT: in the
+ * MIB (a template that has one: FGW6's locks it by default, so only the OLT's Set unlocks it) or stored by the default policy
+ * (no ME 82 in the MIB; a Set that wrote no administrative state counts as set up). The module has no RF output: on the map as
+ * a service that needs hardware it lacks (MEO's OLT sets up slot 3's video card — tester log 2026-10-28) */
+static void svc_video_add(u16 inst)
+{
+	struct omcid_pl_svc *s;
+	for (u32 i = 0; i < g_map.nsvc; i++)
+		if (g_map.svc[i].video && g_map.svc[i].tp_inst == inst)
+			return;
+	if (g_map.nsvc >= OMCID_PL_SVC_MAX)
+		return;
+	s = &g_map.svc[g_map.nsvc++];
+	memset(s, 0, sizeof *s);
+	s->video = true;
+	s->absent_uni = true;   /* (a UNI of the OLT's ONT model the module does not have: never counted by the assistant) */
+	s->tp_cls = 82;
+	s->tp_inst = inst;
+	s->role = "rf";
+	s->delivered = "no";
+	s->reason = "needs_rf";
+	snprintf(s->why, sizeof s->why, "the OLT set up an RF video output (TV on the fibre's separate video wavelength); the "
+		 "module has none");
+}
+
+static void svc_video(void)
+{
+	s32 admin;
+	for (struct me *v = olt_next(M.mib, 82, NULL); v; v = olt_next(M.mib, 82, v))
+		if (attr_of(v->cls, 1) && olt_num(v, 1) == 0)
+			svc_video_add(v->instance);
+	for (s32 i = omcid_accept_configured_next(82, -1, &admin); i >= 0; i = omcid_accept_configured_next(82, i, &admin))
+		if (admin != 1)   /* (1 = locked: the OLT switched it off) */
+			svc_video_add((u16)i);
 }
 
 /* W995 (G8): a placed management VLAN is DELIVERED only when an ANI port of the router point's bridge (the OLT's, a mapper or
@@ -1951,13 +3015,13 @@ static void judge_carried(struct omcid_pl_local *st, s32 ov, u16 p171)
 	(void)vid_words(ov, w, sizeof w);
 	if (!M.has_lan) {
 		st->carried = 0;
-		snprintf(st->why, sizeof st->why, "in force on ME 171 0x%04x, but the router's port is on no bridge: nothing reaches "
+		st_why(st, OMCID_PL_R_NO_BRIDGE, "in force on ME 171 0x%04x, but the router's port is on no bridge: nothing reaches "
 			 "the OLT", (unsigned)p171);
 		return;
 	}
 	if (!port_takes_v(M.lan_me, ov)) {
 		st->carried = 0;
-		snprintf(st->why, sizeof st->why, "in force, but the VLAN filter of the router's bridge port 0x%04x does not admit %s",
+		st_why(st, OMCID_PL_R_FILTER_REFUSES, "in force, but the VLAN filter of the router's bridge port 0x%04x does not admit %s",
 			 (unsigned)M.lan_me, w);
 		return;
 	}
@@ -1972,20 +3036,20 @@ static void judge_carried(struct omcid_pl_local *st, s32 ov, u16 p171)
 			continue;
 		}
 		st->carried = 1;
-		snprintf(st->why, sizeof st->why, "in force; service bp:0x%04x carries %s to the OLT", (unsigned)s->me47, w);
+		st_why(st, OMCID_PL_R_IN_FORCE, "in force; service bp:0x%04x carries %s to the OLT", (unsigned)s->me47, w);
 		return;
 	}
 	if (behind) {
 		st->carried = 2;
-		snprintf(st->why, sizeof st->why, "in force; only bridge port 0x%04x takes %s, and its own per-GEM VLAN rule decides "
+		st_why(st, OMCID_PL_R_PER_GEM_RULE, "in force; only bridge port 0x%04x takes %s, and its own per-GEM VLAN rule decides "
 			 "whether they pass", (unsigned)behind, w);
 	} else if (g_map.nsvc >= OMCID_PL_SVC_MAX) {
 		st->carried = 2;
-		snprintf(st->why, sizeof st->why, "in force; no service the map lists carries %s, and the OLT set up more services "
+		st_why(st, OMCID_PL_R_MAP_FULL, "in force; no service the map lists carries %s, and the OLT set up more services "
 			 "than the map holds", w);
 	} else {
 		st->carried = 0;
-		snprintf(st->why, sizeof st->why, "in force, but no service of the OLT carries %s: no port towards the OLT in the "
+		st_why(st, OMCID_PL_R_NOT_CARRIED, "in force, but no service of the OLT carries %s: no port towards the OLT in the "
 			 "router's bridge 0x%04x admits it", w, (unsigned)M.lan_bridge);
 	}
 }
@@ -2004,7 +3068,7 @@ static void local_judge(const struct omcid_intent *in)
 		if (g_map.untag_placed)
 			judge_carried(&g_map.untag_st, olt_side(&in->untag), M.p171);
 		else if (!g_map.untag_st.why[0])
-			snprintf(g_map.untag_st.why, sizeof g_map.untag_st.why, "not in force: the module could not write the rule on "
+			st_why(&g_map.untag_st, OMCID_PL_R_WRITE_FAILED, "not in force: the module could not write the rule on "
 				 "the router port's VLAN handling (ME 171 0x%04x)", (unsigned)M.p171);
 	}
 	for (u32 i = 0; i < in->n_tr && i < OMCID_INTENT_TR_MAX; i++) {
@@ -2024,53 +3088,165 @@ static void local_judge(const struct omcid_intent *in)
 		for (u32 j = in->n_tr; j-- > i + 1;) {
 			u8 rj[16];
 			if (j < OMCID_INTENT_TR_MAX && omcid_place_row_tvlan(&in->tr[j], rj) && !memcmp(rj, row, 8)) {
-				snprintf(st->why, sizeof st->why, "not in force: pair %u has the same router VLAN and priority, and the later "
+				st_why(st, OMCID_PL_R_PAIR_REPLACED, "not in force: pair %u has the same router VLAN and priority, and the later "
 					 "pair is the one used", (unsigned)(j + 1));
 				break;
 			}
 		}
 		if (!st->why[0])
-			snprintf(st->why, sizeof st->why, "not in force: the module could not write the rule on the router port's VLAN "
+			st_why(st, OMCID_PL_R_WRITE_FAILED, "not in force: the module could not write the rule on the router port's VLAN "
 				 "handling (ME 171 0x%04x)", (unsigned)M.p171);
 	}
 	if (in->mgmt_vid) {
 		if (!g_map.mgmt_placed) {
 			if (!g_map.mgmt_st.why[0])
-				mgmt_why("not in force: the module could not create its management port");
+				mgmt_why(OMCID_PL_R_WRITE_FAILED, "not in force: the module could not create its management port");
 		} else if (g_map.mgmt_delivered > 0) {
-			mgmt_why("in force; a port towards the OLT in the router's bridge 0x%04x admits VLAN %u", (unsigned)M.lan_bridge,
+			mgmt_why(OMCID_PL_R_IN_FORCE, "in force; a port towards the OLT in the router's bridge 0x%04x admits VLAN %u", (unsigned)M.lan_bridge,
 				 (unsigned)in->mgmt_vid);
 		} else {
-			mgmt_why("in force, but no service of the OLT carries VLAN %u: no port towards the OLT in the router's bridge "
+			mgmt_why(OMCID_PL_R_NOT_CARRIED, "in force, but no service of the OLT carries VLAN %u: no port towards the OLT in the router's bridge "
 				 "0x%04x admits it", (unsigned)in->mgmt_vid, (unsigned)M.lan_bridge);
 		}
 	}
 }
 
-/* ---- R1 / #665 ---- */
-static bool p_of(struct mib *mib, u16 *cls, u16 *inst)
+/* ---- the router point in the map (TASKS #696): how it was chosen, and the plan's points ---- */
+static void plan_describe(void)
 {
-	struct me *me;
-	if ((me = olt_next(mib, 329, NULL)) != NULL)
-		*cls = 329;
-	else if ((me = olt_next(mib, 11, NULL)) != NULL)
-		*cls = 11;
+	const struct pl_cand *c = M.pick;
+	const char *pk = c && c->cls == 329 ? "VEIP" : "UNI";
+	g_map.p_src = M.src;
+	g_map.p_held = M.held;
+	g_map.nplan = 0;
+	for (u32 i = 0; i < M.ncand && g_map.nplan < OMCID_PL_PLAN_MAX; i++) {
+		struct omcid_pl_plan *p = &g_map.plan[g_map.nplan++];
+		p->port = M.cand[i].me;
+		p->bridge = M.cand[i].bridge;
+		p->cls = M.cand[i].cls;
+		p->inst = M.cand[i].inst;
+		p->present = M.cand[i].kind != PK_ROUTE;
+		p->services = M.cand[i].svc;
+	}
+	if (!M.has_p)
+		snprintf(g_map.p_why, sizeof g_map.p_why, "the MIB file in use has no Ethernet UNI or VEIP for the router");
+	else if (c && c->svc && c->kind == PK_AT)
+		snprintf(g_map.p_why, sizeof g_map.p_why, "the OLT's services (%u) are on bridge 0x%04x, whose port 0x%04x is on this "
+			 "point%s", (unsigned)c->svc, (unsigned)c->bridge, (unsigned)c->me,
+			 M.held ? "; kept because traffic has passed on them" : "");
+	else if (c && c->svc && c->kind == PK_ROUTE)
+		snprintf(g_map.p_why, sizeof g_map.p_why, "the OLT put its services (%u) on %s 0x%04x, which this module does not have: "
+			 "they reach the router through this point%s", (unsigned)c->svc, pk, (unsigned)c->inst,
+			 M.held ? "; kept because traffic has passed on them" : "");
+	else if (c && c->svc)
+		snprintf(g_map.p_why, sizeof g_map.p_why, "the OLT put its services (%u) on %s 0x%04x of this module, which is not the "
+			 "router's port: they reach the router through this point%s", (unsigned)c->svc, pk, (unsigned)c->inst,
+			 M.held ? "; kept because traffic has passed on them" : "");
+	else if (M.has_lan && M.lan_rule == 3)
+		snprintf(g_map.p_why, sizeof g_map.p_why, "the OLT made no port on an Ethernet UNI or VEIP: the module's own point, "
+			 "with a port of the module's in bridge 0x%04x", (unsigned)M.lan_bridge);
+	else if (M.has_lan)
+		snprintf(g_map.p_why, sizeof g_map.p_why, "no service of the OLT's is on a bridge with an Ethernet UNI or VEIP yet: "
+			 "the module's own point");
 	else
-		return false;
-	*inst = me->instance;
-	return true;
+		snprintf(g_map.p_why, sizeof g_map.p_why, "the module's own point: the OLT has bridged no service to the router yet");
+}
+
+/* ---- R1 / #665 ---- */
+void omcid_place_forget(void)
+{
+	memset(&g_dec, 0, sizeof g_dec);
+	memset(&g_bound, 0, sizeof g_bound);
 }
 
 bool omcid_place_lan_owner(struct omci_ctx *ctx, u16 bp_inst)
 {
 	struct mib *mib = ctx ? ctx->mib : NULL;
-	struct me *bp;
-	u16 pc, pi;
+	struct me *bp, *p0;
+	u16 pc;
 	u8 tp;
-	if (!mib || !p_of(mib, &pc, &pi) || !(bp = mib_me_find(mib, 47, bp_inst)))
+	if (!mib || !(p0 = p_default(mib, &pc)) || !(bp = mib_me_find(mib, 47, bp_inst)))
 		return true;
+	if (g_dec.valid && g_dec.gen == mib->gen && g_dec.has_owner)
+		return bp_inst == g_dec.owner;   /* the last compile's choice (TASKS #696: the plan's port, not every port at P) */
 	tp = bp->data[3];   /* the EFFECTIVE TP (an R2 override included): what the handler realises */
-	return get_be16(bp->data + 4) == pi && ((pc == 329 && tp == 11) || (pc == 11 && tp == 1));
+	return get_be16(bp->data + 4) == p0->instance && ((pc == 329 && tp == 11) || (pc == 11 && tp == 1));
+}
+
+void omcid_place_lan_bound(struct omci_ctx *ctx, u16 bp_inst)
+{
+	struct mib *mib = ctx ? ctx->mib : NULL;
+	g_bound.any = true;
+	g_bound.gen = mib ? mib->gen : 0;
+	g_bound.bp = bp_inst;
+}
+
+/* the LAN an ME 171 association names (omci_api_ext_vlan_cfg_data_update's: 2 the PPTP UNI map, 10 the VEIP map — or the
+ * module's only VEIP for one it lacks —, 3 the IP host's LAN 4, 0 a UNI-side bridge port's point) */
+static bool ev_assoc_lan(struct omci_ctx *ctx, struct mib *mib, u16 self, u8 assoc, u16 ptr, u32 *lan)
+{
+	struct me *bp;
+	u16 v;
+	switch (assoc) {
+	case 2:
+		return omci_map_index_get(ctx, OMCI_MAP_PPTPETHUNI, ptr, lan) == OMCI_API_SUCCESS;
+	case 10:
+		if (!mib_me_find(mib, 329, ptr) && omcid_place_veip_fallback(mib, self, ptr, &v))
+			ptr = v;
+		return omcid_uni_map_index_get(OMCID_UNI_MAP_VEIP, ptr, lan) == OMCI_API_SUCCESS;
+	case 3:
+		*lan = 4;
+		return true;
+	case 0:
+		if (!(bp = mib_me_find(mib, 47, ptr)))
+			return false;
+		return bp->data[3] == 1 ? omci_map_index_get(ctx, OMCI_MAP_PPTPETHUNI, get_be16(bp->data + 4), lan) == OMCI_API_SUCCESS :
+		       bp->data[3] == 11 && omcid_uni_map_index_get(OMCID_UNI_MAP_VEIP, get_be16(bp->data + 4), lan) == OMCI_API_SUCCESS;
+	default:
+		return false;
+	}
+}
+
+void omcid_place_olt_ev(struct omci_ctx *ctx, struct mib *mib, u8 action, u16 inst, const u8 *content, u32 len)
+{
+	struct me *me = mib ? mib_me_find(mib, 171, inst) : NULL;
+	u8 assoc;
+	u16 ptr;
+	u32 lan = 0, key = 0;
+	if (!ctx || !mib)
+		return;
+	if (action == OMCI_ACT_CREATE) {
+		if (len < 3)
+			return;
+		assoc = content[0];
+		ptr = (u16)get_be16(content + 1);
+	} else if (action == OMCI_ACT_SET && me && len >= 2) {
+		/* a Set naming attribute 1 or 7: the values it brings over the ME's (attributes 1..7 in order: 1, 2, 2, 2, 1, 16, 2) */
+		static const u8 sz[7] = { 1, 2, 2, 2, 1, 16, 2 };
+		u16 mask = (u16)get_be16(content);
+		u32 off = 2;
+		if (!(mask & 0x8200u))
+			return;
+		assoc = me->data[0];
+		ptr = (u16)get_be16(me->data + 24);
+		for (u8 a = 1; a <= 7; a++) {
+			if (!(mask & (0x8000u >> (a - 1u))))
+				continue;
+			if (off + sz[a - 1] > len)
+				return;
+			if (a == 1)
+				assoc = content[off];
+			else if (a == 7)
+				ptr = (u16)get_be16(content + off);
+			off += sz[a - 1];
+		}
+	} else {
+		return;
+	}
+	if (!ev_assoc_lan(ctx, mib, inst, assoc, ptr, &lan) || !omcid_ev_lan_held(lan, &key))
+		return;
+	if (key >> 16 == 171 && (u16)key != inst && omcid_overlay_is_local(171, (u16)key))
+		omcid_overlay_yield(ctx, mib, 171, (u16)key);
 }
 
 bool omcid_place_veip_fallback(struct mib *mib, u16 self, u16 ptr, u16 *veip)
@@ -2109,22 +3285,53 @@ int omcid_place_compile(struct omci_ctx *ctx, const struct omcid_intent *in, u32
 	(void)omcid_bridge_pmapper_resolve(ctx, mib);
 	model_read(mib);
 	M.ctx = ctx;
+	if (g_dec.valid && g_dec.gen != mib->gen)
+		memset(&g_dec, 0, sizeof g_dec);   /* a MIB rebuilt: nothing of the last choice is there */
 	/* nothing to place before the OLT made a bridge: the overlay is empty then (what was in force is undone) */
 	if (M.has_p && olt_next(mib, 45, NULL)) {
+		plan_read();
+		plan_choose();
 		place_lan();
-		place_ext_vlan();
+		if (M.lan_rule != 5)
+			place_ext_vlan();
 		rows_read();
+		if (M.lan_rule == 5)
+			place_route_ev();   /* (after rows_read: P's rows are the copy's) */
+		host_read(in);                    /* R8's IP-host arm: read from P's port as the OLT made it, ... */
+		place_host();                     /* ... placed before R8 (whose rows then see them) */
+		place_untag_choice(in);           /* R9: reported as the OLT (or the owner's uvlan) has it */
 		place_intent_rows(in);
 		place_mgmt(in);
 		place_r6();
+		place_pass(in);                   /* R8: after the untagged row (its VID is not passed) and R6 (a port it binds is not) */
 		note_r5();
-	} else if (in->has_untag || in->n_tr || in->mgmt_vid) {
-		conflict(7, "%s: the local intent waits for the OLT's bridge", M.has_p ? "no MAC bridge yet" :
-			 "no router point (no PPTP UNI or VEIP in the MIB)");
-		intent_why(in, "%s", M.has_p ? "waiting: the OLT has set up no bridge yet" :
-			   "not in force: the MIB file in use has no Ethernet UNI or VEIP for the router");
-		mgmt_why("%s", M.has_p ? "waiting: the OLT has set up no bridge yet" :
-			 "not in force: the MIB file in use has no Ethernet UNI or VEIP for the router");
+	} else {
+		/* W1108 F2: the document's untagged.why is a string in every state (the schema's `str`) — the plain reason here too */
+		snprintf(g_map.ut.why, sizeof g_map.ut.why, "%s", M.has_p ? "the OLT has set up no bridge yet" :
+			 "the MIB file in use has no Ethernet UNI or VEIP for the router");
+		if (in->has_untag || in->n_tr || in->mgmt_vid) {
+			conflict(7, "%s: the local intent waits for the OLT's bridge", M.has_p ? "no MAC bridge yet" :
+				 "no router point (no PPTP UNI or VEIP in the MIB)");
+			intent_why(in, M.has_p ? OMCID_PL_R_NO_BRIDGE : OMCID_PL_R_NO_ROUTER_POINT, "%s", M.has_p ?
+				   "waiting: the OLT has set up no bridge yet" :
+				   "not in force: the MIB file in use has no Ethernet UNI or VEIP for the router");
+			mgmt_why(M.has_p ? OMCID_PL_R_NO_BRIDGE : OMCID_PL_R_NO_ROUTER_POINT, "%s", M.has_p ?
+				 "waiting: the OLT has set up no bridge yet" :
+				 "not in force: the MIB file in use has no Ethernet UNI or VEIP for the router");
+		}
+	}
+	/* the choice R1 answers for from here (the realisation below asks it for every UNI-side port it writes) */
+	{
+		bool same = g_dec.valid && g_dec.has_pick && M.pick && g_dec.pick == M.pick->me && g_dec.bridge == M.pick->bridge;
+		bool traffic = same && g_dec.traffic;
+		g_dec.valid = true;
+		g_dec.gen = mib->gen;
+		g_dec.has_owner = M.has_lan;
+		g_dec.owner = M.lan_me;
+		g_dec.has_pick = M.pick && M.pick->svc;
+		g_dec.pick = M.pick ? M.pick->me : 0;
+		g_dec.bridge = M.pick ? M.pick->bridge : 0;
+		g_dec.traffic = traffic;
 	}
 	rc = omcid_overlay_apply(ctx, mib, &g_want);
 	if (rc < 0) {
@@ -2136,6 +3343,19 @@ int omcid_place_compile(struct omci_ctx *ctx, const struct omcid_intent *in, u32
 		else
 			conflict(0, "a write of the overlay was refused: the entries in force are listed in overlay[]");
 	}
+	/* R1: the OLT's port the plan names holds the LAN port's own row — another port may hold it (it wrote first, or the plan
+	 * moved): the named port's update is run again, on its own data, as stock2's me_refresh does (R2 / R3 / R5 wrote theirs
+	 * through the overlay) */
+	if (M.has_lan && M.lan_rule == 1 && (!g_bound.any || g_bound.gen != mib->gen || g_bound.bp != M.lan_me)) {
+		struct me *bp = mib_me_find(mib, 47, M.lan_me);
+		if (bp) {
+			u8 prev = omcid_mib_origin(mib, OMCID_ORIGIN_POLICY);
+			if (omcid_me_refresh(ctx, mib, bp) != OMCI_MR_OK)
+				conflict(1, "bridge port 0x%04x could not take the router's LAN port: its update was refused",
+					 (unsigned)M.lan_me);
+			omcid_mib_origin(mib, prev);
+		}
+	}
 	g_map.compiled = true;
 	g_map.mib_gen = mib->gen;
 	g_map.compiled_ms = now_ms;
@@ -2146,11 +3366,15 @@ int omcid_place_compile(struct omci_ctx *ctx, const struct omcid_intent *in, u32
 	g_map.lan_bridge = M.lan_bridge;
 	g_map.lan_port = M.lan_me;
 	g_map.lan_rule = M.lan_rule;
+	plan_describe();
 	services();
+	svc_stored();
+	svc_video();
 	tconts_outside();
 	/* W995 (G8): placed -> carried or not; not placed -> null (conflicts[] says why) */
 	g_map.mgmt_placed = g_map.mgmt_placed && mgmt_in_force(in->mgmt_vid);
 	g_map.mgmt_delivered = g_map.mgmt_placed ? (mgmt_carried(in->mgmt_vid) ? 1 : 0) : -1;
 	local_judge(in);
+	svc_columns(in);
 	return rc < 0 ? rc : (int)omcid_overlay_count();
 }

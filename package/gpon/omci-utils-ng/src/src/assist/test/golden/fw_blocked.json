@@ -142,7 +142,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

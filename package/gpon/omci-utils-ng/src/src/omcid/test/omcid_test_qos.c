@@ -9,6 +9,9 @@
 #include "omcid_equip.h"   /* OMCID_IOC_GTC_SERIAL_NUMBER_GET: the 268 validates read ONU-G through its getters */
 #include "base/base.h"
 #include <string.h>
+#include <stdio.h>     /* W1151: the template fixture on the host */
+#include "io/io.h"     /* W1151: the template fixture on MIPS */
+#include "omcid_uni.h" /* W1151: OMCID_IOC_ONU_PORTMAP_GET for the template build */
 #include <sys/socket.h>
 
 #define QS_LOG 1024u
@@ -32,6 +35,7 @@ static struct qs {
 	struct gpe_sched_create sched_last;
 	struct gpe_scheduler_cfg schedcfg[256];
 	struct gpe_token_bucket_shaper tbs_create_last, tbs_delete_last;
+	u16 tbs_created[256], tbs_sbin[256];   /* W1151: TBS_CREATEs per shaper index, and the input of the last one */
 	u32 last_u32[0x100];                   /* the 4-B payload of the last ioctl with that _IOC_NR (DELETE / ENABLE ids) */
 } Q;
 
@@ -75,7 +79,15 @@ static int qs_issue(struct omci_ctx *ctx, u32 cmd, void *data, u32 size)
 			Q.tbs[s->index] = *s;
 		break;
 	}
-	case OMCID_IOC_GPE_TBS_CREATE: Q.tbs_create_last = *(struct gpe_token_bucket_shaper *)data; break;
+	case OMCID_IOC_GPE_TBS_CREATE: {
+		const struct gpe_token_bucket_shaper *s = data;
+		Q.tbs_create_last = *s;
+		if (s->index < 256) {
+			Q.tbs_created[s->index]++;
+			Q.tbs_sbin[s->index] = (u16)s->tbs_scheduler_block_input;
+		}
+		break;
+	}
 	case OMCID_IOC_GPE_TBS_DELETE: Q.tbs_delete_last = *(struct gpe_token_bucket_shaper *)data; break;
 	case OMCID_IOC_GPE_EQUEUE_CFG_GET: {
 		struct gpe_equeue_cfg *c = data;
@@ -496,6 +508,111 @@ static void t_qos_pq_us(void)
 	       Q.cmd[2] == OMCID_IOC_GPE_EQUEUE_DELETE && Q.last_u32[0x08] == 1, "277 shutdown: EQUEUE_GET, TBS_DELETE {1, 1}, EQUEUE_DELETE {1}");
 }
 OMCID_UTEST(t_qos_pq_us);
+
+/* W1151, OMCID-FIX(driver shapers kept): the shaper indices a stock2 template's queues take. Every stock2 template builds the DS
+ * scheduler 0xff43 (its shaper first, key 128) and 64 upstream priority queues, 8 per T-CONT scheduler 0xff00..0xff07 — 65
+ * shapers. mod_onu owns 64-66 before any omcid runs (7.5.1 gpe_shaper_create @0x29778: the host netdev's path, epn 68, at
+ * 512 kbit/s, and epn 69 / 71); stock2 handed the 65th queue index 64 and re-linked the driver's host-path shaper to it (the
+ * live unit and all 48 tester TBST captures: shaper 64 -> input 0x3f, SBIT[0x220] still naming it). Ours: 0..63 as stock2,
+ * then 67; never 64, 65 or 66, also for a queue an OLT adds past the template. */
+static void t_qos_tbs_driver_kept(void)
+{
+	struct mib mib;
+	struct omci_ctx ctx;
+	static struct cap cap;
+	u8 d[40];
+	u32 tbs = 0, bad = 0, k;
+
+	qs_ctx(&ctx, &mib, &cap);
+	set_scale(&mib, 48);
+	ts_data(d, 0, 0, 0, 0);
+	expect(mk_me(&ctx, &mib, 278, 0xff43, d, 6) == OMCI_MR_OK && Q.tbs_created[0] == 1 && Q.tbs_sbin[0] == OMCID_TBS_DS_INPUT,
+	       "tbs driver kept: the DS scheduler 0xff43's shaper is index 0 (stock2's)");
+	for (k = 0; k < 64; k++) {
+		pq_data(d, ((0x8000u + k / 8u) << 16) | (k % 8u), (u16)(0xff00u + k / 8u), 0, 0);
+		if (mk_me(&ctx, &mib, 277, (u16)(0x8000u + k), d, 38) != OMCI_MR_OK)
+			bad++;
+	}
+	expect(bad == 0, "tbs driver kept: the 64 upstream queues created");
+	for (k = 0; k < 63; k++)
+		if (omci_qos_map_index_get(&ctx, QOS_MAP_PQ_TBS, 0x8000u + k, &tbs) != 0 || tbs != k + 1u ||
+		    Q.tbs_created[k + 1] != 1 || Q.tbs_sbin[k + 1] != k)
+			bad++;
+	expect(bad == 0, "tbs driver kept: queues 0x8000..0x803e take shapers 1..63 on their own inputs (stock2's indices)");
+	expect(omci_qos_map_index_get(&ctx, QOS_MAP_PQ_TBS, 0x803f, &tbs) == 0 && tbs == 67 && Q.tbs_created[67] == 1 &&
+	       Q.tbs_sbin[67] == 0x3f, "tbs driver kept: the 65th shaper (queue 0x803f, input 0x3f) is index 67, past the driver's");
+	expect(!Q.tbs_created[64] && !Q.tbs_created[65] && !Q.tbs_created[66],
+	       "tbs driver kept: no TOKEN_BUCKET_SHAPER_CREATE of the driver's 64, 65 or 66");
+	pq_data(d, 0x80080000u, 0xff08, 0, 0);   /* a queue an OLT adds past the template */
+	expect(mk_me(&ctx, &mib, 277, 0x8040, d, 38) == OMCI_MR_OK &&
+	       omci_qos_map_index_get(&ctx, QOS_MAP_PQ_TBS, 0x8040, &tbs) == 0 && tbs == 68 && Q.tbs_created[68] == 1 &&
+	       !Q.tbs_created[64] && !Q.tbs_created[65] && !Q.tbs_created[66], "tbs driver kept: a 66th shaper is index 68");
+}
+OMCID_UTEST(t_qos_tbs_driver_kept);
+
+/* W1151: the same on the live unit's own template (fixtures/mibs/data_1g_8q_us1280_ds512.ini, a byte copy of stock2's), built the
+ * daemon's way — a forced MIB reset through the template loader: 65 shapers created, none of them 64-66, and queue 0x803f
+ * (T-CONT 0x8007, leaf 7: input 0x3f — the live line's queue 63) at 67. Before the fix this build created {64, 0x3f}, as stock2's
+ * omcid does on the live unit's recording (omcid_exec_diff, 2026-11-07). */
+static char g_tk_tmpl[32768];
+static u32 g_tk_len;
+static struct omcid_mibfile_res g_tk_res;
+static int tk_tmpl(struct omci_ctx *ctx, struct mib *m) { return omcid_mibfile_load(ctx, m, g_tk_tmpl, g_tk_len, &g_tk_res); }
+/* the shared fake's GPE table model (ME 11's LAN-port row) + a four-port map, under this file's QoS model */
+static int tk_issue(struct omci_ctx *ctx, u32 cmd, void *data, u32 size)
+{
+	(void)cap_issue(ctx, cmd, data, size);
+	if (cmd == OMCID_IOC_ONU_PORTMAP_GET) {
+		struct onu_portmap pm = { 4, { 0, 1, 2, 3 } };
+		memcpy(data, &pm, sizeof pm);
+		return 0;
+	}
+	return qs_issue(ctx, cmd, data, size);
+}
+
+static void t_qos_tbs_driver_kept_template(void)
+{
+	struct mib mib;
+	struct omci_ctx ctx;
+	static struct cap cap;
+	u32 n = 0, tbs = 0, k;
+	long len;
+#if defined(__mips__)
+	len = io_read_file("src/omcid/test/fixtures/mibs/data_1g_8q_us1280_ds512.ini", g_tk_tmpl, sizeof g_tk_tmpl);
+#else
+	FILE *f = fopen("src/omcid/test/fixtures/mibs/data_1g_8q_us1280_ds512.ini", "rb");
+	len = f ? (long)fread(g_tk_tmpl, 1, sizeof g_tk_tmpl - 1, f) : -1;
+	if (f)
+		fclose(f);
+#endif
+	expect(len > 0, "tbs driver kept: the live unit's template fixture is readable (run from omci-utils-ng/)");
+	if (len <= 0)
+		return;
+	g_tk_tmpl[len] = 0;
+	g_tk_len = (u32)len;
+	qs_ctx(&ctx, &mib, &cap);
+	cap.fake = true;
+	ctx.dev_issue = tk_issue;
+	omcid_run_defaults(&ctx);
+	portmap_set(&ctx, 4, NULL);
+	ctx.run.tmpl_load = tk_tmpl;
+	memset(&g_tk_res, 0, sizeof g_tk_res);
+	memset(Q.tbs_created, 0, sizeof Q.tbs_created);
+	(void)mib_reset_ex(&ctx, &mib, true);
+	for (k = 0; k < 256; k++)
+		n += Q.tbs_created[k];
+	if (n != 65 || g_tk_res.err)
+		SAY("    tbs driver kept: template build: %u created, err %d at line %u (%s); %u shapers\n", g_tk_res.created,
+		    g_tk_res.err, g_tk_res.err_line, g_tk_res.msg, n);
+	expect(g_tk_res.err == 0 && g_tk_res.created > 100,
+	       "tbs driver kept: the template built (the control: a build that stopped early proves nothing)");
+	expect(n == 65, "tbs driver kept: the template's build creates 65 shapers (64 US queues + the DS scheduler's)");
+	expect(!Q.tbs_created[64] && !Q.tbs_created[65] && !Q.tbs_created[66],
+	       "tbs driver kept: the template's build creates none of the driver's 64, 65, 66");
+	expect(omci_qos_map_index_get(&ctx, QOS_MAP_PQ_TBS, 0x803f, &tbs) == 0 && tbs == 67 && Q.tbs_created[67] == 1 &&
+	       Q.tbs_sbin[67] == 0x3f, "tbs driver kept: the template's queue 0x803f (input 0x3f) is shaper 67");
+}
+OMCID_UTEST(t_qos_tbs_driver_kept_template);
 
 /* ============================================================================ 277 Priority queue (DS) ======= */
 static void t_qos_pq_ds(void)

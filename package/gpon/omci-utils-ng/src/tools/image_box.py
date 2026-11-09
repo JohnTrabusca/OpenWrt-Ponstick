@@ -27,8 +27,8 @@ teardown that cannot be skipped.
                                            # unless fixed_urandom=False: no /dev/urandom at all, as a bare rootfs copy)
     python3 omci-utils-ng/tools/image_box.py --selftest
 
-HOW: every command runs as `unshare -rmpf --kill-child sh -c <binfmt + mounts> exec chroot ROOT /bin/busybox env -i … /bin/sh
--c CMD` — a user + mount + PID namespace with its OWN binfmt_misc (Linux >= 6.7), whose MIPS entry is a static wrapper that sets
+HOW: every command runs as `unshare -rmipf --kill-child sh -c <binfmt + mounts> exec chroot ROOT /bin/busybox env -i … /bin/sh
+-c CMD` — a user + mount + SysV-IPC + PID namespace with its OWN binfmt_misc (Linux >= 6.7), whose MIPS entry is a static wrapper that sets
 QEMU_CPU=34Kf itself and execs the host's qemu-mips-static (bound into the box at /.qemu/mips-binfmt-P): every MIPS exec in the
 box runs on qemu's 34Kf, including a child started after clearenv() (uhttpd's CGI path — on the host's entry it starts on the
 default 24Kf and dies of SIGILL on the -mdsp userland; luci_ucode_check.py found it, W533). The namespaces: the box's processes are a tree under its own pid 1; `--kill-child` kills that pid 1 when unshare
@@ -51,7 +51,7 @@ box sees only the box (what every caller wants). The box root must not live unde
 bound image dirs (a tree under /tmp is fine — /tmp is NOT replaced; a sandbox that mounts a fresh /tmp around the TOOL, like
 cli_convention's, hides a box root under /tmp from the box's own commands: give such tools a work dir outside /tmp).
 """
-import atexit, ctypes, os, shutil, signal, struct, subprocess, sys, tempfile, threading, time
+import atexit, ctypes, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time
 
 QEMU_CPU = "34Kf"
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
@@ -292,7 +292,9 @@ class ImageBox:
         script = ('r=$1; %s -t binfmt_misc none /proc/sys/fs/binfmt_misc && printf "%%s" "$2" > /proc/sys/fs/binfmt_misc/register'
                   ' || exit 97; %s %s %s --bind %s "$r/.qemu/mips-binfmt-P" || exit 97; %s%s%s'
                   % (M, binds, devs, M, QEMU, procm, (pre.rstrip().rstrip(";") + "; ") if pre else "", run))
-        flags = "m" + ("n" if self.netns else "") + ("pf" if self.pidns else "")
+        # "i": the box's own SysV IPC namespace (W1137, 2026-11-06: without it a guest's msgget / semget / shmget reached the
+        # HOST's objects — a third-party daemon left its queue and semaphores there and could list the host's segments)
+        flags = "mi" + ("n" if self.netns else "") + ("pf" if self.pidns else "")
         ns = ["-r" + flags] + (["--kill-child"] if self.pidns else [])
         if self.time_offset is None:
             return [HOST["unshare"]] + ns + [HOST["sh"], "-c", script, "sh", self.root, _registration()]
@@ -431,6 +433,23 @@ def _selftest(image):
         ok(r.stdout == "from stdin\n", "stdin reaches the command")
         r = b.run("echo $QEMU_CPU $HOME $X", env={"X": "it's"})
         ok(r.stdout.split() == ["34Kf", "/", "it's"], "the environment is env -i + QEMU_CPU/HOME/PATH + env= (%r)" % r.stdout)
+        # W1137: the box has its own SysV IPC namespace — a message queue the HOST holds is not visible in it (the queue is made
+        # and removed under one try, so a failure in between cannot leave it on the host)
+        qid = None
+        try:
+            mk = subprocess.run(["ipcmk", "-Q"], capture_output=True, text=True) if shutil.which("ipcmk") else None
+            m = re.search(r"(\d+)\s*$", mk.stdout.strip()) if mk and mk.returncode == 0 else None
+            qid = m.group(1) if m else None
+            if qid is None:
+                ok(False, "BROKEN PROBE: could not make a host message queue (ipcmk -Q) to test the IPC namespace")
+            else:
+                r = b.run("cat /proc/sysvipc/msg")
+                seen = [l.split()[1] for l in r.stdout.splitlines()[1:] if len(l.split()) > 1]
+                ok(r.returncode == 0 and qid not in seen, "the box has its own SysV IPC namespace (host queue %s not visible: %r)"
+                   % (qid, seen[:5]))
+        finally:
+            if qid is not None:
+                subprocess.run(["ipcrm", "-q", qid], capture_output=True)
         r = b.run("env -i /bin/busybox sh -c 'echo cleared-env ok'")
         ok(r.stdout.strip() == "cleared-env ok", "a MIPS exec with a CLEARED environment runs (the private binfmt pins 34Kf: "
                                                  "%r rc %r)" % (r.stdout, r.returncode))

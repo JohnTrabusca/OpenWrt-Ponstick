@@ -19,7 +19,8 @@
      the Create round trip.
   4. --corpus: every tester recording's encoding passes prove() (decoder(encoder(line)) == line, every text-fixed bit).
 """
-import argparse, glob, os, random, re, struct, sys, tempfile
+import argparse
+import re, glob, os, random, re, struct, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -168,6 +169,25 @@ def main():
        {struct.unpack(">H", fr[4:6])[0] for s, fr, _ in items if fr[2] & 0x1f == 8} == {c for c in tt if c in model.cls})
     pr = enc.prove(list(got.values()))
     ck("synthetic: prove() passes (text and bits)", pr["text_equal"] == pr["frames"] == pr["bits_equal"], pr["bad_text"][:2])
+    # ---- W1138: a recording made by a decoder that had NO NAME for a class prints "class N inst" where today's prints
+    # "class N (name) inst" (ME 441 before W1135: sudo's r677 trace); the header proves without the name, and only the name
+    recu = os.path.join(tmp, "synth_unnamed.txt")
+    txt = open(rec).read()
+    txtu = re.sub(r"( class \d+) \([^)]*\)( inst )", r"\1\2", txt)
+    open(recu, "w").write(txtu)
+    eu = oe.Encoder(model, helper, recu, mib)
+    gu = eu.encode_all()
+    pu = eu.prove(gu)
+    ck("W1138: a recording whose decoder named no class proves on the header without the name (%d of %d headers unnamed)"
+       % (pu.get("unnamed_class", 0), pu["frames"]), txtu != txt and pu["text_equal"] == pu["frames"] == pu["bits_equal"]
+       and pu.get("unnamed_class", 0) > 0, pu["bad_text"][:2])
+    mu = dict(next(f for f in gu if f["frame"] is not None and f["frame"][4:6] != b"\x00\x00"))
+    fbu = bytearray(mu["frame"])
+    fbu[7] ^= 0x01                                   # an instance bit: the header's printed instance changes
+    mu["frame"] = bytes(fbu)
+    px = eu.prove([mu])
+    ck("W1138 control: on that recording a frame whose INSTANCE differs from the text still FAILS prove()'s text check",
+       px["text_equal"] == 0 and px.get("unnamed_class", 0) == 0, str((px["text_equal"], px.get("unnamed_class"))))
     # ---- mutation controls
     fl = [f for f in got.values() if f["frame"] is not None and f["act"] == 8]
     m1 = dict(fl[0])
@@ -440,7 +460,24 @@ def main():
             print("test_omci_encode: BROKEN PROBE: no recording under %s" % a.corpus)
             return 2
         tot = okn = 0
+        # W1127: a report whose scrub masked a common-word credential inside an attribute NAME (kytech: "<credential> P-bit
+        # assumption") is read as corpus_run feeds it — the name restored by corpus_run.restore_masked_name (one decoder name
+        # fits; a masked VALUE stays masked) — in a copy of the session directory (its other files linked)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("corpus_run", os.path.join(HERE, "..", "corpus", "corpus_run.py"))
+        cr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cr)
         for r in recs:
+            txt = open(r, encoding="utf-8", errors="replace").read()
+            if "<credential>" in txt:
+                sd = os.path.join(tmp, "restored", os.path.basename(os.path.dirname(r)))
+                os.makedirs(sd, exist_ok=True)
+                for n in os.listdir(os.path.dirname(r)):
+                    if n != os.path.basename(r) and not os.path.exists(os.path.join(sd, n)):
+                        os.symlink(os.path.join(os.path.dirname(os.path.abspath(r)), n), os.path.join(sd, n))
+                with open(os.path.join(sd, os.path.basename(r)), "w", encoding="utf-8") as f:
+                    f.write("\n".join(cr.restore_masked_name(l)[0] if "<credential>" in l else l for l in txt.split("\n")))
+                r = os.path.join(sd, os.path.basename(r))
             e = oe.Encoder(model, helper, r, oe.find_mib(r))
             fr = e.encode_all()
             p = e.prove(fr)

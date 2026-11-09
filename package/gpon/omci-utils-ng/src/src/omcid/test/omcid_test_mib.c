@@ -1285,11 +1285,26 @@ static bool startup_in_gap(u16 row)
 }
 
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+/* W1151, OMCID-FIX(driver shapers kept): stock2's one TOKEN_BUCKET_SHAPER_CREATE of index 64 (the driver's own host-path shaper)
+ * is ours at 67, its scheduler input unchanged; counted, and the count asserted (exactly one such row) */
+static u32 g_tbs_moved;
+static bool startup_tbs_moved(const struct srow *s, const struct rec_ev *e)
+{
+	static const u8 stock2_idx[4] = { 0, 0, 0, 64 }, ours_idx[4] = { 0, 0, 0, 67 };
+	if (s->req != OMCID_IOC_GPE_TBS_CREATE || s->nin < 8 || e->size < 8 || memcmp(s->in, stock2_idx, 4) ||
+	    memcmp(e->buf, ours_idx, 4) || memcmp(s->in + 4, e->buf + 4, 4))
+		return false;
+	g_tbs_moved++;
+	return true;
+}
+
 static bool startup_payload_ok(const struct srow *s, const struct rec_ev *e)
 {
 	u32 n = s->nin < e->size ? s->nin : e->size;
 	if (n > sizeof e->buf)
 		n = sizeof e->buf;
+	if (startup_tbs_moved(s, e))
+		return true;
 	if (s->req == OMCID_IOC_ONU_TEST_MODE_SET) {
 		for (u32 i = 0; i < n; i++) {
 			if (e->buf[i] != s->in[i])
@@ -1361,6 +1376,7 @@ static void t_fw_startup_stream(void)
 	expect(bad == 0 && rc.total == want, "startup: stock2's 608 rows minus the declared gaps, in order (device + request id)");
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 	expect(pay == 0, "startup: request bytes == stock2's (big-endian build; the _IOWR stack bytes excepted)");
+	expect(g_tbs_moved == 1, "tbs driver kept: startup: stock2's one shaper create of index 64 is ours at 67 (input 0x3f kept)");
 #else
 	(void)pay;
 	SAY("t_fw_startup_stream: request-byte compare SKIPPED on this little-endian host (it runs in the MIPS build)\n");

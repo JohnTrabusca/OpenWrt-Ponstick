@@ -102,6 +102,17 @@ test-common-envsafe: $(BH)/envsafe_test $(BM)/libng.a | $(SCRATCH)
 	        --dump $(SPARE_ENV) --mutants \
 	        --mips-build '$(CC) $(STATICFL) -DOMNG_ENVSAFE_TEST_HOOKS -I{dir} $(LDSTATIC) -o {out} {dir}/envsafe_prog.c {dir}/omng_env.c $(abspath $(BM))/libng.a'
 
+# TASKS #732 (W1147): the bounded wait for the U-Boot environment lock (omng_env.c lock_take): silent for a reader's normal hold
+# (OMNG_UENV_LOCK_NOTICE_MS), then a notice NAMING the holder (pid + name from /proc/locks), a warning when the bound runs out —
+# the MIPS glue on a file env under qemu against a holder process on the host (envlock_test.py), then each mutant of the rule
+# must fail a case. ~40 s; inside port_scoping/scripts/host_guard.sh like every qemu suite.
+TOOL_TESTS += test-common-envlock
+.PHONY: test-common-envlock
+test-common-envlock: $(BM)/libng.a | $(SCRATCH)
+	$(SCRATCH_LOCK) --ex $(abspath $(SCRATCH))/envlock -- python3 $(COMMON_DIR)/envlock_test.py --work $(abspath $(SCRATCH))/envlock \
+	        --mutants \
+	        --mips-build '$(CC) $(STATICFL) -I{dir} $(LDSTATIC) -o {out} {dir}/envlock_prog.c {dir}/omng_env.c $(abspath $(BM))/libng.a'
+
 .PHONY: test-common-status test-status-json status-json-stamp
 test-common-status: $(BH)/status_test $(BM)/status_test | $(SCRATCH)
 	python3 $(COMMON_DIR)/status_check.py --selftest-synthetic
@@ -276,9 +287,10 @@ test-common-single: $(BM)/omng $(BM)/monitor
 # TASKS #672 (3) (W974): omng_line_leave — the ONE deliberate leave of the PON line (re-registration, reboot, upgrade).
 # test-line: its decision table on a fake driver (line_test.c), host (ASan/UBSan) + MIPS under qemu, then each marked rule of
 # omng_line.c deleted in turn (`line-mutant:NAME`): every mutant must FAIL the test (a marker not on exactly one line =
-# BROKEN PROBE, rc 2).
+# BROKEN PROBE, rc 2). TASKS #688 (W1092): + the Dying_Gasp's outcome words and omcid's published decision (the document's
+# reader: wanted / doc-tool / doc-false). W1107: + rereg-quiet — a re-registration never sends one, whatever the caller passes.
 TOOL_TESTS += test-line
-LINE_MUTANTS := o5 stock-reset grace readback
+LINE_MUTANTS := o5 stock-reset grace readback wanted rereg-quiet doc-tool doc-false
 $(BH)/line_test: $(COMMON_DIR)/line_test.c $(COMMON_DIR)/omng_line.c $(COMMON_DIR)/omng_line.h $(HDRS) | $(BH)
 	$(HOSTCC) $(HOST_TEST_FL) -I$(COMMON_DIR) -o $@ $(COMMON_DIR)/line_test.c $(COMMON_DIR)/omng_line.c
 $(BM)/line_test: $(COMMON_DIR)/line_test.c $(COMMON_DIR)/omng_line.c $(COMMON_DIR)/omng_line.h $(BM)/libng.a

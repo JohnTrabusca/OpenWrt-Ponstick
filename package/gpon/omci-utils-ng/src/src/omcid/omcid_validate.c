@@ -20,6 +20,7 @@
  */
 #include "omcid_validate.h"
 #include "omcid_qos.h"   /* omcid_omcc_mask */
+#include "omcid_persona.h"   /* TASKS #687: a persona's circuit-pack types */
 #include "base/base.h"
 
 const struct omcid_vd_class *omcid_vd_class(u16 class_id)
@@ -113,6 +114,10 @@ enum omci_result omcid_default_validate(struct mib *mib, const struct me *me, co
 		if (vd_fails(a, data + off))
 			exec |= (u16)(0x8000u >> (a->n - 1));
 	}
+	/* TASKS #687 (W1064): the persona's OEM types its cardholders / circuit packs outside stock2's list (the FGW6: 0 at the ANI
+	 * slot, 38 for video, W1062's upload) — the plug-in types: circuit pack attribute 1, cardholder attributes 1 / 2 */
+	if ((me->class_id == 5 || me->class_id == 6) && omcid_persona_quirk(OMCID_PQ_CP_TYPE_ANY))
+		exec &= (u16)~(me->class_id == 5 ? 0xC000u : 0x8000u);
 	if (exec_mask)
 		*exec_mask |= exec;
 	return OMCI_MR_OK;

@@ -82,6 +82,13 @@ MUTANTS = [
      "crash_fake", "FAIL respawn.consumed_once"),
     ("w756_disabled_line_cycled", [(CRASH, "\tif (st != 1) {", "\tif (st == -1) {")],
      "crash_fake", "FAIL respawn.disabled_line_left_alone"),
+    # TASKS #688 (W1107): the start cycle is a re-registration and never announces itself — re-enabled from the caller (the
+    # leave passed off as a reboot with the decision on) or in the one leave (src/common/omng_line.c's guard inverted)
+    ("start_cycle_as_reboot", [(CRASH, "OMNG_LINE_REREGISTER, false, &lr);", "OMNG_LINE_REBOOT, true, &lr);")],
+     "crash_gasp", "FAIL gasp.restart_never_announces"),
+    ("start_cycle_guard_inverted", [("src/common/omng_line.c", "if (why == OMNG_LINE_REREGISTER) announce = false;",
+                                     "if (why == OMNG_LINE_REREGISTER) announce = true;")],
+     "crash_gasp", "FAIL gasp.restart_never_announces"),
 ]
 
 # src/omci_io/test/mutate_omio.py (test-omio-mutants) is deleted with src/omci_io (TASKS #632 step 3, W830). Its 32 mutants,
@@ -122,12 +129,17 @@ RETIRED_OMIO = {
 # TASKS #672 (W975): retired with the policy stage and test-omcid-hook-equiv (hub_equiv.py / hub_inproc.c, deleted) —
 #   route_skip_tx_equiv  the hub equivalence saw a missing mock rewrite; there is no rewrite any more, and route_skip_tx above
 #                        (FAIL tx.counted_upstream) is the routing's guard
+# TASKS #688 (W1107): retired when a re-registration stopped sending a Dying_Gasp (src/common/omng_line.h) —
+#   start_cycle_no_dying_gasp / start_cycle_ignores_persona  the cycle no longer reads the previous omcid's decision; what
+#                        would bring the Dying_Gasp back is start_cycle_as_reboot / start_cycle_guard_inverted above
+#   start_cycle_no_grace the cycle never waits (it sends nothing); the reboot's grace is test-line's `grace` mutant
 
 KINDS = {
     "hook": ["make test-omcid-hook"],
     "crash_fake": ["make test-omcid-hook-crash OMCID_CRASH_ONLY=segv,respawn"],
     "crash_real": ["make test-omcid-hook-crash OMCID_CRASH_ONLY=omcid_kill,omcid_respawn"],
     "crash_restart": ["make test-omcid-hook-crash OMCID_CRASH_ONLY=restart"],
+    "crash_gasp": ["make test-omcid-hook-crash OMCID_CRASH_ONLY=gasp"],
 }
 
 
@@ -160,7 +172,11 @@ def main():
     if not work.endswith("/build/scratch/omcid_hook_mut") or ".." in a.work:
         print("mutate_hook: BROKEN: --work must end in /build/scratch/omcid_hook_mut"); return 2
     os.makedirs(work, exist_ok=True)
-    muts = [m for m in MUTANTS if not a.only or m[0] in a.only.split(",")]
+    want = [n for n in a.only.split(",") if n]
+    unknown = sorted(set(want) - {m[0] for m in MUTANTS})
+    if unknown:                                   # W1092: an unknown name was dropped silently (the run "passed" without it)
+        print("mutate_hook: BROKEN: --only names no such mutant: %s" % ", ".join(unknown)); return 2
+    muts = [m for m in MUTANTS if not want or m[0] in want]
     if not muts:
         print("mutate_hook: BROKEN: no mutant selected"); return 2
 

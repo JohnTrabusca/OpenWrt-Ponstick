@@ -20,9 +20,18 @@ starts, and its lines must be in the kernel log as "<13>TAG: TEXT", none handed 
   X  exit status 0 of both runs (a uci-defaults script that fails is kept and re-run at every boot)
 TABLE CASES (W927): each a set of configuration files (/etc/config/gpon, nmea, synce, sfp_eeprom) and the uci view EXPECTED of
 each after the run (`uci show` of the FILES in the box, the readers' view): R (every key), N, I, L and X as above, C (no uci
-delta left uncommitted: a change only in /tmp/.uci is lost — or committed by the next writer); and T, a static check —
-the script's RENAMES block is exactly EXPECTED_RENAMES (each new name cited to mod_onu's CLI help) and lists no goi key, no
-U-Boot env name and not gpon.onu.nSerial.
+delta left uncommitted: a change only in /tmp/.uci is lost — or committed by the next writer), F (W1133: every file under
+the box's /etc after the run — exactly the case's EXPECTED removals gone, every other file present, and every file that is not
+one of the uci-checked configurations byte-identical; /etc/omci-ng/rules.d gone only where the case expects it); and T, a static
+check — the script's RENAMES block is exactly EXPECTED_RENAMES (each new name cited to mod_onu's CLI help) and lists no goi key,
+no U-Boot env name and not gpon.onu.nSerial; its RETIRED block (W1133) is exactly EXPECTED_RETIRED, with no env name, no goi key,
+no renamed name and no credential among them.
+LEFTOVERS (W1133): t_leftovers* — an /etc tree holding everything an image from r600 to r677 (or stock2 / another firmware a
+tester kept) left that this image does not read: every RETIRED option, the sfp_pins tx_fault / mod_def sections, /etc/config/
+omci_rules and omci, /etc/omci-ng/rules.d (README + rule files, the assistant's 60-assistant-*.rules among them),
+/etc/omci-ng/olt_memory.json — beside the state this image DOES read (registered options, the los / tx_disable pins, the
+calibration files, /etc/omci-ng/assistant.state, cred_change.state, olt_type, agent/, a file of another kind in rules.d):
+exactly the leftovers removed, one log line each, nothing else touched.
 CORPUS (W927; property checks, not a fixed expectation): --corpus-testers DIR — every `uci show` of gpon + sfp_eeprom in a
 tester report's BUILD*.scrubbed.txt under DIR (scrubbed values become the placeholder BLANKED), --corpus-configs DIR — every
 directory holding etc/config/gpon under DIR (a shipped tree, the vendors' images: their files byte for byte, comments and
@@ -132,7 +141,8 @@ def build_box(rootfs, d, say_text):
             else:
                 shutil.copy2(p, os.path.join(d, "lib", f))
     shutil.copy2(os.path.join(rootfs, "bin/busybox"), os.path.join(d, "bin/busybox"))
-    for a in ("sh", "grep", "tr", "cat", "echo", "rm", "chmod"):   # chmod: row 6's root-only mode (W1038; the image has /bin/chmod)
+    # chmod: row 6's root-only mode (W1038; the image has /bin/chmod); rmdir: row 7's emptied rules.d (W1133; /bin/rmdir)
+    for a in ("sh", "grep", "tr", "cat", "echo", "rm", "chmod", "rmdir"):
         os.symlink("busybox", os.path.join(d, "bin", a))
     shutil.copy2(os.path.join(rootfs, "sbin/uci"), os.path.join(d, "sbin/uci"))
     with open(os.path.join(d, "usr/bin/logger"), "w") as f:
@@ -272,15 +282,34 @@ ENV_NAMES = {"nSerial", "nPassword", "omci_loid", "omci_lpwd", "sfp_a2_info", "s
              "bertEnable", "gDtiaGentEnable", "is1PPS_mode", "isTod_init", "tx_fault_pin", "preboot", "image0_version",
              "image1_version", "nOntVersion", "nOmcidVersion", "pp_reset", "ethaddr", "ipaddr", "netmask", "gatewayip",
              "serverip", "asc0"}
+# THE SPEC of the retired options (W1133 — an independent copy of the script's RETIRED block; T pins the two equal): every option an
+# image from r600 on shipped or wrote, or a tester's kept configuration holds, that no reader of this image takes (DATA: the
+# r600-r677 images' /etc/config, LuCI forms, uci-defaults and program strings; gpon_keys.h's history; the tester reports'
+# `uci show`). Since W1133 the #672 options (iopmask, igmp_version, the recipes' and the rules' switches) are this table's too:
+# deleting a dead option converts nothing (the user's 2026-10-29 rule forbids converters — W1036's reading, that it forbade the
+# deletion as well, is superseded by W1133's brief: the one-way rule, no unused state left).
 RETIRED_GPON = ["gtc.nDyingGaspEnable", "gtc.nDyingGaspHyst", "gtc.nDyingGaspMsg", "onu.omci_status", "onu.dual_vlan",
-                "onu.vlan_mapper_map", "onu.dual_vlan_mapper_list", "onu.tai_utc_offset", "onu.hook_debug"]
-# W1036 (R2 #7 — not a defect): the options TASKS #672 retired (iopmask, igmp_version, the recipes' and the rules' switches) and
-# the rules engine's /etc/config/omci_rules are NOT this table's: the user, 2026-10-29 — no migration code during testing, a
-# stale option is inert (DEVIATIONS §G "Dead options removed …", its #672 clause). t_r660_shipped pins it on r660's shipped files
-R660 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "r660_config", "etc", "config")
+                "onu.vlan_mapper_map", "onu.dual_vlan_mapper_list", "onu.tai_utc_offset", "onu.hook_debug",
+                "onu.mib_customized", "onu.override_commit", "onu.omcidrestart", "onu.totalomcidtry", "onu.mod_omcc",
+                "onu.iopmask", "onu.igmp_version", "onu.mvlan", "onu.mvlansource", "onu.mtvlan", "onu.forceuvlan",
+                "onu.forceme309", "onu.forcemerule", "onu.ds_split", "onu.lan_mode", "onu.mock_mibs", "onu.olt_vendor",
+                "onu.engine", "onu.engine_auto"]
 RETIRED_EEPROM = ["vendor_name", "vendor_partno", "vendor_rev", "vendor_oui", "serial_no", "datecode", "addr_eeprom_0",
                   "addr_eeprom_1"]
-CONFIGS = ("gpon", "nmea", "synce", "sfp_eeprom")
+RETIRED_PONWATCH = ["slow_off_applied"]
+EXPECTED_RETIRED = ([("gpon",) + tuple(k.split(".")) for k in RETIRED_GPON] +
+                    [("sfp_eeprom", "default", o) for o in RETIRED_EEPROM] + [("pon_watch", "main", o) for o in RETIRED_PONWATCH])
+# never retired: a credential (the identity settings carry over with no code, user 2026-10-29), anything the registry or a
+# shipped file names (gpon_keys_check.py K9 proves those over the real sources; these are the ones a slip would cost the line)
+NEVER_RETIRED = {"nSerial", "ploam_password", "ploam_password_fmt", "omci_loid", "omci_lpwd", "vendor_id", "equipment_id",
+                 "ont_version", "omcid_version", "omcid_version2", "omci_iop_mask", "uvlan", "tvlan", "mgmt_vlan", "omcc_version",
+                 "goivalue", "overwrite", "a0_vendor_name", "a0_vendor_pn", "a0_vendor_rev", "a0_vendor_oui", "a0_vendor_sn",
+                 "a0_date_code", "slow_divisor", "vlandebug"}
+R660 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "r660_config", "etc", "config")
+CONFIGS = ("gpon", "nmea", "synce", "sfp_eeprom", "sfp_pins", "pon_watch")
+LOG_REMOVED = "Removed the setting %s, which this firmware does not read: "
+LOG_FILE = "Removed the file %s, which this firmware does not read: "
+LOG_PIN = "Removed the sfp_pins entry %s, which this firmware does not read: "
 LOG_RENAMED = "Settings renamed to the names the GPON driver uses:"
 LOG_OLTDBG = "olt_remote_debug '1' removed: an OLT's remote-debug command (ME 158) is never run now"
 SHOW_SH = "".join("echo '@@ %s'; uci -q show %s; " % (c, c) for c in CONFIGS)
@@ -307,7 +336,30 @@ def check_table_static(text):
         c, s, o, n = r
         check(out, "T %s.%s.%s: not an env name / goi key / nSerial" % (c, s, o),
               o not in ENV_NAMES and n not in ENV_NAMES and c not in ("goi_config", "goi_defaults") and s != "goi")
+    # W1133: the RETIRED block — `<config> <section> <option> <what it did>`, exactly EXPECTED_RETIRED, each with a text
+    ret = script_retired(text)
+    keys = [r[:3] for r in ret]
+    check(out, "T RETIRED == EXPECTED_RETIRED", keys == EXPECTED_RETIRED,
+          "missing %s / extra %s" % (sorted(set(EXPECTED_RETIRED) - set(keys)), sorted(set(keys) - set(EXPECTED_RETIRED))))
+    four = [r for r in rows if len(r) == 4]
+    renamed = {(c, s, o) for c, s, o, n in four} | {(c, s, n) for c, s, o, n in four}
+    for r in ret:
+        c, s, o = r[:3]
+        check(out, "T RETIRED %s.%s.%s: a text says what it did" % (c, s, o), len(r) > 3 and len(" ".join(r[3:])) >= 20)
+        # (gpon.gtc.nDyingGaspEnable shares its NAME with the env variable the bring-up writes itself; the option is stock2's
+        #  dead copy, W927 row 1)
+        check(out, "T RETIRED %s.%s.%s: no env name, goi key, credential, renamed or live name" % (c, s, o),
+              (o not in ENV_NAMES or (c, s, o) == ("gpon", "gtc", "nDyingGaspEnable")) and o not in NEVER_RETIRED and c not in ("goi_config", "goi_defaults") and s != "goi" and
+              (c, s, o) not in renamed)
     return out
+
+
+def script_retired(text):
+    """the script's RETIRED='…' block -> [(config, section, option, word…)]"""
+    m = re.search(r"^RETIRED='\n(.*?)^'$", text, re.M | re.S)
+    if not m:
+        raise Broken("migrate_test: BROKEN PROBE: no RETIRED='…' block in the script")
+    return [tuple(l.split()) for l in m.group(1).splitlines() if l.strip()]
 
 
 def uq(raw):
@@ -357,13 +409,16 @@ def show_box(d):
     return parse_show(p.stdout)
 
 
-def T(name, configs, edits=None, logs=(), absent_logs=(), noop=False, env=None, logd=True, kept_files=()):
+def T(name, configs, edits=None, logs=(), absent_logs=(), noop=False, env=None, logd=True, etc=None, gone=()):
     """a table case: configs {name: file text}; edits = the EXPECTED change of the uci view, by hand — {key: raw value} sets
-    (None deletes), plus "@ren": [(config, section, old, new)] moves (the value under the new name). logd False (W1023): no
-    /dev/log socket — the uci-defaults run at S10, before logd (S12): the log lines must reach the KERNEL log instead.
-    kept_files: files under /etc/config the run must leave byte-identical (W1036: omci_rules)"""
+    (None deletes), plus "@ren": [(config, section, old, new)] moves (the value under the new name), plus "@pins": the names of
+    the sfp_pins sections EXPECTED gone (the view re-numbered). logd False (W1023): no /dev/log socket — the uci-defaults run at
+    S10, before logd (S12): the log lines must reach the KERNEL log instead.
+    etc (W1133): {path under /etc: bytes} — more files of the box's /etc; gone: the paths under /etc (files, or a directory with a
+    trailing /) the run must REMOVE — every other path stays, and every file that is not a uci-checked configuration (CONFIGS)
+    stays byte-identical (F)"""
     return dict(kind="table", name=name, configs=configs, edits=edits or {}, logs=logs, absent_logs=absent_logs, noop=noop,
-                env=env, logd=logd, kept_files=kept_files)
+                env=env, logd=logd, etc=etc or {}, gone=tuple(gone))
 
 
 def apply_edits(view, edits):
@@ -380,7 +435,29 @@ def apply_edits(view, edits):
             exp.setdefault(c, {}).pop(k, None)
         else:
             exp.setdefault(c, {})[k] = v
+    if edits.get("@pins"):
+        exp["sfp_pins"] = drop_pins(exp.get("sfp_pins", {}), edits["@pins"])
     return exp
+
+
+def drop_pins(view, names):
+    """the sfp_pins uci view without its `pin` sections named in names, the anonymous rest re-numbered in order (what uci shows
+    after deleting them); a named section or another type is kept as it is"""
+    secs, other = {}, {}
+    for k, v in view.items():
+        m = re.match(r"^sfp_pins\.@pin\[(\d+)\](?:\.(.+))?$", k)
+        if m:
+            secs.setdefault(int(m.group(1)), {})[m.group(2)] = v
+        else:
+            other[k] = v
+    out, j = dict(other), 0
+    for i in sorted(secs):
+        if uq(secs[i].get("name")) in names:
+            continue
+        for o, v in secs[i].items():
+            out["sfp_pins.@pin[%d]%s" % (j, "" if o is None else "." + o)] = v
+        j += 1
+    return out
 
 
 # the shipped files before W927 (gpon-stack-config's, comments dropped; nmea / synce in stock2's own quoting and comments)
@@ -431,15 +508,17 @@ PRE_EEPROM = "config 'sfp_eeprom' 'default'\n\toption 'eeprom' '1'\n"
 
 
 def post_d3(text):
-    """a file with the new names (what an image after W927 ships): every option line renamed, quoting kept"""
+    """a file with the new names (what an image after W927 ships): every option line renamed, quoting kept — and without the
+    two options TASKS #672 Part 2 (W975) took out of the shipped file (iopmask, igmp_version: RETIRED rows since W1133)"""
     for c, s, o, n in EXPECTED_RENAMES:
         text = re.sub(r"(\toption '?)%s('?\s)" % re.escape(o), r"\g<1>%s\g<2>" % n, text)
-    return text
+    return re.sub(r"(?m)^\toption (?:iopmask|igmp_version) '[^']*'\n", "", text)
 
 
 def table_cases():
     L = []
-    ALL = {"@ren": EXPECTED_RENAMES}
+    # every pre-W975 file below carries r660's shipped iopmask '1' / igmp_version '3': RETIRED since W1133, so they go too
+    ALL = {"@ren": EXPECTED_RENAMES, "gpon.onu.iopmask": None, "gpon.onu.igmp_version": None}
     shipped = {"gpon": PRE_GPON, "nmea": PRE_NMEA, "synce": PRE_SYNCE, "sfp_eeprom": PRE_EEPROM}
     # ---- the shipped files before W927: every row renamed, every value kept, one log line
     L.append(T("t_shipped_pre_d3", shipped, ALL, logs=(LOG_RENAMED,)))
@@ -495,7 +574,9 @@ def table_cases():
     gone = {"gpon." + k: None for k in RETIRED_GPON}
     gone.update({"sfp_eeprom.default." + o: None for o in RETIRED_EEPROM})
     gone.update({"gpon.onu.mod_omci_log_level": None, "gpon.onu.omci_log_level": None})
-    L.append(T("t_retired", {"gpon": ret, "sfp_eeprom": eep}, gone, absent_logs=(LOG_RENAMED,)))
+    L.append(T("t_retired", {"gpon": ret, "sfp_eeprom": eep}, gone, absent_logs=(LOG_RENAMED,),
+               logs=tuple(LOG_REMOVED % ("gpon." + k) for k in RETIRED_GPON) +
+               tuple(LOG_REMOVED % ("sfp_eeprom.default." + o) for o in RETIRED_EEPROM)))
     # ---- the OMCI log level: 5..7 -> 0 (the old scale's "everything"); a switch '1' goes, its level stays; 0..4 kept
     lv = post_d3(PRE_GPON).replace("config gpon 'onu'\n", "config gpon 'onu'\n\toption mod_omci_log_level '1'\n"
                                    "\toption omci_log_level '6'\n")
@@ -510,12 +591,89 @@ def table_cases():
         L.append(T("t_olt_remote_debug_%s" % v, {"gpon": post_d3(PRE_GPON).replace(
             "config gpon 'onu'\n", "config gpon 'onu'\n\toption olt_remote_debug '%s'\n" % v)},
             {"gpon.onu.olt_remote_debug": None}, logs=logs, absent_logs=absent))
-    # ---- W1036: THE shipped configuration of r660 (the 2026-10-23 tester release; fixtures/r660_config, package defaults):
-    #      renamed, the vendor-default nPassword deleted — and its #672-retired options (iopmask, igmp_version) and its
-    #      omci_rules file KEPT as they are (the user's 2026-10-29 rule: no migration code during testing)
+    # ---- THE shipped configuration of r660 (the 2026-10-23 tester release; fixtures/r660_config, package defaults): renamed,
+    #      the vendor-default nPassword deleted, and (W1133) its #672-retired defaults iopmask '1' / igmp_version '3' and its
+    #      omci_rules file removed — each said in the log; no value carried anywhere (the 2026-10-29 rule: no converter)
     r660 = {c: open(os.path.join(R660, c), "rb").read() for c in ("gpon", "nmea", "synce", "sfp_eeprom", "omci_rules")}
-    L.append(T("t_r660_shipped", r660, dict(ALL, **{"gpon.ploam.nPassword": None}), logs=(LOG_RENAMED,),
-               kept_files=("omci_rules",)))
+    L.append(T("t_r660_shipped", r660, dict(ALL, **{"gpon.ploam.nPassword": None, "gpon.onu.iopmask": None,
+                                                     "gpon.onu.igmp_version": None}),
+               logs=(LOG_RENAMED, LOG_REMOVED % "gpon.onu.iopmask", LOG_REMOVED % "gpon.onu.igmp_version",
+                     LOG_FILE % "/etc/config/omci_rules"),
+               absent_logs=("omci_iop_mask",), gone=("config/omci_rules",)))
+    L += leftover_cases()
+    return L
+
+
+# ---------------------------------------------------------------- W1133: what the removed features left, beside what stays
+# today's configuration (post_d3) with every retired option, a value per option (a crossed delete shows)
+LEFT_GPON = post_d3(PRE_GPON).replace("config gpon 'onu'\n", "config gpon 'onu'\n" + "".join(
+    "\toption %s 'v%d'\n" % (k.split(".")[1], i) for i, k in enumerate(RETIRED_GPON) if k.startswith("onu.")) +
+    "\toption omci_iop_mask '18'\n\toption uvlan '10'\n\toption tvlan '20:30'\n\toption vlandebug '0'\n"
+    "\toption nSerial 'ZZZZ00000001'\n\toption omcc_version '0xa0'\n").replace(
+    "config gpon 'gtc'\n", "config gpon 'gtc'\n\toption nDyingGaspEnable '1'\n\toption nDyingGaspHyst '3'\n"
+    "\toption nDyingGaspMsg '3'\n") + "\toption goivalue 'KEEP-GOI'\n\nconfig ui 'ui'\n\toption expert '1'\n"
+LEFT_EEPROM = PRE_EEPROM + "".join("\toption %s 'x%d'\n" % (o, i) for i, o in enumerate(RETIRED_EEPROM)) + \
+    "\toption a0_vendor_name 'KEEP'\n\toption allow_host_boot_env '1'\n"
+# r660's shipped sfp_pins (stock2's order: tx_fault, tx_disable, los, mod_def) — the two the readers take stay, by name
+LEFT_PINS = ("config pin\n\toption name 'tx_fault'\n\toption pin '2'\n\nconfig pin\n\toption name 'tx_disable'\n\toption pin '255'\n\n"
+             "config pin\n\toption name 'los'\n\toption pin '5'\n\toption restriction 'ASC_RX'\n\n"
+             "config pin\n\toption name 'mod_def'\n\toption pin '32'\n")
+LEFT_PONWATCH = ("config pon_watch 'main'\n\toption enabled '1'\n\toption slow_divisor '0'\n\toption slow_off_applied '1'\n"
+                 "\toption pack_file '/tmp/pon_report.tgz'\n")
+# files this image reads or owns: each must stay byte for byte
+KEEP_ETC = {
+    "config/goi_config": b"config goi_config 'onu'\n\toption calibrated '1'\n",
+    "config/goi_defaults": b"config goi_defaults 'monitor'\n\toption RogueAlarm_Threshold_P0 '7'\n",
+    "config/omci_agent": b"config omci_agent 'main'\n\toption enabled '0'\n",
+    "config/network": b"config interface 'lct'\n\toption device 'lct0'\n",
+    "omci-ng/assistant.state": b"{\"seq\": 1}\n",
+    "omci-ng/cred_change.state": b"salted\n",
+    "omci-ng/olt_type": b"1\n",
+    "omci-ng/sfp_a0_original": b"\x00\x01\x02",
+    "omci-ng/agent/open.json": b"{}\n",
+}
+LEFT_ETC = {
+    "config/omci_rules": b"config rules 'main'\n\toption enabled '1'\n\toption user_rules '1'\n\tlist disable 'mock-listed'\n",
+    "config/omci": b"config omci 'default'\n\toption status_file '/tmp/omci_status'\n",
+    "omci-ng/olt_memory.json": b"{\"olts\": {}}\n",
+    "omci-ng/rules.d/README": b"Your rule files go here.\n",
+    "omci-ng/rules.d/50-myisp.rules": b"rule myisp\n",
+    "omci-ng/rules.d/60-assistant-me.unknown_class_441.rules": b"rule assistant\n",
+}
+
+
+def leftover_cases():
+    L = []
+    configs = {"gpon": LEFT_GPON, "sfp_eeprom": LEFT_EEPROM, "sfp_pins": LEFT_PINS, "pon_watch": LEFT_PONWATCH}
+    edits = {"gpon." + k: None for k in RETIRED_GPON}
+    edits.update({"sfp_eeprom.default." + o: None for o in RETIRED_EEPROM})
+    edits.update({"pon_watch.main." + o: None for o in RETIRED_PONWATCH})
+    edits["@pins"] = ("tx_fault", "mod_def")
+    logs = tuple(LOG_REMOVED % "%s.%s.%s" % r for r in EXPECTED_RETIRED) + \
+        tuple(LOG_FILE % ("/etc/" + p) for p in LEFT_ETC) + (LOG_PIN % "tx_fault", LOG_PIN % "mod_def")
+    # every leftover beside the state that stays: exactly the leftovers removed; rules.d emptied -> the directory goes too
+    L.append(T("t_leftovers", configs, edits, logs=logs, absent_logs=(LOG_RENAMED, "omci_iop_mask", "ploam"),
+               etc=dict(KEEP_ETC, **LEFT_ETC), gone=tuple(LEFT_ETC) + ("omci-ng/rules.d/",)))
+    # a file of another kind in rules.d (the owner's notes): it stays, and so does the directory
+    L.append(T("t_leftovers_rulesd_other", configs, edits, logs=logs,
+               etc=dict(KEEP_ETC, **dict(LEFT_ETC, **{"omci-ng/rules.d/notes.txt": b"mine\n"})), gone=tuple(LEFT_ETC)))
+    # before logd (S10): the same removals, the lines in the kernel log (the box's /dev/kmsg is a plain file that each `>` write
+    # truncates — the device's is a record device —, so only the LAST line can be checked by text; one_table's before-logd
+    # clause checks that every line there is a kernel-log line and that none went to logger)
+    L.append(T("t_leftovers_before_logd", configs, edits, logs=(LOG_PIN % "mod_def",), logd=False, etc=dict(KEEP_ETC, **LEFT_ETC),
+               gone=tuple(LEFT_ETC) + ("omci-ng/rules.d/",)))
+    # the two dead pin sections next to each other, first in the file (a delete re-numbers the rest: the next one is at the
+    # same index), the readers' two after them
+    adj = ("config pin\n\toption name 'tx_fault'\n\toption pin '2'\n\nconfig pin\n\toption name 'mod_def'\n\toption pin '32'\n\n"
+           "config pin\n\toption name 'tx_disable'\n\toption pin '255'\n\nconfig pin\n\toption name 'los'\n\toption pin '5'\n")
+    L.append(T("t_leftovers_pins_adjacent", {"gpon": post_d3(PRE_GPON), "sfp_pins": adj}, {"@pins": ("tx_fault", "mod_def")},
+               logs=(LOG_PIN % "tx_fault", LOG_PIN % "mod_def")))
+    # today's state only: nothing removed, nothing written, no line
+    L.append(T("t_leftovers_none", {"gpon": post_d3(PRE_GPON), "sfp_eeprom": PRE_EEPROM,
+                                    "sfp_pins": LEFT_PINS.split("config pin\n\toption name 'mod_def'")[0].replace(
+                                        "config pin\n\toption name 'tx_fault'\n\toption pin '2'\n\n", ""),
+                                    "pon_watch": LEFT_PONWATCH.replace("\toption slow_off_applied '1'\n", "")},
+               noop=True, etc=KEEP_ETC, absent_logs=("Removed the ",)))
     return L
 
 
@@ -534,12 +692,29 @@ def one_table(a, case, script_text, tag="", say_text=None):
         for c, text in case["configs"].items():       # a corpus file byte for byte
             with open(os.path.join(d, "etc/config", c), "wb" if isinstance(text, bytes) else "w") as fh:
                 fh.write(text)
+        for rel, data in case.get("etc", {}).items():   # W1133: more of /etc (the leftovers and the state that stays)
+            p = os.path.join(d, "etc", rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as fh:
+                fh.write(data)
         if not case.get("logd", True):
             os.unlink(os.path.join(d, "dev/log"))
 
         def files():
             return {c: open(os.path.join(d, "etc/config", c), "rb").read() for c in CONFIGS
                     if os.path.exists(os.path.join(d, "etc/config", c))}
+
+        def tree():
+            """every path under the box's /etc: {rel: bytes} for a file, {rel + '/': None} for a directory"""
+            out = {}
+            for dp, dns, fns in os.walk(os.path.join(d, "etc")):
+                rel = os.path.relpath(dp, os.path.join(d, "etc"))
+                for n in dns:
+                    out[os.path.normpath(os.path.join(rel, n)) + "/"] = None
+                for n in fns:
+                    out[os.path.normpath(os.path.join(rel, n))] = open(os.path.join(dp, n), "rb").read()
+            return out
+        before_t = tree()
         before_f = files()
         before = show_box(d)
         # the two callers: a table case through the uci-defaults stub, a corpus entry (a backup's file) as `omng unit_env
@@ -548,6 +723,7 @@ def one_table(a, case, script_text, tag="", say_text=None):
                   else "/usr/libexec/omci-ng/gpon_config_migrate")
         r1 = run_box(d, caller)
         after1_f = files()
+        after1_t = tree()
         lp = os.path.join(d, "tmp/logger.out")
         log1 = open(lp).read() if os.path.exists(lp) else ""
         kmsg1 = open(os.path.join(d, "dev/kmsg")).read()
@@ -562,11 +738,12 @@ def one_table(a, case, script_text, tag="", say_text=None):
         after = show_box(d)
         r2 = run_box(d, caller)
         after2_f = files()
+        after2_t = tree()
         n = case["name"] + tag
         out = []
         check(out, "%s X exit" % n, r1.returncode == 0 and r2.returncode == 0,
               "rc %d/%d %s" % (r1.returncode, r2.returncode, (r1.stderr + r2.stderr)[-300:]))
-        check(out, "%s I idempotent" % n, after2_f == after1_f, "the second run changed a file")
+        check(out, "%s I idempotent" % n, after2_f == after1_f and after2_t == after1_t, "the second run changed a file")
         check(out, "%s C committed" % n, not pending(d), "uncommitted uci changes left: %s" % pending(d))
         if case["kind"] == "table":
             exp = apply_edits(before, case["edits"])
@@ -577,10 +754,17 @@ def one_table(a, case, script_text, tag="", say_text=None):
                     check(out, "%s R %s" % (n, c), False, "differs (expected ^ got): %s" % diff)
             if case["noop"]:
                 check(out, "%s N untouched" % n, after1_f == before_f, "a no-op case changed a file")
-            for kf in case.get("kept_files", ()):
-                p = os.path.join(d, "etc/config", kf)
-                check(out, "%s K /etc/config/%s kept" % (n, kf), os.path.exists(p) and open(p, "rb").read() ==
-                      case["configs"][kf])
+            # F (W1133): exactly the expected removals; every other path stays, byte-identical unless uci-checked (R)
+            gone = set(case.get("gone", ()))
+            uci_checked = {"config/" + c for c in CONFIGS}
+            missing = sorted(k for k in before_t if k not in after1_t and k not in gone)
+            extra_gone = sorted(k for k in gone if k in after1_t)
+            never_there = sorted(k for k in gone if k not in before_t)
+            changed_ = sorted(k for k in before_t if k in after1_t and k not in uci_checked and after1_t[k] != before_t[k])
+            new = sorted(k for k in after1_t if k not in before_t)
+            check(out, "%s F removed exactly" % n, not (missing or extra_gone or never_there or changed_ or new),
+                  "removed but kept-expected %s / expected removed, still there %s / expected but never there %s / "
+                  "changed %s / new %s" % (missing, extra_gone, never_there, changed_, new))
             for phrase in case["logs"]:
                 check(out, "%s L log %r" % (n, phrase[:40]), phrase in log1, log1[-300:])
             for phrase in case["absent_logs"]:
@@ -603,7 +787,8 @@ def corpus_props(before, after):
     """the findings of one corpus entry: `after` against the table's model applied to `before` (every key not named here the
     same value; every section kept)"""
     exp = {c: dict(v) for c, v in before.items()}
-    g, e = exp.setdefault("gpon", {}), exp.setdefault("sfp_eeprom", {})
+    g = exp.setdefault("gpon", {})
+    exp.setdefault("sfp_eeprom", {})
     # step 1 (retired; the log level)
     lvl, mod = uq(g.get("gpon.onu.omci_log_level")), uq(g.get("gpon.onu.mod_omci_log_level"))
     if lvl and mod != "1" and "gpon.onu.mod_omci_log_level" in g:
@@ -612,10 +797,11 @@ def corpus_props(before, after):
     g.pop("gpon.onu.mod_omci_log_level", None)
     if lvl in ("5", "6", "7"):
         g["gpon.onu.omci_log_level"] = "'0'"
-    for k in RETIRED_GPON:
-        g.pop("gpon." + k, None)
-    for o in RETIRED_EEPROM:
-        e.pop("sfp_eeprom.default." + o, None)
+    for c, s, o in EXPECTED_RETIRED:
+        exp.get(c, {}).pop("%s.%s.%s" % (c, s, o), None)
+    # step 7 (W1133): the sfp_pins sections no reader takes
+    if exp.get("sfp_pins"):
+        exp["sfp_pins"] = drop_pins(exp["sfp_pins"], ("tx_fault", "mod_def"))
     # step 2, step 3 (W922's decision; the box holds no env nPassword)
     g.pop("gpon.onu.olt_remote_debug", None)
     npw = g.pop("gpon.ploam.nPassword", None)
@@ -739,8 +925,27 @@ MUTANTS += [
     ("W927 six PEs before the renames", "renames\nsix_pe\n", "six_pe\nrenames\n"),
     ("W927 log level 5..7 kept", "5|6|7) uci -q set gpon.onu.omci_log_level='0' && changed gpon ;;", "5|6|7) : ;;"),
     ("W927 a disabled log level kept", "uci -q delete gpon.onu.omci_log_level && changed gpon", "true"),
-    ("W927 dead gpon options kept", 'uci -q delete "gpon.$o" && changed gpon', "true"),
-    ("W927 dead sfp_eeprom options kept", 'uci -q delete "sfp_eeprom.default.$o" && changed sfp_eeprom', "true"),
+    ("W927 dead options kept", 'uci -q delete "$cfg.$sec.$opt" || continue', "continue"),
+    ("W1133 dead options deleted unmarked (never committed)", '\t\tchanged "$cfg"\n\t\tomng_say', "\t\tomng_say"),
+    ("W1133 a removal not logged", 'omng_say config_onu "Removed the setting $cfg.$sec.$opt', ': "Removed the setting $cfg.$sec.$opt'),
+    ("W1133 the r660 default iopmask kept", "gpon onu iopmask the switch of the VLAN rules, a removed feature\n", ""),
+    ("W1133 an EEPROM row dropped", "sfp_eeprom default addr_eeprom_1 an EEPROM address no program used\n", ""),
+    ("W1133 the pon_watch marker kept", "pon_watch main slow_off_applied a one-time marker of an older update\n", ""),
+    ("W1133 pon_watch never committed", "uci -q commit pon_watch", "true"),
+    ("W1133 sfp_pins never committed", "uci -q commit sfp_pins", "true"),
+    ("W1133 the files row not run", "private_mode\nleftovers\n", "private_mode\n"),
+    ("W1133 a retired file kept", 'rm -f "$f" && omng_say config_onu "Removed the file $f, which this firmware does not read: $why."',
+     ': "$f"'),
+    ("W1133 omci_rules kept", "/etc/config/omci_rules the switches of the OMCI rules, a removed feature\n", ""),
+    ("W1133 rule files kept", "for f in /etc/omci-ng/rules.d/*.rules /etc/omci-ng/rules.d/README; do",
+     "for f in /etc/omci-ng/rules.d/zz-none; do"),
+    ("W1133 every file of rules.d removed", "for f in /etc/omci-ng/rules.d/*.rules /etc/omci-ng/rules.d/README; do",
+     "for f in /etc/omci-ng/rules.d/*; do"),
+    ("W1133 rules.d removed with what it holds", "rmdir /etc/omci-ng/rules.d 2>/dev/null", "rm -rf /etc/omci-ng/rules.d"),
+    ("W1133 an emptied rules.d left", "rmdir /etc/omci-ng/rules.d 2>/dev/null", ":"),
+    ("W1133 the dead pins kept", "\t\t\ttx_fault|mod_def)\n", "\t\t\tzz_none)\n"),
+    ("W1133 every pin deleted", "\t\t\ttx_fault|mod_def)\n", "\t\t\t*)\n"),
+    ("W1133 the pin after a deleted one skipped", "\t\t\t\tchanged sfp_pins\n", "\t\t\t\tchanged sfp_pins; i=$((i + 1))\n"),
     ("W927 olt_remote_debug kept", "uci -q delete gpon.onu.olt_remote_debug", "true"),
     ("W927 olt_remote_debug silent", 'omng_say gpon "olt_remote_debug', ': "olt_remote_debug'),
     ("W927 no onu section made for the move", "uci -q get gpon.onu >/dev/null || uci -q set gpon.onu=gpon", ":"),

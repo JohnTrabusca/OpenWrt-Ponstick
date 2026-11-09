@@ -4,7 +4,7 @@
   {
    "applied": false,
    "code": "omci.reset_loop",
-   "detail": "Each time, the OLT reads item 350 (attribute 7), and the module answers that it does not have it. It is a Huawei-specific item. Download the message recording and send it with a report, so support for it can be added.",
+   "detail": "Each time, the OLT reads item 350 (attribute 7), and the module answers that it does not have it. It is a Huawei-specific item. It also reads item 373 (attribute 14), and the module answers that it does not have it. Download the message recording and send it with a report, so support for it can be added.",
    "evidence": [
     {
      "code": "ev.reset_loop",
@@ -21,6 +21,7 @@
       "action": "get",
       "answer": "unknown_me",
       "answers": 4,
+      "basis": "check",
       "before_resets": 2,
       "class": 350,
       "mask": 512,
@@ -36,7 +37,36 @@
     "attributes": [
      7
     ],
+    "basis": "check",
     "before_resets": 2,
+    "check": [
+     {
+      "action": "get",
+      "answer": "unknown_me",
+      "attributes": [
+       14
+      ],
+      "class": 373,
+      "instance": 0,
+      "mask": 4,
+      "owner": "Huawei",
+      "result": 4,
+      "sends": 1
+     },
+     {
+      "action": "get",
+      "answer": "unknown_me",
+      "attributes": [
+       7
+      ],
+      "class": 350,
+      "instance": 0,
+      "mask": 512,
+      "owner": "Huawei",
+      "result": 4,
+      "sends": 1
+     }
+    ],
     "class": 350,
     "g988_name": null,
     "instance": 0,
@@ -131,7 +161,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -143,7 +173,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -155,7 +185,7 @@
    "meaning": "pm",
    "result": 4,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 9,
@@ -203,7 +233,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -215,7 +245,7 @@
    "meaning": "pm",
    "result": 1,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   },
   {
    "action": 4,
@@ -227,9 +257,22 @@
    "meaning": "pm",
    "result": 4,
    "source": "recording",
-   "text": "The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect."
+   "text": "The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect."
   }
  ],
+ "remedies": {
+  "matched": [],
+  "signals": {
+   "deactivations": 0,
+   "refused_writes": 0,
+   "reset_loop": true
+  },
+  "table": {
+   "active": 0,
+   "error": null,
+   "rows": 1
+  }
+ },
  "stages": [
   {
    "code": "light.ok",

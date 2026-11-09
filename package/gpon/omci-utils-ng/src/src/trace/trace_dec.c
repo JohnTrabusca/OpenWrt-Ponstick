@@ -16,8 +16,8 @@
 #define TRC_AFTER_COPY(n) ((void)0)
 #endif
 
-_Static_assert(OLOG_F_EXT == OMIO_TRF_EXT && OLOG_F_CHANGED == OMIO_TRF_CHANGED && OLOG_F_DROPPED == OMIO_TRF_DROPPED &&
-		 OLOG_F_INTERNAL == OMIO_TRF_INTERNAL && OLOG_F_TRUNC == OMIO_TRF_TRUNC, "one set of record flags, both formats");
+_Static_assert(OLOG_F_EXT == OMIO_TRF_EXT && OLOG_F_DROPPED == OMIO_TRF_DROPPED && OLOG_F_INTERNAL == OMIO_TRF_INTERNAL &&
+		 OLOG_F_TRUNC == OMIO_TRF_TRUNC, "one set of record flags, both formats");
 
 int trc_check(const void *map, u64 size, struct trc_info *inf)
 {
@@ -410,6 +410,7 @@ static const struct { u16 cls; const char *name; } class_names[] = {
 	{ 347, "IPv6 host config data" },
 	{ 349, "PoE control" },
 	{ 425, "Ethernet frame extended PM 64-bit" },
+	{ 441, "ONU3-G" },   /* W1135 (TASKS #726 A2): the class a Nokia OLT reads after every software-image audit (W936) */
 	{ 65282, "ZTE extended multicast operations profile (vendor-specific)" },
 	{ 65528, "ONU loop detection (vendor-specific)" },
 	{ 65529, "vendor-specific ME 65529" },
@@ -483,6 +484,11 @@ static const struct trc_attr a268[] = {                                         
 	{ 2, TRC_P, "Traffic management pointer for upstream" }, { 2, TRC_P, "Traffic descriptor profile pointer" },
 	{ 1, TRC_U, "UNI counter" }, { 2, TRC_P, "Priority queue pointer for downstream" }, { 1, TRC_U, "Encryption state" },
 	{ 2, TRC_P, "Traffic descriptor profile pointer for downstream" }, { 1, TRC_U, "Encryption key ring" } };
+static const struct trc_attr a281[] = {   /* sizes: omcid751_me.json (stock2's record 0x466e70); gen_sbc checks 1-4, 7-8 */
+	{ 2, TRC_P, "GEM port network CTP ptr" }, { 1, TRC_U, "Interworking option" }, { 2, TRC_P, "Service profile ptr" },
+	{ 2, TRC_P, "Interworking TP ptr" }, { 1, TRC_U, "PPTP counter" }, { 1, TRC_U, "Operational state" },
+	{ 2, TRC_U, "GAL profile ptr" }, { 1, TRC_U, "GAL loopback config" }, { 12, TRC_H, "IPv4 multicast address table" },
+	{ 24, TRC_H, "IPv6 multicast address table" } };
 static const struct trc_attr a309[] = {                                                                      /* DATA (tables: G) */
 	{ 1, TRC_U, "IGMP version" }, { 1, TRC_U, "IGMP function" }, { 1, TRC_U, "Immediate leave" },
 	{ 2, TRC_H, "Upstream IGMP TCI" }, { 1, TRC_U, "Upstream IGMP tag control" }, { 4, TRC_U, "Upstream IGMP rate" },
@@ -490,6 +496,10 @@ static const struct trc_attr a309[] = {                                         
 	{ 10, TRC_H, "Lost groups list table" }, { 1, TRC_U, "Robustness" }, { 4, TRC_H, "Querier IP address" },
 	{ 4, TRC_U, "Query interval" }, { 4, TRC_U, "Query max response time" }, { 4, TRC_U, "Last member query interval" },
 	{ 1, TRC_U, "Unauthorized join request behaviour" }, { 3, TRC_H, "Downstream IGMP and multicast TCI" } };
+static const struct trc_attr a310[] = {   /* sizes: omcid751_me.json (stock2), 7 from omcid819_later.json; gen_sbc checks 1-5 */
+	{ 1, TRC_U, "ME type" }, { 2, TRC_P, "Multicast oper prof ptr" }, { 2, TRC_U, "Max simultaneous groups" },
+	{ 4, TRC_U, "Max multicast bandwidth" }, { 1, TRC_U, "Bandwidth enforcement" },
+	{ 20, TRC_H, "Multicast service package table" }, { 22, TRC_H, "Allowed preview groups table" } };
 static const struct trc_attr a329[] = {                                                                      /* DATA */
 	{ 1, TRC_U, "Administrative state" }, { 1, TRC_U, "Operational state" }, { 25, TRC_S, "Interdomain name" },
 	{ 2, TRC_P, "TCP/UDP pointer" }, { 2, TRC_U, "IANA assigned port" } };
@@ -499,7 +509,7 @@ const struct trc_attr *trc_attr_table(u32 cls, u32 *n)
 #define T(c, a) case c: *n = ARRAY_LEN(a); return a
 	switch (cls) {
 	T(2, a2); T(7, a7); T(11, a11); T(47, a47); T(84, a84); T(130, a130); T(131, a131); T(171, a171); T(256, a256);
-	T(257, a257); T(262, a262); T(268, a268); T(309, a309); T(329, a329);
+	T(257, a257); T(262, a262); T(268, a268); T(281, a281); T(309, a309); T(310, a310); T(329, a329);
 	}
 #undef T
 	*n = 0;
@@ -836,9 +846,7 @@ void trc_text(strbuf *sb, const struct trc_rec *r)
 	if (L.count != 0xffffffffu) sb_printf(sb, " upload commands %u", L.count);
 	if (r->flags & OMIO_TRF_EXT) sb_puts(sb, " [extended]");
 	if (r->flags & OMIO_TRF_TRUNC) sb_printf(sb, " [%u bytes, first 48 kept]", r->len);
-	if (r->flags & OMIO_TRF_CHANGED) sb_puts(sb, " [changed by a rule: as sent]");
 	if (r->flags & OMIO_TRF_INTERNAL) sb_puts(sb, " [not sent: the answer to a message the OLT did not send]");
-	else if (r->flags & OMIO_TRF_DROPPED) sb_puts(sb, " [not sent: dropped by a notification rule]");
 	if (r->secret && r->masked) sb_puts(sb, " [masked]");
 	if (r->secret) sb_puts(sb, TRC_SECRET_TAG);   /* the LAST thing on the line (the marker contract, trace_dec.h) */
 	sb_putc(sb, '\n');
@@ -867,9 +875,7 @@ void trc_json(strbuf *sb, const struct trc_rec *r)
 	omng_json_bool(sb, r->secret && r->masked);
 	sb_puts(sb, ",\"extended\":");
 	omng_json_bool(sb, r->flags & OMIO_TRF_EXT);
-	sb_puts(sb, ",\"changed\":");
-	omng_json_bool(sb, r->flags & OMIO_TRF_CHANGED);
-	sb_puts(sb, ",\"sent\":");                  /* false: held back by the library (DROPPED; INTERNAL = an injected answer) */
+	sb_puts(sb, ",\"sent\":");                  /* false: held back by omcid (DROPPED, with INTERNAL: an injected answer) */
 	omng_json_bool(sb, !(r->flags & OMIO_TRF_DROPPED));
 	sb_puts(sb, ",\"injected_answer\":");
 	omng_json_bool(sb, r->flags & OMIO_TRF_INTERNAL);

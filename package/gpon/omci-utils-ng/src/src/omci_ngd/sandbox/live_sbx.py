@@ -45,7 +45,10 @@ retired files held, answered by the method (see "W900" below) — and a page's h
 Every assertion is named "live.*"; test/mutate.py keys on them. rc 0 all pass · 1 a failure · 2 broken probe · 75 no failure,
 but a TIMING row was left unmeasured by a starved host ("BRKN <row> -- BROKEN PROBE (host starved: …)"; W837,
 tools/host_starve.py: each sample's bound is checked on the wall clock and again with the run-queue wait of the daemon and
-its fakes taken off — a row that holds only the second way is BROKEN, never PASS; one that fails both ways FAILS).
+its fakes taken off — a row that holds only the second way is BROKEN, never PASS; one that fails both ways FAILS). W1056 (TASKS
+#677): the wait includes the measured threads' TRACER (suite_stamp's strace: a traced syscall waits for it), and lv_basic's
+timed rows — the FAST start / cadence / stop, every rate over a gap (whose counters the /proc FEEDER thread advances: its wait
+counts too) — go through Window; `live_sbx.py --selftest` proves Window's verdicts on a synthetic history and 4 mutants of it.
 --keep-status: lv_basic's `live` tail and whole SLOW ring (the method's documents) and live_inv.json + their canaries go to
 <dir>/<tool>/.
 
@@ -213,7 +216,10 @@ def drain_sample(onu, hk, timeout=2.0):
     (corrected, s). A guardian SUSP inside the window deletes the element with the FIFO, so no READ answers it; the daemon's
     response is then its RE-ENABLE (ENAB: guard_beat runs first at every wake-up of the loop), and the corrected value is the
     time to that ENAB minus the wait. (Ending the window at the SUSP itself would cap every such sample at the guardian's own
-    200 ms + its lateness — a defect could never read as more than the grace, so under load it would pass as starvation.)"""
+    200 ms + its lateness — a defect could never read as more than the grace, so under load it would pass as starvation.)
+    Such a sample's RAW time is the timeout (exactly 2000 ms) whenever the re-enable came from a yield inside a wake-up: the
+    ENAB's reply consumes the element's WAKE and the yield's poll finds nothing, so no READ follows (W1144, TASKS #724: a
+    2000 ms sample is a suspension, never a 2-s wait of the daemon's)"""
     a = hk.m.snap()
     k = len(onu.read_times)
     ts = time.time()
@@ -269,6 +275,151 @@ def starve_text(recs, bound):
         "raw %.0f ms, run-queue wait %s ms, corrected %.0f ms%s" % (1000 * r["lat"], {k: round(v) for k, v in r["wait"].items()},
                                                                    1000 * r["corr"], " (SUSP)" if r["susp"] else "")
         for r in bad[:6]))
+
+
+class Window:
+    """W1056 (TASKS #677): lv_basic's FAST window measured — the run-queue history of the daemon, its fakes, the /proc feeder
+    (Proc: its counters advance one step per 0.25 s of ITS progress, so a starved feeder is a slower counter) and their tracer
+    (host_starve.py: a traced syscall waits for strace). Each timed row below is checked on the raw numbers and again with the
+    measured wait taken off; the bound itself is the row's own, never widened."""
+
+    CHAIN = ("daemon", "fake", HS.TRACER)           # a FAST sample's own path (its stamp, its reads)
+
+    def __init__(self, t, devs, pr):
+        self.m = chain_meter(t, devs)
+        self.m.add_thread("feeder", pr.native_id)
+        self.m.start()
+
+    def wait(self, a, b, labels):
+        return HS.total(self.m.wait_between(a, b), labels)
+
+    def gap_wait(self, a, b):                      # a gap's own wait (the sample at b ran late)
+        return self.wait(a, b, self.CHAIN)
+
+    def prev_wait(self, a, hi):                    # the wait before the gap's start (the sample at a ran late)
+        return self.wait(a - hi, a, self.CHAIN)
+
+    def rate_wait(self, a, end):                   # a rate's window: the chain and the feeder
+        return self.wait(a, end, self.CHAIN + ("feeder",))
+
+    def cadence(self, ts_, lo, hi):
+        """FAST gaps in [lo, hi]: (raw_ok, corrected_ok, text). A LONG gap is explained only by the wait inside it (the sample
+        ran late); a SHORT one only by the wait in the hi ms before the PREVIOUS stamp (that sample ran late; this one is back
+        on the daemon's schedule). No gap explained either way -> the row FAILS at any load."""
+        rows = []
+        for a, b in zip(ts_, ts_[1:]):
+            g, w_in, w_prev = b - a, self.gap_wait(a, b), self.prev_wait(a, hi)
+            rows.append((g, w_in, w_prev, lo <= g <= hi, g - w_in <= hi and g + w_prev >= lo))
+        bad = [r for r in rows if not r[3]]
+        return (bool(rows) and all(r[3] for r in rows), bool(rows) and all(r[4] for r in rows),
+                "%d of %d FAST gaps outside %d..%d ms%s" % (len(bad), len(rows), lo, hi, (": " + "; ".join(
+                    "gap %d ms, run-queue wait in it %.0f ms, before its start %.0f ms" % r[:3] for r in bad[:6])) if bad else ""))
+
+    def rate(self, ts_, sample_us, vals, lo, hi, n, period, skip_none):
+        """the last n samples of one rate id in [lo, hi] (skip_none: a null sample is not checked — the row's own rule):
+        (raw_ok, corrected_ok, text). A rate is a counter delta over the gap W between two stamps; the counter's progress
+        inside the gap can be off by at most the wait S of the chain AND the feeder from 1400 ms before the previous stamp to
+        the end of this sample's reads (the stamp-to-read skew of both ends, a late feeder), so the corrected check is
+        lo*(W-S)/W <= v <= hi*(W+S)/W — with no wait, the bound itself. (The tail's first sample has no previous stamp in the
+        tail: W = the period, S from 2 x 1400 ms before it.)"""
+        rows = []
+        if len(vals) != len(ts_):
+            return False, False, "%d values for %d stamps" % (len(vals), len(ts_))
+        for j in range(max(0, len(ts_) - n), len(ts_)):
+            v = vals[j]
+            if v is None and skip_none:
+                continue
+            a = ts_[j - 1] if j else ts_[j] - 1400
+            W = ts_[j] - ts_[j - 1] if j else period
+            end = ts_[j] + (sample_us[j] or 0) / 1000.0 if j < len(sample_us) else ts_[j]
+            S = min(self.rate_wait(a - 1400, end), W)
+            raw = v is not None and lo <= v <= hi
+            cor = v is not None and W > 0 and lo * (W - S) / W <= v <= hi * (W + S) / W
+            rows.append((v, W, S, raw, cor))
+        bad = [r for r in rows if not r[3]]
+        return (bool(rows) and all(r[3] for r in rows), bool(rows) and all(r[4] for r in rows),
+                "%d of %d outside %s..%s%s" % (len(bad), len(rows), lo, hi, (": " + "; ".join(
+                    "%s over a %d ms gap, run-queue wait %.0f ms" % r[:3] for r in bad[:4])) if bad else ""))
+
+    def rates(self, tl, spec, n=1, skip_none=False):
+        """spec: {id: (lo, hi)} -> (raw_ok, corrected_ok, text) over every id"""
+        ts_, m = tl.get("t") or [], tl.get("m", {})
+        su = m.get("live.sample_us") or []
+        res = {i: self.rate(ts_, su, m.get(i) or [], lo, hi, n, tl.get("period_ms") or 1000, skip_none)
+               for i, (lo, hi) in spec.items()}
+        return (all(r[0] for r in res.values()), all(r[1] for r in res.values()),
+                "; ".join("%s %s" % (i, r[2]) for i, r in res.items() if not r[0]))
+
+    def stop(self):
+        self.m.stop()
+
+
+def selftest():
+    """W1056 (TASKS #677): Window's verdicts on a synthetic run-queue history with known answers (PASS / BROKEN / FAIL), then each
+    mutant of the detector must change its case's verdict. rc 0 / 1"""
+    def hist(waits):
+        """waits: [(t_ms, label, cumulative wait ms)] -> one history Snap per t (every label's last value)"""
+        cur, out = {}, []
+        for t_, lb, w_ in sorted(waits):
+            cur[(lb, 1, 1)] = (0, int(w_ * 1e6))
+            out.append(HS.Snap(t_ / 1000.0, float(t_), dict(cur)))
+        return out
+
+    def win(waits, cls=Window):
+        w = object.__new__(cls)
+        w.m = HS.Meter()
+        base = [(t_, lb, 0) for t_ in range(-3000, 13000, 20) for lb in ("daemon", "fake", HS.TRACER, "feeder")]
+        acc = {}
+        for t_, lb, w_ in sorted(waits):          # a step of w_ ms at t_: cumulative from then on
+            acc.setdefault(lb, []).append((t_, w_))
+        rows = [(t_, lb, sum(w_ for t1, w_ in acc.get(lb, []) if t1 <= t_)) for t_, lb, _ in base]
+        w.m.hist = hist(rows)
+        return w
+
+    def v(r):
+        return HS.verdict(r[0], r[1])
+    even = [1000 * i for i in range(10)]
+    late = even[:4] + [3000 + 2231] + [5231 + 1000 * i for i in range(5)]
+    catch = even[:4] + [4600, 5000, 6000, 7000, 8000, 9000]
+    tl = lambda vals, ts_: {"t": ts_, "period_ms": 1000, "m": {"x": vals, "live.sample_us": [1000] * len(ts_)}}
+    cases = [
+        ("quiet, 1 s apart", lambda c: c([]).cadence(even, 800, 1400), "PASS"),
+        ("a 2231 ms gap, 1500 ms of the daemon's wait inside it", lambda c: c([(4000, "daemon", 1500)]).cadence(late, 800, 1400), "BROKEN"),
+        ("a 2231 ms gap, no wait (a defect)", lambda c: c([]).cadence(late, 800, 1400), "FAIL"),
+        ("a 2231 ms gap, 1500 ms of the TRACER's wait inside it", lambda c: c([(4000, HS.TRACER, 1500)]).cadence(late, 800, 1400), "BROKEN"),
+        ("a 1600 ms gap then a 400 ms one (back on schedule), 800 ms of wait in the first",
+         lambda c: c([(4000, "daemon", 800)]).cadence(catch, 800, 1400), "BROKEN"),
+        ("a rate at 600 for 800..1200, the feeder waited 500 ms in its gap",
+         lambda c: c([(8500, "feeder", 500)]).rates(tl([1000] * 9 + [600], even), {"x": (800, 1200)}), "BROKEN"),
+        ("a rate at 600 for 800..1200, no wait (a defect)", lambda c: c([]).rates(tl([1000] * 9 + [600], even), {"x": (800, 1200)}), "FAIL"),
+        ("a rate in its bound", lambda c: c([]).rates(tl([1000] * 10, even), {"x": (800, 1200)}), "PASS"),
+    ]
+
+    class NoGap(Window):
+        def gap_wait(self, a, b): return 0.0
+
+    class NoTracer(Window):
+        CHAIN = ("daemon", "fake")
+
+    class NoPrev(Window):
+        def prev_wait(self, a, hi): return 0.0
+
+    class NoRate(Window):
+        def rate_wait(self, a, end): return 0.0
+    mutants = [("the gap's wait not taken off", NoGap, 1), ("the tracer's wait not counted", NoTracer, 3),
+               ("a short gap not explained by the previous sample's wait", NoPrev, 4), ("a rate's wait not taken off", NoRate, 5)]
+    ok = True
+    for name, fn, want in cases:
+        got = v(fn(win))
+        ok &= got == want
+        print("  %s  %s -> %s" % ("PASS" if got == want else "FAIL", name, got))
+    for name, cls, k in mutants:
+        got = v(cases[k][1](lambda w_: win(w_, cls)))
+        caught = got != cases[k][2]
+        ok &= caught
+        print("  %s  mutant %r: %s -> %s (want not %s)" % ("PASS" if caught else "FAIL", name, cases[k][0], got, cases[k][2]))
+    print("live_sbx: selftest %s (%d known answers, %d mutants)" % ("PASSED" if ok else "FAILED", len(cases), len(mutants)))
+    return 0 if ok else 1
 
 
 def put(tree, rel, text):
@@ -790,18 +941,24 @@ def scen_basic(top, binary, keep):
     n_gtctcg0 = t.lonu.cmds().count("gpeigsg")      # W638: gtctcg is FAST now (pon.us_grant_kbps); gpeigsg stays MID-only
     n_gem0, n_gem2 = t.lonu.cmds().count("gpegtcg 0"), t.lonu.cmds().count("gpegtcg 2")
     nf0 = sec(t, TAIL).get("seq", 0)
+    win = Window(t, (onu, opt), pr)                 # W1056 (TASKS #677): the window's run-queue history
+    m0 = HS.mono_ms()
     touch(t)
     started = E.wait_for(lambda: sec(t, TAIL).get("tier") == "fast" and sec(t, TAIL).get("seq", 0) >= 1, 4.0, 0.02)
     lat = time.time() - t0
+    w_start = win.wait(m0, HS.mono_ms(), Window.CHAIN)
     print("info live: FAST started %.2f s after the heartbeat" % lat)
-    check("live.fast_starts", bool(started) and lat <= 2.6, "%.2f s" % lat)
+    # (not started within the 4 s wait: a FAIL only if the daemon had more than 2.6 s of it un-starved — slow_while_idle's rule)
+    check_timed("live.fast_starts", bool(started) and lat <= 2.6, lat - w_start / 1000.0 <= 2.6,
+                "%.2f s%s" % (lat, "" if started else " (FAST never started)"), "run-queue wait %.0f ms in it" % w_start)
     tc = Toucher(t, 1.0)
     time.sleep(10.5)
     tl = sec(t, TAIL)
     ts = tl.get("t") or []
     gaps = [b - a for a, b in zip(ts, ts[1:])]
-    check("live.fast_one_per_second", len(ts) >= 9 and all(800 <= g <= 1400 for g in gaps) and tl.get("period_ms") == 1000,
-          gaps)
+    cr, cc, ctxt = win.cadence(ts, 800, 1400)
+    shape = len(ts) >= 9 and tl.get("period_ms") == 1000
+    check_timed("live.fast_one_per_second", shape and cr, shape and cc, gaps, ctxt)
     m = tl.get("m", {})
     last = lambda i: last_of(m, i)
     check("live.values_from_sources", last("pon.state") == 5 and last("pon.prev_state") == 4 and last("mem.avail_kb") == 30000
@@ -824,22 +981,30 @@ def scen_basic(top, binary, keep):
     near = lambda v, x, tol: v is not None and abs(v - x) <= tol * x
     rates = {k: last(k) for k in ("uni.rx_kbps", "uni.tx_kbps", "uni.rx_pps", "uni.tx_pps", "irq.timer_hz", "iqm.q5_pps",
                                   "gtc.hec_corr_ps", "tmu.drop_ps", "sce.exc_lost_ps", "sce.discard_ps")}
-    check("live.rates_1b", near(rates["uni.rx_kbps"], 10000, 0.25) and near(rates["uni.tx_kbps"], 20000, 0.25) and
-          near(rates["uni.rx_pps"], 1000, 0.25) and near(rates["uni.tx_pps"], 2000, 0.25) and near(rates["irq.timer_hz"], 100, 0.3)
-          and near(rates["iqm.q5_pps"], 2000, 0.3) and near(rates["gtc.hec_corr_ps"], 2000, 0.25) and rates["tmu.drop_ps"] == 0
-          and rates["sce.exc_lost_ps"] == 0 and rates["sce.discard_ps"] == 0, rates)
+    # W1056: each time-based rate checked raw and with the window's wait off (Window.rate); the zero rates stay exact
+    span = lambda x, tol: (x * (1 - tol), x * (1 + tol))
+    zero = rates["tmu.drop_ps"] == 0 and rates["sce.exc_lost_ps"] == 0 and rates["sce.discard_ps"] == 0
+    rr, rc, rtxt = win.rates(tl, {"uni.rx_kbps": span(10000, 0.25), "uni.tx_kbps": span(20000, 0.25), "uni.rx_pps": span(1000, 0.25),
+                                  "uni.tx_pps": span(2000, 0.25), "irq.timer_hz": span(100, 0.3), "iqm.q5_pps": span(2000, 0.3)})
+    # (gtc.hec_corr_ps is a MID row: read every 5th sample, so its delta spans 5 gaps — exact on its own value, below)
+    hec = near(rates["gtc.hec_corr_ps"], 2000, 0.25)
+    check_timed("live.rates_1b", zero and hec and rr, zero and hec and rc, rates, rtxt)
     w638 = {k: last(k) for k in ("cpu.irq_pm", "pon.us_grant_kbps", "pon.us_alloc_ps", "irq.gtc_ds.cpu_pm")}
     grants = [x for x in (m.get("pon.us_grant_kbps") or []) if x is not None]
-    check("live.w638_rates", near(w638["cpu.irq_pm"], 50, 0.3) and near(w638["pon.us_grant_kbps"], 6500, 0.25) and
-          near(w638["pon.us_alloc_ps"], 16000000, 0.25) and near(w638["irq.gtc_ds.cpu_pm"], 40, 0.5) and len(grants) >= 8 and
-          all(near(x, 6500, 0.25) for x in grants), (w638, (m.get("pon.us_grant_kbps") or [])[-12:]))
+    # W1056: cpu.irq_pm is a ratio of two deltas of one file (no time base): exact; the others are rates over the gap
+    wr, wc, wtxt = win.rates(tl, {"pon.us_alloc_ps": span(16000000, 0.25), "irq.gtc_ds.cpu_pm": span(40, 0.5)})
+    gr, gc, gtxt = win.rates(tl, {"pon.us_grant_kbps": span(6500, 0.25)}, n=16, skip_none=True)   # every non-null grant
+    wshape = near(w638["cpu.irq_pm"], 50, 0.3) and len(grants) >= 8 and w638["pon.us_grant_kbps"] is not None
+    check_timed("live.w638_rates", wshape and wr and gr, wshape and wc and gc, (w638, (m.get("pon.us_grant_kbps") or [])[-12:]),
+                "; ".join(x for x in (wtxt, gtxt) if x))
     # the fake's 32-bit TXTCNT wraps 3 s after start (GRANT_BASE): a wrap is a delta, never "went back"
     check("live.w638_grant_wrap_not_a_reset", "pon.us_grant_kbps went back" not in t.logtext() and
           int(GRANT_BASE + GRANT_BPS * (time.time() - t.lonu.t0)) >= 2 ** 32,
           [l for l in t.logtext().splitlines() if "went back" in l][-3:])
     gem = {k: last(k) for k in ("gem.0.rx_kbps", "gem.0.tx_kbps", "gem.1.rx_kbps", "gem.1.tx_kbps")}
-    check("live.gem_rates", near(gem["gem.0.rx_kbps"], 5000, 0.25) and gem["gem.0.tx_kbps"] == 0 and
-          near(gem["gem.1.rx_kbps"], 2000, 0.25) and near(gem["gem.1.tx_kbps"], 1000, 0.25), gem)
+    er, ec, etxt = win.rates(tl, {"gem.0.rx_kbps": span(5000, 0.25), "gem.1.rx_kbps": span(2000, 0.25),
+                                  "gem.1.tx_kbps": span(1000, 0.25)})
+    check_timed("live.gem_rates", gem["gem.0.tx_kbps"] == 0 and er, gem["gem.0.tx_kbps"] == 0 and ec, gem, etxt)
     # a GEM index not in use is never read by a FAST sample (only the inventory's probe asks it); one in use, every sample
     n_g0 = t.lonu.cmds().count("gpegtcg 0") - n_gem0
     n_g2 = t.lonu.cmds().count("gpegtcg 2") - n_gem2
@@ -858,8 +1023,10 @@ def scen_basic(top, binary, keep):
     ctx = [x for x in (m.get("cpu.ctxt_hz") or [])[-4:] if x is not None]
     util = [x for x in (m.get("cpu.util_pm") or [])[-4:] if x is not None]
     irq = [x for x in (m.get("cpu.irq_hz") or [])[-4:] if x is not None]
-    check("live.rates_from_counters", ctx and all(500 <= x <= 1600 for x in ctx) and util and all(200 <= x <= 300 for x in util)
-          and irq and all(200 <= x <= 650 for x in irq), (ctx, util, irq))
+    # W1056: ctxt / intr are the feeder's counters over the gap (Window.rate); util is a ratio of two deltas of one file: exact
+    fr, fc, ftxt = win.rates(tl, {"cpu.ctxt_hz": (500, 1600), "cpu.irq_hz": (200, 650)}, n=4, skip_none=True)
+    ushape = bool(ctx) and bool(irq) and bool(util) and all(200 <= x <= 300 for x in util)
+    check_timed("live.rates_from_counters", ushape and fr, ushape and fc, (ctx, util, irq), ftxt)
     check("live.tail_at_most_16", len(ts) <= 16 and len(ts) == len(m.get("cpu.util_pm") or []))
     nw = sec(t, NOW)
     check("live.now_is_the_newest", nw.get("tier") == "fast" and len(nw.get("t", [])) == 1 and
@@ -898,9 +1065,14 @@ def scen_basic(top, binary, keep):
     t_last = _LAST_TOUCH[id(t)]
     stopped = E.wait_for(lambda: sec(t, TAIL).get("tier") == "slow", 14.0, 0.05)
     after = time.time() - t_last
+    # W1056: a LATE stop is explained only by the chain's run-queue wait since the last touch; an EARLY one never is
+    w_stop = HS.total(win.m.wait_between(t_last, time.time(), clock="wall"), Window.CHAIN)
+    win.stop()
     print("info live: FAST stopped %.2f s after the last heartbeat" % after)
-    check("live.fast_stops", bool(stopped) and 9.5 <= after <= 12.8 and t.logtext().count("FAST sampling off") == 1,
-          "%.2f s; log %d" % (after, t.logtext().count("FAST sampling off")))
+    one_off = t.logtext().count("FAST sampling off") == 1
+    check_timed("live.fast_stops", bool(stopped) and 9.5 <= after <= 12.8 and one_off,
+                9.5 <= after and after - w_stop / 1000.0 <= 12.8 and (one_off or not stopped),
+                "%.2f s; log %d" % (after, t.logtext().count("FAST sampling off")), "run-queue wait %.0f ms since the last touch" % w_stop)
     seq_stop = sec(t, TAIL).get("seq")
     check("live.tail_last_16", seq_stop > 16 and len(sec(t, TAIL).get("t", [])) == 16 and
           sec(t, TAIL)["t"] == sec(t, FAST)["t"][-16:], (seq_stop, len(sec(t, TAIL).get("t", []))))
@@ -937,8 +1109,13 @@ def scen_basic(top, binary, keep):
     # the next page sees the idle minutes: the SLOW ring with the direct SLOW samples
     touch(t)
     E.wait_for(lambda: sec(t, SLOW, "live_slow").get("seq", 0) > s1, 4.0)
-    sd = sec(t, SLOW, "live_slow")
-    st_ = sec(t, SLOWTAIL, "live_slow")
+    # W1056: the ring and the tail are two calls — a SLOW tick between them is not a mismatch; a pair is compared only when
+    # the ring's seq did not move across the tail's read (at most 5 tries; the property itself is unchanged)
+    for _ in range(5):
+        sd = sec(t, SLOW, "live_slow")
+        st_ = sec(t, SLOWTAIL, "live_slow")
+        if sec(t, SLOW, "live_slow").get("seq") == sd.get("seq"):
+            break
     check("live.slow_tail_matches_ring", st_.get("seq") == sd.get("seq") and st_.get("t") == sd.get("t", [])[-16:],
           (st_.get("seq"), sd.get("seq")))
     check("live.slow_direct_rates", sd.get("seq", 0) > s1 and 500 <= (sd["m"]["cpu.ctxt_hz"][-1] or 0) <= 1600 and
@@ -2008,13 +2185,15 @@ def main():
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)   # sbx_par.py: one scenario, its result line
     ap.add_argument("--latency-only", action="store_true")
     ap.add_argument("--label", default="run")
+    if sys.argv[1:] == ["--selftest"]:
+        return selftest()
     a = ap.parse_args()
     top = os.path.realpath(a.root)
     binary = os.path.realpath(a.bin)
     keep = os.path.realpath(a.keep_status) if a.keep_status else None
     if not os.path.isdir(top) or (os.listdir(top) and not a.worker) or top.count("/") < 3:
         print("live_sbx: BROKEN PROBE: --root must be an existing EMPTY absolute dir: %s" % top); return 2
-    E.U.ensure_userns()                           # TASKS #632 N2.7: ubusd, the daemon and this harness as one uid 0
+    E.U.ensure_userns(top)                        # TASKS #632 N2.7: ubusd, the daemon and this harness as one uid 0 (W1144: top a tmpfs)
     if a.latency_only:
         latency(top, binary, a.label)
         slow_aligned(top, binary, a.label)

@@ -1,0 +1,124 @@
+{
+ "about": "stick_id's corpus pins (sid_test.py g_corpus, TASKS #640 / #715): per tester report (port_scoping/tester_logs/<dir>, the FIRST row whose `match` regex finds the directory name) the maker verdict its scrubbed env must give, and the EEPROM verdict with the probe record `none a0=80`. Rows by hand carry `why` (the design's table, STICK_IDENTIFICATION.md §1.5); rows added by `tester_report.py --file` (sid_test.py --pin) carry `filed` and `evidence` (the core's own marks and the env keys they rest on). Never edit a row to make a check pass: a report whose verdict changed is a finding.",
+ "pins": [
+  {
+   "match": "_fs_",
+   "maker": "unknown",
+   "eeprom": "emulated",
+   "why": "FS firmware history: no gSerial, no swlog"
+  },
+  {
+   "match": "_sudo(_|$)",
+   "maker": "unknown",
+   "eeprom": "undetermined",
+   "why": "sudo's non-Huawei stick (2026-10-22 .. 11-03 reports): no factory mark; no stored A0h image in its env"
+  },
+  {
+   "match": "2026-10-24_daniil_friend",
+   "maker": "unknown",
+   "eeprom": "undetermined",
+   "why": "Daniil's friend's first stick (2026-10-24, CTC OLT): no gSerial, no swlog, an ALCL nSerial — not Daniil's unit (before the `daniil` row); no stored A0h image"
+  },
+  {
+   "match": "2026-11-03_r674_daniil_friend",
+   "maker": "probably",
+   "eeprom": "emulated",
+   "why": "his r674 reports (China Telecom + Unicom, one unit): another stick — gSerial HWTC, no swlog, the stored A0h image in its env"
+  },
+  {
+   "match": "pedro-live",
+   "maker": "probably",
+   "eeprom": "emulated",
+   "why": "the live unit: gSerial HWTC, no swlog"
+  },
+  {
+   "match": "anime4000_veip_multivlan|2026-10-17_anime4000_oltstick",
+   "maker": "probably",
+   "eeprom": "emulated",
+   "why": "gSerial (scrubbed whole), no swlog"
+  },
+  {
+   "match": "_meo_jpatriarca",
+   "maker": "probably",
+   "eeprom": "emulated",
+   "why": "MEO / Nokia tester (2026-10-28): gSerial HWTC, no swlog (W960)"
+  },
+  {
+   "match": "_kytech",
+   "maker": "probably",
+   "eeprom": "emulated",
+   "why": "kytechngaming (Turkcell Superonline, Nokia OLT, 2026-11-05 r674): gSerial + sfp_a0_low_128, no swlog — as the live unit's"
+  },
+  {
+   "match": "_laz(_|$)",
+   "maker": "factory",
+   "eeprom": "emulated",
+   "why": "Laz (Aztelekom, Huawei OLT, 2026-11-04 r674 reports, one unit): gSerial + swlog_0 + recordPointer in its env, as Micallan's"
+  },
+  {
+   "match": "_micallan",
+   "maker": "factory",
+   "eeprom": "emulated",
+   "why": "Micallan (Huawei OLT, 2026-10-26..28, one unit): gSerial HWTC + swlog_0 (V8R017C00S201) + recordPointer (W960)"
+  },
+  {
+   "match": "wacke|tester2|daniil|anime4000_veip_2|anime4000_veip_voip|r660_anime4000",
+   "maker": "factory",
+   "eeprom": "emulated",
+   "why": "r660_anime4000: gSerial + swlog (2026-10-26/27)"
+  },
+  {
+   "match": "^2026\\-11\\-04_r674_zjtelecom_zte$",
+   "maker": "probably",
+   "eeprom": "emulated",
+   "filed": "2026-11-04_r674_zjtelecom_zte",
+   "evidence": {
+    "board": "likely sps",
+    "env_keys": [
+     "gSerial"
+    ],
+    "gserial_vendor": "HWTC",
+    "marks": [
+     "the factory serial key gSerial"
+    ],
+    "swlog_entries": 0
+   }
+  },
+  {
+   "match": "^2026\\-11\\-06_r677_anime4000_home$",
+   "maker": "factory",
+   "eeprom": "emulated",
+   "filed": "2026-11-06_r677_anime4000_home",
+   "evidence": {
+    "board": "likely sps",
+    "env_keys": [
+     "gSerial",
+     "swlog_0"
+    ],
+    "gserial_vendor": "HWTC",
+    "marks": [
+     "the factory serial key gSerial",
+     "the factory firmware's upgrade log swlog"
+    ],
+    "swlog_entries": 1
+   }
+  },
+  {
+   "match": "^2026\\-11\\-06_r677_cn_friend2_zte$",
+   "maker": "probably",
+   "eeprom": "emulated",
+   "filed": "2026-11-06_r677_cn_friend2_zte",
+   "evidence": {
+    "board": "likely sps",
+    "env_keys": [
+     "gSerial"
+    ],
+    "gserial_vendor": "HWTC",
+    "marks": [
+     "the factory serial key gSerial"
+    ],
+    "swlog_entries": 0
+   }
+  }
+ ]
+}

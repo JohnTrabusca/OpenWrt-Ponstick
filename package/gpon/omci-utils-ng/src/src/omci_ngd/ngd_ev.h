@@ -135,6 +135,11 @@ struct ngd_ev_pl {
 	u8 ident[NGD_EV_IDENT];
 	char info[NGD_EV_INFO];
 	u8 cred_len, cred[NGD_EV_CRED];                /* the credential bytes (class secret), only when secret */
+	/* TASKS #701 (W1097): the MAKER CODE (G.984.3 vendor id, the serial's first 4 bytes) of a downstream serial-carrying
+	 * message (Serial_Number_Mask, Assign_ONU-ID, Disable_Serial_Number) — kept for a neighbour's serial too, whose 8 bytes
+	 * are dropped. Not published in events.json; the drop record (ngd_drop.h) carries it, so "the OLT re-ranged several
+	 * ONUs" can be told from "the OLT kicked only us" without any serial leaving the daemon. */
+	u8 has_maker, maker[4];
 };
 enum { NGD_AL_ONU = 0, NGD_AL_OPTIC = 1 };
 enum { NGD_ALK_ALARM = 0, NGD_ALK_TX_FAULT = 1, NGD_ALK_TX_DISABLE = 2 };

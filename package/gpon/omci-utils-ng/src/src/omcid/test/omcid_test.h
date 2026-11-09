@@ -65,11 +65,28 @@ void d1pm_content(u8 *c, u16 tp_ptr, const u16 itp[8], u8 unmarked, u8 dflt, u8 
 /* ---- omcid_test_cli.c's daemon environment, for the ubus API's test (omcid_test_api.c, TASKS #632 N1.0): the template's
  * MIB built as the harness's daemon builds it; req = one command-pipe request, the reply returned */
 bool omcid_test_cli_env(const char *tmpl);
+bool omcid_test_cli_env_text(const char *text, u32 len, u32 omcc);   /* TASKS #687: a template TEXT (a persona's) */
+/* W1091: THE persona library as it ships (src/presets/personas.json + persona/, read through the loader the daemon runs — the
+ * build's validator), current before any test; OMCID_TEST_LIBRARY_DIR overrides the directory. The file reader the tests hand
+ * the loader (the daemon's io_read_file contract) and the shipped library's text (for an overlay test's parse) */
+struct omcid_library;
+long omcid_test_lib_read(void *user, const char *path, char *buf, u32 cap);
+const char *omcid_test_lib_dir(void);
+const struct omcid_library *omcid_test_library(void);   /* the shipped one (loaded at the start) */
+const struct omcid_mibfile_res *omcid_test_cli_tmpl_res(void);   /* the last template load's result */
 void omcid_test_cli_env_end(void);
 void omcid_test_cli_serial(const u8 *sn);   /* W813: the driver's GTC serial number (8 bytes; NULL = zeros) */
 struct mib *omcid_test_cli_mib(void);
 struct omci_ctx *omcid_test_cli_ctx(void);
 const char *omcid_test_cli_req(const char *req);
+
+/* ---- omcid_test_mcast.c's exception frame (W1150: the TV document's test joins with it): an 8-B exception header (index 23)
+ * on LAN `port`, Ethernet with `tag` (0 = untagged), IPv4 with a router alert, the IGMP message ig (n bytes) into f (2048 B);
+ * up = from the LAN. Returns the frame's length */
+u32 omcid_test_igmp_frame(u8 *f, u8 port, bool up, u16 cvid, u16 tag, u32 src, u32 dst, const u8 *ig, u32 n);
+/* ... and its MLD frame: IPv6 from fe80::20 (bytes 8 + 14 + 8 .. 23 of f) with a hop-by-hop router alert to dst16, the ICMPv6
+ * message m (n bytes) */
+u32 omcid_test_mld_frame(u8 *f, u8 port, bool up, const u8 *dst16, const u8 *m, u32 n);
 
 /* ---- self-registering tests: OMCID_UTEST(t_foo); in a group's test file (same mechanism as OMCID_GROUP) ---- */
 struct omcid_utest { const char *name; void (*fn)(void); };

@@ -27,6 +27,7 @@
  */
 #include "omcid_table.h"
 #include "omcid_rows.h"
+#include "omcid_persona.h"   /* TASKS #687: the persona OEM's answer to a Get with a table attribute and others */
 #include "base/base.h"
 #include <stdio.h>
 #include <string.h>
@@ -178,17 +179,6 @@ static enum omci_result short_ext(struct omci_rsp *rsp)
  * table attribute of the mask), 0 = none — then 0x42a44c calls 0x429808 and NO attribute getter runs (DATA: `beqz v1` @0x42a4c0
  * on the pre-check's table attribute; get_handle_helper 0x429aec @0x42a578 only on the other arm). For the classes whose Get
  * hook would otherwise read the driver (ME 281's op-state, W874). */
-/* OMCID-FIX(me310 a6 empty table) — TASKS #672 Part 2 (W975; W955 F6, W970 §1.2): stock2's validity getter (0x40ac94, its
- * OMCC-version check 0x4086a0) refuses ME 310 attribute 6 "Service package table" outside the session's OMCC version (its mask
- * 0x300), so at the default -o 160 a Get of it answers 1 — MEO's Nokia OLT Gets it at every set-up and reads a refusal. G.988
- * 9.3.28 makes it a plain R/W table: ours lets a Get of it through to the table get at every OMCC version, which answers the
- * table the ONU holds — EMPTY (result 0, size 0) where the version gates it, since a Set of it is still refused there (9, the
- * Set front unchanged) and no row is ever kept. Attribute 7 (the preview table) keeps its gate. */
-static bool f6_a6(const struct me *me, u8 n, const struct me_attr *at, u16 nsup, u16 bit)
-{
-	return me->class_id == 310 && n == 6 && at && at->readable && !(nsup & bit);
-}
-
 u8 omci_tbl_get_attr(struct mib *mib, const struct me *me, u16 mask)
 {
 	const struct me_class *cls = me->cls;
@@ -199,7 +189,7 @@ u8 omci_tbl_get_attr(struct mib *mib, const struct me *me, u16 mask)
 		if (!(mask & bit))
 			continue;
 		at = omci_tbl_attr(cls, n);
-		if ((!at || !at->readable || !(valid & bit) || (nsup & bit)) && !f6_a6(me, n, at, nsup, bit))
+		if (!at || !at->readable || !(valid & bit) || (nsup & bit))
 			continue;
 		if (cls->tbl && (cls->tbl->tbl_mask & bit))
 			return n;
@@ -222,9 +212,9 @@ enum omci_result omci_tbl_get(struct omci_ctx *ctx, struct mib *mib, struct me *
 	mask = get_be16(req->content);
 	/* the pre-check (DATA: 0x429630): an attribute the validity getter 0x40ac94 refuses — absent, not supported (prop
 	 * 0x100) or outside the session's OMCC version (0x4086a0: 310's service package table has mask 0x300, so at stock2's
-	 * default -o 160 a Get of it answers 1) — or one not readable is flagged and is never the table attribute (@0x429656 /
-	 * @0x4296b0); with no table attribute left the non-table core answers (omci_generic_get, the same pre-check). ME 310's
-	 * service package table passes at every OMCC version (f6_a6 above) */
+	 * default -o 160 a Get of it answers 1; ours makes it valid at every version, OMCID-FIX(me310 a6 at any omcc) in
+	 * omcid_me_valid_mask) — or one not readable is flagged and is never the table attribute (@0x429656 / @0x4296b0); with no
+	 * table attribute left the non-table core answers (omci_generic_get, the same pre-check) */
 	const u16 valid = mib ? omcid_me_valid_mask(mib, cls) : 0xFFFFu, nsup = omcid_me_nsup_mask(cls);
 	for (u8 n = 1; n <= 16; n++) {
 		u16 bit = omci_attr_bit(n);
@@ -232,7 +222,7 @@ enum omci_result omci_tbl_get(struct omci_ctx *ctx, struct mib *mib, struct me *
 		if (!(mask & bit))
 			continue;
 		at = omci_tbl_attr(cls, n);
-		if ((!at || !at->readable || !(valid & bit) || (nsup & bit)) && !f6_a6(me, n, at, nsup, bit)) {
+		if (!at || !at->readable || !(valid & bit) || (nsup & bit)) {
 			exec |= bit;
 			continue;
 		}
@@ -268,6 +258,42 @@ enum omci_result omci_tbl_get(struct omci_ctx *ctx, struct mib *mib, struct me *
 			mask_rsp = omci_attr_bit(tattr);
 			size = c->size;
 		}
+	}
+	/* TASKS #687 (W1064): the persona's OEM answers a Get naming the table attribute AND others with every one, in attribute
+	 * order, the table's size (4 bytes) in its place — the FGW6's Get 171 mask 0x4400 (W1062 #771): result 0, mask 0x4400,
+	 * attribute 2 then the size. stock2's (here, without a persona): the table attribute alone, the others dropped */
+	if (result == OMCI_MR_OK && !req->extended && omcid_persona_quirk(OMCID_PQ_TBL_GET_WITH_OTHERS) &&
+	    (mask & (u16)~mask_rsp & (u16)~exec)) {
+		u8 vals[OMCI_BASELINE_GET_VALUES_MAX];
+		u32 nv = 0;
+		u16 am = 0;
+		for (u8 n = 1; n <= 16; n++) {
+			u16 bit = omci_attr_bit(n);
+			const struct me_attr *at = omci_tbl_attr(cls, n);
+			u32 sz = n == tattr ? 4u : at ? at->size : 0u;
+			if (!(mask & bit) || (exec & bit) || !at || nv + sz > sizeof vals)
+				continue;
+			if (n == tattr) {
+				vals[nv] = (u8)(size >> 24);
+				vals[nv + 1] = (u8)(size >> 16);
+				vals[nv + 2] = (u8)(size >> 8);
+				vals[nv + 3] = (u8)size;
+			} else {
+				memcpy(vals + nv, me->data + at->offset, sz);
+			}
+			nv += sz;
+			am |= bit;
+		}
+		omci_rsp_put_u8(rsp, result);
+		omci_rsp_put_be16(rsp, am);
+		omci_rsp_put_bytes(rsp, vals, nv);
+		{
+			static const u8 zero[OMCI_BASELINE_GET_VALUES_MAX];
+			omci_rsp_put_bytes(rsp, zero, OMCI_BASELINE_GET_VALUES_MAX - nv);
+		}
+		omci_rsp_put_be16(rsp, opt);
+		omci_rsp_put_be16(rsp, exec);
+		return (enum omci_result)result;
 	}
 	omci_rsp_put_u8(rsp, result);
 	omci_rsp_put_be16(rsp, mask_rsp);

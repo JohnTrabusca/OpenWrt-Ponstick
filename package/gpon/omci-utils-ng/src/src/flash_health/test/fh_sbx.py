@@ -45,6 +45,27 @@ ST_W25 = ("part w25q128\njedec ef4018\nsr1 0x00\nsr2 0x02\nsr3 0x60\n"
           "err_latch unsupported (no program/erase error latch on this part)\necc unsupported (no internal ECC on this part)\n")
 ST_UNKNOWN = ("part unknown\njedec 012018030000\nerr_latch unsupported (part not recognised)\n"
               "ecc unsupported (part not recognised)\n")
+# W1129: a Macronix c22018 (patch 918's format strings filled in) and the SFDP space MX25L12845G's datasheet publishes
+# (rev 1.8 pp. 83-94, Tables 16-19), transcribed where the decoder reads it, every other byte 0xFF
+ST_MX = ("part mx25l128xx\njedec c22018\nsr1 0x00\nscur 0x01\nsfdp present\nerr_latch p_err=0 e_err=0\n"
+         "ecc unsupported (no internal ECC on this part)\n")
+ST_MX05 = ("part mx25l128xx\njedec c22018\nsr1 0x00\nscur 0x00\nsfdp absent\n"
+           "err_latch unsupported (no SFDP: MX25L12805D, no fail flags)\necc unsupported (no internal ECC on this part)\n")
+
+
+def sfdp_45g():
+    b = bytearray(b"\xff" * 512)
+    b[0:32] = bytes([0x53, 0x46, 0x44, 0x50, 0x06, 0x01, 0x02, 0xFF,       # "SFDP", rev 1.6, NPH 02h (Table 16)
+                     0x00, 0x06, 0x01, 0x10, 0x30, 0x00, 0x00, 0xFF,       # JEDEC 1.6, 16 DWORDs at 30h
+                     0xC2, 0x00, 0x01, 0x04, 0x10, 0x01, 0x00, 0xFF,       # Macronix 1.0, 4 DWORDs at 110h
+                     0x84, 0x00, 0x01, 0x02, 0xC0, 0x00, 0x00, 0xFF])      # 4-byte instructions 1.0, 2 DWORDs at C0h
+    b[0x30:0x44] = bytes([0xE5, 0x20, 0xF9, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x44, 0xEB, 0x08, 0x6B, 0x08, 0x3B, 0x04, 0xBB,
+                          0xFE, 0xFF, 0xFF, 0xFF])                         # Table 17: 32h F9h, 38h-3Bh, 40h FEh
+    b[0x6A] = 0x29                                                         # QER 010b (SR1 bit 6), p. 89
+    b[0x110:0x118] = bytes([0x00, 0x36, 0x00, 0x27, 0x9D, 0xF9, 0xC0, 0x64])  # Table 19: F99Dh = suspend 1/1
+    return bytes(b)
+
+
 # our image booted from image0 (U-Boot names the booting slot "linux"); (idx, name, offset, size)
 MTD_IMAGE0 = [(0, "uboot", 0, 0x40000), (1, "uboot_env", 0x40000, 0x80000), (2, "linux", 0xC0000, 0x740000),
               (3, "rootfs", 0x300000, 0x500000), (4, "rootfs_data", 0x780000, 0x80000), (5, "image1", 0x800000, 0x800000)]
@@ -168,7 +189,7 @@ def model_range(mode, mtds):
 
 # ------------------------------------------------------------------------------------------------ the trees
 def write_tree(root, *, status=ST_SPARE, uid=UID128, door=True, debugfs=True, mounts=True, eccsr=None, mtds=MTD_IMAGE0,
-               proc_mtd=True, sysfs="s25fl128s1", sysfs_dev="spi0.0", faults=None, canary=True):
+               proc_mtd=True, sysfs="s25fl128s1", sysfs_dev="spi0.0", faults=None, canary=True, sfdp=None):
     shutil.rmtree(root, ignore_errors=True)
     os.makedirs(os.path.join(root, "proc"))
     os.makedirs(os.path.join(root, "sys/bus/spi/devices"))
@@ -187,6 +208,8 @@ def write_tree(root, *, status=ST_SPARE, uid=UID128, door=True, debugfs=True, mo
         if uid is not None:
             open(os.path.join(d, "unique_id"), "w").write(uid + "\n")
         open(os.path.join(d, "eccsr"), "wb").write(eccsr if eccsr is not None else eccsr_bytes())
+        if sfdp is not None:                     # W1129: Macronix c22018 only (the door refuses it on every other part)
+            open(os.path.join(d, "sfdp"), "wb").write(sfdp)
     if proc_mtd:
         txt = "dev:    size   erasesize  name\n" + "".join('mtd%d: %08x 00010000 "%s"\n' % (i, s, n) for i, n, o, s in mtds)
         open(os.path.join(root, "proc/mtd"), "w").write(txt)
@@ -246,10 +269,10 @@ def g_sbx(a):
     def spare_none(s):
         check("sbx.spare_none.fields", s.get("available") is True and s.get("reason") is None and s.get("supported") is True
               and s.get("part") == "s25fl128s1" and s.get("jedec") == "0120184d0180" and s.get("sysfs_part") == "s25fl128s1"
-              and s.get("part_match") is True and s.get("registers") == {"sr1": 0, "sr2": 0, "sr3": None, "cr1": 2}
+              and s.get("part_match") is True and s.get("registers") == {"sr1": 0, "sr2": 0, "sr3": None, "cr1": 2, "scur": None}
               and s.get("err_latch") == {"supported": True, "p_err": False, "e_err": False, "reason": None}
               and s.get("ecc") == {"supported": True, "reason": None} and s.get("unique_id") == UID128
-              and s.get("unique_id_bits") == 128 and s.get("scan") is None, s)
+              and s.get("unique_id_bits") == 128 and s.get("sfdp") is None and s.get("scan") is None, s)
         # the canary is an unknown status key: counted, never echoed
         check("sbx.spare_none.unknown_key", s.get("errors") == ["status_unknown_key"], s.get("errors"))
     scenario(a, "spare_none", 0, check_fn=spare_none)
@@ -318,7 +341,7 @@ def g_sbx(a):
     # the live unit's W25Q128: registers + unique ID; no ECC, no latch -> exit 1
     def w25(s):
         check("sbx.w25.fields", s.get("available") is True and s.get("supported") is False and s.get("part") == "w25q128" and
-              s.get("registers") == {"sr1": 0, "sr2": 2, "sr3": 96, "cr1": None} and
+              s.get("registers") == {"sr1": 0, "sr2": 2, "sr3": 96, "cr1": None, "scur": None} and
               s.get("err_latch") == {"supported": False, "p_err": None, "e_err": None,
                                      "reason": "no program/erase error latch on this part"} and
               s.get("ecc") == {"supported": False, "reason": "no internal ECC on this part"} and
@@ -333,7 +356,7 @@ def g_sbx(a):
     scenario(a, "unknown_part", 1, tree=dict(status=ST_UNKNOWN, sysfs="s25fl129p0"),
              check_fn=lambda s: check("sbx.unknown_part.fields", s.get("part") == "unknown" and s.get("unique_id") is None and
                                       s.get("part_match") is None and "part_unknown" in s.get("errors", []) and
-                                      s.get("registers") == {"sr1": None, "sr2": None, "sr3": None, "cr1": None}, s))
+                                      s.get("registers") == {"sr1": None, "sr2": None, "sr3": None, "cr1": None, "scur": None}, s))
     # absent: debugfs not mounted · mounted without the door · the mounts table unreadable
     scenario(a, "no_debugfs", 1, tree=dict(door=False, debugfs=False),
              check_fn=lambda s: check("sbx.no_debugfs.reason", s.get("available") is False and
@@ -366,6 +389,48 @@ def g_sbx(a):
              check_fn=lambda s: check("sbx.no_proc_mtd", "no_mtd" in s.get("errors", []) and
                                       (s.get("scan") or {}).get("partitions") == [] and
                                       (s.get("scan") or {}).get("eccdi") == want_all["eccdi"], s.get("scan")))
+    # W1129, Macronix c22018 (spi-nor names no part: no sysfs partname). The door refuses its unique_id (-EOPNOTSUPP: 122 on MIPS):
+    # not an error. The SFDP space is read and decoded; with SFDP the SCUR fail flags are the error latch.
+    mxt = dict(status=ST_MX, uid=None, sysfs=None, sfdp=sfdp_45g(), faults=["uid_errno 122"])
+
+    def mx(s):
+        f = s.get("sfdp") or {}
+        check("sbx.mx.fields", s.get("part") == "mx25l128xx" and s.get("jedec") == "c22018" and s.get("supported") is False and
+              s.get("registers") == {"sr1": 0, "sr2": None, "sr3": None, "cr1": None, "scur": 1} and
+              s.get("err_latch") == {"supported": True, "p_err": False, "e_err": False, "reason": None} and
+              s.get("ecc") == {"supported": False, "reason": "no internal ECC on this part"} and s.get("unique_id") is None and
+              s.get("errors") == ["status_unknown_key", "sysfs_part_missing"], s)
+        check("sbx.mx.sfdp", f.get("present") is True and f.get("revision") == "1.6" and f.get("headers") == 3 and
+              [t.get("id") for t in f.get("tables", [])] == [0xff00, 0xffc2, 0xff84] and f.get("bfpt_dwords") == 16 and
+              f.get("read_1_1_4") is True and f.get("op_1_1_4") == 0x6B and f.get("dummy_1_1_4") == 8 and f.get("qer") == 2 and
+              f.get("four_byte_table") is True and f.get("suspend") is True and f.get("published_match") == "MX25L12845G" and
+              f.get("bytes") == " ".join(sfdp_45g()[i:i + 4].hex() for i in range(0, 512, 4)) and
+              not re.search(r"[0-9a-fA-F]{32}", f.get("bytes") or ""), {k: f.get(k) for k in ("revision", "headers", "qer", "published_match")})
+    scenario(a, "mx", 1, tree=mxt, check_fn=mx)
+    # the MX25L12805D: no SFDP (its idle bus reads FF), no fail flags
+    scenario(a, "mx05", 1, tree=dict(mxt, status=ST_MX05, sfdp=b"\xff" * 512),
+             check_fn=lambda s: check("sbx.mx05.fields", (s.get("sfdp") or {}).get("present") is False and
+                                      (s.get("sfdp") or {}).get("published_match") is None and
+                                      s.get("err_latch", {}).get("supported") is False and
+                                      "sfdp_mismatch" not in s.get("errors", []), s))
+    # the status says present, the file has no signature (or the reverse): the two reads disagree -> exit 2
+    scenario(a, "mx_mismatch", 2, tree=dict(mxt, sfdp=b"\x00" * 512),
+             check_fn=lambda s: check("sbx.mx_mismatch.err", "sfdp_mismatch" in s.get("errors", []), s.get("errors")))
+    # -EBUSY on the sfdp file: retried; for ever: an error; a file too short to hold a header: an error
+    scenario(a, "mx_sfdp_busy", 1, tree=dict(mxt, faults=["uid_errno 122", "sfdp_busy 4"]),
+             check_fn=lambda s: check("sbx.mx_sfdp_busy.retried", s.get("busy_retries") == 4 and
+                                      (s.get("sfdp") or {}).get("published_match") == "MX25L12845G", s.get("busy_retries")))
+    scenario(a, "mx_sfdp_busy_forever", 2, tree=dict(mxt, faults=["uid_errno 122", "sfdp_busy 100000"]),
+             check_fn=lambda s: check("sbx.mx_sfdp_busy_forever.err", "sfdp_busy" in s.get("errors", []) and
+                                      s.get("sfdp") is None, s.get("errors")))
+    scenario(a, "mx_sfdp_short", 2, tree=dict(mxt, sfdp=b"SFDP"),
+             check_fn=lambda s: check("sbx.mx_sfdp_short.err", "sfdp_read" in s.get("errors", []) and s.get("sfdp") is None,
+                                      s.get("errors")))
+    # a part without an sfdp line never reads the file (the spare's tree has none: an attempt would be sfdp_read)
+    scenario(a, "no_sfdp_line", 0, tree=dict(sfdp=sfdp_45g()),
+             check_fn=lambda s: check("sbx.no_sfdp_line", s.get("sfdp") is None and "sfdp_read" not in s.get("errors", []),
+                                      s.get("errors")))
+
     # the p_err latch set (a failed program U-Boot left)
     scenario(a, "p_err", 0, tree=dict(status=ST_SPARE.replace("sr1 0x00", "sr1 0x40").replace("p_err=0", "p_err=1")),
              check_fn=lambda s: check("sbx.p_err", s.get("err_latch", {}).get("p_err") is True and

@@ -27,6 +27,7 @@
 #define LAN_WD_PARAM "/sys/module/mod_onu/parameters/lan_traffic_wd_reboot"
 #define LAN_POL_PARAM "/sys/module/mod_onu/parameters/lan_exc_policer"
 #define SNPC_PARAM "/sys/module/mod_onu/parameters/sn_power_cycling"
+#define HOST_SHP_PARAM "/sys/module/mod_onu/parameters/host_shaper"
 
 static char g_kr[GPON_CLI_BUF];
 /* RECONCILE (a Save & Apply, co_knobs_apply): a knob whose target can be read — the driver's getter, the module parameter —
@@ -563,12 +564,66 @@ void co_knob_sn_power_cycling(void)
 		opt[0] ? opt : "absent");
 }
 
+/* #CLONE-DELTA(host path shaper option) W1154 (DEVIATIONS §B B54 + §G "host path shaper option"; USER DECISION, B45 / TASKS #567
+ * 2026-10-07 and 2026-11-07: "we don't want the management lan to be capped at all"): mod_onu's shaper of the "host" netdev's
+ * path — what the OLT sends the module's own IP host (its management VLAN, DHCP, TR-069) — set through its module parameter
+ * host_shaper (#FAITHFUL-DEVIATION(host path shaper)). Only '1' limits: "<rate>,<burst>" in the driver's units (bytes/s, bytes)
+ * from host_shaper_rate (kbit/s, x 125) and host_shaper_burst (bytes); an absent or refused value is 7.5.1's own (512 kbit/s,
+ * 2048 bytes). ABSENT or anything else writes "off" (the driver's default: no limit), and OFF is WRITTEN. The driver
+ * re-programs the shaper at once (after gpe_init; before, it stores the value for gpe_init). */
+static unsigned host_shaper_opt(const char *key, unsigned def, const char *unit)
+{
+	char v[CO_V], why[192];
+	uget(key, v, sizeof v);
+	if (!v[0]) return def;
+	if (gk_check(key, v, NULL, NULL, why, sizeof why) != GK_OK) {
+		co_logt("[onu]", "Host path limit: %s is refused (%s); %u %s is used", key, why, def, unit);
+		return def;
+	}
+	return (unsigned)co_atoi(v);
+}
+
+void co_knob_host_shaper(void)
+{
+	char on[CO_V], want[48], have[48];
+	unsigned kbps = 0, bytes = 0;
+	uget("gpon.onu.host_shaper", on, sizeof on);
+	if (str_eq(on, "1")) {
+		kbps = host_shaper_opt("gpon.onu.host_shaper_rate", 512u, "kbit/s");
+		bytes = host_shaper_opt("gpon.onu.host_shaper_burst", 2048u, "bytes");
+		snprintf(want, sizeof want, "%u,%u", kbps * 125u, bytes);
+	} else {
+		strlcpy(want, "off", sizeof want);
+	}
+	if (!exists(HOST_SHP_PARAM)) {
+		co_logt("[onu]", "Host path limit: %s absent (mod_onu not loaded, or a driver without this setting); left alone",
+			HOST_SHP_PARAM);
+		return;
+	}
+	if (g_reconcile && cat_file(HOST_SHP_PARAM, have, sizeof have) && str_eq(have, want)) return;
+	if (!echo_to(HOST_SHP_PARAM, want)) {
+		co_logt("[onu]", "Host path limit: mod_onu refused '%s' (dmesg has the reason)", want);
+		return;
+	}
+	cat_file(HOST_SHP_PARAM, have, sizeof have);
+	if (!str_eq(have, want)) {
+		co_logt("[onu]", "Host path limit: wrote '%s' to %s but it reads '%s'", want, HOST_SHP_PARAM, have);
+		return;
+	}
+	if (str_eq(want, "off"))
+		co_logt("[onu]", "Host path limit off (what the OLT sends the module's own IP host is not limited): "
+			"gpon.onu.host_shaper is '%s'", on[0] ? on : "absent");
+	else
+		co_logt("[onu]", "Host path limit on, %u kbit/s, burst %u bytes: gpon.onu.host_shaper is '1'", kbps, bytes);
+}
+
 void co_knobs_onu_boot(void)
 {
 	co_knob_o1_watchdog();
 	co_knob_lan_watchdog();
 	co_knob_lan_policer();
 	co_knob_sn_power_cycling();
+	co_knob_host_shaper();
 }
 
 /* ------------------------------------------------------------------------------------------------- the LCT port */

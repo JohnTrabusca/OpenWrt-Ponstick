@@ -1507,12 +1507,37 @@ static int cmd_apply_rules(void)
 	return io_write_all(1, out, sb.len) == (long)sb.len ? 0 : 1;
 }
 
+/* W1153: gpon.onu.persona's device names (gpon_keys.h GKF_PERSONA) — THE loader's: `omcid --persona-devices`, the library a
+ * start of omcid would load now (the shipped file + the owner's overlay), asked once per run and only when a value needs it. No
+ * omcid, no library, an answer too long or not names: none known — the validator then takes only auto and generic */
+static void persona_devices_load(void)
+{
+	static bool done;
+	static char out[GK_PERSONA_LIST_MAX + 1];
+	const char *argv[] = { OMCID_BIN, "--persona-devices", NULL };
+	size_t n;
+	if (done)
+		return;
+	done = true;
+	if (co_run_capture(argv, out, sizeof out, 10000) != 0 || (n = strlen(out)) >= sizeof out - 1)
+		return;
+	while (n && out[n - 1] == '\n')
+		out[--n] = 0;
+	for (char *q = out; *q; q++)
+		if (*q == '\n')
+			*q = '|';
+	if (!gk_persona_devices_set(out))
+		(void)gk_persona_devices_set(NULL);
+}
+
 /* `keys` (TASKS #621 Step 4): the whole key table, one row per line, tab-separated — key, trigger, effect, owner, reader,
- * flags (decl / secret / luci joined by ',', or '-'). For port_scoping/scripts/gpon_keys_check.py and a human. Static. */
+ * flags (decl / secret / luci joined by ',', or '-'). For port_scoping/scripts/gpon_keys_check.py and a human. Static —
+ * except gpon.onu.persona's form, which names the installed library's devices (W1153: persona_devices_load) */
 static int cmd_keys(void)
 {
 	static char out[65536];
 	strbuf sb;
+	persona_devices_load();
 	sb_init(&sb, out, sizeof out);
 	sb_puts(&sb, "omng-keys 3\n");
 	for (u32 i = 0; i < GPON_KEYS_N; i++) {
@@ -1523,7 +1548,7 @@ static int cmd_keys(void)
 		size_t fn = strlen(fl);
 		if (fn) fl[fn - 1] = 0;
 		const struct gpon_key_form *f = gk_form(k->key);
-		char fm[160], sp[160];
+		char fm[GK_PERSONA_LIST_MAX + 160], sp[GK_PERSONA_LIST_MAX + 32];
 		gk_format_text(f, fm, sizeof fm);
 		gk_form_spec(f, sp, sizeof sp);
 		sb_printf(&sb, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", k->key, k->trigger, k->effect, k->owner, k->reader,
@@ -1596,6 +1621,10 @@ static int cmd_key_check(void)
 		if (!nl) break;
 		l = nl + 1;
 	}
+	for (u32 i = 0; i < g_kcn; i++)   /* W1153: a device name is checked against the installed library's */
+		if (str_eq(g_kc[i].k, "gpon.onu.persona") && g_kc[i].v[0] && !str_eq(g_kc[i].v, "auto") &&
+		    !str_eq(g_kc[i].v, "generic"))
+			persona_devices_load();
 	for (u32 i = 0; i < g_kcn; i++) {
 		char why[320];
 		int r = gk_check(g_kc[i].k, g_kc[i].v, kc_get, NULL, why, sizeof why);
@@ -1850,15 +1879,17 @@ static void creds_reconcile(bool *loid, bool *pw)
 /* TASKS #666 / #672 (W975, W970 §1.2): the identity's coherence at selection — gpon.onu.omcc_version must be a version omcid
  * presents as configured (co_pure.h co_omcc_check: the ONE list omcid's omcid_omcc_known reads). Every known version builds
  * with every shipped template since TASKS #666 (A); a value outside the list is what omcid cannot present (stock2's default
- * arm tells the OLT 0x82): the Save & Apply says so and exits 1, as for a refused identity field. omcid is still asked to
- * reload — it reports the value it presents in omcid.json (omcc_version) and logs the same fold. */
+ * arm told the OLT 0x82; ours ignores it, as if the option were empty: omcid_config.c omcc_bad): the Save & Apply says so,
+ * naming what the stock firmware sent (TASKS #707), and exits 1, as for a refused identity field. omcid is still asked to
+ * reload — it reports the value it presents in omcid.json (omcc_version) and logs the same refusal. */
 static void omcc_coherence(void)
 {
 	char v[CO_V], why[160];
 	co_uci_get("gpon.onu.omcc_version", v, sizeof v);
 	if (co_omcc_check(v, why, sizeof why) == 0)
 		return;
-	co_log("Identity not applied as configured: %s; omcid tells the OLT 0x82. Choose one of those versions.", why);
+	co_log("Identity not applied as configured: %s. omcid ignores it, as if the field were empty; to send what the stock "
+	       "firmware sent, enter 130.", why);
 	g_rc = 1;
 }
 

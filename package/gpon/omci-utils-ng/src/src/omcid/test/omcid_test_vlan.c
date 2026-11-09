@@ -954,5 +954,70 @@ static void t_vlan_find_rule(void)
 	expect(omci_api_ext_vlan_find_rule(f) == 3, "find_rule: untagged IPv4 drop = rule 3 (0.4)");
 	f[EVF_T_O_PRIO] = 0; f[EVF_T_I_PRIO] = 0;
 	expect(omci_api_ext_vlan_find_rule(f) == 3, "find_rule: a drop row's treatment fields are not compared (@0x43976c)");
+	/* OMCID-FIX(ety slot): code 5 (EAPOL, G.988 3/2020) matches like 1-4 (stock2's matcher stops at 4); 6-15 match nothing */
+	f[EVF_ETYPE] = 5;
+	expect(omci_api_ext_vlan_find_rule(f) == 3, "ety slot: find_rule: untagged EAPOL (code 5) drop = rule 3 (0.4)");
+	f[EVF_ETYPE] = 6;
+	expect(omci_api_ext_vlan_find_rule(f) == -1, "ety slot: find_rule: a reserved code (6) matches no rule");
+	{
+		u32 g[EVF_NUM] = { 15, 4096, 0, 8, 100, 0, 5, 0, 15, 0, 0, 15, 0, 0 };
+		expect(omci_api_ext_vlan_find_rule(g) == 28, "ety slot: find_rule: VID 100 pass with code 5 = rule 28 (1.19, pattern -42)");
+	}
 }
 OMCID_UTEST(t_vlan_find_rule);
+
+/* OMCID-FIX(ety slot) (TASKS #703): a rule's flag ETYn compares custom Ethertype word 0x300 + n (the 7.5.1 driver's own
+ * labels, W1103), so code n's value goes in slot n whatever order the codes arrive in (stock2: the first empty slot) — the
+ * other words as the driver holds them (word 0x300, the 0xFFFF upper halves tse5.bin seeds, the spares); code 5 = 0x888E;
+ * a slot holding another value refuses the rule. The seed is tse5.bin's, with a non-zero word 0x300, slot-5 mask and spares
+ * so a write of anything but slot n's low half shows. */
+static void row_drop_ety(u8 *p, u32 code) { row(p, 0xf8000000u, 0xf8000000u | code, 0xc00f0000u, 0x000f0000u); }
+static u32 us_ety_rules(u32 n)
+{
+	u32 c = 0;
+	for (u32 i = 0; i < ev_num(0) && i < OMCID_EXT_VLAN_RULES; i++)
+		c += (ev_r(0, i, 1) >> (20 + n)) & 1u;   /* rule word 1 bits 21-25 = ETY1-5 */
+	return c;
+}
+static void t_vlan171_ety_slot(void)
+{
+	static struct mib mib;
+	static const u32 seed[8] = { 0x81000003u, 0xffff0000u, 0xffff0000u, 0xffff0000u, 0xffff0000u, 0xfff00000u, 0xabcd5678u,
+				     0x11112222u };
+	struct omci_ctx ctx;
+	u8 b[16];
+	u32 sets;
+	vfix(&ctx, &mib);
+	memcpy(V.custom, seed, sizeof seed);
+	mk_bport(&ctx, &mib, 0x0201, 1, 5, 0, 2);
+	(void)ev171_create(&ctx, &mib, 0x0201, 0, 0x0201);
+	row_drop_ety(b, 4);
+	expect(ev171_set_row(&ctx, &mib, 0x0201, b) == OMCI_MR_OK, "ety slot: an IPv6 (code 4) drop row accepted");
+	expect(V.custom[4] == 0xffff86ddu && V.custom[1] == 0xffff0000u,
+	       "ety slot: the first Ethertype registered (code 4) lands in slot 4, not in the first empty slot (1)");
+	row_drop_ety(b, 2);
+	(void)ev171_set_row(&ctx, &mib, 0x0201, b);
+	row_drop_ety(b, 5);
+	expect(ev171_set_row(&ctx, &mib, 0x0201, b) == OMCI_MR_OK, "ety slot: an EAPOL (code 5) drop row accepted");
+	row_drop_ety(b, 1);
+	(void)ev171_set_row(&ctx, &mib, 0x0201, b);
+	expect(V.custom[1] == 0xffff0800u && V.custom[2] == 0xffff8863u && V.custom[4] == 0xffff86ddu,
+	       "ety slot: codes 1, 2 and 4 each in their own slot, registered out of order");
+	expect(V.custom[3] == seed[3], "ety slot: slot 3 (no code-3 row) untouched");
+	expect(V.custom[5] == 0xfff0888eu, "ety slot: code 5 = 0x888E (EAPOL) in slot 5, its mask kept");
+	expect(V.custom[0] == seed[0] && V.custom[6] == seed[6] && V.custom[7] == seed[7],
+	       "ety slot: word 0x300 (TPID / XTRUE / DEF RULE) and the spares as read back");
+	expect(us_ety_rules(1) == 1 && us_ety_rules(2) == 1 && us_ety_rules(4) == 1 && us_ety_rules(5) == 1 && us_ety_rules(3) == 0,
+	       "ety slot: one US rule per code, each with its own flag ETYn (ETY5 for EAPOL)");
+	sets = count_cmd(OMCID_IOC_GPE_EXT_VLAN_CUSTOM_SET);
+	row_pass(b, 100);
+	(void)ev171_set_row(&ctx, &mib, 0x0201, b);
+	expect(count_cmd(OMCID_IOC_GPE_EXT_VLAN_CUSTOM_SET) == sets,
+	       "ety slot: every value already in its slot -> the re-program issues no CUSTOM_SET");
+	V.custom[3] = 0xffff1234u;
+	row_drop_ety(b, 3);
+	(void)ev171_set_row(&ctx, &mib, 0x0201, b);
+	expect(V.custom[3] == 0xffff1234u && us_ety_rules(3) == 0,
+	       "ety slot: slot 3 holding another Ethertype -> the code-3 rule refused, the slot kept");
+}
+OMCID_UTEST(t_vlan171_ety_slot);

@@ -131,6 +131,8 @@ static void vectors(void)
 	refuse("gpon.onu.uni_type", "VEIP", "pptp, veip");
 	accept("gpon.onu.omcc_version", "160");
 	refuse("gpon.onu.omcc_version", "135", "OMCC");
+	/* TASKS #707 (W1109): the refusal of an unknown code says what the stock firmware sent for it */
+	refuse("gpon.onu.omcc_version", "138", "the stock firmware sent 130 (0x82) for any other code");
 	accept("gpon.onu.nSerial", "HWTC1234ABCD");
 	accept("gpon.onu.nSerial", "485754431234ABCD");
 	refuse("gpon.onu.nSerial", "HWTC1234", NULL);
@@ -167,6 +169,42 @@ static void vectors(void)
 	refuse("gpon.onu.omci_iop_mask", "-1", "hex after 0x");
 	accept("gpon.onu.pon_slot", "0x0e");
 	refuse("gpon.onu.pon_slot", "0x100", "from 0 to 255");
+	/* W1153: gpon.onu.persona — auto and generic always; a device name only from the list the program set (the INSTALLED
+	 * library: omcid's loaded one, config_onu's from `omcid --persona-devices`); no list = no device name */
+	{
+		char sp[256], fm[320];
+		check(gk_persona_devices_set(NULL) && gk_persona_devices() == NULL, "V persona: no library known");
+		accept("gpon.onu.persona", "auto");
+		accept("gpon.onu.persona", "generic");
+		refuse("gpon.onu.persona", "fgw6", "auto or generic");
+		gk_form_spec(gk_form("gpon.onu.persona"), sp, sizeof sp);
+		check(!strcmp(sp, "enum:auto|generic"), "V persona: no library -> the form enum:auto|generic");
+		check(gk_persona_devices_set("fgw6|ma5671a_own|g010g_r|zte_f601"), "V persona: the library's names kept");
+		accept("gpon.onu.persona", "fgw6");
+		accept("gpon.onu.persona", "ma5671a_own");
+		accept("gpon.onu.persona", "zte_f601");
+		accept("gpon.onu.persona", "generic");
+		refuse("gpon.onu.persona", "huawei", "a device of the persona library: fgw6, ma5671a_own, g010g_r, zte_f601");
+		refuse("gpon.onu.persona", "FGW6", NULL);
+		refuse("gpon.onu.persona", "fgw", NULL);
+		refuse("gpon.onu.persona", "fgw6x", NULL);
+		refuse("gpon.onu.persona", "Auto", NULL);
+		refuse("gpon.onu.persona", "auto ", NULL);
+		refuse("gpon.onu.persona", "fgw6|zte_f601", NULL);
+		gk_form_spec(gk_form("gpon.onu.persona"), sp, sizeof sp);
+		check(!strcmp(sp, "enum:auto|generic|fgw6|ma5671a_own|g010g_r|zte_f601"),
+		      "V persona: the form names the library's devices (LuCI's enum validator)");
+		gk_format_text(gk_form("gpon.onu.persona"), fm, sizeof fm);
+		check(strstr(fm, "fgw6, ma5671a_own, g010g_r, zte_f601") != NULL, "V persona: the format in words names them");
+		check(!gk_persona_devices_set("fgw6|") && !gk_persona_devices_set("Fgw6") && !gk_persona_devices_set("fgw6|auto") &&
+		      !gk_persona_devices_set("generic") && !gk_persona_devices_set("a b") && !gk_persona_devices_set("|fgw6") &&
+		      gk_persona_devices() == NULL, "V persona: a list with a name that is no device name is refused, nothing kept");
+		accept("gpon.onu.persona", "auto");
+		refuse("gpon.onu.persona", "fgw6", NULL);
+		check(gk_persona_devices_set(""), "V persona: an empty library (no device) is a list");
+		refuse("gpon.onu.persona", "fgw6", NULL);
+		(void)gk_persona_devices_set(NULL);
+	}
 	{
 		unsigned v = 99;
 		check(gk_num("010", &v) && v == 10, "V gk_num: 010 = 10 (never octal)");

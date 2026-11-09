@@ -264,10 +264,8 @@ static bool tx_header(struct txstate *t, struct rp_rec *r, const char *s, const 
 	r->clock_s = clk;
 	r->line = line;
 	ext = find(p, e, " [extended]") != NULL;
-	if (find(p, e, " [changed by a rule: as sent]")) r->flags |= OMIO_TRF_CHANGED;
 	if (find(p, e, " [not sent: the answer to a message the OLT did not send]"))
 		r->flags |= OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL;
-	else if (find(p, e, " [not sent: dropped by a notification rule]")) r->flags |= OMIO_TRF_DROPPED;
 	if (find(p, e, TRC_SECRET_TAG)) r->flags |= OMIO_TRF_SECRET;
 	if (ext) r->flags |= OMIO_TRF_EXT;
 	if (sw(p, e, "short message (")) {

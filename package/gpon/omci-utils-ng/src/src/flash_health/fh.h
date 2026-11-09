@@ -13,9 +13,16 @@
  *              ends the read short, and the read that starts AT it fails -EIO; -EBUSY while busy; -EOPNOTSUPP on a part
  *              without internal ECC (the W25Q128). ⇒ the reader STREAMS it (FH_READ_MAX-byte preads into one static
  *              buffer: never the whole file in memory — on a 64 MB unit a 1 M-line pipeline once starved the watchdog).
+ *   sfdp       binary, FH_SFDP_LEN bytes: the part's SFDP space from address 0 (Macronix c22018 only, W1129; -EOPNOTSUPP on every
+ *              other part). The Macronix status also carries `scur 0x..` (the security register) and `sfdp present|absent`.
  * ECCSR meaning (S25FL128S 001-98283 §7.5.6 / §9.5.1.1, via W795): ECCDI = ECC disabled for that unit (it was programmed more
  * than once — the JFFS2 overlay's units legitimately read 1); EECCD = a single-bit error CORRECTED in the unit's data; EECC =
  * a single-bit error found in the unit's 8-bit ECC code. EECCD/EECC are the bit-rot signal.
+ * Macronix c22018 (W1129): nine parts share the ID (MX25L12805D, -35E, -36E, -45E, -35F, -33F, -72F, -73F, -45G); the SFDP
+ * space tells most of them apart (fh_sfdp_decode: the tables five datasheets publish), the err_latch flags are SCUR P_FAIL
+ * (bit 5) / E_FAIL (bit 6) — sticky until CLSR on the E parts, the LAST program/erase on the F/G parts, and also set by a
+ * program/erase into a protected area; SR1 = SRWD (7) QE (6) BP3-0 (5:2) WEL WIP; SCUR bit 7 WPSEL (individual block protection
+ * mode, OTP: every block locked at power-up), bit 1 LDSO, bit 0 the secured-OTP factory lock.
  *
  * PURE tier (host + MIPS): parse the door's texts, /proc/mtd, the mounts table; build the scan plan; account a scan's bytes;
  * decide the exit code; render (JSON section + human text). The program (flash_health.c) only opens files O_RDONLY.
@@ -44,6 +51,9 @@
 #define FH_RUNS_MAX         64u                          /* runs kept */
 #define FH_MTD_MAX          32u
 
+#define FH_SFDP_LEN         512u                         /* the door's sfdp file */
+#define FH_SFDP_HDRS        8u                           /* parameter headers decoded at most */
+
 #define FH_ECCDI            0x01u
 #define FH_EECCD            0x02u
 #define FH_EECC             0x04u
@@ -54,7 +64,8 @@ struct fh_status {
 	bool have_part, part_known;        /* part line seen; its value is not "unknown" */
 	char part[32];
 	char jedec[16];                    /* hex, as printed (6 bytes = 12 digits at most) */
-	s32 sr1, sr2, sr3, cr1;            /* -1 = not printed for this part */
+	s32 sr1, sr2, sr3, cr1, scur;      /* -1 = not printed for this part */
+	s32 sfdp;                          /* the `sfdp` line: 1 present, 0 absent, -1 none (not a Macronix c22018) */
 	bool latch_seen, latch_supported;
 	s32 p_err, e_err;                  /* 0/1, -1 unsupported */
 	char latch_reason[96];             /* the text in "unsupported (…)", "" when supported */
@@ -70,6 +81,28 @@ int fh_parse_uid(const char *text, char *hex, u32 cap);
 bool fh_parse_line(const char *text, char *out, u32 cap);
 /* /proc/mounts: is a debugfs mounted at FH_DEBUGFS? */
 bool fh_debugfs_mounted(const char *mounts);
+
+/* --------------------------------------------------------------------------------------------- the sfdp file (W1129) */
+struct fh_sfdp_hdr { u16 id; u8 major, minor, dwords; u32 ptr; };
+struct fh_sfdp {
+	bool signature;                    /* "SFDP" at 0 (JESD216); false: every field below is unset */
+	u8 major, minor;                   /* the SFDP revision */
+	u32 nhdr;                          /* parameter headers the space declares (NPH + 1) */
+	u32 ndec;                          /* … decoded (inside the bytes, at most FH_SFDP_HDRS) */
+	struct fh_sfdp_hdr hdr[FH_SFDP_HDRS];
+	s32 bfpt_dwords;                   /* the JEDEC basic table (id 0xff00): its length, -1 absent or outside the bytes */
+	s8 r112, r122, r114, r144, r222, r444;   /* fast reads it declares (1/0), -1 unknown */
+	s32 op114, dummy114;               /* the 1-1-4 opcode and its dummy clocks, -1 unknown */
+	s32 qer;                           /* DWORD15[22:20] (quad enable requirement), -1 when the table is shorter */
+	bool has_4bait;                    /* a 4-byte address instruction table (id 0xff84) */
+	s8 mx_suspend;                     /* the Macronix table (id 0xffc2): program+erase suspend supported (1/0), -1 none */
+	const char *match;                 /* the c22018 part whose PUBLISHED table this is, NULL none (fh_sfdp_match) */
+};
+/* decode n bytes of the door's sfdp file; returns 0, or -1 when n < 8 (not even a header) */
+int fh_sfdp_decode(const u8 *b, u32 n, struct fh_sfdp *s);
+/* the Macronix c22018 part whose datasheet publishes this SFDP space's shape, NULL when none (MX25L12835F / -33F / -72F publish
+ * none: "contact local Macronix sales channel"); only meaningful for jedec c22018 */
+const char *fh_sfdp_match(const struct fh_sfdp *s);
 
 /* the partitions: lib/mtd's rows (/proc/mtd + each one's sysfs offset, mtd_rows_load — W908 F-E: one parser for every
  * program) */
@@ -143,10 +176,14 @@ static inline u32 fh_unit_addr(u32 unit) { return FH_ECC_MIN + unit * FH_ECC_UNI
 #define FH_E_SCAN_UNREADABLE_MAX  0x00080000u   /* more than FH_UNREADABLE_MAX -EIO units: stopped */
 #define FH_E_SCAN_SHORT           0x00100000u   /* eccsr ended before the range did */
 #define FH_E_SCAN_REFUSED         0x00200000u   /* eccsr -EOPNOTSUPP although status said "ecc supported" */
+#define FH_E_SFDP_BUSY            0x00400000u   /* W1129: the sfdp file -EBUSY on every retry */
+#define FH_E_SFDP_READ            0x00800000u   /* … another read error, or fewer than 8 bytes */
+#define FH_E_SFDP_MISMATCH        0x01000000u   /* … its signature disagrees with the status's `sfdp present|absent` */
 /* the errors that make the exit code 2 */
 #define FH_E_HARD (FH_E_NO_PERMISSION | FH_E_STATUS_BUSY | FH_E_STATUS_READ | FH_E_STATUS_MALFORMED | FH_E_UID_BUSY | \
 		   FH_E_UID_READ | FH_E_UID_MALFORMED | FH_E_PART_MISMATCH | FH_E_NO_LINUX | FH_E_SCAN_BUSY | FH_E_SCAN_READ | \
-		   FH_E_SCAN_UNREADABLE_MAX | FH_E_SCAN_SHORT | FH_E_SCAN_REFUSED)
+		   FH_E_SCAN_UNREADABLE_MAX | FH_E_SCAN_SHORT | FH_E_SCAN_REFUSED | FH_E_SFDP_BUSY | FH_E_SFDP_READ | \
+		   FH_E_SFDP_MISMATCH)
 
 struct fh_run {
 	bool available;                    /* the door's status file exists */
@@ -155,6 +192,10 @@ struct fh_run {
 	bool uid_read;
 	char uid[40];
 	s32 uid_bits;                      /* -1 none */
+	bool sfdp_read;                    /* the sfdp file was read (status said `sfdp present|absent`) */
+	u32 sfdp_len;
+	u8 sfdp_raw[FH_SFDP_LEN];
+	struct fh_sfdp sfdp;
 	bool sysfs_seen;
 	char sysfs_part[32];
 	u32 errors;

@@ -90,8 +90,14 @@ TOOLS = ("monitor", "sfp_i2c", "omci_ngd", "ngd_events", "ngd_rules", "recipe", 
          "assist",                                   # assist = `omci_assist --json` / rpcd assist_get (a BARE document; the
                                                      # logger packs it stripped — W948, STATUS_SCHEMA §36)
          "agent",                                    # agent = the agent API's agent.json (TASKS #669, STATUS_SCHEMA §37)
-         "service_map")                              # service_map = omcid's service_map.json, the Service Map of TASKS #672
+         "service_map",                              # service_map = omcid's service_map.json, the Service Map of TASKS #672
                                                      # (a BARE document; STATUS_SCHEMA §39, W970 §2.2)
+         "drops",                                    # drops = omci_ngd's drops.json: the frozen drop records (TASKS #701,
+                                                     # W1097, STATUS_SCHEMA §40; every field diagnostic: no serial, no
+                                                     # credential is ever copied into a record)
+         "tv")                                       # tv = omcid's tv.json, the TV / multicast overview (W1150, a BARE
+                                                     # document; STATUS_SCHEMA §41): the OLT's set-up, the router's
+                                                     # channels (personal: group / source / client addresses), measured
                                                      # mgmt_probe = `omng mgmt_probe`'s document: does the mgmt-VLAN
                                                      # ngd_events = omci_ngd's events.json (step 2d); ngd_rules = its
                                                      # rules.json; recipe = vlan_injector's recipe.json (TASKS #464 phase 1 /
@@ -567,7 +573,7 @@ def validate_text(text, tool, canaries=()):
     return errs + _canary_hits(raw, canaries) + validate_doc(doc, tool, canaries)
 
 
-def selftest(path, tool, canaries):
+def selftest(path, tool, canaries, per_tool=False):
     """positive controls on a document that passes: each planted defect must be reported (a validator that cannot
     fail measures nothing). Returns the number of controls that were NOT caught."""
     base = json.loads(open(path, encoding="latin1").read())
@@ -603,7 +609,7 @@ def selftest(path, tool, canaries):
         errs = validate_doc(d, tool, canaries)
         print("status_check: selftest %-16s %s" % (name, "caught" if errs else "MISSED"))
         missed += not errs
-    return missed + strip_selftest(base, tool)
+    return missed + strip_selftest(base, tool, per_tool)
 
 
 PERSONAL_MARK = "ZZPERSONAL7Q"
@@ -653,21 +659,50 @@ def _own_variant(base, tool, cls, secret, mark):
     return d, n
 
 
-def _plant(old, mark, num):
-    return mark if not isinstance(old, (bool, int, float)) or old is None else (num if isinstance(old, int) and not isinstance(old, bool) else old)
+def field_types(tool):
+    """path -> the leaf's type without its '?' ("int", "str", ...) over the paths field_paths walks"""
+    def walk(spec, path, out):
+        spec = _resolve(spec)
+        if isinstance(spec, str):
+            out[path] = _leaf(spec)[0].rstrip("?")
+        elif isinstance(spec, list):
+            walk(spec[1], path + ("{}" if _is_map(spec) else "[]"), out)
+        else:
+            for k, v in spec.items():
+                if k not in DUNDER:
+                    walk(v, path + "." + k if path else k, out)
+        return out
+    if tool in BARE:
+        return walk(SCHEMA["tools"][tool], "", {})
+    return dict(walk(SCHEMA["envelope"], "", {}), **walk(SCHEMA["tools"][tool], tool, {}))
 
 
-def strip_selftest(base, tool):
+def _plant(old, mark, num, ty=None):
+    """the planted value: the number in an int field (a null one too: the schema's type decides — a string marker in a null
+    int field is the wrong shape, which the stripper drops rightly), the marker in any other non-bool / non-num field"""
+    if old is None:
+        return num if ty == "int" else mark if ty not in ("bool", "num") else old
+    return mark if not isinstance(old, (bool, int, float)) else (num if isinstance(old, int) and not isinstance(old, bool) else old)
+
+
+# --all: the personal fields each tool's documents planted, summed over its documents (W1123, r678: a schema whose personal
+# member is optional — the Service Map's ip_host.mac — is present in one of the producer's documents, not in every one; the
+# strip test is non-vacuous when SOME document of the tool plants it, checked once per tool after the loop)
+TOOL_PLANTED = {}
+
+
+def strip_selftest(base, tool, per_tool=False):
     """the stripper through the CLI, on a real document, in both modes: a marker in every personal field (present in this
     document) must be gone (kept with --keep-personal), one in every secret field gone in both, every diagnostic value
     kept byte-for-byte, an unknown key dropped. Returns the number of failed checks."""
     import subprocess, tempfile
     d = json.loads(json.dumps(base))
     planted = secrets = 0
+    types = field_types(tool)
     for p in field_paths(tool, "personal"):
-        planted += _set_all(d, p, lambda old: _plant(old, PERSONAL_MARK, 987654321))
+        planted += _set_all(d, p, lambda old, ty=types.get(p): _plant(old, PERSONAL_MARK, 987654321, ty))
     for p in field_paths(tool, "secret"):
-        secrets += _set_all(d, p, lambda old: _plant(old, SECRET_MARK, 876543219))
+        secrets += _set_all(d, p, lambda old, ty=types.get(p): _plant(old, SECRET_MARK, 876543219, ty))
     bare = tool in BARE
     (d if bare else d[tool])["zz_unknown"] = "ZZUNKNOWN7Q"
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
@@ -690,9 +725,11 @@ def strip_selftest(base, tool):
         return fails
     out = json.loads(r.stdout)
     # a tool whose schema classes NO field personal (live: numbers only) has nothing to plant; for every other tool a
-    # document without a planted personal field makes the strip test vacuous
-    ok("planted", planted > 0 or not field_paths(tool, "personal"),
-       "no personal field present in this document: the strip test would be vacuous")
+    # document without a planted personal field makes the strip test vacuous — per document, or (--all, per_tool) per tool
+    TOOL_PLANTED[tool] = TOOL_PLANTED.get(tool, 0) + planted
+    if not per_tool:
+        ok("planted", planted > 0 or not field_paths(tool, "personal"),
+           "no personal field present in this document: the strip test would be vacuous")
     ok("personal_removed", PERSONAL_MARK not in r.stdout and "987654321" not in r.stdout and
        not any(_get(out, p) for p in field_paths(tool, "personal")), r.stdout[:300])
     diag = [p for p in field_paths(tool, "diagnostic")]
@@ -767,6 +804,15 @@ def strip_selftest(base, tool):
 # report without consent), identity strings stay personal. Pinned here so a schema edit cannot quietly move either way:
 # (tool, schema path, class it must have). selftest_synthetic checks the class AND the stripper's behaviour on it.
 D12_PINS = [
+    # W1150: the TV document — what the household WATCHES (its joined groups, the router's address) is personal; the operator's
+    # CONFIGURATION (the allowed channel ranges, their servers, the querier) is service structure, diagnostic — the same class
+    # the MIB's ME 309 ACL attributes have (one rule, 2026-11-07); counts and measured rates stay in a report without consent
+    ("tv", "watching.channels[].group", "personal"),
+    ("tv", "watching.channels[].clients[]", "personal"),
+    ("tv", "services[].acl[].first", "diagnostic"),
+    ("tv", "services[].ranges[].last", "diagnostic"),
+    ("tv", "services[].traffic.rx_kbps", "diagnostic"),
+    ("tv", "watching.total", "diagnostic"),
     # TASKS #572 (W747): the credential-change document is BOOLEANS about the credentials (never a value, never a digest) —
     # diagnostic, so a report without consent keeps them (that is the point: "was the password the same as last boot?")
     ("cred_change", "cred_change.ploam.changed", "diagnostic"),
@@ -827,6 +873,11 @@ D12_PINS = [
     ("ngd_events", "ngd_events.ploam[].credential.hex", "secret"),
     ("ngd_events", "ngd_events.ploam_kept[].credential.hex", "secret"),   # #538 b: the kept ring, the same rule
     ("ngd_events", "ngd_events.ploam_kept[].ident", "personal"),
+    # TASKS #701 (W1097): a drop record keeps a serial's MAKER CODE only (the 4 letters the logger's cred_mask keeps in both
+    # consent modes) and the decode's target=self|other — never the serial, an ident or a credential: all diagnostic
+    ("drops", "drops.records[].ploam[].maker", "diagnostic"),
+    ("drops", "drops.records[].ploam[].info", "diagnostic"),
+    ("drops", "drops.records[].omci[].mask", "diagnostic"),
     ("live_slow", "live_slow.shaper_state.shapers[].cir", "diagnostic"),   # W650: structure: the provider's upload shaper rate
     ("qos_prov", "qos_prov.descriptors[].cir", "diagnostic"),            # W764: structure: the provider's traffic descriptor
     ("qos_prov", "qos_prov.objects[].via.gem_port", "diagnostic"),       # W764: structure: the GEM port it limits
@@ -1004,9 +1055,18 @@ def main():
         for e in errs:
             print("    " + e)
         bad += bool(errs)
-        if a.selftest and not errs and selftest(path, tool, can):
+        if a.selftest and not errs and selftest(path, tool, can, per_tool=bool(a.all)):
             print("status_check: BROKEN PROBE: a planted defect was not reported")
             broken += 1
+    if a.selftest and a.all:
+        # each tool with personal fields: at least one of its documents planted one (else its strip test was vacuous)
+        for tool in sorted(TOOL_PLANTED):
+            if field_paths(tool, "personal") and TOOL_PLANTED[tool] == 0:
+                print("status_check: selftest strip FAIL planted  %s: no document of this tool carries a personal field: the "
+                      "strip test would be vacuous" % tool)
+                broken += 1
+            elif field_paths(tool, "personal"):
+                print("status_check: selftest strip ok   planted  %s (%d personal value(s) over its documents)" % (tool, TOOL_PLANTED[tool]))
     return 2 if broken else (1 if bad else 0)
 
 

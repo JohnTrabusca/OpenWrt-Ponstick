@@ -46,6 +46,7 @@
 #include "omcid_qos.h"     /* omcid_omcc_isset(ctx): the OMCC bit the MIB's valid mask reads (ONU-G attr 13's getter) */
 #include "omcid_oltreq.h"  /* omcid_oltreq_log: the ME 336 capability bound's syslog line */
 #include "omcid_config.h"  /* the identity omcid applies (TASKS #621) */
+#include "omcid_persona.h" /* TASKS #687: the persona's ME type list and circuit-pack vendor */
 #include "../config_onu/co_pure.h"   /* co_omcc_known: the ONE list of OMCC versions (TASKS #666) */
 #include "base/base.h"
 #include <string.h>
@@ -280,6 +281,13 @@ enum omci_result omcid_equip_volatile_read(struct omci_ctx *ctx, const struct me
 	case 257:   /* ONU2-G */
 		if (mask & 0x4000u)
 			data[20] = g_omcc_version;             /* 0x421748: ctx+4412 */
+		/* TASKS #687 (W1064): a persona PRESENTS its OEM's OMCC version; omcid runs the -o one (its attribute sets, its ME 84
+		 * operation table: stock2's table for 0x86 programs a positive VID filter ONE way where 0xA0's programs both) */
+		if (mask & 0x4000u) {
+			const struct omcid_ident *id = omcid_ident_get();
+			if (id && id->omcc >= 0)
+				data[20] = (u8)id->omcc;
+		}
 		if (mask & 0x0040u) {
 			/* 0x421920: gettimeofday() minus ctx's start, in 10 ms: (sec - s0) * 100 + (usec - u0) / 10000, with sec-1
 			 * on a usec borrow — while the negative usec difference is still added (signed div) — so stock2 reads
@@ -458,6 +466,12 @@ static u16 onu_g_logical_get(u8 *data, u16 mask)
 				failed |= A[i].bit;
 		}
 	return failed;
+}
+
+void omcid_onu_g_logical_readout(const struct me *me, u8 *data)
+{
+	if (me && me->class_id == 256)
+		(void)onu_g_logical_get(data, 0x0060u);   /* a failed read leaves the ME's bytes (the OLT's Get answers it 9) */
 }
 
 static const u16 cp_onu_g_tm[] = { 0, 1, 2 };           /* 0x46b2f0 */
@@ -728,7 +742,8 @@ static void circuit_pack_init(struct mib *mib, struct me *me)
 {
 	const struct omcid_ident *id = omcid_ident_get();
 	(void)mib;
-	ident_vendor(me->data + 24);
+	if (!omcid_persona_quirk(OMCID_PQ_CP_VENDOR_FROM_MIB))   /* TASKS #687: the persona's OEM keeps the template's */
+		ident_vendor(me->data + 24);
 	/* TASKS #621: cp_hw_ver_sync — 7b.3's version (attr 4 @10), then 'all' = the rule me6-identity over attrs 4 / 5 / 9 */
 	if (id && id->me6_version_set)
 		memcpy(me->data + 10, id->me6_version, 14);
@@ -1144,7 +1159,9 @@ int omcid_equip_test_result(struct omci_ctx *ctx, u16 class_id, u16 instance, u1
 
 u32 omcid_selfdesc_me_type_table(struct mib *mib, u8 *buf, u32 cap)
 {
-	u32 n = 0;
+	u32 n = omcid_persona_me_types(buf, cap);   /* TASKS #687: the persona's OEM list (omcid_persona.h), else ours */
+	if (n)
+		return n;
 	for (u32 i = 0; i < omcid_stock2_class_order_n; i++) {
 		u16 id = omcid_stock2_class_order[i];
 		bool dup = false;

@@ -3,7 +3,7 @@
 # decisions). Included by the top Makefile; the applet is linked into omng by src/omng/tool.mk.
 #
 #   src/agent/{agent,ag_json,ag_state,ag_events,ag_timer,ag_auth,ag_issue,ag_inspect,ag_fwlive}.c   the applet (C): help status
-#                                                             state events trace get history report issue inspect, the revert timer,
+#                                                             state events trace live get history report issue inspect, the revert timer,
 #                                                             the boot step, the fingerprint, the HTTP login (auth), the idle
 #                                                             switch-off (idle) and the live firewall's reachability (status)
 #   src/agent/agent.uc        -> /usr/share/omci-ng/agent/agent.uc   (package omci-utils-ng-assist: the write verbs, through

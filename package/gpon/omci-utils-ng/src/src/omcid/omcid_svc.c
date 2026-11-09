@@ -7,7 +7,8 @@
  * seconds that each carry an OLT frame in the tester corpus is 8, DATA: port_scoping/tester_logs, every run-omci_trace, so the
  * 1-s rule decided every recorded session); after a MIB rebuild the same way (the OLT provisions again); at once on intent_set
  * (the start, every reload). Never on a timer of its own: the tick only looks at three counters and the clock. In process,
- * no driver read.
+ * no driver read — with ONE exception, TASKS #727 (W1136): every SVC_MC_READ_MS the tick reads each multicast service's
+ * bridge-port totals (one ioctl per such service; nothing is cleared) for `services[].traffic`, below.
  * The intent's grammar is vi_core.c's (the recipe's uvlan_set / vt_group / vt_row / ip_host_port), as its parse below.
  */
 #include "omcid_svc.h"
@@ -16,6 +17,9 @@
 #include "omcid.h"
 #include "omcid_rbjson.h"
 #include "omcid_oltreq.h"
+#include "omcid_untag.h"
+#include "omcid_pm.h"      /* TASKS #727: the bridge-port totals */
+#include "omcid_mcc.h"     /* TASKS #727: the channels the multicast core holds */
 #include "../common/omng_status.h"
 #include "sysglue/omcid_rb.h"
 #include <stdio.h>
@@ -28,6 +32,32 @@
 
 #define SVC_QUIET_MS 1000u
 #define SVC_READS_MS 10000u
+/* TASKS #727 (W1136): the multicast EVIDENCE. #693's `delivered` for a multicast service is STRUCTURAL (its set-up can reach the
+ * router); it says nothing about frames. sudo's r677 line (Nokia ISAM; tester_logs/2026-11-06_r677_sudo_nokia, tick 6408) read
+ * "delivered" while 28,802,040 frames had arrived on the multicast GEM port and its bridge port had DISCARDED all but one
+ * (gpebptcg: ibp_good 28798643, ibp_discard 28798642; the router's port's egress good 1485990 = the other ports' good - discard
+ * plus that one frame, to the frame). So `traffic` counts, per multicast service, the frames its ANI-side bridge port passed
+ * into the bridge (good - discard: on toward the router's port) and the frames that arrived there (good), since the first read
+ * of this MIB generation (the totals outlive a MIB reset — same tick: 9 h of the GEM port's frames on a port re-made at
+ * 26262 s). SEEN once SVC_MC_SEEN_FRAMES have passed (latched for the generation): a TV channel passes that many in seconds
+ * (SD ~2-4 Mbit/s in ~1.3-KB frames = ~190-380 frames/s, INFERENCE), the OLT's IGMP general queries — should they ride the same
+ * port — need ~35 h at RFC 3376's 125-s default. Below it: NOT SEEN; no counters: UNKNOWN. INFERENCE: the multicast GEM port is
+ * shared by every ONT on the fibre, so frames ARRIVING do not mean this router asked for them. */
+#define SVC_MC_READ_MS 10000u
+#define SVC_MC_WRITE_MS 60000u
+#define SVC_MC_SEEN_FRAMES 1000u
+#define SVC_MC_MAX OMCID_PL_SVC_MAX   /* one entry per service the map can hold */
+struct svc_mc_ev {
+	bool used, based, ok, seen;
+	u16 me47;
+	u64 base_good, base_disc, fwd, arr;
+	u64 wfwd, warr;          /* what the last written document showed */
+	u32 since_s, checked_s;
+};
+static struct svc_mc_ev g_mc[SVC_MC_MAX];
+static bool g_mc_has_gen, g_mc_read;
+static u32 g_mc_gen, g_mc_last_read, g_mc_last_write;
+static u32 g_mc_wchan;   /* the channels the last written document showed */
 
 static struct omcid_intent g_intent;   /* the intent in force (the last omcid_svc_intent_set) */
 static u32 g_frames, g_seen;            /* the OLT's frames msg_handle counted / the count the tick last saw */
@@ -37,6 +67,8 @@ static u32 g_quiet_since;
 static bool g_dirty;                    /* a write to a placement class (or a MIB rebuild) since the last compile */
 static bool g_has_gen;
 static u32 g_gen;
+static bool g_started;                  /* W1090: the start's intent_set has run (a later one is a reload) */
+static u32 g_check_since_s;             /* W1090: the CLOCK_MONOTONIC second the service-level check was armed (0 = never) */
 static const char *g_doc = OMCID_SVC_DOC;
 /* W1007: the document's header (STATUS_SCHEMA §39): the writer's pid (the daemon sets it; 0 = unknown: null) and updated_s, the
  * CLOCK_MONOTONIC second of the compile that made the map (omcid_oltreq_mono: the daemon's mono_s hook) — so a reader has the
@@ -49,8 +81,8 @@ void omcid_svc_set_pid(u32 pid) { g_pid = pid; }
  * multicast profiles G1 reads (65531 extended operations profile, ZTE's 65282) — a write of one alone left the map stale */
 static bool placement_class(u16 cls)
 {
-	static const u16 c[] = { 11, 45, 47, 78, 79, 84, 130, 134, 171, 256, 262, 266, 268, 277, 278, 280, 281, 309, 310, 329,
-				 65282, 65531 };
+	static const u16 c[] = { 11, 45, 47, 78, 79, 82, 84, 130, 134, 171, 256, 262, 266, 268, 277, 278, 280, 281, 309, 310,
+				 329, 65282, 65531 };   /* (82: W1090's RF video service) */
 	for (u32 i = 0; i < ARRAY_LEN(c); i++)
 		if (c[i] == cls)
 			return true;
@@ -65,6 +97,10 @@ static void local_st_json(const struct omcid_rb_ops *rb, const struct omcid_pl_l
 {
 	static const char *const cw[3] = { "no", "yes", "unknown" };
 	omcid_rb_kstr(rb, "why", st->why);
+	if (st->why[0] && st->reason)
+		rb->str(rb->u, "reason", st->reason);   /* TASKS #732: the state as a code (omcid_place.h OMCID_PL_R_*) */
+	else
+		rb->null(rb->u, "reason");
 	if (st->carried >= 0 && st->carried <= 2)
 		rb->str(rb->u, "carried", cw[st->carried]);
 	else
@@ -83,18 +119,175 @@ static void vid_json(const struct omcid_rb_ops *rb, const char *name, s32 v)
 		rb->u32(rb->u, name, (u32)v);
 }
 
-/* W998 (G10): a row's Ethertype filter (G.988 9.3.13 filter Ethertype: 1 0x0800, 2 0x8863 / 0x8864, 3 0x0806, 4 0x86DD; any
- * other code as "code N" — omcid's realisation takes 1-5, omcid_api_vlan.c ev_ethertype) */
+/* W998 (G10): a row's Ethertype filter (G.988 9.3.13 filter Ethertype: 1 0x0800, 2 0x8863 / 0x8864, 3 0x0806, 4 0x86DD,
+ * 5 0x888E EAPOL (the 3/2020 edition; TASKS #703); any other code as "code N" — omcid realises 1-5, each in its own custom
+ * Ethertype slot, omcid_api_vlan.c OMCID-FIX(ety slot)). The caller passes only a non-zero code. */
 static void ety_json(const struct omcid_rb_ops *rb, u8 ety)
 {
-	static const char *const nm[5] = { NULL, "ipv4", "pppoe", "arp", "ipv6" };
+	static const char *const nm[6] = { NULL, "ipv4", "pppoe", "arp", "ipv6", "eapol" };
 	char b[12];
-	if (ety < 5) {
+	if (ety >= 1 && ety < 6) {
 		rb->str(rb->u, "ethertype", nm[ety]);
 		return;
 	}
 	snprintf(b, sizeof b, "code %u", (unsigned)ety);
 	rb->str(rb->u, "ethertype", b);
+}
+
+/* TASKS #700 (W1090): a service's plan — the UNI-side point the OLT bound its bridge to, its operator VLANs, the pairs the OLT's
+ * own rows at the router point give it */
+static void plan_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *s)
+{
+	rb->table_open(rb->u, "plan");
+	if (s->plan.has_point) {
+		rb->table_open(rb->u, "point");
+		rb->u32(rb->u, "class", s->plan.point_cls);
+		rb->u32(rb->u, "inst", s->plan.point_inst);
+		rb->boolean(rb->u, "present", s->plan.point_present);
+		rb->table_close(rb->u);
+	} else {
+		rb->null(rb->u, "point");
+	}
+	/* the operator VIDs its ANI port's filter admits ([] with any: it takes every VID; [] alone: none, or not read) */
+	rb->boolean(rb->u, "any", s->plan.any);
+	rb->array_open(rb->u, "vids");
+	for (u8 k = 0; !s->plan.any && k < s->plan.nvids; k++)
+		rb->u32(rb->u, NULL, s->plan.vids[k]);
+	rb->array_close(rb->u);
+	rb->array_open(rb->u, "olt");
+	for (u8 k = 0; k < s->plan.nolt; k++) {
+		rb->table_open(rb->u, NULL);
+		vid_json(rb, "router_vid", s->plan.olt[k].router_vid);
+		vid_json(rb, "olt_vid", s->plan.olt[k].olt_vid);
+		rb->table_close(rb->u);
+	}
+	rb->array_close(rb->u);
+	rb->table_close(rb->u);
+}
+
+/* W1090: what the router sends for a delivered service (null: not delivered) */
+static void router_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *s)
+{
+	if (s->r_vid == OMCID_PL_VID_NULL) {
+		rb->null(rb->u, "router");
+		return;
+	}
+	rb->table_open(rb->u, "router");
+	vid_json(rb, "vid", s->r_vid);
+	if (s->r_pcp >= 0)
+		rb->u32(rb->u, "pcp", (u32)s->r_pcp);
+	else
+		rb->null(rb->u, "pcp");
+	rb->table_close(rb->u);
+}
+
+/* TASKS #717 (W1123): how the service reaches the router and whose choice that is — {choice, by, olt_vid}: choice `tagged`
+ * (the OLT's VID as it is) · `untagged` · `vlan` (another VID: `router.vid`) · `any` (every VID crosses) · `none` (not
+ * delivered) · null (`delivered` unknown); by `engine` / `owner` (a row of the owner's uvlan / tvlan gives it its pair);
+ * olt_vid the operator VID an owner's choice keys on (null: the service has none of its own — not choosable) */
+static void delivery_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *s)
+{
+	rb->table_open(rb->u, "delivery");
+	if (s->d_choice)
+		rb->str(rb->u, "choice", s->d_choice);
+	else
+		rb->null(rb->u, "choice");
+	rb->str(rb->u, "by", s->d_by ? s->d_by : "engine");
+	if (s->d_olt_vid >= 0)
+		rb->u32(rb->u, "olt_vid", (u32)s->d_olt_vid);
+	else
+		rb->null(rb->u, "olt_vid");
+	rb->table_close(rb->u);
+}
+
+/* TASKS #717 (W1123): the IP host the OLT ends one of the service's VLANs at, and what the router needs for it (null: none) */
+static void host_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *s)
+{
+	char mac[18];
+	if (!s->host.has) {
+		rb->null(rb->u, "ip_host");
+		return;
+	}
+	rb->table_open(rb->u, "ip_host");
+	rb->u32(rb->u, "port", s->host.port);
+	rb->u32(rb->u, "class", s->host.cls);
+	rb->u32(rb->u, "inst", s->host.inst);
+	if (s->host.vid)
+		rb->u32(rb->u, "vid", s->host.vid);
+	else
+		rb->null(rb->u, "vid");
+	rb->boolean(rb->u, "passed", s->host.passed);
+	if (s->host.kept)
+		rb->str(rb->u, "kept", s->host.kept);
+	else
+		rb->null(rb->u, "kept");
+	if (s->host.address)
+		rb->str(rb->u, "address", s->host.address);
+	else
+		rb->null(rb->u, "address");
+	rb->boolean(rb->u, "sip", s->host.sip);
+	if (s->host.has_mac) {
+		snprintf(mac, sizeof mac, "%02x:%02x:%02x:%02x:%02x:%02x", s->host.mac[0], s->host.mac[1], s->host.mac[2],
+			 s->host.mac[3], s->host.mac[4], s->host.mac[5]);
+		rb->str(rb->u, "mac", mac);
+	} else {
+		rb->null(rb->u, "mac");
+	}
+	rb->table_close(rb->u);
+}
+
+/* W1090, W1131: the router's untagged frames — the rule in force and whose it is (reported: the module never chooses one) */
+static void untagged_json(const struct omcid_rb_ops *rb, const struct omcid_pl_map *m)
+{
+	static const char *const src[3] = { "none", "olt", "owner" };
+	const struct omcid_pl_untag *u = &m->ut;
+	if (!m->compiled) {
+		rb->null(rb->u, "untagged");
+		return;
+	}
+	rb->table_open(rb->u, "untagged");
+	rb->str(rb->u, "source", u->source <= OMCID_PL_UT_OWNER ? src[u->source] : "none");
+	vid_json(rb, "olt_vid", u->vid);
+	if (u->pcp >= 0)
+		rb->u32(rb->u, "pcp", (u32)u->pcp);
+	else
+		rb->null(rb->u, "pcp");
+	omcid_rb_kstr(rb, "why", u->why);
+	rb->table_close(rb->u);
+}
+
+/* W1090: the service-level check of the last router-side change (the agent's revert timer reads it) */
+static void check_json(const struct omcid_rb_ops *rb, const struct omcid_pl_map *m)
+{
+	static const char *const cs[6] = { "off", "watching", "answered", "unanswered", "no_request", "unavailable" };
+	static const char *const pr[3] = { NULL, "dhcp", "pppoe" };
+	const struct omcid_ut_state *t = omcid_ut_state();
+	if (!m->compiled) {
+		rb->null(rb->u, "service_check");
+		return;
+	}
+	rb->table_open(rb->u, "service_check");
+	rb->str(rb->u, "state", t->check <= OMCID_UT_C_UNAVAILABLE ? cs[t->check] : "off");
+	if (t->check_proto >= 1 && t->check_proto <= 2)
+		rb->str(rb->u, "proto", pr[t->check_proto]);
+	else
+		rb->null(rb->u, "proto");
+	if (t->check == OMCID_UT_C_ANSWERED)
+		vid_json(rb, "vid", t->check_vid);
+	else
+		rb->null(rb->u, "vid");
+	rb->u32(rb->u, "requests", t->check_requests);
+	rb->u32(rb->u, "answers", t->check_answers);
+	if (t->check != OMCID_UT_C_OFF && g_check_since_s)
+		rb->u32(rb->u, "since_s", g_check_since_s);
+	else
+		rb->null(rb->u, "since_s");
+	rb->boolean(rb->u, "watch_on", omcid_ut_exc_on());
+	if (t->check_reason == OMCID_UT_REASON_OBSERVER)
+		rb->str(rb->u, "reason", "observer_unavailable");
+	else
+		rb->null(rb->u, "reason");
+	rb->table_close(rb->u);
 }
 
 /* W995 (G1): a multicast service's subscriber and profile (null for any other role) */
@@ -125,6 +318,62 @@ static void igmp_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *
 		rb->null(rb->u, "ds_ctrl");
 	}
 	rb->u32(rb->u, "groups", g->groups);
+	rb->table_close(rb->u);
+}
+
+/* TASKS #727 (W1136): the router's channels the multicast core holds now (joined, not aged out), over its LAN ports */
+static u32 mc_channels(void)
+{
+	u32 n = 0;
+	for (u8 p = 0; p < OMCID_MCC_PORTS; p++)
+		n += omci_mcc_port_groups(p);
+	return n;
+}
+
+static struct svc_mc_ev *mc_ev_find(u16 me47)
+{
+	for (u32 i = 0; i < SVC_MC_MAX; i++)
+		if (g_mc[i].used && g_mc[i].me47 == me47)
+			return &g_mc[i];
+	return NULL;
+}
+
+/* a service `traffic` counts: multicast, on a bridge port (an `mc:` service has none; an RF one is not multicast) */
+static bool mc_counted(const struct omcid_pl_svc *s)
+{
+	return s->mc && !s->unbridged && !s->video;
+}
+
+/* `traffic` (STATUS_SCHEMA §39): multicast only, null otherwise */
+static void traffic_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *s)
+{
+	const struct svc_mc_ev *e = (mc_counted(s) && g_mc_has_gen && g_mc_gen == omcid_place_map()->mib_gen) ? mc_ev_find(s->me47)
+										     : NULL;   /* (an older generation's: not this map's) */
+	if (!s->mc) {
+		rb->null(rb->u, "traffic");
+		return;
+	}
+	rb->table_open(rb->u, "traffic");
+	rb->str(rb->u, "state", (e && e->seen) ? "seen" : (e && e->ok) ? "not_seen" : "unknown");
+	if (e && e->ok)
+		rb->null(rb->u, "reason");
+	else   /* (seen and the last read failed: the counts below are the last good ones) */
+		rb->str(rb->u, "reason", !mc_counted(s) ? "no_bridge_port" : e ? "read_failed" : "not_read");
+	if (e && e->based) {
+		rb->u64(rb->u, "forwarded", e->fwd);
+		rb->u64(rb->u, "arrived", e->arr);
+		rb->u32(rb->u, "since_s", e->since_s);
+		rb->u32(rb->u, "checked_s", e->checked_s);
+	} else {
+		rb->null(rb->u, "forwarded");
+		rb->null(rb->u, "arrived");
+		rb->null(rb->u, "since_s");
+		rb->null(rb->u, "checked_s");
+	}
+	if (mc_counted(s))
+		rb->u32(rb->u, "channels", mc_channels());
+	else
+		rb->null(rb->u, "channels");
 	rb->table_close(rb->u);
 }
 
@@ -205,9 +454,30 @@ static void map_json(const struct omcid_rb_ops *rb)
 		rb->u32(rb->u, "compiled_ms", m->compiled_ms);
 	}
 	if (m->compiled && m->has_p) {
+		static const char *const src[4] = { NULL, "plan", "routed", "module" };
 		rb->table_open(rb->u, "router_point");
 		rb->u32(rb->u, "class", m->p_cls);
 		rb->u32(rb->u, "inst", m->p_inst);
+		/* TASKS #696: how it was chosen (STATUS_SCHEMA.md §39) */
+		if (m->p_src >= 1 && m->p_src <= 3)
+			rb->str(rb->u, "source", src[m->p_src]);
+		else
+			rb->null(rb->u, "source");
+		rb->boolean(rb->u, "held", m->p_held);
+		omcid_rb_kstr(rb, "why", m->p_why);
+		rb->array_open(rb->u, "plan");
+		for (u32 i = 0; i < m->nplan; i++) {
+			const struct omcid_pl_plan *p = &m->plan[i];
+			rb->table_open(rb->u, NULL);
+			rb->u32(rb->u, "port", p->port);
+			rb->u32(rb->u, "bridge", p->bridge);
+			rb->u32(rb->u, "class", p->cls);
+			rb->u32(rb->u, "inst", p->inst);
+			rb->boolean(rb->u, "present", p->present);
+			rb->u32(rb->u, "services", p->services);
+			rb->table_close(rb->u);
+		}
+		rb->array_close(rb->u);
 		rb->table_close(rb->u);
 	} else {
 		rb->null(rb->u, "router_point");
@@ -223,28 +493,36 @@ static void map_json(const struct omcid_rb_ops *rb)
 	} else {
 		rb->null(rb->u, "lan");
 	}
+	untagged_json(rb, m);   /* W1090 (TASKS #692) */
+	check_json(rb, m);
 	rb->array_open(rb->u, "services");
 	for (u32 i = 0; m->compiled && i < m->nsvc; i++) {
 		const struct omcid_pl_svc *s = &m->svc[i];
 		rb->table_open(rb->u, NULL);
 		/* W995 (G1): a multicast GEM IW TP on no bridge is its own service, named by its ME 281 */
-		snprintf(id, sizeof id, s->unbridged ? "mc:0x%04x" : "bp:0x%04x", (unsigned)(s->unbridged ? s->tp_inst : s->me47));
+		/* W1090 (TASKS #700): an RF video UNI the OLT set up is one too, named by its ME 82 (no bridge, no ANI side) */
+		snprintf(id, sizeof id, s->video ? "video:0x%04x" : s->unbridged ? "mc:0x%04x" : "bp:0x%04x",
+			 (unsigned)(s->video || s->unbridged ? s->tp_inst : s->me47));
 		rb->str(rb->u, "id", id);
-		if (s->unbridged)
+		if (s->unbridged || s->video)
 			rb->null(rb->u, "bridge");
 		else
 			rb->u32(rb->u, "bridge", s->bridge);
-		rb->table_open(rb->u, "ani");
-		if (s->unbridged) {
-			rb->null(rb->u, "me47");
-			rb->null(rb->u, "port_num");
+		if (s->video) {
+			rb->null(rb->u, "ani");
 		} else {
-			rb->u32(rb->u, "me47", s->me47);
-			rb->u32(rb->u, "port_num", s->port_num);
+			rb->table_open(rb->u, "ani");
+			if (s->unbridged) {
+				rb->null(rb->u, "me47");
+				rb->null(rb->u, "port_num");
+			} else {
+				rb->u32(rb->u, "me47", s->me47);
+				rb->u32(rb->u, "port_num", s->port_num);
+			}
+			rb->u32(rb->u, "class", s->tp_cls);
+			rb->u32(rb->u, "inst", s->tp_inst);
+			rb->table_close(rb->u);
 		}
-		rb->u32(rb->u, "class", s->tp_cls);
-		rb->u32(rb->u, "inst", s->tp_inst);
-		rb->table_close(rb->u);
 		rb->array_open(rb->u, "gems");
 		for (u8 k = 0; k < s->ngem; k++)
 			rb->u32(rb->u, NULL, s->gem[k].id);
@@ -265,6 +543,8 @@ static void map_json(const struct omcid_rb_ops *rb)
 				rb->null(rb->u, "pcp");
 			if (s->us[k].ety)   /* W998 (G10): only when the row filters on an Ethertype */
 				ety_json(rb, s->us[k].ety);
+			if (s->us[k].rpcp >= 0)   /* W1090: only when the row keys on the router's priority */
+				rb->u32(rb->u, "router_pcp", (u32)s->us[k].rpcp);
 			rb->table_close(rb->u);
 		}
 		rb->array_close(rb->u);
@@ -280,7 +560,7 @@ static void map_json(const struct omcid_rb_ops *rb)
 		rb->str(rb->u, "delivered", s->delivered);
 		omcid_rb_kstr(rb, "why", s->why);
 		rb->array_open(rb->u, "rules");
-		for (u8 r = 0; r < 7; r++)
+		for (u8 r = 0; r < 9; r++)
 			if (s->rules & (1u << r)) {
 				char rn[4];
 				snprintf(rn, sizeof rn, "R%u", (unsigned)(r + 1u));
@@ -289,6 +569,26 @@ static void map_json(const struct omcid_rb_ops *rb)
 		rb->array_close(rb->u);
 		rb->boolean(rb->u, "absent_uni", s->absent_uni);   /* W995 (G3) */
 		igmp_json(rb, s);                                 /* W995 (G1) */
+		traffic_json(rb, s);                              /* TASKS #727 (W1136) */
+		/* TASKS #700 (W1090): the three columns — the OLT's plan, the decision, what the router gets */
+		rb->boolean(rb->u, "stored", s->stored);
+		plan_json(rb, s);
+		if (s->decision)
+			rb->str(rb->u, "decision", s->decision);
+		else
+			rb->null(rb->u, "decision");
+		if (s->reason)
+			rb->str(rb->u, "reason", s->reason);
+		else
+			rb->null(rb->u, "reason");
+		rb->str(rb->u, "purpose", s->purpose ? s->purpose : "unknown");
+		if (s->purpose_src)
+			rb->str(rb->u, "purpose_src", s->purpose_src);
+		else
+			rb->null(rb->u, "purpose_src");
+		router_json(rb, s);
+		delivery_json(rb, s);   /* TASKS #717 (W1123) */
+		host_json(rb, s);
 		rb->table_close(rb->u);
 	}
 	rb->array_close(rb->u);
@@ -355,9 +655,14 @@ static void map_json(const struct omcid_rb_ops *rb)
 	if (m->compiled && m->intent.mgmt_vid) {
 		rb->boolean(rb->u, "mgmt_placed", m->mgmt_placed);
 		omcid_rb_kstr(rb, "mgmt_why", m->mgmt_st.why);
+		if (m->mgmt_st.why[0] && m->mgmt_st.reason)
+			rb->str(rb->u, "mgmt_reason", m->mgmt_st.reason);
+		else
+			rb->null(rb->u, "mgmt_reason");
 	} else {
 		rb->null(rb->u, "mgmt_placed");
 		rb->null(rb->u, "mgmt_why");
+		rb->null(rb->u, "mgmt_reason");
 	}
 	/* W1010: what of the three option texts was not used (a refused text, a 17th translation pair) */
 	rb->array_open(rb->u, "refused");
@@ -465,23 +770,127 @@ static int compile(struct omci_ctx *ctx, u32 now_ms)
 	return rc;
 }
 
+/* W1090: do two intents differ in what the router's frames meet (uvlan, tvlan, mgmt_vlan)? */
+static bool router_side_differs(const struct omcid_intent *a, const struct omcid_intent *b)
+{
+	if (a->has_untag != b->has_untag || a->n_tr != b->n_tr || a->mgmt_vid != b->mgmt_vid)
+		return true;
+	if (a->has_untag && memcmp(&a->untag, &b->untag, sizeof a->untag))
+		return true;
+	return a->n_tr && memcmp(a->tr, b->tr, a->n_tr * sizeof a->tr[0]);
+}
+
 int omcid_svc_intent_set(struct omci_ctx *ctx, const struct omcid_intent *in)
 {
+	struct omcid_intent prev = g_intent;
+	u32 now = ctx && ctx->run.now_ms ? (u32)ctx->run.now_ms() : 0u;
 	if (in)
 		g_intent = *in;
 	else
 		memset(&g_intent, 0, sizeof g_intent);
+	/* W1090: a router-side setting changed after the start (a reload: LuCI, the agent, the assistant) -> the service-level
+	 * check watches whether the router's own DHCP / PPPoE requests get answered (omcid_untag.h) */
+	if (g_started && router_side_differs(&prev, &g_intent)) {
+		omcid_ut_check_arm(now);
+		g_check_since_s = omcid_oltreq_mono();   /* (the reader matches it to ITS change: the agent's apply time) */
+	}
+	g_started = true;
 	if (!ctx || !ctx->mib)
 		return 0;
 	g_dirty = false;
-	return compile(ctx, ctx->run.now_ms ? (u32)ctx->run.now_ms() : 0u) < 0 ? -1 : 0;
+	return compile(ctx, now) < 0 ? -1 : 0;
+}
+
+/* TASKS #727 (W1136): read each counted multicast service's bridge-port totals (every SVC_MC_READ_MS, after the first compile)
+ * -> true when what the document shows changed enough to write it again: a state at once, the counts / channels at most once
+ * a minute. A new MIB generation starts every service over (its bridge ports were made again); a service no longer in the map
+ * is forgotten. A total that went DOWN (its port made again inside a generation) is a new baseline; SEEN stays. */
+static bool mc_poll(struct omci_ctx *ctx, u32 now_ms)
+{
+	const struct omcid_pl_map *m = omcid_place_map();
+	bool state_moved = false, shown_moved;
+	u32 chan;
+	if (!m->compiled)
+		return false;
+	if (g_mc_read && (u32)(now_ms - g_mc_last_read) < SVC_MC_READ_MS)
+		return false;
+	if (!g_mc_has_gen || g_mc_gen != m->mib_gen) {
+		memset(g_mc, 0, sizeof g_mc);
+		g_mc_has_gen = true;
+		g_mc_gen = m->mib_gen;
+	}
+	for (u32 i = 0; i < SVC_MC_MAX; i++) {   /* forget a service the map no longer has */
+		bool in = false;
+		for (u32 k = 0; g_mc[i].used && k < m->nsvc && !in; k++)
+			in = mc_counted(&m->svc[k]) && m->svc[k].me47 == g_mc[i].me47;
+		if (g_mc[i].used && !in)
+			memset(&g_mc[i], 0, sizeof g_mc[i]);
+	}
+	g_mc_read = true;
+	g_mc_last_read = now_ms;
+	for (u32 k = 0; k < m->nsvc; k++) {
+		const struct omcid_pl_svc *s = &m->svc[k];
+		struct svc_mc_ev *e;
+		u64 good = 0, disc = 0;
+		bool was_ok, was_seen;
+		if (!mc_counted(s))
+			continue;
+		e = mc_ev_find(s->me47);
+		for (u32 i = 0; !e && i < SVC_MC_MAX; i++)
+			if (!g_mc[i].used) {
+				e = &g_mc[i];
+				e->used = true;
+				e->me47 = s->me47;
+				state_moved = true;   /* (not_read -> what the first read found, a refusal included) */
+			}
+		if (!e)
+			continue;   /* more than SVC_MC_MAX multicast services: the rest stay unknown */
+		was_ok = e->ok;
+		was_seen = e->seen;
+		e->ok = omci_api_mac_bridge_port_total_get(ctx, s->me47, &good, &disc) == 0;
+		if (e->ok) {
+			if (!e->based || good < e->base_good || disc < e->base_disc) {
+				e->base_good = good;
+				e->base_disc = disc;
+				if (!e->based)
+					e->since_s = omcid_oltreq_mono();
+				e->based = true;
+			}
+			e->arr = good - e->base_good;   /* (two counters read at once by the driver: discards past the arrivals count as all) */
+			e->fwd = e->arr - (disc - e->base_disc < e->arr ? disc - e->base_disc : e->arr);
+			e->checked_s = omcid_oltreq_mono();
+			if (e->fwd >= SVC_MC_SEEN_FRAMES)
+				e->seen = true;
+		}
+		state_moved |= was_ok != e->ok || was_seen != e->seen;
+	}
+	chan = mc_channels();
+	shown_moved = chan != g_mc_wchan;
+	for (u32 i = 0; i < SVC_MC_MAX; i++)
+		shown_moved |= g_mc[i].used && (g_mc[i].fwd != g_mc[i].wfwd || g_mc[i].arr != g_mc[i].warr);
+	if (!state_moved && (!shown_moved || (u32)(now_ms - g_mc_last_write) < SVC_MC_WRITE_MS))
+		return false;
+	for (u32 i = 0; i < SVC_MC_MAX; i++) {
+		g_mc[i].wfwd = g_mc[i].fwd;
+		g_mc[i].warr = g_mc[i].arr;
+	}
+	g_mc_wchan = chan;
+	g_mc_last_write = now_ms;
+	return true;
 }
 
 void omcid_svc_init(struct omci_ctx *ctx)
 {
+	memset(g_mc, 0, sizeof g_mc);
+	g_mc_has_gen = g_mc_read = false;
+	g_mc_gen = g_mc_last_read = g_mc_last_write = g_mc_wchan = 0;
 	memset(&g_intent, 0, sizeof g_intent);
+	g_started = false;
+	g_check_since_s = 0;
+	omcid_ut_reset();
 	omcid_overlay_clear();
 	omcid_place_reset();
+	omcid_place_forget();
 	g_frames = g_seen = g_quiet_since = 0;
 	g_writes = g_wseen = g_write_since = 0;
 	g_dirty = false;
@@ -509,6 +918,7 @@ void omcid_svc_tick(struct omci_ctx *ctx, u32 now_ms)
 		g_gen = ctx->mib->gen;
 		omcid_overlay_clear();
 		omcid_place_reset();
+		omcid_place_forget();
 		g_dirty = true;
 		g_quiet_since = g_write_since = now_ms;
 	}
@@ -520,6 +930,12 @@ void omcid_svc_tick(struct omci_ctx *ctx, u32 now_ms)
 		g_wseen = g_writes;
 		g_write_since = now_ms;
 	}
+	/* W1090: the router-frame observer's timers (omcid_untag.h): its published state moved -> the document again */
+	if ((omcid_ut_tick(ctx, now_ms) & 2u) && !g_dirty)
+		doc_write();
+	/* TASKS #727 (W1136): the multicast services' frames (not while a compile is due: the map is about to change) */
+	if (!g_dirty && mc_poll(ctx, now_ms))
+		doc_write();
 	if (!g_dirty || ((u32)(now_ms - g_quiet_since) < SVC_QUIET_MS && (u32)(now_ms - g_write_since) < SVC_READS_MS))
 		return;
 	g_dirty = false;

@@ -3,7 +3,7 @@
 """crash_inproc.py — W756's crash fail-fast IN-PROCESS in OUR omcid (TASKS #608, OMIO-FAILFAST). TEST ONLY.
 
     crash_inproc.py --work <abs dir> --fake <omcid_crash_fake> --omcid <build/mips/omcid> --readelf <cross readelf>
-                    [--only segv,fpe,abrt,respawn,restart,omcid_kill,omcid_respawn,omcid_clean]
+                    [--only segv,fpe,abrt,respawn,restart,gasp,omcid_kill,omcid_respawn,omcid_clean]
 
 OUR omcid is a musl program (dynamic since 2026-10-14: its loader + libraries put in each chroot by tools/omcid_runtime.py)
 that carries the crash code (src/omcid/omcid_sys_crash.c; lib_hook's omio_crash.c until TASKS #632 step 3), installed by
@@ -13,20 +13,25 @@ grammar and evidence helpers are this file's since W906.) Here, a chroot per sce
 default 34Kf). Every assertion named; rc 0 all pass, 1 a failure, 2 broken probe. The crash code's lines start `omcid: `
 (`lib_hook: ` until W906): the handler's `omcid: fatal signal …` and the respawn's `omcid: the previous omcid died by a fatal
 signal; …` — "no crash line" below means neither.
-  THE FAKE (omcid_crash_fake: the daemon's own hook objects, omio_init() first in main, --wrap=ioctl = the driver's CLI):
+  THE FAKE (omcid_crash_fake: the daemon's own hook objects, omio_init() first in main, --wrap=ioctl = the driver: its CLI,
+  and since TASKS #688 the typed requests of the leave, logged "CLI ioctl <name>"; O5 while /fake_o5 exists, ONU-ID 0x2a):
   segv     a store to 0x14 in fault_here: dies BY SIGSEGV within BOUND_S; ONE `omcid: fatal signal 11 (SIGSEGV) code 1 addr
            0x00000014` line, pc inside fault_here and ra inside crash_caller (name + file offset through /proc/self/maps,
            checked against the binary's symbol table), sp, tid = pid, and nothing between the pid and "; dying by the signal";
            the marker holds `mono_s=` + the same line, mono_s = CLOCK_MONOTONIC seconds now
   fpe      an overflowing `add`: dies by SIGFPE, code 2 (FPE_INTOVF), the pc inside overflow_here
   abrt     musl's abort(): dies by SIGABRT, the line names the sender (si_code <= 0: "from pid")
-  respawn  after a crash the next start cycles the PON line (onuleg, onules 0, onules 1, onuleg) BEFORE main's first line and
+  respawn  after a crash the next start cycles the PON line (onuleg; the leave: ploam_state_get, line_enable_set 0 and its
+           read-back; onules 1, onuleg) BEFORE main's first line and
            keeps the marker as .last, the line off for >= 200 ms (config_onu's gap); the next start does nothing (no status
            document: the boot's first omcid); config_onu's restart marker is no exception in-process (TASKS #620: config_onu
            restarts no omcid); a disabled line is left alone
   restart  (TASKS #620, R6) a start with omcid's status document present and no crash marker cycles the line the same way,
            with NO crash line (the plain restart's line is omcid's own syslog line) and start = CYCLED; a disabled line is
            left alone (NOT_ENABLED); without the document nothing is done (FIRST)
+  gasp     (TASKS #688, W1107) the cycle is a re-registration and NEVER sends a Dying_Gasp, in O5 with an ONU-ID, whatever
+           the previous omcid's document says (persona.dying_gasp true — the FGW6, no persona —, false — ma5671a_own —, or
+           a document that is not omcid's): no PLOAM request at all, the line off and read back, dg 0 ("off")
   THE REAL DAEMON (build/mips/omcid, unmodified):
   omcid_kill     `omcid -l <fifo>` blocks in its log open (after the options); SIGSEGV sent to it: it dies BY SIGSEGV with ONE
                  line naming the sender ("from pid <this runner>"), and the marker holds it with mono_s = now — the handler
@@ -122,6 +127,14 @@ def one_line(scen, err, sig, name):
 
 def cli_lines(out):
     return [l[4:] for l in out.splitlines() if l.startswith("CLI ")]
+
+
+# TASKS #688 (W1092): the start cycle's off half is omng_line_leave (src/common/omng_line.h) — typed requests on the same handle,
+# which the fake logs as "CLI ioctl …". A re-registration sends no Dying_Gasp (W1107): no PLOAM request, the line off at once.
+OFF = "ioctl line_enable_set 0"
+LEAVE = [OFF, "ioctl line_enable_get"]
+CYCLE = ["onuleg "] + LEAVE + ["onules 1", "onuleg "]
+GASP = "ioctl gtc_ploam_send 2a030000000000000000000003"   # {ONU-ID 0x2a, 3 Dying_Gasp, ten 0 bytes, repeat 3}
 
 
 class Tree:
@@ -276,13 +289,13 @@ def scen_respawn(a, syms):
             return
         rc, secs, out, err = t.run("/crash", "idle")
         check("respawn.started", rc == 0 and "fake: idle start 1 crashed 1" in out, "rc %s %r" % (rc, (out + err)[-300:]))
-        check("respawn.line_cycled", cli_lines(out) == ["onuleg ", "onules 0", "onules 1", "onuleg "], cli_lines(out))
+        check("respawn.line_cycled", cli_lines(out) == CYCLE, cli_lines(out))
         check("respawn.cycle_before_main", out.find("CLI onules 1") < out.find("fake: idle") if "CLI onules 1" in out else False,
               out[-300:])
         check("respawn.logged", "the PON line was switched off and on before this omcid starts" in err, err[-300:])
         ct = dict(cli_times(out))
-        check("respawn.line_off_200ms", "onules 0" in ct and "onules 1" in ct and ct["onules 1"] - ct["onules 0"] >= 190,
-              "config_onu's gap between onules 0 and onules 1 (OMIO_REREG_GAP_MS): %s" % cli_times(out))
+        check("respawn.line_off_200ms", OFF in ct and "onules 1" in ct and ct["onules 1"] - ct[OFF] >= 190,
+              "config_onu's gap between the line off and onules 1 (OMIO_REREG_GAP_MS): %s" % cli_times(out))
         check("respawn.marker_kept_as_last", not os.path.exists(t.p("/var/run/omci-ng/omcid_crash")) and
               os.path.isfile(t.p("/var/run/omci-ng/omcid_crash.last")))
         rc, secs, out, err = t.run("/crash", "idle")
@@ -295,12 +308,12 @@ def scen_respawn(a, syms):
             f.write("mono_s=1005\nomcid: fatal signal 11 (SIGSEGV) …\n")
         rc, secs, out, err = t.run("/crash", "idle")
         check("respawn.config_onu_restart_marker_no_exception", rc == 0 and
-              cli_lines(out) == ["onuleg ", "onules 0", "onules 1", "onuleg "] and "during a config_onu restart" not in err,
+              cli_lines(out) == CYCLE and "during a config_onu restart" not in err,
               (cli_lines(out), err[-300:]))
         with open(t.p("/var/run/omci-ng/omcid_crash"), "w") as f:
             f.write("mono_s=4000\nomcid: fatal signal 11 (SIGSEGV) …\n")
         rc, secs, out, err = t.run("/crash", "idle")
-        check("respawn.old_restart_marker_ignored", cli_lines(out) == ["onuleg ", "onules 0", "onules 1", "onuleg "],
+        check("respawn.old_restart_marker_ignored", cli_lines(out) == CYCLE,
               cli_lines(out))
         open(t.p("/fake_line_off"), "w").close()
         with open(t.p("/var/run/omci-ng/omcid_crash"), "w") as f:
@@ -322,12 +335,12 @@ def scen_restart(a, syms):
         with open(t.p("/var/run/omci-ng/omcid.json"), "w") as f:
             f.write("{}\n")
         rc, secs, out, err = t.run("/crash", "idle")
-        check("restart.line_cycled", rc == 0 and cli_lines(out) == ["onuleg ", "onules 0", "onules 1", "onuleg "] and
+        check("restart.line_cycled", rc == 0 and cli_lines(out) == CYCLE and
               "fake: idle start 1 crashed 0" in out, (cli_lines(out), out[-200:]))
         check("restart.cycle_before_main", "CLI onules 1" in out and out.find("CLI onules 1") < out.find("fake: idle"), out[-300:])
         check("restart.no_crash_line", not crash_lines(err), err[-300:])
         ct = dict(cli_times(out))
-        check("restart.line_off_200ms", "onules 0" in ct and "onules 1" in ct and ct["onules 1"] - ct["onules 0"] >= 190,
+        check("restart.line_off_200ms", OFF in ct and "onules 1" in ct and ct["onules 1"] - ct[OFF] >= 190,
               cli_times(out))
         check("restart.nothing_written", sorted(os.listdir(t.p("/var/run/omci-ng"))) == ["omcid.json"],
               os.listdir(t.p("/var/run/omci-ng")))
@@ -335,6 +348,38 @@ def scen_restart(a, syms):
         rc, secs, out, err = t.run("/crash", "idle")
         check("restart.disabled_line_left_alone", rc == 0 and cli_lines(out) == ["onuleg "] and
               "fake: idle start 2 crashed 0" in out, (cli_lines(out), out[-200:]))
+    finally:
+        t.close()
+
+
+
+def scen_gasp(a, syms):
+    """TASKS #688 (W1107): the start cycle is a re-registration (the line back within a second) and never announces itself —
+    in O5 with an ONU-ID, whatever the previous omcid's status document says (persona.dying_gasp true / false / absent): no
+    PLOAM request, the line off and read back, dg 0 ("off"). The fake answers every PLOAM request, so a cycle that sent one
+    shows it"""
+    t = Tree(a, "gasp", a.fake, "crash")
+    doc = t.p("/var/run/omci-ng/omcid.json")
+    try:
+        open(t.p("/fake_o5"), "w").close()
+
+        def start(text):
+            with open(doc, "w") as f:
+                f.write(text)
+            return t.run("/crash", "idle")
+        quiet = ["onuleg ", OFF, "ioctl line_enable_get", "onules 1", "onuleg "]
+        rc, secs, out, err = start('{"schema":"omci-ng/1","tool":"omcid","version":"x","pid":7,"omcid":{"persona":'
+                                   '{"name":"fgw6","accept":"promiscuous","template":true,"dying_gasp":true}}}\n')
+        check("gasp.restart_never_announces", rc == 0 and cli_lines(out) == quiet and "fake: idle start 1 crashed 0 dg 0" in out
+              and GASP not in cli_lines(out), (cli_lines(out), out[-120:]))
+        check("gasp.logged_by_omcid_not_here", not crash_lines(err), err[-200:])
+        rc, secs, out, err = start('{"schema":"omci-ng/1","tool":"omcid","version":"x","pid":7,"omcid":{"persona":'
+                                   '{"name":"ma5671a_own","accept":"strict","template":false,"dying_gasp":false}}}\n')
+        check("gasp.off_persona_sends_none", rc == 0 and cli_lines(out) == quiet and
+              "fake: idle start 1 crashed 0 dg 0" in out, (cli_lines(out), out[-120:]))
+        rc, secs, out, err = start("{}\n")                  # not omcid's document: no decision (a reboot's would be on)
+        check("gasp.no_decision_never_announces", rc == 0 and cli_lines(out) == quiet and "dg 0" in out,
+              (cli_lines(out), out[-120:]))
     finally:
         t.close()
 
@@ -402,11 +447,14 @@ def scen_omcid_respawn(a, syms):
         check("omcid_respawn.marker_consumed", not os.path.exists(t.p("/var/run/omci-ng/omcid_crash")) and
               os.path.isfile(t.p("/var/run/omci-ng/omcid_crash.last")))
         doc = _doc(t)
-        check("omcid_respawn.doc_start_respawn", '"start":{"kind":"respawn","line_cycled":false}' in doc, doc[-300:])
+        # (mono_ms: its start, stored once — TASKS #702 item 7)
+        check("omcid_respawn.doc_start_respawn", re.search(r'"start":\{"kind":"respawn","line_cycled":false,"dying_gasp_result":null,'
+                                                          r'"mono_ms":[1-9]\d*\}', doc) is not None, doc[-300:])
         rc, secs, out, err = t.run(OMCID, "-l", "/nodir/log")
         check("omcid_respawn.consumed_once", not crash_lines(err), err[-200:])
         doc = _doc(t)
-        check("omcid_respawn.doc_start_restart", '"start":{"kind":"restart","line_cycled":false}' in doc, doc[-300:])
+        check("omcid_respawn.doc_start_restart", re.search(r'"start":\{"kind":"restart","line_cycled":false,"dying_gasp_result":null,'
+                                                          r'"mono_ms":[1-9]\d*\}', doc) is not None, doc[-300:])
     finally:
         t.close()
 
@@ -429,7 +477,7 @@ def scen_omcid_clean(a, syms):
         t.close()
 
 
-SCEN = {"segv": scen_segv, "fpe": scen_fpe, "abrt": scen_abrt, "respawn": scen_respawn, "restart": scen_restart,
+SCEN = {"segv": scen_segv, "fpe": scen_fpe, "abrt": scen_abrt, "respawn": scen_respawn, "restart": scen_restart, "gasp": scen_gasp,
         "omcid_kill": scen_omcid_kill,
         "omcid_respawn": scen_omcid_respawn, "omcid_clean": scen_omcid_clean}
 

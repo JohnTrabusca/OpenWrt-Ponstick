@@ -71,6 +71,7 @@ static inline void omcid_rb_kstr(const struct omcid_rb_ops *rb, const char *n, c
 enum {
 	OMCID_API_STATUS = 1, OMCID_API_MIB_STATE, OMCID_API_MIB_DUMP, OMCID_API_ME_GET, OMCID_API_CLI,
 	OMCID_API_SERVICES,                  /* TASKS #672 (W970 §2.1): the Service Map document (omcid_svc.h) */
+	OMCID_API_TV,                        /* W1150: the TV / multicast overview (omcid_tv.h) */
 	/* (TASKS #672, W975: policy.list / policy.test / policy.load and recipe.run / recipe.request went with the rules engine
 	 *  and the recipe executor) */
 	OMCID_API__N

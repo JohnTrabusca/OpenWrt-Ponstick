@@ -34,7 +34,7 @@
    "meaning": "vendor_probe",
    "result": 5,
    "source": "counters",
-   "text": "The OLT queried an item that only its vendor's own devices have. Nothing depends on it, so it had no effect. ZTE's own devices do not run this test either."
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect. ZTE's own devices do not run this test either."
   },
   {
    "action": 9,
@@ -46,7 +46,7 @@
    "meaning": "vendor_probe",
    "result": 5,
    "source": "counters",
-   "text": "The OLT queried an item that only its vendor's own devices have. Nothing depends on it, so it had no effect."
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
   }
  ],
  "stages": [
@@ -109,7 +109,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

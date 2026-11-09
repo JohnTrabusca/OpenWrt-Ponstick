@@ -221,10 +221,15 @@ bool co_unexport_done(long written, long len);
  * a3 and later) and OMCID-FIX(omcc 80 and 81) included): 128-134 (0x80-0x86), 150 (0x96), 160-164 (0xA0-0xA4), 176-180
  * (0xB0-0xB4). ONE list: omcid's omcid_omcc_known (omcid_me_equip.c) and config_onu's coherence check below read it. */
 bool co_omcc_known(u32 v);
+/* TASKS #707 (W1109, DATA: stock omcid's omcc_version_set 0x408318-0x40836c, stock2's and the right.com.cn rel250925's alike):
+ * what 7.5.1 told the OLT for any other code — every refusal of an OMCC version says it, in these words (gpon_keys.c gk_check,
+ * co_omcc_check, config_onu's coherence line, omcid's log and reload refusal). Ours refuses such a code and runs as if the
+ * option were empty (omcid_config.c omcc_bad) */
+#define CO_OMCC_STOCK_ELSE "the stock firmware sent 130 (0x82) for any other code"
 /* the identity's coherence at selection (TASKS #666: config_onu refuses at a Save & Apply an identity omcid cannot build as
  * configured): omcc = gpon.onu.omcc_version as configured ("" = absent: omcid's default 160). 0 = coherent; -1 = an OMCC version
- * omcid would NOT present (not a decimal number 0-255, or one stock2's mapping folds into 0x82 — omcid tells the OLT 0x82),
- * *why = one plain sentence. */
+ * omcid would NOT present (not a decimal number 0-255, or one stock2's mapping folds into 0x82 — omcid ignores it, as if the
+ * option were empty), *why = one plain sentence. */
 int co_omcc_check(const char *omcc, char *why, size_t cap);
 
 #endif

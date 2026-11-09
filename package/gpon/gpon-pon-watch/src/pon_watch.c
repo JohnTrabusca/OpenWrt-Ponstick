@@ -110,9 +110,11 @@
  *           `# omci-mib: collection N at tick T (…)` + `===== omci-ng mib.json (tool mib; …) =====` + one JSON line, the
  *           stripper's output (tool `mib`): without consent only the values classed diagnostic (the service structure; the
  *           per-value class is mib.uc's DIAG = ME_STRUCT), with consent --keep-personal; secret values removed in both, then
- *           json_blank_x() and pd_mask(). Same bound, same never-evicted rule, same purge as the three delta logs; the
- *           snapshot of that tick carries one `== omci-mib: mib.json collection N (…): … -> mib.log` line (or the section
- *           itself when mib.log is full).
+ *           json_blank_x() and pd_mask(). Same bound, same never-evicted rule, same purge as the three delta logs, but a
+ *           collection that does not fit makes room by dropping the OLDEST whole collections (mib_log_put(), TASKS #706): mib.log
+ *           always ENDS with the newest collection, which is what every reader takes; the snapshot of that tick carries one
+ *           `== omci-mib: mib.json collection N (…): … -> mib.log` line (or the section itself when one collection is larger
+ *           than the bound).
  *   <dir>/<boot-tag>/change.log — every CHANGE-tier pass (W712 P2, r626: in the snapshot the pass was the first thing rotation
  *           evicted), each under `# pon_watch tick=N uptime=S` and its `# --- change tier, pass N: <why>` line, masked like a
  *           snapshot; bounded at change_log_max() (min(1 MiB, cap/4)), never evicted, purged with its run. The snapshot keeps
@@ -129,7 +131,8 @@
  *           ioctl (island_release(), TASKS #570, W724; status `pack_island_released`). Its first two members, at the archive ROOT, are README.md
  *           (the reader's guide, --guide) and INDEX.txt (built at pack time) — W693, see "the archive's root" below; the third,
  *           when the Connection assistant answered, assist.json (W948: its document, stripped); then service_map.json (TASKS
- *           #672) and agent.json (W1002: the agent API's experiments), each when the unit has one.
+ *           #672), agent.json (W1002: the agent API's experiments) and drops.json (TASKS #701, W1097: omci_ngd's frozen drop
+ *           records — every exit from O5 and every host-link drop, 60 s before to 120 s after), each when the unit has one.
  *   Line format: `HEALTH …` first, then `RAW <tag> <reply>` + one `<tag> key=value` row per token, or
  *   `MISSING <tag>` when a verb produced no key=value token (usage text is non-empty, so "non-empty" is not
  *   the test).
@@ -2195,6 +2198,7 @@ static const struct { unsigned cls; const char *mask; } ME_STRUCT[] = {
 	{ 49, "*" }, { 50, "*" },  /* MAC bridge port filter table / bridge table: learned and filtered MACs */
 	{ 79, "" },            /* MAC bridge port filter preassign table (ethertype classes) */
 	{ 84, "" }, { 130, "" }, { 171, "" },                          /* VLAN tagging filter, 802.1p mapper, extended VLAN */
+	{ 78, "" },            /* VLAN tagging operation config data: modes, TCI, association type / pointer (W1126: was masked whole) */
 	{ 133, "" }, { 136, "" }, { 160, "" }, { 336, "" },            /* power shedding, TCP/UDP config, equipment ext, dyn power */
 	{ 158, "2,3" },        /* ONU remote debug: command and reply tables (free text) */
 	{ 256, "1,2" },        /* ONU-G: vendor id, version (3/10/11 and 14- are credentials) */
@@ -2482,7 +2486,10 @@ static void cred_kv_filter(struct sb *b, const char *text)
 /* the `omng vlan_hw` capture's cap (a multi-service line's document passes 64 KB; it was model.json's cap until TASKS #672
    deleted the service model — anime4000's 2026-10-13 report had lost model.json at 64 KB, ISSUE_ANIME4000_VEIP_MULTIVLAN §7) */
 #define VLAN_HW_MAX (256 * 1024)
-static size_t omng_cap(const char *name) { (void)name; return OMNG_MAX_BYTES; }
+/* W1150: the TV document with every list at its bound is up to ~87 KB (omcid's OMCID_TV_DOC_CAP 96 KiB; a household line's is
+   2-5 KB): its stripper output gets omcid's own cap */
+#define TV_MAX_BYTES (96 * 1024)
+static size_t omng_cap(const char *name) { return name && !strcmp(name, "tv.json") ? TV_MAX_BYTES : OMNG_MAX_BYTES; }
 static const char *omng_dir = "/var/run/omci-ng";           /* --omci-ng-dir ('' = off); --selftest points it at a fixture */
 static const char *strip_schema = "/usr/share/omci-ng/status_schema_v1.json";   /* --schema PATH (a test points it elsewhere) */
 static long omng_strips;                                    /* stripper runs (the selftest proves the cache) */
@@ -2497,6 +2504,11 @@ static const char *const OMNG_TOOL[][2] = { { "monitor.json", "monitor" }, { "sf
                                                                                   placed — no personal value: kept whole in both modes.
                                                                                   (model.json, rules.json, recipe.json and engine.json:
                                                                                   their producers are deleted by #672) */
+                                            { "tv.json", "tv" },               /* W1150: OUR omcid's TV / multicast overview (a
+                                                                                  BARE document, STATUS_SCHEMA §41): the OLT's set-up, the
+                                                                                  router's channels, the measured traffic — every group /
+                                                                                  source / client / ACL-range address personal: kept only
+                                                                                  with consent, the counts and rates in both modes */
                                             { "cred_change.json", "cred_change" },   /* TASKS #572 (W747): did a GPON credential
                                                                                   change since the previous boot — booleans only, all
                                                                                   diagnostic: kept in both consent modes */
@@ -2510,6 +2522,10 @@ static const char *const OMNG_TOOL[][2] = { { "monitor.json", "monitor" }, { "sf
                                                                                   (STATUS_SCHEMA §37): no credential value in it.
                                                                                   Collected at PACK time only (agent_doc, W1002):
                                                                                   OMNG_SKIP keeps the slow tick off it */
+                                            { "drops.json", "drops" },         /* TASKS #701 (W1097): omci_ngd's frozen drop records
+                                                                                  (STATUS_SCHEMA §40): every field diagnostic (no serial, no
+                                                                                  credential is ever copied into one). Collected at PACK time
+                                                                                  only (drops_doc): OMNG_SKIP keeps the slow tick off it */
                                             { "omci_stats.json", "omci_stats" } };   /* TASKS #632 N2.7 (W828): omcid's OMCI
                                                                                   counters (STATUS_SCHEMA §27; ngd.json `omci`
                                                                                   until then) */   /* TASKS #622 (D35/D36, STATUS_SCHEMA
@@ -2520,8 +2536,9 @@ static const char *const OMNG_TOOL[][2] = { { "monitor.json", "monitor" }, { "sf
 /* documents emit_omng() leaves to another collector (W911: the live sampler's ring files it once skipped are no longer written —
    omci_ngd unlinks them at start since TASKS #657 C1, W900 — and gpon-pon-watch DEPENDS on the omci-utils-ng that does so) */
 /* #523: mib.json goes to mib.log, collected by emit_mib() when it changes · W1002: agent.json goes to the archive root at pack time
-   (agent_doc) — ONE way, whatever the slow tier: a report holds the experiments because the PACK puts them in */
-static const char *const OMNG_SKIP[] = { "mib.json", "agent.json" };
+   (agent_doc) — ONE way, whatever the slow tier: a report holds the experiments because the PACK puts them in · TASKS #701: drops.json
+   likewise (drops_doc) */
+static const char *const OMNG_SKIP[] = { "mib.json", "agent.json", "drops.json" };
 struct omng_cache { char name[64]; dev_t dev; ino_t ino; long long mt_ns; off_t size; char *text; };
 static struct omng_cache omc[OMNG_MAX_FILES]; static int nomc;
 #ifdef PW_SELFTEST                                          /* (the selftest's only) */
@@ -2965,8 +2982,9 @@ static int dl_payload(const char *sec, size_t n, int trace)   /* 1 = the section
 	}
 	return 0;
 }
-/* which: 0 trace · 1 kernel · 2 syslog · 3 MIB dump · 4 change-tier pass (3 and 4 always payload; 4 bounded by
-   change_log_max()). Returns 1 when the section was written. */
+/* which: 0 trace · 1 kernel · 2 syslog · 4 change-tier pass (4 always payload, bounded by change_log_max()); 3 (mib.log) is
+   mib_log_put()'s since TASKS #706 — it keeps the NEWEST collection, where these keep the start. Returns 1 when the section was
+   written. */
 static int delta_log(int which, long tick, const char *sec, size_t n)
 {
 	static const char *const name[5] = { OT_LOG_NAME, KLOG_NAME, SLOG_NAME, MIB_LOG_NAME, CHANGE_LOG_NAME };
@@ -2999,6 +3017,81 @@ static int delta_log(int which, long tick, const char *sec, size_t n)
 	return ok;
 }
 static void ot_log(long tick, const char *sec, size_t n) { delta_log(0, tick, sec, n); }
+
+/* mib.log is a STATE log, not a delta stream (TASKS #706, W1126): every reader of a report takes its LAST collection as the unit's
+ * MIB (qos_prov's join, the corpus encoder's snapshot, a human). Until W1126 it was bounded like the deltas: the first collection
+ * that did not fit wrote the "full" line, and a LATER one that happened to fit was still appended — jpatriarca's r674 report
+ * (2026-11-04_r674_jpatriarca_ab): collections 1, 2, then 5 (the template MIB right after a MIB reset), while 12 — the OLT's
+ * provisioning again, the unit's state when the report was made — went to snapshot 2928: the report's last MIB was the empty one.
+ * Now a collection that does not fit drops the OLDEST whole collections (a section starts at its `# pon_watch tick=` line) until
+ * it does: the file is rewritten (temp + rename) as one `# mib.log: …` line naming how many were dropped + the kept tail + the new
+ * collection, copied in 16 KiB chunks (no second copy of a document in memory, W824). A collection larger than the bound by
+ * itself is not written (0): it stays in its snapshot, as before. Returns 1 when the collection is in mib.log. */
+static char mib_drop_run[512]; static long mib_dropped;            /* collections dropped from this run's mib.log */
+static int mib_log_put(long tick, const char *sec, size_t n)
+{
+	if (!run_dir[0] || !sec || !n) return 0;
+	if (strcmp(mib_drop_run, run_dir)) { snprintf(mib_drop_run, sizeof mib_drop_run, "%s", run_dir); mib_dropped = 0; }
+	long max = delta_log_max();
+	char p[600], tp[620]; snprintf(p, sizeof p, "%s/%s", run_dir, MIB_LOG_NAME); snprintf(tp, sizeof tp, "%s.tmp", p);
+	struct sb t = { 0 };
+	sb_printf(&t, "# pon_watch tick=%ld uptime=%.2f\n", tick, uptime_s());
+	sb_add(&t, sec, n);
+	pd_mask(&t);                            /* D12: the same masking as the snapshot the section came from */
+	struct stat st; long have = stat(p, &st) ? 0 : (long)st.st_size;
+	int ok = 0;
+	if ((long)t.n > max) { free(t.s); return 0; }
+	if (have + (long)t.n <= max) {
+		int fd = open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+		if (fd >= 0) {
+			size_t off = 0;
+			while (off < t.n) { ssize_t w = write(fd, t.s + off, t.n - off); if (w <= 0) break; off += (size_t)w; }
+			ok = off == t.n;
+			close(fd);
+		}
+		free(t.s);
+		return ok;
+	}
+	/* the section starts (`# pon_watch tick=` at a line start) of the file as it is */
+	static const char HDR[] = "# pon_watch tick=";
+	long offs[64]; int no = 0;
+	FILE *f = fopen(p, "re");
+	if (f) {
+		char buf[16384]; size_t r; long pos = 0; int ls = 1, mi = -1; long cand = 0;
+		while ((r = fread(buf, 1, sizeof buf, f)) > 0)
+			for (size_t i = 0; i < r; i++, pos++) {
+				if (ls) { mi = 0; cand = pos; ls = 0; }
+				if (mi >= 0) { if (buf[i] == HDR[mi]) { if (++mi == (int)sizeof HDR - 1) { if (no < (int)NELEM(offs)) offs[no++] = cand; mi = -1; } } else mi = -1; }
+				if (buf[i] == '\n') ls = 1;
+			}
+	}
+	char note[200]; int k = 0;
+	long from = have;                        /* the offset the kept tail starts at (have: nothing kept) */
+	for (; k < no; k++) {
+		int nn = snprintf(note, sizeof note, "# mib.log: %ld older collection(s) dropped to keep the newest within %ld bytes (their "
+		                  "snapshots carry them while they last)\n", mib_dropped + k, max);
+		if ((have - offs[k]) + nn + (long)t.n <= max) { from = offs[k]; break; }
+	}
+	mib_dropped += k;                        /* k = no: every section before the new one goes */
+	int nn = snprintf(note, sizeof note, "# mib.log: %ld older collection(s) dropped to keep the newest within %ld bytes (their "
+	                  "snapshots carry them while they last)\n", mib_dropped, max);
+	int fd = open(tp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		ok = write(fd, note, (size_t)nn) == nn;
+		if (ok && f && from < have && !fseek(f, from, SEEK_SET)) {
+			char buf[16384]; size_t r;
+			while (ok && (r = fread(buf, 1, sizeof buf, f)) > 0) ok = write(fd, buf, r) == (ssize_t)r;
+		}
+		size_t off = 0;
+		while (ok && off < t.n) { ssize_t w = write(fd, t.s + off, t.n - off); if (w <= 0) ok = 0; else off += (size_t)w; }
+		if (close(fd)) ok = 0;
+		if (ok && rename(tp, p)) ok = 0;
+		if (!ok) unlink(tp);
+	}
+	if (f) fclose(f);
+	free(t.s);
+	return ok;
+}
 
 /* ------------------------------------------------------------------ OUR omcid's MIB: ONE source, omci-utils-ng's mib.json
  * (TASKS #523, W746, 2026-10-09; until then an interim dump of pon_watch's own — `md` + one `meg` per ME, its own reply parser
@@ -3141,7 +3234,7 @@ static void mib_collect(struct sb *b, long tick, const char *key, int settled)
 		return;
 	}
 	mibdoc_dev = st.st_dev; mibdoc_ino = st.st_ino; mibdoc_mt = mt; mibdoc_size = st.st_size;
-	if (delta_log(3, tick, sec.s, sec.n))
+	if (mib_log_put(tick, sec.s, sec.n))
 		sb_printf(b, "== omci-mib: %s collection %d (%s): %zu bytes, %ld credential value(s) blanked -> %s\n", MIB_DOC_NAME, mib_dumps,
 		          settled && key ? key : "changed", sec.n - pre, bl, MIB_LOG_NAME);
 	else { sb_puts(b, "== omci-mib: mib.log is full or not writable — the collection is in this snapshot\n"); sb_add(b, sec.s, sec.n); }
@@ -3687,6 +3780,7 @@ struct runst {
 	double history_from_up;
 	double pack_up; long pack_seq, pack_kb; int pack_fail;
 	int pack_agent;                              /* W1002: the last pack holds agent.json (1) / does not (0) / no pack yet (-1) */
+	int pack_drops;                              /* TASKS #701: the last pack holds drops.json (1) / does not (0) / no pack yet (-1) */
 	long pack_ms, pack_ms_max;                   /* W857: the last pack's length and the longest */
 	long pack_aborts;                            /* W857: scheduled packs that gave way to memory (pack_watch) */
 	int missing, captured;
@@ -3728,6 +3822,7 @@ static void runst_reset(double up)
 	R.started_up = R.now_up = up; R.tick = -1; R.ploam = R.max_ploam = -1;
 	R.dark_since = R.last_dark_slow_up = R.light_up = R.dark_before_s = R.o5_first_up = R.o5_since = R.history_from_up = R.pack_up = -1;
 	R.pack_agent = -1;
+	R.pack_drops = -1;
 	R.last_dark_tick = R.last_dark_slow_tick = R.light_tick = R.o5_first_tick = R.evicted_max_tick = -1;
 	R.mem_avail_kb = R.mem_min_avail_kb = R.mem_rest_kb = -1; R.mem_first_trim_up = R.mem_last_trim_up = R.yield_last_up = -1;
 	R.pins_honoured = 1;
@@ -3878,8 +3973,8 @@ static void status_json(struct sb *o, int running)          /* the document; als
 		}
 		sb_printf(&b, ",\"baseline_tick\":%ld,\"baseline_kept\":%d,\"baseline_lost\":\"%s\",\"pins_trimmed\":%ld", bt, kept, lost, R.pins_trimmed);
 	}
-	sb_printf(&b, ",\"pack_up\":%.1f,\"pack_seq\":%ld,\"pack_kb\":%ld,\"pack_fail\":%d,\"pack_agent\":%d", R.pack_up, R.pack_seq, R.pack_kb,
-	          R.pack_fail, R.pack_agent);   /* (pack_agent: `omng agent report` says "the experiments are in it" only on a 1) */
+	sb_printf(&b, ",\"pack_up\":%.1f,\"pack_seq\":%ld,\"pack_kb\":%ld,\"pack_fail\":%d,\"pack_agent\":%d,\"pack_drops\":%d", R.pack_up,
+	          R.pack_seq, R.pack_kb, R.pack_fail, R.pack_agent, R.pack_drops);   /* (pack_agent: `omng agent report` says "the experiments are in it" only on a 1) */
 	sb_printf(&b, ",\"pack_copied_kb\":%ld,\"pack_verify_fail\":%ld,\"pack_incremental\":%d,\"pack_island_released\":%ld",
 	          pk_copied_kb, pk_verify_failed, !pk_off, island_released);
 	sb_printf(&b, ",\"mem_yield_kb\":%d,\"mem_floor_kb\":%ld,\"mem_avail_kb\":%ld,\"mem_rest_kb\":%ld,\"mem_min_avail_kb\":%ld,\"mem_low\":%d,\"mem_low_reads\":%ld"
@@ -4529,12 +4624,16 @@ static void tar_header(char h[512], const char *name, const struct stat *st, cha
  *     and this file in step (every file name and section marker written here is described there, and nothing more).
  *   · INDEX.txt — built here at pack time, in memory (never in the tree, never counted against --cap-kb): the build, this pack's
  *     consent mode, each run directory (consent, snapshot ticks present / rotated out, first and last HEALTH line, every other
- *     file with its size), the fibre timeline of the logger's status document, the `assist=`, `service_map=` and `agent=` lines and the
+ *     file with its size), the fibre timeline of the logger's status document, the `assist=`, `service_map=`, `agent=`, `drops=` and
+ *     `flash=` lines and the
  *     `## mib resets` block (W948, below). A run left out for consent is COUNTED, never named (its tag must not reach a
  *     consent-off archive). pd_mask() runs over it like over every file.
  *   · assist.json (W948, third, only when collected) — the Connection assistant's document through the stripper (assist_doc).
  *   · service_map.json (TASKS #672, next, only when omcid wrote one) — omcid's Service Map through the stripper (svcmap_doc).
- *   · agent.json (W1002, next, only when the agent API wrote one) — its experiments through the stripper (agent_doc). */
+ *   · agent.json (W1002, next, only when the agent API wrote one) — its experiments through the stripper (agent_doc).
+ *   · drops.json (TASKS #701, next, only when omci_ngd wrote one) — the frozen drop records through the stripper (drops_doc).
+ *   · flash_health.json (TASKS #711, last, when `omng flash_health` answered) — the stick's SPI flash part, read once per run,
+ *     through the stripper (flash_doc). */
 #define GUIDE_NAME "README.md"
 #define INDEX_NAME "INDEX.txt"
 static int pw_daemon;                                          /* 1 = R and run_dir are this process's live run */
@@ -4574,43 +4673,32 @@ static void json_get(const char *j, const char *key, char *out, size_t n)
 	snprintf(out, n, "%.*s", (int)k, p);
 }
 /* ---- W948 (user, 2026-10-27, after Micallan's Huawei OLT): INDEX.txt's `## mib resets` block — so a reader sees a MIB-reset loop
- * and the request that comes right before each restart without reading the recording. Read at pack time from each packed run's
- * omci_trace.log (the header lines only: kept in both consent modes). ONE definition, the Connection assistant's (omci-utils-ng
- * src/assist/diagnose.uc reset_cycles(), W943 §3) — the logger cannot run its code, so the rule is restated here and both are
- * held to the same recordings by port_scoping/scripts/reset_trigger_xcheck.py:
+ * without reading the recording: per packed run, how many times the OLT restarted the set-up. Read at pack time from each run's
+ * omci_trace.log (the header lines only: kept in both consent modes). WHICH request made the OLT restart is NOT attributed here
+ * (W1097 for W1096, TASKS #697, 2026-11-04: ONE rule, ONE place): the Connection assistant's omci.reset_loop finding names it
+ * (omci-utils-ng src/assist/diagnose.uc reset_cycles — the requests after the cycle's last write, the refused / re-sent one among
+ * them, else a refused last write, else a maker-specific read; never "the last request before the reset", which is the OLT's
+ * ordinary set-up preamble — ONU2-G's OMCC read — on every line, looping or not: W1096 §1, 26 control sessions), and the archive
+ * carries it (assist.json). Until then the logger restated an older rule and named the wrong request; the block's header now
+ * points there.
  *   a RESTART  a downstream MIB reset request; one that follows another downstream MIB reset with no downstream message between
- *              (the OLT re-sending it) is the SAME restart (counted in reset_messages only)
- *   its CYCLE  the records since the previous restart (the start of the recording, or of a re-created ring, for the first)
- *   trigger    walking back from the restart through the cycle's downstream requests, never ME 2 (the MIB machinery) and at most
- *              RT_TRIGGER_S before it: the newest one whose TCI got an answer 4 / 5 / 9 anywhere in the cycle, or that the OLT
- *              sent more than once (same TCI, action, class, instance: `repeated`, the answer arrived and was not taken)
- *   before     (not the assistant's: W946 — every one of Micallan's restarts followed a Get ONU2-G OMCC version answered 0) the
- *              newest downstream request in the same bounds, WHATEVER its answer: action, class, instance, mask, and the result
- *              of the first answer with its TCI (`none` = no answer recorded before the restart)
- * Counted per (action, class, mask, answer), newest first, at most RT_TOP rows each. Bounds: RT_CYCLE_MAX records per cycle (the
- * newest; the assistant reads at most 1500 in all), a record seen twice (overlapping reads) counted once. */
-#define RT_TRIGGER_S 30                                      /* = diagnose.uc RESET_TRIGGER_S */
-#define RT_CYCLE_MAX 2048
-#define RT_TOP 5
+ *              (the OLT re-sending it) is the SAME restart (counted in reset_messages only) — the assistant's count too
+ *              (port_scoping/scripts/reset_trigger_xcheck.py holds the two counts equal on the tester recordings)
+ * A record seen twice (overlapping reads) is counted once; a re-created ring (sequence numbers back to 1) is a new recording. */
 #define RT_MIB_RESET 15
-struct rt_rec { long seq, t; unsigned tci, cls, inst; int type, result, mask, down; };
+struct rt_rec { long seq, t; unsigned tci, cls, inst; int type, down; };
 static const struct { const char *name; int type; } RT_ACT[] = {      /* omci_trace's action names (trace_dec.c trc_text) */
 	{ "Create", 4 }, { "Delete", 6 }, { "Set", 8 }, { "Get", 9 }, { "Get all alarms", 11 }, { "Get all alarms next", 12 },
 	{ "MIB upload", 13 }, { "MIB upload next", 14 }, { "MIB reset", 15 }, { "Alarm", 16 }, { "Attribute value change", 17 },
 	{ "AVC", 17 }, { "Test", 18 }, { "Synchronize time", 24 }, { "Reboot", 25 }, { "Get next", 26 }, { "Test result", 27 },
 	{ "Get current data", 28 }, { "Set table", 29 } };
-static const char *rt_act_name(int type)
-{
-	for (size_t i = 0; i < NELEM(RT_ACT); i++) if (RT_ACT[i].type == type) return RT_ACT[i].name;
-	return "?";
-}
 /* one header line of omci_trace's text (`#SEQ t=Ts down|up OLT>ONU tci=0xTCI <action> [request|response] class C (…) inst 0xI …
    [result R (…)] [mask 0xMMMM]`) -> r; 0 = not a message header */
 static int rt_parse(const char *l, struct rt_rec *r)
 {
 	char *e;
 	if (l[0] != '#' || !isdigit((unsigned char)l[1])) return 0;
-	memset(r, 0, sizeof *r); r->result = -1; r->mask = -1;
+	memset(r, 0, sizeof *r);
 	r->seq = strtol(l + 1, &e, 10);
 	if (strncmp(e, " t=", 3)) return 0;
 	r->t = strtol(e + 3, &e, 10);
@@ -4633,69 +4721,15 @@ static int rt_parse(const char *l, struct rt_rec *r)
 	const char *in = strstr(c, " inst 0x");
 	if (!in) return 0;
 	r->inst = (unsigned)strtoul(in + 8, &e, 16);
-	const char *rs = strstr(e, " result ");
-	if (rs && isdigit((unsigned char)rs[8])) { char *q; long v = strtol(rs + 8, &q, 10); if (*q == ' ' || !*q) r->result = (int)v; }
-	const char *mk = strstr(e, " mask 0x");
-	if (mk && r->down && isxdigit((unsigned char)mk[8])) r->mask = (int)strtoul(mk + 8, NULL, 16);
 	return 1;
 }
-static int rt_refused(int res) { return res == 4 || res == 5 || res == 9; }
-static const char *rt_answer(int res)
-{
-	return res == 4 ? "unknown_me" : res == 5 ? "unknown_instance" : res == 9 ? "attribute_failed" : res == -2 ? "repeated" : NULL;
-}
-/* one row of a count: (type, cls, mask, answer) + the newest restart it came before */
-struct rt_row { int type, mask, answer, sends; unsigned cls, inst; long n, ord, seq, t; };
-struct rt_run { long recs, first_seq, last_seq, first_t, last_t, restarts, messages, newest_seq, newest_t, ord, none_before,
-                no_trigger, segments; struct rt_row before[64], trig[64]; int nbefore, ntrig; };
-static void rt_count(struct rt_row *rows, int *n, int cap, const struct rt_rec *x, int answer, int sends, long ord)
-{
-	int i = 0;
-	while (i < *n && !(rows[i].type == x->type && rows[i].cls == x->cls && rows[i].mask == x->mask && rows[i].answer == answer)) i++;
-	if (i == *n) { if (*n == cap) return; memset(&rows[i], 0, sizeof rows[i]); (*n)++; rows[i].type = x->type; rows[i].cls = x->cls;
-	               rows[i].mask = x->mask; rows[i].answer = answer; }
-	rows[i].n++; rows[i].ord = ord; rows[i].seq = x->seq; rows[i].t = x->t; rows[i].inst = x->inst;
-	if (sends > rows[i].sends) rows[i].sends = sends;
-}
-/* a restart: cyc[0..n) are the records of its cycle (oldest first), r the reset */
-static void rt_cycle(struct rt_run *u, const struct rt_rec *cyc, int n, const struct rt_rec *r)
-{
-	long ord = ++u->ord;
-	u->restarts++; u->newest_seq = r->seq; u->newest_t = r->t;
-	int got_before = 0, got_trig = 0;
-	for (int j = n - 1; j >= 0 && (!got_before || !got_trig); j--) {
-		const struct rt_rec *x = &cyc[j];
-		if (!x->down || x->cls == 2) continue;                /* (never the MIB machinery itself) */
-		if (r->t - x->t > RT_TRIGGER_S) break;
-		if (!got_before) {                                     /* W946's reading: the newest request, whatever its answer */
-			int res = -1;
-			for (int k = j + 1; k < n; k++) if (!cyc[k].down && cyc[k].tci == x->tci && cyc[k].result >= 0) { res = cyc[k].result; break; }
-			rt_count(u->before, &u->nbefore, (int)NELEM(u->before), x, res, 0, ord);
-			got_before = 1;
-		}
-		if (!got_trig) {                                       /* the assistant's: refused 4/5/9, or the same TCI sent again */
-			int res = -1, sends = 0;
-			for (int k = 0; k < n; k++) {
-				if (!cyc[k].down && cyc[k].tci == x->tci && rt_refused(cyc[k].result)) res = cyc[k].result;
-				if (cyc[k].down && cyc[k].tci == x->tci && cyc[k].type == x->type && cyc[k].cls == x->cls && cyc[k].inst == x->inst) sends++;
-			}
-			if (res >= 0 || sends > 1) {
-				rt_count(u->trig, &u->ntrig, (int)NELEM(u->trig), x, res >= 0 ? res : -2, sends, ord);
-				got_trig = 1;
-			}
-		}
-	}
-	if (!got_before) u->none_before++;
-	if (!got_trig) u->no_trigger++;
-}
+struct rt_run { long recs, first_seq, last_seq, first_t, last_t, restarts, messages, newest_seq, newest_t, segments; };
 /* the whole omci_trace.log of one run */
 static void rt_scan(const char *path, struct rt_run *u)
 {
 	memset(u, 0, sizeof *u); u->first_seq = -1;
 	FILE *f = fopen(path, "re");
 	if (!f) return;
-	struct rt_rec *cyc = malloc(sizeof *cyc * RT_CYCLE_MAX); int n = 0;
-	if (!cyc) { fclose(f); return; }
 	char line[1024]; long last_seq = -1; int new_ring = 0, last_down_reset = 0;
 	u->segments = 1;
 	while (fgets(line, sizeof line, f)) {
@@ -4708,7 +4742,7 @@ static void rt_scan(const char *path, struct rt_run *u)
 		if (!rt_parse(line, &r)) continue;
 		if (last_seq >= 0 && r.seq <= last_seq) {
 			if (!new_ring) continue;                           /* read twice (an overlapping read): once */
-			n = 0; last_down_reset = 0; u->segments++;         /* a new ring: a new recording */
+			last_down_reset = 0; u->segments++;                /* a new ring: a new recording */
 		}
 		new_ring = 0; last_seq = r.seq;
 		if (u->first_seq < 0) { u->first_seq = r.seq; u->first_t = r.t; }
@@ -4718,40 +4752,16 @@ static void rt_scan(const char *path, struct rt_run *u)
 			last_down_reset = r.type == RT_MIB_RESET;
 			if (r.type == RT_MIB_RESET) {
 				u->messages++;
-				if (!burst) rt_cycle(u, cyc, n, &r);
-				n = 0;                                         /* the next cycle starts after this reset (a burst's too) */
-				continue;
+				if (!burst) { u->restarts++; u->newest_seq = r.seq; u->newest_t = r.t; }
 			}
 		}
-		if (n == RT_CYCLE_MAX) { memmove(cyc, cyc + RT_CYCLE_MAX / 2, sizeof *cyc * (RT_CYCLE_MAX / 2)); n = RT_CYCLE_MAX / 2; }
-		cyc[n++] = r;
 	}
-	free(cyc); fclose(f);
-}
-static int rt_by_ord(const void *a, const void *b) { long x = ((const struct rt_row *)a)->ord, y = ((const struct rt_row *)b)->ord; return (y > x) - (y < x); }
-/* (each line one sb_printf with its kind first: logger_guide_check reads a line's kind from the literal's first word) */
-static void rt_rows(struct sb *ix, int trig, struct rt_row *rows, int n)
-{
-	qsort(rows, (size_t)n, sizeof *rows, rt_by_ord);
-	for (int i = 0; i < n && i < RT_TOP; i++) {
-		const struct rt_row *w = &rows[i];
-		char mk[16] = "", an[48];
-		if (w->mask >= 0) snprintf(mk, sizeof mk, " mask=0x%04x", (unsigned)w->mask);
-		const char *a = rt_answer(w->answer);
-		if (w->answer == -2) snprintf(an, sizeof an, "repeated sends=%d", w->sends);
-		else if (w->answer < 0) snprintf(an, sizeof an, "none");
-		else snprintf(an, sizeof an, "%d%s%s", w->answer, a ? " " : "", a ? a : "");
-		if (trig) sb_printf(ix, "  trigger n=%ld action=%s class=%u inst=0x%04x%s answer=%s newest=#%ld t=%lds\n", w->n,
-		                    rt_act_name(w->type), w->cls, w->inst, mk, an, w->seq, w->t);
-		else sb_printf(ix, "  before n=%ld action=%s class=%u inst=0x%04x%s answer=%s newest=#%ld t=%lds\n", w->n,
-		               rt_act_name(w->type), w->cls, w->inst, mk, an, w->seq, w->t);
-	}
-	if (n > RT_TOP && trig) sb_printf(ix, "  trigger_more=%d (other keys, older)\n", n - RT_TOP);
-	if (n > RT_TOP && !trig) sb_printf(ix, "  before_more=%d (other keys, older)\n", n - RT_TOP);
+	fclose(f);
 }
 static void index_resets(struct sb *ix, const struct flist *files, const struct flist *dirs, const struct flist *excl, size_t skip)
 {
-	sb_puts(ix, "## mib resets (the OLT's MIB reset requests in each run's omci_trace.log; README.md section 9 explains the block)\n");
+	sb_puts(ix, "## mib resets (the OLT's MIB reset requests in each run's omci_trace.log; what made it restart: assist.json's "
+	            "omci.reset_loop finding; README.md section 9)\n");
 	for (int d = 0; d < dirs->n; d++) {
 		const char *dn = dirs->v[d];
 		if (excluded(excl, dn)) continue;
@@ -4759,22 +4769,14 @@ static void index_resets(struct sb *ix, const struct flist *files, const struct 
 		int have = 0;
 		for (int i = 0; i < files->n && !have; i++) have = !strcmp(files->v[i], p);
 		if (!have) continue;
-		struct rt_run *u = calloc(1, sizeof *u);
-		if (!u) continue;
-		rt_scan(p, u);
+		struct rt_run u;
+		rt_scan(p, &u);
 		char win[120] = "", rg[24] = "", nw[64] = "";
-		if (u->recs) snprintf(win, sizeof win, " seq=%ld-%ld t=%ld-%lds", u->first_seq, u->last_seq, u->first_t, u->last_t);
-		if (u->recs && u->segments > 1) snprintf(rg, sizeof rg, " rings=%ld", u->segments);
-		if (u->restarts) snprintf(nw, sizeof nw, " newest_restart=#%ld t=%lds", u->newest_seq, u->newest_t);
-		sb_printf(ix, "run %s records=%ld%s%s restarts=%ld reset_messages=%ld%s\n", dn + skip, u->recs, win, rg, u->restarts,
-		          u->messages, nw);
-		if (u->restarts) {
-			rt_rows(ix, 0, u->before, u->nbefore);
-			if (u->none_before) sb_printf(ix, "  before_none=%ld (no request within %d s before the restart, ME 2 aside)\n", u->none_before, RT_TRIGGER_S);
-			rt_rows(ix, 1, u->trig, u->ntrig);
-			if (u->no_trigger) sb_printf(ix, "  trigger_none=%ld (no refused or re-sent request within %d s before the restart)\n", u->no_trigger, RT_TRIGGER_S);
-		}
-		free(u);
+		if (u.recs) snprintf(win, sizeof win, " seq=%ld-%ld t=%ld-%lds", u.first_seq, u.last_seq, u.first_t, u.last_t);
+		if (u.recs && u.segments > 1) snprintf(rg, sizeof rg, " rings=%ld", u.segments);
+		if (u.restarts) snprintf(nw, sizeof nw, " newest_restart=#%ld t=%lds", u.newest_seq, u.newest_t);
+		sb_printf(ix, "run %s records=%ld%s%s restarts=%ld reset_messages=%ld%s\n", dn + skip, u.recs, win, rg, u.restarts,
+		          u.messages, nw);
 	}
 }
 
@@ -4907,6 +4909,115 @@ static int agent_doc(struct sb *out)
 	         O.personal ? "personal fields KEPT (user consent): old and new values in" : "personal fields stripped, no consent: no old or new value", bl);
 	return 0;
 }
+/* ---- TASKS #701 (W1097): omci_ngd's frozen drop records (drops.json, STATUS_SCHEMA §40) at the archive root, read at PACK time —
+ * whatever the slow tier and however long ago the drop was: each record (an exit from O5 or a host-link drop; the PLOAM messages
+ * both ways, alarms, link events, the OMCI headers and the 5-s / minute samples from 60 s before to 120 s after, wall-clock
+ * stamped) is kept apart from every ring by omci_ngd itself (its newest 4), so this one file is the evidence of a drop the
+ * snapshots' rotation (~10 min of 5-s ticks) and the rings lost long ago. Through the stripper (tool `drops`: every field
+ * diagnostic — no serial, ident or credential is ever copied into a record — so both consent modes keep it whole; a key the schema
+ * does not name is dropped), credentials blanked by json_blank like every omci-ng document. One file read, no process. The slow
+ * tick does not collect it (OMNG_SKIP): ONE way. Missing or refused = no member and one INDEX.txt `drops=` line saying why;
+ * status `pack_drops` says whether the last pack holds it. Its own cap: DROPS_MAX (omci_ngd's NGD_DROP_JSON_CAP is 320 KiB). */
+#define DROPS_NAME "drops.json"
+#define DROPS_MAX (384 * 1024)
+static char dr_note[240];
+static int drops_doc(struct sb *out)
+{
+	dr_note[0] = 0;
+	if (!omng_dir || !*omng_dir) { snprintf(dr_note, sizeof dr_note, "not collected: off (--omci-ng-dir '')"); return -1; }
+	if (stop_flag) { snprintf(dr_note, sizeof dr_note, "not collected: the logger is stopping"); return -1; }
+	char path[400], why[200]; struct sb raw = { 0 }, o = { 0 };
+	snprintf(path, sizeof path, "%s/%s", omng_dir, DROPS_NAME);
+	PW_DOING("pack: drops");
+	struct stat fs_;
+	int rc = 0;
+	if (stat(path, &fs_)) { snprintf(why, sizeof why, "no %s (omci_ngd not running, or one older than the drop recorder)", path); rc = -1; }
+	else if (sb_file_max(&raw, path, DROPS_MAX)) { snprintf(why, sizeof why, "%s is larger than %d bytes", path, DROPS_MAX); rc = -1; }
+	if (!rc) rc = strip_doc("drops", raw.s ? raw.s : "", raw.n, &o, DROPS_MAX, why, sizeof why);
+	free(raw.s);
+	if (!rc && (o.n < 3 || o.s[0] != '{' || o.s[o.n - 1] != '\n' || o.s[o.n - 2] != '}' || memchr(o.s, '\n', o.n) != o.s + o.n - 1)) {
+		snprintf(why, sizeof why, "the stripper printed something that is not one JSON object line"); rc = -1;
+	}
+	long bl = 0;
+	if (!rc && json_blank(o.s, o.n, out, &bl)) { snprintf(why, sizeof why, "the stripper's output does not parse as JSON"); rc = -1; out->n = 0; }
+	free(o.s);
+	if (rc) { snprintf(dr_note, sizeof dr_note, "not collected: %s", why); return -1; }
+	sb_puts(out, "\n");
+	{   /* how many records, for INDEX.txt (the document's own count) */
+		const char *k = strstr(out->s, "\"recorded\":");
+		long nrec = k ? strtol(k + 11, NULL, 10) : -1;
+		snprintf(dr_note, sizeof dr_note, "%s bytes=%zu recorded=%ld (tool drops; every field diagnostic: the same in both consent modes)",
+		         DROPS_NAME, out->n, nrec);
+	}
+	return 0;
+}
+/* ---- TASKS #711 (W1115): the stick's SPI flash part (flash_health.json, STATUS_SCHEMA §23) at the archive root — which part this
+ * module carries and whether the kernel's quad-read set-up (kernel patch 918, DEVIATIONS F-SPICLK) has been measured on it. It is
+ * read ONCE per logger process: the first pack runs `omng flash_health --json --scan none` (the part's status registers and unique
+ * ID through the kernel's read-only debugfs door: a few command streams, no ECC scan) and every later pack reuses that document
+ * (the part does not change while the module runs). Until W1115 the part reached a report only in BUILD.txt's spi-nor section,
+ * which a pack made before BUILD.txt exists (the first minute, a LuCI download right after a start) lacks, and in the kernel's
+ * boot probe line, which a long uptime rotates out of the log — a report then named no part at all. Through the stripper (tool
+ * flash_health: `unique_id`, the part's factory ID, is personal — dropped without consent, kept with it; every other field is
+ * diagnostic), then json_blank like every omci-ng document (with consent a 128-bit ID is 32 hex digits and is blanked by its >= 32-hex
+ * rule; a 64-bit one stays). Exit 1 (a part without internal ECC, the W25Q128) still prints the whole document: kept. Not run on the
+ * stop path (its budget is the stop's) unless already read. Missing or refused = no member and one INDEX.txt `flash=` line saying
+ * why; collected = the line names the part and its JEDEC ID. */
+#define FLASH_NAME "flash_health.json"
+#define FLASH_MAX (32 * 1024)                                  /* omng flash_health's own output buffer (flash_health.c out[]) */
+static const char *fh_path = OMNG_PROGRAM_PATH;                 /* omng (--selftest: a fake, or '' = none) */
+static int fh_ms = 15000;
+static long fh_runs;
+static char fh_note[240];
+static struct sb fh_cache;                                     /* the stripped, blanked document of this process's first read */
+static int fh_cache_mode = -1;                                 /* the consent mode it was stripped for (-1 = none yet) */
+static void fh_field(const char *doc, const char *key, char *v, size_t vn)   /* "key":"value" of the stripped one-line document */
+{
+	char k[40]; snprintf(k, sizeof k, "\"%s\":", key);
+	const char *p = strstr(doc, k);
+	v[0] = 0;
+	if (!p) { snprintf(v, vn, "?"); return; }
+	p += strlen(k);
+	if (*p != '"') { snprintf(v, vn, "%.*s", (int)strcspn(p, ",}"), p); return; }   /* null / true / false */
+	p++;
+	size_t i = 0;
+	while (*p && *p != '"' && i + 1 < vn) { if (isalnum((unsigned char)*p) || *p == '_' || *p == '-' || *p == '.') v[i++] = *p; p++; }
+	v[i] = 0;
+}
+static int flash_doc(struct sb *out)
+{
+	if (fh_cache_mode == O.personal && fh_cache.s) { sb_add(out, fh_cache.s, fh_cache.n); return 0; }   /* once per process */
+	fh_note[0] = 0;
+	if (!fh_path || !*fh_path) { snprintf(fh_note, sizeof fh_note, "not collected: no flash_health program"); return -1; }
+	if (stop_flag) { snprintf(fh_note, sizeof fh_note, "not collected: the logger is stopping"); return -1; }
+	char *argv[] = { (char *)fh_path, "flash_health", "--json", "--scan", "none", NULL }, why[200]; int to = 0;
+	struct sb raw = { 0 }, o = { 0 };
+	fh_runs++;
+	PW_DOING("pack: flash part");
+	int rc = run_capture(argv, &raw, FLASH_MAX, fh_ms, &to, why, sizeof why, "omng flash_health");
+	if (rc && run_spawn_err == ENOENT) snprintf(why, sizeof why, "omng is not installed (%s)", fh_path);
+	else if (rc && run_exit == 1 && raw.n) rc = 0;              /* exit 1 = the door is absent or the part has no ECC: the document is whole */
+	if (!rc) rc = strip_doc("flash_health", raw.s ? raw.s : "", raw.n, &o, FLASH_MAX, why, sizeof why);
+	free(raw.s);
+	if (!rc && (o.n < 3 || o.s[0] != '{' || o.s[o.n - 1] != '\n' || o.s[o.n - 2] != '}' || memchr(o.s, '\n', o.n) != o.s + o.n - 1)) {
+		snprintf(why, sizeof why, "the stripper printed something that is not one JSON object line"); rc = -1;
+	}
+	long bl = 0;
+	struct sb b = { 0 };
+	if (!rc && json_blank(o.s, o.n, &b, &bl)) { snprintf(why, sizeof why, "the stripper's output does not parse as JSON"); rc = -1; }
+	free(o.s);
+	if (rc) { free(b.s); snprintf(fh_note, sizeof fh_note, "not collected: %s", why); return -1; }
+	sb_puts(&b, "\n");
+	char part[40], jedec[40], sysp[40], sup[8];
+	fh_field(b.s, "part", part, sizeof part); fh_field(b.s, "jedec", jedec, sizeof jedec);
+	fh_field(b.s, "sysfs_part", sysp, sizeof sysp); fh_field(b.s, "supported", sup, sizeof sup);
+	snprintf(fh_note, sizeof fh_note, "%s bytes=%zu part=%s jedec=%s sysfs_part=%s ecc_supported=%s (tool flash_health, read once per run; %s)",
+	         FLASH_NAME, b.n, part, jedec, sysp, sup,
+	         O.personal ? "the part's unique ID kept (user consent) unless 32+ hex digits" : "the part's unique ID stripped, no consent");
+	free(fh_cache.s); fh_cache = b; fh_cache_mode = O.personal;
+	sb_add(out, fh_cache.s, fh_cache.n);
+	return 0;
+}
 static void index_build(struct sb *ix, const struct flist *files, const struct flist *dirs, const struct flist *excl, size_t skip)
 {
 	char ts[32], v[256]; utc_now(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ");
@@ -5010,7 +5121,9 @@ static void index_build(struct sb *ix, const struct flist *files, const struct f
 	sb_printf(ix, "assist=%s\n", as_note[0] ? as_note : "not collected");   /* W948: the Connection assistant's document */
 	sb_printf(ix, "service_map=%s\n", sm_note[0] ? sm_note : "not collected");   /* TASKS #672: omcid's Service Map */
 	sb_printf(ix, "agent=%s\n", ag_note[0] ? ag_note : "not collected");          /* W1002: the agent API's experiments */
-	index_resets(ix, files, dirs, excl, skip);                 /* W948: each MIB reset and the request right before it */
+	sb_printf(ix, "drops=%s\n", dr_note[0] ? dr_note : "not collected");          /* TASKS #701: the frozen drop records */
+	sb_printf(ix, "flash=%s\n", fh_note[0] ? fh_note : "not collected");         /* TASKS #711: the stick's SPI flash part */
+	index_resets(ix, files, dirs, excl, skip);                 /* W948: the OLT's MIB resets per run (the cause: assist.json) */
 	pd_mask(ix);
 }
 /* ---- the archive as SEGMENTS (W712 P6, r626). The tar stream is unchanged — README.md, INDEX.txt, the directories, every file
@@ -5345,18 +5458,22 @@ static int pack_tree(void)
 			if (b && run_dir_name(b + 1) && strcmp(dirs.v[i], run_dir) && run_is_personal(dirs.v[i])) fl_add(&excl, dirs.v[i]);
 		}
 	struct sb head = { 0 }, *z = &head;                       /* the archive's head: README.md, INDEX.txt, the directories */
-	int has_ag = 0;
+	int has_ag = 0, has_dr = 0;
 	{   /* W693: the reader's guide and the index first, at the archive root */
-		struct sb g = { 0 }, ix = { 0 }, as = { 0 }, sm = { 0 }, ag = { 0 };
+		struct sb g = { 0 }, ix = { 0 }, as = { 0 }, sm = { 0 }, ag = { 0 }, dr = { 0 }, fh = { 0 };
 		int has_as = !assist_doc(&as);                         /* W948: first, so INDEX.txt can say what became of it */
 		int has_sm = !svcmap_doc(&sm);                         /* TASKS #672: the Service Map, likewise */
 		has_ag = !agent_doc(&ag);                              /* W1002: the agent API's experiments, likewise */
+		has_dr = !drops_doc(&dr);                              /* TASKS #701: the frozen drop records, likewise */
+		int has_fh = !flash_doc(&fh);                          /* TASKS #711: the flash part (read once per run), likewise */
 		guide_text(&g); tar_mem(z, GUIDE_NAME, g.s, g.n);
 		index_build(&ix, &files, &dirs, &excl, skip); tar_mem(z, INDEX_NAME, ix.s ? ix.s : "", ix.n);
 		if (has_as) { pd_mask(&as); tar_mem(z, ASSIST_NAME, as.s, as.n); }
 		if (has_sm) { pd_mask(&sm); tar_mem(z, SVCMAP_NAME, sm.s, sm.n); }
 		if (has_ag) { pd_mask(&ag); tar_mem(z, AGENT_NAME, ag.s, ag.n); }
-		free(g.s); free(ix.s); free(as.s); free(sm.s); free(ag.s);
+		if (has_dr) { pd_mask(&dr); tar_mem(z, DROPS_NAME, dr.s, dr.n); }
+		if (has_fh) { pd_mask(&fh); tar_mem(z, FLASH_NAME, fh.s, fh.n); }
+		free(g.s); free(ix.s); free(as.s); free(sm.s); free(ag.s); free(dr.s); free(fh.s);
 	}
 	for (int i = 0; i < dirs.n; i++) if (!excluded(&excl, dirs.v[i]) && !stat(dirs.v[i], &st)) { char h[512]; snprintf(name, sizeof name, "%s/", dirs.v[i] + skip); tar_header(h, name, &st, '5'); sb_add(z, h, 512); }
 	static const char zeros[1024];
@@ -5416,6 +5533,7 @@ static int pack_tree(void)
 		if (!stat(O.pack, &st)) R.pack_kb = (long)((st.st_size + 1023) / 1024);
 		R.pack_up = uptime_s(); R.pack_seq++; R.pack_fail = 0;
 		R.pack_agent = has_ag;
+		R.pack_drops = has_dr;
 	}
 	free(g); free(head.s);
 	fl_free(&files); fl_free(&dirs); fl_free(&excl);
@@ -6052,8 +6170,9 @@ static void st_omng(void)
 	st(m.s && c.s && !strstr(m.s, "ZZPWPERSONAL6") && !strstr(c.s, "ZZPWPERSONAL6") && !strstr(c.s, "ZZPWPERSONAL7") && strstr(m.s, "5 file(s)")
 	   && !strstr(m.s, "ZZPWTRACERING") && !strstr(c.s, "ZZPWTRACERING") && !strstr(m.s, "ZZPWTRACELOG") && !strstr(c.s, "ZZPWTRACELOG"),
 	   "omci-ng: only *.json is collected (not a *.tmp write in progress, the internal `state` file, nor the recordings `trace` / `omci.log`)");
-	st(omng_skip("mib.json") && omng_skip("agent.json") && !omng_skip("live_slow.json") && !omng_skip("monitor.json"),
-	   "omci-ng: mib.json is left to emit_mib and agent.json to the pack (OMNG_SKIP), and nothing else is skipped");
+	st(omng_skip("mib.json") && omng_skip("agent.json") && omng_skip("drops.json") && !omng_skip("live_slow.json") &&
+	   !omng_skip("monitor.json"),
+	   "omci-ng: mib.json is left to emit_mib, agent.json and drops.json to the pack (OMNG_SKIP), and nothing else is skipped");
 	st(omng_tool("live_now.json") && !strcmp(omng_tool("live_now.json"), "live") && omng_tool("live_inv.json") &&
 	   !strcmp(omng_tool("live_inv.json"), "live_inv"),
 	   "omci-ng: live_now.json / live_inv.json map to their schema tools");
@@ -6696,6 +6815,37 @@ static void st_cred(void)
 			   "omci-mib consent OFF: a personal 32- / 40-hex raw is blanked (no consent: the exemption covers diagnostic values only); diagnostic hex kept");
 		}
 		free(S); free(L);
+		{   /* TASKS #706 (W1126): mib.log ENDS with the newest collection — one that does not fit drops the OLDEST whole ones (the
+			   jpatriarca r674 shape: 1, 2 written, 3 too big, 5 appended after the "full" line, 12 lost to the snapshot); one
+			   larger than the bound alone stays in its snapshot and leaves mib.log as it was */
+			int scap = O.cap_kb; O.cap_kb = 8;                       /* delta_log_max() = 1024 bytes */
+			unlink(lg); mib_drop_run[0] = 0;
+			char body[600]; int okp = 1;
+			for (int c = 1; c <= 4; c++) {
+				int bn = snprintf(body, sizeof body, "# omci-mib: collection %d at tick %d (x)\n{\"c\":\"COLL%d", c, c * 10, c);
+				memset(body + bn, 'g' + c, 300); body[bn + 300] = 0; strcat(body, "\"}\n");
+				okp &= mib_log_put(c * 10, body, strlen(body));
+				if (c == 3) {                                            /* only the OLDEST goes: 2 and 3 fit after one line */
+					char *M3 = st_slurp(lg);
+					okp &= M3 && !strstr(M3, "COLL1") && strstr(M3, "COLL2") && strstr(M3, "COLL3") && strstr(M3, "# mib.log: 1 older") == M3;
+					free(M3);
+				}
+			}
+			char *M = st_slurp(lg); struct stat ms; long msz = stat(lg, &ms) ? -1 : (long)ms.st_size;
+			const char *c4 = M ? strstr(M, "COLL4") : NULL;
+			st(okp && M && c4 && !strstr(M, "COLL1") && !strstr(M, "COLL2") && strstr(M, "COLL3")
+			   && strstr(M, "# mib.log: 2 older collection(s) dropped to keep the newest within 1024 bytes") == M
+			   && msz > 0 && msz <= 1024 && strstr(M, "# pon_watch tick=30 uptime=") && M[msz - 1] == '\n'
+			   && !strstr(c4 + 5, "COLL"),
+			   "omci-mib #706: mib.log keeps the NEWEST collection — 4 collections of ~375 B in a 1024 B mib.log: at the 3rd only the oldest "
+			   "goes, at the 4th the 2nd too (whole, one line says how many), the file ends with 4 and stays within the bound");
+			char big[1400]; memset(big, 'z', sizeof big - 1); big[sizeof big - 1] = 0; memcpy(big, "# omci-mib: collection 5 at tick 50 (x)\n", 40);
+			int rb = mib_log_put(50, big, strlen(big));
+			char *M2 = st_slurp(lg);
+			st(!rb && M && M2 && !strcmp(M, M2), "omci-mib #706: a collection larger than mib.log's bound by itself is refused (it stays in its snapshot) and mib.log is unchanged");
+			free(M); free(M2);
+			O.cap_kb = scap; unlink(lg); mib_drop_run[0] = 0;
+		}
 		{   /* W760: omci_mib --build deferred (exit 5: mib.state says omcid's MIB was reset < 15 s ago) is retried next slow tick */
 			char dk[96]; snprintf(dk, sizeof dk, "%s", mib_done_key);
 			long nb = mib_builds;
@@ -8156,9 +8306,9 @@ static void st_w881(void)
 	snprintf(path, sizeof path, "rm -rf '%s'", td); if (system(path)) { /* best effort */ }
 }
 /* ---- W948: INDEX.txt's `## mib resets` block. One run's omci_trace.log shaped like Micallan's line (W946): before each restart
-   the OLT reads ME 350 (answered 4) and then ONU2-G's OMCC version (answered 0); a reset the OLT sends twice in a row; a cycle
-   whose read is re-sent with its TCI (the mock case); a cycle with only ME 2 messages within 30 s; an overlapping read (records
-   repeated); a ring re-created (sequence numbers back to 1). */
+   the OLT reads ME 350 (answered 4) and then ONU2-G's OMCC version (answered 0); a reset the OLT sends twice in a row; an
+   overlapping read (records repeated); a ring re-created (sequence numbers back to 1). The block counts; it attributes nothing
+   (TASKS #697 / #701: the cause is the Connection assistant's finding, assist.json). */
 static void st_lines(struct sb *b, const char *const *l) { for (; *l; l++) { sb_puts(b, *l); sb_puts(b, "\n"); } }
 static void st_resets(void)
 {
@@ -8228,18 +8378,9 @@ static void st_resets(void)
 	snprintf(want, sizeof want, "run pon_watch/%s records=31 seq=100-3 t=98-401s rings=2 restarts=5 reset_messages=6 newest_restart=#3 t=401s\n", A);
 	st(strstr(blk, want) != NULL,
 	   "mib resets: one line per run — records counted once (an overlapping read), its window, a re-created ring, 5 restarts of 6 reset messages (a reset sent twice in a row is ONE restart)");
-	st(strstr(blk, "  before n=3 action=Get class=257 inst=0x0000 mask=0x4000 answer=0 newest=#121 t=200s\n") &&
-	   strstr(blk, "  before n=1 action=Get class=7 inst=0x0001 mask=0xf000 answer=0 newest=#1 t=400s\n") &&
-	   strstr(blk, "before n=1 action=Get class=7") < strstr(blk, "before n=3 action=Get class=257"),
-	   "mib resets: `before` = the newest request before each restart WHATEVER its answer (ONU2-G's OMCC read answered 0, W946), counted per key, newest first");
-	st(strstr(blk, "  before_none=1 ") != NULL,
-	   "mib resets: a restart with only ME 2 messages within 30 s before it has no `before` request (the MIB machinery and older requests never count)");
-	st(strstr(blk, "  trigger n=2 action=Get class=350 inst=0x0000 mask=0x0200 answer=4 unknown_me newest=#112 t=150s\n") &&
-	   strstr(blk, "  trigger n=1 action=Get class=351 inst=0x0000 mask=0x0008 answer=repeated sends=2 newest=#119 t=200s\n") &&
-	   strstr(blk, "class=351") < strstr(blk, "trigger n=2"),
-	   "mib resets: `trigger` = the Connection assistant's rule — the newest request refused 4/5/9, or re-sent with its TCI (repeated), never a request answered 0");
-	st(strstr(blk, "  trigger_none=2 ") != NULL,
-	   "mib resets: a restart with no refused or re-sent request within 30 s is counted as trigger_none (a refusal 41 s before it is not its trigger)");
+	st(strstr(blk, "what made it restart: assist.json's omci.reset_loop finding") && !strstr(blk, "\n  before") &&
+	   !strstr(blk, "\n  trigger"),
+	   "mib resets: the block counts restarts and attributes none — its header points to the assistant's omci.reset_loop finding (one rule, one place)");
 	free(ix); free(z.s);
 	O.dir = sd; O.pack = sp; O.guide = sg; O.status = ss; O.personal = spers;
 	snprintf(p, sizeof p, "rm -rf '%s'", td); if (system(p)) { /* best effort */ }
@@ -8357,6 +8498,135 @@ static void st_agentdoc(void)
 	snprintf(p, sizeof p, "rm -rf '%s'", td); if (system(p)) { /* best effort */ }
 }
 
+/* ---- TASKS #701 (W1097): drops.json — omci_ngd's frozen drop records read at PACK time into the archive root through the stripper
+ * (tool drops): present whatever the slow tier and in BOTH consent modes whole (every field diagnostic), a key the schema does not
+ * name dropped, pack_drops says so; a missing file = no member, one INDEX line, pack_drops 0 */
+static void st_drops(void)
+{
+	char tmpl[] = "/tmp/pon_watch_drops_selftest.XXXXXX", p[700], tree[400], pk[600], guide[600], sch[600], ng[600], doc[700];
+	const char *td = mkdtemp(tmpl);
+	if (!td) { st(0, "drops: cannot create a selftest directory under /tmp (BROKEN PROBE)"); return; }
+	const char *sd = O.dir, *sp = O.pack, *sg = O.guide, *ss = O.status, *sas = as_path, *ssch = strip_schema, *sng = omng_dir;
+	int spers = O.personal;
+	snprintf(tree, sizeof tree, "%s/pon_watch", td); mkdir(tree, 0755);
+	snprintf(ng, sizeof ng, "%s/omci-ng", td); mkdir(ng, 0755);
+	snprintf(pk, sizeof pk, "%s/r.tgz", td); snprintf(guide, sizeof guide, "%s/guide.md", td); st_put(guide, "G\n");
+	snprintf(p, sizeof p, "%s/20261104T100000Z-0000cdcd", tree); mkdir(p, 0755);
+	snprintf(p, sizeof p, "%s/20261104T100000Z-0000cdcd/0000.txt", tree); st_put(p, "HEALTH PLOAM=5\n");
+	snprintf(sch, sizeof sch, "%s/schema.json", td);
+	st_put(sch, "{\"envelope\": {\"schema\": \"str|diagnostic\", \"tool\": \"str|diagnostic\"}, \"tools\": {\"drops\": {"
+	            " \"recorded\": \"int|diagnostic\", \"records\": [\"list\", {\"id\": \"int|diagnostic\", \"trigger\": \"str|diagnostic\","
+	            " \"wall\": \"str?|diagnostic\", \"ploam\": [\"list\", {\"name\": \"str|diagnostic\", \"info\": \"str|diagnostic\","
+	            " \"maker\": \"str?|diagnostic\"}, null]}, null]}}}\n");
+	snprintf(doc, sizeof doc, "%s/drops.json", ng);
+	st_put(doc, "{\"schema\":\"omci-ng/1\",\"tool\":\"drops\",\"drops\":{\"recorded\":1,\"records\":[{\"id\":1,\"trigger\":\"o5_exit\","
+	            "\"wall\":\"2026-11-03T13:28:47.452Z\",\"ploam\":[{\"name\":\"Deactivate_ONU-ID\",\"info\":\"\",\"maker\":null},"
+	            "{\"name\":\"Assign_ONU-ID\",\"info\":\"assign=14 target=other\",\"maker\":\"ZTEG\"}]}],\"zz_unknown\":\"ZZDRUNKNOWN\"}}\n");
+	O.dir = tree; O.pack = pk; O.guide = guide; O.status = ""; pw_daemon = 0; run_dir[0] = 0;
+	as_path = ""; strip_schema = sch; omng_dir = ng;
+	omng_strip_schema_free(sc_cur); sc_cur = NULL; sc_have = 0;
+	struct sb z = { 0 }; struct st_member m[32]; int n; size_t al = 0, il = 0; const char *at, *it;
+	for (int pers = 0; pers < 2; pers++) {
+		O.personal = pers; n = -1; R.pack_drops = -1;
+		if (!pack()) n = st_untar(pk, &z, m, 32);
+		at = n > 0 ? st_member_text(&z, m, n, DROPS_NAME, &al) : NULL;
+		it = n > 0 ? st_member_text(&z, m, n, INDEX_NAME, &il) : NULL;
+		char *a = at ? strndup(at, al) : strdup(""), *ix = it ? strndup(it, il) : strdup("");
+		st(strstr(a, "\"trigger\":\"o5_exit\"") && strstr(a, "\"wall\":\"2026-11-03T13:28:47.452Z\"") &&
+		   strstr(a, "\"name\":\"Deactivate_ONU-ID\"") && strstr(a, "\"info\":\"assign=14 target=other\",\"maker\":\"ZTEG\"") &&
+		   !strstr(a, "ZZDRUNKNOWN") && strstr(ix, "\ndrops=drops.json bytes=") && strstr(ix, " recorded=1 ") && R.pack_drops == 1,
+		   pers ? "drops: consent ON — drops.json at the archive root, whole; INDEX.txt says so; status pack_drops 1"
+		        : "drops: consent OFF — drops.json at the archive root whatever the slow tier, whole (the cause, target, maker code, "
+		          "wall time), an unknown key dropped; INDEX.txt says so; status pack_drops 1");
+		free(a); free(ix); free(z.s); memset(&z, 0, sizeof z);
+	}
+	O.personal = 0;
+	unlink(doc); n = -1;
+	if (!pack()) n = st_untar(pk, &z, m, 32);
+	it = n > 0 ? st_member_text(&z, m, n, INDEX_NAME, &il) : NULL;
+	{ char *ix = it ? strndup(it, il) : strdup("");
+	  st(n > 0 && !st_member_text(&z, m, n, DROPS_NAME, &al) && strstr(ix, "\ndrops=not collected: no ") && R.pack_drops == 0,
+	     "drops: no drops.json = no member, one INDEX.txt line saying why, status pack_drops 0; the pack still succeeds");
+	  free(ix); free(z.s); memset(&z, 0, sizeof z); }
+	R.pack_drops = -1;
+	as_path = sas; strip_schema = ssch; omng_dir = sng; omng_strip_schema_free(sc_cur); sc_cur = NULL; sc_have = 0;
+	O.dir = sd; O.pack = sp; O.guide = sg; O.status = ss; O.personal = spers;
+	snprintf(p, sizeof p, "rm -rf '%s'", td); if (system(p)) { /* best effort */ }
+}
+
+/* ---- TASKS #711 (W1115): flash_health.json — the stick's SPI flash part, `omng flash_health --json --scan none` run ONCE per process
+ * (the first pack; later packs reuse it), through the stripper (tool flash_health): consent OFF drops the part's unique ID, consent ON
+ * keeps it, an unknown key goes in both; exit 1 (a part without ECC) still collected; INDEX.txt names the part and its JEDEC ID; a
+ * program that is missing = no member and one INDEX line; not started on the stop path */
+static void fh_reset(void) { free(fh_cache.s); memset(&fh_cache, 0, sizeof fh_cache); fh_cache_mode = -1; fh_note[0] = 0; }
+static void st_flash(void)
+{
+	char tmpl[] = "/tmp/pon_watch_flash_selftest.XXXXXX", p[700], tree[400], pk[600], guide[600], sch[600], fake[600], argl[600];
+	const char *td = mkdtemp(tmpl);
+	if (!td) { st(0, "flash: cannot create a selftest directory under /tmp (BROKEN PROBE)"); return; }
+	const char *sd = O.dir, *sp = O.pack, *sg = O.guide, *ss = O.status, *sas = as_path, *ssch = strip_schema, *sng = omng_dir, *sfh = fh_path;
+	int spers = O.personal;
+	snprintf(tree, sizeof tree, "%s/pon_watch", td); mkdir(tree, 0755);
+	snprintf(pk, sizeof pk, "%s/r.tgz", td); snprintf(guide, sizeof guide, "%s/guide.md", td); st_put(guide, "G\n");
+	snprintf(p, sizeof p, "%s/20261105T100000Z-0000fefe", tree); mkdir(p, 0755);
+	snprintf(p, sizeof p, "%s/20261105T100000Z-0000fefe/0000.txt", tree); st_put(p, "HEALTH PLOAM=5\n");
+	snprintf(sch, sizeof sch, "%s/schema.json", td);
+	st_put(sch, "{\"envelope\": {\"schema\": \"str|diagnostic\", \"tool\": \"str|diagnostic\"}, \"tools\": {\"flash_health\": {"
+	            " \"version\": \"int|diagnostic\", \"supported\": \"bool|diagnostic\", \"part\": \"str?|diagnostic\", \"jedec\": \"str?|diagnostic\","
+	            " \"sysfs_part\": \"str?|diagnostic\", \"unique_id\": \"str?|personal\", \"unique_id_bits\": \"int?|diagnostic\"}}}\n");
+	snprintf(fake, sizeof fake, "%s/omng", td); snprintf(argl, sizeof argl, "%s/argv.log", td);
+	char sh[1400]; snprintf(sh, sizeof sh, "#!/bin/sh\necho \"$*\" >> '%s'\n"
+	         "echo '{\"schema\":\"omci-ng/1\",\"tool\":\"flash_health\",\"flash_health\":{\"version\":1,\"supported\":false,\"part\":\"w25q128\","
+	         "\"jedec\":\"ef4018\",\"sysfs_part\":\"w25q128\",\"unique_id\":\"0123456789abcdef\",\"unique_id_bits\":64,\"zz_unknown\":\"ZZFHUNKNOWN\"}}'\n"
+	         "exit 1\n", argl);
+	st_put(fake, sh); chmod(fake, 0755);
+	O.dir = tree; O.pack = pk; O.guide = guide; O.status = ""; pw_daemon = 0; run_dir[0] = 0;
+	as_path = ""; strip_schema = sch; omng_dir = ""; fh_path = fake; fh_reset();
+	omng_strip_schema_free(sc_cur); sc_cur = NULL; sc_have = 0;
+	struct sb z = { 0 }; struct st_member m[32]; int n; size_t al = 0, il = 0; const char *at, *it;
+	long r0 = fh_runs;
+	char first[2][400] = { "", "" };
+	for (int pass = 0; pass < 3; pass++) {                    /* consent OFF, OFF again (the cache), ON */
+		int pers = pass == 2;
+		O.personal = pers; n = -1;
+		if (!pack()) n = st_untar(pk, &z, m, 32);
+		at = n > 0 ? st_member_text(&z, m, n, FLASH_NAME, &al) : NULL;
+		it = n > 0 ? st_member_text(&z, m, n, INDEX_NAME, &il) : NULL;
+		char *a = at ? strndup(at, al) : strdup(""), *ix = it ? strndup(it, il) : strdup("");
+		int base = strstr(a, "\"part\":\"w25q128\"") && strstr(a, "\"jedec\":\"ef4018\"") && !strstr(a, "ZZFHUNKNOWN")
+		           && strstr(ix, "\nflash=flash_health.json bytes=") && strstr(ix, " part=w25q128 jedec=ef4018 sysfs_part=w25q128 ecc_supported=false ");
+		if (pass < 2) snprintf(first[pass], sizeof first[pass], "%s", a);
+		if (pass == 0)
+			st(base && !strstr(a, "0123456789abcdef") && strstr(ix, "unique ID stripped, no consent"),
+			   "flash: consent OFF — flash_health.json at the archive root (part, JEDEC ID; exit 1 of a part without ECC still collected), "
+			   "the part's unique ID and an unknown key dropped; INDEX.txt names the part");
+		else if (pass == 1)
+			st(base && fh_runs - r0 == 1 && !strcmp(first[0], first[1]),
+			   "flash: read once per run — a second pack reuses the first document (omng flash_health ran once)");
+		else
+			st(base && strstr(a, "\"unique_id\":\"0123456789abcdef\"") && fh_runs - r0 == 2,
+			   "flash: consent ON — the part's unique ID kept (personal, the stripper's --keep-personal), still no unknown key");
+		free(a); free(ix); free(z.s); memset(&z, 0, sizeof z);
+	}
+	struct sb args = { 0 }; sb_file(&args, argl);
+	st(args.s && !strcmp(args.s, "flash_health --json --scan none\nflash_health --json --scan none\n"),
+	   "flash: run as `omng flash_health --json --scan none` (the registers only, no ECC scan), once per consent mode");
+	free(args.s);
+	O.personal = 0; fh_reset(); fh_path = "/nonexistent-selftest/omng"; n = -1;
+	if (!pack()) n = st_untar(pk, &z, m, 32);
+	it = n > 0 ? st_member_text(&z, m, n, INDEX_NAME, &il) : NULL;
+	{ char *ix = it ? strndup(it, il) : strdup("");
+	  st(n > 0 && !st_member_text(&z, m, n, FLASH_NAME, &al) && strstr(ix, "\nflash=not collected: omng is not installed"),
+	     "flash: no omng = no flash_health.json, one INDEX.txt line saying why; the pack still succeeds");
+	  free(ix); free(z.s); memset(&z, 0, sizeof z); }
+	{ struct sb o = { 0 }; fh_reset(); fh_path = fake; stop_flag = 1; long r1 = fh_runs; int rc = flash_doc(&o); stop_flag = 0;
+	  st(rc && fh_runs == r1 && strstr(fh_note, "the logger is stopping"), "flash: not started on the stop path (the pack's budget is the stop's)");
+	  free(o.s); }
+	fh_reset();
+	as_path = sas; strip_schema = ssch; omng_dir = sng; fh_path = sfh; omng_strip_schema_free(sc_cur); sc_cur = NULL; sc_have = 0;
+	O.dir = sd; O.pack = sp; O.guide = sg; O.status = ss; O.personal = spers;
+	snprintf(p, sizeof p, "rm -rf '%s'", td); if (system(p)) { /* best effort */ }
+}
 static void st_assist(void)
 {
 	char tmpl[] = "/tmp/pon_watch_assist_selftest.XXXXXX", p[700], tree[400], pk[600], guide[600], fake[600], argl[600], sch[600], mode[600];
@@ -8431,6 +8701,7 @@ static void st_assist(void)
 static int selftest(void)
 {
 	struct plan p = { 0 };
+	fh_path = "";                                     /* TASKS #711: no host omng in a pack — st_flash() runs its own fake */
 	st_fd_scan(1, NULL);                              /* W1012: what the selftest inherited is not the logger's (the audit skips it) */
 	st(plan_parse(&p, BUILTIN_PLAN, "built-in", stderr) == 0, "the built-in plan parses");
 	st(plan_validate(&p, stderr) == 0, "the built-in plan passes every safety rule");
@@ -8734,6 +9005,8 @@ static int selftest(void)
 	st_assist();                                /* W948: assist.json, the Connection assistant's document, stripped */
 	st_svcmap();                                /* TASKS #672: service_map.json, omcid's Service Map, at the archive root */
 	st_agentdoc();                              /* W1002: agent.json, the agent API's experiments, at the archive root */
+	st_drops();                                 /* TASKS #701: drops.json, omci_ngd's frozen drop records, at the archive root */
+	st_flash();                                 /* TASKS #711: flash_health.json, the stick's SPI flash part, at the archive root */
 	{ const char *sod = omng_dir, *sot = ot_path; omng_dir = ""; ot_path = ""; st_gem(); omng_dir = sod; ot_path = sot; }   /* per-GEM traffic: no omci-ng dir, no trace */
 	{ const char *sod = omng_dir, *sot = ot_path; omng_dir = ""; ot_path = ""; st_bp(); omng_dir = sod; ot_path = sot; }    /* #604: per-bridge-port traffic */
 	st_cpu();                                   /* SMP (#535): per-CPU busy, affinity, the island's and the EEPROM engine's files */

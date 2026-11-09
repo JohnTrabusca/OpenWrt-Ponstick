@@ -9,7 +9,9 @@
  *   eeprom  a physical SFF EEPROM on the module or the SoC's emulation: ONLY the boot-time probe `sfp_i2c -d yes` already made
  *           (its record /var/run/omci-ng/sfp_i2c.hw_eeprom, this boot's boot_id) — never a second probe of the bus; without a
  *           record of this boot, the A0h address the sfp_i2c daemon read at its start (sfp_i2c.json `eeprom_addr[0]`: 255 = off =
- *           a chip serves A0h, 0x50 = emulated) with basis `a0_address`; else not_measured. Never inferred from the maker
+ *           a chip serves A0h, 0x50 = emulated) with basis `a0_address`; else not_measured. "emulated" only when the env also
+ *           holds the stored A0h image (sfp_a0_low_128); without it `undetermined` (W1060: a G-010S-P's chip is not always seen
+ *           by the probe, and its env holds no such image). Never inferred from the maker
  *   maker   factory history: the FACTORY-class env marks of sticks.json `marks` (key names and their factory values only),
  *           counted per vendor: two or more marks of one vendor and none of another = factory · one = probably · marks of two
  *           vendors = conflicting (all listed, no label) · none = unknown (an FS unit and a board that never ran its maker's
@@ -116,14 +118,15 @@ struct sid_out {
 	u32 mtdparts_len;
 	bool built_for_differs;            /* the DT model names none of the matched row's models */
 	/* eeprom */
-	const char *eeprom_verdict;        /* chip | emulated | not_measured */
+	const char *eeprom_verdict;        /* chip | emulated | undetermined | not_measured */
 	const char *eeprom_basis;          /* boot_probe | a0_address | none */
 	const char *probe;                 /* the record's result chip | none | nobus, NULL when no record of this boot */
 	const char *record;                /* this_boot | other_boot | malformed | absent */
 	s32 rec_a0;                        /* the A0h address the record says -d yes left, -1 unknown */
 	s32 json_a0;                       /* sfp_i2c.json eeprom_addr[0], -1 unknown */
 	/* safety */
-	const char *safety;                /* ok | collision | unknown | not_applicable */
+	const char *safety;                /* ok | collision | unknown (a chip with our A0h address unknown, or an undetermined
+					    * EEPROM beside our A0h) | not_applicable */
 	/* maker */
 	const char *maker_verdict;         /* factory | probably | conflicting | unknown */
 	const char *maker_vendor;          /* the vendor id of the verdict (factory/probably), else NULL */

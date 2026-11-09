@@ -3,6 +3,7 @@
  * omcid_rows.h. TASKS #648 (2), W871. */
 #include "omcid_rows.h"
 #include "omcid_oltreq.h"   /* omcid_oltreq_log: a syslog line (and nothing else) */
+#include "omcid_persona.h"  /* W1079: a refused growth marks the RESOURCE REFUSAL's cause */
 #include "omng_mem.h"       /* OMNG_MEM_FLOOR_KB */
 #include <string.h>
 #include <sys/mman.h>
@@ -32,6 +33,7 @@ static u32 page_bytes(void)
 static int refuse(struct omcid_rows *r, const char *what, u64 growth, long kb, bool floor)
 {
 	g_refused++;
+	omcid_resource_mark(OMCID_RES_MEMORY);   /* W1079: the OLT's write could not fit (omcid_persona.h) */
 	if (!r->warned) {
 		r->warned = true;
 		if (floor)

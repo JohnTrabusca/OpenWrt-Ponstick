@@ -41,6 +41,8 @@
  * Phase 0's failsafe sleep and the `config_onu omcid_record` line stay in the init script (TASKS #619: until #620). */
 #include "omcid.h"
 #include "omcid_config.h"
+#include "omcid_persona.h"          /* TASKS #687: the persona the configured identity names */
+#include "omcid_library.h"          /* W1091: the persona library in force (the overlay's `use`) */
 #include "../common/omng_ident.h"
 #include "../common/omng_status.h"
 #include "../config_onu/co_pure.h"   /* co_trim: config_onu reads the identity texts trimmed (TASKS #621) */
@@ -58,6 +60,7 @@ const char *omcid_src_name(u8 src)
 	case OMCID_SRC_UCI:  return "uci";
 	case OMCID_SRC_ENV:  return "env";
 	case OMCID_SRC_ARGV: return "argv";
+	case OMCID_SRC_PERSONA: return "persona";
 	default:             return "default";
 	}
 }
@@ -222,6 +225,7 @@ static void ident_resolve(struct omcid_cfg *c, const struct omcid_cfg_io *io)
 	memset(id, 0, sizeof *id);
 	id->on = true;
 	id->tm = -1;
+	id->omcc = -1;
 	/* the inputs config_onu reads TRIMMED (co_uci_get): the EEPROM fields (no old-format test: #658 D2, the head comment) */
 	vset = uget(io, "gpon.onu.vendor_id", v, sizeof v);
 	eset = uget(io, "gpon.onu.equipment_id", e, sizeof e);
@@ -319,6 +323,7 @@ void omcid_cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_io
 	bool prx = false;
 	memset(c, 0, sizeof *c);
 	c->xf.slot = -1;
+	c->persona_idmatch = -1;   /* W1153: no device in force */
 	c->tmpl_src = (given & OMCID_OPT_P) ? OMCID_SRC_ARGV : OMCID_SRC_DEFAULT;
 	c->omcc_src = (given & OMCID_OPT_O) ? OMCID_SRC_ARGV : OMCID_SRC_DEFAULT;
 	c->iop_src = (given & OMCID_OPT_I) ? OMCID_SRC_ARGV : OMCID_SRC_DEFAULT;
@@ -371,6 +376,77 @@ void omcid_cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_io
 	(void)uget(io, "gpon.onu.tvlan", c->tvlan, sizeof c->tvlan);
 	(void)uget(io, "gpon.onu.mgmt_vlan", c->mgmt_vlan, sizeof c->mgmt_vlan);
 	c->intent_rc = omcid_svc_intent_parse(c->uvlan, c->tvlan, c->mgmt_vlan, &c->intent);
+	/* TASKS #687 (W1064, omcid_persona.h): the persona the CONFIGURED identity names — an explicit template wins over a SHAPE
+	 * persona */
+	{
+		char vr[96], er[96];
+		bool vs = uget(io, "gpon.onu.vendor_id", vr, sizeof vr), es = uget(io, "gpon.onu.equipment_id", er, sizeof er);
+		c->persona_seen = omcid_persona_match_id(vs ? vr : NULL, es ? er : NULL, &c->persona_auto_id);
+		c->persona_auto = c->persona_seen;
+		explicit_bzero(vr, sizeof vr);
+		explicit_bzero(er, sizeof er);
+	}
+	/* W1153: the owner's choice (gpon.onu.persona) — read here, applied after the library is current (below) */
+	(void)uget(io, "gpon.onu.persona", c->persona_opt, sizeof c->persona_opt);
+	/* W1079: the serial the module registers with (co_pure.h W922's order: gpon.onu.nSerial when the driver can take it, else
+	 * the env's nSerial; else the factory serial gSerial) — a CREDENTIAL: only its 4-letter vendor code is kept (serial_prefix,
+	 * the owner's "maker from the serial"), in RAM, never logged. W1091: it chooses the maker's STACK (the user's rule: the
+	 * stock ONT is the one the serial names). TASKS #707 (the user, 2026-11-05): the stick's own serial chooses no device of
+	 * its own — an HWTC serial is a Huawei ONT, whether cloned or the factory one */
+	{
+		static const char *const src[] = { "gpon.onu.nSerial", "nSerial", "gSerial" };
+		char raw[64], a[CO_SN_TEXT_LEN];
+		memset(c->serial_prefix, 0, sizeof c->serial_prefix);
+		for (u32 i = 0; i < ARRAY_LEN(src); i++) {
+			if (i)
+				eget(io, src[i], raw, sizeof raw);
+			else
+				(void)uget(io, src[i], raw, sizeof raw);
+			co_trim(raw);
+			if (co_sn_config(raw[0] ? raw : NULL, a) == CO_ID_SET) {
+				memcpy(c->serial_prefix, a, 4);
+				break;
+			}
+		}
+		explicit_bzero(raw, sizeof raw);
+		explicit_bzero(a, sizeof a);
+		c->stack = omcid_persona_stack_of(c->serial_prefix);
+	}
+	/* W1153 (the user, 2026-11-07: the persona "must always be visible and overridable in Expert mode"): the owner's device.
+	 * Empty / auto = the identity's (above); generic = no device (the serial maker's stack stays); a device name of THIS
+	 * library = that device, whatever the identity says. THE validator decides (gpon_keys.c gk_check over the library's own
+	 * device names): a name it refuses is NAMED (persona_bad: a log line, omcid.json persona.option.rejected, the reload's
+	 * refusal) and the automatic choice runs — it never costs another value (W1023) */
+	c->lib = omcid_library_current();
+	c->persona_by = OMCID_PBY_AUTO;
+	if (c->persona_opt[0] && !str_eq(c->persona_opt, "auto")) {
+		char names[GK_PERSONA_LIST_MAX];
+		strbuf nb;
+		sb_init(&nb, names, sizeof names);
+		for (u32 i = 0; i < c->lib->ndev; i++)
+			sb_printf(&nb, i ? "|%s" : "%s", c->lib->p[i].name);
+		(void)gk_persona_devices_set(sb_ok(&nb) ? names : NULL);
+		if (gk_check("gpon.onu.persona", c->persona_opt, NULL, NULL, NULL, 0) != GK_OK) {
+			c->persona_bad = true;
+		} else if (str_eq(c->persona_opt, "generic")) {
+			c->persona_seen = NULL;
+			c->persona_generic = true;
+			c->persona_by = OMCID_PBY_OWNER;
+		} else {
+			/* (the validator took only this library's device names: the device is there) */
+			c->persona_seen = omcid_persona_device(c->persona_opt);
+			c->persona_by = OMCID_PBY_OWNER;
+		}
+	}
+	/* W1091 (TASKS #695): the owner's / an agent's overlay may force the device and the stack (`use`, omcid_library.h) — over
+	 * the setting too (W1153: an agent's trial is in force while it runs, and says so: chosen_by overlay) */
+	if (c->lib->use_device) {
+		c->persona_seen = c->lib->use_device[0] ? omcid_persona_find(c->lib->use_device) : NULL;
+		c->persona_by = OMCID_PBY_OVERLAY;
+		c->persona_generic = false;
+	}
+	if (c->lib->use_stack)
+		c->stack = c->lib->use_stack[0] ? omcid_persona_find(c->lib->use_stack) : NULL;
 
 	/* Phase 7: -d (first, as omcid.sh's argv) */
 	if (!(given & OMCID_OPT_D)) {
@@ -390,13 +466,32 @@ void omcid_cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_io
 	}
 	/* Phase 1: -p */
 	{
+		bool uci_named;
 		snprintf(c->tmpl, sizeof c->tmpl, "%s%s", OMCID_CFG_MIBS, c->mib_env);
 		c->mib_env_file = io && io->is_file && io->is_file(io->user, c->tmpl);
+		uci_named = c->mib_uci[0] && !str_eq(c->mib_uci, "auto.ini");
+		/* W1079: an ANSWER persona (no template of its own) applies with any template; a SHAPE persona gives way to a named
+		 * one */
+		if (omcid_persona_shape(c->persona_seen) && (c->mib_env_file || uci_named))
+			snprintf(c->persona_why, sizeof c->persona_why, "the MIB template is named (%s): its layout is used, not the "
+				 "persona's", c->mib_env_file ? "U-Boot mib_file" : "gpon.onu.mib_file");
+		else
+			c->persona = c->persona_seen;
 		if (c->mib_env_file) {
 			c->tmpl_src = OMCID_SRC_ENV;
-		} else if (c->mib_uci[0] && !str_eq(c->mib_uci, "auto.ini")) {
+		} else if (uci_named) {
 			snprintf(c->tmpl, sizeof c->tmpl, "%s%s", OMCID_CFG_MIBS, c->mib_uci);
 			c->tmpl_src = OMCID_SRC_UCI;
+		} else if (omcid_persona_shape(c->persona)) {
+			/* the persona's own template (embedded, omcid_main.c tmpl_load); the layout options are not applied */
+			static const char *const lay[] = { "gpon.onu.uni_type", "gpon.onu.veip_layout", "gpon.onu.pon_slot",
+							   "gpon.onu.ip_hosts" };
+			const char *const val[] = { c->uni_type, c->veip_layout, c->pon_slot, c->ip_hosts };
+			strlcpy(c->tmpl, omcid_persona_mib_word(c->persona), sizeof c->tmpl);
+			c->tmpl_src = OMCID_SRC_PERSONA;
+			for (u32 i = 0; i < ARRAY_LEN(lay); i++)
+				if (val[i][0] && c->persona_nignored < ARRAY_LEN(c->persona_ignored))
+					c->persona_ignored[c->persona_nignored++] = lay[i] + 9;   /* the option's name */
 		} else if (eq_nocase(c->uni_type, "veip")) {
 			snprintf(c->tmpl, sizeof c->tmpl, "%s%s", OMCID_CFG_MIBS, OMCID_CFG_AUTO_VEIP);
 			c->tmpl_src = OMCID_SRC_AUTO;
@@ -407,6 +502,9 @@ void omcid_cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_io
 		}
 		opt(c, &at, "-p", c->tmpl);
 	}
+	/* W1153: is the device in force the one the configured identity names? (false: the OLT may refuse the module — the page
+	 * warns; -1: no device in force, or one that names no identity of its own) */
+	c->persona_idmatch = (s8)omcid_persona_ids_match(c->persona, c->vendor_id, c->equipment_id);
 	/* Phase 3: -o. OMCID-FIX(option readers refuse what the registry refuses) — W1036 (R5 #3): omcid.sh handed the option to
 	 * -o as it was, and a text that is no number made the daemon exit at every start (stock2's "Invalid value", exit 0: no
 	 * omcid, no PON service, while LuCI had accepted the value). The option goes through THE validator (gpon_keys.c gk_check:
@@ -467,6 +565,30 @@ void omcid_cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_io
 
 	/* the identity (TASKS #621) — before the transform stage, which carries it into the template */
 	ident_resolve(c, io);
+	/* TASKS #687: the persona's PRESENTED traffic management option when gpon.onu.tm_option sets none */
+	if (c->persona && c->id.tm < 0 && c->persona->tm >= 0)
+		c->id.tm = c->persona->tm;
+	/* ... its OEM's OMCC version, PRESENTED (ONU2-G attr 2) when gpon.onu.omcc_version is absent or refused (a refused value
+	 * falls back to the default, W1023 — the OEM's, here): omcid itself runs -o's (160) — the version selects internal tables
+	 * (the ME 84 operations) the OEM's stack does not share (omcid_me_equip.c). The device's first, then the stack's (TASKS
+	 * #707: the huawei stack's 0x85, W1086 — every Huawei ONT build read stores it). An owner's valid omcc_version (or -o
+	 * on the command line) always wins */
+	c->omcc_by = OMCID_OMCC_BY_RUN;
+	if (c->omcc_src == OMCID_SRC_DEFAULT) {
+		if (c->persona && c->persona->omcc >= 0) {
+			c->id.omcc = c->persona->omcc;
+			c->omcc_by = OMCID_OMCC_BY_DEVICE;
+		} else if (c->stack && c->stack->omcc >= 0) {
+			c->id.omcc = c->stack->omcc;
+			c->omcc_by = OMCID_OMCC_BY_STACK;
+		}
+	}
+	/* ... and its OEM's ONU-G version when gpon.onu.ont_version sets none (the inits would read the EEPROM's) */
+	if (c->persona && !c->id.version_set && c->persona->ont_version) {
+		memset(c->id.version, 0, sizeof c->id.version);
+		memcpy(c->id.version, c->persona->ont_version, strnlen(c->persona->ont_version, sizeof c->id.version));
+		c->id.version_set = true;
+	}
 	/* Phase 7b: the transform stage */
 	c->xf.prx126 = prx;
 	if (c->pon_slot[0]) {
@@ -490,10 +612,26 @@ void omcid_cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_io
 		else
 			c->ip_hosts_bad = true;
 	}
+	/* TASKS #687: a shape persona's layout is the OEM's — no structural transform over it (named in persona_ignored) */
+	if (omcid_persona_shape(c->persona)) {
+		c->xf.prx126 = false;
+		c->xf.slot = -1;
+		c->xf.ip_hosts = 0;
+	}
 	c->xf.id = &c->id;
 	c->xf.ident = c->id.vendor_src == OMCID_ID_CONFIG || c->id.equip_src == OMCID_ID_CONFIG || c->id.equip_pad ||
 		      c->id.version_set || c->id.me6_version_set || c->id.me6_all;
 	c->xf.active = c->xf.ident || c->xf.prx126 || c->xf.slot >= 0 || c->xf.ip_hosts;
+}
+
+const struct omcid_persona *omcid_cfg_stack(const struct omcid_cfg *c)
+{
+	return c && c->from_uci ? c->stack : NULL;
+}
+
+const struct omcid_persona *omcid_cfg_persona(const struct omcid_cfg *c)
+{
+	return c && c->from_uci ? c->persona : NULL;
 }
 
 void omcid_cfg_copy(struct omcid_cfg *dst, const struct omcid_cfg *src)
@@ -559,6 +697,45 @@ void omcid_cfg_log(const struct omcid_cfg *c, omcid_cfg_say_fn say, void *user)
 		return;
 	snprintf(l, sizeof l, "[omcid] Use OMCI mib file: %s", c->tmpl);
 	say(user, l);
+	/* W1153: the owner's choice, as plain words (a refused name first: the automatic choice below is what runs) */
+	if (c->persona_bad) {
+		snprintf(l, sizeof l, "[omcid] gpon.onu.persona '%s' is not a device of the persona library: the device is chosen "
+			 "from the identity instead", c->persona_opt);
+		say(user, l);
+	}
+	if (c->persona_by == OMCID_PBY_OWNER && c->persona_generic) {
+		snprintf(l, sizeof l, "[omcid] No device persona (gpon.onu.persona generic): the OLT gets %s",
+			 c->stack ? "the answers of the serial maker's stack" : "the default answers");
+		say(user, l);
+	} else if (c->persona_by == OMCID_PBY_OWNER && c->persona_seen) {
+		snprintf(l, sizeof l, "[omcid] The device persona is %s, chosen in the settings (gpon.onu.persona %s)",
+			 c->persona_seen->label, c->persona_seen->name);
+		say(user, l);
+	}
+	if (c->persona_idmatch == 0) {
+		snprintf(l, sizeof l, "[omcid] The vendor id and equipment id are not those of a %s: the OLT may refuse the module",
+			 c->persona->label);
+		say(user, l);
+	}
+	/* TASKS #687: the persona (omcid_persona.h) — in force, or matched and not applied */
+	if (omcid_persona_shape(c->persona)) {
+		/* (W1153: chosen in the settings or by an overlay, the identity is not what named it) */
+		if (c->persona_by != OMCID_PBY_AUTO)
+			snprintf(l, sizeof l, "[omcid] Answering the OLT as a %s does (its MIB layout)", c->persona->label);
+		else
+			snprintf(l, sizeof l, "[omcid] The identity is a %s: answering the OLT as that unit does", c->persona->label);
+		say(user, l);
+	} else if (c->persona) {
+		/* W1079: an answer persona — the module's own MIB, its OEM's answer rule (chosen by the identity, or by an overlay's
+		 * `use`: TASKS #707, never by the stick's own serial) */
+		snprintf(l, sizeof l, "[omcid] The OLT gets the answers %s's firmware gives%s", c->persona->label,
+			 c->persona->accept == OMCID_PA_STRICT ? " (a request this module cannot carry out is refused)" : "");
+		say(user, l);
+	} else if (c->persona_seen) {
+		snprintf(l, sizeof l, "[omcid] %s %s, but %s", c->persona_by == OMCID_PBY_AUTO ? "The identity is a" :
+			 "The device persona chosen is", c->persona_seen->label, c->persona_why);
+		say(user, l);
+	}
 	/* 7b.1 logged only when a field's bytes differed from the template's (the awk's exit status) */
 	if (edited(&c->xf, OMCID_XF_EDIT_IDENT, 256) || edited(&c->xf, OMCID_XF_EDIT_IDENT, 257)) {
 		snprintf(l, sizeof l, "[omcid] Patching MIB identity: vendor=%s hw_ver=%s equip=%s", c->vendor_id,
@@ -594,7 +771,7 @@ void omcid_cfg_log(const struct omcid_cfg *c, omcid_cfg_say_fn say, void *user)
 	}
 	if (c->omcc_bad) {   /* W1036 */
 		snprintf(l, sizeof l, "[omcid] gpon.onu.omcc_version '%s' is not an OMCC version omcid knows (128-134, 150, "
-			    "160-164, 176-180): omcid uses %s", c->omcc_raw, OMCID_OMCC_DEFAULT_TEXT);
+			    "160-164, 176-180): ignored, as if empty (" CO_OMCC_STOCK_ELSE ")", c->omcc_raw);
 		say(user, l);
 	}
 	if (c->iop_bad_env || c->iop_bad_uci) {   /* W1036 */
@@ -784,6 +961,13 @@ void omcid_cfg_render(const struct omcid_rb_ops *rb, const struct omcid_cfg *c, 
 	rb->u32(rb->u, "value", o->omcc);
 	rb->str(rb->u, "source", omcid_src_name(c->omcc_src));
 	omcid_rb_kstr(rb, "rejected", c->omcc_bad ? c->omcc_raw : NULL);   /* W1036: the stored text the registry refuses */
+	/* TASKS #707: what ONU2-G attribute 2 tells the OLT — the device's or the stack's version where one applies (presented_by
+	 * device / stack), else the one omcid runs (null; an -o omcid does not know is told as 0x82, omcid_omcc_version_set) */
+	{
+		bool by = c->from_uci && c->id.omcc >= 0;
+		rb->u32(rb->u, "presented", by ? (u32)c->id.omcc : co_omcc_known(o->omcc) ? o->omcc : 0x82u);
+		omcid_rb_kstr(rb, "presented_by", !by ? NULL : c->omcc_by == OMCID_OMCC_BY_STACK ? "stack" : "device");
+	}
 	rb->table_close(rb->u);
 	rb->table_open(rb->u, "iop_mask");
 	rb->u32(rb->u, "value", o->iop_mask);
@@ -819,6 +1003,16 @@ void omcid_cfg_render(const struct omcid_rb_ops *rb, const struct omcid_cfg *c, 
 	rb->boolean(rb->u, "cp_hw_ver_sync", c->id.me6 != OMCID_ME6_OFF);
 	ident_render(rb, c);
 	rb->table_close(rb->u);
+	/* TASKS #687 (W1064): the persona in force, and what the OLT got from it that the module does not do (omcid_persona.h) */
+	{
+		/* W1153: the owner's choice beside it (a start from the command line reads no option: automatic, nothing matched) */
+		const struct omcid_persona_choice ch = { c->persona_by, c->persona_generic, c->persona_bad, c->persona_opt,
+							 c->persona_auto, c->persona_auto_id, c->persona_idmatch };
+		static const struct omcid_persona_choice none = { OMCID_PBY_AUTO, false, false, "", NULL, NULL, -1 };
+		omcid_persona_render(rb, omcid_cfg_persona(c), c->from_uci && c->persona_seen && !c->persona ?
+				     c->persona_why : NULL, c->persona_ignored, c->persona_nignored, c->from_uci ? c->serial_prefix : "",
+				     omcid_cfg_stack(c), c->from_uci ? c->lib : omcid_library_current(), c->from_uci ? &ch : &none);
+	}
 	/* TASKS #620: the reload interface (config_onu and rpcd test `interface.reload` before they call it — an older omcid's
 	 * document has none), this start, the re-registrations, the last reload */
 	rb->table_open(rb->u, "interface");
@@ -828,6 +1022,8 @@ void omcid_cfg_render(const struct omcid_rb_ops *rb, const struct omcid_cfg *c, 
 	rb->table_open(rb->u, "start");
 	rb->str(rb->u, "kind", st->start_kind ? st->start_kind : "boot");
 	rb->boolean(rb->u, "line_cycled", st->start_cycled);
+	omcid_rb_kstr(rb, "dying_gasp_result", st->start_dg);   /* TASKS #688: the cycle's Dying_Gasp (null: no cycle) */
+	rb->u64(rb->u, "mono_ms", st->start_mono_ms);           /* TASKS #702 item 7: when this omcid started (stored once) */
 	rb->table_close(rb->u);
 	rb->table_open(rb->u, "reregistrations");
 	rb->u32(rb->u, "count", st->rr_count);
@@ -849,6 +1045,7 @@ void omcid_cfg_render(const struct omcid_rb_ops *rb, const struct omcid_cfg *c, 
 		omcid_rb_kstr(rb, "result", st->rr_active ? "" : st->rr_result);
 		omcid_rb_kstr(rb, "line", st->rr_active ? "" : st->rr_line);
 		omcid_rb_kstr(rb, "credentials", st->rr_cred);
+		omcid_rb_kstr(rb, "dying_gasp_result", st->rr_active ? "" : st->rr_dg);   /* TASKS #688 (null: not switched off) */
 		rb->table_close(rb->u);
 	}
 	rb->table_close(rb->u);

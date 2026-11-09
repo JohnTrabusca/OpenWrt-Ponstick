@@ -27,10 +27,20 @@ config_onu (sio_handover; the sandbox build appends them to /var/run/omci-ng/sfp
 no such step. Not a compared axis — the rows that write identity bytes check it (chk_handover); every other daemon row must
 leave it empty (rows without a check: verified in the classification below).
 A scenario that produced no output is a BROKEN PROBE (exit 2), never a pass.
+HOST-STARVED (W1056, TASKS #677; tools/host_starve.py): a daemon row's events are keyed to the daemon's own selects, but each
+side runs under run_sfp.sh's WALL-CLOCK `timeout -s KILL`. On a loaded (and traced) host a side could reach the timeout before
+its last event (r674: dm_unloaded_200, "ours A0 8 A2 8 per 9 DDM passes" — the run killed mid-pass, the SIGTERM never sent).
+Each side's sfp_i2c process and its tracer are metered from the moment the process appears (run-queue wait + CPU time); a
+side CUT by the timeout before its last event (or killed by it mid-exit) is "STARVED" (BROKEN PROBE, host starved: the
+numbers; exit 75 unless a row is UNEXPECTED or BROKEN) when the time it had neither waiting for a CPU nor running — timeout -
+wait - cpu — is less than the select-paced time the events need (the last event's select count x the daemons' 1 s idle
+timeout); otherwise its verdict stands (a daemon that SLEEPS or HANGS past its events is a defect at any load). The timeout
+itself is never widened.
 
   sbx_diff.py --ours build/mips/sfp_i2c.sbx --work build/scratch/sfp_i2c_sandbox --sandbox <sandbox_w472> [--only RE]
               [--keep]   (reuse an existing sandbox instead of rebuilding it)
-  sbx_diff.py --selftest  (W837: dg_thread_canonical's known answers — stock's start-up A2[231] write, idle and loaded orders)
+  sbx_diff.py --selftest  (W837: dg_thread_canonical's known answers — stock's start-up A2[231] write, idle and loaded orders;
+                          W1056: starved()'s known answers + 3 mutants of the detector)
 
 PARALLEL (#512, 2026-10-01): every scenario runs in its own PAIR of sandboxes — stock's side in one, ours in the other, AT
 THE SAME TIME (same machine load, which the perf_* rows' pass-count comparison assumes) — and up to N scenarios at once,
@@ -84,6 +94,34 @@ def parse_env(path):
 
 
 # ------------------------------------------------------------------------------------------ sandbox
+class _Daemon:
+    """W1056: the threads [(pid, tid)] of a side's sfp_i2c process — found below run_sfp.sh (at most twice a second until it
+    appears: the walk's /proc opens are traced syscalls), then its thread list re-read every 2 s"""
+
+    def __init__(self, root):
+        self.root, self.pid, self.next, self.tids, self.listed = root, None, 0.0, [], 0.0
+        self.found_ms = None                               # when it was found (HS.mono_ms): the metered window starts there
+
+    def __call__(self):
+        now = time.monotonic()
+        if self.pid is None:
+            if now < self.next:
+                return []
+            self.next = now + 0.5
+            # the DEEPEST process naming it: timeout, unshare (it forks) and chroot / env name it as an argument too — the
+            # last two exec it in place, the first two wait
+            hit = [q for q in HS.descendants(self.root)
+                   if any(c.endswith("/opt/lantiq/bin/sfp_i2c") for c in HS.cmdline(q).split(" "))]
+            leaf = [q for q in hit if not set(HS.descendants(q)[1:]) & set(hit)
+                    and os.path.basename(HS.cmdline(q).split(" ")[0]) not in ("timeout", "unshare")]
+            if len(leaf) != 1:
+                return []
+            self.pid, self.found_ms = leaf[0], HS.mono_ms()
+        if now - self.listed >= 2.0:
+            self.tids, self.listed = HS._tids(self.pid), now
+        return [(self.pid, t) for t in self.tids]
+
+
 class Sbx:
     def __init__(self, work, sandbox, ours, keep):
         work = os.path.realpath(work)
@@ -156,7 +194,10 @@ class Sbx:
     def run(self, name, args, setup, chained, timeout, events=(), live=False, qstrace=False):
         """events: list of (n_selects, action) with action = ("tool", [eeprom_tool args]) | ("sig", signo) |
         ("file", relpath, bytes) | ("hold", seconds): the sandbox's env lock held that long from now (holdlock.py, in the
-        background; the next event waits until it is taken). res["term_end_s"]: seconds from the last SIGTERM event to the run's end (W1038)"""
+        background; the next event waits until it is taken) | ("cli", [sfp_i2c args]): the side's own sfp_i2c run to its end as
+        ANOTHER process beside the daemon (TASKS #681: a write that raises no driver event; its output is not kept) |
+        ("snap", k): k more DDM passes after the previous event, then the status document is copied into res["snaps"].
+        res["term_end_s"]: seconds from the last SIGTERM event to the run's end (W1038)"""
         env = dict(os.environ, OUTLINES="100000", LOGLINES="100000", LOGW="100000")
         if qstrace:
             env["QSTRACE"] = "1"
@@ -184,10 +225,17 @@ class Sbx:
                   "sfp_i2c.hw_eeprom", "sfp_i2c.handover"):
             if not chained and os.path.lexists(os.path.join(stat_dir, f)):
                 os.unlink(os.path.join(stat_dir, f))
+        t_start = HS.mono_ms()
         p = subprocess.Popen([os.path.join(self.W, "run_sfp.sh"), name, str(timeout), setup, "--"] + args,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        # W1056: the side's sfp_i2c process (its threads) + its tracer, 4 snaps a second. Only the daemon: every /proc open is
+        # a traced syscall under suite_stamp's strace, and metering the whole tree (the setup's hundreds of short-lived
+        # processes) loaded the tracer it measures — 64 hogs + strace: 53 of 61 dm rows cut by the timeout, 1 without a meter
+        dmn = _Daemon(p.pid)
+        meter = HS.Meter(period=0.25, relist=2.0).add_tasks_fn("side", dmn).start()
         done = []
         term_at = []
+        snaps = []
         stop_live = []
         if live:                                     # live DDM: the laser temperature word moves every 0.3 s
             def changer():
@@ -215,9 +263,24 @@ class Sbx:
                             f.write(act[2])
                     elif act[0] == "sig":
                         for pid in self.pids():
-                            os.kill(pid, act[1])
+                            try:
+                                os.kill(pid, act[1])
+                            except ProcessLookupError:      # W1056: gone since pids() listed it (a loaded host)
+                                pass
                         if act[1] == signal.SIGTERM:
                             term_at.append(time.time())
+                    elif act[0] == "cli":                    # the one box path (image_box.run_root: qemu 34Kf, the
+                        import image_box                     # sandbox's own /dev files, a teardown on any exit)
+                        image_box.run_root(self.R, ["/opt/lantiq/bin/sfp_i2c"] + act[1], kill_after=max(5, timeout - 5),
+                                           env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root"}, host_devs=())
+                    elif act[0] == "snap":
+                        base_n = self.selects()
+                        while time.time() - base_t < timeout - 0.5 and self.selects() < base_n + act[1] and p.poll() is None:
+                            time.sleep(0.05)
+                        try:
+                            snaps.append(open(os.path.join(stat_dir, "sfp_i2c.json")).read())
+                        except OSError:
+                            snaps.append(None)
                     elif act[0] == "hold":                  # returns once the lock IS held (holdlock's marker), <= 5 s
                         mk = os.path.join(self.R, "tmp", "lock", "fw_printenv.lock.held")
                         if os.path.lexists(mk):
@@ -232,6 +295,8 @@ class Sbx:
             t.start()
         out, _ = p.communicate()
         t_end = time.time()
+        t_stop = HS.mono_ms()
+        meter.stop()
         if events:
             t.join()
         if live:
@@ -257,6 +322,14 @@ class Sbx:
         except OSError:
             res["syslog"] = ""
         res["events_done"] = len(done)
+        res["events_n"] = len(events)
+        # W1056: the timeout, and how much of the sfp_i2c process's life it (+ its tracer) waited for a CPU / ran on one
+        t0_ = dmn.found_ms if dmn.found_ms is not None else t_stop
+        res["timeout_s"] = float(timeout)
+        res["wait_s"] = HS.total(meter.life(t0_, t_stop)) / 1000.0
+        res["cpu_s"] = HS.total(meter.life(t0_, t_stop, field="cpu"), ["side"]) / 1000.0
+        res["late_ms"] = meter.meter_late_ms
+        res["snaps"] = snaps
         res["term_end_s"] = t_end - term_at[-1] if term_at else None
         # TASKS #550: what reached /sys/class/gpio (export's last write, every gpioN/direction) — a file-backed sandbox
         g = os.path.join(self.R, "sys", "class", "gpio")
@@ -527,29 +600,43 @@ def strace_opens(res, path):
 
 
 def ours_waited(ou):
-    return "is held by another process" in ou["syslog"]
+    # omng_env.c lock_take's notice (TASKS #732: after 1000 ms of a real wait, naming the holder)
+    return re.search(r"U-Boot environment lock \S+ held by .+ for \d+ ms already: waiting up to \d+ ms more", ou["syslog"]) is not None
 
 
 def chk_hw_probe_summary(st, ou):
     """W684 P4: stock's five `[check_hw_eeprom:1499]i=N ret=R …` lines become ONE ours line carrying the same five return
-    codes; every other stderr line is unchanged, in order."""
+    codes; every other stderr line is unchanged, in order. W1135 (TASKS #726 C): the line also carries each try's errno —
+    non-zero for every failed read (ret -1), 0 otherwise — and the text of each distinct one (stock printed none)."""
     rx = re.compile(r"^\[check_hw_eeprom:1499\]i=(\d) ret=(-?\d+) ")
     s_lines, o_lines = st["stderr"].splitlines(), ou["stderr"].splitlines()
     rets = [m.group(2) for m in map(rx.match, s_lines) if m]
     if len(rets) != 5:
         return False, "stock printed %d per-try lines, want 5" % len(rets)
-    want = ("[check_hw_eeprom:1499] no hardware EEPROM at i2c-0 0x50: 5 of 5 reads failed (ret %s); the emulated EEPROM "
-            "serves the host" % " ".join(rets))
+    want = re.compile(r"^\[check_hw_eeprom:1499\] no hardware EEPROM at i2c-0 0x50: 5 of 5 reads failed \(ret %s; errno "
+                      r"(\d+) (\d+) (\d+) (\d+) (\d+)((?:(?:: |, )[^,;()]+)*)\); the emulated EEPROM serves the host$"
+                      % re.escape(" ".join(rets)))
+    got = [want.match(l) for l in o_lines]
+    hit = [m for m in got if m]
+    if len(hit) != 1:
+        return False, "ours printed %d summary lines with stock's return codes, want 1: %r" % (len(hit), o_lines[:6])
+    errs = [int(hit[0].group(i)) for i in range(1, 6)]
+    if any((r == "-1") != (e != 0) for r, e in zip(rets, errs)):
+        return False, "the errnos %r do not match the failed reads (ret %s)" % (errs, " ".join(rets))
+    if len(set(e for e in errs if e)) != hit[0].group(6).count(": ") + hit[0].group(6).count(", "):
+        return False, "the errno texts %r are not one per distinct errno %r" % (hit[0].group(6), errs)
+    summary = hit[0].group(0)
     collapsed, done = [], False
     for l in s_lines:
         if rx.match(l):
             if not done:
-                collapsed.append(want); done = True
+                collapsed.append(summary); done = True
             continue
         collapsed.append(l)
     if collapsed != o_lines:
         return False, "ours' stderr is not stock's with the five lines collapsed: %r" % o_lines[:6]
-    return True, "W684 P4: 5 per-try lines -> 1 summary (ret %s)" % " ".join(rets)
+    return True, "W684 P4: 5 per-try lines -> 1 summary (ret %s; errno %s%s)" % (" ".join(rets), " ".join(map(str, errs)),
+                                                                                 hit[0].group(6))
 
 
 def chk_a0_chip(st, ou):
@@ -762,6 +849,24 @@ def _thr_hostwrite(st, ou):
           and rest_ok)
     return ok, "driver A2[0]=0x%02x, temperature.high_alarm %r, flag_table_current %r, rest %s" % (
         drv[0], ha, t.get("flag_table_current"), rest_why)
+
+
+# TASKS #681 (W1047 F1): the status `identity.auth_mode` follows the EEPROM's A2[232] when ANOTHER process — the sfp_i2c CLI
+# (config_onu's credential set / clear) — writes it, which raises no driver event: the document one publish after the CLI (a
+# publish is due within 5 DDM passes; the snap waits 6) and the stop's document carry the CLI's byte, and the document before
+# the CLI carried the start value (the input moved). The driver must hold the CLI's byte (sfp_pw_write_mode's rule), else the
+# row says so instead of judging the publisher.
+def _auth_follow(start, want):
+    def f(st, ou):
+        docs = [status_of({"status": x}) if x else None for x in ou.get("snaps") or []]
+        modes = [((d or {}).get("identity") or {}).get("auth_mode") if d is not None else "no document" for d in docs]
+        fin = ((status_of(ou) or {}).get("identity") or {}).get("auth_mode")
+        drv = ou["inst1"][1 + 232]
+        ok = len(modes) == 2 and modes[0] == start and drv == want and modes[1] == want and fin == want
+        return ok, ("auth_mode before the CLI %r (want %d), one publish after it %r (want %d), at the stop %r; the driver's "
+                    "A2[232] %d (want %d: else the CLI's write did not land)") % (
+                        modes[0] if modes else None, start, modes[1] if len(modes) > 1 else None, want, fin, drv, want)
+    return f
 
 
 # TASKS #546 PHASE 2 (W652): host READS (rd_flags bits, as the EEPROM engine sets them) reach the
@@ -1098,27 +1203,34 @@ def chk_writes(ws_want, wo_want):
 FAKE_SFP_IOCTL_SYSCALLS = 11
 
 
+ID_READ = re.compile(r"SFP0 cmd=c2845301 .*count=128 start=0 |SFP1 cmd=c2845301 .*count=256 start=0 ")
+
+
 def chk_idle(st, ou):
-    """ours' syscalls per pass, WITHOUT its rd_get drains, <= stock's + 2.0 (one poll() fakedev cannot intercept + <= 0.2
-    status writes x 4). The drains are W652's declared cost — 2 ioctl(2) per pass on the unit (the model spends 11 syscalls
-    on each, so they are taken out whole and reported). Only rd_get is taken out: the extra fake SFP ioctls per pass (isave
-    count, ours - stock) must equal ours' rd_get lines per pass, else the check fails (a new ioctl, or the pricing broke)"""
+    """ours' syscalls per pass, WITHOUT its declared extra ioctls, <= stock's + 2.0 (one poll() fakedev cannot intercept +
+    <= 0.2 status writes x 4). The declared ioctls: W652's rd_get drains (2 per pass) and TASKS #681's identity re-read (2 per
+    status document, <= 0.4 per idle pass; the start-up pair is not counted) — 1 ioctl(2) each on the unit, while the model
+    spends 11 syscalls on each, so they are taken out whole and reported. Only those are taken out: the extra fake SFP ioctls
+    per pass (isave count, ours - stock) must equal ours' rd_get + identity-read lines per pass, else the check fails (a new
+    ioctl, or the pricing broke)"""
     rs, ro = idle_rate(st), idle_rate(ou)
     if rs is None or ro is None:
         return False, "BROKEN PROBE: too few passes (stock %r ours %r)" % (rs, ro)
     d = rd_drains(ou) or []
     passes_log = ou["ioctl"].count("ONU cmd=400c0604")
     rd_pp = len(d) / passes_log if passes_log else 0.0
+    n_id = lambda r: sum(1 for l in r["ioctl"].splitlines() if ID_READ.search(l))
+    id_pp = max(0, n_id(ou) - n_id(st) - 2) / passes_log if passes_log else 0.0
     extra = ro["isaves"] - rs["isaves"]
-    if abs(extra - rd_pp) > 0.15:
-        return False, "W652 pricing: ours makes %.2f more fake SFP ioctls per pass than stock, its rd_get lines are %.2f per pass" % (
-            extra, rd_pp)
+    if abs(extra - rd_pp - id_pp) > 0.15:
+        return False, ("W652/#681 pricing: ours makes %.2f more fake SFP ioctls per pass than stock, its rd_get lines are %.2f "
+                       "and its identity re-reads %.2f per pass") % (extra, rd_pp, id_pp)
     adj = ro["syscalls"] - extra * FAKE_SFP_IOCTL_SYSCALLS
     ok = adj <= rs["syscalls"] + 2.0 and ro["renames"] <= 0.25 and abs(ro["passes"] - rs["passes"]) <= 3
-    return ok, ("per pass: syscalls stock %.1f ours %.1f (%.1f without its %.2f rd_get drains — declared, 1 syscall each on the "
-                "unit; bound +2.0), "
-                "status writes ours %.2f (<= 0.25), passes %d/%d") % (rs["syscalls"], ro["syscalls"], adj, extra, ro["renames"],
-                                                                      rs["passes"], ro["passes"])
+    return ok, ("per pass: syscalls stock %.1f ours %.1f (%.1f without its %.2f declared ioctls: %.2f rd_get drains + %.2f "
+                "identity re-reads, 1 syscall each on the unit; bound +2.0), "
+                "status writes ours %.2f (<= 0.25), passes %d/%d") % (rs["syscalls"], ro["syscalls"], adj, extra, rd_pp, id_pp,
+                                                                      ro["renames"], rs["passes"], ro["passes"])
 
 
 def chk_s7(n):
@@ -1260,10 +1372,13 @@ def handover_check(sc, st, ou):
     """every daemon row: the fields ours handed over == the identity fields its run changed in the stored A2 image; stock none.
     A row whose daemon stored the image MORE than once is seen only at its ends (an intermediate save's change may be undone by
     a later one): there the handover must name every field that changed end to end, and nothing the row's host writes could
-    not have changed (host_touched) — such a row pins its exact handover with chk_handover."""
+    not have changed (host_touched) — such a row pins its exact handover with chk_handover. A row with a "cli" event (#681): the
+    CLI stored its own change, so the daemon has nothing to hand over (want none)."""
     a = decode_img((ou["env_before"][0] or {}).get("sfp_a2_info"))
     b = decode_img((ou["env_after"][0] or {}).get("sfp_a2_info"))
     want = ident_changed(a, b) if a is not None and b is not None and len(a) >= 640 and len(b) >= 640 else set()
+    if any(ev[0] == "cli" for _, ev in sc.get("events", [])):
+        want = set()
     got = set(x for l in ou.get("handover", "").split() for x in l.split(",") if x)
     w = writes(ou)
     if w is not None and w > 1:
@@ -1784,6 +1899,15 @@ def scenarios():
     # TASKS #545 (W646): a host write into A2[0..39] is published in `thresholds` (flag_table_current false)
     D("dm_thr_hostwrite", events=[(3, ("tool", ["hostwrite", "%A2%", "0", "60"]))],
       check=chk_prop(_thr_hostwrite, "W646 host-written threshold"))
+    # TASKS #681 (W1047 F1): a CLI clear / set of the PLOAM password (field 11) beside the running daemon is published within
+    # one publish. Stock's clear leaves mode 2 (W1036: its CLI's ioctls, the driver byte and the stored image differ)
+    AUTH_CLI = lambda args: [(3, ("snap", 0)), (0, ("cli", ["-i11", "-s"] + args)), (0, ("snap", 6))]
+    D("dm_auth_cli_clear", events=AUTH_CLI([""]), term=(0, ("sig", signal.SIGTERM)), timeout=45,
+      expect={"ioctl": "W1036", "inst1": "W1036", "env": "W1036", "envbytes": "W1036"},
+      check=chk_prop(_auth_follow(2, 0), "#681 auth_mode after a CLI clear"))
+    D("dm_auth_cli_set", events=AUTH_CLI(["SYNTPW1234"]), term=(0, ("sig", signal.SIGTERM)), timeout=45,
+      prep=[("prep", ["-d", "yes"], img_d("raw=232:00 raw=191:" + "00" * 10))],
+      check=chk_prop(_auth_follow(0, 2), "#681 auth_mode after a CLI set"))
     # TASKS #546 PHASE 2 (W652): host reads (rd_flags, as the EEPROM engine sets them) -> host_reads; the driver's
     # /proc/driver/sfp_i2c/stats -> vpe1 (present, with a delta between two samples 5 passes apart; not present)
     D("dm_rd_map", events=[(3, ("tool", ["ops", "%A0%", "read 0-95"])),
@@ -1835,6 +1959,7 @@ LOCK_WAIT_S = 3600      # a full serial run took ~25 min; a second one waits for
 WORK_SUFFIX = "/build/scratch/sfp_i2c_sandbox"
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tools"))
 import test_slots                                           # noqa: E402  (the machine-wide case pool, #512)
+import host_starve as HS                                    # noqa: E402  (W1056: a side the host starved)
 RSS_MB = 200            # one case = two qemu-user sfp_i2c processes + their run_sfp.sh/syslogd helpers (INFERENCE, generous)
 
 
@@ -1938,6 +2063,21 @@ def run_side(sb, sc, who):
     return last
 
 
+def starved(sc, r):
+    """W1056: the side was CUT by the wall-clock timeout before its last select-keyed event, and the time it had neither
+    waiting for a CPU nor running is less than the time those events need -> the numbers (a str); else None"""
+    ev = [n for n, act in sc.get("events") or () if isinstance(n, int)]
+    cut = r.get("events_done", 0) < r.get("events_n", 0) or r.get("rc") == 137    # 137: run_sfp.sh's timeout -s KILL
+    if not sc["daemon"] or not ev or not cut:
+        return None
+    need = max(ev) * 1.0                                # the daemons' idle cadence: one select per 1 s timeout
+    free = r["timeout_s"] - r["wait_s"] - r["cpu_s"]
+    if free >= need:
+        return None
+    return ("%d of %d events, rc %s, timeout %.0f s; run-queue wait %.1f s, CPU %.1f s: %.1f s left for %.0f s of selects"
+            % (r["events_done"], r["events_n"], r.get("rc"), r["timeout_s"], r["wait_s"], r["cpu_s"], free, need))
+
+
 def run_scenario(sc, pairs):
     """stock and ours AT THE SAME TIME, each in its own sandbox of one pair: the two sides share nothing (each resets
     its env, device state, configs and status files at its first step), and running them together keeps them under the
@@ -2011,7 +2151,7 @@ def main():
     results = [None] * len(sel)
     for k, r in zip(order, got):
         results[k] = r
-    rows, bad, broken = [], 0, 0
+    rows, bad, broken, nstarved = [], 0, 0, 0
     for sc, (st, ou) in zip(sel, results):
         bad_env = sc.get("badenv", False)       # F1 scenarios: the env has no valid copy on purpose (raw bytes compared)
         if st["rc"] is None or ou["rc"] is None or (not bad_env and (st["env_after"][0] is None or ou["env_after"][0] is None)) \
@@ -2065,6 +2205,13 @@ def main():
                 unexpected.append("#624")
         # a failed property check is UNEXPECTED even when nothing differs: the declared fix must be SEEN to happen
         verdict = "UNEXPECTED" if unexpected else ("IDENTICAL" if not diffs else "DOCUMENTED")
+        why = [w for w in (starved(sc, st), starved(sc, ou)) if w]       # W1056: a side the host starved measured nothing
+        if why:
+            sides = [x for x, w in (("stock", starved(sc, st)), ("ours", starved(sc, ou))) if w]
+            note = "host starved (%s): %s; %s" % ("+".join(sides), " / ".join(why), note)
+            HS.note_starved("sbx_diff:" + sc["name"], note[:900])
+            verdict, unexpected = "STARVED", []
+            nstarved += 1
         if verdict == "UNEXPECTED":
             bad += 1
         reasons = ",".join(sorted(set(expect[k] for k in diffs if k in expect)))
@@ -2102,9 +2249,10 @@ def main():
     for r in rows:
         print("%-*s  %-11s  %s  %s" % (w, r[0], r[1], r[2], r[3]))
     n = len(rows)
-    print("sbx_diff: %d scenarios: %d identical, %d documented, %d UNEXPECTED, %d BROKEN" % (
-        n, sum(r[1] == "IDENTICAL" for r in rows), sum(r[1] == "DOCUMENTED" for r in rows), bad, broken))
-    return 2 if broken or not n else (1 if bad else 0)
+    print("sbx_diff: %d scenarios: %d identical, %d documented, %d UNEXPECTED, %d BROKEN%s" % (
+        n, sum(r[1] == "IDENTICAL" for r in rows), sum(r[1] == "DOCUMENTED" for r in rows), bad, broken,
+        (", %d BROKEN PROBE (host starved, rc %d unless a row failed)" % (nstarved, HS.RC_STARVED)) if nstarved else ""))
+    return 2 if broken or not n else (1 if bad else (HS.RC_STARVED if nstarved else 0))
 
 
 def selftest():
@@ -2128,6 +2276,22 @@ def selftest():
         ("the first other thread logged two lines -> unchanged", dg_thread_canonical(twice) == twice),
         ("a log without tid prefixes -> unchanged", dg_thread_canonical(["open x", "y"]) == ["open x", "y"]),
     ]
+    # W1056 (TASKS #677): starved() — a daemon row with events to select 12 under a 30 s timeout
+    sc = {"daemon": True, "events": [(3, ("tool", [])), (12, ("sig", 15))]}
+    R = lambda **k: dict({"events_done": 1, "events_n": 2, "rc": 137, "timeout_s": 30.0, "wait_s": 0.0, "cpu_s": 2.0}, **k)
+    cases = [("cut before its TERM, 22 s of run-queue wait -> starved", R(wait_s=22.0), True),
+             ("cut before its TERM, no wait (a daemon that sleeps or hangs) -> its verdict stands", R(), False),
+             ("cut after every event (killed mid-exit), 22 s of wait -> starved", R(events_done=2, wait_s=22.0), True),
+             ("every event, a clean exit, 22 s of wait -> its verdict stands", R(events_done=2, rc=0, wait_s=22.0), False),
+             ("cut, 15 s of wait + 6 s of CPU leave 9 s for 12 s of selects -> starved", R(wait_s=15.0, cpu_s=6.0), True)]
+    for n_, r, want in cases:
+        checks.append((n_, bool(starved(sc, r)) == want))
+    checks.append(("a row without the daemon -> never starved", starved(dict(sc, daemon=False), R(wait_s=22.0)) is None))
+    # the detector's mutants: each must change its case's answer
+    for n_, mut, k in (("the run-queue wait not taken off", lambda r: dict(r, wait_s=0.0), 0),
+                       ("the CPU time not counted", lambda r: dict(r, cpu_s=0.0), 4),
+                       ("a cut after every event not seen", lambda r: dict(r, rc=0), 2)):
+        checks.append(("mutant %r caught by: %s" % (n_, cases[k][0]), bool(starved(sc, mut(cases[k][1]))) != cases[k][2]))
     ok = all(g for _, g in checks)
     for n_, g in checks:
         print("  %s  %s" % ("PASS" if g else "FAIL", n_))

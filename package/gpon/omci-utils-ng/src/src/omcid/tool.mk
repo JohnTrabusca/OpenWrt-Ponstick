@@ -337,6 +337,22 @@ test-omcid-record-mutants: $(BM)/omcid_xdiff | $(SCRATCH)
 	        --top $(abspath .) --work $(abspath $(SCRATCH))/omcid_record_mut --stock2 $(STOCK2_ROOT) \
 	        --make-vars "TOOLCHAIN=$(TOOLCHAIN) STAGING_DIR=$(STAGING_DIR)"
 
+# TASKS #732 (W1147): OUR omcid reads its U-Boot variables from ONE env open (one lock acquisition) per phase — the start, a
+# reload's plan, a re-registration's build (omcid_main.c env_phase_begin): tools/omcid_exec_diff/omcid_exec_diff.py --env-opens
+# on the config-change step (the hand feed; qemu's strace counts the lock file's opens — the harness docstring's THE ENV OPENS)
+# and its mutants (fallback_mutants.py --set envopen: each phase removed in a copy of the tree must fail its count). Until W1147
+# every variable opened the env (10 opens at the hand start). The lock wait's notice: test-common-envlock. qemu: host_guard.sh.
+TOOL_TESTS += test-omcid-envopen
+.PHONY: test-omcid-envopen test-omcid-envopen-mutants
+test-omcid-envopen: $(BM)/omcid_xdiff | $(SCRATCH)
+	$(SCRATCH_LOCK) --fresh $(abspath $(SCRATCH))/omcid_envopen -- python3 tools/omcid_exec_diff/omcid_exec_diff.py \
+	        --stock2 $(STOCK2_ROOT) --cc $(CC) --hand --mib data_1g_8q.ini --ours $(abspath $(BM)/omcid_xdiff) \
+	        --reload gpon.onu.omcc_version=162 --reload-only --env-opens --work $(abspath $(SCRATCH))/omcid_envopen
+test-omcid-envopen-mutants: $(BM)/omcid_xdiff | $(SCRATCH)
+	$(SCRATCH_LOCK) --ex $(abspath $(SCRATCH))/omcid_envopen_mut -- python3 tools/omcid_exec_diff/fallback_mutants.py --set envopen \
+	        --top $(abspath .) --work $(abspath $(SCRATCH))/omcid_envopen_mut --stock2 $(STOCK2_ROOT) \
+	        --make-vars "TOOLCHAIN=$(TOOLCHAIN) STAGING_DIR=$(STAGING_DIR)"
+
 # W986: ME 135 (IP host PM) on the REAL (instrumented) daemon vs stock2's: tools/omcid_exec_diff/hand_iphost_pm.txt (Create, Get
 # current data, Get, Delete) with the harness's /proc/net/snmp + /proc/net/netstat fixtures. Every reply equal to stock2's but the
 # creation interval's (ledgered: OMCID-FIX(pm baseline at create)). Until W986 the daemon wired no counter source and answered
@@ -372,6 +388,54 @@ test-omcid-fixes:
 # src/omcid/omcid_*.c, so a source added to OMCID_PURE_SRC outside src/omcid/ made the control link fail — 2026-10-15)
 OMCID_WORK ?= $(abspath $(SCRATCH))/omcid_mut
 OMCID_MUT_ONLY ?=
+# ---- TASKS #687 / #672 (1) (W1064); TASKS #694 / #695 (W1091): THE PERSONAS (src/omcid/omcid_persona.h) — DATA read at run time
+#      by ONE loader (src/omcid/omcid_library.h: src/presets/personas.json + persona/<template> + the owner's overlay).
+#      test-omcid-persona: THE LOADER is the build's validator — omcid_test loads the shipped files before any test (a file it
+#      refuses fails every target: "library: the shipped persona library loads"); the OEM-answer diff's classifier bites
+#      (tools/corpus/oem_answer_diff.py selftest), the firmware-evidence diff's comparison bites (tools/corpus/persona_evidence.py
+#      selftest — the run against the git-ignored evidence files is the tool's own, TOOLS row), and omcid_test_persona.c
+#      (OMCID_TEST_ONLY=t_persona: the selection, the configuration, the loader / overlay / fence / cache, the FGW6 MIB, the
+#      FGW6's answers to the PTIN OLT and omcid's own with the persona off).
+#      test-omcid-persona-mutants: every rule of the mechanism off in turn must fail a "persona" check (cli_mutants.py PE rows).
+OMCID_PERSONA_MUTANTS = $(shell python3 $(OMCID_DIR)/test/cli_mutants.py --top . --work /dev/null --host-cc x --pure x --list | \
+                          awk '$$1 ~ /^persona_/ { printf "%s%s", s, $$1; s = "," }')
+TOOL_TESTS += test-omcid-persona test-omcid-persona-mutants
+.PHONY: test-omcid-persona test-omcid-persona-mutants
+test-omcid-persona: $(BH)/omcid_test
+	python3 tools/corpus/oem_answer_diff.py selftest
+	python3 -I tools/corpus/persona_evidence.py selftest
+	OMCID_TEST_ONLY=t_persona $(BH)/omcid_test
+test-omcid-persona-mutants: $(BH)/omcid_test | $(SCRATCH)
+	OMCID_TEST_ONLY=t_persona $(MAKE) --no-print-directory test-omcid-mutants OMCID_MUT_ONLY=$(OMCID_PERSONA_MUTANTS)
+
+# ---- TASKS #689 "Added" (W1066): THE DEFAULT POLICY - every OLT with no persona (src/omcid/omcid_persona.h; omcid_accept.c).
+#      test-omcid-accept: omcid_test_accept.c (OMCID_TEST_ONLY=t_accept: an unknown class, a refused Create, an absent instance,
+#      a held value, the exceptions, the owner's record) and the persona tests' "persona off" half (the PTIN requests with no
+#      persona). test-omcid-accept-mutants: each rule off in turn must fail an "accept" check (cli_mutants.py AC rows).
+OMCID_ACCEPT_MUTANTS = $(shell python3 $(OMCID_DIR)/test/cli_mutants.py --top . --work /dev/null --host-cc x --pure x --list | \
+                         awk '$$1 ~ /^accept_/ { printf "%s%s", s, $$1; s = "," }')
+TOOL_TESTS += test-omcid-accept test-omcid-accept-mutants
+.PHONY: test-omcid-accept test-omcid-accept-mutants
+test-omcid-accept: $(BH)/omcid_test
+	OMCID_TEST_ONLY=t_accept $(BH)/omcid_test
+	OMCID_TEST_ONLY=t_persona_answers $(BH)/omcid_test
+test-omcid-accept-mutants: $(BH)/omcid_test | $(SCRATCH)
+	OMCID_TEST_ONLY=t_accept $(MAKE) --no-print-directory test-omcid-mutants OMCID_MUT_ONLY=$(OMCID_ACCEPT_MUTANTS)
+
+# ---- W1079 (user 2026-11-03, Q1 / Q2 / Q3): WHICH ANSWER RULE an identity gets (omcid_persona.h "TWO KINDS": a device by
+#      its identity or an overlay's `use` — the strict ma5671a_own only so since TASKS #707 —, the serial maker's stack and its
+#      presented OMCC; a typed identity no persona names gets the default policy), the default policy's coherence (a Set answered done reads back) and THE RESOURCE REFUSAL (a write the module
+#      drives and cannot fit is refused, recorded in persona.refused[]). test-omcid-mode: omcid_test_mode.c (OMCID_TEST_ONLY=
+#      t_mode). test-omcid-mode-mutants: each rule off in turn must fail a "mode" check (cli_mutants.py MD rows).
+OMCID_MODE_MUTANTS = $(shell python3 $(OMCID_DIR)/test/cli_mutants.py --top . --work /dev/null --host-cc x --pure x --list | \
+                       awk '$$1 ~ /^mode_/ { printf "%s%s", s, $$1; s = "," }')
+TOOL_TESTS += test-omcid-mode test-omcid-mode-mutants
+.PHONY: test-omcid-mode test-omcid-mode-mutants
+test-omcid-mode: $(BH)/omcid_test
+	OMCID_TEST_ONLY=t_mode $(BH)/omcid_test
+test-omcid-mode-mutants: $(BH)/omcid_test | $(SCRATCH)
+	OMCID_TEST_ONLY=t_mode $(MAKE) --no-print-directory test-omcid-mutants OMCID_MUT_ONLY=$(OMCID_MODE_MUTANTS)
+
 test-omcid-mutants: $(BH)/omcid_test | $(SCRATCH)
 	d=$(OMCID_WORK).$$$$; python3 $(OMCID_DIR)/test/cli_mutants.py --top $(abspath .) --work $$d \
 	        --host-cc "$(HOSTCC) $(HOST_TEST_FL) $(OMCID_TEST_INC)" \

@@ -47,26 +47,29 @@ below about the files is exact; the hints in sections 8-9 come from earlier repo
 | `assist.json` | the Connection assistant's diagnosis when the archive was packed (§10), through the same stripper as §5 |
 | `service_map.json` | the services the OLT set up, as omcid decoded them, at pack time (§5): read it first |
 | `agent.json` | an AI agent's experiments (§13) |
+| `drops.json` | a frozen record of each recent drop (O5 exit, host link down), 60 s before to 120 s after (§5, §9) |
+| `flash_health.json` | the flash chip: part, JEDEC ID, registers (§5) |
 | `pon_watch/<run>/` | one directory per logger start: `<UTC start YYYYMMDDTHHMMSSZ>-<boot id>`; `once/` = a one-shot capture |
 | `NNNN.txt` | a snapshot; NNNN = the tick (every 5 s). SLOW ticks (§3): every 12th (`slow_divisor 12`, the default: once a minute); at 0 one per dark stretch, 5 min in, never lit |
-| `BUILD.txt` | once per run, ~1 min in (later while memory is short): kernel, cmdline, module md5s, the md5 of every program the GPON packages install (each file once, then the links and what they name), flash layout, U-Boot env, the OLT type and emergency-stop files of `/etc/omci-ng`, UCI, packages, both slots, the module (board/EEPROM/maker), sysctl |
+| `BUILD.txt` | once per run, ~1 min in (later while memory is short): kernel, cmdline, module md5s, the md5 of every program the GPON packages install, flash layout, U-Boot env, the OLT type and emergency-stop files of `/etc/omci-ng`, UCI, packages, both slots, the module (board/EEPROM/maker), sysctl |
 | `PLAN.txt` | the exact driver queries per tier and the logger's settings |
 | `CONSENT` | the run's personal-data mode |
 | `kernel.log`, `syslog.log`, `omci_trace.log` | EVERY kernel-log line, syslog line and OMCI message of the run, each section headed `# pon_watch tick=N uptime=S` |
-| `mib.log` | the whole OMCI MIB the OLT built, as the module holds it — the MIB page's `mib.json`, each time it changed (built once the OLT's set-up settles) |
-| `change.log` | every CHANGE-tier pass of the run (section 3: configuration read-backs, hardware and packet-engine tables, `ubus` documents, then that tick's traffic / `vlan_hw` / `mgmt_probe` sections), headed like the logs above |
+| `mib.log` | the OMCI MIB the OLT built, as the module holds it (the MIB page's `mib.json`), each time it changed |
+| `change.log` | every CHANGE-tier pass of the run (section 3), headed like the logs above |
 | `steptrace_NNNN.txt` | when the PLOAM state changed since the previous tick (or on `kill -USR2`): the logger's last 150 s, `<s> cpu<N> <ev> <text>` (S step · I/i driver call · F/X program, X `rc u<ms> s<ms> mj<n>` · m MemAvailable · M trim) + `rx_events`, `lof_events`; `events.json`'s `mono_ms` clock |
 | `once.txt` | the snapshot of a one-shot capture (`once/`) |
 
 **Gaps are normal.** The tree lives in RAM, capped at 4 MB: the oldest snapshots are deleted first. Kept anyway: `0000`
 (the boot baseline), the last dark snapshots before light, the first minute after light, the first O5 tick, and the five
-`.log` files (512 KB each, `change.log` 1 MB; then one `# <file> is full` line; the rest stays in the snapshots). `INDEX.txt` lists `present=` and `rotated_out=`
+`.log` files (512 KB each, `change.log` 1 MB; then one `# <file> is full` line, the rest in the snapshots; `mib.log` drops
+its oldest collections, `# mib.log` says so: it ENDS with the newest MIB). `INDEX.txt` lists `present=` and `rotated_out=`
 ticks; a delta lost with a snapshot is still in the `.log` files. An earlier run gives up its files (`.log` too)
-before the current run loses any. **Short of memory** (MemAvailable under `yield_kb`, or a program asked) the logger
+before the current run loses any. **Short of memory** (MemAvailable under `yield_kb`, or a program asked) it
 deletes more in the same order — never the newest snapshot, the current run's `.log` files, its pins, BUILD.txt or
 PLAN.txt (those only under the floor, last) — and delays re-packs; one that stops trims to 21,344 kB free. syslog.log has `memory is low` / `memory is back` /
 `asked for` / `stopping:`, INDEX.txt a `memory` line. The device clock is often wrong (no time sync before the
-internet is up): use **uptime** (s since boot) as the time axis.
+internet is up): use **uptime** (s since boot) as the time axis (`drops.json` gives both).
 
 ### INDEX.txt
 `packed_utc / packed_uptime_s / by / pon_watch` (when, by the daemon or `--pack-only`, logger version) · `release`
@@ -83,13 +86,11 @@ from): `state` = `starting` · `baseline` (collecting 5 min of dark first) · `w
 `memory` (only when a count is non-zero): `yield_kb`,
 `trims`/`trimmed_kb` (files deleted for memory alone), `first_trim_up`/`last_trim_up`, `low_reads`, `min_avail_kb`,
 `pack_deferred`, `older_run_files`/`older_runs_removed`, `requests`/`given_kb`. `assist` (`assist.json bytes=…`, or
-`not collected:` and why). `service_map`, `agent` (likewise).
+`not collected:` and why). `service_map`, `agent`, `drops`, `flash` (likewise).
 `## mib resets`, read from each run's `omci_trace.log`: a `run` line (`records`, the `seq`/`t` window, `rings` when omcid's
 recording restarted, `restarts` = the OLT's MIB resets with back-to-back re-sends counted once, `reset_messages`,
-`newest_restart`); `before` rows = the newest request in the 30 s before each restart, whatever the answer; `trigger` rows =
-the newest one answered 4/5/9 or sent again with its TCI (`repeated`: the OLT did not take the answer) — the Connection
-assistant's own rule. Each row: `n` restarts, `action`, `class`, `inst`, `mask`, `answer` (our result, `none` = no answer
-recorded), the newest one; newest first. `before_none`/`trigger_none` count restarts without one; `*_more` rows left out.
+`newest_restart`). It counts; WHICH request made the OLT restart is the Connection assistant's `omci.reset_loop` finding
+(`assist.json`, §9).
 
 ## 3. A snapshot (`NNNN.txt`)
 Line 1 is the summary, then the raw data:
@@ -98,11 +99,11 @@ Line 1 is the summary, then the raw data:
   tx_en=<laser on> p1490=<RX power, raw> psm=<power-saving state> synce=<SyncE lock> dmesg_new=<new kernel lines>
   missing=<queries that answered nothing>`.
 - `# pon_watch snapshot <UTC> tick=N uptime=S`, then `# ⚠ fibre-less readings are EXPECTED to show PLOAM O1, ranging
-  unset, LOS asserted.` — a fixed line in EVERY snapshot, also on a working fibre: ignore it.
+  unset, LOS asserted.` — fixed, in EVERY snapshot: ignore it.
 - `RAW <query> <reply>` then one `<query> key=value` row per value (`errorcode=0` = the query worked); `onurg <addr>` =
   a register read (GTC base 0xBDC00000, FSQM 0xBD500000). `MISSING <query>` = no data (driver not up yet, or absent).
-- Every tick: the core queries (PLOAM, GTC, optic status, 6 registers), `/proc/interrupts` (one count column per CPU; an IRQ's total is their sum; `/proc/softirqs` likewise; `/proc/stat` has a `cpuN`
-  line per CPU), one `netif` line per interface, and the new kernel (`== dmesg total=… new=…`) and syslog (`== logread …`)
+- Every tick: the core queries (PLOAM, GTC, optic status, 6 registers), `/proc/interrupts` (a count column per CPU, an IRQ's total their sum; `/proc/softirqs` likewise; `/proc/stat` a `cpuN`
+  line each), one `netif` line per interface, and the new kernel (`== dmesg total=… new=…`) and syslog (`== logread …`)
   lines. Tick 0 holds the whole boot log. `===== /proc/driver/optic/rx_events =====`: receive-path event counts since
   load (§9), whole on slow ticks and when a count moved, else `== <path>: counts unchanged since tick N`.
 - SLOW ticks (`# --- slow tier`): counters (`gtctcg` = the GTC error/traffic totals since boot — compare two slow
@@ -120,8 +121,8 @@ Line 1 is the summary, then the raw data:
   the table `PID CPU% RSS_KB S LAST ALLOWED COMM`: CPU% is a share of ALL C CPUs (one whole CPU of 2 reads 50 %), LAST = the CPU it last ran on, ALLOWED = the CPUs it may use (`0`, `1`, `0-1`)
   (RSS_KB exact). `pinned <pid> allowed=… last=…
   <comm>` lists every process not allowed on every CPU (per-CPU kernel threads such as `ksoftirqd/0` left out). The GPON
-  drivers run on CPU0 only: any program that calls them (`omcid`, `onu`, `optic`, this logger) is pinned to CPU0 from its
-  first call, so `pinned … allowed=0` for them is normal; `/proc/gpon_island` counts those pins (`pinned_tasks`), calls handed
+  drivers run on CPU0 only: their callers (`omcid`, `onu`, `optic`, this logger) are pinned there from their first call, so
+  `pinned … allowed=0` is normal for them; `/proc/gpon_island` counts those pins (`pinned_tasks`), calls handed
   to CPU0 (`remote_calls`), calls refused (`refused`) and GPON code caught off CPU0 (`violations` — must stay 0).
 - CHANGE tier (`# --- change tier, pass N: <why>`), once the OLT's set-up has been quiet for a minute (and by the 10th
   slow tick at the latest): every configuration read-back, hardware and packet-engine tables (VLAN, bridge, queues…, each
@@ -130,17 +131,17 @@ Line 1 is the summary, then the raw data:
   `change.log` is full — that snapshot is then kept from rotation, `(kept from rotation)` on its line: after a re-ranging the
   OLT's SECOND set-up is only there — and in a one-shot `once.txt`). `# the provisioned view at this pass` then copies the
   tick's traffic, `vlan_hw` and `mgmt_probe` sections, kept after the tick is rotated out.
-- A NUL byte the logger read is written as the two characters `\0`.
+- A NUL byte read is written as the two characters `\0`.
 - `# captured=N missing=M` closes the snapshot. `== … NOT COLLECTED: <why>` lines say what was skipped and why.
 
 ## 4. The run logs
-`kernel.log` and `syslog.log`: every line as it arrived (masked like the snapshots). `omci_trace.log`: the OMCI recording
+`kernel.log`, `syslog.log`: every line as it arrived (masked like the snapshots). `omci_trace.log`: the OMCI recording
 — one header per message, `#<seq> t=<s> down|up OLT>ONU|ONU>OLT tci=0x.. <type> class <ME> (<name>) inst 0x..[ result
 N (<name>)][ mask 0x..]`, then indented `attr N <name> = <value>` lines (a Create: its set-by-create
 values; before r667 a rule-changed one: `[before: <hex>]`); `t=` is uptime; the first section: the last 1023 messages.
-`change.log`: the CHANGE-tier passes (section 3), each as the snapshot would have held it. `mib.log`: per
+`change.log`: the CHANGE-tier passes (§3). `mib.log`: per
 collection `# omci-mib: collection N at tick T (…)` and `===== omci-ng mib.json (tool mib; …) =====`, then ONE JSON line —
-the module's MIB document (LuCI GPON → MIB): `mib.mes[]` = every ME (`class`, `inst`, `origin` template/olt/ours/onu,
+the module's MIB (LuCI GPON → MIB): `mib.mes[]` = every ME (`class`, `inst`, `origin` template/olt/ours/onu,
 `attrs` = `{"<attribute number>": {raw hex, v decoded, rows for a table, class}}`, `history` = the OLT's messages about
 it), `mib.links` = the pointers between MEs (`[from class, inst, attr, to class, inst, exists]`), `mib.refused` = what
 omcid refused. Every value carries its data `class`: without consent only `diagnostic` values have their bytes (the
@@ -148,24 +149,38 @@ service structure: pointers, GEM / T-CONT / alloc ids, VLAN filters and rules); 
 IP addresses) keep only their class; with consent their bytes too, never cut by the 32-hex rule. Credentials never appear.
 
 ## 5. omci-ng status documents (slow ticks)
-**`service_map.json` (archive root).** The OLT's set-up as omcid decoded it: `router_point` (ME 11 PPTP or 329 VEIP), `lan`
-(its bridge port), `services[]` per OLT-side bridge port: `gems`, `us[]`/`ds[]` (`router_vid` VID or `untagged` ↔ `olt_vid`),
-`role`, `delivered` (`yes` = reaches the router both ways, no duplicate upstream; `no` + `why`; `unknown`), `rules` (what the
-module changed). `local` = the user's `uvlan`/`tvlan`/`mgmt_vlan`; `overlay[]` = omcid's changes over the OLT's
-configuration (never sent to the OLT); `conflicts[]` = a setting it could not apply. No personal value. A service with
-`delivered: no` is the first thing to explain.
+**`service_map.json` (archive root).** The OLT's set-up as omcid decoded it: `router_point` (ME 11 PPTP or 329 VEIP; `source`
+plan/routed/module, `why`), `lan`, `services[]` per OLT-side bridge port: `gems`, `us[]`/`ds[]` (`router_vid` ↔ `olt_vid`),
+`purpose` (internet / tv / voice / management), `plan.olt[]` (the OLT's pairs: empty = its rules give the router nothing, an
+HGU profile), `decision` + `reason` (codes), `router` (what the router sends), `delivered` (set-up: `yes` both ways, `no` + `reason`; TV seen: `traffic`).
+`untagged` = the router's untagged frames (`source` none/olt/owner, `olt_vid`);
+`service_check` = after a setting change, was the router's DHCP / PPPoE answered. `local` = the user's settings; `overlay[]` =
+omcid's own changes (never sent to the OLT); `conflicts[]` = settings it could not apply. `delivered: no` services come first.
+
+**`drops.json` (archive root).** One record per exit from O5 (`trigger` `o5_exit`, `from`→`to`) or host-link drop
+(`host_link_down`), kept apart from every ring (the newest 4), 60 s before to 120 s after; an exit inside it extends it
+(`exits`): `timeline[]`, `ploam[]` both ways (`dir`; Assign_ONU-ID `info` `target=self|other`, `maker`), `alarms[]`, `link[]`,
+`omci[]` (headers; a "next" stream is one entry, `count`), `samples_5s` / `samples_min` (light, errors, host link `uni.*`).
+Entries: `mono_ms` + UTC `wall`; `lost.*` > 0 = a list was full.
+
+**`flash_health.json` (archive root).** The flash chip, read once per run: `part`, `jedec`, `registers`, `err_latch`
+(`p_err`/`e_err` true = a program/erase failed), `sfdp` (Macronix: which model). Quad reads measured on
+`s25fl128s1`/`w25q128` only: name any other part.
 
 On slow ticks, under `===== omci-ng <file> (tool …) =====`, one JSON object each:
 `monitor.json` (PLOAM state, LOS edges, laser checks, the monitor's actions), `sfp_i2c.json` (the SFP EEPROM the router
 reads: `ddm` = temperature °C, voltage, laser bias mA, TX/RX power mW; alarm/warning flags), `omci_stats.json` (omcid: OMCI
 counters per direction, refusals `last_errors`, MIB resets/uploads), `ngd.json` (the OLT's
 identity `olt`), `events.json` (the PLOAM state timeline
-and the last PLOAM messages — a short ring, sampled each minute: one near an event can be missing), `live_now.json` / `live_inv.json`
-(the live sampler's last sample, inventory), `service_map.json` (as at the archive root, each time it changed),
+and the last PLOAM messages — a short ring; `drops.json` keeps those around each drop), `live_now.json` / `live_inv.json`
+(the live sampler's last sample, inventory; no memory series: read slow ticks' `/proc/meminfo`), `service_map.json` (as at the archive root, on change),
+`tv.json` (the TV service: `services[]` the OLT's set-up, `watching` the router's channels, `igmp` omcid's counts,
+`traffic` MEASURED: `rx_kbps` all channels on fibre, `to_router_pps` what reached the router; `present: false` = no TV;
+no address without consent),
 `boot.json` (each start-up step's time and result),
-`cred_change.json` (written once per boot: whether the GPON serial, the PLOAM password, the LOID and the LOID password CHANGED
+`cred_change.json` (written once per boot: whether serial, PLOAM password, LOID and LOID password CHANGED
 since the previous boot, and whether the PLOAM password is the vendor default — yes/no only, never a value; `state`
-`no_previous` = the first boot, a factory reset or an upgrade without kept settings; the same sentence is in syslog.log as
+`no_previous` = first boot, factory reset or upgrade without settings; syslog.log says
 `Credentials since the previous boot: …`), `olt_requests.json` (omcid: what the OLT asked the module to do that it never does —
 `counts`, `recent[]` (ME 158 remote-debug commands: answered, NEVER run; the command text only with consent), `sw_download`
 (the OLT's firmware push: `state`, `declared_size`/`received`, `source` driver|message, `windows`/`bad_windows`, `outcome`,
@@ -174,27 +189,25 @@ running; it never installs it) and `logical_id_check` (the OLT's LOID verdict: 1
 `source` auto / uci / env / argv, a U-Boot `mib_file` or `omci_iop_mask` beats the settings —, the changes it made to the
 template (`transforms`, `slot`, `edits`: ids moved by pon_slot / veip_layout, the VEIP pointer, the identity bytes), the OMCC
 version, IOP mask, LCT port and log level with their source; `loaded` false + `error` = the MIB template did not load, the
-daemon then exits and is restarted; `start`, `reregistrations`, `last_reload`: in-process reloads, by whom, why, result). Not
+daemon then exits and is restarted; `start`, `reregistrations`, `last_reload`: in-process reloads (by whom, why, result);
+`persona`: the stock ONT it answers as; `accepted[]`: requests answered done, kept (`result` unsent)). Not
 collected here: `mib.json` (in `mib.log`, §4, each time it changed).
-**The forwarding plane (slow ticks).** Three things on every slow tick together say which service rides which GEM, VID and
-bridge — read them side by side to pin a service that is provisioned but not carrying traffic:
-- `===== VLAN hardware tables (omng vlan_hw)`: the chip's VLAN/forwarding tables DECODED into one JSON document (every field
-  diagnostic, so present with or without consent). `gem_ports[]` — per GEM port id: `direction`, its `ds.lan_port` /
+**The forwarding plane (slow ticks).** Read these side by side to pin a provisioned service that carries no traffic
+(the GEM, VID and bridge it rides):
+- `===== VLAN hardware tables (omng vlan_hw)`: the chip's VLAN/forwarding tables DECODED into one JSON document (all
+  diagnostic: in every report). `gem_ports[]` — per GEM port id: `direction`, its `ds.lan_port` /
   `ds.bridge_ports[]` and `ext_vlan` pointer, `us.ext_vlan`; `lan_ports[]` — the UNI/VEIP side's ext-VLAN pointers and
-  `interworking.bridge_port`: the ONE bridge port a frame FROM the router enters (upstream), so the one bridge whose services
-  can send at all;
+  `interworking.bridge_port`: the ONE bridge port a frame FROM the router enters, so the one bridge whose services can send;
   `bridge_ports[]` — `bridge` id, `tp_type`/`tp`, and the `ingress_filter`/`egress_filter` (a `tagging_filters[]` index);
   `tagging_filters[]` — the ME 84 filters with their `vids`; `ext_vlans[]` — the ME 171 rules, each with `used_by[]` naming the
-  GEM / LAN port it serves and a decoded `rules[]` (`from`/`to`: received tag(s) → the tags leaving). This is the GEM↔bridge↔VID↔UNI
-  map the MIB implies, read back from the hardware. `cost_ms` is its walk time; `errors` names any table it could not read.
-- `service_map.json` (§5): the same services as omcid decoded them from the OLT's messages (bridge ports, GEMs, VLANs at both
-  ends). Cross-check it against `vlan_hw`: a service the map says is delivered should have its GEMs, filters and rules there.
+  GEM / LAN port it serves and a decoded `rules[]` (`from`/`to`: received tag(s) → the tags leaving). `cost_ms` is its walk time; `errors` names any table it could not read.
+- `service_map.json` (§5): omcid's decode of the same services; a service it calls delivered must have its GEMs, filters
+  and rules in `vlan_hw`.
 - The raw packet-engine forwarding tables `===== /proc/driver/onu/gpe_bridge` (the per-bridge FLOOD map — where unknown/broadcast
   frames go), `gpe_fidass` / `gpe_fidassmasked` (which forwarding id (FID) each bridge/VLAN uses), `gpe_vlan` (VID→FID),
   `gpe_dsgem` / `gpe_usgem` (GEM→FID, downstream/upstream) and `gpe_shortfwdmac` (the LEARNED unicast MAC→port table — ADDRESSES,
-  so collected only with consent, else a `NOT COLLECTED` line). On the SLOW tier (every minute), so a MAC that
-  flip-flops between GEMs, or two VLANs colliding in one FID, shows as a CHANGE across consecutive slow ticks — the change tier
-  dumps them only once, when the set-up settles, and would miss it.
+  so collected only with consent, else a `NOT COLLECTED` line). A MAC flip-flopping between GEMs, or two VLANs in one
+  FID, shows between slow ticks (the change tier dumps them once).
 - `===== per-bridge-port traffic (gpebptcg <i>)`: one `bp idx=… role=… tp_type=… tp=… egress_filter_mask=… ibp_good=…
   ibp_discard=… ebp_good=… ebp_discard=… learning_discard=…` line per bridge port, CUMULATIVE (difference two slow ticks).
   `ibp_*` = frames INTO the bridge from that port, `ebp_*` = frames the bridge sent OUT of it (`_discard` = dropped there).
@@ -243,7 +256,7 @@ masks and the CODE addresses on its stack (file+offset; never a data word). Its 
 1. `INDEX.txt`: build, consent, runs, `present`/`rotated_out`, timeline `state`, `o5_first_up`, `o5_losses`.
 2. HEALTH lines over the run (first line of every `NNNN.txt`): when light came (`ds_state` ≠ 0, PLOAM ≥ 2), the climb
    O1→O5, every exit from O5, LOS/LOL, `p1490` (convert to dBm), `missing`.
-3. The PLOAM timeline in the newest `events.json` (`timeline[]`: from→to state, uptime in ms).
+3. The PLOAM timeline in the newest `events.json` (`timeline[]`: from→to state, uptime in ms); per drop its `drops.json` record.
 4. Around every state change: `gtctcg` differences between the slow ticks on either side (BIP, HEC, BWmap, FEC errors,
    `allocations_lost`), RX power, optic alarms (`bosaasg`), and `kernel.log`/`syslog.log` at that uptime.
 5. OMCI: INDEX.txt's `## mib resets` first (more than one restart = §9's MIB-reset loop). `omci_trace.log`: MIB reset → MIB upload → the OLT's Creates/Sets; then every answer with result ≠ 0
@@ -254,12 +267,10 @@ masks and the CODE addresses on its stack (file+offset; never a data word). Its 
    router must send; then traffic counters (`lantcg` LAN, `gpegtcg`/`gpegcg` GEM, `bp` bridge ports, `netstat`). The per-GEM traffic section
    is the per-service forwarding check: difference each `gem` line's `rx_bytes`/`tx_bytes` between consecutive slow ticks; a
    GEM whose bytes stop climbing while HEALTH stays `PLOAM=5` stopped forwarding — map its `port_id` to the VLAN/service
-   (section 6). When MORE THAN ONE service should run (e.g. voice + internet, several VLANs), read the FORWARDING PLANE
-   (section 5, slow ticks): in `===== VLAN hardware tables (omng vlan_hw)` follow each service's VID → its `tagging_filters` /
-   `ext_vlans[].used_by` → the `bridge_ports` and `gem_ports` it is wired to; confirm each service has its OWN GEM with a
-   bidirectional path, and that every service's mapper/GEM sits in the bridge (`bridge_ports[].bridge`) of the bridge port
-   `lan_ports[].interworking.bridge_port` names — a service wired only into ANOTHER bridge has no upstream path at all, however
-   good its tags; the VIDs' forwarding ids (`gpe_vlan` VID→FID, `gpe_fidass`) matter only for learned unicast. Watch the learned MAC table (`gpe_shortfwdmac`, consent only) across slow ticks: one router MAC that
+   (section 6). When MORE THAN ONE service should run, follow each through the FORWARDING PLANE (section 5; §9 "Several
+   VLANs"): its own GEM, both ways, in the bridge (`bridge_ports[].bridge`) of `lan_ports[].interworking.bridge_port` — a
+   service only in ANOTHER bridge has no upstream path, however good its tags (`gpe_vlan` / `gpe_fidass` FIDs matter only
+   for learned unicast). Watch the learned MAC table (`gpe_shortfwdmac`, consent only) across slow ticks: one router MAC that
    moves between GEMs, or appears on one GEM only, is a forwarding collision, not a tag problem. Cross-check `vlan_hw` with
    `service_map.json`; if they disagree, the hardware is not programmed the way omcid decided.
 7. The system: `===== top` (CPU), `/proc/meminfo`, kernel errors (`Oops`, `Call Trace`, `BUG`, `RT throttling`), restarts
@@ -276,9 +287,8 @@ Correlate everything on uptime; a slow tick happens once a minute, so a counter 
 - `loss_of_lock=1` after a boot without fibre (a latch; stock shows it too).
 - Some slow queries answer a non-zero `errorcode` on a working module (e.g. `gpegpg` −3011, `lanplsg` −6006), and `gpetssg`
   prints huge numbers (ToD is off; its fields are text bytes read as numbers).
-- OMCI refusals with service working: ONU-G Set → 9 and Gets → 1 at MIB reset; Create ME 84 on the VEIP's id → 3 (VEIP
-  mode); ZTE OLTs: Test ME 247 → 5 every few minutes, ME 11 instances 1-4 → 5 in VEIP mode; Huawei OLTs: ME 341 Get mask
-  0x0200 → 1, Create ME 334 instance 3/4 → 1, Create ME 292 → 4. They repeat at each MIB reset; the OLT carries on.
+- OMCI refusals with service working, at each MIB reset: ONU-G (256) Set → 9 / Gets → 1; ZTE: Test ME 247 → 5 (the F601
+  too); Huawei: ME 341 Get → 1. Most else: answered done, kept (`persona.accepted[]`).
 - A multicast GEM port (often 4095) without a multicast profile (ME 309): many OLTs add it to every line, TV or not. A
   TV VLAN filter that appears and disappears with channel joins is the OLT's doing.
 - A short O5 → O6 → O2 → O5 dip (BWmap/HEC burst, steady RX power): re-registered in ~10 s, `host` down/up, `lct0` up.
@@ -305,43 +315,43 @@ Correlate everything on uptime; a slow tick happens once a minute, so a counter 
 - **O5, Deactivate every few s, no upstream GEM** (tx GEM + idle frames 0): `0xBDC002F8` (rejected T-CONTs) or `gtc_alarm`
   `loss_of_allocation_acks` climbing = grants refused; `bwmstat_*_acks` names the check (`plogap`: no header room).
 - **MIB-reset loop** (the OLT restarts the set-up again and again): O5 entered and left every 6-60 s, `o5_entries` and
-  `omci_stats.json` `mib.resets` climbing together, later `Deactivate_ONU-ID` (`events.json`) when the OLT gives up. Read
-  INDEX.txt's `## mib resets`: the same `trigger` before most restarts is an answer the OLT rejects — `answer=4` an item the
-  module lacks (often a vendor ME: 350, 373, 65456 on Huawei; the module answers as G.988 says), `repeated` a read the OLT
-  asked again. The same `before` row and no trigger = a value the OLT does not accept: `class=257 mask=0x4000` is the OMCC
-  version (a Huawei OLT reset after every `86` and stopped at `80`). Try `gpon.onu.omcc_version` (128 and 129 run too); the
-  Connection assistant's `omci.reset_loop` finding names the trigger. Fixed when a new report's `restarts` stops growing.
+  `omci_stats.json` `mib.resets` climbing together, later `Deactivate_ONU-ID` (`events.json`) when the OLT gives up;
+  INDEX.txt's `## mib resets` counts the restarts. The cause is `assist.json`'s `omci.reset_loop` (`trigger`, `check`,
+  `basis`): among the requests after the cycle's last write, the one refused or re-sent (often a vendor ME:
+  350, 373 on Huawei), else a refused last write, else a maker-specific read. NOT the last request before the reset: a Get
+  ONU2-G (257) OMCC version read starts EVERY set-up, looping or not. Fixed when a new report's `restarts` stops growing.
 - **OMCI stall or silence**: in O5 but no OMCI after a MIB upload, or the OLT reads ONU-G (256) / ONU2-G (257) / software
   image (7) and stops → it expects its own device's identity (vendor id, equipment id, versions).
 - **Service/VLAN mismatch**: the services exist but the router gets no traffic: `service_map.json` says per service which
   VLAN the router must use (`us[].router_vid`) and whether it reaches the router at all (`delivered`, `why`); compare with what
   the router sends; LAN counters moving one way only; a service on a port type the module does not offer (VEIP vs Ethernet
   UNI → result 5 on ME 11/329).
-- **A VLAN that works then stops** (e.g. DHCP dies after minutes, the PON still O5): `mib.log` still shows the service — the
-  tell is per-GEM traffic. A `gem` whose `rx_bytes`/`tx_bytes` flatline between slow ticks while HEALTH stays `PLOAM=5` (optics
-  fine: `los=0`, steady `p1490`) names, through the MIB (section 6: its `port_id` → VLAN/service), the service that lost
-  forwarding with no config change — its datapath (OLT side or a GEM/bridge state), not the fibre.
-- **Several VLANs "fighting" (two or more services never up at once, typically VEIP)**: the router gets an IP on one VLAN,
-  then another, and the first drops. The tell is the FORWARDING plane, not the tag table: in the per-GEM traffic ONE GEM grows
-  both ways while the others froze. Measured cause (anime4000, ALCL/Nokia, 2026-10-13): the OLT built SEVERAL MAC bridges with
-  a port on the module's one LAN port, and the LAN port enters only ONE of them upstream (`vlan_hw`
-  `lan_ports[].interworking.bridge_port`); a service only in another bridge can receive but never send. Read per service VID →
-  `tagging_filters` → the mapper bridge port → its `bridge` → the GEM; `service_map.json` `lan` names the port omcid bound LAN 0
-  to (rule `R1`: only the port at the module's router point) and each service's `delivered` / `why`.
+- **A VLAN that works then stops** (DHCP dies after minutes, PON still O5, `mib.log` unchanged): a `gem` whose
+  `rx_bytes`/`tx_bytes` flatline between slow ticks while HEALTH stays `PLOAM=5` (`los=0`, steady `p1490`) names, via its
+  `port_id` (section 6), the service whose datapath (OLT side or a GEM/bridge state) stopped — not the fibre.
+- **Several VLANs "fighting"** (services never up at once, typically VEIP: an IP on one VLAN, then another, the first
+  drops): in the per-GEM traffic ONE GEM grows both ways, the others froze. Measured (anime4000, ALCL/Nokia, 2026-10-13): the
+  OLT built SEVERAL MAC bridges with a port on the module's one LAN port, which enters only ONE upstream (`vlan_hw`
+  `lan_ports[].interworking.bridge_port`); a service in another bridge receives but never sends. Per service: VID →
+  `tagging_filters` → mapper bridge port → its `bridge` → GEM; `service_map.json` `lan` (rule `R1`: the port at the router
+  point) and each service's `delivered` / `why`.
 - **Management VLAN on the module gets no lease** (`gpon.onu.mgmt_vlan` set, syslog `mgmt … udhcpc: broadcasting discover`
-  and no `lease obtained`): follow the frame. (1) OMCI: `omci_trace.log` must show `Create response class 171 … inst 0xfffd …
+  and no `lease obtained`): (1) OMCI: `omci_trace.log` must show `Create response class 171 … inst 0xfffd …
   result 0` (the IP-host ext VLAN; result 1 = refused: the module's fault). (2) Chip: `gpe_lanport_vlan` row 4 has
-  ingress AND egress ext VLAN enabled; else `host` sends UNTAGGED and the OLT drops it. (3) Counters on the `role=ip-host`
+  ingress AND egress ext VLAN on; else `host` sends UNTAGGED, dropped by the OLT. (3) Counters on the `role=ip-host`
   bp line between slow ticks, with `/proc/net/dev` `host`: `ibp_good` grows with host's tx = DISCOVERs enter the bridge;
   `ebp_good` 0 and `ebp_discard` 0 = no reply came down (operator/BNG side, or the tag it expects differs);
   `ebp_discard` grows = replies dropped at the IP host's egress filters (module side); `ebp_good` grows but `host` rx stays 0
-  = lost between LAN port 4 and the netdev (driver side). The router's own pass-through of that VLAN working says the OLT
-  carries it; it does not say the BNG answers a second client.
+  = lost between LAN port 4 and the netdev (driver side). The router's pass-through on that VLAN proves the OLT carries it,
+  not that the BNG answers a second client.
 - **The OLT pushes firmware** (ME 7, `olt_requests.json` `sw_download`): `crc_mismatch` + `bad_windows` > 0 = sections
   lost; every ~15 min = it restarts the push; `rejected` = no version found; `stored` + `pretend.active` = taken, the unit runs
   its own and re-registered after Activate (`OLT ACTIVATE … PRETENDED`); `not_kept` changes nothing the OLT sees. Repeats after
   `stored` = the OLT reads a version it did not push. `… a real slot` = an Activate with no push: the next upload must show it
   active + committed.
+- **A drop: who acted first** (`drops.json`): O5 → O2, no alarm, a `Deactivate_ONU-ID` to our `onu_id` just before = the
+  OLT deactivated the module (O6 = signal lost); `Assign_ONU-ID` `target=other` in the same seconds = it re-ranged other ONUs
+  too (an OLT / PON event); a second exit right after O5 = a refused quick return.
 - **A drop (O5 → O6) on a clean line**: read the end of its `steptrace_NNNN.txt`. `# lof_events`: `lof` = the IRQ first saw
   loss of frame (`dsstat` = sync state), `ploam` = a PLOAM arrived, `fsm O5>O6` = the decision (`thread_start` = its
   thread began). `Deactivate_ONU-ID` before `lof` = the OLT acted first; `fsm` ≥ 20 ms after `lof` = a late thread; `lof` a
@@ -355,18 +365,19 @@ Correlate everything on uptime; a slow tick happens once a minute, so a counter 
 - **Logger gaps**: `NOT COLLECTED` with `exit 2` for omci-trace = omcid is not running (or recorded nothing yet).
 
 ## 10. The module's Connection assistant (GPON → Connection page)
-It reads the same sources live and reports five stages, each `ok` / `warn` / `err` / `wait` / `unknown`:
+It reads the same sources live: five stages, each `ok` / `warn` / `err` / `wait` / `unknown`:
 `light.*` (ok · none · low · high) → `reg.*` (ok · in_progress · o1o2 · no_id · password · loid · disabled · ranging · flap ·
-lost) → `omci.*` (ok · in_progress · silent · stalled · errors; a refusal of an item outside the services never makes it
+lost) → `omci.*` (ok · in_progress · silent · stalled · errors; a refusal outside the services is never
 `errors`) → `svc.*` (ok · none · not_delivered · partial · unclear · settings: omcid's Service Map's `delivered` verdicts) →
 `traffic.*` (ok · none · down_only · up_only). Frequent findings: `id.serial` (enter the operator device's serial),
 `id.password`, `id.loid`, `id.olt_checks_identity` (copy the operator device's maker/model/versions), `me.unknown_class` (an
-item the module does not have, named; no fix) / `me.unknown_instance` / `me.uni_type` (port layout VEIP ↔ PPTP),
-`svc.not_delivered_<id>` (a service that does not reach the router: `why`), `svc.conflict_<n>` (a VLAN setting of yours that
-could not be applied), `fw.push_blocked` (the operator's software push, blocked: nothing to do). The full list is
-`src/assist/CODES.md` in the omci-utils-ng source.
-`assist.json` is its whole diagnosis at pack time (`omci_assist --json`): `stages[]` and `findings[]` with their `code`, `facts`
-and `fix`; without consent no text or OLT identity.
+item answered "unknown"; no fix) / `me.unknown_instance` / `me.uni_type` (port layout VEIP ↔ PPTP),
+`svc.not_delivered_<id>` (a service not reaching the router: `why`), `svc.conflict_<n>` (a VLAN setting of yours not
+applied), `fw.push_blocked` (the operator's software push, blocked); `quiet` ones (`omcid.persona`, `.accepted`,
+`omci.other_refused`): no faults. Full list: omci-utils-ng `src/assist/CODES.md`.
+`assist.json` is its whole diagnosis at pack time (`omci_assist --json`): `stages[]`, `findings[]` (`code`, `facts`, `fix`),
+`attempts[]` (24 h of assistant / agent re-registrations; `outcome`, 10 min: accepted = O5 held with OMCI · refused =
+only rejections (Password, LOID, O7) · pending · unknown); without consent no text or OLT identity.
 
 ## 11. Asking for help
 Send the whole `pon_report.tgz`, not single files, and say: what you did and when (time since power-on), the
@@ -377,11 +388,11 @@ MAC or IP addresses; with consent on, share it privately. Download it from GPON 
 
 ## 12. Marker index (every file and marker pon_watch writes; checked against its code)
 - Files: `NNNN.txt` `BUILD.txt` `PLAN.txt` `CONSENT` `once` `once.txt` `kernel.log` `syslog.log` `omci_trace.log`
-  `mib.log` `mib.json` (§4) `change.log` `steptrace_NNNN.txt` `omcid_stall.txt` (§5) `README.md` `INDEX.txt` `assist.json` (§10) `service_map.json` (§5) `agent.json` (§13) `/tmp/pon_watch` `/tmp/pon_report.tgz` `/var/run/pon_watch.json` (the LuCI page's status, not packed)
+  `mib.log` `mib.json` (§4) `change.log` `steptrace_NNNN.txt` `omcid_stall.txt` (§5) `README.md` `INDEX.txt` `assist.json` (§10) `service_map.json` (§5) `agent.json` (§13) `drops.json` `flash_health.json` (§5) `/tmp/pon_watch` `/tmp/pon_report.tgz` `/var/run/pon_watch.json` (the LuCI page's status, not packed)
   `/usr/share/pon_watch/README.md` (this guide on the module).
 - omci-ng documents: `monitor.json` `sfp_i2c.json` `ngd.json` `events.json` `live_now.json`
-  `live_inv.json` `mib.json` `service_map.json` `boot.json` `agent.json` `cred_change.json` `omcid.json` `olt_requests.json` `omci_stats.json` · skipped:
-  `mib.json` (§4), `agent.json` (§13).
+  `live_inv.json` `mib.json` `service_map.json` `tv.json` `boot.json` `agent.json` `drops.json` `cred_change.json` `omcid.json` `olt_requests.json` `omci_stats.json` · skipped:
+  `mib.json` (§4), `agent.json` (§13), `drops.json` (§5).
 - Section markers: `===== <path or command> =====` (a /proc file, a kernel file, a BUILD.txt command) · `== <path> not present`
   (`/proc/gpon_island`, `/proc/driver/sfp_i2c/stats`, `/proc/driver/optic/rx_events` absent on this kernel) ·
   `== <path>: counts unchanged since tick N` (`rx_events`, §3) ·
@@ -399,7 +410,7 @@ MAC or IP addresses; with consent on, share it privately. Download it from GPON 
 - Comment lines: `# pon_watch snapshot` · `# ⚠ fibre-less readings are EXPECTED to show PLOAM O1` · `# --- slow tier` ·
   `# --- LATCH tier` · `# --- change tier` · `# the provisioned view at this pass` · `# pon_watch step trace` · `# rx_events at the dump` · `# lof_events at the dump`
   (a step trace's last lines, §9) · `# cost` (time and bytes of one table read) · `# NOT READ` (change pass over
-  its budget) · `# (cut at N bytes)` · `# captured` · `# pon_watch tick` (section head in the .log files) · `# <file> is full`
+  its budget) · `# (cut at N bytes)` · `# captured` · `# pon_watch tick` (section head in the .log files) · `# <file> is full` · `# mib.log`
   · `# omci_trace` (the recorder's own first line) · `# omci-trace` and `# omci-mib` (counts of masked / blanked values) ·
   `# vlan_hw` (count of credential-shaped values blanked, defence only) ·
   `# pon_watch` (BUILD.txt: values blanked) · `# (pon_watch: …)` (BUILD.txt: a command stopped at its 30 s deadline or
@@ -408,14 +419,14 @@ MAC or IP addresses; with consent on, share it privately. Download it from GPON 
   `# CPU%` (what the top table's CPU%, LAST and ALLOWED mean).
 - Line kinds: `HEALTH` · `RAW` · `MISSING` · `gem` (per-GEM traffic) · `bp` (per-bridge-port traffic) · `netif` · `netstat` · `PID` (the top table) · `percpu` · `pinned` (top) ·
   INDEX.txt: `packed_utc` `release` `kernel` `archive_personal_data` `archive_never_included` `left_out_runs` `run` `file` `snapshots` `rotated_out` `memory`
-  `assist` `service_map` `agent` `before` `before_none` `before_more` `trigger` `trigger_none` `trigger_more`
+  `assist` `service_map` `agent` `drops` `flash`
   `status` `source` · PLAN.txt: `pon_watch` `CORE` `SLOW` `CHANGE` `LATCH` `NEVER` `OMCI-MIB` `OMCI-NG` `OMCI-TRACE` `interval`.
 
 ## 13. Working with an AI agent (`omng agent`)
-The module has an agent API (off by default; GPON → PON Logger switches it on). To ACT on a unit use its guide, `omng agent help`
-(`/usr/share/omci-ng/agent/GUIDE.md`); to READ a report, this one.
-- Every change through it is a trial that undoes itself unless confirmed — also when it made the line worse (omcid down, O5 lost, a
-  MIB-reset loop), when the agent stopped calling, or after an unannounced restart.
+The module has an agent API (off by default; GPON → PON Logger switches it on). To ACT on a unit use its guide, `omng agent help`;
+to READ a report, this one.
+- Every change through it is a trial that undoes itself unless confirmed — also when the line got worse (omcid down, O5 lost, a
+  MIB-reset loop), the agent stopped calling, or after an unannounced restart.
 - `agent.json` (archive root) is its log: `open` (the trial now: changes, `revert_in_s`, `verdict`) and `history[]`
   (`changes[]`: `target`, `old` → `new`, `effect` (`none`: nothing reads it); `outcome` kept / reverted /
   partly / revert-failed; `verdict` held / better / worse / no-signal / undecided / no-effect; `by_close` timer / boot / person / switch;

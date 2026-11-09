@@ -14,6 +14,8 @@
 #                               every branch of the rule, the schema, the CLI (~10 s)
 #   make test-qos_prov-mutants  every mutant of qos_prov_test.py MUTANTS must make a named check fail (~45 s, in parallel)
 #   make test-qos_prov-update   rewrite test/golden/*.json from the current qos_prov.uc — READ THE DIFF
+#   make test-qos_prov-pin QOS_PROV_REC=<tester_logs dir>   rewrite ONLY that recording's golden (every other one compared):
+#                               filing one new report (TASKS #715; port_scoping/scripts/tester_report.py --file runs it)
 #   make test-qos_prov-status   the live document (identity canaries planted in its MIB input) -> $(STATUS_JSON_DIR)/qos_prov/
 #                               (a test-status-json producer)
 .DEFAULT_GOAL := all
@@ -24,7 +26,7 @@ QOS_PROV_ARGS  = --root $(QOS_PROV_ROOT)
 
 TOOL_TESTS += test-qos_prov test-qos_prov-mutants
 
-.PHONY: test-qos_prov test-qos_prov-mutants test-qos_prov-update test-qos_prov-status
+.PHONY: test-qos_prov test-qos_prov-mutants test-qos_prov-update test-qos_prov-pin test-qos_prov-status
 test-qos_prov: | $(SCRATCH)
 	$(SCRATCH_LOCK) --ex $(abspath $(SCRATCH))/qos_prov -- python3 $(QOS_PROV_DIR)/test/qos_prov_test.py $(QOS_PROV_ARGS) \
 	    --scratch $(abspath $(SCRATCH))/qos_prov
@@ -36,6 +38,11 @@ test-qos_prov-mutants: | $(SCRATCH)
 test-qos_prov-update: | $(SCRATCH)
 	$(SCRATCH_LOCK) --ex $(abspath $(SCRATCH))/qos_prov -- python3 $(QOS_PROV_DIR)/test/qos_prov_test.py $(QOS_PROV_ARGS) \
 	    --scratch $(abspath $(SCRATCH))/qos_prov --update
+
+test-qos_prov-pin: | $(SCRATCH)
+	@[ -n "$(QOS_PROV_REC)" ] || { echo "test-qos_prov-pin: QOS_PROV_REC=<tester_logs directory> is required" >&2; exit 2; }
+	$(SCRATCH_LOCK) --ex $(abspath $(SCRATCH))/qos_prov -- python3 $(QOS_PROV_DIR)/test/qos_prov_test.py $(QOS_PROV_ARGS) \
+	    --scratch $(abspath $(SCRATCH))/qos_prov $(foreach r,$(QOS_PROV_REC),--update-rec $(r))
 
 test-status-json: test-qos_prov-status
 test-qos_prov-status: | status-json-stamp

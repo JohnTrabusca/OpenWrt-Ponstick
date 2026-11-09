@@ -176,14 +176,14 @@ static const struct trc_attr sbc_280[] = {
 	{ 1, TRC_U, "Meter type" },
 };
 static const struct trc_attr sbc_281[] = {
-	{ 2, TRC_P, "GEM port network CTP ptr" },
-	{ 1, TRC_U, "Interworking option" },
-	{ 2, TRC_P, "Service profile ptr" },
-	{ 2, TRC_P, "Interworking TP ptr" },
+	{ 2, TRC_P, "GEM port network CTP ptr" },   /* trace_dec.c */
+	{ 1, TRC_U, "Interworking option" },   /* trace_dec.c */
+	{ 2, TRC_P, "Service profile ptr" },   /* trace_dec.c */
+	{ 2, TRC_P, "Interworking TP ptr" },   /* trace_dec.c */
 	{ 0, 0, NULL },
 	{ 0, 0, NULL },
-	{ 2, TRC_U, "GAL profile ptr" },
-	{ 1, TRC_U, "GAL loopback config" },
+	{ 2, TRC_U, "GAL profile ptr" },   /* trace_dec.c */
+	{ 1, TRC_U, "GAL loopback config" },   /* trace_dec.c */
 };
 static const struct trc_attr sbc_296[] = {
 	{ 0, 0, NULL },
@@ -247,11 +247,11 @@ static const struct trc_attr sbc_309[] = {
 	{ 3, TRC_H, "Downstream IGMP and multicast TCI" },   /* trace_dec.c */
 };
 static const struct trc_attr sbc_310[] = {
-	{ 1, TRC_U, "ME type" },
-	{ 2, TRC_P, "Multicast oper prof ptr" },
-	{ 2, TRC_U, "Max simultaneous groups" },
-	{ 4, TRC_U, "Max multicast bandwidth" },
-	{ 1, TRC_U, "Bandwidth enforcement" },
+	{ 1, TRC_U, "ME type" },   /* trace_dec.c */
+	{ 2, TRC_P, "Multicast oper prof ptr" },   /* trace_dec.c */
+	{ 2, TRC_U, "Max simultaneous groups" },   /* trace_dec.c */
+	{ 4, TRC_U, "Max multicast bandwidth" },   /* trace_dec.c */
+	{ 1, TRC_U, "Bandwidth enforcement" },   /* trace_dec.c */
 };
 static const struct trc_attr sbc_311[] = {
 	{ 1, TRC_U, "ME type" },

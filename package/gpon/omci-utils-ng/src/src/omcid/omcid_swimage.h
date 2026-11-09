@@ -109,8 +109,7 @@ u32  omcid_swimage_mode(void);
  * (pretend_load), the kept capture (cap_read: the fallback of the End's cramfs version reader, omcid_fwver.h — it reads the
  * stream first). WRITES — the only effects this group has: the driver's download TEST MODE (test_mode: an onu ioctl
  * FIO_ONU_TEST_MODE_SET "omci_download_enable=0|1", the one stock2 issues at start, 0x4343ac), the RAM capture
- * (cap_begin / cap_write / cap_end), the pretence file (pretend_save), the instance mask omci_ngd's rules read
- * (olt_mask), and the re-registration that stands in for the vendor's reboot (reregister). None of them can reach a flash
+ * (cap_begin / cap_write / cap_end), the pretence file (pretend_save), and the re-registration that stands in for the vendor's reboot (reregister). None of them can reach a flash
  * slot or the env: their daemon side (omcid_sys_swdl.c) writes only omcid_swdl_path_ok()'s paths. A NULL member = that
  * effect is not available (a download still runs: counted, CRC-checked, nothing kept). */
 struct omcid_swimage_hooks {
@@ -131,7 +130,6 @@ struct omcid_swimage_hooks {
 	                                                          omcid_fwver.h — never a write */
 	int  (*pretend_load)(void *user, struct omcid_swdl_pretend *p);         /* 0 = one was read */
 	int  (*pretend_save)(void *user, const struct omcid_swdl_pretend *p);   /* NULL p = remove it */
-	void (*olt_mask)(void *user, u32 mask);                /* bit i: instance i reports an OLT-pushed version */
 	int  (*reregister)(void *user, u32 delay_ms, const char *why);
 };
 void omcid_swimage_hooks_set(const struct omcid_swimage_hooks *h);   /* copied; NULL clears */
@@ -175,7 +173,7 @@ void omcid_swimage_tick(u64 now_ms);
 void omcid_swimage_config_reset(void);
 
 /* the daemon's file seams + the OLT-requests record's hooks (omcid_sys_swdl.c, MIPS only): fills h's dl_window, mem_kb,
- * cap_*, pretend_*, olt_mask and sets the record's log / publish / wall-clock hooks */
+ * cap_*, pretend_* and sets the record's log / publish / wall-clock hooks */
 void omcid_sys_swdl_hooks(struct omcid_swimage_hooks *h, s32 pid);
 
 #endif /* OMCID_SWIMAGE_H */

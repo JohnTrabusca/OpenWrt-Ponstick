@@ -15,7 +15,7 @@
 				"omci.agent": [ "page" ],
 				"system": [ "board" ],
 				"luci.gpon": [ "status", "info", "goi", "slot", "identity", "logger_status", "apply_caps", "key_forms", "omcid_state",
-					"assist_get", "services", "trace_get", "trace_pcap", "assist_presets",
+					"assist_get", "services", "tv", "trace_get", "trace_pcap", "assist_presets",
 					"uboot_state", "uboot_value", "live_get", "inventory_get", "events_get",
 					"software_get", "qos_hw_get", "qos_prov_get",
 					"slot_inspect", "uboot_inspect", "proc_top", "mib_get", "mib_templates", "goi_decode", "light_limits", "mac_table",

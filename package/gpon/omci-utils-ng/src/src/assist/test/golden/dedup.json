@@ -4,7 +4,7 @@
   {
    "applied": false,
    "code": "omci.other_refused",
-   "detail": "These do not affect the internet service. The OLT keeps requesting counters and features this module does not have, and the module declines each one.",
+   "detail": "The internet service does not depend on them. No action is needed.",
    "evidence": [
     {
      "code": "ev.other_refused",
@@ -15,7 +15,7 @@
       "stick_item": true,
       "writes": 0
      },
-     "text": "An item this module uses for something else (item 65530): the module declined 1 read."
+     "text": "An item this module uses for something else (item 65530): the module refused 1 read."
     }
    ],
    "facts": {
@@ -28,6 +28,7 @@
       "writes": 0
      }
     ],
+    "harmless": true,
     "reads": 1,
     "writes": 0
    },
@@ -40,9 +41,10 @@
     "tier_label": null
    },
    "id": "omci.other_refused",
+   "quiet": true,
    "severity": "info",
    "stage": "omci",
-   "text": "The OLT also requests data this module does not keep."
+   "text": "The module refused 1 request the services do not use."
   }
  ],
  "guard": {
@@ -140,7 +142,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 11,
-     "inst": 257
+     "held": false,
+     "inst": 257,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 11,
+       "inst": 257,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

@@ -5,11 +5,16 @@
  * ME instance -> resolve the me_class -> me_class->actions[MT] -> lock -> call -> unlock. A NULL action slot is
  * OMCI_MR_CMD_NOT_SUPPORTED; an unknown class is OMCI_MR_UNKNOWN_ME; a known class with no instance is
  * OMCI_MR_UNKNOWN_ME_INST. The MIC + framing are the codec's (omcid_omci.c).
+ * An OLT frame's answer then takes the persona's rule, or with no persona THE DEFAULT POLICY (TASKS #689, omcid_persona.h):
+ * a refused configuration request stored (omcid_accept.c) and answered done; a request on what is stored answered from the
+ * store before the class lookup; a probe keeps the codes above.
  */
 #include "omcid.h"
 #include "omcid_overlay.h"   /* TASKS #672: the OLT never sees the overlay (W973) */
 #include "omcid_svc.h"
+#include "omcid_place.h"   /* TASKS #696: an OLT ME 171 takes back the slot a LOCAL one holds */
 #include "omcid_alarm.h"   /* omcid_notify_rx */
+#include "omcid_persona.h" /* TASKS #687: the persona's answer rule */
 #include "base/base.h"
 #include <string.h>
 #include <errno.h>
@@ -72,10 +77,19 @@ static u8 rsp_result(const struct omci_rsp *r, enum omci_result hr)
 	return r->clen ? r->content[0] : (u8)hr;
 }
 
+/* TASKS #687 (W1064): an OLT frame's answer as the persona's OEM gives it (omcid_persona_answer: under a promiscuous persona
+ * a failing Create / Delete / Set / Get / Set table answers success, omcid_persona.h); with no persona, the default policy's
+ * answer (TASKS #689, W1066: a refused configuration request stored and answered done, omcid_accept.c) */
+static const struct omci_msg *g_olt_msg;
+static struct mib *g_olt_mib;
+
 /* Build a result-only response (the error/ack case: result byte, the rest zero-padded by the codec). */
 static int result_only(struct omci_rsp *rsp, u8 result, u8 *out, u32 cap, u32 *out_len)
 {
 	omci_rsp_put_u8(rsp, result);
+	if (g_olt_msg && omcid_persona_answer(g_olt_mib, g_olt_msg, rsp))
+		g_failed = false;   /* answered success (a persona's rule or the default policy's, TASKS #689) */
+	g_olt_msg = NULL;
 	return omci_rsp_finalize(rsp, out, cap, out_len) == 0 ? (int)*out_len : -ENOBUFS;
 }
 
@@ -91,6 +105,7 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 
 	bool olt;
 	g_failed = true;
+	g_olt_msg = NULL;
 	if (!mib || !req || !rsp)
 		return -EINVAL;
 	olt = mib->origin == OMCID_ORIGIN_OLT;
@@ -106,6 +121,9 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 	omcid_notify_rx(&m);
 
 	omci_rsp_start(&r, &m);
+	g_olt_msg = olt ? &m : NULL;   /* (TASKS #687) the persona's answer rule: OLT frames only */
+	omcid_resource_begin();        /* W1079: what this frame's handling could not fit (omcid_persona.h) */
+	g_olt_mib = mib;
 
 	me  = mib_me_find(mib, m.class_id, m.instance);
 	cls = mib_class_lookup(mib, m.class_id);
@@ -114,6 +132,16 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 	if (!me && m.action != OMCI_ACT_CREATE && omcid_selfdesc_transient(cls, m.class_id, m.instance, &transient))
 		me = &transient;
 
+	/* TASKS #689 (W1066): THE DEFAULT POLICY — a request on what the module STORED for the OLT (an entity it created and the
+	 * module could not, an instance it configured that the module lacks) is answered from the store (omcid_accept.c); a probe
+	 * of a configured-only one falls through to omcid's own answer. No persona selected only; OLT frames only. */
+	if (olt && !me && omcid_accept_serve(ctx, mib, &m, &r)) {
+		omcid_svc_olt_frame(m.class_id, m.action);   /* TASKS #696: a write kept there is the OLT's plan too (R5 reads it) */
+		g_failed = r.clen && r.content[0] != OMCI_MR_OK;
+		g_olt_msg = NULL;
+		rc = omci_rsp_finalize(&r, rsp, rsp_cap, &out_len);
+		return rc != 0 ? rc : (int)out_len;
+	}
 	if (!cls)
 		return result_only(&r, OMCI_MR_UNKNOWN_ME, rsp, rsp_cap, &out_len);
 	/* TASKS #672 (W970 §0, W973): the OLT's frame — its activity times the compile (omcid_svc.c); a LOCAL instance of the
@@ -122,6 +150,9 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 	 * port, where stock2 refuses a ME 84 with no ME 47 — W1030 F3); a Create the class does not take answers as it would */
 	if (olt) {
 		omcid_svc_olt_frame(m.class_id, m.action);
+		/* TASKS #696: an ME 171 of the OLT's naming a LAN whose ext-VLAN slot a LOCAL one of ours holds takes it back first */
+		if (m.class_id == 171 && (m.action == OMCI_ACT_CREATE || m.action == OMCI_ACT_SET))
+			omcid_place_olt_ev(ctx, mib, m.action, m.instance, m.content, m.content_len);
 		if (me != &transient && omcid_overlay_is_local(m.class_id, m.instance)) {
 			if (m.action == OMCI_ACT_CREATE && cls->actions[OMCI_ACT_CREATE]) {
 				omcid_overlay_yield(ctx, mib, m.class_id, m.instance);
@@ -145,8 +176,10 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 		if (!cls->actions[OMCI_ACT_CREATE])
 			return result_only(&r, OMCI_MR_NOT_SUPPORTED, rsp, rsp_cap, &out_len);
 		me = mib_me_create(mib, m.class_id, m.instance, NULL);
-		if (!me)
+		if (!me) {
+			omcid_resource_mark(OMCID_RES_MIB);   /* W1079: no room for the ME (a resource refusal, never answered done) */
 			return result_only(&r, OMCI_MR_PROC_ERR, rsp, rsp_cap, &out_len);
+		}
 	}
 
 	handler = me->cls ? me->cls->actions[m.action] : NULL;
@@ -168,15 +201,34 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 		bool view = olt && (m.action == OMCI_ACT_GET || m.action == OMCI_ACT_GET_NEXT || m.action == OMCI_ACT_GET_CURRENT);
 		bool oset = olt && m.action == OMCI_ACT_SET && m.content_len >= 2 &&
 			    omcid_overlay_set_begin(me, get_be16(m.content));
+		/* TASKS #687 (W1065): a promiscuous persona's Get answers the supported attributes only (omcid_persona_get_mask) */
+		struct omci_msg pm;
+		u8 pmc[OMCI_EXT_CONTENT_MAX];
+		const struct omci_msg *mp = &m;
+		if (olt && m.action == OMCI_ACT_GET && m.content_len >= 2 && m.content_len <= sizeof pmc) {
+			u16 mk = get_be16(m.content), keep = omcid_persona_get_mask(mib, me, mk);
+			if (keep != mk) {
+				pm = m;
+				memcpy(pmc, m.content, m.content_len);
+				set_be16(pmc, keep);
+				pm.content = pmc;
+				mp = &pm;
+				omcid_persona_note_get(&m, mk & (u16)~keep);
+			}
+		}
 		if (ctx)
 			mib->ctx = ctx;
 		if (view)
 			omcid_overlay_view_begin(me);
-		hr = handler(ctx, mib, me, &m, &r);
+		hr = handler(ctx, mib, me, mp, &r);
 		if (view)
 			omcid_overlay_view_end(me);
 		if (oset)
 			omcid_overlay_set_end(mib_me_find(mib, m.class_id, m.instance));
+		/* TASKS #689 (W1066): what the default policy HELD for this ME (a value its class refused): read by an OLT Get, ended
+		 * by a Set the class accepts or by its Delete */
+		if (olt && me != &transient)
+			omcid_accept_after(mib, me, &m, &r);
 		mib->ctx = prev;
 		g_failed = hr != OMCI_MR_OK && hr != OMCI_RESULT_NO_REPLY;
 		/* TASKS #672: a row the OLT wrote may have taken ours' place; a Delete drops the ME's entries */
@@ -191,6 +243,9 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 	}
 	mib_unlock(mib);
 
+	if (g_olt_msg && omcid_persona_answer(mib, &m, &r))
+		g_failed = false;
+	g_olt_msg = NULL;
 	rc = omci_rsp_finalize(&r, rsp, rsp_cap, &out_len);
 	if (rc != 0)
 		return rc;

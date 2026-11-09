@@ -41,6 +41,9 @@
  */
 
 /* the agent card's backend (TASKS #669): `page` answers even while the API is off; confirm / revert are actions */
+/* TASKS #710: the OMCI recording's downloads (moved from the Connection page: everything that leaves the module is downloaded here) */
+const callTrace = rpc.declare({ object: 'luci.gpon', method: 'trace_get', params: [ 'format', 'last', 'mask' ] });
+const callPcap = rpc.declare({ object: 'luci.gpon', method: 'trace_pcap' });
 const callAgentPage = rpc.declare({ object: 'omci.agent', method: 'page', params: [ 'address', 'last' ] });
 const callAgentConfirm = rpc.declare({ object: 'omci.agent', method: 'confirm', params: [ 'args' ] });
 const callAgentRevert = rpc.declare({ object: 'omci.agent', method: 'revert', params: [ 'args' ] });
@@ -73,6 +76,7 @@ function injectLoggerStyle() {
 		'.gpl .gpl-steps { margin:1em 0 }',
 		'.gpl .gpl-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(19em, 1fr)); gap:1em; margin:1em 0 }',
 		'.gpl .gpl-card .cbi-section, .gpl .gpl-card .cbi-map { margin:0; padding:0; border:0; box-shadow:none; background:none }',
+		'.gpl .gpl-dl { display:flex; flex-wrap:wrap; gap:.5em; margin-top:.6em }',
 		/* a LuCI form field (the consent, the agent switch) laid out like the page's own switches: the control, then its label */
 		'.gpl .gpl-card .cbi-value { display:flex; align-items:center; justify-content:flex-start; gap:.6em; padding:.45em 0; margin:0; border:0 }',
 		'.gpl .gpl-card .cbi-value > * { flex:0 0 auto }',
@@ -459,6 +463,46 @@ return view.extend({
 		return gpon.hero({ state: map[v[0]] || 'info', icon: st.ready ? 'check' : 'clock', title: v[1], text: v[2], actions: [ dl, dlOld ] });
 	},
 
+	/* TASKS #710 (moved from the Connection page): the recording in full for the owner, or with the serial, the LOID and the
+	 * passwords left out (omci_trace --mask) to hand to someone else; the pcap is always the shareable one */
+	dlTrace: function(share) {
+		return callTrace('text', undefined, share === true).then(function(r) {
+			if (!r || r.error)
+				return gpon.notify(false, _('The recording could not be read: %s').format((r && (r.detail || r.error)) || '?'));
+			gpon.saveFile(share === true ? 'omci_recording_for_sharing.txt' : 'omci_recording.txt', r.text || '', 'text/plain');
+		}, function(e) {
+			gpon.notify(false, _('The recording could not be read: %s').format((e && e.message) || String(e)));
+		});
+	},
+
+	dlPcap: function() {
+		return callPcap().then(function(r) {
+			if (!r || r.error)
+				return gpon.notify(false, _('The recording could not be read: %s').format((r && (r.detail || r.error)) || '?'));
+			const bin = atob(r.pcap || ''), out = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++)
+				out[i] = bin.charCodeAt(i);
+			gpon.saveFile('omci_recording.pcap', out, 'application/vnd.tcpdump.pcap');
+		}, function(e) {
+			gpon.notify(false, _('The recording could not be read: %s').format((e && e.message) || String(e)));
+		});
+	},
+
+	recordingCard: function() {
+		const b = function(label, fn) {
+			return E('button', { 'class': 'btn gpa-btn cbi-button-action', 'click': fn }, [ gpon.icon('download', 18), label ]);
+		};
+		return E('section', { 'class': 'gpa-card gpa-s-info gpl-card' }, [
+			E('div', { 'class': 'gpa-card-head' }, [ gpon.icon('download', 22), E('h3', { 'class': 'gpa-card-title' }, [ _('OMCI recording') ]) ]),
+			E('p', {}, [ _('The OMCI messages between the operator and the module, as the module recorded them. The files "for sharing" leave out the serial number, the LOID and the passwords.') ]),
+			E('div', { 'class': 'gpl-dl' }, [
+				b(_('Recording (text, in full)'), ui.createHandlerFn(this, 'dlTrace', false)),
+				b(_('Recording for sharing (text)'), ui.createHandlerFn(this, 'dlTrace', true)),
+				b(_('Recording for Wireshark, for sharing (pcap)'), ui.createHandlerFn(this, 'dlPcap'))
+			])
+		]);
+	},
+
 	/* the four moments the readiness verdict is made of (pon_watch.c readiness()): dark baseline, first light, O5, ready */
 	stepNode: function(r) {
 		const st = r.status || null, now = +r.now_up || 0;
@@ -631,7 +675,8 @@ return view.extend({
 				 * timer saw meanwhile */
 				const end = { kept: _('kept'), reverted: _('undone'), done: _('done'), failed: _('failed') }[h.outcome] || String(h.outcome || '');
 				const by = { timer: _('by its timer'), boot: _('at boot'), 'switch': _('when agent access was switched off') }[h.by_close] || '';
-				const seen = { held: _('the connection held'), better: _('the connection held'), worse: _('the connection got worse'),
+				/* better (W1090): the line held, and for a router-side change the router's own DHCP / PPPoE request was answered */
+				const seen = { held: _('the connection held'), better: _('the connection held and the router got its address answer'), worse: _('the connection got worse'),
 					'no-effect': _('no program reads this option') }[h.verdict] || '';
 				return E('li', {}, [ [ String(h.id || ''), what, [ end, by ].filter(Boolean).join(' '), seen ].filter(Boolean).join(' · ')
 					+ (h.why ? ' — ' + h.why : '') ]);
@@ -690,7 +735,8 @@ return view.extend({
 						E('div', { 'class': 'gpa-card-head' }, [ gpon.icon('agent', 22), E('h3', { 'class': 'gpa-card-title' }, [ _('AI agent access') ]) ]),
 						maps[1],
 						this.agentNode
-					])
+					]),
+					this.recordingCard()
 				]),
 				gpon.details(_('All readings'), this.statusNode),
 				/* W693 (user, 2026-10-04): the report explains itself (README.md + INDEX.txt at the archive root) */

@@ -1,0 +1,388 @@
+{
+ "_source": {
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-10-24_r660_sudo_cig (corpus_run.py prepare --labels head at e20130f2, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), then the members W1150 moved out of the document (delivered / delivery / ds / us, traffic state / arrived / forwarded / since_s: the Service Map keeps them) deleted and pid nulled. Nothing else changed: 194 dynamic access-control rows (the first 32 shown), each one channel 224.0.39.N with an imputed bandwidth of 6,630,000 B/s, ME 310 max 22 groups / 25,500,000 B/s enforced; the fake driver counts no frame (rates 0)."
+ },
+ "tool": "tv",
+ "v": 1,
+ "pid": null,
+ "mib_gen": 1,
+ "present": true,
+ "why": "the OLT set up 1 multicast service",
+ "services": [
+  {
+   "service": "bp:0x110a",
+   "source": "olt",
+   "gems": [
+    2047
+   ],
+   "profile": {
+    "class": 309,
+    "inst": 257,
+    "version": 3,
+    "protocol": "IGMPv3",
+    "function": "snooping",
+    "immediate_leave": true,
+    "robustness": 2,
+    "querier": "88.88.88.88",
+    "query_interval_s": 125,
+    "max_response_ds": 100,
+    "last_member_ds": 0,
+    "unauth_join": "forward",
+    "up": {
+     "ctrl": 0,
+     "action": "as_sent",
+     "tci": 0,
+     "vid": null,
+     "pcp": null,
+     "rate_pps": 15
+    },
+    "down": {
+     "ctrl": 1,
+     "action": "strip_tag",
+     "realised": null,
+     "tci": 0,
+     "vid": null,
+     "pcp": null
+    }
+   },
+   "acl": [
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.1",
+     "last": "224.0.39.1",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.2",
+     "last": "224.0.39.2",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.3",
+     "last": "224.0.39.3",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.4",
+     "last": "224.0.39.4",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.6",
+     "last": "224.0.39.6",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.7",
+     "last": "224.0.39.7",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.8",
+     "last": "224.0.39.8",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.9",
+     "last": "224.0.39.9",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.14",
+     "last": "224.0.39.14",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.21",
+     "last": "224.0.39.21",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.50",
+     "last": "224.0.39.50",
+     "imputed_bw": 1785000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.51",
+     "last": "224.0.39.51",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.52",
+     "last": "224.0.39.52",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.53",
+     "last": "224.0.39.53",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.54",
+     "last": "224.0.39.54",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.55",
+     "last": "224.0.39.55",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.56",
+     "last": "224.0.39.56",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.57",
+     "last": "224.0.39.57",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.58",
+     "last": "224.0.39.58",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.59",
+     "last": "224.0.39.59",
+     "imputed_bw": 1785000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.60",
+     "last": "224.0.39.60",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.65",
+     "last": "224.0.39.65",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.66",
+     "last": "224.0.39.66",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.67",
+     "last": "224.0.39.67",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.68",
+     "last": "224.0.39.68",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.69",
+     "last": "224.0.39.69",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.70",
+     "last": "224.0.39.70",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.71",
+     "last": "224.0.39.71",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.72",
+     "last": "224.0.39.72",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.73",
+     "last": "224.0.39.73",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.74",
+     "last": "224.0.39.74",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.75",
+     "last": "224.0.39.75",
+     "imputed_bw": 6630000
+    }
+   ],
+   "acl_total": 283,
+   "ranges": [],
+   "ranges_total": 0,
+   "subscriber": {
+    "inst": 257,
+    "max_groups": 22,
+    "max_bw": 25500000,
+    "enforce": true,
+    "lan": 0,
+    "packages": [],
+    "packages_total": 0
+   },
+   "monitor": {
+    "source": "module",
+    "inst": 257,
+    "cur_bw": 0,
+    "joins": 0,
+    "bw_exceeded": 0
+   },
+   "traffic": {
+    "source": "measured",
+    "gem_rx_packets": 0,
+    "gem_rx_bytes": 0,
+    "rx_kbps": 0,
+    "rx_pps": 0,
+    "lan": 0,
+    "to_router_packets": 0,
+    "to_router_pps": 0,
+    "window_s": 60,
+    "read_s": 876250
+   }
+  }
+ ],
+ "services_total": 1,
+ "watching": {
+  "source": "router",
+  "channels": [],
+  "total": 0
+ },
+ "igmp": {
+  "source": "module",
+  "reports": 0,
+  "leaves": 0,
+  "queries": 0,
+  "rate_dropped": 0,
+  "refused": 0,
+  "malformed": 6,
+  "failed": 0
+ },
+ "updated_s": 876254
+}

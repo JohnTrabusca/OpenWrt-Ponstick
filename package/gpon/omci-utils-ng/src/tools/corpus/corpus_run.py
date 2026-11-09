@@ -11,27 +11,54 @@ carries one (the vlan_hw documents of its slow ticks): a runner that cannot repr
                                                                             instrumented omcid (omcid_xdiff) and vh_host
     corpus_run.py inventory [--corpus DIR] [--household DIR] [--json OUT]   every session, its inputs, image, read-back
     corpus_run.py run      --trees DIR --out DIR [SESSION…] [--jobs N] [--image LABEL] [--recipe auto|recorded|live|off]
-                           [--mutant NAME]                                   end states (OUT/<session>.json + work dirs)
+                           [--mutant NAME] [--config recorded|unit|identity] [--keep KEY]… [--set KEY=VALUE]…
+                                                                             end states (OUT/<session>.json + work dirs)
     corpus_run.py calibrate --out DIR [SESSION…] [--json OUT]               end state vs the unit's vlan_hw read-back
     corpus_run.py check    --out DIR --goldens DIR [SESSION…]               end states vs the stored goldens
-    corpus_run.py selftest --trees DIR [--session S]                        a mutant must make calibration FAIL
+    corpus_run.py selftest --trees DIR [--session S]                        a mutant must make calibration FAIL (no-serial
+                                                                            excepted: the read-back cannot see a persona —
+                                                                            corpus_gate.py's serial control and selftest do)
 
 A SESSION is a report directory name under --corpus (port_scoping/tester_logs) or `household:<name>` for a capture under
---household (device_backup/; personal data: its products stay under --out, never the repository).
+--household (device_backup/; personal data: its products stay under --out, never the repository). A recording may hold RAW
+records (`omci_trace --raw`, or tools/corpus/pcap2rec.py's conversion of another ONT's capture - W1062): their MIB resets, the
+whole-ring test and the cut read them too, and the encoder feeds them verbatim (a Create's body included: no MIB snapshot needed).
 
 THE PIPELINE (each step re-derived from the code, W961 §1):
   1. the image: the report's BUILD md5 of omcid -> the commit whose `make build/mips/omcid.stripped` gives those bytes (IMAGES:
      each pair measured by building it, W961 §2); its tree's OWN harness (tools/omcid_exec_diff/omcid_exec_diff.py) runs it.
   2. the feed: the recording (run-omci_trace) cut to [the last MIB reset before the read-back, the read-back's uptime] when
-     the ring holds that reset; else the session mib2rec.py rebuilds from the MIB snapshot's per-ME history; else (no
+     the ring holds that reset — and when the only read-back predates the recording's FIRST MIB reset and there is no MIB
+     snapshot (W1128, jpatriarca 11-05: tick 0 at 30 s, a reset loop from 67 s on), the read-back is refused (plan
+     readback_refused: it shows the module before any of these provisionings) and the feed is the recording from its LAST MIB
+     reset to its end; else the session mib2rec.py rebuilds from the MIB snapshot's per-ME history; else (no
      snapshot) the whole recording when it holds every record since the ring was created, #1 on (W992: an OLT that never
-     resets the MIB; a feed without a Create then needs no MIB document). Values the text
+     resets the MIB). Values the text
      omits come from the report's MIB snapshot through omci_encode.py (the harness's phase-3 encoder). A Create's body: the
      recording's own values when it printed them (a decoder since W996 does), else the snapshot's (the END state); which one,
-     per ME: <work>/create_bodies.txt and run.create_bodies.
+     per ME: <work>/create_bodies.txt and run.create_bodies. A feed needs a MIB document only when a TEXT Create in it prints
+     no attribute line (bodiless_creates: a recording made before W996); a Create-free feed, a raw one, or one whose every
+     Create prints its body runs without one (W1128). An attribute NAME the report's scrub masked as `<credential>` (a
+     credential that is a common word, kytech 2026-11-05: "Default") is restored when exactly one name of omci_trace's decoder
+     fits (W1127, restore_masked_name; the worker log counts them); a masked VALUE stays masked.
   3. the configuration: the report's `uci show` gpon.onu.* (credentials blanked by the scrub are left out) and omci_rules.*,
      the image's shipped rule files + omci_rules.config; OUR omcid started with NO argv (it configures itself from UCI + the
      env since #619, as on the unit); the OMCC GEM port (PLOAM-assigned) from the report's read-back when it has one.
+     --config (W1080, TASKS #685): `recorded` (default) sets those options over stock2's /etc/config/gpon, whose onu section
+     supplies what the report lacks (stock2's identity trio, the retired iopmask / igmp_version); `unit` makes the onu section
+     the report's options alone (what the unit ran); `identity` makes it the IMAGE's shipped one (IMAGE_GPON_CONFIG) + only the
+     report's IDENTITY_KEYS — every other option, and the omci_rules options, left out and listed in OUT's `config.reset` (each
+     with `omcid_reads`: does the tree's omcid read it at all). --keep KEY puts one recorded option back, --set KEY=VALUE sets one
+     (tools/corpus/corpus_identity.py runs and scores both sides).
+     THE SERIAL (W1095, every mode): omcid's persona STACK is chosen by the 4-letter maker code of the serial it registers with
+     (src/omcid/omcid_config.c; TASKS #707: the stick's own factory serial too — no device is chosen by a serial). The report
+     keeps only the code, so
+     serial_of() reads it per session — BUILD's uci gpon.onu.nSerial, else its env nSerial, else gSerial (omcid's order), else (an
+     older report) the driver's `serial_number=` — and the worker feeds a SYNTHETIC serial = the code + SERIAL_HEX_IN_USE in the place
+     the report shows (uci nSerial / the env's nSerial), plus gSerial = its own code + SERIAL_HEX_FACTORY, or the serial in use
+     when the report shows gSerial and no nSerial at all. A synthetic value found in the session's own files is refused
+     (BROKEN). No code = no serial, as before W1095. OUT's run.serial = {code, where, factory_code, placed} (never a value);
+     OUT's `persona` = what omcid.json said it made of it (device, stack, maker_code): corpus_gate.py's positive control.
   4. the recipe: `recorded` = the unit's own recipe.json writes injected through omcid's command line after the last frame
      at or before each run's end time, the in-process recipe switched off (gpon.onu.iopmask 0); `live` = iopmask as the report
      had it and omcid's own recipe runs (after the feed: the harness feeds lock-step, so MIB-quiet comes at its end); `auto` =
@@ -43,7 +70,8 @@ THE PIPELINE (each step re-derived from the code, W961 §1):
      CLI wrappers' formats) -> vh_host (vh.c of the IMAGE's tree) -> the vlan_hw section; the other typed requests: the last
      in-bytes of each (request, first in-word) - `api` (QoS, LAN port, GEM, T-CONT …: what qos_hw would read is not modelled).
 
-OUTPUT (OUT/<session>.json): {"session", "image", "inputs", "recipe", "vlan_hw" (raw section), "canon" (index-free view),
+OUTPUT (OUT/<session>.json): {"session", "image", "inputs", "config" (--config unit / identity only: mode, kept option NAMES,
+reset options, set options), "recipe", "vlan_hw" (raw section), "canon" (index-free view),
 "api", "service_map" (omcid's own Service Map document as the session's end left it, var/run/omci-ng/service_map.json, its
 SERVICE_MAP_VOLATILE members dropped; null when omcid wrote none - W995, the corpus gate's service_map axis), "uncalibrated",
 "notes"}. UNCALIBRATED (W1000, W991 G14 / §2): a recording made before W996 prints no Create body, so those values come from the
@@ -51,7 +79,10 @@ report's MIB snapshot - the END state, which also holds every write the old reci
 lists each (class, inst, attr) the feed took from the snapshot (SNAP / STALE parts, prior-filled zeros; not a pointer fed null,
 never a printed TEXT value) whose value EQUALS the last recorded recipe `meads` write to it in the session's window (its MIB reset
 to the next), `unattributed` counts the writes naming no attribute (`rmr`, printed as a byte count; `mec`), `in_map` the Service Map
-members naming a marked ME (or the TP a marked ME 47 a3 / a4 selects). The OLT's own value is not recoverable; the mark is not an
+members naming a marked ME (or the TP a marked ME 47 a3 / a4 selects). Each mark's `kind` is `recipe` (the above) or `masked`
+(W1126, W1121's side finding: a value the report scrubbed - a no-consent recording's "[masked: personal, no consent]", a blanked
+credential - that the encoder fed as zeros / 'X', SUBST; thaad's refused ME 78 Create was fed as zeros and ACCEPTED; the OLT-G
+vendor id patch_olt_vendor restores from the labels is not marked). The OLT's own value is not recoverable; the mark is not an
 axis (no golden moves); corpus_gate.py prints it. The run's line ends `UNCALIBRATED N value(s)`.
 `volatile` lists what is normalised. Every child (a worker, and the harness's daemons through image_box) dies with its parent
 (spawn_tied: PR_SET_PDEATHSIG), so a killed runner - or a killed corpus_gate.py above it - leaves no session running (W991 §0). Exit: 0 every compared session EQUAL / its golden · 1 a difference · 2 BROKEN
@@ -71,6 +102,8 @@ IMAGES = {
     "f9a59f1550d44b6f0cc45f3c55213f4e": ("r657", "a60faeb2"),
     "63728703df539335e77b1b545c8ba9ed": ("r653", "9d55621a"),
     "5e240bc17258f68aed9ef50ac82bce3a": ("r662", "9c6213c9"),      # (364aab69 builds the same bytes)
+    "815f3f987962880c880e32de5ecbef2a": ("r674", "10b69af7"),      # (97386425 builds the same bytes; W1060, 2026-11-03)
+    "e8b08712b6af410d58913a8a9f607abb": ("r677", "ae74f354"),      # (built_images/clone_r677.bin usr/sbin/omcid; W1128, 2026-11-05)
 }
 # an image whose own harness predates the pieces the runner needs (session()'s prep / steps / argv_mode, TASKS #620 2026-10-16)
 # runs its omcid_xdiff under the nearest later tree's harness (the same fake-driver ABI: both rt/-era, W961 §2)
@@ -92,23 +125,129 @@ VOLATILE = ["vlan_hw.cost_ms (time)", "gem_ports[].idx (gpix: the driver's first
             "api: T-CONT Alloc-IDs and egress port numbers as the PLOAM fixture placed them"]
 SKIP_UCI = re.compile(r"(serial|password|passwd|loid|lpwd|goi|mac|ethaddr|^sn$|key)", re.I)
 
+# ---- W1095 (TASKS #694 / #695): THE SERIAL'S MAKER CODE. omcid chooses its persona STACK by the 4-letter maker code of the serial
+# it registers with (src/omcid/omcid_config.c: gpon.onu.nSerial, else the env's nSerial, else gSerial; omcid_persona.c
+# omcid_persona_stack_of — TASKS #707: whether that serial is the stick's own factory one no longer matters). A report keeps
+# only the code (tester_report.py masks the rest), so every session is replayed with a SYNTHETIC serial = its code + one of these
+# fixed 8-hex tails, placed where the report shows the unit held it. The tails are not derived from any report; G.984.3 reserves no
+# serial value, so "never a real one" is held by refusing a session whose own files carry the synthetic text (serial_fixture).
+SERIAL_HEX_IN_USE = "C0DE0001"      # the serial the module registers with
+SERIAL_HEX_FACTORY = "C0DE0002"     # the factory key gSerial when the serial in use is another one (nSerial)
+SERIAL_CODE = re.compile(r"^'?([A-Za-z]{4})")
+
 
 MUTANT_WHY = {"no-chip": "the fake driver keeps no CHIP STATE (no ext-VLAN rows, no tagging filters)",
               "no-olt-vendor": "the OLT-G vendor id stays the scrub's XXXX",
               "no-unset": "a Create's superseded pointers keep the snapshot's end value",
-              "no-recipe": "no recipe at all (neither the recorded writes nor omcid's own: gpon.onu.iopmask 0)"}
+              "no-recipe": "no recipe at all (neither the recorded writes nor omcid's own: gpon.onu.iopmask 0)",
+              "no-serial": "no serial (W1095): omcid sees no maker code, so no persona stack"}
 MUTANTS = tuple(MUTANT_WHY)
+
+# ---- W1080: WHICH CONFIGURATION a session is replayed under (--config). The product model is "the user types the identity and
+# the module works itself out" (TASKS #685); the recorded configuration replays the tester's own manual settings, so it never
+# measures that. Three modes:
+#   recorded  (default, the corpus gate's): stock2's /etc/config/gpon with the report's `uci show gpon.onu.*` set over it (its
+#             onu section supplies what the report lacks: stock2's identity trio and the retired iopmask / igmp_version)
+#   unit      the onu section is the report's own and nothing else: what the unit ran (its credentials excepted, SKIP_UCI)
+#   identity  the onu section is the IMAGE's shipped one (IMAGE_GPON_CONFIG: no identity, by #559) plus ONLY the report's
+#             IDENTITY_KEYS at their recorded values; every other option of the report is left out (each listed in the
+#             result's `config.reset`), and the omci_rules options with them. --keep KEY puts one recorded option back (which
+#             setting made the difference); --set KEY=VALUE overrides one (a selftest mutant). Values never printed.
+# IDENTITY_KEYS — what a user who knows nothing types: the identity (gpon_keys.h's "identity (D17)" rows: the vendor / equipment /
+# version texts, the switch that presents a typed software version, the padding of all of them) and the credentials (its "A ·
+# PLOAM credentials" rows and the LOID pair). DATA: the credentials never reach a replay in ANY mode — the reports' scrub blanks
+# them and SKIP_UCI drops the keys — so both sides of an identity-vs-unit comparison run without them alike.
+IDENTITY_KEYS = ("vendor_id", "equipment_id", "ont_version", "mod_omcid", "omcid_version", "omcid_version2", "ident_pad",
+                 "nSerial", "ploam_password", "ploam_password_fmt", "omci_loid", "omci_lpwd")
+CONFIG_MODES = ("recorded", "unit", "identity")
+# the image's shipped /etc/config/gpon (the OpenWrt package of the main checkout: big_of(repo))
+IMAGE_GPON_CONFIG = "openwrt-build/openwrt/package/gpon/gpon-stack-config/files/etc/config/gpon"
+
+
+def uci_section(text, section):
+    """{option: value} of the NAMED section of a UCI file's text (comments and lists ignored; quotes stripped)"""
+    out, cur = {}, None
+    for l in text.splitlines():
+        m = re.match(r"^\s*config\s+\S+\s+['\"]?([^'\"\s]+)['\"]?\s*$", l)
+        if m:
+            cur = m.group(1)
+            continue
+        m = re.match(r"^\s*option\s+(\S+)\s+(?:'([^']*)'|\"([^\"]*)\"|(\S+))\s*$", l)
+        if m and cur == section:
+            out[m.group(1)] = next(x for x in m.groups()[1:] if x is not None)
+    return out
+
+
+def omcid_reads(tree):
+    """the gpon.onu options the tree's omcid reads (a "gpon.onu.<key>" literal in src/omcid/*.c) — None when the tree has no
+    src/omcid (an option omcid never reads cannot move a replay: only omcid runs)"""
+    d = os.path.join(tree, "omci-utils-ng", "src", "omcid")
+    if not os.path.isdir(d):
+        return None
+    keys = set()
+    for f in glob.glob(os.path.join(d, "*.c")):
+        keys.update(re.findall(r'"gpon\.onu\.([A-Za-z0-9_]+)"', read(f)))
+    return keys
+
+
+def config_of(info, mode, keep=(), sets=(), image_onu=None, reads=None):
+    """-> (the onu options the replay sets, the rules options, the record of what was kept / reset). `sets` are KEY=VALUE.
+    The record names every option and never an identity value."""
+    rec = {"mode": mode, "kept": [], "reset": [], "set": [], "base": "stock2" if mode == "recorded" else
+           ("unit" if mode == "unit" else "image")}
+    uci = dict(info["uci"])
+    rules = info.get("rules_uci") or {}
+    if mode == "identity":
+        base = dict(image_onu or {})
+        rec["image_defaults"] = sorted(base)
+        for k in sorted(uci):
+            if k in IDENTITY_KEYS or k in keep:
+                base[k] = uci[k]
+                rec["kept"].append(k)
+            else:
+                rec["reset"].append({"key": k, "value": uci[k], "omcid_reads": (k in reads) if reads is not None else None})
+        rec["rules_dropped"] = sorted(rules)
+        uci, rules = base, {}
+    for kv in sets:
+        k, _, v = kv.partition("=")
+        uci[k] = v
+        rec["set"].append(k)
+    return uci, rules, rec
+
+
+def check_config_args(mode, keep, sets):
+    """a usage problem (str) or None"""
+    if keep and mode != "identity":
+        return "--keep needs --config identity (the other modes keep every recorded option)"
+    for kv in sets:
+        k, eq, _v = kv.partition("=")
+        if not eq or not re.match(r"^[A-Za-z0-9_]+$", k):
+            return "--set wants KEY=VALUE (a gpon.onu option), not %r" % kv
+    for k in keep:
+        if k in IDENTITY_KEYS or not re.match(r"^[A-Za-z0-9_]+$", k):
+            return "--keep %r: an option name that is not an identity key (those are always kept)" % k
+    return None
 
 
 # the Service Map members that depend on WHEN the compile ran, not on what the session fed: dropped from OUT's service_map
 SERVICE_MAP_VOLATILE = ("compiled_ms", "mib_gen", "pid", "updated_s")   # W1007: + the header (the writer's pid, the compile's second)
 
 
+# TASKS #727 (W1136): a service's `traffic` is the run's frame counts (the tick's bridge-port reads every 10 s: whether one ran
+# before the session ended, and what the chip state answered) — run-time evidence, not the OLT's provisioning: dropped too
+SERVICE_VOLATILE = ("traffic",)
+
+
 def service_map_view(doc):
-    """the compared Service Map: omcid's document without its SERVICE_MAP_VOLATILE members; None stays None"""
+    """the compared Service Map: omcid's document without its SERVICE_MAP_VOLATILE members and each service's
+    SERVICE_VOLATILE ones; None stays None"""
     if not isinstance(doc, dict):
         return doc
-    return {k: v for k, v in doc.items() if k not in SERVICE_MAP_VOLATILE}
+    out = {k: v for k, v in doc.items() if k not in SERVICE_MAP_VOLATILE}
+    if isinstance(out.get("services"), list):
+        out["services"] = [{k: v for k, v in s.items() if k not in SERVICE_VOLATILE} if isinstance(s, dict) else s
+                           for s in out["services"]]
+    return out
 
 
 def _tie_to_parent(ppid):
@@ -186,14 +325,31 @@ def uci_of(build_text, pkg):
     return out
 
 
+# W1062: a RAW record (`omci_trace --raw`, and tools/corpus/pcap2rec.py's output from another ONT's capture): "seq clock_s
+# up|down len 0xFLAGS <hex96>" (src/trace/rec_parse.c raw_line); a recording may hold text records, raw ones, or both
+RAW_REC = re.compile(r"^(\d+) (\d+) (up|down) (\d+) 0x[0-9a-f]{2} ([0-9a-f]{96})(?: \[secret\])?$")
+
+
+def raw_records(rec):
+    """[(seq, t, dir, message type, class)] of every raw record of a recording"""
+    out = []
+    for l in read(rec).splitlines():
+        m = RAW_REC.match(l)
+        if m:
+            b = bytes.fromhex(m.group(5)[:12])
+            out.append((int(m.group(1)), int(m.group(2)), m.group(3), b[2], b[4] << 8 | b[5]))
+    return out
+
+
 def recording_resets(rec):
-    """[(seq, t)] of every MIB reset request in a text recording"""
+    """[(seq, t)] of every MIB reset request in a recording (text or raw records)"""
     out = []
     for l in read(rec).splitlines():
         m = re.match(r"^#(\d+) t=(\d+)s down OLT>ONU tci=0x[0-9a-f]+ MIB reset request", l)
         if m:
             out.append((int(m.group(1)), int(m.group(2))))
-    return out
+    out += [(s, t) for s, t, d, mt, cls in raw_records(rec) if d == "down" and mt & 0x1f == 15 and cls == 2]
+    return sorted(out)
 
 
 def recording_whole(rec):
@@ -202,14 +358,105 @@ def recording_whole(rec):
     frame came before #1, so omcid's MIB was the template's, the state a MIB reset gives (W992: a CTC OLT that checks the LOID
     and deregisters never resets the MIB — 2026-10-24_daniil_friend_cn, 144 records, 0 skipped)"""
     t = read(rec)
-    seqs = [int(m.group(1)) for m in re.finditer(r"^#(\d+) t=\d+s ", t, re.M)]
+    seqs = [int(m.group(1)) for m in re.finditer(r"^#(\d+) t=\d+s ", t, re.M)] + [r[0] for r in raw_records(rec)]
     hdr = re.findall(r"^# omci_trace: \d+ record\(s\) shown, (\d+) written since the ring was created", t, re.M)
     return bool(seqs and hdr and sorted(set(seqs)) == list(range(1, int(hdr[-1]) + 1)))
 
 
+def bodiless_creates(rec, cut):
+    """W1128: the TEXT Create requests of the cut whose record prints no attribute line - a recording made before W996 (the
+    decoder prints a Create's set-by-create body since then): the only Creates whose body needs a MIB snapshot. [(seq, t)]"""
+    out, cur = [], None
+    for l in read(rec).splitlines():
+        m = re.match(r"^#(\d+) t=(\d+)s ", l)
+        if m:
+            if cur:
+                out.append(cur)
+            cur = None
+            if (re.match(r"^#\d+ t=\d+s down OLT>ONU \S+ Create request", l) and int(m.group(1)) >= cut["from_seq"] and
+                    (cut["t_to"] is None or int(m.group(2)) <= cut["t_to"])):
+                cur = (int(m.group(1)), int(m.group(2)))
+        elif cur and re.match(r"^\s+attr \d+ ", l):
+            cur = None
+        elif not l.startswith(" "):
+            if cur:
+                out.append(cur)
+            cur = None
+    if cur:
+        out.append(cur)
+    return out
+
+
 def recording_span(rec):
-    seqs = [(int(m.group(1)), int(m.group(2))) for m in re.finditer(r"^#(\d+) t=(\d+)s ", read(rec), re.M)]
+    seqs = sorted([(int(m.group(1)), int(m.group(2))) for m in re.finditer(r"^#(\d+) t=(\d+)s ", read(rec), re.M)] +
+                  [(r[0], r[1]) for r in raw_records(rec)])
     return (seqs[0], seqs[-1]) if seqs else (None, None)
+
+
+def serial_of(build_text, d=None):
+    """W1095: the serial a session's unit registered with, as omcid would see it — its maker CODE only, never a value:
+    {"code", "where" (uci | env | gserial | ploam | None), "factory_code" (gSerial's code; None = absent or masked whole),
+    "how" (DATA / INFERENCE, why)}. omcid's order: uci gpon.onu.nSerial, else the env's nSerial, else gSerial (BUILD's `uci show
+    gpon` and its env dump). A report without either (r517-r599) gives the code the driver held (`serial_number=` of gtcsng / the
+    PLOAM ring in its snapshots), place unknown. Only the code chooses anything in omcid (its stack, TASKS #707)."""
+    def code(rx):
+        out = []
+        for v in re.findall(rx, build_text or "", re.M):
+            m = SERIAL_CODE.match(v)
+            out.append(m.group(1).upper() if m else None)
+        return out
+    uci, env, gs = code(r"^gpon\.onu\.nSerial=(\S*)"), code(r"^nSerial=(\S*)"), code(r"^gSerial=(\S*)")
+    fc = next((c for c in gs if c), None)
+    r = {"code": None, "where": None, "factory_code": fc, "how": ""}
+    for where, got in (("uci", uci), ("env", env)):
+        if got:
+            r["code"], r["where"] = got[0], where
+            break
+    if r["code"] is None and gs:
+        r["code"], r["where"] = fc, "gserial"
+        r["how"] = ("DATA: no nSerial in BUILD, gSerial %s: omcid registers the factory serial itself" % fc if fc else
+                    "DATA: gSerial only, masked whole: no code")
+        if fc is None:
+            r["where"] = None
+        return r
+    if r["code"] is None and d:
+        for f in sorted(glob.glob(os.path.join(d, "*.txt")))[:200]:
+            if re.match(r"^\d+(\.scrubbed)?\.txt$", os.path.basename(f)) or "kernel" in os.path.basename(f):
+                m = re.search(r"serial_number=([A-Za-z]{4})", read(f))
+                if m:
+                    r["code"], r["where"] = m.group(1).upper(), "ploam"
+                    r["how"] = ("INFERENCE: BUILD shows no serial key (an older report); the driver's serial_number code %s, "
+                                "taken as the serial in use (place unknown: fed as the env's nSerial)" % r["code"])
+                    return r
+        r["how"] = "no serial in the report: replayed without one"
+        return r
+    if r["code"] is None:
+        r["how"] = "no serial in the report: replayed without one"
+    else:
+        r["how"] = "DATA: %s nSerial %s (gSerial %s)" % (r["where"], r["code"], fc or "not readable")
+    return r
+
+
+def serial_fixture(serial, texts=()):
+    """W1095: the synthetic serial of a session -> ({uci onu option: value}, {env variable: value}); ({}, {}) for no code.
+    Refuses (Broken) when a synthetic value occurs in one of the session's own texts: it would then be that unit's real serial."""
+    if not serial or not serial.get("code"):
+        return {}, {}
+    use = serial["code"] + SERIAL_HEX_IN_USE
+    uci, env = {}, {}
+    if serial["where"] == "uci":
+        uci["nSerial"] = use
+    elif serial["where"] in ("env", "ploam"):
+        env["nSerial"] = use
+    if serial["where"] == "gserial":
+        env["gSerial"] = use
+    elif serial.get("factory_code"):
+        env["gSerial"] = serial["factory_code"] + SERIAL_HEX_FACTORY
+    for t in texts:
+        for v in set(uci.values()) | set(env.values()):
+            if t and v.lower() in t.lower():
+                raise Broken("the synthetic serial %s occurs in the session's own files: pick another tail" % v[:4])
+    return uci, env
 
 
 def session_info(d, name):
@@ -230,6 +477,7 @@ def session_info(d, name):
     info["uci"] = {k: v for k, v in (uci_of(bt, "gpon").get("onu") or {}).items()
                    if not SKIP_UCI.search(k) and v not in ("<blanked>",) and "*" not in v}
     info["rules_uci"] = uci_of(bt, "omci_rules")
+    info["serial"] = serial_of(bt, d)               # W1095: the maker code only
     lct = uci_of(bt, "network").get("lct") or {}
     info["lct_device"] = lct.get("device") or lct.get("ifname") or "lct0"     # the image's LCT netdev (our images: device)
     for n in ("run-omci_trace.scrubbed.txt", "run-omci_trace.txt", "omci_trace.log"):
@@ -289,6 +537,14 @@ def plan(info, recipe_mode):
     rec = info["recording"]
     resets = recording_resets(rec) if rec else []
     upto = rb["uptime"] if rb else None
+    early = None
+    if rb and resets and not info["mib"] and rb["uptime"] < resets[0][1]:
+        # W1128: the only read-back predates every MIB reset the recording holds and there is no MIB snapshot (jpatriarca
+        # 11-05: tick 0 at 30 s, the OLT's provisioning from 67 s on, a reset loop): it shows the module before any of these
+        # provisionings, so it calibrates none of them — the feed is the recording from its LAST MIB reset to its end
+        early = ("the only read-back (tick %s, %.0f s) predates the recording's first MIB reset (#%d t=%ds): it shows the "
+                 "module before this provisioning" % (rb["tick"], rb["uptime"], resets[0][0], resets[0][1]))
+        rb, upto = None, None
     last = [r for r in resets if upto is None or r[1] <= upto]
     if rec and last:
         p["feed"], p["cut"] = "recording", {"from_seq": last[-1][0], "t_from": last[-1][1], "t_to": upto}
@@ -305,6 +561,9 @@ def plan(info, recipe_mode):
     else:
         p["feed"], p["why"] = None, "neither a recording with a MIB reset nor a MIB snapshot"
     p["readback"] = rb
+    if early:
+        p["readback_refused"] = early
+        p["why"] = "the recording from its last MIB reset (#%d t=%ds) to its end: %s" % (last[-1][0], last[-1][1], early)
     if rb and p["feed"] == "mib":
         built = sorted(mib_docs(info))
         if built and rb["uptime"] < built[0]:
@@ -332,6 +591,18 @@ def plan(info, recipe_mode):
 
 
 # ---------------------------------------------------------------------------------------------------------------- prepare
+def big_of(repo):
+    """the checkout holding openwrt-build/ (the toolchain the omcid build needs): the repository itself, or — a git worktree
+    has none (W1064: `prepare --repo <worktree>` handed make a BIG without a toolchain and the build failed) — the main
+    checkout, the parent of git's common dir (the rule of omci-utils-ng/Makefile's own BIG)"""
+    if os.path.isdir(os.path.join(repo, "openwrt-build", "openwrt")):
+        return repo
+    r = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True,
+                       text=True)
+    common = r.stdout.strip()
+    return os.path.dirname(common) if r.returncode == 0 and common else repo
+
+
 def prepare(a):
     repo = a.repo
     for lab in a.labels.split(","):
@@ -351,7 +622,7 @@ def prepare(a):
             r = subprocess.run(["patch", "-s", core, os.path.join(HERE, "chip_state.patch.txt")])
             if r.returncode != 0:
                 die("%s: the chip-state patch does not apply" % lab)
-        r = subprocess.run(["make", "-C", top, "-j4", "BIG=" + repo, "omcid-xdiff-bin"], stdout=subprocess.DEVNULL,
+        r = subprocess.run(["make", "-C", top, "-j4", "BIG=" + big_of(repo), "omcid-xdiff-bin"], stdout=subprocess.DEVNULL,
                            stderr=subprocess.STDOUT)
         if r.returncode != 0:
             die("%s: make omcid-xdiff-bin failed" % lab)
@@ -437,17 +708,66 @@ def snapshot_file(info, dst, upto=None):
     return len(docs)
 
 
-def cut_recording(src, dst, from_seq, t_to):
-    """the records #from_seq.. up to uptime t_to (a record's attribute lines follow it)"""
-    keep, out = False, []
+_TRACE_NAMES = None
+
+
+def trace_attr_names():
+    """every attribute NAME omci_trace's decoder prints (src/trace/trace_dec.c + trace_sbc.h: `{ size, kind, "name" }`)"""
+    global _TRACE_NAMES
+    if _TRACE_NAMES is None:
+        names = set()
+        for f in ("trace_dec.c", "trace_sbc.h"):
+            p = os.path.join(HERE, "..", "..", "src", "trace", f)
+            if os.path.isfile(p):
+                names.update(re.findall(r'\{\s*\d+,\s*TRC_\w+,\s*"([^"]+)"\s*\}', read(p)))
+        _TRACE_NAMES = names
+    return _TRACE_NAMES
+
+
+def restore_masked_name(line):
+    """W1127: tester_report.py masks a credential's text wherever it occurs, so a credential that is a common word also masks it
+    inside a G.988 attribute NAME (kytech 2026-11-05: `attr 12 <credential> P-bit assumption` for "Default P-bit assumption"),
+    and the encoder's round trip then refuses the whole session. The NAME is the decoder's own public text: restored when
+    exactly one decoder name matches with each `<credential>` standing for one word. A masked VALUE is never touched.
+    -> (line, restored?)"""
+    m = re.match(r"^(\s*attr \d+ )(.*<credential>.*?)( = .*)$", line)
+    if not m:
+        return line, False
+    rx = re.compile("^" + re.escape(m.group(2)).replace(re.escape("<credential>"), r"[A-Za-z0-9_-]+") + "$")
+    hit = sorted(n for n in trace_attr_names() if rx.match(n))
+    if len(hit) != 1:
+        return line, False
+    return m.group(1) + hit[0] + m.group(3), True
+
+
+def cut_recording(src, dst, from_seq, t_to, restored=None):
+    """the records #from_seq.. up to uptime t_to (a text record's attribute lines follow it; a raw record is one line, W1062).
+    A raw recording's `# omci_trace:` header is kept: the encoder reads its "credentials MASKED" (a masked dump's zeroed
+    bytes are unknown, not zero). An attribute NAME the scrub masked is restored (restore_masked_name; each one appended to
+    `restored`)"""
+    keep, out, n, has_raw = False, [], 0, bool(raw_records(src))
     for l in read(src).splitlines():
         m = re.match(r"^#(\d+) t=(\d+)s ", l)
+        r = RAW_REC.match(l)
         if m:
             keep = int(m.group(1)) >= from_seq and (t_to is None or int(m.group(2)) <= t_to)
+            n += keep
+        elif r:
+            keep = False
+            if int(r.group(1)) >= from_seq and (t_to is None or int(r.group(2)) <= t_to):
+                out.append(l)
+                n += 1
+            continue
+        elif has_raw and l.startswith("# omci_trace:") and not out:     # (a text recording's cut is unchanged)
+            out.append(l)
+            continue
         if keep:
+            l, fixed = restore_masked_name(l) if "<credential>" in l else (l, False)
+            if fixed and restored is not None:
+                restored.append(l.strip().split(" = ")[0])
             out.append(l)
     open(dst, "w").write("\n".join(out) + "\n")
-    return len([l for l in out if l.startswith("#")])
+    return n
 
 
 def pol_writes(root):
@@ -637,7 +957,37 @@ def uncalibrated(frames, unset, prior, runs, t_from=None, t_until=None):
             if v == w[0]:
                 marks.append({"class": key[0], "inst": key[1], "attr": key[2], "seq": seq, "fed": v.hex(),
                               "recipe_wrote": w[0].hex(), "run_start": w[1]})
+    for x in marks:
+        x["kind"] = "recipe"
     return {"marks": marks, "unattributed": other, "why": UNCAL_WHY}
+
+
+UNCAL_MASKED_WHY = ("UNCALIBRATED: the report masked the value (recorded without consent: an attribute the data-class table "
+                    "classes personal, or the class is not in it) and the feed substituted zeros / 'X'; the OLT's own value is "
+                    "not recoverable from the report, so an answer or a programming step resting on it is not the unit's")
+
+
+def masked_marks(frames, patched=()):
+    """W1126 (W1121's side finding): every attribute value the encoder SUBSTITUTED because the report scrubbed it (src SUBST:
+    "[masked: personal, no consent]", "[blanked…]", "[masked]") -> UNCALIBRATED marks of kind `masked` - thaad's ME 78 Create was
+    fed as zeros and accepted, where the unit, given the OLT's real values, answered 3. `patched` = patch_olt_vendor's list: the
+    OLT-G vendor id it replaced from the labels is not marked. A raw dump's masked credential bytes (no attribute) are not
+    marked either."""
+    done = {x.get("seq") for x in patched or () if "vendor" in x}
+    out = []
+    for f in frames:
+        if f.get("act") not in (4, 8, 29) or not f.get("frame") or not f.get("parts"):
+            continue
+        for pt in f["parts"]:
+            mm = re.match(r"^attr (\d+) ", pt["what"])
+            if pt["src"] != "SUBST" or not mm:
+                continue
+            n = int(mm.group(1))
+            if f["cls"] == 131 and n == 1 and f.get("rec_seq") in done:
+                continue
+            out.append({"class": f["cls"], "inst": f["inst"], "attr": n, "seq": f.get("rec_seq"), "kind": "masked",
+                        "fed": bytes(f["frame"][pt["off"]:pt["off"] + pt["len"]]).hex()})
+    return out
 
 
 # the Service Map members that name a managed entity: (path in corpus_gate's `map` syntax, ME class or None = the member's own
@@ -719,8 +1069,9 @@ def worker(a):
     info, p, tree, work = spec["info"], spec["plan"], spec["tree"], spec["work"]
     os.makedirs(work, exist_ok=True)
     m = load_harness(spec.get("harness_tree") or tree)
-    stock2 = os.path.join(a.repo, "unpacked", "stock2", "rootfs")
-    cc = os.path.join(a.repo, "openwrt-build/openwrt/staging_dir/toolchain-mips_24kc_gcc-15.3.0_musl/bin/mips-openwrt-linux-gcc")
+    big = big_of(a.repo)      # unpacked/ and openwrt-build/ are the main checkout's (a worktree has neither)
+    stock2 = os.path.join(big, "unpacked", "stock2", "rootfs")
+    cc = os.path.join(big, "openwrt-build/openwrt/staging_dir/toolchain-mips_24kc_gcc-15.3.0_musl/bin/mips-openwrt-linux-gcc")
     start = spec.get("start") or {}
     argv_mode = start.get("argv", "none")
     av = ["--stock2", stock2, "--cc", cc, "--ours", os.path.join(tree, "omci-utils-ng/build/mips/omcid_xdiff"),
@@ -750,14 +1101,21 @@ def worker(a):
         nsnap = len(re.findall(r"^===== omci-mib: dump", read(snap), re.M))
     # a feed without a Create needs no MIB document: a Get carries no value and a Set its values in the text (a scrubbed one
     # is substituted either way) — W992: the CTC session 2026-10-24_daniil_friend_cn, Gets and a Set of ME 65530 only
-    creates = p["feed"] != "recording" or any(
-        int(m.group(1)) >= p["cut"]["from_seq"] and (p["cut"]["t_to"] is None or int(m.group(2)) <= p["cut"]["t_to"])
-        for m in re.finditer(r"^#(\d+) t=(\d+)s down OLT>ONU \S+ Create request", read(info["recording"]), re.M))
-    if not nsnap and creates:
-        raise NotRun("the report holds no complete MIB document: every Create body would be fed zero (Micallan 10-26)")
+    # (a RAW record's Create is fed verbatim, body included — W1062: no snapshot needed, so only TEXT Creates count here;
+    # W1128: nor does a TEXT Create whose record prints its set-by-create body — the decoder does since W996, and the encoder
+    # feeds those values as TEXT — so only a Create record WITHOUT attribute lines needs one: jpatriarca 11-05, no MIB document)
+    bodiless = None if p["feed"] != "recording" else bodiless_creates(info["recording"], p["cut"])
+    if not nsnap and (bodiless is None or bodiless):
+        raise NotRun("the report holds no complete MIB document: %s would be fed zero (Micallan 10-26)" % (
+            "every Create body" if bodiless is None else
+            "the body of %d Create record(s) the recording prints without one (first #%d)" % (len(bodiless), bodiless[0][0])))
     if p["feed"] == "recording":
         rec = os.path.join(work, "feed.recording.txt")
-        n = cut_recording(info["recording"], rec, p["cut"]["from_seq"], p["cut"]["t_to"])
+        restored = []
+        n = cut_recording(info["recording"], rec, p["cut"]["from_seq"], p["cut"]["t_to"], restored)
+        if restored:
+            print("corpus_run: %d attribute name(s) the scrub masked restored from the decoder's names (%s)" % (
+                len(restored), "; ".join(sorted(set(restored)))), flush=True)
         xa.recording, xa.snapshot, xa.start = rec, snap if nsnap else "", "first"
         if not nsnap:
             xa.no_snapshot = True
@@ -783,6 +1141,9 @@ def worker(a):
     # W1000 (W991 G14): the values the feed took from the snapshot that a recorded recipe write may have put there
     uncal = uncalibrated(frames, unset, prior, info.get("recipe_runs"), (p.get("cut") or {}).get("t_from"),
                          min(nxt) if nxt else None)
+    # W1126: + every value the report masked and the feed substituted (a masked Create body is not zeros, it is unknown)
+    uncal["marks"] += masked_marks(frames, oltv)
+    uncal["why_masked"] = UNCAL_MASKED_WHY
     # the recipe: recorded writes through the command line, or omcid's own
     t_of = {r["seq"]: r["t"] for r in recs}
     xa.cli = []
@@ -797,6 +1158,17 @@ def worker(a):
                 xa.cli.append("%d:%s" % (at, w["request"]))
     elif p["recipe"] == "off":
         uci["iopmask"] = "0"
+    # W1095: the session's serial, synthetic (its maker code + a fixed tail), where the report shows the unit held it; a
+    # --set nSerial=... of the caller wins
+    s_uci, s_env = {}, {}
+    if spec.get("mutant") != "no-serial":
+        bf = build_file(info["dir"]) if info.get("dir") else None
+        s_uci, s_env = serial_fixture(info.get("serial"), [read(x) for x in (bf, info.get("recording")) if x])
+        if "nSerial" in uci:
+            s_uci = {}
+        uci.update(s_uci)
+        for k, v in s_env.items():
+            m.SH_MAP["fw_printenv %s 2>&-" % k] = "%s=%s\n" % (k, v)
     if spec.get("mutant") == "no-recipe":       # neither the recorded writes nor omcid's own recipe
         xa.cli = []
         uci["iopmask"] = "0"
@@ -829,6 +1201,9 @@ def worker(a):
             dst = root.p("etc/mibs/" + os.path.basename(t))
             if not os.path.exists(dst):
                 shutil.copyfile(t, dst)
+        if spec.get("onu_replace"):         # W1080 --config unit / identity: the onu section is ONLY what uci holds
+            for k in sorted(uci_section(read(root.p("etc/config/gpon")), "onu")):
+                m.uci_set(root.p("etc/config/gpon"), "onu", k, "")
         for k, v in sorted(uci.items()):
             m.uci_set(root.p("etc/config/gpon"), "onu", k, v)
         # the chroot's /etc/config/network is stock2's (`option ifname 'lct0'`); our images say `device` — and omcid reads only
@@ -901,6 +1276,18 @@ def worker(a):
     result["unset_creates"] = unset
     result["create_bodies"] = bodies
     result["olt_vendor_patched"] = oltv
+    result["serial"] = dict({k: (info.get("serial") or {}).get(k) for k in ("code", "where", "factory_code")},
+                            placed=sorted(["uci:" + k for k in s_uci] + ["env:" + k for k in s_env]))
+    # W1095: what omcid made of it (omcid.json persona: the device, the stack in force, the serial's code as omcid read it) —
+    # corpus_gate.py's positive control that the serial reached the daemon
+    try:
+        pj = json.loads((root.read("var/run/omci-ng/omcid.json") or b"null").decode("utf-8"))
+    except ValueError:
+        pj = None
+    pe = ((pj or {}).get("omcid") or {}).get("persona") if isinstance(pj, dict) else None
+    result["persona"] = None if not isinstance(pe, dict) else {
+        "name": pe.get("name"), "accept": pe.get("accept"), "rule": pe.get("rule"),
+        "stack": (pe.get("stack") or {}).get("name"), "maker_code": (pe.get("serial") or {}).get("maker_code")}
     result["prior_filled_creates"] = prior
     result["uncalibrated"] = uncal
     result["trimmed_tail"] = trimmed
@@ -1148,15 +1535,27 @@ def run(a):
     abi = load_abi(a.repo)
     labels = load_labels(a.labels_file)
     os.makedirs(a.out, exist_ok=True)
+    image_onu = None
+    if a.config == "identity":
+        ip = os.path.join(big_of(a.repo), IMAGE_GPON_CONFIG)
+        image_onu = uci_section(read(ip), "onu")
+        if not os.path.isfile(ip) or not image_onu:
+            die("the image's shipped gpon config %s holds no onu section (the identity mode's base)" % ip)
     todo, rc = [], 0
     for n in names:
         if n not in inv:
             die("no session %s" % n)
         info = inv[n]
         lab = a.image or info["image"]
+        # W1080: the configuration the replay runs under (recorded = as before; the record lists what each mode left out)
+        uci, rules, cfg = config_of(info, a.config, a.keep, a.set, image_onu,
+                                    omcid_reads(os.path.join(a.trees, lab)) if lab and a.trees else None)
+        info = dict(info, uci=uci, rules_uci=rules)
         p = plan(info, (START_OF.get(lab) or {}).get("recipe", a.recipe) if a.recipe == "auto" else a.recipe)
         res = {"session": n, "image": lab, "image_why": info["image_why"], "plan": p, "volatile": VOLATILE,
                "inputs": {k: info[k] for k in ("recording", "mib", "template", "omcc_gem", "user_rules", "uci", "rules_uci")}}
+        if a.config != "recorded":
+            res["config"] = cfg
         if not lab or not p["feed"]:
             res["verdict"] = "NOT RUN: %s" % (info["image_why"] if not lab else p["why"])
             json.dump(res, open(os.path.join(a.out, safe(n) + ".json"), "w"), indent=1, default=str)
@@ -1171,7 +1570,7 @@ def run(a):
         spec = {"info": info, "plan": p, "tree": tree, "work": work, "trim_tail": not a.no_trim,
                 "harness_tree": os.path.join(a.trees, HARNESS_OF[lab]) if lab in HARNESS_OF else None,
                 "start": START_OF.get(lab), "mutant": a.mutant, "frame_quiet": a.frame_quiet,
-                "olt_vendor": (lab_row or {}).get("olt_vendor")}
+                "olt_vendor": (lab_row or {}).get("olt_vendor"), "onu_replace": a.config != "recorded"}
         sp = os.path.join(a.out, "work", safe(n) + ".spec.json")
         os.makedirs(os.path.dirname(sp), exist_ok=True)
         json.dump(spec, open(sp, "w"), indent=1, default=str)
@@ -1209,7 +1608,8 @@ def run(a):
                 res["run"] = {k: w.get(k) for k in ("frames", "popped", "answered", "stopped", "skipped", "cli", "recipe",
                                                     "trimmed_tail", "recipe_check", "prior_filled_creates",
                                                     "unset_creates", "olt_vendor_patched", "result_mismatch",
-                                                    "create_bodies")}
+                                                    "create_bodies", "serial")}
+                res["persona"] = w.get("persona")
                 res["vlan_hw"] = strip_volatile(vh)
                 res["canon"] = canon(vh)
                 res["api"] = api_state(w["ioctl_log"], abi, w.get("ioctl_lines_at_term"))
@@ -1351,7 +1751,8 @@ def selftest(a):
     me = [sys.executable, "-I", os.path.abspath(__file__)]
     hh = sum((["--household", h] for h in a.household), [])
     com = ["--repo", a.repo, "--trees", a.trees, "--corpus", a.corpus, "--jobs", "1", "--frame-quiet", str(a.frame_quiet)] + hh
-    pairs = [(m, a.sessions[0] if a.sessions else SELFTEST_SESSIONS[m]) for m in MUTANTS]
+    # (no-serial is not a calibration mutant: the read-back cannot see the persona; corpus_gate.py's persona control catches it)
+    pairs = [(m, a.sessions[0] if a.sessions else SELFTEST_SESSIONS[m]) for m in MUTANTS if m in SELFTEST_SESSIONS]
     rc = 0
 
     def one(s, mu):
@@ -1403,6 +1804,12 @@ def main(argv=None):
     ap.add_argument("--recipe", choices=("auto", "recorded", "live", "off"), default="auto")
     ap.add_argument("--mutant", choices=("",) + MUTANTS, default="", help="a runner mutant (selftest): " + "; ".join(
         "%s = %s" % kv for kv in MUTANT_WHY.items()))
+    ap.add_argument("--config", choices=CONFIG_MODES, default="recorded", help="W1080: recorded = stock2's gpon config + "
+                    "the report's options (the corpus gate's) · unit = the report's options alone · identity = the image's "
+                    "shipped config + only the report's identity and credentials (every other option listed in config.reset)")
+    ap.add_argument("--keep", action="append", default=[], help="--config identity: put this recorded option back (repeatable)")
+    ap.add_argument("--set", action="append", default=[], help="KEY=VALUE: set this gpon.onu option over the mode's "
+                    "configuration (repeatable; a selftest mutant)")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--frame-quiet", type=float, default=0.1, help="the harness's --frame-quiet (0.1: MEO's end state identical to 0.3, W961 §4)")
     ap.add_argument("--show", type=int, default=12)
@@ -1423,6 +1830,9 @@ def main(argv=None):
     a.repo = os.path.abspath(a.repo)
     a.corpus = a.corpus or os.path.join(a.repo, "port_scoping", "tester_logs")
     a.jobs = max(1, min(a.jobs, 4))
+    bad = check_config_args(a.config, a.keep, a.set)
+    if bad:
+        ap.error(bad)
     for k in ("trees", "out", "goldens"):
         if getattr(a, k):
             setattr(a, k, os.path.abspath(getattr(a, k)))

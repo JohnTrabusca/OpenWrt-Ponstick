@@ -189,6 +189,13 @@ define Package/omci-utils-ng/install
 	$(foreach b,$(OMNG_LIBEXEC_APPLETS),$(LN) ../../sbin/omng $(1)/usr/libexec/omci-ng/$(b);)
 	# OUR omcid (TASKS #375): its own program, not an applet
 	$(INSTALL_BIN) $(OMNG_OUT)/omcid.stripped $(1)/usr/sbin/omcid
+	# TASKS #694 / #695 (W1091): the persona library OUR omcid reads at every configuration load (src/omcid/omcid_library.h:
+	# devices = stock ONT models, stacks = a maker's OMCI stack; the device templates beside it) — the same package as omcid. The
+	# owner's / an agent's overlay is /etc/omci-ng/persona_overlay.json (omng agent try persona:FILE; kept by sysupgrade with
+	# /etc/omci-ng/)
+	$(INSTALL_DIR) $(1)/usr/share/omci-ng/persona
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/presets/personas.json $(1)/usr/share/omci-ng/personas.json
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/presets/persona/fgw6.ini $(1)/usr/share/omci-ng/persona/fgw6.ini
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/omci_ngd/files/omci_ngd.init $(1)/etc/init.d/omci_ngd
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/monitor/files/monitor.init $(1)/etc/init.d/monitor
 	# W1025: THE way our shell scripts log (omng_say: the kernel log before logd starts, logger after) — sourced by the
@@ -258,7 +265,7 @@ define Package/omci-utils-ng-assist/install
 	# memory rule (omci_assist and omci_mib load it first). TASKS #672: the service model (model.uc, model_load.uc, omci_model),
 	# the engine (engine.uc), the provider profiles (profiles.uc) and the per-OLT memory (memory.uc) are deleted
 	$(INSTALL_DIR) $(1)/usr/share/omci-ng/assist
-	$(INSTALL_DATA) $(foreach f,assist/diagnose.uc assist/fixes.uc assist/mem_admit.uc,$(PKG_BUILD_DIR)/src/$(f)) $(1)/usr/share/omci-ng/assist/
+	$(INSTALL_DATA) $(foreach f,assist/diagnose.uc assist/fixes.uc assist/mem_admit.uc assist/remedies.json,$(PKG_BUILD_DIR)/src/$(f)) $(1)/usr/share/omci-ng/assist/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/assist/omci_assist.uc $(1)/usr/bin/omci_assist
 	# the MIB viewer's producer (#520; port_scoping/omci_utils/MIB_JSON_SCHEMA.md): mib.uc (omcid's API client, reader and parser,
 	# omcid's own ME table me751.json), run on demand by LuCI's MIB page (luci.gpon mib_get / mib_refresh start

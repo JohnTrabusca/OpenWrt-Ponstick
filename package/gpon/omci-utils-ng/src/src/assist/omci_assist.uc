@@ -116,12 +116,15 @@ function report(doc) {
 	if (olt.vendor_id)
 		s += sprintf('\nThe OLT: %s%s%s\n', olt.vendor_name ? olt.vendor_name + ' (' + olt.vendor_id + ')' : olt.vendor_id,
 			olt.equipment_id ? ', model ' + olt.equipment_id : '', olt.version ? ', version ' + olt.version : '');
-	if (!length(doc.findings))
+	// TASKS #716 (decision Q24): a QUIET finding (CODES.md §0 `quiet`: information that only explains how the module answers)
+	// is not a numbered finding — it follows them as one line under "For experts"
+	const cards = filter(doc.findings, (f) => !f.quiet), quiet = filter(doc.findings, (f) => f.quiet);
+	if (!length(cards))
 		s += '\nNo findings.\n';
 	else
 		s += '\nFindings:\n';
 	let n = 0;
-	for (let f in doc.findings) {
+	for (let f in cards) {
 		n++;
 		s += sprintf('\n %d. [%s] %s\n', n, SEV[f.severity] ?? f.severity, wrap(f.text, '    ', 100));
 		s += '    ' + wrap(f.detail, '    ', 100) + '\n';
@@ -141,11 +144,24 @@ function report(doc) {
 		}
 		s += sprintf('    (id %s)\n', f.id);
 	}
+	if (length(quiet)) {
+		s += '\nFor experts:\n';
+		for (let f in quiet)
+			s += '  - ' + wrap(f.text + (f.detail ? ' ' + f.detail : ''), '    ', 100) + '\n';
+	}
 	const shown = {};
 	for (let f in doc.findings) shown[f.id] = true;
 	for (let a in doc.applied_fixes)
 		if (!shown[a.id])
 			s += sprintf('\nApplied earlier: %s — omci_assist undo %s\n', a.id, a.id);
+	// the re-registrations the assistant and the agent API made (the attempt rule, fixes.uc), each with the OLT's verdict
+	const at = (type(doc.attempts) == 'array') ? doc.attempts : [];
+	if (length(at)) {
+		const by = {};
+		for (let a in at) by[a.outcome] = (by[a.outcome] ?? 0) + 1;
+		s += sprintf('\nRe-registrations in the last 24 hours: %d (%s)\n', length(at),
+			join(', ', map(filter([ 'accepted', 'refused', 'pending', 'unknown' ], (k) => by[k]), (k) => sprintf('%d %s', by[k], k))));
+	}
 	s += sprintf('\nFirmware protection: %s', doc.guard.enabled ? 'on' : 'OFF');
 	if (length(doc.guard.blocked))
 		s += sprintf(', %d blocked write(s)', length(doc.guard.blocked));
@@ -182,6 +198,9 @@ function result_text(r) {
 // ------------------------------------------------------------------------------------------------ the verbs
 if (o.verb == 'report') {
 	const doc = D.run(ropts);
+	// TASKS #679: the attempt list with each outcome (the logger packs this document as assist.json — the ledger reaches every
+	// report). Judged now by THE attempt rule (fixes.uc attempt_list), read only
+	doc.attempts = F.attempt_list(D.paths(o.root ?? getenv('OMCI_ASSIST_ROOT') ?? ''));
 	print(o.json ? sprintf('%.J\n', doc) : report(doc));
 	exit(0);
 }

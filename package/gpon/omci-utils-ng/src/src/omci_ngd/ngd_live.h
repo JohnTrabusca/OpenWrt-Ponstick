@@ -515,8 +515,11 @@ void ngd_live_begin(u64 now_ms, s32 pid, ngd_live_logf log);
  * drains a pending ONU FIFO there, so even the largest write (the full SLOW ring, ~100-220 KB of JSON once a minute)
  * never holds a driver element longer than one chunk's rendering. Never called while a source is being read. */
 void ngd_live_set_yield(void (*fn)(void));
-/* The next monotonic ms the sampler needs a wake-up (joins the loop's `wake`). */
+/* The next monotonic ms the sampler needs a wake-up (joins the loop's `wake`; the drop recorder's 5-s read included). */
 u64 ngd_live_next(void);
+/* TASKS #701 (W1097): where the drop recorder's samples go — kind 5: the 5-s read of ngd_drop_cols (its own context, every
+ * NGD_DROP_S5_MS, always), kind 60: the SLOW sample's values of the same columns; v in ngd_drop_cols order */
+void ngd_live_set_drop(void (*fn)(u32 kind, u64 t_ms, const s32 *v));
 /* r626: a page watches (the FAST tier runs): events.json's counters are then published within NGD_PUB_MIN_MS too */
 bool ngd_live_watched(void);
 /* ⛔ Called AFTER the driver drains of the wake-up (W490 X1): the heartbeat look, the FAST / SLOW samples that are due,

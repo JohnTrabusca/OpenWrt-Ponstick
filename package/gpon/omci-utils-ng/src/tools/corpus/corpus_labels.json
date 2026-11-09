@@ -1,28 +1,44 @@
 {
  "format": 1,
- "about": "W961 (TASKS #672 step 0): per tester, what the line needed and what worked, every row with its source. `sessions` is a regular expression over the corpus session names (port_scoping/tester_logs/<dir>, household:<dir>); the first matching row applies. `olt_vendor` is the OLT-G vendor id the scrub masks in every recording (fed as XXXX otherwise) — the corpus runner puts it back into the OLT-G Set, because omcid's ALCL arms key on it. DATA = read in the cited source; INFERENCE = derived, said why.",
+ "about": "W961 (TASKS #672 step 0): per tester, what the line needed and what worked, every row with its source. `sessions` is a regular expression over the corpus session names (port_scoping/tester_logs/<dir>, household:<dir>); the first matching row applies. `olt_vendor` is the OLT-G vendor id the scrub masks in every recording (fed as XXXX otherwise) — the corpus runner puts it back into the OLT-G Set, because omcid's ALCL arms key on it. DATA = read in the cited source; INFERENCE = derived, said why. `internet` (W1080, corpus_identity.py): which provisioned service is the internet, as the row's own text names it — {\"olt_vid\": N} the operator's VID, {\"router_vid\": N | \"untagged\"} the router's side, {\"vid\": N} either side, {\"mapper\": N} the 802.1p mapper (ME 130) on the service's ANI side; absent = the tester's own uvlan / tvlan names it, else no service is marked. `line` / `lines` (W1127, TASKS #704: corpus_identity.py's per-line counts): the line a session was recorded on - `lines` [{\"sessions\": regex, \"line\": name}] (first match) else `line` else the row's `tester`. `unmeasurable` (W1127): [{\"sessions\": regex, \"class\": \"reset loop\" | \"no provisioning reaching the router\" | …, \"source\": ...}] - why a session the replay cannot score is unmeasurable, where the scorer cannot read it from the run (each with its source).",
  "testers": [
   {
    "tester": "MEO (jpatriarca), Portugal",
-   "sessions": "meo",
+   "sessions": "meo|jpatriarca",
+   "internet": {
+    "mapper": 4355
+   },
+   "internet_source": "the row's needed_source, a4_specs/W955_meo_jpatriarca_report.md:26 F1: 'the internet is VLAN 12 (mapper 4355, port 3)' (DATA)",
    "olt_vendor": "ALCL",
    "olt_vendor_source": "memory tester-meo-nokia-portugal.md: 'a NOKIA OLT' (user 2026-10-23) + 'A Nokia (ALCL) OLT exercises the ALCL-specific paths' (DATA); corroborated by the unit's own read-back: every OLT ME 84 filter reads [724, 0] — omcid's ALCL arm (src/omcid/omcid_me_vlan.c vtfd_update) appends the TCI 0 only for an ALCL OLT (INFERENCE)",
    "needed": "internet on the operator's VLAN 12 (mapper 4355, bridge port 3; GEMs 316-319); a 64 kbit/s service on mapper 4354",
    "needed_source": "a4_specs/W955_meo_jpatriarca_report.md:26 F1 (DATA: 'the internet is VLAN 12 (mapper 4355, port 3)'); TASKS #672 / W959 §6.1",
    "worked": "router WAN on VLAN 10 today, internet works (traffic on GEM 319 / the 1 Gbit/s service)",
    "worked_source": "a4_specs/W955_meo_jpatriarca_report.md:37 answer 1 ('traffic enters the router tagged VLAN 10'); :13 (GEMs 316-319, 94.8 GB down) (DATA)",
-   "expected_change": "the ALCL per-rule ANI bridge-port binding (ME 171 word 3 bits 29-20) realised: VLAN 12 to mapper 4355 only; the duplicate upstream copy gone (W955 F1, F2)"
+   "expected_change": "the ALCL per-rule ANI bridge-port binding (ME 171 word 3 bits 29-20) realised: VLAN 12 to mapper 4355 only; the duplicate upstream copy gone (W955 F1, F2)",
+   "sessions_source": "W1127: the 2026-11-04 / -05 reports are named jpatriarca without meo (tester_logs/2026-11-04_r674_jpatriarca_ab, 2026-11-05_r674_jpatriarca_night) (DATA)"
   },
   {
    "tester": "anime4000",
    "sessions": "anime4000",
+   "internet": {
+    "vid": 500
+   },
+   "internet_source": "the row's needed: 'internet 500 (PPPoE)' (DATA, memory anime4000-veip-alcl-ext-vlan.md); the side is not said, so either side of a service's tag pair matches",
    "olt_vendor": "ALCL",
    "olt_vendor_source": "port_scoping/ISSUE_ANIME4000_VEIP_MULTIVLAN.md:33 [F1] 'OLT vendor = ALCL (Nokia/Alcatel). Source: ngd.json olt.hex=414c434c' (DATA)",
    "needed": "VEIP: TR-069 209, voice 400 (DHCP), internet 500 (PPPoE), several ME 171 per service",
    "needed_source": "memory anime4000-veip-alcl-ext-vlan.md (VLAN 500 PPPoE + VoIP 400 + TR-069 209; ALCL programs a separate ME 171 per service) (DATA)",
    "worked": "voice AND internet both on the VEIP stack (10-16/10-17 runs; the assistant's multi_ext_vlan rule file on 10-13)",
    "worked_source": "port_scoping/ISSUE_ANIME4000_VEIP_MULTIVLAN.md:97 [F17] (DATA, tester-reported + per-GEM counters)",
-   "open": "H6, the ~4-min PPPoE delay (memory anime4000-veip-alcl-ext-vlan.md: attempt #3 confirmed, H6 open)"
+   "open": "H6, the ~4-min PPPoE delay (memory anime4000-veip-alcl-ext-vlan.md: attempt #3 confirmed, H6 open)",
+   "lines": [
+    {
+     "sessions": "oltstick",
+     "line": "anime4000's own OLT stick (lab)"
+    }
+   ],
+   "lines_source": "W1105 §1d: the oltstick sessions are his own OLT stick, not his ISP line (DATA: SUMMARY, MIB template-only, 0 resets)"
   },
   {
    "tester": "Wacke (Wake / Wacke Cao)",
@@ -37,6 +53,10 @@
   {
    "tester": "Daniil (tester2), Russia",
    "sessions": "daniil(?!_friend)|tester2",
+   "internet": {
+    "olt_vid": 2007
+   },
+   "internet_source": "the row's needed: 'DHCP on VLAN 2007 ... the module tags untagged traffic with 2007 (uci uvlan=2007)' (DATA): 2007 is the operator's side",
    "olt_vendor": null,
    "olt_vendor_source": "a4_specs/W956_tester_problem_census.md:11 'OLT vendor never identified: olt.known=false' (DATA) — nothing to put back",
    "needed": "IPoE: DHCP on VLAN 2007 at the Keenetic host; the module tags untagged traffic with 2007 (uci uvlan='2007')",
@@ -52,11 +72,33 @@
    "needed": "LOID authentication (ME 65530)",
    "needed_source": "a4_specs/W956_tester_problem_census.md:42 (DATA)",
    "worked": "not established in the sources read",
-   "worked_source": "-"
+   "worked_source": "-",
+   "lines": [
+    {
+     "sessions": "_cu$",
+     "line": "Daniil's friend, China Unicom (CU OLT)"
+    },
+    {
+     "sessions": "_ctc$|_cn$",
+     "line": "Daniil's friend, China Telecom (CTC OLT)"
+    }
+   ],
+   "lines_source": "W1105 §1b / §1c / §1d: CTC and CU are two lines; cn is the CTC line before its LOID was set (W1105 G6: 'cn's line is measured by r674_ctc')",
+   "unmeasurable": [
+    {
+     "sessions": "_cn$",
+     "class": "no provisioning reaching the router",
+     "source": "W1105 §1d: PLOAM O2 x24 / O3 / O4, no MIB reset; the LOID was not set (SUMMARY cred lines) (DATA)"
+    }
+   ]
   },
   {
    "tester": "sudo (CIG / Nokia-family plant)",
    "sessions": "sudo",
+   "internet": {
+    "router_vid": "untagged"
+   },
+   "internet_source": "the row's needed: 'untagged internet at his router' (DATA)",
    "olt_vendor": "ALCL",
    "olt_vendor_source": "port_scoping/ISSUE_SUDO_CIG_OLT.md:39 [F4] 'The OLT is ALCL-identified (vlan_injector --type 414c434c)' (DATA)",
    "needed": "untagged internet at his router",
@@ -72,11 +114,81 @@
    "needed": "stop the MIB-reset loop: the OLT resets after reading ONU2-G's OMCC version (0x86) and the proprietary MEs 350/373",
    "needed_source": "a4_specs/W946_micallan_me308_278.md:21 (DATA)",
    "worked": "stable O5 with his own answer rule OMCC 0x86 -> 0x80 (30-user.rules)",
-   "worked_source": "a4_specs/W946_micallan_me308_278.md:33,42; a4_specs/W956_tester_problem_census.md:120 (DATA)"
+   "worked_source": "a4_specs/W946_micallan_me308_278.md:33,42; a4_specs/W956_tester_problem_census.md:120 (DATA)",
+   "unmeasurable": [
+    {
+     "sessions": "2026-10-26_r660_micallan",
+     "class": "reset loop",
+     "source": "W1105 §1d / W946: the kept trace reads ONU2-G OMCC 0x86 before each of its 4 MIB resets (132 in the SUMMARY) (DATA)"
+    }
+   ]
+  },
+  {
+   "tester": "a PTIN (Altice Labs) OLT on a MEO line, Portugal: the operator's own ONT (FGW6), a capture (W1062)",
+   "sessions": "ptin",
+   "internet": {
+    "olt_vid": 824
+   },
+   "internet_source": "the row's needed: 'internet on VLAN 12 at the UNI, 824 on the PON' (DATA)",
+   "olt_vendor": "PTIN",
+   "olt_vendor_source": "the capture's own OLT-G Set (record #545: attribute 1 = \"PTIN\"); a raw recording is fed verbatim, so nothing is patched (DATA)",
+   "needed": "one bridge: the Ethernet UNI + an 802.1p mapper over 8 GEM ports (one per priority, T-CONT Alloc-ID 288); internet on VLAN 12 at the UNI, 824 on the PON (ME 171 rule); IPTV multicast on GEM 4095 (VLAN 12 downstream); a second bridge holding only the VEIP and the IP host",
+   "needed_source": "W1062: the capture's Creates and Sets (records #545-#775), converted by pcap2rec.py and printed by omci_trace's own decoder (DATA)",
+   "worked": "the FGW6 answered every request with result 0 (success)",
+   "worked_source": "W1062: every one of the capture's 12,098 requests has an answer with result 0 (DATA)"
+  },
+  {
+   "tester": "thaad (FS GPON-ONU-34-20BI, cloned HWTC / HG8240T5 identity, MikroTik RB5009)",
+   "sessions": "fs_thaad",
+   "internet": {
+    "olt_vid": 10
+   },
+   "internet_source": "W1121 §1-§2 (DATA, the recording's Create bodies): the router's port 0x0004 admits VLAN 10 only and the tester's internet (PPPoE) works on r674 — VLAN 10 is the internet",
+   "olt_vendor": null,
+   "olt_vendor_source": "masked in the no-consent report (OLT-G attr 1); INFERENCE Huawei — the ME 78 0x0101 Create then the ME 47 0x0004 attr 13 Set is the sequence micallan's and laz's Huawei OLTs send (W1121 §0); not fed: no ALCL arm applies either way",
+   "needed": "internet (PPPoE, VLAN 10), TV, and voice on VLAN 30 — his PBX speaks DHCP + SIP there; the OLT ends VLAN 30 at the ONT's own IP host (bridge port 0x0005 -> ME 134 0)",
+   "needed_source": "the tester via the user, 2026-11-05 (TASKS #717); tester_logs/2026-11-05_r674_fs_thaad; W1121 §1",
+   "worked": "internet + TV on r674; voice only with his RAM workaround (ME 84 0x0004 = VLAN 10 + 30), which also turned the automatic untagged -> 10 into an offer",
+   "worked_source": "TASKS #717 (the tester); W1121 §4 (run_v2_wa)"
+  },
+  {
+   "tester": "kytechngaming (Turkcell Superonline)",
+   "sessions": "kytech",
+   "internet": {
+    "olt_vid": 2132
+   },
+   "internet_source": "commit a4f1a5f2: 'internet = the OLT's untagged -> VLAN 2132 rule' (DATA: service_map.scrubbed.json bp:0x1102, olt_vid 2132 for the router's untagged frames)",
+   "olt_vendor": "ALCL",
+   "olt_vendor_source": "commit a4f1a5f2: 'Nokia OLT' (his ISP ONT is a Nokia G-010G-R; DATA, his statement); the OLT-G vendor id itself is masked by the scrub (run-omci_trace #441); ALCL as Nokia's code is INFERENCE",
+   "needed": "internet on the OLT's own untagged -> VLAN 2132 rule; VLAN 103 tagged",
+   "needed_source": "commit a4f1a5f2 (DATA)",
+   "worked": "connected with only the hardware version and the PLOAM password entered; O5 20 min, 0 line errors",
+   "worked_source": "commit a4f1a5f2 (DATA)"
+  },
+  {
+   "tester": "Laz (Huawei OLT)",
+   "sessions": "_laz",
+   "olt_vendor": "HWTC",
+   "olt_vendor_source": "tester_logs/2026-11-04_r674_laz_working/run-omci_trace.scrubbed.txt #1606: OLT-G attr 1 OLT vendor id = \"HWTC\" (DATA)",
+   "needed": "stop the MIB-reset loop (OMCC 0xa0 / ME 350-373 reads), then internet on uvlan 3346",
+   "needed_source": "commit 3e839328 (OMCC 130 stopped the loop; WORKING at 232007Z) + BUILD uci gpon.onu.uvlan='3346' of the omcc130 / working reports (DATA)",
+   "worked": "O5 throughout at OMCC 130, speedtest 1579/1048 Mbps",
+   "worked_source": "commit 3e839328 (DATA)",
+   "unmeasurable": [
+    {
+     "sessions": "_r6[67][04]_laz$",
+     "class": "reset loop",
+     "source": "SUMMARY: MIB resets 68 (r660) / 111 (r674), O5 exits 5 / 8; commit 3e839328: the loop stopped only at OMCC 130 (DATA)"
+    }
+   ]
   },
   {
    "tester": "household (the live unit, Huawei OLT)",
    "sessions": "pedro-live|household",
+   "internet": {
+    "router_vid": 12
+   },
+   "internet_source": "the row's needed: 'internet on VLAN 12, tagged by the router' (DATA)",
    "olt_vendor": "HWTC",
    "olt_vendor_source": "memory MEMORY.md 'our live OLT is HUAWEI, not PTIN; internet VLAN 12 carries' (DATA); the vendor-id code HWTC is INFERENCE (Huawei's GPON vendor id)",
    "needed": "internet on VLAN 12, tagged by the router",
@@ -89,7 +201,17 @@
    "sessions": "fs_r647",
    "olt_vendor": null,
    "olt_vendor_source": "not established in the sources read",
-   "needed": "-", "needed_source": "-", "worked": "-", "worked_source": "-"
+   "needed": "-",
+   "needed_source": "-",
+   "worked": "-",
+   "worked_source": "-",
+   "unmeasurable": [
+    {
+     "sessions": "fs_r647",
+     "class": "reset loop",
+     "source": "W1105 §1d: 18 MIB reset requests in the trace (41 in the SUMMARY), 24 Gets of ME 350 / 373 answered 4, ONU2-G attr 2 read as 0xa0 right before a reset (DATA)"
+    }
+   ]
   }
  ]
 }

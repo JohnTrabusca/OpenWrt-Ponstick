@@ -85,6 +85,44 @@ u64  omci_mcc_now_ms(void);                      /* io->now_ms, 0 without one (t
 /* the groups the MCC holds on a port (tests / diagnostics) */
 u32  omci_mcc_port_groups(u8 port);
 
+/* W1150 (OURS, OUTPUT ONLY — the TV overview, omcid_tv.h): what the core holds and did, for a reader; no decision of the core
+ * reads any of it. omci_mcc_groups: every group, port by port and flow by flow in the core's list order, into out (cap
+ * entries; NULL / 0 = count only) — the total returned (more than cap: the rest not written). Per group: the LAN port, its
+ * flow's FID / client VID (4096 = none) and the group's svid (the outer tag's VID, 0 untagged), the address (IPv4 in da[0..3],
+ * IPv6 whole — the core's form), EXCLUDE or INCLUDE, its LINKED sources (the RFC 3376 state the forwarding entry carries: an
+ * INCLUDE group's allowed sources, an EXCLUDE group's blocked ones; *any* not listed) — nsrc counts them all, the first
+ * OMCI_MCC_INFO_SRC kept —, its clients (the IGMP / MLD senders: the router's address) the same way, the largest imputed
+ * bandwidth of its sources (ME 311's), the clock (io->now_ms) at its creation and at the last report record naming it, and
+ * its aging timer (armed by a query, cleared by a report).
+ * omci_mcc_change: moves whenever the groups may have changed (a group made / deleted, a report record processed).
+ * omci_mcc_stats: per exception frame since the process started (a MIB rebuild forgets the groups, not these). */
+#define OMCI_MCC_INFO_SRC 8u
+#define OMCI_MCC_INFO_CLT 4u
+struct omci_mcc_group_info {
+	u8 port, fid;
+	u16 cvid, svid;
+	bool v6, is_static, exclude, age_armed;
+	u8 da[16];
+	u32 nsrc, nclt;
+	u8 src[OMCI_MCC_INFO_SRC][16];
+	u8 clt[OMCI_MCC_INFO_CLT][16];
+	u32 ibw;
+	u64 joined_ms, report_ms, age_due_ms;
+};
+u32 omci_mcc_groups(struct omci_mcc_group_info *out, u32 cap);
+u32 omci_mcc_change(void);
+struct omci_mcc_stats {
+	u32 reports;        /* membership reports taken (IGMPv2/v3, MLDv1/v2 reports and leaves) */
+	u32 leaves;         /* report RECORDS that leave a group: INCLUDE {} (IGMPv2 Leave, MLDv1 Done, a v3 TO_IN {}) */
+	u32 queries;        /* queries taken (from the OLT's side) */
+	u32 rate_dropped;   /* reports dropped by ME 309's upstream rate limit */
+	u32 refused;        /* reports dropped because no record was allowed (the access control list, unauthorised joins) */
+	u32 malformed;      /* frames the core could not take (not IGMP / MLD, a bad checksum or tagging, a message cut short) */
+	u32 failed;         /* frames whose processing failed (a driver error, no memory) */
+};
+const struct omci_mcc_stats *omci_mcc_stats(void);
+void omci_mcc_stats_reset(void);   /* tests */
+
 #if defined(__mips__)
 /* omcid_sys_mcc.c (the daemon's half): open the "exc" AF_PACKET socket (stock2 mcc_dev_net_init @0x431288) and run
  * omci_mcc_init with io = {send on that socket, mono_ms}; returns the fd to poll, or < 0. omci_mcc_sys_rx: one recv ->

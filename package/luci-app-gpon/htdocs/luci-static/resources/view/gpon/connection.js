@@ -4,6 +4,7 @@
 'require poll';
 'require ui';
 'require rpc';
+'require uci';
 'require fs';
 'require tools.gpon as gpon';
 'require tools.gpon_svg as gsvg';
@@ -33,7 +34,8 @@
  *      chip's side (`luci.gpon qos_hw_get`, ~0.45 s on the unit) is read only when the box is opened, again at most every 30 s;
  *   7. FOR EXPERTS (collapsed): the OLT's identity, links to the module's own identity in the MIB, the Service Map decoded
  *      (per service its GEM ports, T-CONTs, queues, limits and VLAN rows; the conflicts), every finding's code and facts, the
- *      downloads (OMCI recording as text and pcap, the assistant's report with the Service Map as JSON).
+ *      download of the assistant's report with the Service Map as JSON (the OMCI recording's downloads are on the Logger page,
+ *      TASKS #710: one place for everything that leaves the module).
  *   6 and 7 are shown in expert mode only (TASKS #518, gpon.ui.expert; LUCI_SIMPLE_EXPERT_SPEC_2026-10-01.md §2): simple mode
  *      ends with one line saying what expert mode adds, and where its switch is.
  * The assistant's documents come from luci.gpon (the ASSIST block of the rpcd plugin): assist_get = omci-utils-ng's
@@ -53,16 +55,30 @@
  * not_installed) the first two stations come from the basic status.
  */
 
-/* why a call failed: the backend's own reason, else (the call never reached it) the ubus status rpc.js resolved with */
+/* why a call failed: the assistant's result CODE in words (CODES.md §6; its `error` is English, the hover-level detail), else the
+ * backend's own reason, else (the call never reached it) the ubus status rpc.js resolved with */
 function why(x) {
+	const words = (x && typeof x === 'object') ? {
+		'busy': _('another change is being made; try again in a moment'),
+		'unknown-id': _('the problem it fixes is gone'),
+		'no-fix': _('there is nothing to change for this'),
+		'bad-value': _('the module does not accept that value'),
+		'already-applied': _('it is already in place; undo it first'),
+		'trial-open': _('another trial is still running; wait for it to end or undo it'),
+		'trial-failed': _('the trial could not start'),
+		'no-trials': _('this firmware cannot run trials'),
+		'write-failed': _('a setting could not be saved; nothing was changed'),
+		'not-applied': _('it is not in place'),
+		'changed-since': _('a setting was changed since; undo would overwrite it')
+	}[x.code] : null;
+	if (words) return words;
 	if (x && typeof x === 'object' && x.error) return x.error;
 	return (typeof x === 'number') ? _('the module refused the request (status %d)').format(x) : _('unknown error');
 }
 
 const callAssist = rpc.declare({ object: 'luci.gpon', method: 'assist_get', params: [ 'refresh' ] });
+const callTv = rpc.declare({ object: 'luci.gpon', method: 'tv' });   /* W1150: omcid's TV document (tv.json) */
 /* TASKS #672: omcid's Service Map (service_map.json) — the services the OLT set up, how the module delivers each */
-const callTrace = rpc.declare({ object: 'luci.gpon', method: 'trace_get', params: [ 'format', 'last', 'mask' ] });
-const callPcap = rpc.declare({ object: 'luci.gpon', method: 'trace_pcap' });
 const callPresets = rpc.declare({ object: 'luci.gpon', method: 'assist_presets' });
 const callApply = rpc.declare({ object: 'luci.gpon', method: 'assist_apply', params: [ 'id', 'values', 'confirm' ], nobatch: true });
 const callUndo = rpc.declare({ object: 'luci.gpon', method: 'assist_undo', params: [ 'id', 'force' ], nobatch: true });
@@ -78,6 +94,16 @@ const STAGE_IDS = [ 'light', 'registered', 'omci', 'service', 'traffic' ];
 const STAGE_ICONS = { light: 'light', registered: 'key', omci: 'talk', service: 'sliders', traffic: 'traffic' };
 /* the OLT's brand from assist.olt / model.olt: vendor_name (omci-utils-ng's knowledge base names it — E4, W676: no table of
  * makers in this file), else the raw vendor id; null when unknown */
+/* the persona (the user, 2026-11-07: "the crown jewel"): the ONT the module answers the OLT as, short — a device's label before its
+ * bracket ("MEO FGW6"), else the serial maker's ONT ("Altice Labs ONT"); omcid_state's persona (luci.gpon) */
+function personaShort(pa) {
+	if (!pa || typeof pa !== 'object')
+		return null;
+	if (pa.name && (pa.label || pa.oem))
+		return String(pa.label || pa.oem).replace(/\s*\(.*$/, '');
+	return pa.maker ? _('%s ONT', 'an ONT of that maker').format(String(pa.maker)) : null;
+}
+
 function oltName(olt) {
 	const o = olt || {};
 	if (o.vendor_name)
@@ -210,7 +236,8 @@ function stageCaption(st, ctx) {
 		if (code === 'reg.in_progress' || code === 'reg.ranging') return _('registering…');
 		break;
 	case 'omci':
-		if (state === 'ok') return c.olt ? _('%s OLT').format(c.olt) : _('talking');
+		if (state === 'ok') return c.olt ? (c.as ? _('%s OLT · as %s', 'the OLT\'s maker · the ONT the module answers as').format(c.olt, c.as)
+			: _('%s OLT').format(c.olt)) : (c.as ? _('as %s', 'the ONT the module answers as').format(c.as) : _('talking'));
 		if (code === 'omci.silent') return _('silent');
 		if (code === 'omci.stalled') return _('stopped');
 		if (code === 'omci.in_progress') return _('setting up…');
@@ -424,12 +451,21 @@ function findingWords(fd) {
 		w.meaning = _('The module did not send the configured values, so the OLT receives different ones. Restart the module; if this persists, report it.');
 		break;
 	case 'me.unknown_class': {
-		if (x.maker_refuses) {   /* TASKS #664: the operator's own device refuses this poll the same way — information, nothing to do */
-			w.title = _('The OLT reads the module\'s restart history');
-			w.meaning = _('The OLT asked for the module\'s restart history (item 441). The operator\'s own device does not have it either and answers the same way, so this has no effect.');
+		if (x.maker_refuses) {   /* TASKS #664 / W1101: the device the module answers as refuses it the same way — information, nothing to do */
+			if (num(x['class']) === 441) {
+				w.title = _('The OLT reads the module\'s restart history');
+				w.meaning = _('The OLT asked for the module\'s restart history (item 441). The operator\'s own device does not have it either and answers the same way, so this has no effect.');
+			}
+			else {
+				w.title = _('The OLT requests an item the operator\'s own device does not have either');
+				w.meaning = _('The device the module answers as does not have item %d either and answers the same way, so this has no effect.').format(num(x['class']));
+			}
 			break;
 		}
-		w.title = _('The OLT requests an entity this module does not implement');
+		/* W1119 B6: the OEM rule answers everything the OLT asks about as present, so an "unknown item" answer here is the device's own
+		   (own / oem) or one the module could not place (other) — never "an entity this module does not implement" */
+		w.title = (x.why === 'own' || x.why === 'oem') ? _('The OLT requests an entity this module does not implement')
+			: _('The module answered "unknown item" to entity %d').format(num(x['class']));
 		/* facts.owner 'vendor-specific' = a vendor range whose maker is not known (diagnose.uc class_owner): no maker to name */
 		const maker = (x.owner && x.owner !== 'vendor-specific') ? x.owner : null;
 		/* W695: a standard class carries its G.988 name (facts.g988_name, null for a vendor class) */
@@ -437,10 +473,13 @@ function findingWords(fd) {
 			? _('The OLT requested "%s" (standard entity %d).').format(x.g988_name, num(x['class']))
 			: maker ? _('The OLT requested entity %d, specific to %s.').format(num(x['class']), maker)
 			: _('The OLT requested entity %d.').format(num(x['class']));
-		/* TASKS #672 (spec first): the module answers as G.988 says — it does not have it; nothing to switch */
-		w.meaning = what + ' ' + _('The module answers as the standard says: it does not have this entity.') + ' ' + (x.harmless
+		/* W1101: facts.why — own (the module's own serial: its own firmware's answers), oem (the stock ONT's facts), other (store full …) */
+		const said = (x.why === 'own') ? _('The module answers as its own firmware does: it does not have this entity.')
+			: (x.why === 'oem') ? _('The device the module answers as does not have it either.')
+			: null;
+		w.meaning = what + ' ' + (said ? said + ' ' : '') + (x.harmless
 			? _('The service does not depend on this entity.')
-			: _('If the service does not work, download the message recording (For experts) and send it with a report.'));
+			: _('If the service does not work, download the report from the PON Logger page and send it.'));
 		break;
 	}
 	case 'omci.reset_loop': {   /* W943: the OLT restarts the set-up right after one answer it rejects */
@@ -449,7 +488,20 @@ function findingWords(fd) {
 		const what = (typeof x.g988_name === 'string' && x.g988_name) ? _('Each time, the OLT restarted right after requesting "%s" (standard entity %d).').format(x.g988_name, cls)
 			: (x.owner && x.owner !== 'vendor-specific') ? _('Each time, the OLT restarted right after requesting entity %d, specific to %s.').format(cls, x.owner)
 			: _('Each time, the OLT restarted right after requesting entity %d.').format(cls);
-		w.meaning = what + ' ' + _('Download the message recording (For experts) and send it with a report, so support for it can be added.');
+		w.meaning = what + ' ' + _('Download the report from the PON Logger page and send it, so support for it can be added.');
+		break;
+	}
+	case 'omci.remedy':   /* TASKS #697 (W1096): a row of the closed remedy table matches the failing line */
+		w.title = _('The module knows a change that may stop this');
+		w.meaning = (num(x.revert_after_s) != null)
+			? _('It changes how the module answers the OLT. The module tries it for %d minutes and keeps it only if the line then holds.').format(Math.max(1, Math.round(num(x.revert_after_s) / 60)))
+			: _('It changes how the module answers the OLT. The module keeps it only if the line then holds.');
+		w.action = _('Try the change');
+		break;
+	case 'svc.vlans_passed': {
+		const v = Array.isArray(x.vids) ? x.vids.filter(function(n) { return num(n) != null; }) : [];
+		w.title = N_(v.length, 'The operator\'s VLAN %s reaches the router tagged, as it is', 'The operator\'s VLANs %s reach the router tagged, as they are').format(v.join(', '));
+		w.meaning = _('A router that tags these VLANs itself (TV, phone) reaches them without any setting here.');
 		break;
 	}
 	case 'me.unknown_instance':
@@ -472,17 +524,47 @@ function findingWords(fd) {
 		w.title = _('The router wrote a serial number into the module that the module cannot use');
 		w.meaning = _('A serial number the router writes becomes the module\'s setting when it is 4 characters followed by 8 hex digits. This one is not, so the module keeps registering with the serial number in its settings.');
 		break;
-	case 'omci.other_refused':
-		/* the refused requests the warnings above do not cover — so the count under "Talking to your provider" adds up.
-		   Each one is detailed in its evidence line (ev.other_refused); no action, it does not affect the service. */
-		w.title = _('The OLT also requests data this module does not keep');
-		w.meaning = _('These do not affect the internet service. The OLT keeps requesting counters and entities this module does not implement; each request is declined. No action is needed.');
+	case 'omci.other_refused': {
+		/* the refused requests no other finding covers, each in its evidence line (ev.other_refused). facts.harmless (#716): all of
+		   them harmless = a quiet line in Services (W1119 B5); else the card the amber OMCI stage points at, with no claim that the
+		   service does not depend on them. facts.reads + facts.writes = every request those lines list */
+		const nr = (num(x.reads) || 0) + (num(x.writes) || 0);
+		if (x.harmless === true) {
+			w.title = nr ? N_(nr, 'The module refused %d request the services do not use', 'The module refused %d requests the services do not use').format(nr)
+				: _('The module refused requests the services do not use');
+			w.meaning = _('The internet service does not depend on them. No action is needed.');
+		}
+		else {
+			w.title = nr ? N_(nr, 'The module refused %d other request of the OLT', 'The module refused %d other requests of the OLT').format(nr)
+				: _('The module refused other requests of the OLT');
+			w.meaning = _('No other finding explains them. If a service does not work, download the report from the PON Logger page and send it.');
+		}
 		break;
+	}
 	case 'svc.not_delivered_one': {   /* TASKS #672: one service of the Service Map that does not reach the router */
 		const gems = Array.isArray(x.gems) ? x.gems.filter(function(g) { return num(g) != null; }) : [];
 		w.title = _('A service the OLT set up does not reach the router');
 		w.meaning = (gems.length ? N_(gems.length, 'It travels on GEM port %s.', 'It travels on GEM ports %s.').format(gems.join(', ')) + ' ' : '') +
 			_('The module could not connect it to the router. The Services section shows which one; For experts has the details.');
+		break;
+	}
+	case 'mc.tv': {   /* TASKS #727 (W1136): a TV service set up for the router whose frames have not been seen reaching it */
+		const arr = num(x.arrived), ch = num(x.channels);
+		if (x.state === 'unknown') {
+			w.title = _('TV is set up for the router');
+			w.meaning = _('The module cannot count the TV traffic on this service, so it cannot tell whether TV reaches the router.');
+		}
+		else if (arr != null && arr >= 1000 && ch) {
+			w.title = _('TV is set up, but no TV traffic reaches the router');
+			w.meaning = N_(ch, 'TV traffic arrives and the module holds %d channel for the router, yet none passes to it.',
+				'TV traffic arrives and the module holds %d channels for the router, yet none passes to it.').format(ch);
+		}
+		else {
+			w.title = _('TV is set up for the router. No TV traffic has reached it yet.');
+			w.meaning = (arr != null && arr >= 1000)
+				? _('TV traffic arrives from the operator, possibly other subscribers\' channels. The module passes a channel once the router asks for it, and it holds no such request now.')
+				: _('The module passes a channel once the router asks for it.');
+		}
 		break;
 	}
 	case 'svc.conflict':   /* TASKS #672: a local VLAN setting the compile could not place on the OLT's services */
@@ -505,6 +587,52 @@ function findingWords(fd) {
 		w.title = _('omcid does not answer');
 		w.meaning = _('It handles the OLT configuration. The module restarts it by itself; check again in a minute. If this stays, restart the module.');
 		break;
+	case 'omcid.persona': {
+		/* TASKS #687 (W1064): omcid answers the OLT as the operator's own device; the owner is told what that means */
+		const nd = (Array.isArray(x.not_delivered) ? x.not_delivered : []).map(function(c) {
+			return (c && typeof c.name === 'string' && c.name) ? c.name : _('entity %d').format(num(c && c['class']));
+		});
+		w.title = _('The module presents itself to the OLT as %s').format(String(x.label || x.name || ''));
+		w.meaning = nd.length ? _("The OLT sees that device's equipment. It can set up %s, which this module has no hardware for: kept, not delivered.").format(nd.join(', '))
+			: _("The OLT sees that device's equipment.");
+		break;
+	}
+	case 'omcid.accepted': {
+		/* TASKS #689 (W1066, W1079); W1119 B1 (#716): under the OEM rule the module answers as the operator's ONT does — a setting it
+		   cannot carry out is kept as sent, and a question about an item is answered as that device would. Quiet information (the
+		   Services section), never a card: it is the design, not a shortfall. No "does not reach the traffic" claim: omcid can copy a
+		   kept VLAN operation onto the router port (omcid_place.c) */
+		const items = (Array.isArray(x.names) ? x.names : []).map(function(c) {
+			return (c && typeof c.name === 'string' && c.name) ? c.name : _('entity %d').format(num(c && c['class']));
+		});
+		const asked = num(x.asked) || 0, n = Math.max((num(x.accepted) || 0) - asked, 0);
+		w.title = _('Answered as the operator\'s device');
+		const said = [];
+		if (n > 0)
+			said.push(items.length ? N_(n, 'The module keeps %d setting of the OLT as sent, without carrying it out: %s.',
+				'The module keeps %d settings of the OLT as sent, without carrying them out: %s.').format(n, items.join(', '))
+				: N_(n, 'The module keeps %d setting of the OLT as sent, without carrying it out.',
+				'The module keeps %d settings of the OLT as sent, without carrying them out.').format(n));
+		if (asked > 0)
+			said.push(N_(asked, '%d of the OLT\'s questions was answered as the operator\'s device answers it.',
+				'%d of the OLT\'s questions were answered as the operator\'s device answers them.').format(asked));
+		w.meaning = said.join(' ');
+		break;
+	}
+	case 'omcid.refused': {
+		/* W1079 (Q2): a request the module drives but could not fit (a hardware table full, memory, the MIB full) */
+		const cause = { driver: _('the hardware had no room for it'), memory: _('the module was short of memory'),
+			mib_full: _('the module had no room for another item') };
+		const items = (Array.isArray(x.items) ? x.items : []).filter(function(i) { return i && num(i['class']) != null; });
+		const n = items.length || num(x.refused) || 0;
+		w.title = N_(n, 'The module could not carry out %d request from the OLT', 'The module could not carry out %d requests from the OLT').format(n);
+		w.meaning = items.map(function(i) {
+			return _('%s (item %d, instance %s): %s.').format(
+				(typeof i.name === 'string' && i.name) ? i.name : _('entity %d').format(num(i['class'])), num(i['class']),
+				'0x' + ('000' + (num(i.instance) || 0).toString(16)).slice(-4), cause[i.cause] || _('it could not be carried out'));
+		}).concat([ N_(n, 'The service that needs it does not reach the router.', 'The services that need them do not reach the router.') ]).join(' ');
+		break;
+	}
 	case 'fw.push_blocked':
 		w.title = _('The operator tried to install its own firmware');
 		w.meaning = _('The module blocked it. The firmware and the backup are intact.');
@@ -535,7 +663,7 @@ function findingWords(fd) {
 	case 'ploam.alloc_reorder':
 		/* #599 (W773 §5): a re-ranging re-sent the same upload channels in a new order; info only, the stick matches 7.5.1 */
 		w.title = _('The OLT reordered this module\'s upstream channels after a reconnection');
-		w.meaning = _('This module handles the new order the same way the original firmware does. If the upload stops working after a reconnection, report it to the operator.');
+		w.meaning = _('This module handles the new order the same way the original firmware does. If the upload stops working after a reconnection, download the report from the PON Logger page and send it.');
 		break;
 	default:
 		w.known = false;
@@ -565,18 +693,25 @@ function evidenceWords(e) {
 	case 'ev.stall': return _('The OLT stopped sending configuration and has been silent for over a minute.');
 	case 'ev.identity_reads': return _('Just before it stopped, it read this module\'s make, model and software version.');
 	case 'ev.no_recording': return _('No recording of the messages is available, so this is a likely cause, not a certain one.');
+	case 'ev.remedy': return _('A recorded line shows it working.');
+	case 'ev.reset_loop': return (n('resets') != null && n('window_s') != null)
+		? _('The OLT restarted the set-up %d times in the last %d minutes.').format(n('resets'), Math.max(1, Math.round(n('window_s') / 60))) : null;
+	case 'ev.reset_resent': return (n('sends') != null) ? _('The OLT sent that request %d times before giving up.').format(n('sends')) : null;
+	case 'ev.reset_trigger': return (n('before_resets') != null && n('before_resets') > 1)
+		? _('It came right before %d of the recorded restarts.').format(n('before_resets'))
+		: _('It came right before the newest restart.');
 	case 'ev.unknown_me': return (n('answers') != null) ? N_(n('answers'), 'The module answered "unknown item" once.', 'The module answered "unknown item" %d times.').format(n('answers')) : _('The module answered "unknown item".');
 	case 'ev.other_refused': {
-		/* one declined class, by its item number (the raw OMCI name carries jargon) and a plain kind, counted by reads vs
+		/* one class answered as not there, by its item number (the raw OMCI name carries jargon) and a plain kind, counted by reads vs
 		   set-ups so the overall count reconciles (CODES.md §3) */
 		const cls = num(x['class']);
-		const nm = (x.kind === 'pm') ? _('A performance-monitoring counter (item %d)').format(cls)
-			: x.stick_item ? _('An item this module uses for something else (item %d)').format(cls)   /* W771 FD4 */
-			: _('A feature this module does not keep (item %d)').format(cls);
+		const nm = (x.kind === 'pm') ? _('Item %d (a counter)').format(cls)
+			: x.stick_item ? _('Item %d (an item this module uses for something else)').format(cls)   /* W771 FD4 */
+			: _('Item %d (a feature)').format(cls);
 		const r = n('reads') || 0, wr = n('writes') || 0;
-		if (r && wr) return _('%s: the module declined %d reads and %d set-up requests.').format(nm, r, wr);
-		if (wr) return N_(wr, '%s: the module declined one set-up request.', '%s: the module declined %d set-up requests.').format(nm, wr);
-		return N_(r, '%s: the module declined one read.', '%s: the module declined %d reads.').format(nm, r);
+		if (r && wr) return _('%s: refused — %d reads, %d set-up requests.').format(nm, r, wr);
+		if (wr) return N_(wr, '%s: refused — one set-up request.', '%s: refused — %d set-up requests.').format(nm, wr);
+		return N_(r, '%s: refused — one read.', '%s: refused — %d reads.').format(nm, r);
 	}
 	case 'ev.host_serial': return _('The serial number the router wrote is not 4 characters followed by 8 hex digits.');
 	case 'ev.unknown_instance': return (n('slot') != null) ? _('The module answered "unknown port" to requests for port number %d.').format(n('slot')) : _('The module answered "unknown port".');
@@ -594,16 +729,23 @@ function evidenceWords(e) {
 	case 'ev.guard_setting': return _('The protection setting is off.');
 	case 'ev.omcid_no_answer': return _('omcid gave no answer within 1.5 seconds.');   /* TASKS #583 */
 	/* W681 (#526) */
-	case 'ev.veip_pointer': return (n('slot') != null) ? _('The module refused VLAN settings for a virtual port in slot %d, which it does not have.').format(n('slot'))
+	case 'ev.veip_pointer': return (n('slot') != null) ? _('The module refused VLAN settings for a virtual port in slot %d (no such port here).').format(n('slot'))
 		: null;
 	case 'ev.mgmt_local': return _('A management VLAN is set, so the module keeps it and does not pass it to the LAN.');
+	/* W1071: the default policy's stored requests, read as the set-up's refusals */
+	case 'ev.veip_pointer_stored': return (n('slot') != null) ? _('The module kept, without applying, VLAN settings for a virtual port in slot %d (no such port here).').format(n('slot')) : null;
+	case 'ev.unknown_instance_stored': return (n('slot') != null) ? _('The module kept, without applying, settings for a port in slot %d (no such port here).').format(n('slot')) : null;
+	case 'ev.services_lost': { const l = Array.isArray(x.lost) ? x.lost.length : 0;   /* W1101: what a stored request costs */
+		return l ? N_(l, '%d service the OLT set up there does not reach the router.', '%d services the OLT set up there do not reach the router.').format(l) : null; }
+	case 'ev.service_map': { const g = Array.isArray(x.gems) ? x.gems.length : 0;
+		return g ? N_(g, 'Its data travels on %d channel from the OLT.', 'Its data travels on %d channels from the OLT.').format(g) : null; }
 	}
 	return null;
 }
 
 /* the risk chip's key (CODES.md §5 fix.risk; else from tier and kind): 0 = safe · 1 = the provider can notice (tested first)
  * · 'ask' = needs your provider's box · 2 = the stick reconnects · 'down' = it changes how the provider's traffic reaches the
- * router (vlan.ds_collision: tier 2, nothing reaches the provider, no reconnect) · 'power' = the provider sees the stick's
+ * router (a 'down' risk: tier 2, nothing reaches the provider, no reconnect) · 'power' = the provider sees the stick's
  * launch power change (reg.power_stepping, W872: tier 2, no reconnect); null = no fix */
 function riskKey(fix) {
 	if (!fix || !fix.kind || fix.kind === 'none')
@@ -630,7 +772,9 @@ function applyState(f) {
 function cardFindings(list) {
 	const rank = { err: 0, warn: 1, info: 2 };
 	return (Array.isArray(list) ? list : []).map(function(f, i) { return { f: f, i: i }; })
-		.filter(function(x) { return x.f && x.f.code !== 'fw.push_blocked' && x.f.code !== 'fw.guard_off' && x.f.code !== 'olt.remote_control'; })
+		/* a QUIET finding (#716, CODES.md §0 `quiet`: omcid.persona, omcid.accepted, a harmless omci.other_refused) is never a card:
+		   the Services section's answer-rule line and its quiet lines say it (decision Q24: one place) */
+		.filter(function(x) { return x.f && !x.f.quiet && x.f.code !== 'fw.push_blocked' && x.f.code !== 'fw.guard_off' && x.f.code !== 'olt.remote_control'; })
 		.sort(function(a, b) {
 			const ap = applyState(a.f) === 'applied' ? 1 : 0, bp = applyState(b.f) === 'applied' ? 1 : 0;
 			if (ap !== bp) return ap - bp;
@@ -717,8 +861,42 @@ function factsFromId(code, id) {
 	let m;
 	if ((m = suf.match(/^_slot([0-9]+)$/))) return { slot: +m[1] };
 	if ((m = suf.match(/^_(veip|pptp)$/))) return { wants: m[1] };
-	if ((m = suf.match(/^_([0-9]+)$/))) return (code === 'vlan.untagged_expected') ? { vid: +m[1] } : { 'class': +m[1] };
+	if ((m = suf.match(/^_([0-9]+)$/))) return { 'class': +m[1] };
 	return {};
+}
+
+/* ---- TV (multicast), layer 1 (W1150's tv.json; the user, 2026-11-07): the operator's set-up + the channels the router watches.
+ * What the OLT set is shown as the operator set it; rates are the module's measurement and say so */
+/* what makes the page redraw: the document without its counters (they move every poll) — rates in coarse steps */
+function tvKey(tv) {
+	if (!tv || typeof tv !== 'object' || !Array.isArray(tv.services))
+		return tv || null;
+	return [ tv.present, tv.watching, tv.services.map(function(x) {
+		const t = (x && x.traffic) || {};
+		return [ x && x.service, x && x.profile, x && x.acl_total, x && x.subscriber, Math.round((num(t.rx_kbps) || 0) / 500) ];
+	}) ];
+}
+function tvRate(kbps) {
+	const k = num(kbps);
+	if (k == null) return null;
+	return (k >= 1000) ? _('%.1f Mbit/s').format(k / 1000) : _('%d kbit/s').format(Math.round(k));
+}
+/* a byte rate the OLT set (ME 309 imputed bandwidth, ME 310 limits: bytes per second, G.988) in Mbit/s */
+function tvBytesRate(bps) {
+	const b = num(bps);
+	return (b == null) ? null : tvRate(b * 8 / 1000);
+}
+/* how the module hands TV to the router (ME 309's downstream tag control as omcid realises it) */
+function tvDownWords(d) {
+	d = d || {};
+	const a = d.realised || d.action, v = num(d.vid);
+	switch (a) {
+	case 'as_sent': return _('as the operator sends it');
+	case 'strip_tag': return _('without its VLAN tag');
+	case 'replace_tag': return (v != null) ? _('on VLAN %d').format(v) : _('with its VLAN tag replaced');
+	case 'add_tag': return (v != null) ? _('tagged with VLAN %d').format(v) : _('with a VLAN tag added');
+	}
+	return _('as the operator set it up');
 }
 
 /* "28 minutes ago" from an age in seconds (the assistant computes it on the unit's own clock: CODES.md ev.guard_blocked ago_s) */
@@ -883,13 +1061,16 @@ function injectStyle() {
 			'border-bottom:1px solid var(--border-color-low, rgba(127,127,127,.2)) } .gpc-kv td:first-child { width:34%; font-weight:600; opacity:.85 }',
 		'.gpc-mono { font-family:monospace; font-size:12px; overflow-wrap:anywhere }',
 		'.gpc-dl { display:flex; flex-wrap:wrap; gap:.6em; margin:.4em 0 1em }',
-		/* me.unknown_class alternatives (layoutPanel) */
-		'.gpc-layouts { margin:.5em 0 .2em }',
-		'.gpc-layout { display:flex; flex-wrap:wrap; align-items:center; gap:.35em .6em; margin:.3em 0 }',
-		'.gpc-layout label { cursor:pointer }',
-		'.gpc-layout-used { font-weight:600 }',
-		'.gpc-layout-used .gpa-icon { width:1.05em; height:1.05em; color:var(--pp-ok-fg, #1a7f37) }',
 		'.gpc-live-rate { margin:.3em 0 } .gpc-rates { margin:.2em 0 .5em 1.2em; padding:0 }',
+		'.gpc-needs { margin:.1em 0 .6em 1.2em; padding:0 } .gpc-needs li { margin:.15em 0 }',
+		'.gpc-chg { margin-left:.6em; padding:0 .6em; line-height:1.6; font-size:90% } .gpc-pending { font-weight:600 }',
+		/* TV (W1150): the state beside its icon in the heading; one row per channel, the icon beside the group */
+		'.gpc-tv-st { display:inline-flex; align-items:center; gap:.3em; margin-left:.4em; font-weight:normal }',
+		'.gpc-tv-ch { list-style:none; margin:.4em 0 .6em; padding:0 } .gpc-tv-ch > li { display:flex; flex-wrap:wrap; align-items:center; gap:.35em; margin:.25em 0 }',
+		'.gpc-tv-ch .gpa-icon { flex:0 0 auto; opacity:.8 }',
+		'.gpc-tv-set { width:auto; margin:.2em 0 .6em } .gpc-tv-set .td { padding:.25em 1.2em .25em 0 }',
+		'.gpc-choice { margin:0 0 .7em } .gpc-choice label { display:inline; font-weight:600 } .gpc-choice-note { margin:.1em 0 0 1.6em }',
+		'.gpc-choice .gpc-vid { width:7em; margin:.3em 0 0 1.6em; display:block }',
 		'.gpc-form .gpc-field { margin:0 0 1em } .gpc-form label { display:block; font-weight:600; margin-bottom:.2em }',
 		'.gpc-form input[type=text], .gpc-form input[type=password], .gpc-form select { width:100%; max-width:26em; box-sizing:border-box }',
 		'.gpc-form .gpc-where { font-size:90%; color:var(--pp-muted-fg, #666); margin:.25em 0 0; display:flex; gap:.35em; align-items:flex-start }',
@@ -901,44 +1082,8 @@ function injectStyle() {
 		'.gpc-updated { font-size:85%; color:var(--pp-muted-fg, #666); margin:-.8em 0 1.2em; display:flex; align-items:center; gap:.4em; flex-wrap:wrap }',
 		'.gpc-guard { margin:.6em 0 } .gpc-guard p { margin:.3em 0 }',
 		'.gpc-fwbtns { margin:.6em 0 .3em; display:flex; flex-wrap:wrap; gap:.4em; align-items:center }',
-		/* E6: the provider section, the picker and the plan lines */
-		'.gpc-prov-box { padding:.8em 1em; border:1px solid var(--border-color-low, rgba(127,127,127,.25)); border-radius:10px }',
-		'.gpc-prov-name { margin:0 0 .3em }',
-		'.gpc-prov-filters { display:grid; grid-template-columns:auto 1fr; gap:.4em .7em; align-items:center; margin:.6em 0 }',
-		'.gpc-prov-list { display:flex; flex-direction:column; gap:.3em; max-height:22em; overflow-y:auto; margin:.4em 0 }',
-		'.gpc-prov-title { font-weight:600 }',
-		/* E5: what the stick does about a finding by itself */
-		'.gpc-auto { display:flex; gap:.4em; align-items:flex-start; margin:.4em 0 .2em; font-size:90%; color:var(--pp-muted-fg, #666) }',
-		'.gpc-auto .gpa-icon { width:1.05em; height:1.05em; margin-top:.15em; flex:none }',
 		'.gpc-earlier { list-style:none; padding:0; margin:.3em 0 } .gpc-earlier li { display:flex; flex-wrap:wrap; align-items:center; gap:.5em; ' +
-			'padding:.35em 0; border-bottom:1px solid var(--border-color-low, rgba(127,127,127,.2)) }',
-		/* K40: the shared-VLAN picture and the split option boxes (vlan.ds_collision) */
-		'.gpc-merge { display:flex; flex-wrap:wrap; align-items:center; gap:.5em 1em; margin:.7em 0 .5em; padding:.6em .8em; border-radius:10px; ' +
-			'background:color-mix(in srgb, var(--warn-color-high, #ef6c00) 7%, transparent) }',
-		'.gpc-merge-pills { display:flex; flex-wrap:wrap; gap:.35em }',
-		'.gpc-merge-arrow { font-size:1.4em; color:var(--pp-muted-fg, #666); line-height:1 }',
-		'.gpc-pill { display:inline-flex; align-items:center; gap:.3em; padding:.15em .65em; border-radius:1em; font-size:.92em; white-space:nowrap; ' +
-			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)) }',
-		'.gpc-pill .gpa-icon { opacity:.8 }',
-		'.gpc-pill-vlan { font-weight:600; background:color-mix(in srgb, var(--success-color-high, #2e7d32) 14%, transparent); ' +
-			'border-color:color-mix(in srgb, var(--success-color-high, #2e7d32) 45%, transparent) }',
-		'.gpc-pill-path { background:color-mix(in srgb, var(--primary-color-high, #1976d2) 12%, transparent); ' +
-			'border-color:color-mix(in srgb, var(--primary-color-high, #1976d2) 40%, transparent) }',
-		'.gpc-pill-prov { font-weight:600; background:color-mix(in srgb, var(--warn-color-high, #ef6c00) 16%, transparent); ' +
-			'border-color:color-mix(in srgb, var(--warn-color-high, #ef6c00) 45%, transparent) }',
-		'.gpc-split { display:grid; grid-template-columns:repeat(auto-fit, minmax(15em, 1fr)); gap:.7em; margin:.6em 0 }',
-		'.gpc-opt-box { display:flex; flex-direction:column; gap:.55em; padding:.7em .8em; border-radius:10px; ' +
-			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); background:var(--background-color-high, transparent) }',
-		'.gpc-opt-box.gpc-now { border-color:var(--success-color-high, #2e7d32); box-shadow:inset 4px 0 0 var(--success-color-high, #2e7d32) }',
-		'.gpc-opt-head { display:flex; align-items:center; gap:.5em; flex-wrap:wrap }',
-		'.gpc-badge-now { font-size:.75em; font-weight:600; padding:.05em .6em; border-radius:1em; ' +
-			/* the text-safe green as the FILL and the page background as the ink: >= 5:1 by construction, on light and dark */
-			'background:var(--pp-ok-fg, #2e7d32); color:var(--pp-bg, #fff) }',
-		'.gpc-pairs { display:grid; grid-template-columns:auto auto 1fr; align-items:center; gap:.35em .5em }',
-		'.gpc-pairs-head { font-size:.78em; color:var(--pp-muted-fg, #666) }',
-		'.gpc-arrow { color:var(--pp-muted-fg, #666); text-align:center }',
-		'.gpc-gem { font-size:.78em; color:var(--pp-muted-fg, #666); margin-left:.15em }',
-		'.gpc-opt-box .btn { align-self:flex-start }'
+			'padding:.35em 0; border-bottom:1px solid var(--border-color-low, rgba(127,127,127,.2)) }'
 	]);
 }
 
@@ -948,22 +1093,73 @@ function btn(cls, iconName, label, fn) {
 	return E('button', { 'class': 'btn gpa-btn ' + cls, 'click': fn }, [ iconName ? gpon.icon(iconName, 18) : '', label ]);
 }
 
-function modalActions(kids) {
-	return E('div', { 'class': 'gpc-modal-actions' }, kids);
+/* TASKS #717 — the owner's delivery choice per service. omcid keys it on services[].delivery.olt_vid (W1123) and reads it from the
+ * settings that already exist, so there is one way: untagged = gpon.onu.uvlan V · tagged as the operator sends it = tvlan "V:V" ·
+ * another VLAN R = tvlan "R:V"; automatic = neither names V. A choice is staged in LuCI's changes and used on Save & Apply (D39) */
+function tvItems(tv) {
+	return String(tv == null ? '' : tv).split(',').map(function(x) { return x.trim(); }).filter(function(x) { return x !== ''; });
+}
+/* one side of a tvlan pair ("41", "u", "44@5", " 2 ") -> '41' | 'u' | null */
+function tvSide(t) {
+	const m = /^\s*([0-9]+|u)\s*(?:@\s*[0-9]+\s*)?$/.exec(t == null ? '' : String(t));
+	return m ? String(m[1] === 'u' ? 'u' : +m[1]) : null;
+}
+function tvPair(item) {
+	const p = String(item).split(':');
+	return (p.length === 2) ? { r: tvSide(p[0]), o: tvSide(p[1]) } : { r: null, o: null };
+}
+/* the owner's choice for operator VLAN v in the (staged) settings: null = automatic */
+/* W1147: why a local VLAN setting is not in force — omcid's reason CODE (service_map local.*.reason), in the page's language;
+ * omcid's English why only for a code this page does not know yet */
+function notInForceWhy(rec) {
+	switch (rec && rec.reason) {
+	case 'olt_me78': return _('The OLT sets the VLAN handling of the router\'s port with its own older rule, and the module keeps it.');
+	case 'lan_slot_held': return _('The VLAN handling of the router\'s port is already taken by a rule of the OLT\'s.');
+	case 'no_local_id': return _('The module has no room left for another VLAN rule.');
+	case 'no_bridge': return _('The OLT has not connected the router\'s port to any service yet.');
+	case 'no_router_point': return _('The MIB file in use has no port for the router.');
+	case 'write_failed': return _('The module could not write its VLAN rule.');
+	case 'pair_replaced': return _('A later translation with the same router VLAN is the one in use.');
+	}
+	return (rec && rec.why) || '';
 }
 
-function b64bytes(b64) {
-	const bin = atob(b64 || '');
-	const out = new Uint8Array(bin.length);
-	for (let i = 0; i < bin.length; i++)
-		out[i] = bin.charCodeAt(i);
-	return out;
+function ownerDelivery(uv, tv, v) {
+	const V = String(v);
+	if (uv != null && String(uv).trim() === V)
+		return { choice: 'untagged' };
+	const hit = tvItems(tv).map(tvPair).filter(function(x) { return x.o === V && x.r != null; })[0];
+	return !hit ? null : (hit.r === V) ? { choice: 'tagged' } : (hit.r === 'u') ? { choice: 'untagged' } : { choice: 'vlan', vid: +hit.r };
+}
+/* the uvlan / tvlan that give operator VLAN v the choice c ('auto' | 'untagged' | 'tagged' | 'vlan' with c.vid); every other
+ * setting kept as written. -> { uvlan, tvlan } (null = the option removed) */
+function deliveryEdit(uv, tv, v, c) {
+	const V = String(v), u0 = (uv == null) ? '' : String(uv).trim();
+	let u = (u0 === '' || u0 === V) ? null : u0;
+	const keep = tvItems(tv).filter(function(x) { return tvPair(x).o !== V; });
+	if (c.choice === 'untagged')
+		u = V;
+	else if (c.choice === 'tagged')
+		keep.push(V + ':' + V);
+	else if (c.choice === 'vlan')
+		keep.push(String(c.vid) + ':' + V);
+	return { uvlan: u, tvlan: keep.length ? keep.join(',') : null };
+}
+/* a choice in words (what the router gets) */
+function deliveryWords(c, v) {
+	return !c ? _('automatic') : (c.choice === 'untagged') ? _('untagged (no VLAN)')
+		: (c.choice === 'tagged') ? _('VLAN %d').format(v) : _('VLAN %d').format(c.vid);
+}
+
+function modalActions(kids) {
+	return E('div', { 'class': 'gpc-modal-actions' }, kids);
 }
 
 return view.extend({
 	load: function() {
 		return Promise.all([ L.resolveDefault(callAssist(false), { error: 'failed' }), L.resolveDefault(gpon.callServices(), { error: 'failed' }),
-			gpon.loadMode(), L.resolveDefault(callOltReq(), null), gpon.loadKeyForms() ]);
+			gpon.loadMode(), L.resolveDefault(callOltReq(), null), gpon.loadKeyForms(), L.resolveDefault(gpon.callOmcidState(), null),
+			L.resolveDefault(uci.load('gpon').then(function() { return true; }), false), L.resolveDefault(callTv(), null) ]);
 	},
 
 	/* ---------------------------------------------------------------- state */
@@ -973,8 +1169,9 @@ return view.extend({
 		const d = this.doc || {};
 		let services = null;
 		if (this.map && !this.map.error && Array.isArray(this.map.services))
-			services = servicesText(gsvg.serviceLanes(this.map).lanes.map(function(l) { return l.title; }));
-		return { olt: oltName(d.olt), services: services };
+			services = servicesText(gsvg.serviceLanes({ services: this.map.services.filter(function(s) { return s && s.role !== 'broadcast'; }),
+				router_point: this.map.router_point, local: this.map.local }).lanes.map(function(l) { return l.title; }));
+		return { olt: oltName(d.olt), services: services, as: personaShort(this.persona) };
 	},
 
 	stages: function() {
@@ -1148,6 +1345,8 @@ return view.extend({
 			if (e && t)
 				e.textContent = t;
 		}, this));
+		/* TASKS #700: the same rates run the dots along each lane of the Services diagram and fill its router-side caption */
+		gsvg.laneFlow(this.root, r.per, ratePair);
 		if (fresh && now != null && waiting && !this.liveKicked) {
 			this.liveTicks = (this.liveTicks || 0) + 1;
 			if (this.liveTicks >= 3) {
@@ -1163,15 +1362,27 @@ return view.extend({
 	renderServices: function() {
 		const m = this.map, self = this;
 		const sec = E('div', { 'class': 'gpc-sec' }, [ E('h3', {}, [ gpon.icon('globe', 22), _('Services', 'operator services') ]) ]);
+		/* decision Q24 (TASKS #700): ONE neutral line saying how the module answers the OLT (omcid.json persona via omcid_state) —
+		 * first, so it shows also before the OLT has set up any service, where it matters most */
+		const pa = this.persona;
+		if (pa && typeof pa === 'object') {
+			const who = (pa.name && (pa.label || pa.oem)) ?_('The module answers the OLT as %s does.').format(String(pa.label || pa.oem))
+				: pa.maker ? _('The module answers the OLT as an ONT made by %s does: everything the OLT asks for is assumed present unless that maker\'s ONTs lack it.').format(String(pa.maker))
+				: _('The module answers the OLT as the operator\'s own device would: everything the OLT asks for is assumed present.');
+			/* W1153: the owner's choice (gpon.onu.persona) is said as such, and a device that is not the identity's is flagged */
+			const own = (pa.chosen_by === 'owner') ? ' ' + _('Chosen on the ONU Configuration page.') +
+				((pa.identity_match === false) ? ' ' + _('It is not the device of the module\'s Vendor ID and Equipment ID: the OLT may refuse the module.') : '') : '';
+			sec.appendChild(P(who + own, 'gpa-muted gpa-small gpc-note'));
+		}
 		/* not_available: omcid has compiled no Service Map yet — no OLT has provisioned anything (the empty map's sentence below) */
 		if (!m || (m.error && m.error !== 'not_available')) {
 			sec.appendChild(P(!m ? _('Reading the services…') : _('The services could not be read.'), 'gpa-muted'));
-			return sec;
+			return this.quietLines(sec);
 		}
 		const svcs = (!m.error && Array.isArray(m.services)) ? m.services : [];
 		if (!svcs.length) {
 			sec.appendChild(P(_('The OLT has not set up a service yet.'), 'gpa-muted'));
-			return sec;
+			return this.quietLines(sec);
 		}
 		/* THE ACTION: the router-side VLAN of every unicast service the module delivers */
 		const wan = [];
@@ -1191,6 +1402,23 @@ return view.extend({
 			'title': wanText ? _('What the router\'s WAN interface uses for the services the module delivers. The module handles the operator\'s side.')
 				: _('No unicast service reaches the router both ways yet. The findings below name what is missing.') }, [
 			gpon.icon(wanText ? 'router' : 'info', 20), E('span', {}, [ wanText || _('No service reaches the router yet.') ]) ]));
+		/* TASKS #700: WHAT YOUR ROUTER NEEDS — per delivered service its purpose and what the router sends / receives (omcid's
+		 * services[].purpose / router, W1090); then whether the last local VLAN change works (service_check). Finding the router's
+		 * untagged VLAN is the OLT's or the owner's (W1131: the module picks none) */
+		const needWord = function(r) {
+			const v = r ? r.vid : null;
+			const base = (v === 'untagged') ? _('untagged (no VLAN)') : (v === 'any') ? _('any VLAN') : (num(v) != null) ? _('VLAN %d').format(num(v)) : null;
+			return (base && num(r.pcp) != null) ? _('%s, priority %d').format(base, num(r.pcp)) : base;
+		};
+		const sc = (m.service_check && typeof m.service_check === 'object') ? m.service_check : null;
+		const scLine = !sc ? null
+			: (sc.state === 'watching') ? _('Checking the last VLAN change: waiting for the router to ask for an address.')
+			: (sc.state === 'answered') ? _('The last VLAN change works: the router\'s address request was answered.')
+			: (sc.state === 'unanswered') ? _('The last VLAN change gets no answer: the router asked for an address and nothing replied.')
+			: (sc.state === 'unavailable') ? _('The last VLAN change cannot be checked.') + ' ' + _('The module cannot watch the router\'s requests on this image.')
+			: null;
+		if (scLine)
+			sec.appendChild(P(scLine, 'gpc-note'));
 		/* the lanes */
 		const by = {};
 		this.stages().forEach(function(st) { by[st.id] = st.state; });
@@ -1200,17 +1428,89 @@ return view.extend({
 				status: by.registered === 'ok' ? 'ok' : (by.registered === 'err' ? 'err' : null) },
 			fibre: { label: _('fibre'), style: 'fibre', status: by.light === 'err' ? 'err' : (by.light === 'warn' ? 'warn' : null) }
 		});
+		/* the TV lane opens the TV section (W1150) — only where the OLT set up multicast */
+		if (this.tv && this.tv.present === true)
+			spec.ontv = function() { self.openTv(); };
 		const box = E('div', { 'class': 'gpc-diagram' });
 		sec.appendChild(box);
 		this.mounts.push([ box, spec ]);
 		sec.appendChild(P(_('One coloured line per service: the operator\'s VLAN on the left, the router\'s on the right, what the module does in between. Point at a line for its GEM ports and state.'), 'gpa-muted gpa-small gpc-note'));
+		/* TASKS #700 / #717: WHAT THE ROUTER GETS, per service, under its line — what the router sends / receives (W1090 `router`);
+		 * a service with a VLAN of its own (delivery.olt_vid, W1123) says who chose that (the module or the owner) and offers
+		 * Change…, which stages the owner's choice for Save & Apply. A delivered service without a choice is listed only when it says
+		 * more than the router WAN line: a purpose omcid could tell, or a priority */
+		/* a VLAN of its own (W1123 olt_vid) on a service that reaches the router — or one the owner chose for, so it can be undone; a
+		 * service not delivered for another reason (no port for it here) is not one a VLAN choice can bring */
+		const choosable = function(sv) {
+			return num(sv.delivery && sv.delivery.olt_vid) != null && (sv.delivered === 'yes' || sv.delivery.by === 'owner');
+		};
+		const titleOf = {};
+		(spec.lanes || []).forEach(function(l) { titleOf[l.id] = l.title; });
+		const uv = this.uciOk ? uci.get('gpon', 'onu', 'uvlan') : null, tv = this.uciOk ? uci.get('gpon', 'onu', 'tvlan') : null;
+		const rows = svcs.filter(function(sv) {
+			if (!sv || sv.mc || sv.role === 'multicast' || sv.role === 'broadcast')
+				return false;
+			return choosable(sv) ||
+				(sv.delivered === 'yes' && needWord(sv.router) && (gsvg.purposeName(sv.purpose) || num(sv.router && sv.router.pcp) != null));
+		});
+		if (rows.length)
+			sec.appendChild(E('ul', { 'class': 'gpc-needs' }, rows.map(function(sv) {
+				const title = titleOf[String(sv.id)] || gsvg.purposeName(sv.purpose) || _('Service', 'operator service');
+				const now = needWord(sv.router) || ((sv.delivered === 'no') ? _('not delivered') : _('not known yet'));
+				const li = E('li', {}, [ E('strong', {}, [ title + ':' ]), ' ', now ]);
+				const v = num(sv.delivery && sv.delivery.olt_vid);
+				if (!choosable(sv))
+					return li;
+				const owner = sv.delivery.by === 'owner';
+				li.appendChild(E('span', { 'class': 'gpa-muted gpa-small' }, [ ' · ', owner ? _('local setting') : _('as the OLT set it up') ]));
+				if (!self.uciOk)
+					return li;
+				/* staged but not applied yet: what the settings say differs from what omcid shows in force */
+				const st = ownerDelivery(uv, tv, v);
+				const inForce = owner ? { choice: sv.delivery.choice, vid: num(sv.router && sv.router.vid) } : null;
+				const same = (!st && !inForce) || (st && inForce && st.choice === inForce.choice && (st.choice !== 'vlan' || st.vid === inForce.vid));
+				/* W1140 F1: applied (omcid lists the setting in local) but not in force (placed false) is not "after Save & Apply":
+				 * it says so, omcid's reason on hover */
+				const lo = m.local || {};
+				const rec = !st ? null : (st.choice === 'untagged') ? ((lo.untag && num(lo.untag.olt_vid) === v) ? lo.untag : null)
+					: (Array.isArray(lo.tvlan) ? lo.tvlan.filter(function(t) {
+						return num(t.olt_vid) === v && num(t.router_vid) === (st.choice === 'tagged' ? v : st.vid);
+					})[0] : null);
+				if (!same && rec && rec.placed === false)
+					li.appendChild(E('span', { 'class': 'gpc-pending', 'title': notInForceWhy(rec) }, [ ' → ', deliveryWords(st, v), ' ',
+						E('span', { 'class': 'gpa-small' }, [ _('(not in force)') ]) ]));
+				else if (!same)
+					li.appendChild(E('span', { 'class': 'gpc-pending' }, [ ' → ', st ? deliveryWords(st, v) : _('as the OLT set it up'), ' ',
+						E('span', { 'class': 'gpa-muted gpa-small' }, [ _('(after Save & Apply)') ]) ]));
+				return li;
+			})));
+		/* the change is made on the diagram itself (the user, 2026-11-07): each changeable service's router-side label opens Change… */
+		if (this.uciOk) {
+			spec.change = {};
+			svcs.forEach(function(sv) {
+				if (sv && !sv.mc && sv.role !== 'multicast' && sv.role !== 'broadcast' && choosable(sv))
+					spec.change[String(sv.id)] = _('Change how this service reaches the router: %s').format(titleOf[String(sv.id)] || gsvg.purposeName(sv.purpose) || _('Service', 'operator service'));
+			});
+			spec.onchange = function(id) {
+				const sv = svcs.filter(function(x) { return x && String(x.id) === id; })[0];
+				if (sv)
+					self.chooseDelivery(sv, titleOf[id] || gsvg.purposeName(sv.purpose) || _('Service', 'operator service'));
+			};
+			if (Object.keys(spec.change).length)
+				sec.appendChild(P(_('To change how a service reaches the router, click its router side (✎).'), 'gpa-muted gpa-small gpc-note'));
+		}
+		/* TASKS #696 (W1089, decision Q24): one neutral line when the OLT put its services on another point and omcid routes them */
+		if (m.router_point && m.router_point.source === 'routed')
+			sec.appendChild(P(_('The OLT set up these services on another port. The module delivers them to the router.'), 'gpa-muted gpa-small gpc-note'));
 		/* the local VLAN settings (ONU Configuration), only when set */
 		const lo = m.local || {}, local = [];
 		const vidOf = function(v) { return (v === 'untagged') ? _('untagged') : String(v); };
+		/* W1140: a setting omcid could not put in force says so here too (placed false) */
+		const nif = function(o) { return (o && o.placed === false) ? ' ' + _('(not in force)') : ''; };
 		if (lo.untag && lo.untag.olt_vid != null)
-			local.push(_('PVID %s').format(vidOf(lo.untag.olt_vid)));
+			local.push(_('PVID %s').format(vidOf(lo.untag.olt_vid)) + nif(lo.untag));
 		if (Array.isArray(lo.tvlan) && lo.tvlan.length)
-			local.push(_('VLAN translation %s').format(lo.tvlan.map(function(t) { return vidOf(t.router_vid) + '→' + vidOf(t.olt_vid); }).join(', ')));
+			local.push(_('VLAN translation %s').format(lo.tvlan.map(function(t) { return vidOf(t.router_vid) + '→' + vidOf(t.olt_vid) + nif(t); }).join(', ')));
 		if (lo.mgmt_vid != null)
 			local.push((lo.mgmt_delivered === false) ? _('management VLAN %d (not reaching the module)').format(lo.mgmt_vid) : _('management VLAN %d').format(lo.mgmt_vid));
 		/* the route to the VLAN settings is always there: the local line when one is set, else one hint */
@@ -1244,7 +1544,120 @@ return view.extend({
 				P(_('The OLT still sees exactly what it set up. These adjustments stay inside the module, so that each service reaches the router.'), 'gpa-small gpa-muted'),
 				E('ul', { 'class': 'gpc-adj' }, items) ], { open: !!this.open.adj, key: 'adj', onToggle: function(k, o) { self.open[k] = o; } }));
 		}
+		return this.quietLines(sec);
+	},
+
+	/* W1119 B1/B5 (#716): what answering as the operator's device means here, quietly at the end of Services — the settings kept as
+	 * sent (omcid.accepted) and the refused requests no service uses (omci.other_refused, its evidence lines one click away). By
+	 * design, so never a card */
+	quietLines: function(sec) {
+		const self = this;
+		(this.ok() && Array.isArray(this.doc.findings) ? this.doc.findings : []).forEach(function(f) {
+			if (!f || !f.quiet || (f.code !== 'omcid.accepted' && f.code !== 'omci.other_refused'))
+				return;
+			const w = findingWords(f);
+			if (f.code === 'omcid.accepted') {
+				if (w.meaning)
+					sec.appendChild(P(w.meaning, 'gpa-muted gpa-small gpc-note'));
+				return;
+			}
+			const why = (Array.isArray(f.evidence) ? f.evidence : []).map(function(e) {
+				return evidenceWords(e) || ((e && e.text) ? String(e.text) : null); }).filter(function(t) { return t; });
+			sec.appendChild(gpon.details([ E('span', { 'class': 'gpa-muted gpa-small' }, [ w.title ]) ], [
+				P(w.meaning, 'gpa-small gpa-muted'),
+				why.length ? E('ul', { 'class': 'gpa-small gpa-muted' }, why.map(function(t) { return E('li', {}, [ t ]); })) : ''
+			], { open: !!self.open.refused, key: 'refused', onToggle: function(k, o) { self.open[k] = o; } }));
+		});
 		return sec;
+	},
+
+	/* TASKS #717: how one service reaches the router — automatic, tagged as the operator sends it, untagged, or another VLAN. It
+	 * stages gpon.onu uvlan / tvlan (deliveryEdit) through LuCI's changes; LuCI's Save & Apply uses it (D39: no save of its own) */
+	chooseDelivery: function(sv, title) {
+		const self = this, v = num(sv.delivery && sv.delivery.olt_vid);
+		const svcs = (this.map && Array.isArray(this.map.services)) ? this.map.services : [];
+		const uv = uci.get('gpon', 'onu', 'uvlan'), tv = uci.get('gpon', 'onu', 'tvlan');
+		const cur = ownerDelivery(uv, tv, v);
+		const engine = (sv.delivery.by !== 'owner') ? (sv.delivery.choice === 'untagged' ? _('untagged') : sv.delivery.choice === 'tagged'
+			? _('VLAN %d').format(v) : sv.delivery.choice === 'vlan' && num(sv.router && sv.router.vid) != null ? _('VLAN %d').format(num(sv.router.vid)) : null) : null;
+		/* another service the owner made untagged: choosing untagged here gives it back to the module (one untagged service) */
+		const u0 = (uv == null) ? '' : String(uv).trim();
+		const otherU = (/^[0-9]+$/.test(u0) && +u0 !== v) ? (svcs.filter(function(x) { return x && num(x.delivery && x.delivery.olt_vid) === +u0; })[0] || null) : null;
+		const name = 'gpc-dlv';
+		const radio = function(val, label, note, extra) {
+			const r = E('input', { 'type': 'radio', 'name': name, 'value': val, 'id': name + '-' + val });
+			if ((cur ? cur.choice : 'auto') === val)
+				r.checked = true;
+			return E('div', { 'class': 'gpc-choice' }, [ r, ' ', E('label', { 'for': name + '-' + val }, [ label ]),
+				note ? E('div', { 'class': 'gpa-small gpa-muted gpc-choice-note' }, [ note ]) : '', extra || '' ]);
+		};
+		const vid = E('input', { 'type': 'number', 'min': '1', 'max': '4094', 'class': 'cbi-input-text gpc-vid', 'aria-label': _('Router VLAN') });
+		if (cur && cur.choice === 'vlan')
+			vid.value = String(cur.vid);
+		vid.addEventListener('focus', function() { const r = document.getElementById(name + '-vlan'); if (r) r.checked = true; });
+		const err = E('div', { 'class': 'gpc-err', 'aria-live': 'polite' });
+		const body = E('div', { 'class': 'gpc-form' }, [
+			P(_('The operator sends it on VLAN %d. Choose what the router gets.').format(v)),
+			radio('auto', _('Automatic', 'delivery choice'), engine ? _('As the OLT set up the router\'s port. Now: %s.').format(engine) : _('As the OLT set up the router\'s port.')),
+			radio('tagged', _('Tagged, VLAN %d').format(v), _('As the operator sends it. The router uses VLAN %d.').format(v)),
+			radio('untagged', _('Untagged', 'delivery choice'), otherU
+				? _('For a router port without VLANs. Only one service can be untagged: %s goes back to automatic.').format(
+					(gsvg.serviceLanes({ services: [ otherU ] }).lanes[0] || {}).title || _('VLAN %d').format(+u0))
+				: _('For a router port without VLANs.')),
+			radio('vlan', _('Another VLAN'), _('The router uses this VLAN; the module changes it to VLAN %d for the operator.').format(v), vid),
+			err
+		]);
+		const pick = function() {
+			const r = body.querySelector('input[name="' + name + '"]:checked');
+			return r ? r.value : 'auto';
+		};
+		const save = function() {
+			const c = { choice: pick() };
+			if (c.choice === 'vlan') {
+				const n = +vid.value;
+				if (!/^[0-9]+$/.test(String(vid.value).trim()) || n < 1 || n > 4094) {
+					dom.content(err, _('Enter a VLAN from 1 to 4094.'));
+					return;
+				}
+				if (n === v)
+					c.choice = 'tagged';
+				else {
+					/* the router's VLAN must not already carry another service */
+					const taken = svcs.some(function(x) { return x && x !== sv && num(x.router && x.router.vid) === n; }) ||
+						tvItems(tv).map(tvPair).some(function(x) { return x.r === String(n) && x.o !== String(v); });
+					if (taken) {
+						dom.content(err, _('VLAN %d already carries another service to the router.').format(n));
+						return;
+					}
+					c.vid = n;
+				}
+			}
+			const ed = deliveryEdit(uv, tv, v, c);
+			const bad = [ [ 'gpon.onu.uvlan', ed.uvlan ], [ 'gpon.onu.tvlan', ed.tvlan ] ].map(function(k) {
+				const r = gpon.vKey(k[0])('onu', k[1] == null ? '' : k[1]);
+				return (r === true) ? null : r;
+			}).filter(function(x) { return x; })[0];
+			if (bad) {
+				dom.content(err, String(bad));
+				return;
+			}
+			[ [ 'uvlan', ed.uvlan ], [ 'tvlan', ed.tvlan ] ].forEach(function(k) {
+				if (k[1] == null)
+					uci.unset('gpon', 'onu', k[0]);
+				else
+					uci.set('gpon', 'onu', k[0], k[1]);
+			});
+			return uci.save().then(function() {
+				ui.hideModal();
+				self.renderAll();
+			}).catch(function(e) {
+				dom.content(err, _('The choice could not be kept: %s').format(e && e.message ? e.message : String(e)));
+			});
+		};
+		ui.showModal(_('%s: what the router gets').format(title), [ body, modalActions([
+			btn('cbi-button-neutral', null, _('Cancel'), ui.hideModal),
+			btn('cbi-button-action', 'check', _('Use this choice'), ui.createHandlerFn(this, save))
+		]) ]);
 	},
 
 	/* ---------------------------------------------------------------- findings */
@@ -1359,14 +1772,17 @@ return view.extend({
 			if (r && r.error === 'not_installed')
 				return gpon.notify(false, _('The connection assistant is not installed in this firmware.'));
 			if (r && r.code === 'attempt-limit')
-				return self.attemptLimit(f, values);
+				return self.attemptLimit(f, values, r.result || {});
 			if (r && r.code === 'needs-values' && f.fix.kind === 'ask')
 				return self.askForm(f);
 			if (!r || !r.ok)
 				return gpon.notify(false, _('The change was not made: %s').format(why(r)));
 			if (r.code === 'unchanged')
 				return gpon.notify(true, _('Nothing to change: the module already uses these values.'));
-			gpon.notify(true, _('Done: %s').format(w.action));
+			if (r.code === 'trial' && num(r.revert_in_s) != null)
+				gpon.notify(true, _('Trying the change for %d minutes: it is undone unless the line holds.').format(Math.max(1, Math.round(num(r.revert_in_s) / 60))));
+			else
+				gpon.notify(true, _('Done: %s').format(w.action));
 			if (r.warning)
 				gpon.notify(false, _('Note from the assistant: %s').format(r.warning));
 			return self.refresh(true);
@@ -1376,18 +1792,24 @@ return view.extend({
 		});
 	},
 
-	/* a re-registering fix tried twice within 24 h: the assistant refuses a 3rd unless confirmed (CODES.md §6) */
-	attemptLimit: function(f, values) {
+	/* a re-registering fix past one of the assistant's limits (fixes.uc attempt_gate, TASKS #679): it is refused unless confirmed —
+	   `limit` says which: the operator rejected it twice today, it re-registered 4 times today, or the last change is still settling */
+	attemptLimit: function(f, values, res) {
 		const self = this;
+		const left = Math.max(1, Math.round(+res.retry_in_s || 0));
+		const why = (res.limit === 'accepted')
+			? [ P(_('The module re-registered 4 times today. Each time cuts the connection for a moment.')) ]
+			: (res.limit === 'cooldown')
+				? [ P(_('The operator has not finished with the last change yet (%d s left). Changing again now can make it hold the line for several minutes.').format(left)) ]
+				: [ P(_('The operator rejected this module twice today. Some operators block a line after 3 rejected attempts.')),
+				    P(_('Try again only when the values are certain.')) ];
 		return new Promise(function(resolve) {
-			ui.showModal(_('Try again?'), [
-				P(_('This was already tried twice today. Some operators block a line after 3 wrong attempts.')),
-				P(_('Try again only when the values are certain.')),
+			ui.showModal(_('Try again?'), why.concat([
 				modalActions([
 					btn('cbi-button-neutral', null, _('Cancel'), function() { ui.hideModal(); resolve(); }),
 					btn('cbi-button-negative important', null, _('Confirm and retry'), function() { ui.hideModal(); resolve(self.runApply(f, values, true)); })
 				])
-			]);
+			]));
 		});
 	},
 
@@ -1442,18 +1864,6 @@ return view.extend({
 		form.appendChild(P(w.meaning || ''));
 		if (names.some(function(n) { return n !== 'tvlan'; }))
 			form.appendChild(P(_('Find these values on the operator\'s ONT, or on its web page.'), 'gpa-muted'));
-		const attempts = num(fix.attempts);
-		let ack = null;
-		if (attempts != null && attempts >= 1) {
-			const txt = (attempts === 1) ? _('You already tried once. Some operators block a line after 3 wrong attempts.')
-				: _('You already tried %d times. Some operators block a line after 3 wrong attempts.').format(attempts);
-			const kids = [ P(txt) ];
-			if (attempts >= 2) {
-				ack = E('input', { 'type': 'checkbox', 'id': 'gpc-ask-ack' });
-				kids.push(E('label', { 'for': 'gpc-ask-ack', 'style': 'display:flex; gap:.5em; align-items:center; font-weight:600' }, [ ack, _('Confirm and retry') ]));
-			}
-			form.appendChild(gpon.notice('warn', kids));
-		}
 		const presetBox = E('div', { 'class': 'gpc-field' });
 		form.appendChild(presetBox);
 		names.forEach(function(n) { form.appendChild(field(n, ASK_FIELDS[n])); });
@@ -1530,17 +1940,13 @@ return view.extend({
 				if (first) first.err.textContent = _('Enter at least one value.');
 				bad = true;
 			}
-			if (!bad && ack && !ack.checked) {
-				gpon.notify(false, _('Tick "Confirm and retry" first.'));
-				bad = true;
-			}
 			if (bad)
 				return;
 			/* the chosen preset's OMCC version, port type and image 1 version (fix.preset), when its values were kept */
 			const extra = presetExtras(chosen, fix, filled);
 			Object.keys(extra).forEach(function(n) { if (values[n] == null) values[n] = extra[n]; });
 			ui.hideModal();
-			self.runApply(f, values, !!(ack && ack.checked));
+			self.runApply(f, values, false);
 		};
 		const effect = fix.effect;
 		form.appendChild(E('div', {}, [ this.riskChip(fix) ]));
@@ -1789,6 +2195,82 @@ return view.extend({
 		this.open[key] = isOpen;
 	},
 
+	/* ---------------------------------------------------------------- TV (multicast) */
+	/* layer 1 (W1150, the user 2026-11-07): one section, opened from the TV lane or its own heading; a line with no multicast has
+	 * none (tv.present false: nothing drawn, nothing said) */
+	renderTv: function() {
+		const tv = this.tv, self = this;
+		if (!tv || typeof tv !== 'object' || tv.present !== true || !Array.isArray(tv.services) || !tv.services.length)
+			return '';
+		const sv = tv.services[0] || {}, p = sv.profile || {}, tr = sv.traffic || {}, sub = sv.subscriber || null;
+		const msvc = (this.map && Array.isArray(this.map.services))
+			? this.map.services.filter(function(x) { return x && String(x.id) === String(sv.service); })[0] : null;
+		const ev = (msvc && msvc.traffic) || {};
+		const ch = (tv.watching && Array.isArray(tv.watching.channels)) ? tv.watching.channels : [];
+		const nW = (num(tv.watching && tv.watching.total) != null) ? num(tv.watching.total) : ch.length;
+		const now = num(tv.updated_s);
+		/* the state, also in the heading: TV passing (counted frames to the router, W1136) / asked for, nothing passing / no channel */
+		const st = (ev.state === 'seen') ? [ 'ok', _('TV is reaching the router.') ]
+			: (nW > 0) ? [ 'warn', N_(nW, 'The router asked for a channel, but no TV is passing to it yet.', 'The router asked for %d channels, but no TV is passing to it yet.').format(nW) ]
+			: [ 'info', _('No channel is being watched. TV passes to the router once it asks for a channel.') ];
+		const col = { ok: 'var(--success-color-high,#2e7d32)', warn: 'var(--warn-color-high,#ef6c00)', info: 'currentColor' }[st[0]];
+		/* how TV reaches the router (tagged / untagged) is the lane's to say, one fact one place: here the channel requests */
+		const kids = [ P(_('The router asks for channels with %s.').format(p.protocol || 'IGMP'), 'gpa-small') ];
+		/* watching now */
+		if (ch.length)
+			kids.push(E('ul', { 'class': 'gpc-tv-ch' }, ch.map(function(c) {
+				const src = Array.isArray(c.sources) && c.sources.length ? _('from %s').format(c.sources.join(', ') + ((num(c.sources_total) || 0) > c.sources.length ? ' …' : '')) : null;
+				const since = (now != null && num(c.since_s) != null) ? agoWords(now - num(c.since_s)) : null;
+				return E('li', {}, [ gpon.icon('tv', 16), E('strong', {}, [ String(c.group) ]),
+					src ? E('span', { 'class': 'gpa-muted' }, [ '· ', src ]) : '', since ? E('span', { 'class': 'gpa-muted' }, [ '· ', _('asked for %s').format(since) ]) : '' ]);
+			})));
+		/* the module's measurement, said so */
+		if (num(tr.rx_kbps) != null)
+			kids.push(P(_('Measured by the module: %s of TV arrives on the fibre (the channels every subscriber on it watches), %d packets a second go to the router.')
+				.format(tvRate(tr.rx_kbps), num(tr.to_router_pps) || 0), 'gpa-muted gpa-small'));
+		/* expert: the operator's whole set-up */
+		if (this.expert) {
+			const yes = function(b) { return b ? _('yes') : _('no'); };
+			const rows = [
+				[ _('Channel requests'), [ p.protocol, p.function ].filter(function(x) { return x; }).join(', ') ],
+				[ _('Downstream, as the operator set it'), tvDownWords(p.down) ],
+				[ _('Leave at once when the router leaves'), yes(p.immediate_leave) ],
+				[ _('Channels outside the list'), (p.unauth_join === 'forward') ? _('passed to the operator') : (p.unauth_join ? _('dropped') : null) ],
+				[ _('Query interval'), (num(p.query_interval_s) != null) ? _('%d s').format(num(p.query_interval_s)) : null ],
+				[ _('Channel limit'), sub ? ((num(sub.max_groups) ? String(num(sub.max_groups)) : _('none')) + (sub.enforce ? ' · ' + _('enforced') : '')) : null ],
+				[ _('Bandwidth limit'), sub ? (num(sub.max_bw) ? tvBytesRate(sub.max_bw) : _('none')) : null ]
+			].filter(function(r) { return r[1] != null && r[1] !== ''; });
+			const acl = Array.isArray(sv.acl) ? sv.acl : [], aclN = num(sv.acl_total) || acl.length;
+			const box = [ E('table', { 'class': 'table gpc-tv-set' }, rows.map(function(r) {
+				return E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td' }, [ r[0] ]), E('td', { 'class': 'td' }, [ r[1] ]) ]);
+			})) ];
+			if (aclN) {
+				box.push(P(N_(aclN, 'The operator allows %d channel range:', 'The operator allows %d channel ranges:').format(aclN), 'gpa-small'));
+				box.push(E('ul', { 'class': 'gpa-small gpc-tv-acl' }, acl.slice(0, 8).map(function(a) {
+					const r = (a.first === a.last) ? String(a.first) : String(a.first) + ' – ' + String(a.last);
+					const bits = [ r, (num(a.vid) ? _('VLAN %d').format(num(a.vid)) : null), (a.source ? _('from %s').format(a.source) : null),
+						(num(a.imputed_bw) ? _('%s each').format(tvBytesRate(a.imputed_bw)) : null) ].filter(function(x) { return x; });
+					return E('li', {}, [ bits.join(' · ') ]);
+				}).concat((aclN > 8) ? [ E('li', { 'class': 'gpa-muted' }, [ _('… and %d more').format(aclN - 8) ]) ] : [])));
+			}
+			else
+				box.push(P(_('The operator lists no channels: any channel the router asks for is passed on.'), 'gpa-small'));
+			kids.push(gpon.details(_('As the operator set it up'), box, { open: !!this.open.tv_setup, key: 'tv_setup', onToggle: function(k, o) { self.open[k] = o; } }));
+		}
+		const stIc = E('span', { 'style': 'color:' + col + '; line-height:0' }, [ gpon.icon(st[0] === 'ok' ? 'check' : st[0] === 'warn' ? 'alert' : 'info', 16) ]);
+		return E('div', { 'class': 'gpc-sec', 'data-sec': 'tv' }, [ gpon.details([ gpon.icon('tv', 18), _('TV'), E('span', { 'class': 'gpc-tv-st gpa-small' }, [ stIc, st[1] ]) ], kids,
+			{ open: !!this.open.tv, key: 'tv', onToggle: function(k, o) { self.open[k] = o; } }) ]);
+	},
+
+	/* the TV lane on the diagram opens the TV section */
+	openTv: function() {
+		this.open.tv = true;
+		this.renderAll();
+		const sec = this.root && this.root.querySelector('[data-sec="tv"]');
+		if (sec && sec.scrollIntoView)
+			sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	},
+
 	/* ---------------------------------------------------------------- speeds and priorities (QoS) */
 	renderQos: function() {
 		const self = this;
@@ -1846,6 +2328,11 @@ return view.extend({
 					[ _('Upstream VLAN (router → OLT)'), rows(sv.us, 'router_vid', 'olt_vid'), true ],
 					[ _('Downstream VLAN (OLT → router)'), rows(sv.ds, 'olt_vid', 'router_vid'), true ],
 					[ _('Delivery'), sv.delivered + (sv.why ? ' — ' + sv.why : ''), true ],
+					/* TASKS #727: a multicast service's frames toward the router (services[].traffic; delivered is the structure's) */
+					[ _('Multicast frames to the router'), (sv.traffic && typeof sv.traffic === 'object')
+						? '%s · passed %s · arrived %s · channels %s'.format(sv.traffic.state, sv.traffic.forwarded != null ? sv.traffic.forwarded : '-',
+							sv.traffic.arrived != null ? sv.traffic.arrived : '-', sv.traffic.channels != null ? sv.traffic.channels : '-')
+							+ (sv.traffic.reason ? ' (%s)'.format(sv.traffic.reason) : '') : null, true ],
 					[ _('GEM ports'), gp.length ? gp.map(function(g) {
 						return [ 'GEM %d'.format(g.id), g.direction, g.tcont ? 'T-CONT 0x%04x alloc %s'.format(g.tcont.inst, g.tcont.alloc_id != null ? g.tcont.alloc_id : '-') : null,
 							Array.isArray(g.pbits) ? 'p-bits %s'.format(g.pbits.join(',')) : null,
@@ -1880,46 +2367,14 @@ return view.extend({
 			kids.push(P(_('Service Map: %s (%s)').format(this.map.error, this.map.what || '?'), 'gpa-small gpa-muted gpc-mono'));
 
 		/* downloads */
-		const rec = (this.ok() && d.recording) || {};
 		kids.push(E('h4', {}, [ _('Downloads') ]));
-		const held = num(rec.held) != null ? num(rec.held) : num(rec.records);
-		kids.push(P((rec.available && held != null) ? N_(held, 'The OMCI recording holds the last message between the operator and the module, in full. The files "for sharing" leave out the serial number, the LOID and the passwords.', 'The OMCI recording holds the last %d messages between the operator and the module, in full. The files "for sharing" leave out the serial number, the LOID and the passwords.').format(held)
-			: rec.available ? _('An OMCI recording is available, in full. The files "for sharing" leave out the serial number, the LOID and the passwords.')
-			: (rec.reason === 'disabled') ? _('The OMCI recording is switched off.')
-			: (rec.reason === 'empty') ? _('The OMCI recording is still empty.')
-			: (rec.reason && rec.reason !== 'not-installed') ? _('The OMCI recording cannot be read (%s).').format(rec.reason)
-			: _('No OMCI recording is available in this firmware.'), 'gpa-small'));
 		kids.push(E('div', { 'class': 'gpc-dl' }, [
-			rec.available ? btn('cbi-button-action', 'download', _('Recording (text, in full)'), ui.createHandlerFn(this, 'dlTrace', false)) : '',
-			rec.available ? btn('cbi-button-action', 'download', _('Recording for sharing (text)'), ui.createHandlerFn(this, 'dlTrace', true)) : '',
-			rec.available ? btn('cbi-button-action', 'download', _('Recording for Wireshark, for sharing (pcap)'), ui.createHandlerFn(this, 'dlPcap')) : '',
 			this.ok() ? btn('cbi-button-action', 'download', _('Assistant report (JSON)'), L.bind(this.dlReport, this)) : ''
 		]));
 		if (this.ok())
 			kids.push(E('div', { 'class': 'gpc-guard' }, [ E('h4', {}, [ _('Firmware protection') ]), this.guardState() ]));
 		return E('div', { 'class': 'gpc-sec', 'data-sec': 'experts' }, [ gpon.details([ gpon.icon('wrench', 18), _('For experts') ], kids,
 			{ open: !!this.open.experts, key: 'experts', onToggle: L.bind(this.toggled, this) }) ]);
-	},
-
-	/* #531 (D12): the recording in full for the user, or masked (omci_trace --mask) to hand to someone else */
-	dlTrace: function(share) {
-		return callTrace('text', undefined, share === true).then(function(r) {
-			if (!r || r.error)
-				return gpon.notify(false, _('The recording could not be read: %s').format((r && r.detail) || why(r)));
-			gpon.saveFile(share === true ? 'omci_recording_for_sharing.txt' : 'omci_recording.txt', r.text || '', 'text/plain');
-		}, function(e) {   /* r659 nosy pass: a refused call (rpcd restarting) said nothing on the page */
-			gpon.notify(false, _('The recording could not be read: %s').format((e && e.message) || String(e)));
-		});
-	},
-
-	dlPcap: function() {
-		return callPcap().then(function(r) {
-			if (!r || r.error)
-				return gpon.notify(false, _('The recording could not be read: %s').format((r && r.detail) || why(r)));
-			gpon.saveFile('omci_recording.pcap', b64bytes(r.pcap), 'application/vnd.tcpdump.pcap');
-		}, function(e) {
-			gpon.notify(false, _('The recording could not be read: %s').format((e && e.message) || String(e)));
-		});
 	},
 
 	dlReport: function() {
@@ -1933,7 +2388,7 @@ return view.extend({
 		const kids = [ this.renderHero() ];
 		if (this.ok() && d.stale)
 			kids.push(E('div', { 'class': 'gpc-updated' }, [ gpon.icon('clock', 14), _('The assistant did not answer the last check; this is its previous result.') ]));
-		kids.push(this.renderJourney(), this.renderRemoteControl(), this.renderProviderFirmware(), this.renderProtection(), this.renderServices(), this.renderFindings(), this.renderEarlier());
+		kids.push(this.renderJourney(), this.renderRemoteControl(), this.renderProviderFirmware(), this.renderProtection(), this.renderServices(), this.renderTv(), this.renderFindings(), this.renderEarlier());
 		/* TASKS #518: the T-CONT / GEM / queue detail (QoS) and the raw OMCI disclosure ("For experts") are expert mode's */
 		if (this.expert)
 			kids.push(this.renderQos(), this.renderExperts());
@@ -1951,14 +2406,17 @@ return view.extend({
 	refresh: function(force) {
 		const self = this;
 		return Promise.all([ L.resolveDefault(callAssist(!!force), { error: 'failed' }), L.resolveDefault(gpon.callServices(), { error: 'failed' }),
-			L.resolveDefault(callOltReq(), null) ]).then(function(r) {
-			const key = JSON.stringify(r);
+			L.resolveDefault(callOltReq(), null), L.resolveDefault(gpon.callOmcidState(), null), L.resolveDefault(callTv(), null) ]).then(function(r) {
+			/* omcid_state's PLOAM state and counters change on their own: only its persona can change what this page draws */
+			const key = JSON.stringify([ r[0], r[1], r[2], (r[3] && r[3].persona) || null, tvKey(r[4]) ]);
 			if (!force && key === self.key)
 				return;
 			self.key = key;
 			self.doc = r[0];
 			self.map = r[1];
 			self.oltreq = r[2];
+			self.persona = (r[3] && r[3].persona) || null;
+			self.tv = r[4];
 			self.renderAll();
 		});
 	},
@@ -1969,7 +2427,10 @@ return view.extend({
 		this.map = data[1];
 		this.expert = data[2] === true;
 		this.oltreq = data[3];
-		this.key = JSON.stringify([ data[0], data[1], data[3] ]);
+		this.persona = (data[5] && data[5].persona) || null;
+		this.tv = data[7];
+		this.uciOk = data[6] === true;   /* TASKS #717: the delivery choices read and stage gpon.onu uvlan / tvlan */
+		this.key = JSON.stringify([ data[0], data[1], data[3], this.persona, tvKey(data[7]) ]);
 		this.open = {};
 		this.sel = null;
 		this.hw = null;
@@ -1988,7 +2449,9 @@ return view.extend({
 		return page;
 	},
 
-	handleSave: null,
-	handleSaveApply: null,
-	handleReset: null
+	/* TASKS #717 (D39): the delivery choices are settings — LuCI's own Save / Save & Apply use what the Change… dialogs staged (the
+	 * default handlers: no form map here, so Save keeps the staged changes and Save & Apply applies them); Reset drops them */
+	handleReset: function() {
+		return ui.changes.revert();
+	}
 });

@@ -11,7 +11,7 @@
  * 0xC0000 to the end of the flash (999,424 units, 4.1 s measured on the spare's S25FL128S, 2026-10-13). The eccsr file is
  * STREAMED: preads of at most 4096 bytes into one static buffer, counted as they arrive — never held whole.
  *
- * READ-ONLY by construction: every file is opened O_RDONLY (the door's three files, /proc/mounts, /proc/mtd, sysfs); no
+ * READ-ONLY by construction: every file is opened O_RDONLY (the door's four files, /proc/mounts, /proc/mtd, sysfs); no
  * ioctl, no write but stdout/stderr, no mount — debugfs is mounted by the image's /etc/init.d/boot; when it is not, the
  * document says `debugfs_not_mounted` and nothing is mounted for it (the kernel door itself is read-only, gate 2js clause I).
  * -EBUSY (the part is programming/erasing) is retried FH_BUSY_RETRIES times FH_BUSY_SLEEP_MS apart, per read; an -EIO unit
@@ -25,8 +25,8 @@
  * status_busy N / uid_busy N / ecc_busy N (the first N reads of that file answer -EBUSY), status_errno E / uid_errno E /
  * ecc_errno E (every read answers -E), eio A B (up to 8 lines: units A..B fail as the door fails a unit whose copies disagree: a read
  * stops short before the first, the read starting AT one answers -EIO), ecc_cap N (units per read, default 4096, the door's);
- * sleeping is a no-op; every path is read under the working directory (FH_ROOT ".": a test tree, hermetic — qemu-user's
- * -L prefix would fall back to the HOST's file for a path the tree lacks).
+ * sfdp_busy N / sfdp_errno E (the sfdp file, W1129); sleeping is a no-op; every path is read under the working directory
+ * (FH_ROOT ".": a test tree, hermetic — qemu-user's -L prefix would fall back to the HOST's file for a path the tree lacks).
  */
 #include "fh.h"
 #include "omng_status.h"
@@ -50,6 +50,7 @@
 
 static char status_buf[2048];
 static char uid_buf[256];
+static char sfdp_buf[FH_SFDP_LEN + 1];
 static char mounts_buf[32768];
 static char mtd_buf[4096];
 static char line_buf[256];
@@ -61,8 +62,8 @@ static struct mtd_row mtds[FH_MTD_MAX];
 /* ---------------------------------------------------------------------------------- the I/O (real / sandbox split) */
 #ifdef FH_SANDBOX
 static struct {
-	u32 status_busy, uid_busy, ecc_busy;
-	u32 status_errno, uid_errno, ecc_errno;
+	u32 status_busy, uid_busy, ecc_busy, sfdp_busy;
+	u32 status_errno, uid_errno, ecc_errno, sfdp_errno;
 	u32 neio;
 	u32 eio_a[8], eio_b[8];
 	u32 ecc_cap;
@@ -85,6 +86,8 @@ static void faults_load(void)
 			else if (kn == 12 && !strncmp(p, "status_errno", kn)) F.status_errno = v;
 			else if (kn == 9 && !strncmp(p, "uid_errno", kn)) F.uid_errno = v;
 			else if (kn == 9 && !strncmp(p, "ecc_errno", kn)) F.ecc_errno = v;
+			else if (kn == 9 && !strncmp(p, "sfdp_busy", kn)) F.sfdp_busy = v;
+			else if (kn == 10 && !strncmp(p, "sfdp_errno", kn)) F.sfdp_errno = v;
 			else if (kn == 7 && !strncmp(p, "ecc_cap", kn) && v > 0 && v <= FH_READ_MAX) F.ecc_cap = v;
 			else if (kn == 3 && !strncmp(p, "eio", kn) && !parse_u32(e, &e, 10, &w) && w >= v && F.neio < 8) {
 				F.eio_a[F.neio] = v;
@@ -107,6 +110,13 @@ static long read_uid(char *buf, size_t cap)
 	if (F.uid_busy) { F.uid_busy--; return -EBUSY; }
 	if (F.uid_errno) return -(long)F.uid_errno;
 	return io_read_file(FH_ROOT FH_DIR "/unique_id", buf, cap);
+}
+
+static long read_sfdp(char *buf, size_t cap)
+{
+	if (F.sfdp_busy) { F.sfdp_busy--; return -EBUSY; }
+	if (F.sfdp_errno) return -(long)F.sfdp_errno;
+	return io_read_file(FH_ROOT FH_DIR "/sfdp", buf, cap);
 }
 
 /* the door's read(): the per-read cap, a short read before a unit that fails, -EIO at one */
@@ -147,6 +157,11 @@ static long read_uid(char *buf, size_t cap)
 	return io_read_file(FH_ROOT FH_DIR "/unique_id", buf, cap);
 }
 
+static long read_sfdp(char *buf, size_t cap)
+{
+	return io_read_file(FH_ROOT FH_DIR "/sfdp", buf, cap);
+}
+
 static long ecc_pread(int fd, u8 *buf, u32 n, u32 unit)
 {
 	long r;
@@ -168,7 +183,8 @@ static int usage_fd(int fd)
 			"  the flash part's own health registers through the kernel's read-only door\n"
 			"  (" FH_DIR "): status/configuration registers, program/erase error latches, the\n"
 			"  internal-ECC status of every 16-byte unit (--scan linux = the booted slot, all = 0xC0000 to the end;\n"
-			"  default none), the factory unique ID. --json = one omci-ng/1 document (tool flash_health).\n"
+			"  default none), the factory unique ID, and on a Macronix part its SFDP tables (which part it is).\n"
+			"  --json = one omci-ng/1 document (tool flash_health).\n"
 			"  exit 0 ok, 1 no door / the part has no ECC or error latch, 2 error\n");
 	return 2;
 }
@@ -352,6 +368,19 @@ int main(int argc, char **argv, char **envp)
 				else run.uid_read = true;
 			} else if (r != -EOPNOTSUPP) {
 				run.errors |= r == -EBUSY ? FH_E_UID_BUSY : FH_E_UID_READ;
+			}
+		}
+		/* the SFDP space (Macronix c22018: the status says `sfdp present|absent`): which of the parts sharing the ID it is */
+		if (run.st.sfdp >= 0) {
+			r = read_retry(read_sfdp, sfdp_buf, sizeof sfdp_buf);
+			if (r >= 8) {
+				run.sfdp_len = (u32)r;
+				memcpy(run.sfdp_raw, sfdp_buf, run.sfdp_len);
+				fh_sfdp_decode(run.sfdp_raw, run.sfdp_len, &run.sfdp);
+				run.sfdp_read = true;
+				if (run.sfdp.signature != (run.st.sfdp == 1)) run.errors |= FH_E_SFDP_MISMATCH;
+			} else {
+				run.errors |= r == -EBUSY ? FH_E_SFDP_BUSY : FH_E_SFDP_READ;
 			}
 		}
 		run.sysfs_seen = sysfs_partname(run.sysfs_part, sizeof run.sysfs_part);

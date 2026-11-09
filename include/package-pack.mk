@@ -148,6 +148,10 @@ $(strip
 )
 endef
 
+# MA5671A port (W1146, TASKS #713, 2026-11-07): REPLACES. A package may set Package/<name>/REPLACES (a space-separated list of
+# package names, never a version) — the packages whose FILES it may take over: apk's `replaces` (opkg's Replaces), which upstream
+# never emits. It is read when the package is PACKED, so a package can compute it at build time with a recursive (=) variable
+# (luci-i18n-peterpon: the stock luci-i18n-<app>-<lang> packages whose catalogues it carries). Unset = no field, as before.
 # Remove virtual provides prefix and self. apk doesn't like it when packages
 # specify a redundant provide pointing to self.
 #
@@ -437,6 +441,7 @@ Version: $(VERSION)
 $$(call addfield,Depends,$$(Package/$(1)/DEPENDS)
 )$$(call addfield,Conflicts,$$(call mergelist,$(CONFLICTS))
 )$$(call addfield,Provides,$$(call mergelist,$$(Package/$(1)/PROVIDES))
+)$$(call addfield,Replaces,$$(call mergelist,$$(Package/$(1)/REPLACES))
 )$$(call addfield,Alternatives,$$(call mergelist,$(ALTERNATIVES))
 )$$(call addfield,Source,$(SOURCE)
 )$$(call addfield,SourceName,$(PKG_NAME)
@@ -622,6 +627,7 @@ else
 	  --info "maintainer:$(MAINTAINER)" \
 	  $$(if $$(Package/$(1)/PROVIDES),--info "provides:$$(Package/$(1)/PROVIDES)") \
 	  $$(if $$(Package/$(1)/PRIORITY),--info "provider-priority:$$(Package/$(1)/PRIORITY)") \
+	  $$(if $$(strip $$(Package/$(1)/REPLACES)),--info "replaces:$$(strip $$(Package/$(1)/REPLACES))") \
 	  $$(APK_SCRIPTS_$(1)) \
 	  --info "depends:$$(foreach depends,$$(subst $$(comma),$$(space),$$(subst $$(space),,$$(subst $$(paren_right),,$$(subst $$(paren_left),,$$(Package/$(1)/DEPENDS))))),$$(depends))" \
 	  --files "$$(IDIR_$(1))" \

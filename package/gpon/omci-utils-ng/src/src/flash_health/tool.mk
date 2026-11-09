@@ -5,7 +5,9 @@
 # omng by src/omng/tool.mk (OMNG_SRC_flash_health).
 #
 #   build/*/fh_test             unit tests of fh_core.c (host ASan/UBSan + MIPS under qemu): the door's status texts for the
-#                               S25FL128S (the spare's own), the W25Q128 and an unknown part, malformed ones, the unique ID,
+#                               S25FL128S (the spare's own), the W25Q128, an unknown part and a Macronix c22018 with and
+#                               without SFDP (W1129: the SFDP spaces five datasheets publish, decoded and told apart),
+#                               malformed ones, the unique ID,
 #                               /proc/mounts, /proc/mtd, the scan plan (image0- and image1-booted), the scan's accounting
 #                               (counts, partitions, runs, events, unreadable units, truncation), the exit code, the document
 #   build/mips/flash_health.sbx TEST ONLY: flash_health.c with -DFH_SANDBOX — the same program plus fault injection from

@@ -30,11 +30,10 @@
    "direction": "up",
    "harmless": true,
    "instance": 1,
-   "maker_too": true,
    "meaning": "vendor_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried an item that only its vendor's own devices have. Nothing depends on it, so it had no effect. ZTE's own devices do not run this test either."
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
   },
   {
    "action": 18,
@@ -43,11 +42,10 @@
    "direction": "up",
    "harmless": true,
    "instance": 1,
-   "maker_too": true,
    "meaning": "vendor_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried an item that only its vendor's own devices have. Nothing depends on it, so it had no effect. ZTE's own devices do not run this test either."
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
   },
   {
    "action": 9,
@@ -59,7 +57,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   },
   {
    "action": 9,
@@ -71,7 +69,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   },
   {
    "action": 9,
@@ -83,7 +81,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   },
   {
    "action": 9,
@@ -95,7 +93,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   },
   {
    "action": 18,
@@ -104,11 +102,10 @@
    "direction": "up",
    "harmless": true,
    "instance": 1,
-   "maker_too": true,
    "meaning": "vendor_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried an item that only its vendor's own devices have. Nothing depends on it, so it had no effect. ZTE's own devices do not run this test either."
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
   },
   {
    "action": 9,
@@ -120,7 +117,7 @@
    "meaning": "vendor_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried an item that only its vendor's own devices have. Nothing depends on it, so it had no effect."
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
   },
   {
    "action": 8,
@@ -132,7 +129,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   },
   {
    "action": 8,
@@ -144,7 +141,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   },
   {
    "action": 8,
@@ -156,7 +153,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   },
   {
    "action": 8,
@@ -168,7 +165,7 @@
    "meaning": "uni_probe",
    "result": 5,
    "source": "recording",
-   "text": "The OLT queried a port this module does not have in its current port mode. The service uses the port it has."
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
   }
  ],
  "stages": [
@@ -235,7 +232,20 @@
     "not_delivered": 0,
     "router_point": {
      "class": 329,
-     "inst": 1
+     "held": false,
+     "inst": 1,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 329,
+       "inst": 1,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
     },
     "services": [
      {

@@ -137,7 +137,8 @@ function meIndex(doc) {
 	(s.mes || []).forEach(function(me) { byKey[meKey(me['class'], me.inst)] = me; });
 	(s.links || []).forEach(function(l) {
 		const f = meKey(l[0], l[1]), t = meKey(l[3], l[4]);
-		const x = { from: f, attr: l[2], to: t, toCls: l[3], toInst: l[4], exists: !!l[5] };
+		/* l[5]: 1 = the target exists · 2 = not in the MIB, omcid STORED it (answered done, kept as set; W1101) · 0 = missing */
+		const x = { from: f, attr: l[2], to: t, toCls: l[3], toInst: l[4], exists: l[5] === 1, stored: l[5] === 2 };
 		(from[f] = from[f] || []).push(x);
 		(to[t] = to[t] || []).push(x);
 	});
@@ -222,7 +223,7 @@ function tagWords(t, kind) {
 
 function ruleWords(r) {
 	if (!r) return null;
-	const f = r.f, t = r.t, eth = { 1: 'IPoE', 2: 'PPPoE', 3: 'ARP', 4: 'IPv6' }[f.ethertype];
+	const f = r.f, t = r.t, eth = { 1: 'IPoE', 2: 'PPPoE', 3: 'ARP', 4: 'IPv6', 5: 'EAPOL' }[f.ethertype];   /* 5: G.988 3/2020 (#703) */
 	let m;
 	const one = function(x) {
 		if (x.prio === 14) return null;
@@ -326,7 +327,9 @@ function attrView(idx, me, n) {
 	if (lk) {
 		o.kind = 'ptr';
 		o.link = { key: lk.to, cls: lk.toCls, inst: lk.toInst, exists: lk.exists };
-		o.text = lk.exists ? '→ ' + meName(idx, lk.toCls, lk.toInst) : _('→ %s: not in the MIB').format(meName(idx, lk.toCls, lk.toInst));
+		o.text = lk.exists ? '→ ' + meName(idx, lk.toCls, lk.toInst)
+			: lk.stored ? _('→ %s: kept as the OLT set it').format(meName(idx, lk.toCls, lk.toInst))
+			: _('→ %s: not in the MIB').format(meName(idx, lk.toCls, lk.toInst));
 		return o;
 	}
 	const en = (v != null) ? enumText(c, n, v) : null;
@@ -467,7 +470,7 @@ function graphModel(idx, o) {
 	const nodeIdFor = {};                                  // ME key -> the node that stands for it (a group, a chip's host)
 	// T-CONTs: the assigned ones (or ones a GEM port points at) one by one, the rest folded
 	const pointedT = {};
-	(s.links || []).forEach(function(l) { if (l[0] === 268 && l[3] === 262 && l[5]) pointedT[meKey(262, l[4])] = 1; });
+	(s.links || []).forEach(function(l) { if (l[0] === 268 && l[3] === 262 && l[5] === 1) pointedT[meKey(262, l[4])] = 1; });
 	const unused = [];
 	(s.mes || []).forEach(function(me) {
 		if (+me['class'] !== 262) return;
@@ -495,7 +498,7 @@ function graphModel(idx, o) {
 		void key;
 	});
 	const usedQ = {};
-	(s.links || []).forEach(function(l) { if (l[0] === 268 && l[3] === 277 && l[5]) usedQ[meKey(277, l[4])] = 1; });
+	(s.links || []).forEach(function(l) { if (l[0] === 268 && l[3] === 277 && l[5] === 1) usedQ[meKey(277, l[4])] = 1; });
 	Object.keys(qOf).forEach(function(t) {
 		const list = qOf[t], tn = nodes[t];
 		const used = list.filter(function(q) { return usedQ[meKey(277, q.inst)]; });
@@ -527,7 +530,7 @@ function graphModel(idx, o) {
 			origin: me.origin, refused: rf.length, ghost: false, changed: !!changed[key] };
 		const l = (idx.from[key] || []).filter(function(x) { return x.attr === 1; })[0];
 		if (l && l.exists && nodeIdFor[l.to]) { nodes[nodeIdFor[l.to]].chips.push(chip); nodeIdFor[key] = nodeIdFor[l.to]; return; }
-		if (l && !l.exists) { const g = ghostNode(268, l.toInst, 'ctp', _('not in the MIB: %s').format(shortLabel(268))); g.chips.push(chip); nodeIdFor[key] = g.id; return; }
+		if (l && !l.exists) { const g = ghostNode(268, l.toInst, 'ctp', (l.stored ? _('kept as the OLT set it: %s') : _('not in the MIB: %s')).format(shortLabel(268))); g.chips.push(chip); nodeIdFor[key] = g.id; return; }
 		nodeIdFor[key] = meNode(me, 'ctp').id;
 	});
 	const ani = (s.mes || []).filter(function(me) { return +me['class'] === 263; })[0];
@@ -1292,7 +1295,11 @@ function detailView(idx, key, o) {
 		const ptr = (idx.to[key] || []);
 		const kids = [ E('h3', {}, [ key ? meName(idx, c, i) : _('Nothing selected') ]) ];
 		if (key) {
-			kids.push(E('p', { 'class': 'g' }, [ _('This managed entity is not in the MIB.') ]));
+			/* W1101: an instance omcid STORED (mib.stored[]: the OLT's request answered done) is not a missing one. W1119 B7 (#716): never
+			   "not applied" — omcid can copy a kept VLAN operation onto the router port (omcid_place.c) */
+			const st = ((idx.doc && idx.doc.mib && idx.doc.mib.stored) || []).filter(function(s) { return s && meKey(s['class'], s.inst) === key; })[0];
+			kids.push(E('p', { 'class': 'g' }, [ st ? _('Kept as the OLT set it. It is not in the MIB the module uploads.')
+				: _('This managed entity is not in the MIB.') ]));
 			ref.forEach(function(r) { kids.push(gpon.notice('err', E('p', {}, [ _('The OLT sent %s on it: refused, %s (%d).').format(r.type, r.result_name || '?', r.result) +
 				(r.count > 1 ? ' ' + N_(r.count, '(%d time)', '(%d times)').format(r.count) : '') ]), { icon: 'cross' })); });
 			(o.chips || []).forEach(function(ch) {
@@ -1371,8 +1378,7 @@ function detailView(idx, key, o) {
 			return E('li', {}, [
 				E('div', { 'class': 'w' }, [ E('b', {}, [ h.type ]), E('span', {}, [ who ]), E('span', { 'class': 'pm-note', 'style': 'margin:0' }, [ '#%d · %s'.format(h.seq, h.t != null ? _('%d s after boot').format(h.t) : '?') ]),
 					h.mask != null ? E('code', { 'style': 'display:inline' }, [ 'mask 0x%04x'.format(h.mask) ]) : '',
-					h.result != null ? E('span', { 'class': h.result ? 'bad' : 'ok' }, [ h.result ? _('refused: %s (%d)').format(h.result_name || '?', h.result) : _('done') ]) : '',
-					h.changed ? E('span', { 'class': 'pm-lock' }, [ _('answer changed by a rule') ]) : '' ]),
+					h.result != null ? E('span', { 'class': h.result ? 'bad' : 'ok' }, [ h.result ? _('refused: %s (%d)').format(h.result_name || '?', h.result) : _('done') ]) : '' ]),
 				alines.length ? E('div', { 'class': 'pm-hist-a' }, alines) : ''
 			]);
 		})));

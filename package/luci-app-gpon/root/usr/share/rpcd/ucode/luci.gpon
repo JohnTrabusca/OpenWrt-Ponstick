@@ -30,7 +30,7 @@
 //                                       whether omcid runs — the ONU page's pre-save warning
 //   ubus call luci.gpon key_forms       the option registry's form of every option (`config_onu keys`, W1025): what the pages'
 //                                       field validators read, so they refuse exactly what the module refuses (the KEY-FORMS block)
-//   ubus call luci.gpon omcid_state     is omcid running, its pid, the PLOAM state and its re-registrations (omcid.json; the page
+//   ubus call luci.gpon omcid_state     is omcid running, its pid, the PLOAM state, its re-registrations and how it answers the OLT (persona) (omcid.json; the page
 //                                       polls it after "Re-register Now")
 //   ubus call luci.gpon omcid_restart '{"confirm":"restart"}'   "Re-register Now" (TASKS #620; name and word kept): omcid's
 //                                       `reregister` over this plugin's own ubus connection (TASKS #632 N1.1) — omcid re-registers
@@ -45,6 +45,10 @@
 //                                       service reaches the router, what omcid placed — omcid's `services` method (its answer as it
 //                                       is), else /var/run/omci-ng/service_map.json marked cached; { error: 'not_available' } when
 //                                       neither (omcid has not compiled yet). Nothing here decodes the MIB (W970 §0 rule 5)
+//   ubus call luci.gpon tv              OUR omcid's TV / multicast overview (STATUS_SCHEMA §41, W1150): the TV service as the OLT set
+//                                       it up, the channels the router joined, the traffic the module measures (each section names
+//                                       its source) — omcid's `tv` method (a call makes omcid read the counters every 10 s for a
+//                                       minute), else /var/run/omci-ng/tv.json marked cached; { error: 'not_available' } when neither
 //   ubus call luci.gpon trace_get '{"format":"text|json","last":N}'   `omci_trace [--json] [--last N]` (the OMCI recording — omcid's
 //                                       own log since TASKS #632 N2.6: whole messages, ~1,900 of them; its text ~125 B a message;
 //                                       JSON over 128 KiB is too_big: parsed here, ~12x its size — TASKS #636)
@@ -1499,8 +1503,9 @@ function key_forms() {
 }
 // KEY-FORMS-END
 
-// RULES (TASKS #464's ISP Rules page): deleted by TASKS #672 with the rules language (W970 §1.5) — omcid's answers follow G.988
-// (an exception is an OMCID-FIX), the services are placed by omcid's compiler
+// RULES (TASKS #464's ISP Rules page): deleted by TASKS #672 with the rules language (W970 §1.5) — omcid answers the OLT by the
+// persona library (OMCI_ENGINE_DECISIONS_2026-11-03 §0: the stock ONT of the cloned serial's maker), the services are placed by
+// omcid's compiler
 
 // ASSIST-BEGIN
 // ---------------------------------------------------------------- the Connection page (TASKS #486 P4, the Connection Assistant)
@@ -1528,6 +1533,7 @@ const ASSIST_UCI_SAVEDIR = null;
 // TASKS #672: omcid's Service Map (STATUS_SCHEMA §39) — the `services` method's file when omcid does not answer, and the QoS
 // panel's GEM ids (defined here, above their users: ucode does not hoist)
 const SVC_MAP = '/var/run/omci-ng/service_map.json';
+const TV_DOC = '/var/run/omci-ng/tv.json';   // W1150: omcid's TV document (the `tv` method's file)
 const ASSIST_CACHE_S = 30;              // §5: a cached assist.json up to 30 s old is reused (the page polls every 10 s)
 const ASSIST_STALE_S = 300;             // a failed run returns the last good document up to 5 min old, marked stale
 const ASSIST_PCAP_MAX = 2097152;        // 2 MiB: omcid's log is 128 KiB (TASKS #632 N2.6), so a pcap is ~160 KiB; anything larger is not a recording
@@ -1715,6 +1721,19 @@ function services_get() {
 	if (type(d) == 'object' && d.tool == 'service_map')
 		return { ...d, cached: true, omcid_error: why };
 	return { error: 'not_available', detail: 'omcid has not compiled a Service Map yet (' + why + ')' };
+}
+
+// W1150: omcid's TV / multicast overview (STATUS_SCHEMA §41) — its `tv` method, else the file it wrote, marked cached; never a
+// decode here (the same rule as the Service Map's)
+function tv_get() {
+	const r = omcid_call('tv', {});
+	if (type(r.reply) == 'object' && r.reply.tool == 'tv')
+		return r.reply;
+	const why = r.error ?? ((type(r.reply) == 'object') ? r.reply.error : null) ?? 'no answer';
+	const d = doc_read((ASSIST_ROOT ?? '') + TV_DOC);
+	if (type(d) == 'object' && d.tool == 'tv')
+		return { ...d, cached: true, omcid_error: why };
+	return { error: 'not_available', detail: 'omcid has not written its TV document yet (' + why + ')' };
 }
 
 function trace_get(format, last, mask) {
@@ -2854,11 +2873,33 @@ const methods = {
 	omcid_state: {
 		call: function() {
 			const pid = omcid_pid();
-			const r = { running: pid != null, pid: pid, ploam_state: null, reregistrations: null };
+			const r = { running: pid != null, pid: pid, ploam_state: null, reregistrations: null, persona: null };
 			if (pid != null) {
 				const d = omcid_doc(pid);
 				r.reregistrations = (d && type(d.reregistrations) == 'object') ? d.reregistrations : null;
 				r.ploam_state = ploam_state(status_live());
+				/* TASKS #700 / decision Q24: how omcid answers the OLT, for the Connection page's one neutral line (omcid.json
+				 * persona, STATUS_SCHEMA §24 — the owner's own page: nothing here is stripped) */
+				const p = (d && type(d.persona) == 'object') ? d.persona : null, s = (p && type(p.serial) == 'object') ? p.serial : {};
+				/* TASKS #707: the OMCC version ONU2-G presents where a device's or the serial maker's stack's replaces the one
+				 * omcid runs (omcid.json omcc_version.presented / presented_by `device` · `stack`; null = none) — the ONU
+				 * Configuration page's "Empty = …" of its OMCC Version field */
+				const oc = (d && type(d.omcc_version) == 'object') ? d.omcc_version : {};
+				const by = (oc.presented_by == 'device' || oc.presented_by == 'stack') && type(oc.presented) == 'int' ?
+					oc.presented_by : null;
+				if (p)
+					r.persona = { name: p.name, label: p.label, oem: p.oem, evidence: p.evidence, rule: p.rule, accept: p.accept,
+						      maker: s.maker, stack: s.stack, template: p.template === true,
+						      ignored: type(p.ignored) == 'array' ? p.ignored : [],
+						      omcc: by ? oc.presented : null, omcc_by: by,
+						      /* W1153: who chose the device (auto · owner = gpon.onu.persona · overlay), what the
+						       * identity alone would pick, and the library's devices for the "Answer the OLT as" list */
+						      chosen_by: p.chosen_by, not_applied: p.not_applied,
+						      option: type(p.option) == 'object' ? p.option : null,
+						      matched: type(p.matched) == 'object' ? p.matched : null,
+						      identity_match: type(p.identity_match) == 'bool' ? p.identity_match : null,
+						      devices: map(filter(type(p.devices) == 'array' ? p.devices : [], (v) => type(v) == 'object'),
+							      (v) => ({ name: v.name, label: v.label, match: type(v.match) == 'array' ? v.match : [] })) };
 			}
 			return r;
 		}
@@ -2874,7 +2915,8 @@ const methods = {
 		call: function(req) { return reboot_now(req.args ? req.args.confirm : null, req.args ? req.args.reason : null); }
 	},
 
-	// the Connection page (ASSIST-BEGIN block): read ACL = assist_get, services, trace_get, trace_pcap, assist_presets;
+	// the Connection page (ASSIST-BEGIN block): read ACL = assist_get, services, tv, assist_presets; trace_get / trace_pcap = the
+	// OMCI recording's downloads, on the PON Logger page since TASKS #710;
 	// write ACL = assist_apply, assist_undo, guard_set
 	assist_get: {
 		args: { refresh: false },
@@ -2884,6 +2926,7 @@ const methods = {
 	},
 
 	services: { call: function() { return services_get(); } },       // TASKS #672: omcid's Service Map
+	tv: { call: function() { return tv_get(); } },                    // W1150: omcid's TV / multicast overview
 
 	trace_get: {
 		args: { format: 'format', last: 0, mask: false },

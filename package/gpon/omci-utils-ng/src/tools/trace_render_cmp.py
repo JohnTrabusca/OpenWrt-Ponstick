@@ -16,7 +16,7 @@ IMPL_P1_RECORDER.md §3):
      JSON ring's slots / created_s and format 3's "format" / "bytes"; --assist's "held" / "total" / "count"
   D3 a message longer than 48 bytes: format 2 kept 48 ("[N bytes, first 48 kept]", flag 0x01), format 3 keeps it whole — its
      record is compared on the header line without the marker (text), on seq / dir / len (JSON, raw, pcap) only
-  D4 a record a rule changed: format 3's "      [before: …]" line (text) and "before" / "before_secret_mask" (JSON) — dropped
+  D4 a record with a before-image: format 3's "      [before: …]" line (text) and "before" / "before_secret_mask" (JSON) — dropped
      (counted); format 3's "mono_ms" / "origin" on every JSON record — dropped, on BOTH sides when OLD is a format-3 log too
      (two omcid builds after N2.6, `omcid_exec_diff --ours-b`: their own clocks; TASKS #632 N2.5, W825)
   D5 the records held: format 3 may hold OLDER records than format 2's 1023 slots — only seqs both hold are compared, and

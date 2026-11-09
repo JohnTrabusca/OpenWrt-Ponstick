@@ -30,6 +30,10 @@
 #define OMCID_IOC_GPE_IPV6_MC_PORT_ACTIVITY  0xc020053au /* GE nr 0x3a, IOWR 32/32; stock2 pool 0x4317f0 */
 #define OMCID_IOC_GPE_VLAN_FID_ADD           0xc0040529u /* GE nr 0x29, IOWR 4/4 {vlan_1} -> {fid}; stock2 pool 0x43185c */
 #define OMCID_IOC_GPE_EXCEPTION_QUEUE_CFG_SET 0x80140543u /* GE nr 0x43, gpe_exception_queue_cfg 20 B; stock2 0x431284 */
+/* GE nr 0x44, IOWR in 4 / out 20 (DATA: abi_onu_751.json gpe_table_function_table entry 68); 7.5.1 gpe_exception_queue_cfg_get
+ * @0x32a94: index >= 32 refused, else table 0x49's row: out+0 the index, +4 queue (bits 7:0), +8 snooping_enable (bit 8), +0xc
+ * no_exception_policer (bit 10), +0x10 remove_meta_data_header (bit 9). Read by the router-frame observer (omcid_untag.c) */
+#define OMCID_IOC_GPE_EXCEPTION_QUEUE_CFG_GET 0xc0140544u
 #define OMCID_IOC_GPE_METER_CFG_GET          0xc01c0413u /* GE nr 0x13, IOWR 4/28; stock2 pool 0x445bdc */
 /* the meter and SCE-constant ids come from omcid_qos.h / omcid_vlan.h (the same GE() ids) */
 

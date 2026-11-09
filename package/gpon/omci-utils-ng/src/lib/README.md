@@ -18,6 +18,7 @@ the x86_64 host tests (`make test-host`); SYS libraries are MIPS only. Tests: `t
 | `arena/` | PURE | `struct arena`, `arena_*` | the tools keep no heap (a fixed footprint over months of uptime); musl's malloc is a general allocator |
 | `crc32/` | PURE | `crc32_ieee` (zlib's), `crc32_aal5` (OMCI) | zlib is a SHARED library and `omng` stays one static program (option (a)); AAL5 is in no library |
 | `sha256/` | PURE | SHA-256, HMAC-SHA256 | musl has no hash (its crypt's SHA-256 is internal) |
+| `json/` | PURE | `struct jv` + `jv_*` / `jit_*` (a value as a span of the text, a dotted path, iteration, unescape) and `jv_strict` (ONE RFC 8259 text) | json-c is a SHARED library (option (a)) and builds a tree; the agent applet and OUR omcid (the persona library, W1091) read documents in place — one reader, moved here from the agent's ag_json.c |
 | `ucf/` | PURE + SYS | UCI files: parse, query, delta, the atomic commit under uci's lock | libuci is a SHARED library (option (a)) |
 | `mtd/` | PURE + SYS | `/proc/mtd` rows (`mtd_rows`, `mtd_row_find`, `mtd_name_of`, + their sysfs offsets: `mtd_rows_load`), the kernel command line's `mtdparts=` (`mtdparts_value`, `mtdparts_parse`), U-Boot's slot naming (`mtd_slot_by_names`), the o32 MTD ioctl ABI and `mtd_erase` (the caller names its rule for a locked block) | no library parses /proc/mtd or mtdparts= (mtd-utils' libmtd reads sysfs and is a SHARED library); until W908 six parsers in five programs disagreed on an unprintable name, a name on two rows and a second mtdparts= device, and three programs carried the ioctl numbers |
 | `uenv/` | PURE + SYS | the U-Boot environment: both copies, CRC, the redundant-flag protocol, the MTD writer | no library has it (fw_printenv / fw_setenv are programs); it is the writer next to `goi_config` — LESSONS F.53 |
@@ -34,4 +35,4 @@ that, and that every descriptor in product code is close-on-exec or listed with 
 
 A function here has a caller in a program of this tree (W908, #658): one no program calls is deleted, and a test that wants a
 composite of the API (lib_test's `ucf_get`, the one-call HMAC) defines it itself. The exceptions are declared test seams —
-`proc_wait_pidfd_set` / `proc_wait_backoff_sleeps` (proc.h), `slog_set_socket` / `slog_set_kmsg` (the sandboxes' log paths).
+`proc_wait_pidfd_set` / `proc_wait_backoff_sleeps` / `proc_wait_backoff_sleeps_exited` (proc.h), `slog_set_socket` / `slog_set_kmsg` (the sandboxes' log paths).

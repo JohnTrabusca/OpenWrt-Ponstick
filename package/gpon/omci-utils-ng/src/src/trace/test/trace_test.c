@@ -205,10 +205,10 @@ static void t_ring(void)
 		memset(ex, 0, sizeof ex);
 		ex[3] = 44;
 		msg(ex + 4, OMIO_MT_AK | OMIO_ACT_GET, 262, 1, NULL, 0, false);
-		omio_trace_send(&ring, ex, 48, OMIO_TRF_CHANGED, NULL);
+		omio_trace_send(&ring, ex, 48, OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL, NULL);
 		expect(ring.hdr.head == 2u && ring.rec[1].len == 44u && ring.rec[1].dir == OMIO_DIR_UP && ring.rec[1].clock_s == 0u &&
-		       ring.rec[1].flags == OMIO_TRF_CHANGED && !memcmp(ring.rec[1].msg, ex + 4, 44),
-		       "send exchange: length word 44, up, the caller's CHANGED flag, clock 0 without a page");
+		       ring.rec[1].flags == (OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL) && !memcmp(ring.rec[1].msg, ex + 4, 44),
+		       "send exchange: length word 44, up, the caller's flags, clock 0 without a page");
 	}
 }
 
@@ -723,7 +723,7 @@ static void t_decode(void)
 	expect(!has(b, sb.len, "43414e41") && !memcmp(b + sb.len - 10, " [secret]\n", 10), "decode: masked raw — hex blanked, tag kept");
 	r.flags = 0;
 	trc_prepare(&r);
-	/* K40 §3: an answer held back (not sent), and one a notification rule dropped */
+	/* K40 §3: an answer held back (not sent) — the one held kind since the notification rules went with the rules engine */
 	r.flags = OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL;
 	trc_prepare(&r);
 	sb_init(&sb, b, sizeof b);
@@ -732,11 +732,6 @@ static void t_decode(void)
 	sb_init(&sb, b, sizeof b);
 	trc_json(&sb, &r);
 	expect(has(b, sb.len, "\"sent\":false,\"injected_answer\":true"), "decode: an injected answer (json)");
-	r.flags = OMIO_TRF_DROPPED;
-	sb_init(&sb, b, sizeof b);
-	trc_text(&sb, &r);
-	expect(has(b, sb.len, "[not sent: dropped by a notification rule]") && !has(b, sb.len, "the OLT did not send"),
-	       "decode: a notification-rule drop is marked (text)");
 	/* an unknown-attribute mask bit ends the decode with a note */
 	c[0] = 0; c[1] = 0x00; c[2] = 0x02;                   /* ME 2 attribute 15 */
 	msg(r.msg, OMIO_MT_AK | OMIO_ACT_GET, 2, 0, c, 3, true);
@@ -1004,13 +999,13 @@ static void t_log(void)
 	expect(olog_check(lg, sizeof lg) == 0 && h->head == 0u && h->tseq == 1u && h->wpos == 0u && h->tpos == 0u &&
 	       h->data_size == OLOG_FILE_BYTES - OLOG_HDR_BYTES && h->created_s == 77u && h->enabled == 1u,
 	       "L1 log: a new log is valid and empty (head 0, tseq 1)");
-	/* L2 records both ways, whole, with their time and origin; L3 a CHANGED one carries its before-image */
+	/* L2 records both ways, whole, with their time and origin; L3 a record written with a before-image carries it */
 	msg(m, OMIO_MT_AR | OMIO_ACT_SET, 171, 0x0101, (const u8 *)"\x04\x00", 2, true);
 	seq = olog_put(lg, OMIO_DIR_DOWN, 0, 3, 100, 250, m, 48, NULL, 0);
 	msg(b4, OMIO_MT_AK | OMIO_ACT_GET, 256, 0, (const u8 *)"\x00\x20\x00" "V1", 5, false);
 	memcpy(m, b4, 44);
 	m[11] = 'X';
-	(void)olog_put(lg, OMIO_DIR_UP, OMIO_TRF_CHANGED, 3, 100, 263, m, 44, b4, 44);
+	(void)olog_put(lg, OMIO_DIR_UP, 0, 3, 100, 263, m, 44, b4, 44);
 	pat(m, 3, 300);
 	m[3] = OMIO_DEV_EXT;
 	(void)olog_put(lg, OMIO_DIR_DOWN, OMIO_TRF_EXT, 3, 101, 0, m, 300, NULL, 0);
@@ -1019,8 +1014,8 @@ static void t_log(void)
 	ok = olog_next(&v, &cur, &e) == 1 && e.seq == 1u && e.dir == OMIO_DIR_DOWN && e.len == 48u && e.sec == 100u && e.ms == 250u &&
 	     e.origin == 3u && e.blen == 0u && !e.before;
 	ok = ok && olog_next(&v, &cur, &e) == 1 && e.seq == 2u && e.dir == OMIO_DIR_UP && e.len == 44u && e.blen == 44u &&
-	     e.flags == OMIO_TRF_CHANGED && e.msg[11] == 'X' && e.before && !memcmp(e.before, b4, 44) && e.ms == 263u;
-	expect(ok, "L2/L3 log: whole messages in order with dir, time, origin; a CHANGED one carries its before-image");
+	     e.flags == 0u && e.msg[11] == 'X' && e.before && !memcmp(e.before, b4, 44) && e.ms == 263u;
+	expect(ok, "L2/L3 log: whole messages in order with dir, time, origin; a before-image is carried");
 	ok = olog_next(&v, &cur, &e) == 1 && e.seq == 3u && e.len == 300u && (e.flags & OMIO_TRF_EXT) && pat_ok(e.msg, 3, 3) &&
 	     !memcmp(e.msg + 4, m + 4, 296) && olog_next(&v, &cur, &e) == 0;
 	expect(ok, "L2 log: an extended message of 300 bytes is kept whole");
@@ -1091,15 +1086,14 @@ static void t_log(void)
 
 	/* L9 the reader: format 3 renders as format 2 for every record format 2 can hold (same clock; the declared extras) */
 	{
-		static const struct { u32 dir, mt, cls, inst, flags; const char *c; u32 clen; } S[] = {
-			{ 0, OMIO_MT_AR | OMIO_ACT_SET, 171, 0x0101, 0, "\x04\x00\xf8\x00\x00\x00\xf8\x00\x00\x00\x00\x0f\x80\x00\x00\x00\x03\x24", 18 },
-			{ 1, OMIO_MT_AK | OMIO_ACT_SET, 171, 0x0101, 0, "\x00", 1 },
-			{ 0, OMIO_MT_AR | OMIO_ACT_GET, 256, 0, 0, "\xb0\x00", 2 },
-			{ 1, OMIO_MT_AK | OMIO_ACT_GET, 256, 0, 0, "\x00\xb0\x00HWTCCANARY1VVVVVVVVVVVVVV", 25 },
-			{ 1, OMIO_MT_AK | OMIO_ACT_GET, 7, 0, OMIO_TRF_CHANGED, "\x00\x40\x00" "V8R017C00S1", 14 },
-			{ 1, 16, 263, 0x8001, OMIO_TRF_DROPPED, "\x00\x01", 2 },
-			{ 1, OMIO_MT_AK | OMIO_ACT_CREATE, 47, 1, OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL, "\x00", 1 },
-			{ 0, OMIO_MT_AR | OMIO_ACT_SET, 148, 1, 0, "\x80\x00PASSWORD", 10 },
+		static const struct { u32 dir, mt, cls, inst, flags; const char *c; u32 clen; bool bi; } S[] = {
+			{ 0, OMIO_MT_AR | OMIO_ACT_SET, 171, 0x0101, 0, "\x04\x00\xf8\x00\x00\x00\xf8\x00\x00\x00\x00\x0f\x80\x00\x00\x00\x03\x24", 18, false },
+			{ 1, OMIO_MT_AK | OMIO_ACT_SET, 171, 0x0101, 0, "\x00", 1, false },
+			{ 0, OMIO_MT_AR | OMIO_ACT_GET, 256, 0, 0, "\xb0\x00", 2, false },
+			{ 1, OMIO_MT_AK | OMIO_ACT_GET, 256, 0, 0, "\x00\xb0\x00HWTCCANARY1VVVVVVVVVVVVVV", 25, false },
+			{ 1, OMIO_MT_AK | OMIO_ACT_GET, 7, 0, 0, "\x00\x40\x00" "V8R017C00S1", 14, true },   /* + a before-image */
+			{ 1, OMIO_MT_AK | OMIO_ACT_CREATE, 47, 1, OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL, "\x00", 1, false },
+			{ 0, OMIO_MT_AR | OMIO_ACT_SET, 148, 1, 0, "\x80\x00PASSWORD", 10, false },
 		};
 		static u8 bsaved[8][44];
 		u32 k, bad = 0, badm = 0;
@@ -1111,9 +1105,9 @@ static void t_log(void)
 			page.clock_s = 200u + k;
 			omio_trace_put(&ring, S[k].dir, m, len, S[k].flags, &page);
 			memcpy(b4, m, 44);
-			b4[20] ^= 0x55;                          /* the "before" of a CHANGED record: another byte */
+			b4[20] ^= 0x55;                          /* the before-image (format 3 only): another byte */
 			memcpy(bsaved[k], b4, 44);
-			olog_put(lg, S[k].dir, S[k].flags, 3, 200u + k, 0, m, len, (S[k].flags & OMIO_TRF_CHANGED) ? b4 : NULL, 44);
+			olog_put(lg, S[k].dir, S[k].flags, 3, 200u + k, 0, m, len, S[k].bi ? b4 : NULL, 44);
 		}
 		expect(trc_load(&ring, sizeof ring, rwork, sizeof rwork, &s2, &i2) == 0 && trc_load(lg, sizeof lg, lwork, sizeof lwork,
 		       &s3, &i3) == 0 && s2.count == ARRAY_LEN(S) && s3.count == ARRAY_LEN(S) && i3.fmt == 3u && i2.fmt == 2u &&
@@ -1123,7 +1117,7 @@ static void t_log(void)
 			for (k = 0; k < ARRAY_LEN(S); k++) {
 				render(&s2, k, msk, &A);
 				render(&s3, k, msk, &B);
-				if (S[k].flags & OMIO_TRF_CHANGED) {
+				if (S[k].bi) {
 					/* declared: one more text line, the before-image (masked too when it holds a credential) */
 					static char want[64 + 2 * 44];
 					strbuf w;
@@ -1138,7 +1132,7 @@ static void t_log(void)
 				/* JSON: format 2's object, then the extras before the closing brace */
 				if (B.jl < A.jl || memcmp(A.j, B.j, A.jl - 1u) || !has(B.j + A.jl - 1u, B.jl - A.jl + 1u, ",\"mono_ms\":") ||
 				    !has(B.j + A.jl - 1u, B.jl - A.jl + 1u, ",\"origin\":\"olt\"") ||
-				    ((S[k].flags & OMIO_TRF_CHANGED) != 0) != has(B.j + A.jl - 1u, B.jl - A.jl + 1u, ",\"before\":\""))
+				    S[k].bi != has(B.j + A.jl - 1u, B.jl - A.jl + 1u, ",\"before\":\""))
 					bad++;
 				if (A.rl != B.rl || memcmp(A.r, B.r, A.rl) || A.pl != B.pl || memcmp(A.p, B.p, A.pl)) bad++;
 				if (msk && (has(B.t, B.tl, "CANARY") || has(B.j, B.jl, "CANARY") || has(B.r, B.rl, "43414e415259") ||
@@ -1158,7 +1152,7 @@ static void t_log(void)
 		msg(b4, OMIO_MT_AK | OMIO_ACT_GET, 256, 0, (const u8 *)"\x00\x20\x00" "CANARYSN", 11, false);
 		memcpy(m, b4, 44);
 		memset(m + 11, 0, 8);
-		olog_put(lg, 1, OMIO_TRF_CHANGED, 3, 9, 0, m, 44, b4, 44);
+		olog_put(lg, 1, 0, 3, 9, 0, m, 44, b4, 44);
 		expect(trc_load(lg, sizeof lg, lwork, sizeof lwork, &s3, &i3) == 0 && s3.count == 1u, "L10b reader: loaded");
 		trc_get(&s3, 0, &r);
 		sb_init(&sb, t, sizeof t);

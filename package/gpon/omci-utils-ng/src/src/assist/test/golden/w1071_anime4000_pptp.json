@@ -1,0 +1,446 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "me.uni_type",
+   "detail": "The module can present a virtual port instead, and then re-registers. With the fibre in, a wrong type can make the OLT drop the module's registration.",
+   "evidence": [
+    {
+     "code": "ev.uni_pointer",
+     "facts": {
+      "accepted": 1,
+      "failed": 1,
+      "has": "pptp",
+      "stored": 1,
+      "wants": "veip"
+     },
+     "text": "The OLT provisioned its service on a virtual port (as a router-type device has)."
+    },
+    {
+     "code": "ev.services_lost",
+     "facts": {
+      "lost": [
+       "bp:0xe102",
+       "bp:0xe103",
+       "bp:0xe104"
+      ]
+     },
+     "text": "3 services the OLT set up there do not reach the router."
+    }
+   ],
+   "facts": {
+    "failed": 1,
+    "has": "pptp",
+    "lost": [
+     "bp:0xe102",
+     "bp:0xe103",
+     "bp:0xe104"
+    ],
+    "stored": 1,
+    "wants": "veip"
+   },
+   "fix": {
+    "effect": "reregister",
+    "kind": "uci",
+    "label": "Switch to the virtual port type (VEIP)",
+    "label_code": "fix.set_uni_type",
+    "observe_first": false,
+    "risk": "reconnects",
+    "tier": 2,
+    "tier_label": "Visible to the OLT \u2014 the module re-registers",
+    "uci": [
+     [
+      "gpon",
+      "onu",
+      "uni_type",
+      "veip"
+     ]
+    ]
+   },
+   "id": "me.uni_type_veip",
+   "severity": "warn",
+   "stage": "service",
+   "text": "The OLT expects a different kind of port on this module."
+  },
+  {
+   "applied": false,
+   "code": "me.unknown_instance",
+   "detail": "Its configuration names port slot 14. The module can number its port the same way; the module then re-registers with the OLT.",
+   "evidence": [
+    {
+     "code": "ev.unknown_instance_stored",
+     "facts": {
+      "slot": 14,
+      "stored": 1
+     },
+     "text": "The module kept, without applying, settings for a port in slot 14 (no such port here)."
+    },
+    {
+     "code": "ev.services_lost",
+     "facts": {
+      "lost": [
+       "bp:0xe102",
+       "bp:0xe103",
+       "bp:0xe104"
+      ]
+     },
+     "text": "3 services the OLT set up there do not reach the router."
+    }
+   ],
+   "facts": {
+    "answers": 1,
+    "current": null,
+    "lost": [
+     "bp:0xe102",
+     "bp:0xe103",
+     "bp:0xe104"
+    ],
+    "slot": 14,
+    "stored": 1
+   },
+   "fix": {
+    "effect": "reregister",
+    "kind": "uci",
+    "label": "Number the port as slot 14",
+    "label_code": "fix.set_slot",
+    "observe_first": false,
+    "risk": "reconnects",
+    "tier": 2,
+    "tier_label": "Visible to the OLT \u2014 the module re-registers",
+    "uci": [
+     [
+      "gpon",
+      "onu",
+      "pon_slot",
+      "14"
+     ]
+    ]
+   },
+   "id": "me.unknown_instance_slot14",
+   "severity": "warn",
+   "stage": "omci",
+   "text": "The OLT expects the Ethernet port in a different place on this module."
+  },
+  {
+   "applied": false,
+   "code": "omcid.accepted",
+   "detail": "It answered the OLT that they were done. A setting that keeps a service from the router is named in its own warning. Items: 6, 11, 171, 281, 329.",
+   "evidence": [],
+   "facts": {
+    "accepted": 43,
+    "classes": [
+     6,
+     11,
+     171,
+     281,
+     329
+    ],
+    "names": [
+     {
+      "class": 6,
+      "name": "Circuit pack"
+     },
+     {
+      "class": 11,
+      "name": "Physical path termination point Ethernet UNI"
+     },
+     {
+      "class": 171,
+      "name": "Extended VLAN tagging operation configuration data"
+     },
+     {
+      "class": 281,
+      "name": "Multicast GEM interworking termination point"
+     },
+     {
+      "class": 329,
+      "name": "Virtual Ethernet interface point"
+     }
+    ],
+    "requests": [
+     {
+      "action": "set",
+      "class": 281,
+      "count": 1,
+      "instance": 1
+     },
+     {
+      "action": "set",
+      "class": 6,
+      "count": 1,
+      "instance": 257
+     },
+     {
+      "action": "set",
+      "class": 6,
+      "count": 1,
+      "instance": 258
+     },
+     {
+      "action": "set",
+      "class": 6,
+      "count": 1,
+      "instance": 270
+     },
+     {
+      "action": "create",
+      "class": 171,
+      "count": 1,
+      "instance": 257
+     },
+     {
+      "action": "set",
+      "class": 171,
+      "count": 8,
+      "instance": 257
+     },
+     {
+      "action": "set",
+      "class": 11,
+      "count": 1,
+      "instance": 258
+     },
+     {
+      "action": "create",
+      "class": 171,
+      "count": 1,
+      "instance": 258
+     },
+     {
+      "action": "set",
+      "class": 171,
+      "count": 4,
+      "instance": 258
+     },
+     {
+      "action": "set",
+      "class": 11,
+      "count": 1,
+      "instance": 259
+     },
+     {
+      "action": "create",
+      "class": 171,
+      "count": 1,
+      "instance": 259
+     },
+     {
+      "action": "set",
+      "class": 171,
+      "count": 4,
+      "instance": 259
+     },
+     {
+      "action": "set",
+      "class": 11,
+      "count": 1,
+      "instance": 260
+     },
+     {
+      "action": "create",
+      "class": 171,
+      "count": 1,
+      "instance": 260
+     },
+     {
+      "action": "set",
+      "class": 171,
+      "count": 4,
+      "instance": 260
+     },
+     {
+      "action": "set",
+      "class": 329,
+      "count": 1,
+      "instance": 3585
+     },
+     {
+      "action": "create",
+      "class": 171,
+      "count": 1,
+      "instance": 3585
+     },
+     {
+      "action": "set",
+      "class": 171,
+      "count": 10,
+      "instance": 3585
+     }
+    ],
+    "unlisted": 0
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "omcid.accepted",
+   "quiet": true,
+   "severity": "info",
+   "stage": "omci",
+   "text": "The module keeps 43 settings of the OLT as sent."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": null,
+  "known": true,
+  "vendor_id": "ALCL",
+  "vendor_name": "Nokia",
+  "version": null
+ },
+ "recording": {
+  "available": true,
+  "held": 167,
+  "reason": null,
+  "records": 167
+ },
+ "refusals": [],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.ok",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": true,
+    "since_s": 1000,
+    "source": "events",
+    "state": 5
+   },
+   "id": "registered",
+   "state": "ok",
+   "text": "The OLT accepted this module."
+  },
+  {
+   "code": "omci.ok",
+   "facts": {
+    "error_classes": [],
+    "errors": 0,
+    "harmless_refused": [],
+    "identity_reads": [
+     256
+    ],
+    "identity_refused": [],
+    "messages_down": 400,
+    "mib_uploads": 1,
+    "olt_known": true,
+    "recording": true,
+    "silence_s": 5,
+    "since_o5_s": 1000,
+    "stored_writes": 43,
+    "write_errors": 0
+   },
+   "id": "omci",
+   "state": "ok",
+   "text": "The OLT is communicating with this module."
+  },
+  {
+   "code": "svc.settings",
+   "facts": {
+    "delivered": 2,
+    "multicast": 1,
+    "not_delivered": 0,
+    "router_point": {
+     "class": 11,
+     "inst": 257
+    },
+    "services": [
+     {
+      "delivered": "yes",
+      "ds": [
+       {
+        "olt_vid": 500,
+        "router_vid": 500
+       }
+      ],
+      "gems": [
+       263
+      ],
+      "id": "bp:0x1102",
+      "role": "unicast",
+      "us": [
+       {
+        "olt_vid": 500,
+        "pcp": null,
+        "router_vid": 500
+       }
+      ],
+      "why": "no VLAN operation at the router point: frames pass unchanged both ways"
+     },
+     {
+      "delivered": "yes",
+      "ds": [
+       {
+        "olt_vid": 209,
+        "router_vid": 209
+       }
+      ],
+      "gems": [
+       284
+      ],
+      "id": "bp:0x1103",
+      "role": "unicast",
+      "us": [
+       {
+        "olt_vid": 209,
+        "pcp": null,
+        "router_vid": 209
+       }
+      ],
+      "why": "no VLAN operation at the router point: frames pass unchanged both ways"
+     }
+    ],
+    "unclear": 0,
+    "unicast": 2,
+    "vids": [
+     209,
+     500
+    ]
+   },
+   "id": "service",
+   "state": "warn",
+   "text": "The service is set up, but the module's own settings need attention. See the findings below."
+  },
+  {
+   "code": "traffic.unknown",
+   "facts": {
+    "age_s": null,
+    "programs": [
+     "omci_ngd"
+    ],
+    "reason": "no-sampler"
+   },
+   "id": "traffic",
+   "state": "unknown",
+   "text": "The module cannot count the traffic, because its traffic counter is not running."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

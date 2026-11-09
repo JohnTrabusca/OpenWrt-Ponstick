@@ -31,6 +31,7 @@
     "HALN": { "name": "Halny", "src": "INFERENCE: connection.js's table before E4" },
     "GPON": { "name": "generic", "src": "DATA: ISPC5 §5b (Generic / Universal: 00, 20202020, GPON)" },
     "ECIT": { "name": "ECI Telecom", "src": "DATA: CIG MecMgr (3FE49717AOCK38) compares the OLT-G vendor id with ECIT (\"VendorId is ECIT, MappingMode=%d\"); its libmib's ME 65280 \"Ont-g ECI Enhancement\" is std type 9 (TASKS #642, W851)" },
+    "PTIN": { "name": "Altice Labs (PT Inovacao)", "src": "DATA: a PTIN OLT on a MEO line Sets OLT-G attribute 1 = PTIN (W1062, firmware_stash/ptin/captures, record #545); the FGW6 firmware's OLT-vendor branch strncmps OLT-G with PTIN (W1061 §6.2); the FGW6's own ONU-G vendor id (W1062 §1)" },
     "ENTR": { "name": "Ericsson", "src": "DATA: CIG MecMgr @0x45c594 / 0x45c754 (3FE49717AOCK38): an OLT-G vendor id ENTR switches it to its Ericsson (EES) mode (\"for Blu-Castle Ericsson olt …\"); sys.cfg EXPECT_VENDOR_ID [EES] = Ericsson (TASKS #642, W851)" }
   },
   "olt_keyed_from": 65280,
@@ -74,6 +75,7 @@
     { "from": 65326, "to": 65326, "vendor": "ALCL", "src": "DATA: CIG's libmib.so of the Nokia-family SFU image 3FE49717AOCK38 (TASKS #642, W851; port_scoping/scripts/cig_mib_tables.py), std type 11: policy list" },
     { "from": 65333, "to": 65334, "vendor": "ALCL", "src": "DATA: CIG's libmib.so of the Nokia-family SFU image 3FE49717AOCK38 (TASKS #642, W851; port_scoping/scripts/cig_mib_tables.py), std type 11: ONT memory usage PM, ONT CPU load PM" },
     { "from": 65528, "to": 65528, "vendor": "ALCL", "src": "DATA: CIG's libmib.so of the Nokia-family SFU image 3FE49717AOCK38 (TASKS #642, W851; port_scoping/scripts/cig_mib_tables.py), std type 11: \"ALU Onu Loop Detect\" — a China Telecom number (65527-65535 below) Nokia's Shanghai Bell line answers" },
+    { "from": 65302, "to": 65303, "vendor": "PTIN", "src": "DATA: a PTIN OLT Sets 65302 inst 0 attr 1 and 65303 inst 0x0301 (the video UNI's id) attr 1 right after it unlocks the video UNI (W1062 #621 / #623); absent from the FGW6's own class table, answered 0 by its promiscuous mode only (W1061 §3, W1065 §Q2). INFERENCE: PTIN's RF-video overlay controls (the instance is the video UNI's)" },
     { "from": 65280, "to": 65280, "vendor": "ECIT", "src": "DATA: CIG's libmib.so of the Nokia-family SFU image 3FE49717AOCK38 (TASKS #642, W851; port_scoping/scripts/cig_mib_tables.py): \"Ont-g ECI Enhancement\", std type 9 (ECI)" },
     { "from": 65282, "to": 65291, "vendor": "ZTEG", "src": "DATA: ISPC12 §7 (ZTE: 65282 extended multicast profile … 65291 ex_mgc_config_data; 65287-65291 F670L only)" },
     { "from": 65300, "to": 65302, "vendor": "ZTEG", "src": "DATA: ISPC12 §7 (ZTE: 65300 XML config file, 65302 Ethernet OAM config)" },
@@ -320,6 +322,7 @@
     "343": "Energy consumption PM history data",
     "347": "IPv6 host config data",
     "349": "PoE control",
-    "425": "Ethernet frame extended PM 64-bit"
+    "425": "Ethernet frame extended PM 64-bit",
+    "441": "ONU3-G"
   }
 }

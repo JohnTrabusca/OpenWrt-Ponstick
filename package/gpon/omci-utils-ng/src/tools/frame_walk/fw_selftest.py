@@ -90,6 +90,16 @@ def main():
     ok(gems_up(rw, 0, "vid 6") == {261} and "4:untagged" in lan_down(rw, 261, "vid 4015"),
        "Wacke base: 6 -> GEM 261 (47); DS 4015 -> LAN 4 untagged")
 
+    # ---------------------------------------------------------------- probe_vids (W1127): a named VID is its own class
+    other = rd["other_vid"]
+    pv = 3901 if other != 3901 else 3902
+    rp = frame_walk.run(dan, sensitivity=False, probe_vids=[pv])
+    ok(pv not in rd["vids"] and pv in rp["vids"] and rp["other_vid"] == other and
+       any(c["frame"].startswith("vid %d" % pv) and not c["other_vid"] for c in rp["classes"]) and
+       not any(c["frame"].startswith("vid %d" % pv) for c in rd["classes"]),
+       "probe_vids: an unmentioned VID becomes its own (non-other) class; without it, it has none")
+    ok(gems_up(rp, 0, "untagged") == gems_up(rd, 0, "untagged"), "probe_vids: the other classes walk as before")
+
     # ---------------------------------------------------------------- mutant (i): an ANI port's tagging filter removed
     m = copy.deepcopy(ani)
     for b in m["vlan_hw"]["bridge_ports"]:

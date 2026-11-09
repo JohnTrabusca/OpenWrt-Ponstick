@@ -138,10 +138,18 @@ static void appu(char *d, int *n, int cap, u32 v)
 	while (k && *n < cap - 1) d[(*n)++] = t[--k];
 	d[*n] = 0;
 }
-static void app4(char *d, int *n, int cap, u32 v)   /* zero-padded 4-digit decimal (feed file names) */
+/* decimal zero-padded to at least 4 digits — the runner's "%04d" (omcid_exec_diff.py feed()): W1062, until then 4 digits
+ * exactly, so frame 10000 read 0000.bin and a feed past 10,000 frames silently restarted from its first frame */
+static void app4(char *d, int *n, int cap, u32 v)
 {
-	char t[5] = { (char)('0' + v / 1000 % 10), (char)('0' + v / 100 % 10), (char)('0' + v / 10 % 10), (char)('0' + v % 10), 0 };
-	app(d, n, cap, t);
+	char t[11];
+	int i = 10;
+	t[i] = 0;
+	do {
+		t[--i] = (char)('0' + v % 10u);
+		v /= 10u;
+	} while (v || i > 6);
+	app(d, n, cap, t + i);
 }
 
 static sl rd(const char *p, char *b, int cap)

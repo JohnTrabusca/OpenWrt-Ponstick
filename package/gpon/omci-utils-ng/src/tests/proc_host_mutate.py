@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""proc_host_mutate.py — TASKS #673: tests/proc_host_test.c's checks BITE. Each MUTANT below (one needle of lib/proc/proc.c
+"""proc_host_mutate.py — TASKS #673 (+ W1056's back-off sleep attribution, TASKS #677): tests/proc_host_test.c's checks BITE. Each MUTANT below (one needle of lib/proc/proc.c
 replaced) must make its NAMED check of the native host test FAIL; the unmutated copy must pass every check first.
 `no_attributes` IS the old proc_spawn (posix_spawn with no attributes: the child inherited the calling thread's mask and the
 process's ignored signals).
@@ -30,6 +30,15 @@ MUTANTS = [
     ("keep_dropped", "r = opt->keep[i] < 0 ? EBADF : posix_spawn_file_actions_adddup2(&fa, opt->keep[i], opt->keep[i]);",
      "r = 0;", "the named descriptor is open"),
     ("keep_unchecked", "if (nkeep && !opt->keep) return -EINVAL;", "", "without opt.keep: -EINVAL"),
+    # W1056 (TASKS #677): the pidfd wait given up before its first poll (the 1-20 ms loop waits out the child's life)
+    ("pidfd_abandoned", "if (ready > 2) { close(pfd); pfd = -1; break; }", "if (ready >= 0) { close(pfd); pfd = -1; break; }",
+     "the pidfd wait: no back-off sleep while the child runs"),
+    # ... the exit report never recorded: a tracer's reap reads as a wait while the child ran (r674's false FAIL)
+    ("exit_never_reported", "\t\t\texited = true;", "\t\t\texited = false;",
+     "a zombie not reapable yet (a tracer holds it)"),
+    # ... every sleep attributed to an exit report (the detector that tells the two apart, removed)
+    ("exit_always_reported", "wait_sleeps_exited += exited;", "wait_sleeps_exited++;",
+     "the back-off fallback: its 1-20 ms loop, no sleep attributed to an exit report"),
 ]
 OTHER = ["tests/proc_host_test.c", "lib/mono/mono.c", "lib/str/str.c", "tests/host_sys_shim.c"]
 

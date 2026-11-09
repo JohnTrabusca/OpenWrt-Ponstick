@@ -51,6 +51,7 @@ const DEF = {
 	trace: '/usr/sbin/omci_trace', cache: '/var/run/omci-ng/mib.json',
 	lock: '/var/run/omci-ng/mib.lock', ngd: '/var/run/omci-ng/ngd.json', proc: '/proc',
 	omcid_doc: '/var/run/omci-ng/omcid.json', service_map: '/var/run/omci-ng/service_map.json',
+	omci_stats: '/var/run/omci-ng/omci_stats.json',
 };
 const HISTORY_MAX = 24;                  // per ME, newest first (the count of all is history_total)
 const LOCK_STALE_S = 300;                // a lock older than this (or whose pid is gone) is a crashed build's
@@ -79,7 +80,7 @@ const DIAG = {
 	'2': true, '5': { '4': true, '5': true }, '6': { '3': true, '4': true, '5': true, '9': true },
 	'7': { '1': true, '5': true, '6': true }, '11': true,
 	'24': true, '45': true, '46': { '1': true, '3': true }, '47': { '10': true }, '48': { '1': true }, '51': true, '52': true,
-	'79': true, '83': true, '84': true, '89': true, '130': true, '133': true, '136': true, '158': { '2': true, '3': true },
+	'78': true, '79': true, '83': true, '84': true, '89': true, '130': true, '133': true, '136': true, '158': { '2': true, '3': true },
 	'160': true, '171': true,
 	'256': { '1': true, '2': true, '3': true, '10': true, '11': true }, '257': { '1': true, '3': true }, '262': true, '263': true,
 	'264': true, '266': true, '267': true, '268': true, '272': true, '273': true, '274': true, '276': true, '277': true, '278': true,
@@ -466,6 +467,38 @@ function omcid_template(opts) {
 		return '';                                                          // omcid without -p (an older one): no template file
 	}
 	return null;                                                                // omcid not running
+}
+
+// W1101 (TASKS #699; W1100 W8): what omcid STORED — its default policy answered a Create / Set / Set table the module cannot carry
+// out as done and kept it in its store (omcid_accept.c THE STORE: never in the MIB, never in the upload; STATUS_SCHEMA §24
+// persona.accepted[]). A pointer to such an instance is not dangling: its link reads `exists` 2 and sec.stored lists it. Read
+// from omcid.json of the RUNNING omcid only (its pid, as omcid_template reads the document); the current set-up's entries (the
+// store is cleared at every MIB rebuild, the record outlives it: `last_s` at or after omci_stats.json mib.last_reset_s, the same
+// clock — no counters or no last_s: every entry); the store's two kinds of an instance the module lacks — CREATED (create) and
+// CONFIGURED (set / set_table) — never a probe (answered, never stored) or a delete. -> { "c/i": { class, inst, actions, count } }
+const STORE_ACTS = { create: true, set: true, set_table: true };
+function stored_mes(opts) {
+	let out = {}, pd = P(opts, 'proc'), pid = null;
+	for (let e in (fs.lsdir(pd) ?? [])) {
+		let n = int(e);
+		if (type(n) != 'int' || sprintf('%d', n) != e) continue;
+		let a0 = split(fs.readfile(pd + '/' + e + '/cmdline') ?? '', '\u0000')[0] ?? '';
+		if (a0 == 'omcid' || substr(a0, -6) == '/omcid') { pid = n; break; }
+	}
+	let d = (pid != null) ? rdjson(P(opts, 'omcid_doc')) : null;
+	let p = (type(d) == 'object' && d.tool == 'omcid' && type(d.omcid) == 'object' && d.pid == pid) ? d.omcid.persona : null;
+	if (type(p) != 'object' || type(p.accepted) != 'array') return out;
+	let st = rdjson(P(opts, 'omci_stats')), lr = (type(st) == 'object' && type(st.omci_stats) == 'object' &&
+		type(st.omci_stats.mib) == 'object' && type(st.omci_stats.mib.last_reset_s) == 'int') ? st.omci_stats.mib.last_reset_s : null;
+	for (let a in p.accepted) {
+		if (type(a) != 'object' || type(a['class']) != 'int' || type(a.instance) != 'int' || !STORE_ACTS[a.action]) continue;
+		if (lr != null && type(a.last_s) == 'int' && a.last_s < lr) continue;
+		let k = a['class'] + '/' + a.instance, x = out[k];
+		if (!x) x = out[k] = { 'class': a['class'], inst: a.instance, actions: [], count: 0 };
+		if (index(x.actions, a.action) < 0) push(x.actions, a.action);
+		x.count += (type(a.count) == 'int' && a.count > 0) ? a.count : 1;
+	}
+	return out;
 }
 
 // omcid's transform stage, as its document records it (TASKS #619): ids moved, then attribute bytes (structure + identity)
@@ -1138,12 +1171,14 @@ function build_locked(opts, m, ctx, k, sec, err, cache_path) {
 	sec.tm_option = V(256, 0, 4);
 
 	// ---- links (G.988 pointers + same-id belonging): [from class, from inst, attr (0 = same id), to class, to inst, exists]
-	let L = sec.links;
+	// exists: 1 the ME is in the MIB · 2 (W1101) it is not, and omcid STORED it (stored_mes: answered done, never applied) —
+	// not a dangling pointer · 0 a dangling pointer
+	let L = sec.links, stored = stored_mes(opts);
 	let link = (me, n, to, ti, nullable) => {
 		if (ti == null || ti == 0xffff) return;
-		let ex = !!mes[to + '/' + ti];
+		let tk = to + '/' + ti, ex = mes[tk] ? 1 : stored[tk] ? 2 : 0;
 		if (!ex && ti == 0 && nullable !== false) return;
-		push(L, [ me.class, me.inst, n, to, ti, ex ? 1 : 0 ]);
+		push(L, [ me.class, me.inst, n, to, ti, ex ]);
 	};
 	for (let r in order) {
 		let c = r[0], i = r[1], me = { class: c, inst: i };
@@ -1167,11 +1202,15 @@ function build_locked(opts, m, ctx, k, sec, err, cache_path) {
 		let same = SAME_ID[c];
 		if (c == 310) same = (V(c, i, 1) == 1) ? [ 130 ] : [ 47 ];
 		if (same) {
-			let hit = null;
+			let hit = null, kept = null;
 			for (let s in same) if (mes[s + '/' + i]) { hit = s; break; }
-			push(L, [ c, i, 0, hit ?? same[0], i, hit != null ? 1 : 0 ]);
+			if (hit == null) for (let s in same) if (stored[s + '/' + i]) { kept = s; break; }
+			push(L, [ c, i, 0, hit ?? kept ?? same[0], i, hit != null ? 1 : kept != null ? 2 : 0 ]);
 		}
 	}
+	// W1101: the instances omcid stored that the MIB does not hold (the page words them: answered done, not applied)
+	for (let k in sort(keys(stored), (a, b) => (stored[a]['class'] - stored[b]['class']) || (stored[a].inst - stored[b].inst)))
+		if (!mes[k]) push(sec.stored, stored[k]);
 	// a refused request on an ME that does not exist: the page draws it as a ghost
 	for (let x in sec.refused) x.exists = !!mes[x.class + '/' + x.inst];
 
@@ -1202,7 +1241,7 @@ function produce(opts) {
 	let sec = { version: VERSION, complete: false, cached: false, stale: false, built_s: uptime_s(), build_ms: null,
 		cache_key: null, key: null, mib_sync: null, me_count: null, omcc: null, tm_option: null,
 		template: null, recording: null, ours: null, counts: {}, secret_rule: { all: sort(map(keys(SECRET_ALL), (x) => int(x)),
-		(a, b) => a - b), attrs: secret_attrs() }, classes: {}, mes: [], links: [], refused: [], errors };
+		(a, b) => a - b), attrs: secret_attrs() }, classes: {}, mes: [], links: [], refused: [], stored: [], errors };
 	let k = key(opts, ctx);
 	if (k.settling) return settling_doc(opts, sec, err, ctx, cache_path);
 	if (k.error) {
@@ -1347,6 +1386,9 @@ function text(doc) {
 	for (let l in (s.links ?? [])) if (!l[5])
 		say(sprintf('Dangling: ME %d 0x%04x %s points at ME %d 0x%04x, which is not in the MIB', l[0], l[1],
 			l[2] ? sprintf('attribute %d', l[2]) : '(same id)', l[3], l[4]));
+	for (let x in (s.stored ?? []))
+		say(sprintf('Stored: ME %d 0x%04x — the OLT\'s %s, answered done and kept by omcid, not applied (not in the MIB)', x.class,
+			x.inst, join(' / ', x.actions ?? [])));
 	v[1]((me) => {
 		let cl = (s.classes ?? {})[me.class] ?? {};
 		say('');

@@ -491,6 +491,56 @@ def from_w770():
                   'GS0110G variant): its identity was never published, and this one may not match an OLT profile built for it']}]
 
 
+# ------------------------------------------------------------------------------------------------ W1064: MEO's own FGW6
+# TASKS #687 / #536 (W1062, W1064): the operator's own ONT (MEO's FGW6, Altice Labs GR141IG) on a PTIN OLT — the identity its MIB
+# upload gives the OLT, read from the capture (an OLT session, the first PTIN one), never its serial (ONU-G attr 3, the circuit
+# packs' attr 3 — not read). The OMCC version (0x86) is NOT a preset field here: the FGW6 persona presents it (personas.json),
+# and a configured omcc_version would make omcid RUN at 0x86 (src/omcid/omcid_persona.h "omcc").
+SRC_FGW6 = 'firmware_stash/ptin/captures/omci_dump.pcapng'
+SRC_FGW6_SHA256 = '687410a5d1dc2d64ba657b96d781bf2ef4029d398dfd50730464ab50e3c92b23'
+
+
+def from_w1062():
+    import hashlib, importlib.util
+    data = open(path(SRC_FGW6), 'rb').read()
+    if hashlib.sha256(data).hexdigest() != SRC_FGW6_SHA256:
+        raise SystemExit('%s is not the capture W1062 read (sha256 differs)' % SRC_FGW6)
+    spec = importlib.util.spec_from_file_location('pcap2rec', os.path.join(HERE, '..', '..', 'tools', 'corpus', 'pcap2rec.py'))
+    p2r = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(p2r)
+    lines, _summ = p2r.convert(data)
+    got = {}
+    for l in lines:
+        w = l.split()
+        if l.startswith('#') or len(w) < 6 or w[2] != 'up':
+            continue
+        b = bytes.fromhex(w[5])
+        if b[2] & 0x1f != 14:                                 # MIB upload next answers
+            continue
+        cls, inst, mask = int.from_bytes(b[8:10], 'big'), int.from_bytes(b[10:12], 'big'), int.from_bytes(b[12:14], 'big')
+        v = b[14:40]
+        if cls == 256 and inst == 0 and mask & 0xc000 == 0xc000:
+            got['vendor_id'], got['ont_version'] = v[0:4], v[4:18]
+        elif cls == 257 and inst == 0 and mask & 0xc000 == 0xc000:
+            got['model'], got['omcc'] = v[0:20], v[20]
+        elif cls == 7 and mask & 0xf000 == 0xf000 and v[14] == 1 and v[15] == 1:   # committed + active
+            got['sw_version'] = v[0:14]
+    if set(got) != {'vendor_id', 'ont_version', 'model', 'omcc', 'sw_version'}:
+        raise SystemExit('%s: the upload lacks %s' % (SRC_FGW6, sorted({'vendor_id', 'ont_version', 'model', 'omcc',
+                                                                         'sw_version'} - set(got))))
+    txt = {k: got[k].rstrip(b'\0').decode('ascii') for k in ('vendor_id', 'ont_version', 'model', 'sw_version')}
+    if (txt['vendor_id'], txt['model'], got['omcc']) != ('PTIN', 'GR141IG', 0x86) or got['model'][7:] != bytes(13):
+        raise SystemExit('%s: not the FGW6 W1062 read (%s %s 0x%02x)' % (SRC_FGW6, txt['vendor_id'], txt['model'], got['omcc']))
+    return [{'model': txt['model'], 'vendor_id': txt['vendor_id'], 'ont_version': txt['ont_version'],
+             'sw_version': txt['sw_version'], 'isps': ['MEO'],
+             'source': 'an OLT session: MEO\'s own FGW6 on a PTIN OLT, its MIB upload (ONU-G, ONU2-G, the committed software '
+                       'image) in %s' % os.path.basename(SRC_FGW6),
+             'notes': ['with this vendor id and model the module answers the OLT as the FGW6 does (its persona): its MIB, '
+                       'OMCC version 0x86 and traffic-management option 1 are presented without being set here',
+                       'the FGW6 pads the model with zero bytes, not spaces (ident_pad off)',
+                       'the serial number must be the FGW6\'s own (PTIN…): the PTIN OLT registers the ONT by it']}]
+
+
 # ------------------------------------------------------------------------------------------------ W851: CIG / Nokia SFU types
 # TASKS #642 (W851; port_scoping/isp_compat/CIG_HARVEST_2026-10-22.md): one CIG SFU software line (3FE49717…) serves the
 # Nokia/ALU-branded ONTs of several providers; libvos.so picks the provider from the unit's OWN ONU-G version (its EEPROM's
@@ -664,7 +714,7 @@ def ident_key(e):
 
 def build():
     entries = from_boa() + from_stock_onu() + from_flash_table() + from_nijika() + from_unifi() + from_w681() + from_w766() + from_w770() + \
-        from_w851()
+        from_w851() + from_w1062()
     # the same identity from two sources is ONE entry naming both; a different version is its own entry
     merged = {}
     for e in entries:

@@ -1,0 +1,305 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "omcid.accepted",
+   "detail": "It answered the OLT that they were done. A setting that keeps a service from the router is named in its own warning. Items: 11.",
+   "evidence": [],
+   "facts": {
+    "accepted": 4,
+    "classes": [
+     11
+    ],
+    "names": [
+     {
+      "class": 11,
+      "name": "Physical path termination point Ethernet UNI"
+     }
+    ],
+    "requests": [
+     {
+      "action": "set",
+      "class": 11,
+      "count": 1,
+      "instance": 1
+     },
+     {
+      "action": "set",
+      "class": 11,
+      "count": 1,
+      "instance": 2
+     },
+     {
+      "action": "set",
+      "class": 11,
+      "count": 1,
+      "instance": 3
+     },
+     {
+      "action": "set",
+      "class": 11,
+      "count": 1,
+      "instance": 4
+     }
+    ],
+    "unlisted": 0
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "omcid.accepted",
+   "quiet": true,
+   "severity": "info",
+   "stage": "omci",
+   "text": "The module keeps 4 settings of the OLT as sent."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": null,
+  "known": true,
+  "vendor_id": "ZTEG",
+  "vendor_name": "ZTE",
+  "version": null
+ },
+ "recording": {
+  "available": true,
+  "held": 158,
+  "reason": null,
+  "records": 158
+ },
+ "refusals": [
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 9054,
+   "direction": "up",
+   "harmless": true,
+   "instance": 1,
+   "meaning": "vendor_probe",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
+  },
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 9051,
+   "direction": "up",
+   "harmless": true,
+   "instance": 1,
+   "meaning": "vendor_probe",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 9049,
+   "direction": "up",
+   "harmless": true,
+   "instance": 4,
+   "meaning": "uni_probe",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 9049,
+   "direction": "up",
+   "harmless": true,
+   "instance": 3,
+   "meaning": "uni_probe",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 9048,
+   "direction": "up",
+   "harmless": true,
+   "instance": 2,
+   "meaning": "uni_probe",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 9048,
+   "direction": "up",
+   "harmless": true,
+   "instance": 1,
+   "meaning": "uni_probe",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused a query for a port its services do not use in its current port mode. The service uses the module's own port."
+  },
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 9047,
+   "direction": "up",
+   "harmless": true,
+   "instance": 1,
+   "meaning": "vendor_probe",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
+  },
+  {
+   "action": 9,
+   "class": 247,
+   "clock_s": 9045,
+   "direction": "up",
+   "harmless": true,
+   "instance": 0,
+   "meaning": "vendor_probe",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused a query for an item of the OLT maker's own devices. Nothing depends on it, so it had no effect."
+  }
+ ],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.ok",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": true,
+    "since_s": 1000,
+    "source": "events",
+    "state": 5
+   },
+   "id": "registered",
+   "state": "ok",
+   "text": "The OLT accepted this module."
+  },
+  {
+   "code": "omci.ok",
+   "facts": {
+    "error_classes": [],
+    "errors": 8,
+    "harmless_refused": [],
+    "identity_reads": [
+     7,
+     256
+    ],
+    "identity_refused": [],
+    "messages_down": 400,
+    "mib_uploads": 1,
+    "olt_known": true,
+    "recording": true,
+    "silence_s": 5,
+    "since_o5_s": 1000,
+    "stored_writes": 4,
+    "write_errors": 0
+   },
+   "id": "omci",
+   "state": "ok",
+   "text": "The OLT is communicating with this module."
+  },
+  {
+   "code": "svc.ok",
+   "facts": {
+    "delivered": 1,
+    "multicast": 1,
+    "not_delivered": 0,
+    "router_point": {
+     "class": 329,
+     "inst": 257
+    },
+    "services": [
+     {
+      "delivered": "yes",
+      "ds": [
+       {
+        "olt_vid": 47,
+        "router_vid": 6
+       },
+       {
+        "olt_vid": "any",
+        "router_vid": "any"
+       }
+      ],
+      "gems": [
+       261
+      ],
+      "id": "bp:0x0101",
+      "role": "unicast",
+      "us": [
+       {
+        "olt_vid": 47,
+        "pcp": null,
+        "router_vid": 6
+       },
+       {
+        "olt_vid": "any",
+        "pcp": null,
+        "router_vid": "any"
+       }
+      ],
+      "why": "reachable from the router point both ways"
+     }
+    ],
+    "unclear": 0,
+    "unicast": 1,
+    "vids": [
+     6
+    ]
+   },
+   "id": "service",
+   "state": "ok",
+   "text": "The OLT provisioned an internet service on this module."
+  },
+  {
+   "code": "traffic.unknown",
+   "facts": {
+    "age_s": null,
+    "programs": [
+     "omci_ngd"
+    ],
+    "reason": "no-sampler"
+   },
+   "id": "traffic",
+   "state": "unknown",
+   "text": "The module cannot count the traffic, because its traffic counter is not running."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* ngd_pure.c — PURE helpers: no syscalls; compiled for MIPS and for the x86_64 host tests (ASan/UBSan). omci_ngd's own: the
  * omcid events, instance tracking, the state text, Wake's gpon text parse. OUR omcid links the rest: the OMCI counters' document
- * (ngd_tally_*, ngd_omci_json / _parse, ngd_ring_read — shared with ngd.json's `omci` section) and the gpon text readers
- * (ngd_env_*, ngd_uci_*). (TASKS #672: the compatibility engine's loop and ngd_olt_override are deleted, with the engine, the
- * recipe executor and the policy stage.) */
+ * (ngd_tally_*, ngd_omci_json / _parse, ngd_ring_read — shared with ngd.json's `omci` section). (TASKS #672: the
+ * compatibility engine's loop and ngd_olt_override are deleted, with the engine, the recipe executor and the policy stage;
+ * W1099: the rules environment's gpon readers ngd_env_* / ngd_uci_raw / ngd_class_list / ngd_atoi_u16 went after it.) */
 #include "ngd.h"
 
 /* ============================================================================================ config parse */
@@ -58,51 +58,6 @@ bool ngd_uci_val(const char *content, size_t len, const char *key, u8 *out, size
 #include "parse/parse.h"
 #include "mono/mono.h"
 #include <string.h>
-/* The raw text of the FIRST "option KEY '" value, up to its closing quote, at most cap-1 bytes, NUL-terminated (the same
- * search as ngd_uci_val, no decoding: ngd_cfg_parse (DECISIONS.md D17) applies omng_ident_decode to it, and so does a
- * rule's ident(uci <option>), TASKS #464). */
-bool ngd_uci_raw(const char *content, size_t len, const char *key, char *out, size_t cap)
-{
-	char pat[64];
-	strbuf sb;
-	const char *p, *end;
-
-	if (!content || !key || !out || !cap) return false;
-	size_t vlen, clen = strnlen(content, len);   /* the content ends at the first NUL, as in ngd_uci_val */
-	sb_init(&sb, pat, sizeof pat);
-	sb_puts(&sb, "option ");
-	sb_puts(&sb, key);
-	sb_puts(&sb, " '");
-	if (!sb_ok(&sb)) return false;
-	p = find_bytes(content, clen, pat, sb.len);
-	if (!p) return false;
-	p += sb.len;
-	end = memchr(p, '\'', clen - (size_t)(p - content));
-	if (!end) return false;
-	vlen = (size_t)(end - p);
-	if (vlen > cap - 1) vlen = cap - 1;
-	memcpy(out, p, vlen);
-	out[vlen] = 0;
-	return true;
-}
-
-static bool is_c_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
-
-u16 ngd_atoi_u16(const char *s)
-{
-	u64 acc = 0;
-	bool neg = false;
-	while (is_c_space(*s)) s++;
-	if (*s == '+' || *s == '-') neg = *s++ == '-';
-	while (*s >= '0' && *s <= '9') {
-		acc = acc * 10u + (u64)(*s++ - '0');
-		if (acc > 0x80000000ull) acc = 0x80000001ull;   /* saturated: past both limits */
-	}
-	if (!neg) return acc > 0x7fffffffull ? (u16)0xffffu : (u16)acc;       /* LONG_MAX -> 0xffff */
-	if (acc > 0x80000000ull) return 0;                                    /* LONG_MIN -> 0x0000 */
-	return (u16)(0u - (u32)acc);
-}
-
 u32 ngd_trace_enabled(const char *buf, size_t len)
 {
 	u8 b[NGD_LIM_FLAG];
@@ -112,43 +67,6 @@ u32 ngd_trace_enabled(const char *buf, size_t len)
 	for (u32 i = 0; i < ARRAY_LEN(off); i++)
 		if (str_eq((const char *)b, off[i])) return 0u;
 	return 1u;
-}
-
-u32 ngd_class_list(const char *p, u16 *out, u32 max)
-{
-	u32 n = 0;
-	while (*p && n < max) {
-		while (*p == ' ' || *p == '\t') p++;
-		if (!*p) break;
-		out[n++] = ngd_atoi_u16(p);
-		while (*p && *p != ' ' && *p != '\t') p++;
-	}
-	return n;
-}
-
-/* ============================================================================================ the rules environment */
-bool ngd_env_uci(void *ctx, const char *opt, u8 *out, u32 cap)
-{
-	const struct ngd_gpon_text *g = ctx;
-	memset(out, 0, cap);
-	return g && g->buf && ngd_uci_val(g->buf, g->len, opt, out, cap);
-}
-
-bool ngd_env_uci_raw(void *ctx, const char *opt, char *out, u32 cap)
-{
-	const struct ngd_gpon_text *g = ctx;
-	if (cap) out[0] = 0;
-	return g && g->buf && ngd_uci_raw(g->buf, g->len, opt, out, cap);
-}
-
-u32 ngd_env_classes(void *ctx, const char *opt, u16 *out, u32 max)
-{
-	const struct ngd_gpon_text *g = ctx;
-	char mock[NGD_LIM_MOCK + 1];
-	memset(mock, 0, sizeof mock);
-	if (!g || !g->buf) return 0;
-	ngd_uci_val(g->buf, g->len, opt, (u8 *)mock, NGD_LIM_MOCK);
-	return ngd_class_list(mock, out, max);
 }
 
 /* ============================================================================================ OLT-G attribute text */

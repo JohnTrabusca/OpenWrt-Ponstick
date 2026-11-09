@@ -380,8 +380,8 @@ static void t_xp_get_precheck(void)
 	expect(xp_ext(&ctx, &mib, 0xa2, OMCI_ACT_GET, 268, 1, c, 1, rsp, &r) == 0 && r.content_len == 1 &&
 	       r.content[0] == OMCI_MR_PROC_ERR, "xp get: a 1-byte extended Get -> 1, length 1");
 	/* a table attribute outside the session's OMCC version is invalid like an absent one: 310 attr 7 (mask 0x300) at the
-	 * launch default (bit 0x80) -> 1 (attr 6, stock2's own example, answers the empty table since TASKS #672 —
-	 * OMCID-FIX(me310 a6 empty table), omcid_test_mcast.c t_mc_310) */
+	 * launch default (bit 0x80) -> 1 (attr 6, stock2's own example, is valid at every version since W1060 —
+	 * OMCID-FIX(me310 a6 at any omcc), omcid_test_mcast.c t_mc_310) */
 	{
 		(void)mib_me_create(&mib, 310, 0x0102, NULL);
 		set_be16(c, 0x0200);

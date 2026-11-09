@@ -5,7 +5,8 @@
  * Every expected value is stated by hand beside the case (never computed by the code under test): the status texts the door
  * prints for each part (the S25FL128S text is the spare's own, r650 2026-10-13; the W25Q128 and unknown-part texts are the
  * patch's format strings filled in), the unique ID, /proc/mounts, /proc/mtd, the scan plan on the image0-booted layout, the
- * scan's accounting (counts, partitions, runs, events, unreadable units, truncation), the exit code, the rendered document.
+ * scan's accounting (counts, partitions, runs, events, unreadable units, truncation), the exit code, the rendered document;
+ * W1129: the Macronix c22018 texts and the SFDP spaces its datasheets publish (transcribed beside each case, page cited).
  */
 #include "fh.h"
 #include "omng_status.h"
@@ -289,10 +290,10 @@ static void t_render(void)
 	fh_render(&sb, &r);
 	expect(sb_ok(&sb) && has(doc, "{\"version\":1,\"available\":true,\"reason\":null,\"supported\":true,\"part\":\"s25fl128s1\","
 					 "\"jedec\":\"0120184d0180\",\"sysfs_part\":\"s25fl128s1\",\"part_match\":true,") &&
-	       has(doc, "\"registers\":{\"sr1\":0,\"sr2\":0,\"sr3\":null,\"cr1\":2}") &&
+	       has(doc, "\"registers\":{\"sr1\":0,\"sr2\":0,\"sr3\":null,\"cr1\":2,\"scur\":null}") &&
 	       has(doc, "\"err_latch\":{\"supported\":true,\"p_err\":false,\"e_err\":false,\"reason\":null}") &&
 	       has(doc, "\"ecc\":{\"supported\":true,\"reason\":null}") &&
-	       has(doc, "\"unique_id\":\"0123456789abcdef0123456789abcdef\",\"unique_id_bits\":128,\"scan\":null,\"errors\":[]"),
+	       has(doc, "\"unique_id\":\"0123456789abcdef0123456789abcdef\",\"unique_id_bits\":128,\"sfdp\":null,\"scan\":null,\"errors\":[]"),
 	       "fh:render.spare");
 	/* the W25Q128: unsupported with the door's reasons, the latches null */
 	fh_parse_status(ST_W25, &r.st);
@@ -301,7 +302,7 @@ static void t_render(void)
 	sb_init(&sb, doc, sizeof doc);
 	fh_render(&sb, &r);
 	expect(sb_ok(&sb) && has(doc, "\"supported\":false") && has(doc, "\"part_match\":false") &&
-	       has(doc, "\"registers\":{\"sr1\":0,\"sr2\":2,\"sr3\":96,\"cr1\":null}") &&
+	       has(doc, "\"registers\":{\"sr1\":0,\"sr2\":2,\"sr3\":96,\"cr1\":null,\"scur\":null}") &&
 	       has(doc, "\"err_latch\":{\"supported\":false,\"p_err\":null,\"e_err\":null,\"reason\":\"no program/erase error latch on this part\"}") &&
 	       has(doc, "\"ecc\":{\"supported\":false,\"reason\":\"no internal ECC on this part\"}") &&
 	       has(doc, "\"errors\":[\"part_mismatch\"]"), "fh:render.w25");
@@ -348,8 +349,139 @@ static void t_render(void)
 	       has(doc, "error latches   : P_ERR 0  E_ERR 0") && has(doc, "internal ECC    : supported"), "fh:render.text");
 }
 
+/* ---- W1129: Macronix c22018 — the door's texts (patch 918's format strings filled in) and the SFDP spaces the datasheets
+ * publish, transcribed byte for byte where the decoder reads them (every other byte 0xFF) ---- */
+static const char ST_MX[] = "part mx25l128xx\njedec c22018\nsr1 0x40\nscur 0xbf\nsfdp present\nerr_latch p_err=1 e_err=0\n"
+			    "ecc unsupported (no internal ECC on this part)\n";
+static const char ST_MX05[] = "part mx25l128xx\njedec c22018\nsr1 0x00\nscur 0x60\nsfdp absent\n"
+			      "err_latch unsupported (no SFDP: MX25L12805D, no fail flags)\n"
+			      "ecc unsupported (no internal ECC on this part)\n";
+
+/* put len bytes at off */
+static void put(u8 *b, u32 off, const u8 *v, u32 len)
+{
+	memcpy(b + off, v, len);
+}
+
+/* an SFDP space with the JEDEC header + basic table (9 or 16 DWORDs at 0x30) and the Macronix table */
+static void sfdp_e(u8 *b, u8 dword1_b2, u8 dword5_b0, u16 mx_dw2)
+{
+	/* MX25L12835E rev 1.3 p. 64 Table 9: "SFDP", rev 1.0, NPH 01h; JEDEC header: rev 1.0, 09h DWORDs at 30h;
+	 * Macronix header: id C2h, rev 1.0, 04h DWORDs at 60h */
+	static const u8 hdr[24] = {0x53, 0x46, 0x44, 0x50, 0x00, 0x01, 0x01, 0xFF, 0x00, 0x00, 0x01, 0x09, 0x30, 0x00, 0x00, 0xFF,
+				   0xC2, 0x00, 0x01, 0x04, 0x60, 0x00, 0x00, 0xFF};
+	/* Table 10 p. 65-66: 30h E5, 31h 20 (4 KiB erase 20h), 32h = the fast-read bits, 33h FF; 34h-37h 07FFFFFFh; 38h 44h,
+	 * 39h EBh, 3Ah 08h, 3Bh 6Bh; 3Ch 08h, 3Dh 3Bh, 3Eh 04h, 3Fh BBh; 40h = 2-2-2 / 4-4-4 */
+	const u8 bfpt[20] = {0xE5, 0x20, dword1_b2, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x44, 0xEB, 0x08, 0x6B, 0x08, 0x3B, 0x04, 0xBB,
+			     dword5_b0, 0xFF, 0xFF, 0xFF};
+	/* Table 11 p. 67: 60h-63h VCC 3600h / 2700h; 64h-65h the feature word (bits 12/13 = program / erase suspend) */
+	const u8 mx[8] = {0x00, 0x36, 0x00, 0x27, (u8)mx_dw2, (u8)(mx_dw2 >> 8), 0x77, 0x64};
+	memset(b, 0xFF, FH_SFDP_LEN);
+	put(b, 0, hdr, sizeof hdr);
+	put(b, 0x30, bfpt, sizeof bfpt);
+	put(b, 0x60, mx, sizeof mx);
+}
+
+static void t_mx(void)
+{
+	struct fh_status s;
+	static struct fh_run r;
+	static u8 b[FH_SFDP_LEN];
+	struct fh_sfdp f;
+	strbuf sb;
+
+	/* the status texts */
+	expect(fh_parse_status(ST_MX, &s) == 0 && s.part_known && str_eq(s.part, "mx25l128xx") && str_eq(s.jedec, "c22018") &&
+	       s.unknown_keys == 0, "fh:mx.status.ok");
+	expect(s.sr1 == 0x40 && s.scur == 0xbf && s.sr2 == -1 && s.cr1 == -1 && s.sfdp == 1, "fh:mx.status.regs");
+	expect(s.latch_supported && s.p_err == 1 && s.e_err == 0 && !s.ecc_supported, "fh:mx.status.latch");
+	expect(fh_parse_status(ST_MX05, &s) == 0 && s.sfdp == 0 && s.scur == 0x60 && !s.latch_supported && s.p_err == -1 &&
+	       str_eq(s.latch_reason, "no SFDP: MX25L12805D, no fail flags"), "fh:mx.status.05d");
+	expect(fh_parse_status(ST_SPARE, &s) == 0 && s.sfdp == -1 && s.scur == -1, "fh:mx.status.not_mx");
+	expect(fh_parse_status("part mx25l128xx\njedec c22018\nsfdp maybe\nerr_latch p_err=0 e_err=0\necc supported\n", &s) == -1,
+	       "fh:mx.status.sfdp_value");
+	expect(fh_parse_status("part mx25l128xx\njedec c22018\nscur 0x1ff\nerr_latch p_err=0 e_err=0\necc supported\n", &s) == -1,
+	       "fh:mx.status.scur_range");
+
+	/* the published SFDP spaces: each one is told apart */
+	sfdp_e(b, 0xF1, 0xEE, 0xC99F);                       /* MX25L12835E pp. 64-67: F1h, EEh, suspend 0/0 (C99Fh) */
+	expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && f.signature && f.major == 1 && f.minor == 0 && f.nhdr == 2 &&
+	       f.ndec == 2 && f.bfpt_dwords == 9 && f.r112 == 1 && f.r122 == 1 && f.r144 == 1 && f.r114 == 1 && f.r222 == 0 &&
+	       f.r444 == 0 && f.op114 == 0x6B && f.dummy114 == 8 && f.qer == -1 && !f.has_4bait && f.mx_suspend == 0,
+	       "fh:sfdp.35e.fields");
+	expect(f.match && str_eq(f.match, "MX25L12835E"), "fh:sfdp.35e.match");
+	sfdp_e(b, 0xC1, 0xEE, 0xC99F);                       /* MX25L12836E pp. 37-39: C1h (no 1-2-2, no 1-4-4) */
+	expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && f.match && str_eq(f.match, "MX25L12836E"), "fh:sfdp.36e.match");
+	sfdp_e(b, 0xB8, 0xEE, 0xC99F);                       /* MX25L12845E pp. 38-40: B8h (no 1-1-2, no 1-1-4) */
+	expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && f.r112 == 0 && f.r114 == 0 && f.op114 == -1 && f.match &&
+	       str_eq(f.match, "MX25L12845E"), "fh:sfdp.45e.match");
+	sfdp_e(b, 0xF1, 0xFE, 0xF99F);                       /* MX25L12873F pp. 77-80: F1h, FEh (4-4-4), suspend 1/1 */
+	expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && f.r444 == 1 && f.mx_suspend == 1 && f.match &&
+	       str_eq(f.match, "MX25L12873F"), "fh:sfdp.73f.match");
+	sfdp_e(b, 0xF1, 0xFE, 0xC99F);                       /* a shape no datasheet publishes (73F bits, E-part suspend) */
+	expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && f.signature && f.match == NULL, "fh:sfdp.unpublished");
+	/* MX25L12845G pp. 83-94: rev 1.6, NPH 02h; JEDEC 1.6 16 DWORDs at 30h; Macronix 1.0 4 DWORDs at 110h; 4BAIT 84h 1.0 2 at C0h;
+	 * 32h F9h, 40h FEh, 6Ah 29h (QER 010b = SR1 bit 6); 114h-115h F99Dh */
+	{
+		static const u8 hdr[32] = {0x53, 0x46, 0x44, 0x50, 0x06, 0x01, 0x02, 0xFF, 0x00, 0x06, 0x01, 0x10, 0x30, 0x00, 0x00,
+					   0xFF, 0xC2, 0x00, 0x01, 0x04, 0x10, 0x01, 0x00, 0xFF, 0x84, 0x00, 0x01, 0x02, 0xC0, 0x00,
+					   0x00, 0xFF};
+		static const u8 bfpt[20] = {0xE5, 0x20, 0xF9, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x44, 0xEB, 0x08, 0x6B, 0x08, 0x3B, 0x04,
+					    0xBB, 0xFE, 0xFF, 0xFF, 0xFF};
+		static const u8 qer[4] = {0xFF, 0xFF, 0x29, 0xFF};      /* DWORD15 = 68h-6Bh */
+		static const u8 mx[8] = {0x00, 0x36, 0x00, 0x27, 0x9D, 0xF9, 0xC0, 0x64};
+		memset(b, 0xFF, sizeof b);
+		put(b, 0, hdr, sizeof hdr);
+		put(b, 0x30, bfpt, sizeof bfpt);
+		put(b, 0x68, qer, sizeof qer);
+		put(b, 0x110, mx, sizeof mx);
+		expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && f.major == 1 && f.minor == 6 && f.nhdr == 3 && f.bfpt_dwords == 16 &&
+		       f.has_4bait && f.qer == 2 && f.r114 == 1 && f.op114 == 0x6B && f.mx_suspend == 1, "fh:sfdp.45g.fields");
+		expect(f.match && str_eq(f.match, "MX25L12845G"), "fh:sfdp.45g.match");
+		/* the 45G read short: the Macronix table outside the bytes is not read, so no match (never a guess) */
+		expect(fh_sfdp_decode(b, 0x100, &f) == 0 && f.mx_suspend == -1 && f.match == NULL, "fh:sfdp.short");
+	}
+	/* no SFDP: the MX25L12805D's idle bus, high or low */
+	memset(b, 0xFF, sizeof b);
+	expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && !f.signature && f.match == NULL && f.bfpt_dwords == -1, "fh:sfdp.ff");
+	memset(b, 0x00, sizeof b);
+	expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && !f.signature, "fh:sfdp.00");
+	expect(fh_sfdp_decode(b, 7, &f) == -1, "fh:sfdp.tiny");
+	/* a header pointing past the bytes: the table is skipped, the decode survives */
+	sfdp_e(b, 0xF1, 0xEE, 0xC99F);
+	b[12] = 0xF0;
+	b[13] = 0x01;                                        /* the JEDEC table at 1F0h, 36 bytes: past 512 */
+	expect(fh_sfdp_decode(b, FH_SFDP_LEN, &f) == 0 && f.bfpt_dwords == -1 && f.r112 == -1 && f.match == NULL, "fh:sfdp.outside");
+
+	/* the exit code and the document */
+	memset(&r, 0, sizeof r);
+	r.available = r.status_read = true;
+	fh_parse_status(ST_MX, &r.st);
+	expect(fh_exit_code(&r) == 1, "fh:mx.exit");                       /* no internal ECC: like the W25Q128 */
+	sfdp_e(r.sfdp_raw, 0xF1, 0xEE, 0xC99F);
+	r.sfdp_len = 16;
+	r.sfdp_read = true;
+	fh_sfdp_decode(r.sfdp_raw, FH_SFDP_LEN, &r.sfdp);
+	sb_init(&sb, doc, sizeof doc);
+	fh_render(&sb, &r);
+	expect(sb_ok(&sb) && has(doc, "\"registers\":{\"sr1\":64,\"sr2\":null,\"sr3\":null,\"cr1\":null,\"scur\":191}") &&
+	       has(doc, "\"err_latch\":{\"supported\":true,\"p_err\":true,\"e_err\":false,\"reason\":null}") &&
+	       has(doc, "\"sfdp\":{\"present\":true,\"revision\":\"1.0\",\"headers\":2,\"tables\":[{\"id\":65280,\"revision\":\"1.0\","
+			"\"dwords\":9,\"ptr\":48},{\"id\":65474,\"revision\":\"1.0\",\"dwords\":4,\"ptr\":96}],\"bfpt_dwords\":9,"
+			"\"read_1_1_2\":true,\"read_1_2_2\":true,\"read_1_1_4\":true,\"read_1_4_4\":true,\"read_4_4_4\":false,"
+			"\"op_1_1_4\":107,\"dummy_1_1_4\":8,\"qer\":null,\"four_byte_table\":false,\"suspend\":false,"
+			"\"published_match\":\"MX25L12835E\",\"bytes\":\"53464450 000101ff 00000109 300000ff\"}"),
+	       "fh:mx.render");
+	sb_init(&sb, doc, sizeof doc);
+	fh_render_text(&sb, &r);
+	expect(sb_ok(&sb) && has(doc, "registers       :  sr1 0x40  scur 0xbf") &&
+	       has(doc, "SFDP            : revision 1.0, 2 table(s), basic table 9 DWORDs; the published table of MX25L12835E") &&
+	       has(doc, "error latches   : P_ERR 1  E_ERR 0"), "fh:mx.text");
+}
+
 int main(void)
 {
+	t_mx();
 	t_status();
 	t_uid();
 	t_misc();

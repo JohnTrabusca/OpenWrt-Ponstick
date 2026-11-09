@@ -15,15 +15,16 @@
 # Every text here is read by an AI agent with NO project knowledge: plain words, no task / spec references (gate 2kp).
 
 @preamble
-omng agent: API for an AI agent on this GPON ONT SFP module (Huawei MA5671A, Peter-Pon OpenWrt firmware). Text = records; each topic opens with L: (its legend; "-" = none/absent).
-RULE: change the module ONLY via `omng agent try` (a trial: reverts by itself unless `omng agent confirm`); one-way doors need --accept-one-way=DOOR and the user's yes; a 3rd re-registration in 24 h needs --i-understand (= you asked the user).
+omng agent: API for an AI agent on this GPON ONT SFP module (a Lantiq FALC ON stick, Peter-Pon OpenWrt firmware; which board: help about). Text = records; each topic opens with L: (its legend; "-" = none/absent).
+RULE: change the module ONLY via `omng agent try` (a trial: reverts by itself unless `omng agent confirm`). A refusal that needs the owner's consent (rc 3: a one-way door, a re-registration limit) says what to ask the owner, the sentence to tell them, then the flag: pass it only after the owner agrees.
 Read topics: omng agent help TOPIC[,TOPIC...] (--all = all; --json). HTTP: omci.agent help {"args":["TOPIC"]}. Index (L: topic bytes scope):
 
 @topic start | the first calls and the last ones (workflow)
 L: n step cmd why
 1 omng agent status | API on? open experiment? attempts today; login = the HTTP login, its idle switch-off; reach = which interfaces reach the module. Answers while OFF (rc 0, says OFF); every other verb then rc 5: ask the user to switch it on (LuCI PON Logger page, or uci set omci_agent.main.enabled=1; uci commit omci_agent; /etc/init.d/omci_agent reload). Never switch it on yourself.
 2 omng agent state | one snapshot: PLOAM state, omcid + MIB, OLT maker, services, logger, memory
-3 omng agent events --since 0 | this boot's timeline, oldest first; keep `cursor`, pass it back; --wait 20 = long-poll
+3 omng agent events --since 0 | this boot's timeline, oldest first; keep `cursor`, pass it back; --wait 20 = long-poll; lost[] = what its sources no longer hold
+3b omng agent live | the minute history (24 h): traffic, light, PON state, errors, alarms; --from-ms T for a moment (help verbs)
 4 omng agent history | earlier experiments + outcome (open one last, OPEN). Never repeat a failed attempt.
 5 omng agent inspect -- omci_assist --json | the Connection assistant's diagnosis (codes: help assist); `omng agent run -- omci_assist apply ID` applies a finding's fix (prefer it to a hand-made change)
 6 [diagnose] | symptom -> reads -> meaning
@@ -39,6 +40,7 @@ never send the user elsewhere for an answer | this module replaces the operator'
 @topic about | what the module is: two sides, five stages, who does what
 L: k v
 what GPON ONT on an SFP stick (Lantiq FALC-ON SoC, MIPS 34Kc, 64 MB RAM, 16 MB SPI flash, 2 firmware slots image0/image1); replaces the operator's ONT; Linux (OpenWrt)
+board one image runs on several FALC ON sticks (Huawei MA5671A, Nokia G-010S-P, FS GPON-ONU-34-20BI, ...); which one: inspect -- stick_id --json (board.name; help doc.stick_id)
 side.pon fibre to the operator's OLT (1490 nm down, 1310 nm up laser)
 side.host the router's SFP cage = the LAN you reach the module on (address: LuCI / network.lct.ipaddr); break it and you lose the module: use --heartbeat
 stage.1 light: the fibre carries signal (pon.los false, pon.rx_dbm about -8..-27)
@@ -46,8 +48,8 @@ stage.2 registration: PLOAM states O1..O7 (help terms); O5 = registered and work
 stage.3 OMCI: the OLT reads the module's identity (ONU-G, ONU2-G, software image) and writes its MIB (managed entities)
 stage.4 services: omcid compiles the OLT's MIB into the Service Map (GEM ports, T-CONTs, VLAN rules, the router point) and programs the packet engine
 stage.5 traffic: frames pass between fibre and router
-d.omcid OMCI daemon: answers the OLT, owns the MIB (template /etc/mibs, OLT edits), writes omcid.json, omci_stats.json, service_map.json, olt_requests.json, the OMCI recording omci.log; ubus object omcid
-d.omci_ngd status daemon: ngd.json, events.json (PLOAM/alarm/link/optic rings), live_now.json (live sampler), sfp_i2c.json (its EEPROM module); ubus object omci_ngd
+d.omcid OMCI daemon: answers the OLT, owns the MIB (template /etc/mibs, OLT edits), writes omcid.json, omci_stats.json, service_map.json, tv.json, olt_requests.json, the OMCI recording omci.log; ubus object omcid
+d.omci_ngd status daemon: ngd.json (doc:omci_ngd), events.json (doc:ngd_events: PLOAM state / message, alarm, link, optic rings), drops.json (doc:drops: a record frozen at every exit from O5 and every host-link drop), live_now.json (doc:live, the newest 1-s sample while a LuCI page watches) and the minute history (omng agent live), sfp_i2c.json (its EEPROM module); ubus object omci_ngd
 d.monitor line watchdog: LOS, laser TX check, reboot policy; monitor.json
 d.config_onu applies settings (LuCI Save & Apply, uci commit triggers) and runs the bring-up (config_onu boot); boot.json
 d.omci_assist the Connection assistant: diagnosis + one-call fixes (help assist)
@@ -56,6 +58,10 @@ d.sfp_i2c the SFP EEPROM (SFF-8472 A0h/A2h) the router reads, emulated by the So
 store.uci /etc/config/{gpon,sfp_eeprom,network,omci_agent,pon_watch,...}: settings (help keys)
 store.env U-Boot environment (fw_printenv): boot settings, the laser calibration goi_config (unique per module), credential anchors nSerial/nPassword
 store.run /var/run/omci-ng/*.json: status documents, RAM, die at reboot (help docs)
+reach status.reach = where ssh (22) and the web / HTTP door (80, 443) are accepted, per interface, off the LIVE firewall (source live: the kernel's ruleset, nft -j list ruleset, every input filter chain evaluated for a new TCP connection; firewall on|not-loaded) — source configuration only when the live ruleset cannot be read (the configuration fw4 loads: firewall on|disabled|unreadable); each port open|some sources (an accept behind a condition: a source address, a family)|closed; configuration_differs = the configuration would make another port open or closed (it applies at the firewall's next reload); null: no network configuration; the PON side (host, mgmt) is never meant to reach it
+services state services.list = one row per service of omcid's Service Map: delivered yes|no|unknown + why (the set-up's, not the frames': a TV row says traffic seen|not_seen|unknown = TV frames counted passing the module to the router, null elsewhere; doc:service_map adds per service: purpose internet|tv|voice|management, decision, reason when not delivered, router.vid = what the router sends, delivery{choice,by,olt_vid} = how it reaches the router and whose choice that is, ip_host{} when the OLT ends it at the module's own IP host); every service the OLT sets up goes to the router (as the OLT set up the router's port, else as the operator sends it; the owner may change it); what stays on the module says why (reason needs_uni|needs_phone|needs_rf|module_ip_host, ip_host.kept); vlans = the router VID <-> OLT VID pairs it carries (a number, any, untagged; router null = not towards the router), dir both|up|down; gems = its GEM ports, each with its T-CONT's Alloc-ID (null: none). Tie a VLAN to a GEM port only through its row (a multicast row may name the same T-CONT); router_point = the module's port the router's LAN is on, source plan (the OLT's own port there) | routed (the OLT put its services on a port the module lacks: carried through this one) | module (no service on a UNI-side port yet), held true = kept because traffic passed, plan[] = the OLT's UNI-side ports with their services (uni_type / veip_layout only shape what the OLT sees); cut true = rows / pairs left out (get doc:service_map has all, with the pcp / ethertype filters)
+rules none: there is no rules engine and no rule file is read. The rule files and settings an older firmware left (/etc/omci-ng/rules.d, /etc/config/omci_rules) are removed at the first start after the upgrade or a restore, each removal in the system log; what omcid answers the OLT comes from the persona library (/usr/share/omci-ng/personas.json + the overlay, try persona:), omcid's default policy, the MIB template and the gpon settings (help keys): by default the module answers as the device the identity names (gpon.onu.persona chooses another, or generic: none), else the stock ONT of the serial's maker, a request it cannot carry out answered done and kept (doc:omcid persona)
+lang LuCI ships in English; another language is one package, luci-i18n-peterpon-LANG, the user installs in LuCI System > Software > Upload Package (an upgrade drops it). get uci:luci.main.lang = LuCI's language; try uci:luci.main.lang=LANG switches among installed ones; run -- apk add FILE | apk del luci-i18n-peterpon-LANG (recorded, not a trial; FILE must be on the module)
 cli omng = one program, every tool an applet (`omng` alone lists them); each takes --help; the read-only ones: help inspect (run them with omng agent inspect -- PROGRAM ARGS)
 
 @topic inspect | read-only programs (beyond get): what each shows, its arguments; run with omng agent inspect
@@ -73,7 +79,7 @@ L: PROGRAM ARGS | shows. Run: omng agent inspect -- PROGRAM ARGS (HTTP: omci.age
 @read us_grant omng | [--window=u] [--no-split] | the upstream the OLT really grants (measure during an upload; JSON)
 @read mgmt_probe omng | [--window=u] [--vlan=u] [--json] | does the management-VLAN IP host work; if not, the OLT or the DHCP server
 @read goi_decode omng | | the laser calibration explained (JSON)
-@read flash_health omng | [--json] [--scan=e:none|linux|all] | flash part, bit-rot, unique id (personal)
+@read flash_health omng | [--json] [--scan=e:none|linux|all] | flash part, bit-rot, program / erase failure flags, unique id (personal); on a Macronix part its security register and SFDP tables (doc.flash_health)
 @read slot_inspect omng | [--slot=e:0|1] <mtd> | what a firmware slot holds (kernel, rootfs, release)
 @read uboot_inspect omng | | boot loader build, built-in vs in-use settings (JSON)
 @read stick_id omng | [--json] | which stick: board, flash, images
@@ -100,36 +106,48 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
  rc 0 2 6
  c status usage internal
  out version enabled http guide_path login{user,ready,idle_off_s,off_in_s} reach{source,firewall,reachable_from,interfaces[]{interface,device,zone,ssh,http,https},configuration_differs} open{id,state,revert_in_s,verdict,changes_n,across_reboot,keep_if_held} timer attempts_24h journal{bytes,entries} history[]
- fx none; answers while the API is off; history[] = the last 10 history entries (help docs: doc.agent history[]); login.off_in_s = seconds until the idle switch-off (null: not counting); the token is never in it; reach = where ssh (22) and the web / HTTP door (80, 443) are accepted, per interface, off the LIVE firewall (source live: the kernel's ruleset, nft -j list ruleset, every input filter chain evaluated for a new TCP connection; firewall on|not-loaded) — source configuration only when the live ruleset cannot be read (the configuration fw4 loads: firewall on|disabled|unreadable); each port open|some sources (an accept behind a condition: a source address, a family)|closed; configuration_differs = the configuration would make another port open or closed (it applies at the firewall's next reload); null: no network configuration; the PON side (host, mgmt) is never meant to reach it
+ fx none; answers while the API is off; history[] = the last 10 history entries (help docs: doc.agent history[]); login.off_in_s = seconds until the idle switch-off (null: not counting); the token is never in it; reach: help about (reach)
 @verb state r c
  a -
  do one snapshot from the status documents (no driver call); an absent / other-boot document reads null
  o --full f - also documents[]: the names under /var/run/omci-ng
  rc 0 2 5 6
  c state usage off internal
- out unit{revision,slot,uptime_s,boot} pon{ploam,previous,since_s,los,o5_losses,rx_dbm} omcid{running,pid,document,start,omcc_version,mib{template,loaded,error,gen,mes,resets_olt,last_reset},olt{vendor,known},reregistrations} services{router_point,conflicts,map} assistant{report} logger{running,consent,pack_age_s} memory{avail_kb} agent{enabled,open} documents[]
- fx none. pon.ploam 0-7 (O-state); pon.rx_dbm dBm 1 decimal; omcid.document current|stale|null; uptime_s/since_s/pack_age_s seconds
+ out unit{revision,slot,uptime_s,boot} pon{ploam,previous,since_s,los,o5_losses,rx_dbm,rx_source} omcid{running,pid,document,start,omcc_version,mib{template,loaded,error,gen,mes,resets_olt,last_reset},olt{vendor,known},reregistrations} services{document,router_point,conflicts,list[]{id,role,delivered,why,vlans[]{router,olt,dir},gems[]{gem,alloc_id,dir}},cut,map} assistant{report} logger{running,consent,pack_age_s} memory{avail_kb} agent{enabled,open} documents[]
+ fx none. pon.ploam 0-7 (O-state); pon.rx_dbm dBm 1 decimal, rx_source sfp_i2c (the EEPROM's DDM reading) | monitor (the driver's raw RSSI) — the Connection assistant's own source and rule; omcid.document / services.document current|stale|null; omcid.omcc_version = the OMCI version omcid runs, which is not always what the OLT reads (get doc:omcid omcc_version.presented: a Huawei serial presents 133 with the option empty); uptime_s/since_s/pack_age_s seconds; services.list: help about (services)
 @verb events r c
  a -
  do one timeline of this boot (help events), oldest first, after the cursor
  o --since s 0 a cursor this verb returned ("BOOT8.T_MS.K"), or 0 = this boot's start; another boot's cursor = from the start, boot_changed true
  o --wait u:0-25 0 seconds to wait for an event newer than the cursor (long-poll); empty list at the bound
- o --kinds e:boot|ploam|alarm|link|optic|mib_reset|mib_upload|refused|omcid_start|agent all comma list of kinds
- o --max u:1-1000 200 events per call; more=true: call again with the returned cursor
+ o --kinds e:boot|ploam|ploam_msg|alarm|link|optic|drop|mib_reset|mib_upload|refused|omcid_start|agent all comma list of kinds
+ o --max u:1-1000 200 events per call; more=true (or a full reply): call again with the returned cursor
  rc 0 2 5 6
  c events usage off internal
- out boot boot_changed lost[] events[] cursor more count
- fx none. lost[] = rings that dropped entries newer than your cursor (read state)
+ out boot boot_changed lost[]{kind,source,dropped,from_t_ms} events[] cursor more count
+ fx none. lost[]: per asked kind, what its source no longer holds in your window (help events)
 @verb trace r c
  a -
  do omcid's OMCI recording (both directions), decoded
  o --since u:0- - records with seq above this (a next_seq this verb returned)
- o --last u:1- 50 the newest N records (default when --since is absent)
+ o --last u:1- 50 the newest N records (the default start)
+ o --from-ms s - from this moment of this boot, ms (events' t_ms axis); instead of --since / --last
  o --wait u:0-25 0 seconds to wait for a record newer than --since
  rc 0 2 5 6 7
  c trace usage off no-recording internal
- out recording{enabled,written,held} records[]{seq,clock_s,mono_ms,origin,dir,len,truncated,secret,masked,extended,changed,sent,injected_answer,tci,type,type_name,ar,ak,dev,class,class_name,inst,uploaded,result,result_name,mask,upload_commands,attrs,hex,secret_mask} next_seq
- fx none. no-recording (rc 7): omcid not running or gpon.onu.omci_record off. clock_s = monotonic s, mono_ms = the same moment in ms (the axis of events t_ms); origin = who made the message: olt (it came down), onu (omcid's own: an answer, an alarm, an AVC), injected (a test's); dir down=OLT->ONU up=ONU->OLT; type/result: help terms
+ out recording{enabled,written,held} records[]{seq,clock_s,mono_ms,wall,origin,dir,len,truncated,secret,masked,extended,changed,sent,injected_answer,tci,type,type_name,ar,ak,dev,class,class_name,inst,uploaded,result,result_name,mask,upload_commands,attrs,hex,secret_mask} next_seq more count
+ fx none. no-recording (rc 7): omcid not running or gpon.onu.omci_record off. A reply stops at ~380 KB: more true = call again with --since next_seq. held = what the recording still has. clock_s = monotonic s, mono_ms = the same moment in ms (events' t_ms axis); origin = who made the message: olt (it came down), onu (omcid's own: an answer, an alarm, an AVC), injected (a test's); dir down=OLT->ONU up=ONU->OLT; type/result: help terms
+@verb live r c
+ a -
+ do the minute history, 24 h: traffic (uni.*, gem.*), light (optic.rx_nw, pon.los), PON state, GTC errors, alarms (alarm.*), CPU, memory (every metric: help doc.live_slow)
+ o --since u:0- - samples with seq above this (a next_seq this verb returned)
+ o --last u:1-1440 60 the newest N samples
+ o --from-ms s - from this moment of this boot, ms; instead of --since / --last
+ o --metrics s - comma list of names or prefixes ending in . (uni.,alarm.); default all
+ rc 0 2 5 6 7
+ c live usage off no-sampler internal
+ out source newest_seq samples seq[] t_ms[] wall[] m next_seq more
+ fx none (it never starts the 1-s sampling a page starts). Sample i = seq[i] t_ms[i] wall[i] m[NAME][i], oldest first (null: not measured). more: --since next_seq. no-sampler: omci_ngd not running
 @verb get r c
  a TARGET...
  do one row per target (help targets); credentials read in clear
@@ -137,7 +155,7 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
  o --reveal f - accepted, no effect (values are always in clear)
  rc 0 2 3 5 6
  c get usage needs-ack refused off internal
- out values[]{target,ok,exists,value,error,needs,known,secret,key,note,age_s,writer_running,rc,reader}
+ out values[]{target,ok,exists,value,error,needs,known,secret,key,note,age_s,writer_running,sample_age_s,rc,reader}
  fx none unless --read-clears; worst row wins: usage > needs-ack > refused
 @verb history r c
  a -
@@ -165,7 +183,7 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
  o --wait u:0-120 12 seconds to wait for the logger's new pack (over HTTP keep it <= 12)
  rc 0 2 5 6
  c issue usage off internal
- out kind title labels[] body attach{path,bytes,fresh,age_s,consent} attach_note submit{url,how}
+ out kind title labels[] body attach{path,bytes,sha256,fresh,age_s,consent} attach_note submit{url,how}
  fx the logger (pon_watch) packs /tmp/pon_report.tgz, only when it runs without personal data; runs omci_assist --json (bug)
 @verb inspect r c
  a -- PROGRAM ARGS...
@@ -173,11 +191,11 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
  o --timeout u:1-25 20 seconds before the program is stopped
  rc 0 2 5 6
  c inspect usage off failed internal
- out program argv[] exit timed_out duration_ms truncated stdout stderr_tail
- fx whatever the program reads (each is read-only: help inspect); rc 0 even when the program failed: read exit (-1 when it was stopped at --timeout: timed_out true); stdout = its whole output up to 192 KiB (truncated true beyond); stderr_tail = its last 2 KiB
+ out program argv[] exit timed_out duration_ms truncated stdout stdout_json stderr_tail
+ fx whatever the program reads (each is read-only: help inspect); rc 0 even when the program failed: read exit (-1 when it was stopped at --timeout: timed_out true); stdout = its whole output up to 192 KiB (truncated true beyond); stdout_json = stdout parsed (use it, not stdout) when whole and one JSON object / array, else null; stderr_tail = its last 2 KiB
 @verb try w u
  a CHANGE...
- do a trial: old values saved, changes applied in order (undone in reverse); reverts by itself (help safety) unless confirm. CHANGE: uci:CFG.SEC.OPT=V, uci:CFG.SEC.OPT= (delete), uci:CFG.SEC.LIST+=V / -=V, env:NAME=V, env:NAME= (unset), service:NAME=running|stopped (help targets)
+ do a trial: old values saved, changes applied in order (undone in reverse); reverts by itself (help safety) unless confirm. CHANGE: uci:CFG.SEC.OPT=V, uci:CFG.SEC.OPT= (delete), uci:CFG.SEC.LIST+=V / -=V, env:NAME=V, env:NAME= (unset), service:NAME=running|stopped, persona:FILE (the persona overlay, checked by omcid first) / persona: (removed) (help targets)
  o --dry-run f - show old values, effect, side effects (also), doors, refusals; write nothing; never rc 3: needs[] lists the flags the real call would need (--accept-one-way=DOOR, --i-understand)
  o --revert-after u:1-cfg:max_revert_after cfg:revert_after seconds until it reverts (default 300, at most 3600)
  o --permanent f - no trial: kept at once (still revertible later: revert EID); not with --revert-after/--keep-if-held/--heartbeat
@@ -186,12 +204,12 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
  o --heartbeat u:1-cfg:max_revert_after - revert if no omng agent call for this many seconds (use when a change can cut you off)
  o --join s - add these changes to the open experiment EID
  o --note s:200 - why (kept in history as the note: personal, in a report only with the user's consent, never in an issue)
- o --i-understand f - acknowledge a counted re-registration (the 3rd in 24 h): you asked the user
- o --accept-one-way=DOOR e:goi_config - pass the one door a trial can hold (the calibration: env:goi_config, or the import's options uci:gpon.goi.*): you asked the user; what boots and the overlay are never a trial (help safety)
+ o --i-understand f - pass a re-registration limit, once the owner agreed
+ o --accept-one-way=DOOR e:goi_config - pass the one door a trial can hold (the calibration: env:goi_config, or the import's options uci:gpon.goi.*); what boots and the overlay are never a trial (help safety)
  rc 0 2 3 4 5 6 7 8
  c applied dry-run unchanged usage needs-ack attempt-limit busy off refused failed experiment-open nothing-open internal not-installed running
- out id changes[]{target,from,to,effect,owner,olt_visible,door,note,also} trial{revert_in_s,keep_if_held,across_reboot,heartbeat_s} attempts_24h needs_reboot warning revert_costs costs{reregistrations,counted,verdict,host_link,why[]} needs[] errors[]
- fx writes uci (with a config change event: the owner applies it, help keys) / fw_setenv / starts-stops a service; journal on flash; starts the revert timer; a reregister effect or a credential change is a re-registration (counted when the OLT sees it: help safety). changes[] has ONE shape in every reply (dry-run, applied, unchanged, refused, needs-ack); costs (dry-run, applied, needs-ack): reregistrations = how many the OLT will see (the apply, and the automatic revert unless confirmed), counted = they count against the daily limit now, verdict possible|not-possible|unknown (not-possible: no light, the trial ends undecided), host_link null = not known (the option registry does not record it), why[] = the reasons in words
+ out id changes[]{target,from,to,effect,owner,olt_visible,door,note,also} trial{revert_in_s,keep_if_held,across_reboot,heartbeat_s} attempts_24h limit retry_in_s needs_reboot warning revert_costs costs{reregistrations,counted,verdict,host_link,why[]} needs[] ask errors[]
+ fx writes uci (with a config change event: the owner applies it, help keys) / fw_setenv / starts-stops a service; journal on flash; starts the revert timer; a reregister effect or a credential change is a re-registration. changes[] has ONE shape in every reply (dry-run, applied, unchanged, refused, needs-ack); ask (dry-run): the real call's question for the owner; costs (dry-run, applied, needs-ack): reregistrations = how many the OLT will see (the apply, and the automatic revert unless confirmed), counted = they count now (help safety: attempts), verdict possible|not-possible|unknown (not-possible: no light, the trial ends undecided), host_link null = not known, why[] = the reasons in words
 @verb confirm w u
  a [EID]
  do keep the open trial (its old values stay kept: revert EID undoes it later)
@@ -204,10 +222,11 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
  do undo the open experiment now, or a confirmed one / a revertible run by EID (while its old values are kept)
  o --force f - restore also values changed by someone else since the experiment wrote them (person only)
  o --why s - your reason: added to the record's note (personal: in a report only with the user's consent, never in an issue)
- rc 0 2 4 5 6 7 8
- c reverted partly revert-failed usage busy off nothing-open not-revertible no-such-experiment internal failed not-installed running
- out id restored[]{target,from,to} kept[]{target,why} failed[]{target,why} restarted[]
- fx restores old values; partly = a value changed since was kept (changed-since); restarted = programs started again after the restore (omcid, when it ran at the apply and does not now); a value that cannot be read (the boot loader settings unreadable) is never written over: revert-failed, the boot step retries; undoing an OLT-visible change counts as an attempt (never refused). EID not open and not kept: no-such-experiment = never made; not-revertible = closed already, a command / action, or its old values pruned (the error says which)
+ o --i-understand f - pass the cool-down, once the owner agreed
+ rc 0 2 3 4 5 6 7 8
+ c reverted partly revert-failed usage attempt-limit pending busy off nothing-open not-revertible no-such-experiment internal failed not-installed running
+ out id restored[]{target,from,to} kept[]{target,why} failed[]{target,why} restarted[] attempts_24h limit retry_in_s
+ fx restores old values; partly = a value changed since was kept (changed-since); restarted = programs started again after the restore (omcid, when it ran at the apply and does not now); a value that cannot be read (the boot loader settings unreadable) is never written over: revert-failed, the boot step retries; undoing an OLT-visible change is an attempt (help safety: attempts.cooldown). EID not open and not kept: no-such-experiment = never made; not-revertible = closed already, a command / action, or its old values pruned
 @verb extend w u
  a [EID]
  do more time for the open trial
@@ -220,11 +239,11 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
  a reregister|restart:SERVICE|reboot
  do one recorded action, not undoable; reregister = omcid re-registers with the OLT; restart:omcid; reboot = announced reboot (an --across-reboot trial survives it once)
  o --why s - your reason (the record's note: personal; never sent to the reboot record or the log)
- o --i-understand f - acknowledge a counted attempt (reregister, reboot, restart:omcid count)
+ o --i-understand f - pass a re-registration limit, once the owner agreed
  rc 0 2 3 4 5 6 8
  c done failed usage attempt-limit refused busy off internal not-installed running
- out id action attempts_24h warning
- fx restart:omci_agent refused (it runs the revert timer)
+ out id action attempts_24h limit retry_in_s warning
+ fx restart:omci_agent refused (it runs the revert timer); reboot tells the OLT with a PLOAM Dying_Gasp first when the presented device does (doc:omcid persona.dying_gasp); reregister and restart:omcid never send one (the OLT re-admits a quick return sooner without it)
 @verb run w u
  a -- COMMAND ARGS...
  do runs any command (no shell), recorded with its exit and output; a command that rewrites the boot loader settings or the configuration gets what it changed saved first (help safety: run.save), so revert EID undoes it; use try when it can express the change, and inspect for a read (help inspect)
@@ -260,9 +279,10 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
  a revert timer|switch, or keep timer
  do the system's close of the open experiment: run by the revert timer and by off, which execute agent.uc themselves (no omng agent verb and no HTTP method reaches it: who closed an experiment is never a caller's word)
  o --why s - reason (kept in history)
- rc 0 2 4 6 7
- c reverted partly revert-failed kept usage busy nothing-open not-trial internal failed
- out id restored[]{target,from,to} kept[]{target,why} failed[]{target,why} restarted[]
+ o --trigger e:deadline|refused|disabled - the timer's reason
+ rc 0 2 3 4 6 7
+ c reverted partly revert-failed kept usage attempt-limit pending busy nothing-open not-trial internal failed
+ out id restored[]{target,from,to} kept[]{target,why} failed[]{target,why} restarted[] attempts_24h limit retry_in_s
  fx as revert / confirm, closed by timer or switch
 @verb fingerprint s c
  a -
@@ -297,7 +317,8 @@ L: "v NAME KIND IMPL ARGS": KIND r=read w=write(API on; recorded) s=system-only 
 L: rc meaning (every non-zero exit says why on stderr, one line "omng agent: ...")
 @gen exit
 json every --json reply is ONE object: ok (bool), code (str: help verbs c=), rc (int, = the exit code; HTTP adds it too); ok false => error (one plain sentence) and often needs[] (the flags that would pass)
-json.http rc -1 = the program gave no answer; code timeout = a read stopped after 28 s; a write verb is never stopped: rc 8 code running = still running after 25 s, it goes on to its end (never repeat it: status / history --last 1 give its outcome)
+clock state, events, trace, live, get, history and status carry clock: mono_ms (now, ms of this boot: the axis of t_ms, mono_ms, uptime_s x 1000), wall (now, UTC), synced (the kernel's NTP status: false = the clock may be off; it starts at a file's time at boot), tz (the module's time zone, as syslog prints it); a moment T of this boot is wall - (mono_ms - T); events, trace and live give each moment's wall too
+json.http rc -1 = the program gave no answer; code timeout = a read stopped after 28 s; code too-large (rc 6) = the answer was over 512 KiB, more than one HTTP reply carries: its error says what to ask instead (events, trace and live page themselves below it); a write verb is never stopped: rc 8 code running = still running after 25 s, it goes on to its end (never repeat it: status / history --last 1 give its outcome)
 
 @topic targets | what get reads and try writes (TARGET grammar)
 L: target verbs reads/writes
@@ -307,6 +328,8 @@ change.uci named sections only (CFG.SEC.OPT); a section that does not exist is r
 change.env effect uboot (read at the next boot); an ordinary trial (old value saved, restored by the revert or the boot step) unless a door's effect says otherwise (help safety: the door lines): env:goi_config = door goi_config (old value stored and read back before the write); a variable that picks what boots or a value that keeps U-Boot from starting a firmware (bootdelay < 0) = door slot, the reset's marker pp_reset = door wipe: both refused (never a trial: run with the door when the user asks); the boot loader settings unreadable = refused, nothing written; the boot loader page's checker findings on an ordinary change come as its note
 change.derived a change of a UCI option whose owner writes a U-Boot variable (help safety: door.*.uci) brings that variable as a change of its own: derived, not written by the trial, its old value kept and restored by the revert
 change.service effect live; NAME = a procd service or the program one runs (service:omcid = omcid.sh); service:omci_agent=stopped refused (it runs the revert timer)
+change.persona persona:FILE (an absolute path; no =) tests a persona OVERLAY: omcid's own loader checks FILE first (omcid --check-persona: a refused file writes nothing, its reason is the error), it is written as /etc/omci-ng/persona_overlay.json and omcid's reload applies it; effect reregister (the OLT is answered by other rules); persona: alone removes the overlay
+change.persona.format a DELTA over the shipped library /usr/share/omci-ng/personas.json (format 2: devices = stock ONT models, stacks = a maker's OMCI stack chosen by the serial's maker code; every fact with evidence model|maker|provisional): {"format":2,"overlay":true,"devices":[{"name":N,FIELD:VALUE...}],"stacks":[...],"use":{"device":N|null,"stack":N|null},"apply":[N...]} — a field replaces the shipped one (null removes it), a new name adds an entry, use forces the persona in force, apply turns a persona's provisional facts on; get persona: = the overlay and what omcid made of it (applied, error, sha256). use.device "ma5671a_own" = the module's own firmware's answers (strict: an item it lacks answered unknown); only gpon.onu.persona or an overlay chooses it (an overlay's use wins over the option) — an HWTC serial answers as a Huawei ONT
 key.covered gpon.* and sfp_eeprom.default.* : the registry lists every reader; an option of theirs without a row = effect none (nothing reads it)
 
 @topic safety | the trial: what reverts it, verdicts, doors, attempt limit, privacy
@@ -319,17 +342,20 @@ trial.boot a reboot not announced (omng agent do reboot with --across-reboot) re
 trial.signals a write verb is never ended half-done by a signal (TERM, HUP, INT, PIPE: it finishes its journal, its timer and the lock, then exits); only a power cut or SIGKILL stops one mid-way, and the boot step resolves that
 trial.off switching the API off (omci_agent.main.enabled=0 + /etc/init.d/omci_agent reload) reverts the open trial
 trial.independent the timer needs no network, ubus, omcid or agent: it reads the journal on flash, /proc and the driver
-verdict pending the trial runs, no result yet
+verdict pending the trial runs, no result yet (the line has not reached O5 since the apply)
+verdict settling the change's re-registration is still settling: too soon to judge (resets in it are the re-registration's own, never counted)
 verdict held O5 throughout, no OLT MIB reset after the line settled
-verdict better not in O5 at the apply, in O5 now for the better time
+verdict better the line settled and is better than before the change: a reset loop it had stopped or slowed to at most half its rate, or it reached O5 and held it, or a router-side change's requests are answered
+verdict same the line was in a reset loop before the change and still is, at more than half the old rate: the change did not help (its deadline reverts it; never reverted early for it)
 verdict worse a revert reason fired (reverted at once)
 verdict no-signal the PLOAM state cannot be read
 verdict undecided closed before a result
+verdict too-short closed while the change's re-registration was still settling: too short to judge (never worse)
 verdict no-effect closed; no program reads any option it changed (effect none)
 outcome kept | reverted | partly (some values kept: changed-since) | revert-failed (the boot retries) | apply-failed | done (action/run)
 by_close person | timer | boot | switch (who closed it)
-door.how a door is an EFFECT on the module (the door lines above: the calibration, the boot loader, what boots, the overlay), held on EVERY route to it — a U-Boot variable, a value the boot loader checker finds one-way, an option whose owner writes it, a command: needs --accept-one-way=DOOR (rc 3 needs-ack, needs[] names it); ask the user every time and say what can go wrong. A trial door (door.*.trial yes) is never refused once acknowledged; a door that is not a trial is refused by try and passed by run only (the agent API has no slot features: only when the user asks, and is near the module). Every other change is a trial whose old value is saved
-attempts re-registrations (effect reregister, a credential change, do reregister/reboot/restart:omcid, and the undo of such a change) are counted per 24 h with the Connection assistant's fixes; some operators block a line after 3 failed attempts
+door.how a door is an EFFECT on the module (the door lines above: the calibration, the boot loader, what boots, the overlay), held on EVERY route to it — a U-Boot variable, a value the boot loader checker finds one-way, an option whose owner writes it, a command: needs --accept-one-way=DOOR (rc 3 needs-ack, needs[] names it); the error says, in this order: ask the owner, the sentence to tell them (ask.DOOR), the flag — pass it only after the owner agreed, every time. A trial door (door.*.trial yes) is never refused once acknowledged; a door that is not a trial is refused by try and passed by run only (the agent API has no slot features: only when the user asks, and is near the module). Every other change is a trial whose old value is saved
+attempts re-registrations (effect reregister, a credential change, do reregister/reboot/restart:omcid, and the undo of such a change) are judged by the OLT's verdict on each and counted together with the Connection assistant's fixes (the attempts.* lines; the list: omci_assist --json attempts[])
 attempts.dark a re-registration the OLT cannot see is not counted: in O1 (no downstream sync, no light) the module sends nothing upstream. A trial applied in O1 counts its apply at the close if the line came back meanwhile; dry-run's costs say what a change will cost and whether it can get a verdict at all
 privacy everything you read goes to the company that runs you, credentials included: read a credential only when needed. Before anything leaves the module (forum, chat) use omci_mib --share, omng omci_trace --mask; the logger report strips credentials (help docs: class s)
 never copy goi_config, a serial number or a MAC address from one module to another
@@ -338,16 +364,22 @@ never read clear-on-read registers / files without a reason (get --read-clears n
 @topic diagnose | symptom -> what to read -> what it means (analysis order: light, registration, OMCI, services, traffic)
 L: sym symptom | read (commands) | meaning / next
 sym no light, weak light | state (pon.los, pon.rx_dbm); get doc:monitor; get doc:sfp_i2c (ddm) | los true / rx_dbm < -27: fibre, connector, splitter; > -8: too strong (attenuator). Assistant: light.*
+sym internet dropped (now or hours ago) | get doc:drops first (records[]: every O5 exit / host-link drop of this boot, the newest 4, 60 s before to 120 s after; mono_ms + UTC wall); then state (pon.o5_losses, since_s), events --kinds ploam,ploam_msg,alarm,link --since BOOT8.T_MS.0 (T a minute before; each event has its wall time) and live --from-ms T (traffic, light, alarms by the minute) | a Deactivate_ONU-ID to our onu_id right before the exit and no alarm = the OLT deactivated the module; Assign_ONU-ID target=other in the same seconds = it re-ranged other ONUs too (OLT / PON side); LOS / rx_power_low first = light lost (the line); no record and O5 steady while traffic falls = beyond the PON (the router or the operator's network)
 sym stuck O1-O2 | events --kinds ploam | light but no OLT answer: wrong port / no OLT laser; reg.o1o2
-sym stuck O3, no ONU-ID | get uci:gpon.onu, get env:nSerial; events --kinds ploam | the OLT does not know the serial: gpon.onu.nSerial = the operator's device's; reg.no_id / id.serial
-sym Deactivate after password | events --kinds ploam (Request_Password then Deactivate_ONU-ID / Disable_Serial_Number) | wrong PLOAM password (gpon.onu.ploam_password, ploam_password_fmt); id.password
+sym stuck O3, no ONU-ID | get uci:gpon.onu, get env:nSerial; events --kinds ploam,ploam_msg | the OLT does not know the serial: gpon.onu.nSerial = the operator's device's; reg.no_id / id.serial
+sym Deactivate after password | events --kinds ploam_msg (Request_Password then Deactivate_ONU-ID / Disable_Serial_Number) | wrong PLOAM password (gpon.onu.ploam_password, ploam_password_fmt); id.password
 sym LOID refused | get doc:olt_requests (logical_id_check); inspect -- omci_assist --json | gpon.onu.omci_loid / omci_lpwd; id.loid
-sym O5 <-> O6/O2 cycling | events --kinds ploam,alarm; state pon.o5_losses | light level and alarms first, then identity; reg.flap
-sym O7 | events --kinds ploam | the OLT disabled the serial: reg.disabled
-sym MIB-reset loop (>= 3 OLT MIB resets in 10 min) | events --kinds mib_reset,refused; trace | the trigger = the last refused answer before each reset (class, action, result); omci.reset_loop names it; fix that ME / option
+sym O5 <-> O6/O2 cycling | events --kinds ploam,ploam_msg,alarm; state pon.o5_losses; live (light, errors by the minute) | light level and alarms first, then identity; reg.flap
+sym O7 | events --kinds ploam,ploam_msg | the OLT disabled the serial: reg.disabled
+sym MIB-reset loop (>= 3 OLT MIB resets in 10 min) | events --kinds mib_reset,refused; trace | omci.reset_loop names what the OLT checks after its last write (trigger, check[]); the identity reads before every reset open any set-up
+rule remedies: omci_assist --json remedies, from the closed table /usr/share/omci-ng/assist/remedies.json (none active as shipped): omci.remedy_<row> only on a failing line; its remedy.overlay is a try persona:FILE
 sym OMCI stops after identity reads (ONU-G 256, ONU2-G 257, software image 7) | trace --last 50 | the OLT rejects the identity: gpon.onu.vendor_id / equipment_id / ont_version / omcid_version of the operator's device; id.olt_checks_identity
-sym refused answers | events --kinds refused; get doc:omci_stats | result 4 unknown ME / 5 unknown instance: the template lacks it (gpon.onu.mib_file, uni_type, pon_slot, ip_hosts); assistant me.* findings
-sym services set up, no traffic | get doc:service_map (each service delivered, why); get me:171 (ext VLAN); inspect -- vlan_hw; inspect -- qos_hw | a service not delivered: its why; VLAN mismatch: gpon.onu.uvlan / tvlan; svc.*
+sym refused answers | events --kinds refused; get doc:omci_stats | result 4 unknown ME / 5 unknown instance the OLT received: the stock ONT in force answers so (persona.refusals, a class outside known_classes), a strict persona, or a full store; other requests are answered done or as present and listed in doc:omcid persona.accepted[] (result = what omcid would have answered, never sent). Layout (pon_slot, uni_type, ip_hosts) matters only where a stored request costs a service: assistant me.unknown_instance, me.uni_type
+sym services set up, no traffic | state services.list (per service: delivered, why, its VLAN pairs and GEM ports); get doc:service_map (purpose, decision, reason, router, delivery, the filters); get me:171 (ext VLAN); inspect -- vlan_hw; inspect -- qos_hw | a service not delivered: its reason / why; the router expects another VLAN: the delivery choice below; local.untag / local.tvlan placed false or local.refused[]: an owner setting that cannot be applied (its reason code / why); svc.*
+sym a service reaches the router the wrong way (tagged / untagged / another VLAN) | get doc:service_map (services[].delivery: choice tagged|untagged|vlan|any|none, by engine|owner, olt_vid; router.vid) | the owner's choice per service (LuCI GPON > Connection, the service's Change...) is two existing options keyed on delivery.olt_vid = V: untagged = try uci:gpon.onu.uvlan=V · tagged as the operator sends it = a pair V:V in uci:gpon.onu.tvlan · router VLAN R = a pair R:V · automatic (as the OLT set up the router's port) = neither names V (remove V's pair; clear uvlan if it is V). Keep the other tvlan pairs; uvlan names ONE service; R must not carry another service (router.vid, a pair's router side). olt_vid null = not choosable. Effect live (omcid recompiles, no re-registration); the trial's verdict watches the router's DHCP / PPPoE requests (service_check)
+sym a VLAN ends at the module, not the router (voice, management) | get doc:service_map (services[].ip_host, reason module_ip_host) | a VLAN the OLT ends at the module's own IP host also goes to the router, unless ip_host.kept: mgmt_vlan (the owner's gpon.onu.mgmt_vlan keeps it: clear that to give it to the router), olt_address (the OLT configured the address itself: the operator reaches the module there), two_services, router_filter, other_bridge. needs_phone = the operator's SIP voice: no phone port on the module
+sym TV does not play | get doc:tv (services[] the OLT's TV set-up, watching.channels[] the router's joins, traffic measured, igmp counts) | present false = no TV set up; joined but traffic.forwarded flat = stopped at the module; no join = the router sent none, or igmp.refused / rate_dropped
+sym the router's untagged frames go nowhere / to the wrong service | get doc:service_map (untagged{source,olt_vid,why}) | never picked by the module: source olt = the OLT's own handling of the router's port (ME 171 rows, ME 78, or its VLAN filter: one admitting only VLAN V tagged drops untagged frames, as the operator's device does); none = nothing set there (frames cross unchanged); owner = uvlan. Fix: the router sends what the OLT expects (VLAN V tagged), or uvlan=V
 sym several VLANs fighting / no IP on the management VLAN | inspect -- omci_assist --json; get me:134 (IP host); inspect -- mgmt_probe --json | gpon.onu.mgmt_vlan, ip_hosts; mgmt.*
 sym slow upload | inspect -- us_grant during an upload | load capped = the OLT's grant, not the module
 sym operator pushed firmware | get doc:olt_requests (sw_download) | blocked by the firmware guard (gpon.onu.olt_fw_guard); fw.*
@@ -362,7 +394,7 @@ when a bug the module cannot fix (after the diagnosis and your trials), or a fea
 first search the existing issues (the page in submit.url, or the project's repository) for the same symptom; add to one rather than filing a twin
 symptom --symptom = the user's own words; do not put a serial, password, LOID, MAC or address in it
 body the user's words, firmware, module, line state, the OLT's vendor / equipment / version, the assistant's stages + finding codes, the Service Map (counts, services not delivered + why), every experiment of this boot + the last N (old -> new only for options that hold no identity), what is still wrong
-attach a bug attaches /tmp/pon_report.tgz only when the logger packed it WITHOUT personal data (attach null + attach_note otherwise: never offer a report with personal data for a public page)
+attach a bug attaches /tmp/pon_report.tgz only when the logger packed it WITHOUT personal data (attach null + attach_note otherwise: never offer a report with personal data for a public page); the draft names its size and SHA-256 (attach.sha256): the logger re-packs every few minutes, so have the user attach the file right after the draft — the maintainer matches the two by the digest
 submit omci_agent.main.issue_url set: submit.url = its new-issue form; the USER opens it, pastes the body, drags the report file in (GitHub takes files only through its web form). Empty (the default): send the text and the file to whoever gave the user this firmware
 who the USER submits. You only through the user's own gh, with the user's explicit OK for that issue; the module never posts and holds no GitHub credential
 
@@ -374,7 +406,7 @@ login.fail a wrong password = result [6] (permission denied), no delay or lockou
 call | {"jsonrpc":"2.0","id":2,"method":"call","params":["TOKEN","omci.agent","METHOD",{"args":["WORD",...],"stdin":"TEXT"}]} ; args = the command line's words after the verb; reply result[1] = the verb's --json object + rc
 read | every read is a method: state events trace get history status help, and the read-only programs of help inspect through inspect {"args":["--","PROGRAM","ARG",...]} (e.g. ["--","omci_assist","--json"], ["--","logread","-e","omcid"]); never run for a read (run is a write: recorded, door-scanned)
 example | curl -s http://MODULE/ubus -d '{"jsonrpc":"2.0","id":2,"method":"call","params":["TOKEN","omci.agent","state",{}]}'
-bound | a call never holds rpcd (it is deferred: other calls, LuCI's too, are served meanwhile); rpcd ends a call after 30 s: a read is stopped at 28 s (events/trace --wait <= 25, inspect --timeout <= 25); a write verb is never stopped half-done — still running at 25 s it answers rc 8 code running and goes on to its end (do not repeat it: status / history --last 1); args: <= 64 strings, <= 4096 bytes each
+bound | a reply is at most 512 KiB (larger: code too-large, never an empty success); a call never holds rpcd (it is deferred: other calls, LuCI's too, are served meanwhile); rpcd ends a call after 30 s: a read is stopped at 28 s (events/trace --wait <= 25, inspect --timeout <= 25); a write verb is never stopped half-done — still running at 25 s it answers rc 8 code running and goes on to its end (do not repeat it: status / history --last 1); args: <= 64 strings, <= 4096 bytes each
 off | API off: every method but help and status answers rc 5 code off
 list | the JSON-RPC "list" method answers {} for this login (it is not granted object listing): the methods are the ones below
 codes JSON-RPC error (no result): -32700 parse error (malformed JSON, or params not [TOKEN,OBJECT,METHOD,{ARGS}] — a missing TOKEN is this) · -32600 invalid request · -32601 method not found (the jsonrpc method: call / list only) · -32602 invalid parameters (the 4th param not an object) · -32000 object not found · -32002 access denied (a wrong or expired TOKEN, a method this login may not call, or a method that does not exist) · -32003 timed out

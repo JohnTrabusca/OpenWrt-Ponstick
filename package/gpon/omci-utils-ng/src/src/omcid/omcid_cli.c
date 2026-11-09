@@ -31,6 +31,7 @@
 #include "omcid_table.h"   /* meg / mda: a table attribute's rows (the class's tbl->copy) */
 #include "omcid_qos.h"     /* omcid_omcc_mask: the daemon's OMCC bit */
 #include "omcid_misc.h"    /* the misc group's get hooks and table copies (kept outside its me_class) */
+#include "omcid_equip.h"   /* omcid_onu_g_logical_readout: ONU-G 10 / 11 as the OLT reads them */
 #include "omcid_swimage.h"  /* swiu: the ME 7 class + the download CRC (0x4336b4) */
 #include "omcid_powershed.h"   /* acoff / acon: ME 133's AC-power arms */
 #include "omcid_pm.h"          /* ie: pm_interval_end */
@@ -288,7 +289,8 @@ static int hex_bytes(char *str, u8 *buf, u32 max, u32 skip)
  * attr_info returns all of them from one model row (or the me_attr fallback); `false` = the -7 of the property test.
  * The 25-byte name copy truncates nothing: the longest attribute (and class) name in the model is 25 characters. */
 struct cli_attr {
-	bool valid;              /* the version mask covers this daemon's OMCC (0x4086a0) */
+	bool valid;              /* omcid_attr_valid: the version mask covers this daemon's OMCC (0x4086a0) or an OMCID-FIX
+	                          * opens the attribute for the OLT — the read-out shows what the OLT can read (W1135) */
 	u8 n, size, fmt;
 	u16 prop;
 	const char *name;
@@ -305,7 +307,7 @@ static bool attr_info(struct omci_ctx *ctx, u16 class_id, const struct me_class 
 		a->fmt = ma->fmt;
 		a->prop = ma->prop;
 		a->name = ma->name;
-		a->valid = (ma->omcc_mask & omcid_omcc_mask(ctx)) != 0;
+		a->valid = omcid_attr_valid(ctx, class_id, n);   /* the OLT path's rule (W1135) */
 		return true;
 	}
 	for (u8 i = 0; cls && i < cls->nattr; i++)
@@ -405,6 +407,14 @@ static void me_read(struct cli *c, struct me *me, u8 *data)
 	(void)omcid_misc_read_hook(c->mib, me, data);
 }
 
+/* the READ-OUT's image (meg / mda / meadg / me.get / mib.dump — never meads' read-modify-write, which would store it): the
+ * whole-ME read + ONU-G attributes 10 / 11 as the OLT's Get reads them below OMCC 0xA1 (W1135) */
+static void me_view(struct cli *c, struct me *me, u8 *data)
+{
+	me_read(c, me, data);
+	omcid_onu_g_logical_readout(me, data);
+}
+
 /* ===================================================================== THE COLLECTOR (TASKS #632 N1.0, DESIGN_N1 §3.1)
  * stock2 0x4044c8 dump_me, split in two: omcid_mer_collect runs exactly the reads the dump ran — the class lookup, the
  * attribute records at this OMCC, the ME lookup and its error order, the alarm bitmap, ONE me_read (every getter), then
@@ -470,7 +480,7 @@ int omcid_mer_collect(struct omci_ctx *ctx, struct mib *mib, u16 class_id, u16 i
 		}
 		/* OMCID-FIX(meg pm interval): a PM class's interval 1/2 selects stock2's history copy (0x40f6b0 -> 0x40ef04); ours */
 		/* prints the current data for every interval < 3 (no consumer asks for a history interval) */
-		me_read(&c, me, r->data);
+		me_view(&c, me, r->data);
 	} else {
 		memset(r->data, 0, sizeof r->data);
 	}
@@ -796,7 +806,7 @@ int omcid_core_attr_get(struct omci_ctx *ctx, struct mib *mib, u16 cls, u16 inst
 		rc = me_for_attr(&c, cls, inst, attr, &me);
 	if (rc != CE_OK)
 		return rc;
-	me_read(&c, me, data);
+	me_view(&c, me, data);
 	ma = me_attr_of(me->cls, (u8)attr);
 	for (u32 i = 0; i < *size && i < cap; i++)
 		out[i] = ma && ma->offset + i < OMCID_ME_DATA_MAX ? data[ma->offset + i] : 0u;

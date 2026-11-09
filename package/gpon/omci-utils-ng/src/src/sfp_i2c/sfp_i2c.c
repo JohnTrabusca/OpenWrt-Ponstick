@@ -211,14 +211,18 @@ _Static_assert(sizeof(struct i2c_smbus_ioctl_data) == 12, "i2c_smbus_ioctl_data 
 #define I2C_SLAVE 0x0703u
 #define I2C_SMBUS 0x0720u
 
-/* fn_4030c4: I2C-block read of `len` bytes at `reg`; returns the count the adapter reported, -1 on failure */
-static int i2c_block_read(int fd, u8 reg, u32 len, u8 *out)
+/* fn_4030c4: I2C-block read of `len` bytes at `reg`; returns the count the adapter reported, -1 on failure (stock's value).
+ * W1135 (TASKS #726 C): *err = the failure's errno (0 when the ioctl did not fail) — stock dropped it, and it is what tells
+ * "nothing answers / NAK" (ENXIO, EREMOTEIO) from "the bus is stuck" (ETIMEDOUT, EAGAIN) */
+static int i2c_block_read(int fd, u8 reg, u32 len, u8 *out, int *err)
 {
 	u8 block[34];
 	if (len >= 33) len = 32;
 	block[0] = (u8)len;
 	struct i2c_smbus_ioctl_data a = { 1, reg, (u8)len == 32 ? 6u : 8u, block };
-	if (sio_ioctl(fd, I2C_SMBUS, &a)) return -1;
+	int r = sio_ioctl(fd, I2C_SMBUS, &a);
+	*err = r < 0 ? -r : 0;
+	if (r) return -1;
 	for (int i = 1; i <= block[0] && i < 34; i++) out[i - 1] = block[i];
 	return block[0];
 }
@@ -240,11 +244,13 @@ static int check_hw_eeprom(void)
 	}
 	/* W684 P4 (2026-10-04): stock prints one line per failed try ("[check_hw_eeprom:1499]i=N ret=R <6 bytes>", five
 	   on a board without the chip — this one); ours prints ONE line after the five tries, with each try's return code,
-	   only when no try found the chip and at least one read failed. Same tries, same delay-free loop, same result. */
-	int res = -1, rets[5], fails = 0;
+	   only when no try found the chip and at least one read failed. Same tries, same delay-free loop, same result.
+	   W1135 (TASKS #726 C, sudo's G-010S-P: five "ret -1" and nothing else): the line also carries each try's errno and
+	   the text of each distinct one — the evidence of whether a chip NAKs, nothing answers, or the bus is stuck. */
+	int res = -1, rets[5], errs[5], fails = 0;
 	for (u32 i = 0; i < 5; i++) {
 		u8 b[6] = { 0, 0, 0, 0, 0, 0 };
-		int r = i2c_block_read(fd, 0, 6, b);
+		int r = i2c_block_read(fd, 0, 6, b, &errs[i]);
 		rets[i] = r;
 		if (r != 6) {
 			fails++;
@@ -253,9 +259,21 @@ static int check_hw_eeprom(void)
 		if (!memcmp(b, sfp_hw_sig, 6)) { res = 0; break; }
 	}
 	sio_close(fd);
-	if (res && fails)
-		ERR("[%s:%u] no hardware EEPROM at i2c-0 0x50: %d of 5 reads failed (ret %d %d %d %d %d); the emulated "
-		    "EEPROM serves the host\n", "check_hw_eeprom", 1499, fails, rets[0], rets[1], rets[2], rets[3], rets[4]);
+	if (res && fails) {
+		char why[160] = "";                     /* the distinct errnos' texts, in order of first appearance */
+		for (u32 i = 0; i < 5; i++) {
+			bool seen = !errs[i];
+			for (u32 k = 0; k < i && !seen; k++)
+				seen = errs[k] == errs[i];
+			if (!seen) {
+				strlcat(why, why[0] ? ", " : ": ", sizeof why);
+				strlcat(why, strerror(errs[i]), sizeof why);
+			}
+		}
+		ERR("[%s:%u] no hardware EEPROM at i2c-0 0x50: %d of 5 reads failed (ret %d %d %d %d %d; errno %d %d %d %d %d%s); "
+		    "the emulated EEPROM serves the host\n", "check_hw_eeprom", 1499, fails, rets[0], rets[1], rets[2], rets[3],
+		    rets[4], errs[0], errs[1], errs[2], errs[3], errs[4], why);
+	}
 	return res;
 }
 

@@ -18,11 +18,15 @@ Cases (each asserts the stub calls IN ORDER, what reached the trigger and when, 
   delay        --delay 10: nothing before 10 "seconds"
   usage        no --why / a bad --delay: rc 2, nothing run
   kmsg_odd     no kernel log (the file absent): logged, the reboot all the same; a reason with a newline is ONE record
-  no_hooks     the test build without OMNG_REBOOT_BIN / OMNG_REBOOT_SYSRQ / OMNG_REBOOT_KMSG never runs a program or writes
-               a trigger or the kernel log
+  no_hooks     the test build without OMNG_REBOOT_BIN / OMNG_REBOOT_SYSRQ / OMNG_REBOOT_KMSG / OMNG_REBOOT_OMCID_DOC never runs
+               a program, writes a trigger or the kernel log, or leaves the line
+  leave_on     TASKS #688 (step 2c): omcid's document says persona.dying_gasp true (and leave_nodoc: no document = on)
+               -> the leave is attempted (here /dev/onu0 cannot be opened, as on the host: said so) and its outcome is a
+               SECOND kernel-log line after the requester's; every other case's document says false (ma5671a_own,
+               7.5.1: nothing done, nothing said). The leave's own decision table is make test-line's.
 MUTANTS (built by tool.mk from omng_reboot.c minus ONE line): m1 = the watchdog stop removed, m2 = sysrq-b removed, m3 = the
-kernel-log line removed — each
-must FAIL the `normal` case (a test that cannot fail is not a test).
+kernel-log line removed, m4 = step 2c (the line leave, TASKS #688) removed — each must FAIL the `normal` case (m4: the
+`leave` case) (a test that cannot fail is not a test).
 REASONS (static, TASKS #661): each caller's plain reason text, and the line's format, are in the program that calls the helper
 (omng: monitor ×5, config_onu, unit_env, the EEPROM monitor inside the omci_ngd applet; omcid: its `omng reboot_unit` argv).
 CALL SITES (static, the shipped program unstripped — omng.full; omci_ngd is one of its applets since TASKS #663 —,
@@ -58,9 +62,12 @@ class Case:
         self.ev = os.path.join(self.d, "events")
         self.sysrq = os.path.join(self.d, "sysrq")
         self.kmsg = os.path.join(self.d, "kmsg")
+        self.doc = os.path.join(self.d, "omcid.json")   # TASKS #688: omcid's published Dying_Gasp decision (step 2c)
         open(self.ev, "w").close()
         open(self.sysrq, "w").close()
         open(self.kmsg, "w").close()
+        with open(self.doc, "w") as f:
+            f.write('{"schema":"omci-ng/1","tool":"omcid","version":"t","pid":3,"omcid":{"persona":{"name":"ma5671a_own","dying_gasp":false}}}\n')
         for n in ("ubus", "reboot"):
             p = os.path.join(self.d, "bin", n)
             with open(p, "w") as f:
@@ -113,7 +120,8 @@ class Case:
 def run(a, binary, c, args, env_extra=None, hooks=True):
     env = {"PATH": "/usr/bin:/bin", "QEMU_CPU": os.environ.get("QEMU_CPU", "34Kf"), "OMNG_REBOOT_LOG": c.sock}
     if hooks:
-        env.update({"OMNG_REBOOT_BIN": os.path.join(c.d, "bin"), "OMNG_REBOOT_SYSRQ": c.sysrq, "OMNG_REBOOT_KMSG": c.kmsg})
+        env.update({"OMNG_REBOOT_BIN": os.path.join(c.d, "bin"), "OMNG_REBOOT_SYSRQ": c.sysrq, "OMNG_REBOOT_KMSG": c.kmsg,
+                    "OMNG_REBOOT_OMCID_DOC": c.doc})
     env.update(env_extra or {})
     t0 = time.time()
     p = subprocess.run([a.qemu, binary] + args, capture_output=True, text=True, env=env, timeout=30)
@@ -150,6 +158,38 @@ def expect(case, cond, what):
 
 def seq(c):
     return [e for _, e in c.events()]
+
+
+def case_leave(a, binary, prefix="", record=True):
+    """TASKS #688: step 2c follows the decision omcid published (persona.dying_gasp); none published = on. Returns this case's
+    failures (mutant m4, step 2c removed, is judged on it)"""
+    before = len(FAILS)
+    DOC_ON = ('{"schema":"omci-ng/1","tool":"omcid","version":"t","pid":3,"omcid":{"persona":{"name":null,'
+              '"dying_gasp":true}}}\n')
+    for name, doc in ((prefix + "leave_on", DOC_ON), (prefix + "leave_nodoc", None)):
+        c = Case(a.work, name)
+        if doc is None:
+            os.unlink(c.doc)
+        else:
+            c.put("omcid.json", doc)
+        p, _, _ = run(a, binary, c, ["--why", "x", "--who", "t", "--tick-ms", str(TICK)])
+        settle(c, done)
+        c.close()
+        km = open(c.kmsg).read()
+        expect(name, km == "<5>omci-ng: reboot requested by t: x\n<5>omci-ng: before the reboot: no Dying_Gasp (the PON "
+               "state could not be read), the PON line left on\n", "the leave tried, its outcome in the kernel log (%r)" % km)
+        expect(name, any(m.startswith("t: line leave (reboot): /dev/onu0 cannot be opened") for m in c.msgs()) and
+               len(seq(c)) == 2 and open(c.sysrq).read() == "b", "said so in syslog, the reboot all the same (%s)" % c.msgs())
+    c = Case(a.work, prefix + "leave_off")
+    p, _, _ = run(a, binary, c, ["--why", "x", "--who", "t", "--tick-ms", str(TICK)])
+    settle(c, done)
+    c.close()
+    expect(prefix + "leave_off", open(c.kmsg).read() == "<5>omci-ng: reboot requested by t: x\n" and
+           not any("line leave" in m for m in c.msgs()), "persona.dying_gasp false: nothing done, nothing said (%s)" % c.msgs())
+    got = FAILS[before:]
+    if not record:
+        del FAILS[before:]
+    return got
 
 
 def case_normal(a, binary, name="normal", record=True):
@@ -277,7 +317,9 @@ def body(a):
     c.close()
     expect("no_hooks", p.returncode == 0 and not seq(c) and open(c.sysrq).read() == "" and open(c.kmsg).read() == "",
            "nothing run (%s)" % seq(c))
-    expect("no_hooks", sum("test build without OMNG_REBOOT_" in m for m in c.msgs()) == 4, "4 refusals logged (%s)" % c.msgs())
+    expect("no_hooks", sum("test build without OMNG_REBOOT_" in m for m in c.msgs()) == 5, "5 refusals logged (%s)" % c.msgs())
+
+    case_leave(a, a.bin)
 
     # the applet in THE program: usage without --why (never run it with one: the shipped build has no hooks)
     r = subprocess.run([a.qemu, a.applet], capture_output=True, text=True, timeout=30,
@@ -349,14 +391,15 @@ def body(a):
         print("  FAIL " + f)
     ok = not FAILS
 
-    # mutants: each must FAIL the normal case
+    # mutants: each must FAIL the normal case (m4, step 2c removed: the leave case)
     if not a.mutant:
         print("reboot_test: BROKEN PROBE: no mutant given"); return 2
     for m in a.mutant:
         name, _, path = m.partition("=")
         if not os.path.isfile(path):
             print("reboot_test: BROKEN PROBE: mutant %s missing" % path); return 2
-        got = case_normal(a, path, "mutant_" + name, record=False)
+        got = (case_leave(a, path, "mutant_" + name + "_", record=False) if name == "m4" else
+               case_normal(a, path, "mutant_" + name, record=False))
         if got:
             print("reboot_test: mutant %s caught (%s)" % (name, got[0]))
         else:

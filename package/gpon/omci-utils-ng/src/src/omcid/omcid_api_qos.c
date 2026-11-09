@@ -66,6 +66,19 @@ int omci_qos_map_index_get(struct omci_ctx *ctx, enum omci_qos_map t, u32 id, u3
 	return OMCI_API_SUCCESS;
 }
 
+/* OMCID-FIX(driver shapers kept) (W1151): stock2 hands out pq_tbs indices 0..0xff lowest-free first (its mapper row for type
+ * 48, VA 0x4a2f7c: index range 0..0xff) and knows nothing of the driver's own shapers 64-66 (omcid_qos.h). A template with
+ * 64 upstream priority queues (every stock2 template; + the DS scheduler 67's shaper first) needs 65 shapers, so the 65th
+ * queue got index 64 — and FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE checks nothing but the range (7.5.1 @0x27694): it re-linked
+ * the driver's shaper of the "host" netdev's path (epn 68, sbin 0x220) to that queue's input and reset its 512 kbit/s to
+ * 312,500,000 B/s, while SBIT[0x220] still names it (tmu_token_bucket_shaper_link_set @0x644f0 never unlinks the old input)
+ * — the host path unlimited, and it and the queue drawing on ONE bucket (an OLT rate on that queue would then cap the host
+ * path too). Ours skips 64-66; every index below 64 is stock2's. */
+static bool qmap_reserved(enum omci_qos_map t, u32 v)
+{
+	return t == QOS_MAP_PQ_TBS && v >= OMCID_TBS_DRIVER_FIRST && v <= OMCID_TBS_DRIVER_LAST;
+}
+
 static int qmap_id_map(struct omci_ctx *ctx, enum omci_qos_map t, u32 id, u32 *idx)
 {
 	u32 max;
@@ -73,7 +86,7 @@ static int qmap_id_map(struct omci_ctx *ctx, enum omci_qos_map t, u32 id, u32 *i
 	if (!m || qm_find_id(m, id) >= 0 || m->n >= OMCID_MAP_CAP)
 		return OMCI_API_ERROR;
 	for (u32 v = 0;; v++) {
-		if (qm_find_idx(m, v) < 0) {
+		if (!qmap_reserved(t, v) && qm_find_idx(m, v) < 0) {
 			m->id[m->n] = id;
 			m->idx[m->n] = v;
 			m->n++;

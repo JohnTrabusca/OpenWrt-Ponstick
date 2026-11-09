@@ -46,9 +46,15 @@ MUTANTS = [
      ["board.conflicting_tw_sps"]),
     ("mtdparts_first_wins", "if ((size_t)(p - w) >= kl && !memcmp(w, key, kl)) {",
      "if (!val && (size_t)(p - w) >= kl && !memcmp(w, key, kl)) {", ["board.mtdparts_last_wins"], "lib/mtd/mtd.c"),
-    ("fits_ignore_eeprom", "\treturn str_eq(o->eeprom_verdict, \"not_measured\") || str_eq(b->model_eeprom[i], \"unknown\") ||\n"
-                           "\t       str_eq(b->model_eeprom[i], o->eeprom_verdict);",
+    ("fits_ignore_eeprom", "\treturn !eeprom_decided(o) || str_eq(b->model_eeprom[i], \"unknown\") || "
+                           "str_eq(b->model_eeprom[i], o->eeprom_verdict);",
      "\treturn true;", ["board.g010sp_fits_built_for"]),
+    # W1060: "none" without the stored A0h image read as emulated again (sudo's G-010S-P-history env)
+    ("noimg_still_emulated", "\tif (str_eq(o->eeprom_verdict, \"emulated\") && in->env_readable && !sid_env_get(in, \"sfp_a0_low_128\", NULL))",
+     "\tif (0)", ["eeprom.noimg_rec_none"]),
+    # an undetermined EEPROM narrowing the models as a decided one would
+    ("undetermined_narrows", "\treturn str_eq(o->eeprom_verdict, \"chip\") || str_eq(o->eeprom_verdict, \"emulated\");",
+     "\treturn !str_eq(o->eeprom_verdict, \"not_measured\");", ["eeprom.noimg_fits_every_model"]),
     ("text_leaks_nserial", "sb_printf(sb, \" boot-loader preboot %s\\n\", in->env_readable ? o->preboot_class : \"unread\");",
      "sb_printf(sb, \" boot-loader preboot %s %s\\n\", in->env_readable ? o->preboot_class : \"unread\", o->nserial_code);",
      ["user.text_no_personal"]),

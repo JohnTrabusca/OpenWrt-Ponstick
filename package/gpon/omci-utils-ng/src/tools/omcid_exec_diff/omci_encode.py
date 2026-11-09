@@ -14,7 +14,7 @@ WHERE EACH BYTE COMES FROM (a frame carries one SOURCE per byte range; its VERDI
            text side is the real decoder's rendering of the same bytes (trc_text), written into the caller's work dir
   TEXT    the recording's text fixes it: src/trace/rec_parse.c rp_parse (the tested text->bytes path, compiled into the
            host helper trace_bytes.c) gives a per-BIT known mask; header words, masks, every value
-           the decoder printed (src/trace/trace_dec.c trc_attr_table: 14 classes).
+           the decoder printed (src/trace/trace_dec.c trc_attr_table: 16 classes).
   G988     a byte the text never prints whose value the standard fixes, given the session (INFERENCE, G.988 A.2 / 11.2):
            the MT byte's DB/AK bits 0, AR 1; device 0x0a; the baseline trailer 00 00 00 28 and the MIC (CRC-32 I.363.5 over
            bytes 0..43); padding zeros; MIB upload next / Get all alarms next sequence numbers COUNTED from the last MIB
@@ -56,7 +56,8 @@ THE PROOF (run by --corpus and by omcid_exec_diff.py): every encoded frame is re
 (a scrubbed recorded value is a wildcard): decoder(encoder(line)) == line. And every bit the text fixes (rp_parse's known
 mask) equals the encoded bit: encoder(decoder(frame)) == frame wherever the text holds the frame (all of it for TEXT frames).
 A Create in a recording made before W996 has no attribute lines while the decoder now prints its body: such a record is
-compared on its header only (its body is the snapshot's, SNAP/STALE/ZERO, exactly as before).
+compared on its header only (its body is the snapshot's, SNAP/STALE/ZERO, exactly as before). The same for a Set of a class the
+recording's decoder did not lay out (ME 281 / 310 before W1060): no attribute line, compared on its header.
 
 LIMITS: the snapshot is the TESTER'S omcid's stored MIB, not the received bytes - a daemon that rewrites a set-by-create
 value on store would make SNAP wrong (the readback check of omcid_exec_diff.py --readback measures it). G988 values are
@@ -150,6 +151,8 @@ INJ = re.compile(r"^(?P<act>[A-Za-z ]+?) response class (?P<cls>\d+)" + CNAME + 
                  r"\[not sent: the answer to a message the OLT did not send\]")
 FLAGS = re.compile(r"( \[(?:secret|masked|redacted)\])+$")
 ATTR_TXT = re.compile(r"^attr (\d+)(?: (.+?))? = (.*?)( \[secret\])?$")
+# a header's class name, "class 441 (ONU3-G) inst" (W1138: a recording made before its class was named prints none)
+CLASS_NAME = re.compile(r"( class \d+) \([^)]*\)( inst )")
 
 
 def parse_text(path):
@@ -804,7 +807,7 @@ class Encoder:
             items2 = [(it[0], it[1], it[2], it[3], it[4] & ~0x02, it[5]) for it in (items[i] for i in pre)]
             for i, txt in zip(pre, self.helper.render(items2, mask=False)):
                 again[i] = txt
-        n_pre = 0
+        n_pre = n_unnamed = 0
         bad_text, bad_bits, n_bits = [], [], 0
         for k, (f, txt) in enumerate(zip(idx, rendered)):
             t = self.text[f["rec_seq"]]
@@ -822,10 +825,22 @@ class Encoder:
                 if "[secret]" not in l2[0] and FLAGS.sub("", l2[0]) == FLAGS.sub("", want_hdr):
                     lines, ok = l2, True
                     n_pre += 1
+            # W1138: a class the RECORDING's decoder had no name for (ME 441 before W1135) prints "class 441 inst"; the current
+            # decoder names it ("class 441 (ONU3-G) inst"). Only the name is new: the header is compared without it.
+            if not ok and CLASS_NAME.search(lines[0]) and not CLASS_NAME.search(want_hdr) and \
+                    CLASS_NAME.sub(r"\1\2", lines[0]) == want_hdr:
+                lines = [want_hdr] + lines[1:]
+                ok = True
+                n_unnamed += 1
             got_attrs = [] if t["headers_only"] else [l.strip() for l in lines[1:]]
             # W996: the decoder prints a Create request's set-by-create body since W996; a recording made before it holds
             # none of those lines, so its Create is compared on the header (its body's source is the snapshot: SNAP/STALE)
             if f.get("act") == 4 and not t["attrs"]:
+                got_attrs = []
+            # W1060: likewise a Set of a class the RECORDING's decoder did not lay out (ME 281 / 310 until W1060): it printed no
+            # attribute line — a decoder that lays a class out prints at least one for any non-zero mask (a value or the
+            # note that ends its walk) — so it is compared on the header, its values the snapshot's (SNAP/STALE/ZERO) as before
+            if f.get("act") == 8 and not t["attrs"] and not t["headers_only"]:
                 got_attrs = []
             if ok and len(got_attrs) != len(t["attrs"]):
                 ok = False
@@ -849,7 +864,7 @@ class Encoder:
                 bad_bits.append({"seq": f["rec_seq"], "bytes": diff})
         fid_bad = [x for x in self.fidelity if not x[4]]
         return {"frames": len(idx), "text_equal": len(idx) - len(bad_text), "bits_equal": len(idx) - len(bad_bits),
-                "pre_d38_secret": n_pre,
+                "pre_d38_secret": n_pre, "unnamed_class": n_unnamed,
                 "known_bits": n_bits, "bad_text": bad_text[:20], "bad_bits": bad_bits[:20],
                 "headers_only": sum(1 for f in idx if self.text[f["rec_seq"]]["headers_only"]),
                 "snapshot_fidelity": {"compared": len(self.fidelity), "differ": len(fid_bad),

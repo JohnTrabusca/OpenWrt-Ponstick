@@ -66,6 +66,15 @@ const ACT_NAME = {};
 for (let k in ACT) ACT_NAME[ACT[k]] = k;
 const RES = { success: 0, processing_error: 1, not_supported: 2, parameter_error: 3, unknown_me: 4,
 	unknown_instance: 5, busy: 6, instance_exists: 7, attribute_failed: 9 };
+// TASKS #697 (W1096): the reset-loop detector's (reset_cycles) and the remedy table's (rm_row) names of a refusal, and
+// the actions they class as writes / reads
+// every refusal, by result code (G.988 §11.2): the codes an OLT can reject (HSGQ's GPON engine fails a profile on ANY non-zero
+// result — W1087, port_scoping/isp_compat/OLT_HSGQ_2026-11-03/); 6 (busy) asks for a retry, 7 (instance exists) is a success
+const RESET_ANSWER = { '1': 'processing_error', '2': 'not_supported', '3': 'parameter_error', '4': 'unknown_me',
+	'5': 'unknown_instance', '9': 'attribute_failed' };
+const RESET_WRITE = { '4': true, '6': true, '8': true, '29': true };    // Create, Delete, Set, Set table
+const RESET_READ = { '9': true, '26': true, '28': true };               // Get, Get next, Get current data
+
 
 // E4 (W676): the makers, the vendor ME classes they own and the shipped virtual-ME layouts come from omci-utils-ng's ONE
 // knowledge base (kb.uc + kb.json beside this file; src/kb/ in the source tree) — no table of them here. ONE copy per process
@@ -167,6 +176,11 @@ function paths(root) {
 		uci_dir: r + '/etc/config',
 		state: r + '/etc/omci-ng/assistant.state',
 		presets: r + '/usr/share/omci-ng/presets.json',    // the identity presets (the operators' own devices: fix.enter_identity)
+		// TASKS #697 (W1096): the remedy table (find_remedy), the persona overlay a remedy would write (an owner's / an agent's
+		// one present = no remedy: never over an owner value) and the agent API's open experiment (one trial at a time)
+		remedies: r + '/usr/share/omci-ng/assist/remedies.json',
+		overlay: r + '/etc/omci-ng/persona_overlay.json',
+		agent_open: r + '/etc/omci-ng/agent/open.json',
 		boot_id: r + '/proc/sys/kernel/random/boot_id',
 		proc: r + '/proc',
 		logger: r + '/usr/bin/logger',
@@ -190,7 +204,9 @@ function alive(P, pid) {
 // lan_mode, engine, engine_auto) are not read: nothing reads them any more
 const GPON_KEYS = [ 'uvlan', 'tvlan', 'olt_fw_guard', 'uni_type', 'pon_slot', 'mib_file', 'mod_omcid', 'omcid_version',
 	'vendor_id', 'equipment_id', 'ont_version', 'omcid_version2', 'ident_pad', 'omci_iop_mask', 'mgmt_vlan', 'ip_hosts',
-	'sn_power_cycling' ];   // TASKS #605 (W872): the discovery power stepping switch, read so reg.power_stepping offers it only when off
+	'sn_power_cycling',     // TASKS #605 (W872): the discovery power stepping switch, read so reg.power_stepping offers it only when off
+	'omcc_version', 'tm_option',     // TASKS #697: the owner's presented values a remedy's device facts yield to (REMEDY_OWNER_OPT)
+	'persona' ];                     // W1153: the owner's device choice, which a remedy overlay's `use` would set aside
 
 function read_gpon(P) {
 	const c = uci.cursor(P.uci_dir, P.tmp + '/.omci_assist_uci');
@@ -453,9 +469,10 @@ function read_guard_log(P) {
 function read_state(P) {
 	const d = readjson(P.state);
 	if (type(d) != 'object')
-		return { version: 1, fixes: {}, attempts: [] };
+		return { version: 1, fixes: {}, attempts: [], remedies: {} };
 	if (type(d.fixes) != 'object') d.fixes = {};
 	if (type(d.attempts) != 'array') d.attempts = [];
+	if (type(d.remedies) != 'object') d.remedies = {};   // TASKS #697: the remedy trials started (fixes.uc apply_remedy)
 	// a hand-edited or damaged file: only well-formed records count — a setting change (`uci`). TASKS #672: a record of an
 	// assistant rules file (kind `rules`, the deleted DSL) or of the deleted per-OLT memory is history: no longer counted
 	for (let k in keys(d.fixes))
@@ -628,6 +645,166 @@ function loop_by_counters(inp) {
 	return (n < mr) ? n : mr;
 }
 
+// ======================================================================================================== the remedy table
+// TASKS #697 (W1096; OMCI_ENGINE_DECISIONS_2026-11-03 Q11, unanimous): the module may change what the OLT sees only ON A FAILING
+// LINE, from a CLOSED list of signature -> remedy rows, inside the attempt budget (fixes.uc's attempt rule, TASKS #679), never
+// over a value of the owner's; the list starts EMPTY. The rows are DATA (remedies.json beside this file, installed as
+// /usr/share/omci-ng/assist/remedies.json), never a code path: a signature is one of the detectors below, a remedy is a persona
+// OVERLAY (the persona library's own delta, omcid_library.h — what `omng agent try persona:FILE` tries, so an agent can try the
+// same change by hand), applied as a TRIAL through the agent API's journal (fixes.uc apply_remedy: the trial reverts unless the
+// line then holds — the agent's revert timer), never by this file.
+// THE FORMAT (format 1; every field typed, an unknown one refused — the fence that keeps a row data):
+//   { format: 1, about?, note?, rows: [ ROW… ] }
+//   ROW { id (a-z0-9-, <= 32, unique), active (bool), about (what the OLT does and what the change does, for people), signature,
+//         remedy: { overlay: OVERLAY, about? }, evidence: [ EVIDENCE… ] (>= 1), revert: { after_s (300-3600), keep_if_held: true },
+//         inactive_why?, note? }
+//   signature  { kind: 'reset_loop', olt_vendor?: [4 characters…], trigger?: { class, action?, attributes?: [n…], answer? },
+//                check_has?: [ { class, action?, attributes? }… ] }   — matched against reset_loop's result (omci.reset_loop)
+//              { kind: 'deactivations', olt_vendor?, min (>= 2), refused_writes (>= 1) }   — deact_loop's
+//   OVERLAY    the persona library's overlay (format 2, overlay true; devices / stacks / use / apply), at most 32 KiB as text —
+//              checked here for its shape only; omcid's loader judges the rest (`omcid --check-persona`, which the agent runs
+//              before it writes anything; assist_test.py runs it over every shipped row)
+//   EVIDENCE   { kind: 'recording' | 'olt_firmware' | 'oem_firmware', src (where: a provenance text, as the persona library's),
+//              shows: [ 'signature' | 'effect'… ], note? }
+//   An ACTIVE row needs a recording that shows BOTH the signature and the remedy's effect (TASKS #697: "each future row needs a
+//   recorded session showing the signature and the remedy's effect"); a firmware citation alone keeps a row an inactive candidate.
+// A table that does not load gives NO remedy, and says why (remedies.table.error); a missing one is an empty table.
+const REMEDY_SIG = { reset_loop: true, deactivations: true };
+const REMEDY_EV = { recording: true, olt_firmware: true, oem_firmware: true };
+const REMEDY_OVERLAY_KEYS = { format: true, overlay: true, about: true, note: true, devices: true, stacks: true, use: true, apply: true };
+const REMEDY_OVERLAY_MAX = 32768;          // the persona loader's overlay bound (omcid_library.h OMCID_LIB_OV_MAX)
+const REMEDY_REVERT_MIN_S = 300, REMEDY_REVERT_MAX_S = 3600;   // a trial's window: the agent's own bounds (agent.uc MAX_REVERT_S)
+// a device fact of an overlay and the owner's option it yields to (omcid_config.c: the persona's value only when the option is
+// absent) — an overlay that sets one the owner set would change nothing the owner did not choose, so it is not offered
+const REMEDY_OWNER_OPT = { omcc: 'omcc_version', tm_option: 'tm_option', ont_version: 'ont_version' };
+// the deactivations signature (deact_loop): the window is the loop's (RESET_LOOP_WINDOW_S)
+const DEACT_LOOP_WINDOW_S = FLAP_WINDOW_S;
+
+function rm_keys(o, allowed, what) {
+	for (let k in keys(o))
+		if (!allowed[k])
+			return sprintf('%s: unknown field "%s"', what, k);
+	return null;
+}
+
+function rm_str(v, max) {
+	return type(v) == 'string' && length(v) > 0 && length(v) <= max;
+}
+
+function rm_ints(v, lo, hi) {
+	return type(v) == 'array' && length(filter(v, (x) => type(x) == 'int' && x >= lo && x <= hi)) == length(v);
+}
+
+// one row -> null (valid) or the sentence that refuses it
+function rm_row(r, n) {
+	const at = sprintf('row %d', n);
+	if (type(r) != 'object')
+		return at + ': not an object';
+	const bad = rm_keys(r, { id: true, active: true, about: true, signature: true, remedy: true, evidence: true, revert: true,
+		inactive_why: true, note: true }, at);
+	if (bad) return bad;
+	if (type(r.id) != 'string' || !match(r.id, /^[a-z0-9][a-z0-9-]{0,31}$/))
+		return at + ': id must be 1-32 lower-case letters, digits or "-"';
+	const id = 'row ' + r.id;
+	if (type(r.active) != 'bool') return id + ': active must be true or false';
+	if (!rm_str(r.about, 600)) return id + ': about must be a text';
+	const s = r.signature;
+	if (type(s) != 'object' || !REMEDY_SIG[s.kind]) return id + ': signature.kind must be reset_loop or deactivations';
+	if (s.olt_vendor != null && !(type(s.olt_vendor) == 'array' && length(s.olt_vendor) &&
+	    length(filter(s.olt_vendor, (v) => type(v) == 'string' && match(v, /^[A-Za-z0-9]{4}$/))) == length(s.olt_vendor)))
+		return id + ': signature.olt_vendor must be a list of 4-character vendor ids';
+	if (s.kind == 'reset_loop') {
+		const b = rm_keys(s, { kind: true, olt_vendor: true, trigger: true, check_has: true }, id + ' signature');
+		if (b) return b;
+		const req = (q, w) => {
+			if (type(q) != 'object') return w + ' must be an object';
+			const b2 = rm_keys(q, { class: true, action: true, attributes: true, answer: true }, w);
+			if (b2) return b2;
+			if (type(q.class) != 'int' || q.class < 0 || q.class > 65535) return w + '.class must be an ME class number';
+			if (q.action != null && ACT[q.action] == null) return w + '.action must be an action name (get, set, create, …)';
+			if (q.attributes != null && !rm_ints(q.attributes, 1, 16)) return w + '.attributes must be attribute numbers 1-16';
+			if (q.answer != null && !(type(q.answer) == 'string' && (q.answer == 'repeated' || q.answer == 'answered' ||
+			    index(values(RESET_ANSWER), q.answer) >= 0))) return w + '.answer must be one of omci.reset_loop\'s answers';
+			return null;
+		};
+		if (s.trigger != null) { const e = req(s.trigger, id + ' signature.trigger'); if (e) return e; }
+		if (s.check_has != null) {
+			if (type(s.check_has) != 'array' || !length(s.check_has)) return id + ': signature.check_has must be a list';
+			for (let q in s.check_has) {
+				const e = req(q, id + ' signature.check_has');
+				if (e) return e;
+				if (q.answer != null) return id + ': signature.check_has names no answer';
+			}
+		}
+		if (s.trigger == null && s.check_has == null) return id + ': a reset_loop signature names its trigger or its check';
+	}
+	else {
+		const b = rm_keys(s, { kind: true, olt_vendor: true, min: true, refused_writes: true }, id + ' signature');
+		if (b) return b;
+		if (type(s.min) != 'int' || s.min < 2 || s.min > 100) return id + ': signature.min must be 2-100 deactivations';
+		if (type(s.refused_writes) != 'int' || s.refused_writes < 1 || s.refused_writes > 1000)
+			return id + ': signature.refused_writes must be 1-1000';
+	}
+	const m = r.remedy;
+	if (type(m) != 'object') return id + ': remedy must be an object';
+	const bm = rm_keys(m, { overlay: true, about: true }, id + ' remedy');
+	if (bm) return bm;
+	const o = m.overlay;
+	if (type(o) != 'object' || o.format != 2 || o.overlay !== true)
+		return id + ': remedy.overlay must be a persona overlay (format 2, overlay true)';
+	const bo = rm_keys(o, REMEDY_OVERLAY_KEYS, id + ' remedy.overlay');
+	if (bo) return bo;
+	for (let k in [ 'devices', 'stacks' ])
+		if (o[k] != null && !(type(o[k]) == 'array' && length(filter(o[k], (e) => type(e) == 'object' &&
+		    type(e.name) == 'string')) == length(o[k])))
+			return sprintf('%s: remedy.overlay.%s must be a list of named entries', id, k);
+	if (o.use != null && type(o.use) != 'object') return id + ': remedy.overlay.use must be an object';
+	if (o.apply != null && !(type(o.apply) == 'array')) return id + ': remedy.overlay.apply must be a list';
+	if (length(sprintf('%J', o)) > REMEDY_OVERLAY_MAX) return id + ': remedy.overlay is larger than 32 KiB';
+	if (type(r.evidence) != 'array' || !length(r.evidence)) return id + ': evidence must name at least one source';
+	let proven = false;
+	for (let e in r.evidence) {
+		if (type(e) != 'object') return id + ': an evidence item is not an object';
+		const be = rm_keys(e, { kind: true, src: true, shows: true, note: true }, id + ' evidence');
+		if (be) return be;
+		if (!REMEDY_EV[e.kind]) return id + ': evidence.kind must be recording, olt_firmware or oem_firmware';
+		if (!rm_str(e.src, 300)) return id + ': evidence.src must say where it is';
+		if (type(e.shows) != 'array' || !length(e.shows) ||
+		    length(filter(e.shows, (x) => x == 'signature' || x == 'effect')) != length(e.shows))
+			return id + ': evidence.shows must list signature and / or effect';
+		if (e.kind == 'recording' && index(e.shows, 'signature') >= 0 && index(e.shows, 'effect') >= 0)
+			proven = true;
+	}
+	if (r.active && !proven)
+		return id + ': an active row needs a recorded session that shows both the signature and the remedy\'s effect';
+	const v = r.revert;
+	if (type(v) != 'object' || rm_keys(v, { after_s: true, keep_if_held: true }, id) != null || type(v.after_s) != 'int' ||
+	    v.after_s < REMEDY_REVERT_MIN_S || v.after_s > REMEDY_REVERT_MAX_S || v.keep_if_held !== true)
+		return sprintf('%s: revert must be { after_s: %d-%d, keep_if_held: true }', id, REMEDY_REVERT_MIN_S, REMEDY_REVERT_MAX_S);
+	if (!r.active && r.inactive_why != null && !rm_str(r.inactive_why, 600)) return id + ': inactive_why must be a text';
+	return null;
+}
+
+// the table -> { rows: [ valid rows ], n, active, error } (error: the sentence that refused the WHOLE table; rows then [])
+function remedy_table(P, rd) {
+	const t = rd ? rd(P.remedies) : readjson(P.remedies);
+	const none = (e) => ({ rows: [], n: 0, active: 0, error: e });
+	if (t == null)
+		return none(fs.stat(P.remedies) ? 'the remedy table is not valid JSON' : null);
+	if (type(t) != 'object' || t.format != 1 || type(t.rows) != 'array')
+		return none('the remedy table is not format 1 with a rows list');
+	const b = rm_keys(t, { format: true, about: true, note: true, rows: true }, 'the remedy table');
+	if (b) return none(b);
+	const ids = {};
+	for (let i = 0; i < length(t.rows); i++) {
+		const e = rm_row(t.rows[i], i + 1);
+		if (e) return none('the remedy table: ' + e);
+		if (ids[t.rows[i].id]) return none('the remedy table: row ' + t.rows[i].id + ' appears twice');
+		ids[t.rows[i].id] = true;
+	}
+	return { rows: t.rows, n: length(t.rows), active: length(filter(t.rows, (r) => r.active)), error: null };
+}
+
 function collect(opts) {
 	opts = opts ?? {};
 	const P = paths(opts.root ?? getenv('OMCI_ASSIST_ROOT') ?? '');
@@ -710,6 +887,9 @@ function collect(opts) {
 	inp.gpon = read_gpon(P);
 	inp.serial_setting = read_serial_setting(P);         // FD3 (W771): personal, compared only
 	inp.state = read_state(P);
+	inp.remedies = remedy_table(P, rd);                 // TASKS #697 (W1096)
+	inp.overlay_present = fs.stat(P.overlay) != null;
+	inp.trial_open = fs.stat(P.agent_open) != null;
 	inp.now_s = read_uptime(P);
 	const la = live_api(P, opts);                     // W900: omci_ngd's object
 	inp.live = read_live(P, inp.now_s, rd, la);
@@ -1115,6 +1295,54 @@ function setup_errors(inp) {
 	return out;
 }
 
+// W1071 (TASKS #689, W1066): with no persona omcid's DEFAULT POLICY answers a configuration request the module cannot carry out
+// as done (0) and stores it, so neither the recording nor the counters show a refusal. omcid's own record of each one
+// (omcid.json persona.accepted[], STATUS_SCHEMA §24: class, instance, action, the result omcid would have answered, count,
+// last_s). W1101 (TASKS #699, OMCI_ENGINE_DECISIONS_2026-11-03 Q24): a stored request is NOT a refusal the OLT received. It
+// never counts into the omci stage (its errors, the page's count, its verdict); a self-repair finding reads it only where
+// omcid's Service Map shows what it COSTS — a service the OLT set up that does not reach the router and that the finding's fix
+// would deliver (stored_cost): me.unknown_instance (a port slot, and its VEIP pointer) and me.uni_type. Never me.ip_hosts
+// (its fix adds IP hosts with no interface: it delivers no service), me.unknown_class (the OLT's probes: what it was TOLD the
+// module lacks), omci.other_refused, nor assist.json `refusals` (the answers the OLT received); otherwise the stored requests
+// are information, which omcid.accepted names. The CURRENT set-up's only: an entry whose newest request (last_s) is at or after
+// omcid's newest MIB reset (omci_stats.json mib.last_reset_s, the same clock) — the record outlives MIB resets and
+// re-registrations; an omcid without last_s (before W1071) or without counters: every entry. At the record's cap (32 entries;
+// the oldest gives way) a request no longer listed cannot be told from one carried out: it counts as done (omcid.accepted's
+// `unlisted`). Only while the omcid that wrote it runs, and only with no persona (a persona's answers are its OEM's:
+// omcid.persona).
+// -> [ { direction 'up', class, instance, action (int), result, n, source 'stored', stored: true } ]
+// W1079: + the PROBES omcid's default policy answered as present (a Get / Get next / Get current data / Test of what nobody
+// created): read as the refused read it was, under the same cost rule
+const STORED_ACT = { create: ACT.create, delete: ACT.delete, set: ACT.set, set_table: ACT.set_table, get: ACT.get,
+		     get_next: ACT.get_next, get_current: ACT.get_current_data, test: ACT.test };
+function stored_requests(inp) {
+	const p = (inp.omcid && inp.omcid.alive && type(inp.omcid.s) == 'object') ? inp.omcid.s.persona : null;
+	const out = [];
+	if (type(p) != 'object' || p.accept != 'default' || type(p.accepted) != 'array')
+		return out;
+	const lr = num(dig(omci_counts(inp), 'mib', 'last_reset_s'));
+	for (let a in p.accepted) {
+		if (type(a) != 'object' || type(a['class']) != 'int' || type(a.instance) != 'int' || type(a.result) != 'int' ||
+		    a.result == 0 || a.result == RES.busy || type(a.action) != 'string' || STORED_ACT[a.action] == null) continue;
+		if (lr != null && type(a.last_s) == 'int' && a.last_s < lr) continue;
+		push(out, { direction: 'up', class: a['class'], instance: a.instance, action: STORED_ACT[a.action], result: a.result,
+			n: (type(a.count) == 'int' && a.count > 0) ? a.count : 1, source: 'stored', stored: true });
+	}
+	return out;
+}
+
+// the stored requests by class / instance / action — an answer 0 in the recording to one of them was no carried-out request
+function stored_index(list) {
+	const at = {};
+	for (let e in (type(list) == 'array' ? list : []))
+		at[sprintf('%d/%d/%d', e.class, e.instance, e.action)] = e;
+	return at;
+}
+
+function stored_at(at, cls, inst, action) {
+	return (type(at) == 'object' && type(cls) == 'int' && type(inst) == 'int') ? at[sprintf('%d/%d/%d', cls, inst, action)] : null;
+}
+
 // ---- what each refused answer means, and whether it mattered (CODES.md §7). ONE source: the omci stage (a write refused
 // harmlessly does not make it warn), assist.json `refusals` (the Connection page) and luci.gpon's rules_status (the ISP Rules
 // page's error list, through explain_refusals with refusal_inputs: the model only, no recording). A refusal is harmless only
@@ -1201,9 +1429,60 @@ function internet_services(inp) {
 	return filter(map_services(inp, false), (x) => x.role != 'broadcast' && x.absent_uni !== true);
 }
 
+// W1101 (TASKS #699, W1091): the stock ONT's own refusals in force — omcid.json persona (only while that omcid runs): the
+// refusal rows of the device and of the stack (`refusals[]`, `stack.refusals[]`: {class, actions[], result}), the answer mode
+// (`accept`), and whether a class set is in force (`known_classes` / `stack.known_classes` an int: its size; the set itself is
+// omcid's — outside it omcid's own answer stands). -> { rows, classes (bool), accept } or null (no omcid document)
+const OMCID_ACT = {};
+for (let k in STORED_ACT) OMCID_ACT[STORED_ACT[k]] = k;
+// W1135 (TASKS #726 A2): the device whose answers omcid copies, NAMED in the texts that say it refuses too — the persona's label
+// (a device: "a Nokia G-010G-R (CIG G-97C)"), else the stack's maker ("a Huawei device"); never "the operator's own device", which
+// assumed the typed identity is the operator's box. -> a noun phrase with its article
+function oem_who(p) {
+	const a = (t) => (match(t, /^[AEIOUaeiou]/) ? 'an ' : 'a ') + t;
+	if (type(p.label) == 'string' && p.label != '')
+		return a(p.label);
+	const m = dig(p, 'stack', 'maker');
+	return (type(m) == 'string' && m != '') ? a(m + ' device') : 'the device it presents to the OLT';
+}
+function oem_facts(inp) {
+	const p = (inp.omcid && inp.omcid.alive && type(inp.omcid.s) == 'object') ? inp.omcid.s.persona : null;
+	if (type(p) != 'object')
+		return null;
+	const rows = [];
+	for (let src in [ p, type(p.stack) == 'object' ? p.stack : {} ])
+		for (let r in (type(src.refusals) == 'array' ? src.refusals : []))
+			if (type(r) == 'object' && type(r['class']) == 'int' && type(r.actions) == 'array')
+				push(rows, r);
+	return { rows: rows, accept: p.accept, who: oem_who(p),
+		 classes: type(p.known_classes) == 'int' || type(dig(p, 'stack', 'known_classes')) == 'int' };
+}
+
+// the answer e (a refused answer) was the STOCK ONT's own — omcid answered as the device it presents does (omcid_accept.c:
+// the stock ONT's facts keep omcid's answer): a refusal row in force names its class and action (with the row's own result
+// where it states one), or — under the default policy with a class set in force — a PROBE (Get / Get next / Get current data
+// / Test) answered "unknown item" (4) on a class omcid's policy does not except (2, 7, 256, 257): omcid_accept.c fake_probe
+// answers every other probe of a missing ME as present, so that 4 is the class set's (the stock ONT lacks the class). Never a
+// write by the class set alone (a 4 on a write may be a full store). -> 'row' | 'classes' | null
+function oem_refuses(e, ctx) {
+	const o = ctx.oem;
+	if (!o || (e.direction != null && e.direction != 'up') || type(e.class) != 'int')
+		return null;
+	const a = OMCID_ACT[e.action];
+	if (a != null)
+		for (let r in o.rows)
+			if (r['class'] == e.class && index(r.actions, a) >= 0 && (r.result == null || r.result === e.result))
+				return 'row';
+	const probe = e.action == ACT.get || e.action == ACT.get_next || e.action == ACT.get_current_data || e.action == ACT.test;
+	if (o.accept == 'default' && o.classes && probe && e.result == RES.unknown_me && e.class != 2 && e.class != 7 &&
+	    !IDENTITY_CLASSES['' + e.class])
+		return 'classes';
+	return null;
+}
+
 function refusal_context(inp) {
 	const m = inp.svcmap;
-	const ctx = { served: false, ports: {}, ports_known: false, unis: {}, olt_vendor: null };
+	const ctx = { served: false, ports: {}, ports_known: false, unis: {}, olt_vendor: null, oem: oem_facts(inp) };
 	const o = olt_of(inp);
 	ctx.olt_vendor = (type(o) == 'object' && type(o.vendor_id) == 'string') ? o.vendor_id : null;
 	if (!m)
@@ -1226,13 +1505,15 @@ function refusal_context(inp) {
 
 const REFUSAL_TEXT = {
 	identity: 'The OLT requested this module\'s identity, and the module refused. The service was set up anyway, so it had no effect.',
-	no_port: 'The OLT requested a filter on a port that does not exist on this module. Its service uses another port, so it had no effect.',
-	vendor_probe: 'The OLT queried an item that only its vendor\'s own devices have. Nothing depends on it, so it had no effect.',
-	uni_probe: 'The OLT queried a port this module does not have in its current port mode. The service uses the port it has.',
-	pm: 'The OLT requested a performance counter this module does not keep. The service was set up anyway, so it had no effect.',
+	no_port: 'The module refused a filter for a port its services do not use. The service uses another port, so it had no effect.',
+	vendor_probe: 'The module refused a query for an item of the OLT maker\'s own devices. Nothing depends on it, so it had no effect.',
+	uni_probe: 'The module refused a query for a port its services do not use in its current port mode. The service uses the module\'s own port.',
+	pm: 'The module refused a performance counter the services do not use. The service was set up anyway, so it had no effect.',
 	outside: 'The OLT requested something that is not part of its services on this module. The services were set up anyway, so it had no effect.',
 	other: 'The module refused this request. The message recording has the details.',
-	maker_refuses: 'The OLT asked for the module\'s restart history (item 441). The operator\'s own device does not have it either and answers the same way, so this has no effect.'
+	// W1135: %s = the device the module answers as (oem_who)
+	maker_refuses: 'The device this module answers as does not have this item either, so this has no effect. That device is %s.',
+	maker_refuses_441: 'The OLT asked for the module\'s restart history (item 441). The device this module answers as does not have it either, so this has no effect. That device is %s.'
 };
 
 // the harmless meanings a card still NAMES (omci.other_refused, info): a performance counter (TASKS #592) and an item outside
@@ -1257,17 +1538,25 @@ function explain_refusal(e, ctx) {
 		else if (type(c) == 'int' && c != 2 && !SERVICE_CLASSES['' + c] && !IDENTITY_CLASSES['' + c])
 			why = 'outside';                      // TASKS #672 (W955 F3)
 	}
-	// #597 Z12-05 (W771; ISPC12 §4.1, DATA: ZTE's own F601 runs no Test on ME 247 — OMCI_Execute_ont3_g acts on Set only and
-	// returns 2 to the dispatcher): Wacke Cao's ZTE OLT tests ME 247 instance 1 every 5 minutes
-	if (why == 'vendor_probe' && c == 247 && e.action == ACT.test && ctx.olt_vendor == 'ZTEG')
-		return { meaning: why, harmless: true, text: REFUSAL_TEXT[why] + ' ZTE\'s own devices do not run this test either.',
-			 maker_too: true };
-	// TASKS #664 (W936, DATA: CIG MecMgr's receive path @0x4c84fc, the image a Nokia OLT pushes): an ALCL OLT reads ONU3-G
-	// (ME 441) attribute 2 after every software-image audit; the operator's own ONT answers result 4 with every content byte 0 —
-	// the frame our omcid sends (test-omcid-onu3g, sudo's 232 polls). Harmless, and nothing to imitate: emulating it would answer
-	// what the OEM never does
-	if (c == 441 && e.result == RES.unknown_me && ctx.olt_vendor == 'ALCL' && (e.direction == null || e.direction == 'up'))
-		return { meaning: 'maker_refuses', harmless: true, text: REFUSAL_TEXT.maker_refuses, maker_too: true };
+	// W1101 (TASKS #699, W1091): the stock ONT in force answers it the same way (oem_refuses: its refusal row, or a probe of a
+	// class outside its class set) — keyed on the persona library's facts omcid applies, never on the OLT's maker (W1079 had
+	// keyed both cases below on the OLT-G vendor). It becomes maker_refuses — the stronger statement than `pm` / `outside` —
+	// except a maker's own item (vendor_probe), which keeps its name and says so (maker_too). #597 Z12-05 (W771; ISPC12 §4.1, DATA: ZTE's own F601 runs no Test on ME 247 —
+	// OMCI_Execute_ont3_g acts on Set only and returns 2 to the dispatcher): the F601's row (personas.json zte_f601), Wacke Cao's
+	// ZTE OLT tests ME 247 instance 1 every 5 minutes. TASKS #664 (W936, DATA: CIG MecMgr's receive path @0x4c84fc, the image a
+	// Nokia OLT pushes): a Nokia OLT reads ONU3-G (ME 441) attribute 2 after every software-image audit; the G-010G-R's class set
+	// has no 441 and its ONT answers result 4 with every content byte 0 — the frame our omcid sends (test-omcid-onu3g, sudo's
+	// 232 polls). Harmless, and nothing to imitate: emulating it would answer what the OEM never does
+	if (oem_refuses(e, ctx)) {
+		const who = ctx.oem.who;
+		if (why == 'vendor_probe')
+			return { meaning: why, harmless: true, maker_too: true,
+				 text: REFUSAL_TEXT[why] + ((c == 247 && e.action == ACT.test)
+					? ' ZTE\'s own devices do not run this test either.'
+					: sprintf(' This module answers as %s, which answers the same way.', who)) };
+		return { meaning: 'maker_refuses', harmless: true, maker_too: true,
+			 text: sprintf((c == 441) ? REFUSAL_TEXT.maker_refuses_441 : REFUSAL_TEXT.maker_refuses, who) };
+	}
 	return { meaning: why, harmless: why != 'other', text: REFUSAL_TEXT[why] };
 }
 
@@ -1358,10 +1647,16 @@ function stage_omci(inp, reg, errs) {
 	// errors on the provider's writes (create / delete / set); a failed Get alone does not stop a set-up. errs = the
 	// set-up's refused answers (setup_errors: one entry may stand for n of them, TASKS #592) — so the verdict is the same at
 	// the end of the set-up and an hour of the OLT's polls later
-	const bad = filter(errs, (e) => e.action == ACT.create || e.action == ACT.delete || e.action == ACT.set);
-	facts.errors = sum_n(errs);
+	// W1101 (TASKS #699, Q24): NOT the requests omcid answered done and only stored (stored_requests) — the OLT received no
+	// refusal; what one of them costs is the finding that names the service (stored_cost). stored_writes says how many, as a fact
+	const stored = (type(inp.stored) == 'array') ? inp.stored : [];
+	const all = errs;
+	const bad = filter(all, (e) => e.action == ACT.create || e.action == ACT.delete || e.action == ACT.set);
+	facts.errors = sum_n(all);
 	facts.write_errors = sum_n(bad);
 	facts.error_classes = sort(uniq(map(bad, (e) => e.class)));
+	if (length(stored))
+		facts.stored_writes = sum_n(stored);
 	// a refused write the provider carried on regardless (it created services) is a fact, not a warning, when every one of
 	// them is HARMLESS (explain_refusal, CODES.md §7): the IDENTITY items (ONU-G / ONU2-G / software image — the second
 	// tester's OLT sets ONU-G, the vendor omcid answers 9 on every boot, and the service works: r582, r596; this one also
@@ -1382,7 +1677,7 @@ function stage_omci(inp, reg, errs) {
 		// not exist, a vendor / port probe) are not carded and not counted, so the chip and the cards reconcile (user
 		// 2026-10-05: "N errors but one card explained one"). Same predicates as find_me, so the two agree by construction;
 		// counted in answers (an entry's n).
-		facts.refused_shown = sum_n(filter(errs, (e) => !harmless(e) || CARDED[explain_refusal(e, rctx).meaning]));
+		facts.refused_shown = sum_n(filter(all, (e) => !harmless(e) || CARDED[explain_refusal(e, rctx).meaning]));
 		return stage('omci', 'warn', 'omci.errors', facts,
 			'The OLT requested some things this module could not do. The findings below say what to try.');
 	}
@@ -1624,6 +1919,36 @@ function finding(id, severity, st, code, facts, text, detail, ev, fix) {
 		applied: false };
 }
 
+// W1101 (TASKS #699, Q24): what stored requests (stored_requests) COST — the services omcid's Service Map shows the OLT set up
+// and not delivered that a finding's fix would deliver: a service (not a broadcast one) with `delivered` no whose bridge serves
+// only points the module lacks (absent_uni) and whose plan point (§39 services[].plan.point, W1090: `present` false)
+// `want(class, inst)` accepts. A map without `plan` (before W1090) cannot say which point: every such service counts (W1071's
+// verdict). The fix's option among omcid.json persona.ignored[] (a template persona's own layout replaces it): the fix
+// delivers nothing. -> the services' ids, sorted ([] = no cost: the stored requests are information only, omcid.accepted)
+function stored_cost(inp, want, option) {
+	const p = (inp.omcid && inp.omcid.alive && type(inp.omcid.s) == 'object') ? inp.omcid.s.persona : null;
+	if (option && type(p) == 'object' && type(p.ignored) == 'array' && index(p.ignored, option) >= 0)
+		return [];
+	const out = [];
+	for (let x in map_services(inp, null)) {
+		if (x.role == 'broadcast' || x.delivered != 'no' || x.absent_uni !== true) continue;
+		if (type(x.plan) == 'object') {
+			const pt = x.plan.point;
+			if (type(pt) != 'object' || pt.present !== false || type(pt['class']) != 'int' || type(pt.inst) != 'int' ||
+			    !want(pt['class'], pt.inst)) continue;
+		}
+		push(out, (type(x.id) == 'string') ? x.id : ('' + (x.id ?? '')));
+	}
+	return sort(out);
+}
+
+// the evidence line naming that cost (me.unknown_instance, me.uni_type)
+function ev_lost(lost) {
+	const n = length(lost);
+	return evidence('ev.services_lost', { lost: lost },
+		sprintf('%d service%s the OLT set up there do%s not reach the router.', n, n == 1 ? '' : 's', n == 1 ? 'es' : ''));
+}
+
 // TASKS #660 (W934): OBSERVED two-way traffic on a service outranks a configuration inference. The service stage's warnings
 // (svc.partial, svc.settings, svc.unclear) are what the module INFERS from the OLT's configuration; omci_ngd's per-GEM counters
 // MEASURE what passes. "Observed" = what the traffic stage reads at source `service`: the FAST live window (inp.live: fresh —
@@ -1672,6 +1997,44 @@ function service_after_traffic(inp, svc, traffic, findings) {
 	return stage('service', 'ok', 'svc.ok', facts, 'The OLT provisioned an internet service on this module, and traffic passes on it both ways.');
 }
 
+// TASKS #727 (W1136): an mc.tv finding for a multicast service the map calls delivered while its `traffic` (STATUS_SCHEMA §39:
+// the frames its bridge port passed toward the router since the first read of this MIB generation) has NOT seen TV reach the
+// router — `delivered` is STRUCTURAL (the set-up can reach the router), so the module never says "delivered" from it alone.
+// `seen` raises nothing (the Connection page's TV lane says it); `not_seen` says what the counters show; `unknown` only when the
+// read failed (`not_read` lasts until the first read, at most 10 s; a map without `traffic`, before TASKS #727, is not judged).
+// The mc. prefix keeps it out of the service stage's verdict (a TV profile does not carry the internet). warn only when frames
+// arrive and the module holds channels for the router (its multicast core's groups), yet none passes; else info.
+const MC_SEEN_FRAMES = 1000;   // omcid_svc.c SVC_MC_SEEN_FRAMES: what `seen` needs (an arrival count is judged on the same scale)
+function find_tv(m, out) {
+	for (let s in (type(m.services) == 'array') ? m.services : []) {
+		if (type(s) != 'object' || !(s.mc || s.role == 'multicast') || s.delivered != 'yes' || s.absent_uni === true ||
+		    type(s.traffic) != 'object')
+			continue;
+		const t = s.traffic;
+		const n = (v) => (type(v) == 'int' && v >= 0) ? v : null;
+		const arr = n(t.arrived), ch = n(t.channels);
+		const facts = { id: '' + (s.id ?? ''), state: t.state, forwarded: n(t.forwarded), arrived: arr, channels: ch,
+			reason: (type(t.reason) == 'string') ? t.reason : null };
+		const id = 'mc.tv_' + facts.id;
+		if (t.state == 'unknown' && t.reason == 'read_failed')
+			push(out, finding(id, 'info', 'service', 'mc.tv', facts, 'TV is set up for the router.',
+				'The module cannot count the TV traffic on this service, so it cannot tell whether TV reaches the router.', []));
+		else if (t.state != 'not_seen')
+			continue;
+		else if (arr != null && arr >= MC_SEEN_FRAMES && ch)
+			push(out, finding(id, 'warn', 'service', 'mc.tv', facts, 'TV is set up, but no TV traffic reaches the router.',
+				sprintf('TV traffic arrives and the module holds %d channel%s for the router, yet none passes to it.', ch,
+					ch == 1 ? '' : 's'), []));
+		else if (arr != null && arr >= MC_SEEN_FRAMES)
+			push(out, finding(id, 'info', 'service', 'mc.tv', facts, 'TV is set up for the router. No TV traffic has reached it yet.',
+				'TV traffic arrives from the operator, possibly other subscribers\' channels. The module passes a channel once the '
+				+ 'router asks for it, and it holds no such request now.', []));
+		else
+			push(out, finding(id, 'info', 'service', 'mc.tv', facts, 'TV is set up for the router. No TV traffic has reached it yet.',
+				'The module passes a channel once the router asks for it.', []));
+	}
+}
+
 // svc.* findings from the map (TASKS #672): each unicast service that does not reach the router, each of your VLAN settings
 // the module could not place, and a management VLAN that does not reach the module. Information the map decided; no fix here
 // (the compiler already did what it can: W970 §1.1 R1-R7)
@@ -1687,6 +2050,21 @@ function find_services(inp, out) {
 				x.why ?? 'The module could not connect it to the router.',
 				[ evidence('ev.service_map', { id: x.id, gems: x.gems },
 					sprintf('Its data travels on %d channel%s from the OLT.', length(x.gems), length(x.gems) == 1 ? '' : 's')) ]));
+	// TASKS #692 (W1090): the OLT's VLANs the module passes to the router as they are (R8). (W1131: the router's untagged traffic
+	// is the OLT's or the owner's rule — the module chooses no VLAN for it, so there is no svc.untag_* finding any more)
+	{
+		const pass = [];
+		for (let s in (type(m.services) == 'array') ? m.services : [])
+			if (type(s) == 'object' && s.delivered == 'yes' && type(s.rules) == 'array' && index(s.rules, 'R8') >= 0)
+				for (let e in (type(s.us) == 'array') ? s.us : [])
+					if (type(e) == 'object' && type(e.router_vid) == 'int' && e.router_vid === e.olt_vid && index(pass, e.router_vid) < 0)
+						push(pass, e.router_vid);
+		if (length(pass))
+			push(out, finding('svc.vlans_passed', 'info', 'service', 'svc.vlans_passed', { vids: sort(pass, (a, b) => a - b) },
+				sprintf('The operator\'s VLAN%s %s reach%s the router tagged, as they are.', length(pass) == 1 ? '' : 's',
+					join(', ', map(sort(pass, (a, b) => a - b), (v) => '' + v)), length(pass) == 1 ? 'es' : ''),
+				'A router that tags these VLANs itself (TV, phone) reaches them without any setting here.', []));
+	}
 	let i = 0;
 	for (let c in (type(m.conflicts) == 'array') ? m.conflicts : []) {
 		if (type(c) != 'object') continue;
@@ -1694,6 +2072,7 @@ function find_services(inp, out) {
 			'One of the local VLAN settings cannot be applied to the OLT\'s services.',
 			(type(c.text) == 'string') ? c.text : 'The module could not place it.', []));
 	}
+	find_tv(m, out);
 	const l = m.local;
 	// W995 (G8): omcid writes a boolean (true / false), null when the VLAN was not placed (conflicts[] says why); the old
 	// string compare could never fire
@@ -1917,9 +2296,12 @@ function find_identity_sent(inp, out) {
 // W681: slot -> how many Creates of an extended VLAN ME (171) of association type 10 (VEIP) the stick refused whose pointer
 // (attribute 7) names a VEIP 0xSS01 it does not have, while it has a VEIP (else me.uni_type: the provider wants a VEIP at all).
 // TASKS #672: the stick's VEIP is the Service Map's router point when it is a VEIP (ME 329); R4 resolves such a pointer to it,
-// so an omcid with the compiler refuses none — this names the refusals of one that still does
+// so an omcid with the compiler refuses none — this names the refusals of one that still does. W1071: a Create answered done
+// whose record says omcid stored it (stored_requests) is counted apart, as `stored` (W1101: find_me reads it only where it
+// costs a service). -> slot -> { refused, stored }
 function veip_pointer_refusals(inp) {
 	const out = {};
+	const st = stored_index(inp.stored);
 	const tr = inp.trace;
 	const rp = dig(inp.svcmap, 'router_point');
 	if (!tr || !tr.available || type(rp) != 'object' || rp.class != 329 || type(rp.inst) != 'int') return out;
@@ -1934,8 +2316,14 @@ function veip_pointer_refusals(inp) {
 			const u = tr.records[j];
 			if (u.dir == 'up' && u.type == ACT.create && u.cls == 171 && u.inst == r.inst) { res = u.result; break; }
 		}
+		const o = out['' + slot] ?? { refused: 0, stored: 0 };
 		if (res != null && res != 0 && res != RES.busy)
-			out['' + slot] = (out['' + slot] ?? 0) + 1;
+			o.refused++;
+		else if (res === 0 && stored_at(st, 171, r.inst, ACT.create))
+			o.stored++;
+		else
+			continue;
+		out['' + slot] = o;
 	}
 	return out;
 }
@@ -1954,15 +2342,20 @@ function find_me(inp, out, errs, olt_vendor, omci_code, loop_cls) {
 	const rctx = refusal_context(inp);
 	const harmless = (e) => explain_refusal(e, rctx).harmless || (IDENTITY_CLASSES['' + e.class] && e.result != RES.unknown_me);
 	// me.unknown_class: result 4, on a create/set/delete once or on anything twice. Never ME 2 (the MIB itself) or ME 7
-	// (software images: the firmware guard's business). TASKS #672 (W970 §1.2): omcid answers an item it does not have as G.988
-	// says ("unknown item", 4) — the assistant's emulations (virtual items, "answer done") are deleted with the rules language, so
-	// this NAMES the item and offers nothing; new evidence that an OLT needs one becomes an OMCID-FIX in omcid (W970 §5 R4)
+	// (software images: the firmware guard's business). It NAMES the item and offers nothing (the assistant's emulations went
+	// with the rules language, TASKS #672; a proven need becomes an OMCID-FIX in omcid, W970 §5 R4). W1101: since W1066 / W1079
+	// omcid answers "unknown item" only where its policy keeps its own answer — under a strict persona (an overlay's `use`:
+	// ma5671a_own, the module's own firmware's answers, `why` own; TASKS #707: the stick's own serial chooses none), where the
+	// stock ONT in force answers so too (its refusal row, a class outside its class set: `why` oem, the meaning maker_refuses),
+	// or where its store is full (`why` other: no document tells that apart)
 	const by = {};
+	const p_accept = dig(rctx.oem, 'accept');
 	for (let e in errs) {
 		if (e.result != RES.unknown_me || e.class == 2 || e.class == 7) continue;
 		const k = '' + e.class;
-		by[k] = by[k] ?? { n: 0, writes: 0, actions: [] };
+		by[k] = by[k] ?? { n: 0, writes: 0, actions: [], oem: true };
 		by[k].n += cnt(e);
+		if (explain_refusal(e, rctx).meaning != 'maker_refuses') by[k].oem = false;
 		if (e.action == ACT.create || e.action == ACT.set || e.action == ACT.delete) by[k].writes += cnt(e);
 		if (index(by[k].actions, ACT_NAME[e.action] ?? ('' + e.action)) < 0)
 			push(by[k].actions, ACT_NAME[e.action] ?? ('' + e.action));
@@ -1972,24 +2365,32 @@ function find_me(inp, out, errs, olt_vendor, omci_code, loop_cls) {
 		if (b.n < 2 && b.writes < 1) continue;
 		const id = 'me.unknown_class_' + k;
 		// W943: the class whose refusal restarts the OLT's set-up (reset_loop) is named by omci.reset_loop — one card per class
-		if (loop_cls === cls) continue;
+		if (loop_cls && loop_cls['' + cls]) continue;
 		// W695: WHAT it asked for — the class's G.988 name (a standard class only: kb.json g988_names; a vendor class is
 		// named by its maker). The user, on r605's ME 292: "we don't have that thing it asked"
 		const g988 = kb().g988_name(cls);
 		// TASKS #592 (W768): a performance-monitoring item asked while the provider HAS set up the service on this port is
 		// harmless (explain_refusal `pm`); TASKS #664: the operator's own device refuses it the same way; TASKS #672 (W955 F3): an
 		// item outside the services once they are set up — information then, never a warning
-		const meaning = explain_refusal({ direction: 'up', class: cls, result: RES.unknown_me }, rctx).meaning;
+		const meaning = b.oem ? 'maker_refuses' : explain_refusal({ direction: 'up', class: cls, result: RES.unknown_me }, rctx).meaning;
 		const quiet = meaning == 'pm' || meaning == 'maker_refuses' || meaning == 'outside';
+		const why = (meaning == 'maker_refuses') ? 'oem' : (p_accept == 'strict') ? 'own' : 'other';
 		const f = finding(id, quiet ? 'info' : 'warn', 'omci', 'me.unknown_class',
 			{ class: cls, owner: class_owner(cls, olt_vendor), answers: b.n, actions: b.actions, g988_name: g988, harmless: quiet,
-			  ...(meaning == 'maker_refuses' ? { maker_refuses: true } : {}) },
-			'The OLT requests a feature this module does not have.',
-			(meaning == 'maker_refuses') ? REFUSAL_TEXT.maker_refuses :
+			  why: why, ...(meaning == 'maker_refuses' ? { maker_refuses: true } : {}) },
+			// TASKS #716 (W1119 B6): the title by `why` — under a strict persona the module's own firmware has no such item (true);
+			// where the stock ONT in force refuses it, that device lacks it too (said so); otherwise (`other`: e.g. omcid's store was
+			// full — no document tells it apart) only the answer is stated, never a cause the default policy made untrue
+			(why == 'own') ? 'The OLT requests a feature this module does not have.' :
+			(why == 'oem') ? sprintf('The OLT requests an item that %s does not have either.', rctx.oem.who) :
+			'The module answered "unknown item" to a request of the OLT.',
+			(meaning == 'maker_refuses') ? ((cls == 441) ? sprintf(REFUSAL_TEXT.maker_refuses_441, rctx.oem.who) :
+				(g988 ? sprintf('It requested item %d (its standard name: "%s"). ', cls, g988) : sprintf('It requested item %d. ', cls)) +
+				sprintf(REFUSAL_TEXT.maker_refuses, rctx.oem.who)) :
 			(g988 ? sprintf('It requested item %d (its standard name: "%s"). ', cls, g988) : sprintf('It requested item %d. ', cls)) +
 			// (a maker only: "vendor-specific" = the maker is not known — no sentence, never "vendor-specific-specific")
 			(maker_of(cls, olt_vendor) ? maker_item(maker_of(cls, olt_vendor)) : '') +
-			'The module answers as the standard says: it does not have it. ' +
+			((why == 'own') ? 'The module answers as its own firmware does: it does not have it. ' : '') +
 			(quiet ? 'The service does not depend on it.' :
 			 'If the service does not work, download the message recording and send it with the report.'),
 			[ evidence('ev.unknown_me', { class: cls, answers: b.n, actions: b.actions },
@@ -2003,29 +2404,50 @@ function find_me(inp, out, errs, olt_vendor, omci_code, loop_cls) {
 		if (type(rp) == 'object' && type(rp.inst) == 'int')
 			unis['' + rp.inst] = true;
 	}
+	// slot -> { answered: refused answers, stored: requests omcid answered done and only stored (W1071), vp / vps: the VEIP
+	// pointers of those }
 	const slots = {};
+	const slot_of = (s) => { if (!slots[s]) slots[s] = { answered: 0, stored: 0, vp: 0, vps: 0 }; return slots[s]; };
 	// W681 (W679 §1, DATA from stock2's omcid): an extended VLAN ME (171) of association type 10 whose pointer names a VEIP the
 	// stick does not have is refused (attributes 1 and 7) — the provider's VEIP at another slot: the same fix as above
 	const vp = veip_pointer_refusals(inp);
-	for (let s in keys(vp)) slots[s] = (slots[s] ?? 0) + vp[s];
-	for (let e in errs) {
+	for (let s in keys(vp)) { slot_of(s).vp += vp[s].refused; slot_of(s).vps += vp[s].stored; }
+	const stored = (type(inp.stored) == 'array') ? inp.stored : [];
+	for (let e in [ ...errs, ...stored ]) {
 		if (e.result != RES.unknown_instance || (e.class != 11 && e.class != 329) || type(e.instance) != 'int') continue;
 		if ((e.instance & 0xff) != 1 || unis['' + e.instance]) continue;
 		const slot = e.instance >> 8;
 		if (slot < 1 || slot > 0xfe) continue;
-		slots['' + slot] = (slots['' + slot] ?? 0) + cnt(e);
+		if (e.stored) slot_of('' + slot).stored += cnt(e);
+		else slot_of('' + slot).answered += cnt(e);
 	}
 	for (let s in sort(keys(slots))) {
-		const slot = int(s);
+		const slot = int(s), x = slots[s];
 		const id = 'me.unknown_instance_slot' + s;
+		// W1101 (Q24): the stored requests count only where they cost a service the fix would deliver — one the OLT set up on a
+		// port of this slot (0xNN01, ME 11 / 329) the module lacks; otherwise they are omcid.accepted's information
+		const lost = (x.stored || x.vps) ? stored_cost(inp, (c, i) => (c == 11 || c == 329) && (i & 0xff) == 1 && (i >> 8) == slot,
+							      'pon_slot') : [];
+		if (!length(lost)) { x.stored = 0; x.vps = 0; }
+		if (!x.answered && !x.stored && !x.vp && !x.vps) continue;
 		const ev = [];
-		if (slots[s] > (vp[s] ?? 0))
-			push(ev, evidence('ev.unknown_instance', { slot: slot, answers: slots[s] - (vp[s] ?? 0) },
+		if (x.answered)
+			push(ev, evidence('ev.unknown_instance', { slot: slot, answers: x.answered },
 				sprintf('The module answered "unknown port" to requests for slot %d.', slot)));
-		if (vp[s])
-			push(ev, evidence('ev.veip_pointer', { slot: slot, refused: vp[s] },
-				sprintf('The module refused VLAN settings for a virtual port in slot %d, which it does not have.', slot)));
-		push(out, finding(id, 'warn', 'omci', 'me.unknown_instance', { slot: slot, current: gpon.pon_slot, answers: slots[s] },
+		if (x.stored)
+			push(ev, evidence('ev.unknown_instance_stored', { slot: slot, stored: x.stored },
+				sprintf('The module kept, without applying, settings for a port in slot %d (no such port here).', slot)));
+		if (x.vp)
+			push(ev, evidence('ev.veip_pointer', { slot: slot, refused: x.vp },
+				sprintf('The module refused VLAN settings for a virtual port in slot %d (no such port here).', slot)));
+		if (x.vps)
+			push(ev, evidence('ev.veip_pointer_stored', { slot: slot, stored: x.vps },
+				sprintf('The module kept, without applying, VLAN settings for a virtual port in slot %d (no such port here).', slot)));
+		if (length(lost))
+			push(ev, ev_lost(lost));
+		push(out, finding(id, 'warn', 'omci', 'me.unknown_instance',
+			{ slot: slot, current: gpon.pon_slot, answers: x.answered + x.stored + x.vp + x.vps, stored: x.stored + x.vps,
+			  ...(length(lost) ? { lost: lost } : {}) },
 			'The OLT expects the Ethernet port in a different place on this module.',
 			sprintf('Its configuration names port slot %d. The module can number its port the same way; the module then re-registers with the OLT.', slot),
 			ev,
@@ -2038,6 +2460,8 @@ function find_me(inp, out, errs, olt_vendor, omci_code, loop_cls) {
 	// finding. W866 (TASKS #633 MT1): it OFFERS gpon.onu.ip_hosts = the highest refused instance + 1 (omcid adds instances
 	// 1 .. N-1 with no interface: answered, never used; at most 10, ZTE's own count), one click, tier 2 (the OLT sees a new MIB:
 	// the stick re-registers), never applied by the engine; no offer when the setting already holds that many.
+	// W1101 (Q24): NOT the requests omcid answered done and only stored (W1071 had read them): the OLT received no refusal, and
+	// the fix's IP hosts have no interface — it delivers no service, so a stored request never costs one here
 	let ip_hosts = 0, ip_max = 0;
 	if (olt_vendor == 'ZTEG')
 		for (let e in errs) {
@@ -2047,12 +2471,14 @@ function find_me(inp, out, errs, olt_vendor, omci_code, loop_cls) {
 		}
 	if (ip_hosts > 0) {
 		const ip_now = ip_hosts_setting(gpon.ip_hosts), ip_want = (ip_max + 1 > IP_HOSTS_MAX) ? IP_HOSTS_MAX : ip_max + 1;
+		const ip_ev = [ evidence('ev.ip_hosts', { answers: ip_hosts, max_instance: ip_max },
+			sprintf('The module answered "unknown" to %d request%s for another internet connection.', ip_hosts,
+				ip_hosts == 1 ? '' : 's')) ];
 		push(out, finding('me.ip_hosts', 'info', 'omci', 'me.ip_hosts',
 			{ answers: ip_hosts, max_instance: ip_max, current: ip_now, offer: (ip_want > ip_now) ? ip_want : null },
 			'The OLT provisions more internet connections on this module than it offers.',
 			'This module passes the operator\'s connections through to the router, which handles them. The extra ones are not needed here.',
-			[ evidence('ev.ip_hosts', { answers: ip_hosts, max_instance: ip_max },
-				sprintf('The module answered "unknown" to %d request%s for another internet connection.', ip_hosts, ip_hosts == 1 ? '' : 's')) ],
+			ip_ev,
 			(ip_want > ip_now) ? { tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts', label: sprintf('Offer %d connections', ip_want),
 			  uci: [ [ 'gpon', 'onu', 'ip_hosts', '' + ip_want ] ], effect: 'reregister', observe_first: false } : null));
 	}
@@ -2074,9 +2500,11 @@ function find_me(inp, out, errs, olt_vendor, omci_code, loop_cls) {
 		return false;
 	};
 	const other = {};
+	let all_harmless = true;
 	for (let e in (omci_code == 'omci.errors' || omci_code == 'omci.ok') ? errs : []) {
 		if (claimed(e)) continue;
 		if (harmless(e) ? !CARDED[explain_refusal(e, rctx).meaning] : omci_code != 'omci.errors') continue;
+		if (!harmless(e)) all_harmless = false;
 		const k = '' + e.class;
 		other[k] = other[k] ?? { reads: 0, writes: 0 };
 		if (e.action == ACT.create || e.action == ACT.set || e.action == ACT.delete) other[k].writes += cnt(e);
@@ -2098,50 +2526,72 @@ function find_me(inp, out, errs, olt_vendor, omci_code, loop_cls) {
 			const ce = { class: cls, kind: kind, reads: b.reads, writes: b.writes }, ef = { class: cls, kind: kind, reads: b.reads, writes: b.writes };
 			if (own) ce.stick_item = ef.stick_item = true;
 			push(classes, ce);
+			// TASKS #716 (W1119 B5): what was refused, never "a feature this module does not keep" — under omcid's default
+			// policy a refusal no longer means the module lacks the item (an exception, a refusal row, a full store, strict)
 			const nm = kind == 'pm' ? sprintf('A performance-monitoring counter (item %d)', cls) :
-				own ? sprintf('An item this module uses for something else (item %d)', cls) : sprintf('A feature this module does not keep (item %d)', cls);
+				own ? sprintf('An item this module uses for something else (item %d)', cls) : sprintf('Item %d', cls);
 			const line = (b.reads && b.writes)
-				? sprintf('%s: the module declined %d read%s and %d set-up request%s.', nm, b.reads, b.reads == 1 ? '' : 's', b.writes, b.writes == 1 ? '' : 's')
-				: b.writes ? sprintf('%s: the module declined %d set-up request%s.', nm, b.writes, b.writes == 1 ? '' : 's')
-				            : sprintf('%s: the module declined %d read%s.', nm, b.reads, b.reads == 1 ? '' : 's');
+				? sprintf('%s: the module refused %d read%s and %d set-up request%s.', nm, b.reads, b.reads == 1 ? '' : 's', b.writes, b.writes == 1 ? '' : 's')
+				: b.writes ? sprintf('%s: the module refused %d set-up request%s.', nm, b.writes, b.writes == 1 ? '' : 's')
+				            : sprintf('%s: the module refused %d read%s.', nm, b.reads, b.reads == 1 ? '' : 's');
 			push(ev, evidence('ev.other_refused', ef, line));
 		}
-		push(out, finding('omci.other_refused', 'info', 'omci', 'omci.other_refused',
-			{ classes: classes, reads: tr, writes: tw },
-			'The OLT also requests data this module does not keep.',
-			'These do not affect the internet service. The OLT keeps requesting counters and features this module does not have, and the module declines each one.',
+		// TASKS #716 (Q24): information that only explains the count — a QUIET finding (CODES.md §0 `quiet`), never a card of
+		// "What we found"; `harmless` false = a refusal no other finding explains is among them (omci.errors), so the detail
+		// does not claim the service is unaffected, and it is NOT quiet: it is what the amber OMCI stage points at
+		const n = tr + tw;
+		const f = finding('omci.other_refused', 'info', 'omci', 'omci.other_refused',
+			{ classes: classes, reads: tr, writes: tw, harmless: all_harmless },
+			all_harmless ? sprintf('The module refused %d request%s the services do not use.', n, n == 1 ? '' : 's')
+				     : sprintf('The module refused %d other request%s of the OLT.', n, n == 1 ? '' : 's'),
+			all_harmless ? 'The internet service does not depend on them. No action is needed.'
+				     : 'No other finding explains them. The message recording has the details.',
 			ev,
-			{ tier: 0, kind: 'none', label_code: 'fix.none', label: null }));
+			{ tier: 0, kind: 'none', label_code: 'fix.none', label: null });
+		f.quiet = all_harmless;
+		push(out, f);
 	}
 }
 
 
-// ---- W943 (user, 2026-10-27, after Micallan's Huawei OLT): a MIB-reset LOOP and the request that triggers it.
+// ---- W943 (user, 2026-10-27, after Micallan's Huawei OLT): a MIB-reset LOOP and the request the OLT restarts over — re-aimed
+// by TASKS #697 (W1096) at the request the OLT REACTED to.
 // The OLT restarts the set-up (MIB reset → upload → provisioning) again and again, the PLOAM state returning to O5 each time.
-// Before every restart it sent one request whose answer it did not take: answered "unknown item" (4), "unknown instance" (5)
-// or "attribute failed" (9), or sent again with the SAME transaction id (TCI) — the answer arrived and was rejected (Micallan's
-// line with ME 350 in "Mock ME classes": result 0 with no attribute, the same TCI 3×, then the restart). DATA (W943 §1: the
-// recordings of Micallan's line and fs_r647 — every one of 20 restarts): the trigger is the newest such request before the
-// reset, 0-2 s before it. INFERENCE: the attribution is by ORDER (the request right before each restart), as W942's.
+// WHAT PRECEDES A RESTART (DATA, W1096 §1: every restart of Micallan's two recorded reports and fs_r647's, and the first reset of
+// 26 sessions that never looped): the OLT ends its provisioning, then READS before every reset — the module's identity and, last,
+// its OMCC version (ONU2-G attribute 2). Those reads open EVERY set-up (the household's Huawei OLT, Wacke's ZTE, the Chinese
+// lines), so "the last request before the reset" would name the OLT's ordinary start on every line. What the looping Huawei
+// lines add to them are the OLT's Huawei-specific reads (373 attribute 14; 350 attribute 7 twice, between two vendor id reads
+// that the household's OLT makes back to back) — answered "unknown item" (4) by the omcid that recorded them, with the stock
+// ONT's values by today's (W1095) — and their provisioning goes on past every refused write (Set 278 attribute 3, 9, ×8 per
+// cycle, then more Sets): a write the OLT continued after is not what it restarted over (the newest-refusal rule this replaces
+// would name exactly that 278 Set on today's omcid). INFERENCE: the attribution stays by ORDER, said as such.
 //   the loop    >= RESET_LOOP_MIN restarts within RESET_LOOP_WINDOW_S — the same count and window reg.flap asks of O5
 //               returns (FLAP_MIN, FLAP_WINDOW_S): a healthy line restarts once per session; Micallan's restarted 177 times in
 //               37 min, fs_r647's 18 in 6 min. Counted from the recording (downstream MIB resets, a burst of back-to-back
 //               resets with no request between = ONE restart: fs_r647 sent 3-6 in a row) or, when the recording does not hold
 //               them, from omcid's counters: the O5 entries of the window (each session starts with a reset — DATA, Micallan's
 //               timeline) while mib.resets is at least that many and the newest reset is inside the window
-//   the trigger per restart, the newest downstream request before it (back to the previous restart, at most
-//               RESET_TRIGGER_S before it; never ME 2, the MIB machinery) refused 4/5/9 or re-sent with its TCI — the
-//               recording's trigger is the one before the most restarts; else, from the counters, the newest refused answer
-//               (last_errors, newest first) within RESET_TRIGGER_S before mib.last_reset_s. Reported only when it REPEATS:
-//               two recorded restarts with it, one recorded and the counters agreeing (class + action), or the counters'
-//               refusal of it counted >= RESET_LOOP_MIN times (the refused tally's n, else last_errors) — so one stray refusal
-//               before a fibre drop names nothing
+//   the run-up  per restart, the downstream requests after the cycle's LAST WRITE (Create / Delete / Set / Set table) up to the
+//               reset, at most RESET_TRIGGER_S before it, never ME 2 (the MIB machinery: fs_r647's OLT re-sent "get all
+//               alarms" and the resets with nobody answering — a line not carrying the answers at all)
+//   the check   the run-up's requests whose answer the OLT may have rejected, in its order: refused (RESET_ANSWER), sent again
+//               with the same TCI (our answer arrived and was not taken), or on a MAKER-SPECIFIC class (vendor_class: kb.uc — a
+//               private check whose right answer cannot be judged from here). An answered standard read is the ordinary start
+//   the trigger per restart: the newest refused / re-sent request of the run-up (basis `check`); else the cycle's last write
+//               when it was refused or re-sent — the OLT stopped provisioning there (`write`); else the newest maker-specific
+//               read of the run-up (`check`, answer `answered`). The recording's trigger is the one before the most restarts (a
+//               tie: the newest); named when it came before >= 2, or before one with the counters agreeing (class + action).
+//               Else, from the counters, the newest refused READ (last_errors, newest first) within RESET_TRIGGER_S before
+//               mib.last_reset_s, refused >= RESET_LOOP_MIN times (the refused tally's n, else last_errors) — a read only: the
+//               counters cannot tell a write the OLT provisioned on past from one it stopped at (`refused_read`). So one stray
+//               refusal before a fibre drop names nothing
 // -> null (no loop with a trigger) or { resets, window_s, source ('recording' | 'counters'), mib_resets, trigger: { class,
-//    instance, action, mask, attributes, answer ('unknown_me' | 'unknown_instance' | 'attribute_failed' | 'repeated'),
-//    result, sends, before_resets, answers } }
-const RESET_TRIGGER_S = 30;         // the trigger is at most this long before its restart (DATA: 0-2 s in every recorded one)
-const RESET_ANSWER = { '4': 'unknown_me', '5': 'unknown_instance', '9': 'attribute_failed' };
-
+//    instance, action, mask, attributes, answer (RESET_ANSWER's names | 'repeated' | 'answered'), result, sends, basis,
+//    before_resets, answers }, check: [ { class, instance, action, mask, attributes, answer, result, sends } ] (the recording's;
+//    [] from the counters) }
+const RESET_TRIGGER_S = 30;         // the run-up is at most this long before its restart (DATA: 0-4 s in every recorded one)
+const RESET_CHECK_MAX = 8;          // the check's items kept (DATA: 2 on the recorded lines — 373 and 350)
 // the attribute numbers of an attribute mask (bit 15 = attribute 1)
 function mask_attrs(m) {
 	const out = [];
@@ -2151,7 +2601,13 @@ function mask_attrs(m) {
 	return out;
 }
 
-// the restarts the recording holds (oldest first), each with its trigger: [ { seq, t, trigger | null } ]
+// how the answers to one request went, worst first: a refusal, re-sent (the same TCI), else answered
+function reset_worse(a, b) {
+	const rank = (x) => (x.result != null) ? 2 : (x.answer == 'repeated') ? 1 : 0;
+	return rank(a) >= rank(b) ? a : b;
+}
+
+// the restarts the recording holds (oldest first), each with its trigger and check: [ { seq, t, trigger | null, check } ]
 function reset_cycles(tr) {
 	const out = [];
 	if (type(tr) != 'object' || !tr.available || type(tr.records) != 'array')
@@ -2165,8 +2621,9 @@ function reset_cycles(tr) {
 		last_down = r;
 		if (r.type != ACT.mib_reset) continue;
 		if (burst) { prev = i; continue; }               // the OLT re-sent the reset: the same restart
-		// the cycle (prev, i): which TCIs were sent more than once, and the refused answers
+		// the cycle (prev, i): which TCIs were sent more than once, the refused answers, and the cycle's last write
 		const sent = {}, refused_tci = {}, refused_key = {};
+		let last_w = -1;
 		for (let j = prev + 1; j < i; j++) {
 			const x = R[j];
 			if (x.dir == 'down' && type(x.tci) == 'int') {
@@ -2177,30 +2634,57 @@ function reset_cycles(tr) {
 				if (type(x.tci) == 'int') refused_tci[x.tci] = x.result;
 				refused_key[sprintf('%d/%d/%d', x.type, x.cls, x.inst)] = x.result;
 			}
+			if (x.dir == 'down' && x.cls != 2 && RESET_WRITE['' + x.type])
+				last_w = j;
 		}
-		let trig = null;
-		for (let j = i - 1; j > prev && trig == null; j--) {
-			const x = R[j];
-			// (not the MIB machinery itself — ME 2: reset, upload, all alarms: fs_r647's OLT re-sent "get all alarms" and the
-			// resets with nobody answering, a line not carrying the answers at all, not a rejected one)
-			if (x.dir != 'down' || x.cls == 2) continue;
-			if (type(r.t) == 'int' && type(x.t) == 'int' && r.t - x.t > RESET_TRIGGER_S) break;
+		// one request's answer: { class, instance, action, mask, answer, result, sends }
+		const item = (x) => {
 			const sends = (type(x.tci) == 'int') ? (sent[sprintf('%d/%d/%d/%d', x.tci, x.type, x.cls, x.inst)] ?? 1) : 1;
 			const res = (type(x.tci) == 'int' && refused_tci[x.tci] != null) ? refused_tci[x.tci]
 				: (type(x.tci) != 'int') ? refused_key[sprintf('%d/%d/%d', x.type, x.cls, x.inst)] : null;
-			if (res != null || sends > 1)
-				trig = { class: x.cls, instance: x.inst, action: x.type, mask: (type(x.mask) == 'int') ? x.mask : null,
-					answer: (res != null) ? RESET_ANSWER['' + res] : 'repeated', result: res ?? null, sends: sends };
+			return { class: x.cls, instance: x.inst, action: x.type, mask: (type(x.mask) == 'int') ? x.mask : null,
+				answer: (res != null) ? RESET_ANSWER['' + res] : (sends > 1) ? 'repeated' : 'answered', result: res ?? null,
+				sends: sends };
+		};
+		const near = (x) => !(type(r.t) == 'int' && type(x.t) == 'int' && r.t - x.t > RESET_TRIGGER_S);
+		// the run-up's check, in the OLT's order (one item per request: class, instance, action, mask — its worst answer)
+		const check = [], at = {};
+		for (let j = last_w + 1 > prev + 1 ? last_w + 1 : prev + 1; j < i; j++) {
+			const x = R[j];
+			if (x.dir != 'down' || x.cls == 2 || !near(x)) continue;
+			const it = item(x);
+			if (it.answer == 'answered' && !vendor_class(x.cls)) continue;
+			const k = sprintf('%d/%d/%d/%s', it.action, it.class, it.instance, '' + it.mask);
+			if (at[k] != null) {
+				const w = reset_worse(check[at[k]], it);
+				w.sends = max(check[at[k]].sends, it.sends);
+				check[at[k]] = w;
+			}
+			else {
+				at[k] = length(check);
+				push(check, it);
+			}
 		}
-		push(out, { seq: r.seq, t: r.t, trigger: trig });
+		let trig = null;
+		for (let j = length(check) - 1; j >= 0 && trig == null; j--)
+			if (check[j].answer != 'answered')
+				trig = { ...check[j], basis: 'check' };
+		if (trig == null && last_w >= 0 && near(R[last_w])) {
+			const w = item(R[last_w]);
+			if (w.answer != 'answered')
+				trig = { ...w, basis: 'write' };
+		}
+		if (trig == null && length(check))
+			trig = { ...check[length(check) - 1], basis: 'check' };
+		push(out, { seq: r.seq, t: r.t, trigger: trig, check: check });
 		prev = i;
 	}
 	return out;
 }
 
-// the trigger the counters name: the newest refused answer before the newest reset (omcid's last_errors, newest first) and
-// how often it was refused (the tally's n — reads accumulate over omcid's instance, writes since the last reset — or, larger,
-// its count in last_errors)
+// the trigger the counters name: the newest refused READ before the newest reset (omcid's last_errors, newest first) and how
+// often it was refused (the tally's n — reads accumulate over omcid's instance — or, larger, its count in last_errors). Never a
+// write: the counters cannot place it before or after the provisioning that followed it
 function counters_trigger(om) {
 	const lr = num(dig(om, 'mib', 'last_reset_s'));
 	if (lr == null)
@@ -2209,7 +2693,7 @@ function counters_trigger(om) {
 		(e.direction == null || e.direction == 'up') && type(e.class) == 'int' && type(e.result) == 'int' && RESET_ANSWER['' + e.result]);
 	let t = null;
 	for (let e in le)
-		if (type(e.clock_s) == 'int' && e.clock_s <= lr && lr - e.clock_s <= RESET_TRIGGER_S) { t = e; break; }
+		if (RESET_READ['' + e.action] && type(e.clock_s) == 'int' && e.clock_s <= lr && lr - e.clock_s <= RESET_TRIGGER_S) { t = e; break; }
 	if (!t)
 		return null;
 	const same = (x) => x.class == t.class && x.instance == t.instance && x.action == t.action && x.result == t.result;
@@ -2217,7 +2701,7 @@ function counters_trigger(om) {
 	for (let x in (type(dig(om, 'refused', 'items')) == 'array' ? om.refused.items : []))
 		if (type(x) == 'object' && same(x) && type(x.n) == 'int' && x.n > n) n = x.n;
 	return { class: t.class, instance: t.instance, action: t.action, mask: null, answer: RESET_ANSWER['' + t.result],
-		result: t.result, sends: null, answers: n };
+		result: t.result, sends: null, basis: 'refused_read', answers: n };
 }
 
 function reset_loop(inp) {
@@ -2229,53 +2713,91 @@ function reset_loop(inp) {
 		return null;
 	const ct = counters_trigger(omci_counts(inp));
 	const key = (t) => sprintf('%d/%d/%d/%s', t.class, t.instance, t.action, t.answer);
-	// the recorded trigger: the one before the most restarts of the window (a tie: the newest)
+	const ikey = (t) => sprintf('%d/%d/%d/%s', t.action, t.class, t.instance, '' + t.mask);
+	// the recorded trigger: the one before the most restarts (a tie: the newest), with the check of the newest such restart
 	const seen = {};
-	let rt = null, before = 0;
+	let rt = null, rc = null, before = 0;
 	for (let c in cyc)
 		if (c.trigger) {
 			const k = key(c.trigger);
 			seen[k] = (seen[k] ?? 0) + 1;
-			if (seen[k] >= before) { rt = c.trigger; before = seen[k]; }
+			if (seen[k] >= before) { rt = c.trigger; rc = c; before = seen[k]; }
 		}
 	const agree = rt && ct && ct.class == rt.class && ct.action == rt.action;
-	let trig = null;
-	if (rt && (before >= 2 || agree))
+	let trig = null, check = [];
+	if (rt && (before >= 2 || agree)) {
 		trig = { ...rt, before_resets: before, answers: agree ? ct.answers : null };
+		// the check: the items of that restart's run-up that ran before >= 2 restarts (or before the one, the counters agreeing)
+		const runs = {};
+		for (let c in cyc)
+			for (let it in c.check)
+				runs[ikey(it)] = (runs[ikey(it)] ?? 0) + 1;
+		check = slice(filter(rc.check, (it) => runs[ikey(it)] >= ((before >= 2) ? 2 : 1)), -RESET_CHECK_MAX);
+	}
 	if (!trig && ct && ct.answers >= RESET_LOOP_MIN)
 		trig = { ...ct, before_resets: null };
 	if (!trig)
 		return null;
 	trig.attributes = mask_attrs(trig.mask);
+	for (let it in check)
+		it.attributes = mask_attrs(it.mask);
 	return { resets: n, window_s: RESET_LOOP_WINDOW_S, source: (length(cyc) >= by_ctr) ? 'recording' : 'counters',
-		mib_resets: num(dig(omci_counts(inp), 'mib', 'resets')), trigger: trig };
+		mib_resets: num(dig(omci_counts(inp), 'mib', 'resets')), trigger: trig, check: check };
 }
 
-const RESET_VERB = { '9': 'reads', '8': 'sets', '4': 'creates', '6': 'deletes', '18': 'tests' };
+const RESET_VERB = { '9': 'reads', '8': 'sets', '4': 'creates', '6': 'deletes', '18': 'tests', '26': 'reads', '28': 'reads',
+	'29': 'sets' };
 const RESET_ANSWER_TEXT = {
+	processing_error: ', and the module answers that it could not do it',
+	not_supported: ', and the module answers that it does not support that request',
+	parameter_error: ', and the module answers that the request is not valid',
 	unknown_me: ', and the module answers that it does not have it',
 	unknown_instance: ', and the module answers that it does not have that entry',
 	attribute_failed: ', and the module refuses part of the request',
-	repeated: ', rejects the module\'s answer and asks again'
+	repeated: ', rejects the module\'s answer and asks again',
+	answered: ''
 };
 
-// the finding (W943): omci.reset_loop names the trigger. TASKS #672 (W970 §1.2): omcid answers every item as G.988 says and
-// the assistant's emulations are deleted, so no fix is offered here — the recording goes with the report, and a proven need
-// becomes an OMCID-FIX in omcid. me.unknown_class_<C> of the same class is not raised beside it (find_me, loop_cls)
+// "reads item 350 (attribute 7)" — one request of the loop, as the owner reads it
+function reset_req(it) {
+	const at = length(it.attributes) ? sprintf(' (attribute%s %s)', length(it.attributes) == 1 ? '' : 's', join(', ', it.attributes)) : '';
+	return sprintf('%s item %d%s', RESET_VERB['' + it.action] ?? 'requests', it.class, at);
+}
+
+// the classes the loop's card names (the trigger's and its check's): no me.unknown_class card beside it -> { '<class>': true }
+function loop_classes(rl) {
+	const o = {};
+	o['' + rl.trigger.class] = true;
+	for (let it in rl.check)
+		o['' + it.class] = true;
+	return o;
+}
+
+// the finding (W943): omci.reset_loop names the trigger and, TASKS #697 (W1096), the OLT's check it sits in. TASKS #672 (W970
+// §1.2): omcid answers every item as G.988 says and the assistant's emulations are deleted, so no fix is offered here — the
+// recording goes with the report, and a proven need becomes an OMCID-FIX in omcid or a row of the remedy table (remedies.json,
+// find_remedy). me.unknown_class_<C> of the trigger's and the check's classes is not raised beside it (find_me, loop_cls)
 function find_reset_loop(inp, out, rl, olt_vendor) {
 	if (!rl)
 		return;
 	const t = rl.trigger, cls = t.class;
 	const g988 = kb().g988_name(cls), maker = maker_of(cls, olt_vendor);
-	const at = length(t.attributes) ? sprintf(' (attribute%s %s)', length(t.attributes) == 1 ? '' : 's', join(', ', t.attributes)) : '';
-	const what = sprintf('Each time, the OLT %s item %d%s%s.', RESET_VERB['' + t.action] ?? 'requests', cls, at,
-		RESET_ANSWER_TEXT[t.answer]);
+	let what = (t.answer == 'answered') ? sprintf('Each time, the OLT %s right before it restarts.', reset_req(t))
+		: sprintf('Each time, the OLT %s%s.', reset_req(t), RESET_ANSWER_TEXT[t.answer] ?? '');
+	if (t.basis == 'write')
+		what = sprintf('Each time, the OLT stops after it %s%s.', reset_req(t), RESET_ANSWER_TEXT[t.answer] ?? '');
+	// what the trigger is, then the check's other requests in the OLT's order (one sentence each)
+	let also = '';
+	for (let it in rl.check)
+		if (!(it.class == cls && it.action == t.action && it.instance == t.instance && it.mask == t.mask))
+			also += sprintf('It also %s%s. ', reset_req(it), RESET_ANSWER_TEXT[it.answer] ?? '');
 	const detail = what + ' ' + (g988 ? sprintf('Its standard name is "%s". ', g988) : '') + (maker ? maker_item(maker) : '') +
-		'Download the message recording and send it with a report, so support for it can be added.';
+		also + ((t.answer == 'answered') ? 'Download the message recording and send it with a report, so the answer it expects can be found.'
+			: 'Download the message recording and send it with a report, so support for it can be added.');
 	const ev = [ evidence('ev.reset_loop', { resets: rl.resets, window_s: rl.window_s, source: rl.source },
 			sprintf('The OLT restarted the set-up %d times in the last %d minutes.', rl.resets, int(rl.window_s / 60))),
 		evidence('ev.reset_trigger', { class: cls, action: ACT_NAME[t.action] ?? ('' + t.action), mask: t.mask, answer: t.answer,
-			sends: t.sends, before_resets: t.before_resets, answers: t.answers },
+			sends: t.sends, before_resets: t.before_resets, answers: t.answers, basis: t.basis },
 			(t.before_resets != null && t.before_resets >= 2)
 				? sprintf('It came right before %d of the recorded restarts.', t.before_resets)
 				: (t.answer == 'repeated') ? 'It came right before the newest restart.'
@@ -2285,22 +2807,160 @@ function find_reset_loop(inp, out, rl, olt_vendor) {
 			sprintf('The OLT sent that request %d times before giving up.', t.sends)));
 	push(out, finding('omci.reset_loop', 'warn', 'omci', 'omci.reset_loop',
 		{ class: cls, instance: t.instance, action: ACT_NAME[t.action] ?? ('' + t.action), mask: t.mask, attributes: t.attributes,
-		  answer: t.answer, result: t.result, sends: t.sends, before_resets: t.before_resets, answers: t.answers,
+		  answer: t.answer, result: t.result, sends: t.sends, basis: t.basis, before_resets: t.before_resets, answers: t.answers,
+		  check: map(rl.check, (it) => ({ class: it.class, instance: it.instance, action: ACT_NAME[it.action] ?? ('' + it.action),
+			mask: it.mask, attributes: it.attributes, answer: it.answer, result: it.result, sends: it.sends,
+			owner: class_owner(it.class, olt_vendor) })),
 		  resets: rl.resets, window_s: rl.window_s, source: rl.source, mib_resets: rl.mib_resets,
 		  owner: class_owner(cls, olt_vendor), g988_name: g988 },
-		'The OLT keeps restarting this module\'s set-up because it rejects one of its answers.',
+		(t.answer == 'answered') ? 'The OLT keeps restarting this module\'s set-up right after one of its checks.'
+			: 'The OLT keeps restarting this module\'s set-up because it rejects one of its answers.',
 		detail, ev));
+}
+
+// the OLT switches the module off again and again after the module refused its configuration — the signature HSGQ's GPON OLTs
+// produce (W1087: a failed profile issue is retried 3 times, then the ONU is deactivated; ANY non-zero result fails it): the
+// OLT's Deactivate_ONU-ID for us within DEACT_LOOP_WINDOW_S, each after an O5 session of the window and not the password verdict
+// (no Password of ours within PASSWORD_WINDOW_MS before it), and the configuration requests (Create / Delete / Set / Set table)
+// the module refused (any result but 0) in the window (omcid's last_errors and refused tally). -> null or { deactivations,
+// refused_writes, window_s } (refused_writes may be 0: the signature's own minimum decides)
+function deact_loop(inp) {
+	const ev = live(inp, 'events');
+	if (!ev || inp.now_s == null)
+		return null;
+	const now_ms = inp.now_s * 1000, win_ms = DEACT_LOOP_WINDOW_S * 1000;
+	const pf = ploam_facts(ev.s);
+	const tl = filter(type(ev.s.timeline) == 'array' ? ev.s.timeline : [], (t) => type(t) == 'object' && type(t.mono_ms) == 'int');
+	let n = 0;
+	for (let s in pf.stops) {
+		if (s.name != 'Deactivate_ONU-ID' || type(s.mono_ms) != 'int' || !stop_is_ours(s, pf.onu_id) || now_ms - s.mono_ms > win_ms)
+			continue;
+		if (length(filter(pf.password, (p) => type(p.to) == 'int' && s.mono_ms >= p.from && s.mono_ms - p.to <= PASSWORD_WINDOW_MS)))
+			continue;
+		if (!length(filter(tl, (t) => t.state == 5 && t.mono_ms < s.mono_ms && now_ms - t.mono_ms <= win_ms)))
+			continue;
+		n++;
+	}
+	if (!n)
+		return null;
+	const om = omci_counts(inp);
+	let w = 0;
+	for (let e in (type(dig(om, 'last_errors')) == 'array' ? om.last_errors : []))
+		if (type(e) == 'object' && RESET_WRITE['' + e.action] && type(e.result) == 'int' && e.result != 0 &&
+		    type(e.clock_s) == 'int' && inp.now_s - e.clock_s <= DEACT_LOOP_WINDOW_S)
+			w++;
+	for (let x in (type(dig(om, 'refused', 'items')) == 'array' ? om.refused.items : []))
+		if (type(x) == 'object' && RESET_WRITE['' + x.action] && type(x.n) == 'int' && type(x.last_s) == 'int' &&
+		    inp.now_s - x.last_s <= DEACT_LOOP_WINDOW_S && x.n > w)
+			w = x.n;
+	return { deactivations: n, refused_writes: w, window_s: DEACT_LOOP_WINDOW_S };
+}
+
+// does a reset_loop signature's request q describe request it (the loop's trigger or a check item)?
+function rm_req(q, it) {
+	if (q.class != it.class) return false;
+	if (q.action != null && ACT[q.action] != it.action) return false;
+	if (q.answer != null && q.answer != it.answer) return false;
+	for (let a in (q.attributes ?? []))
+		if (index(it.attributes ?? [], a) < 0) return false;
+	return true;
+}
+
+// does the line show this row's signature? S: { rl, dl, olt_vendor }
+function rm_matches(sig, S) {
+	if (sig.olt_vendor != null && index(sig.olt_vendor, S.olt_vendor) < 0)
+		return false;
+	if (sig.kind == 'reset_loop') {
+		if (!S.rl) return false;
+		if (sig.trigger != null && !rm_req(sig.trigger, S.rl.trigger)) return false;
+		for (let q in (sig.check_has ?? []))
+			if (!length(filter(S.rl.check, (it) => rm_req(q, it)))) return false;
+		return true;
+	}
+	return !!S.dl && S.dl.deactivations >= sig.min && S.dl.refused_writes >= sig.refused_writes;
+}
+
+// what keeps a matching row from being offered (null: nothing) — never over an owner value, one trial at a time, a row once per
+// day: an overlay already in place (the owner's or an agent's), an owner option the overlay's device facts would yield to, an
+// experiment open in the agent's journal, the row tried in the last 24 h (st.remedies, fixes.uc apply_remedy)
+function rm_blocked(inp, r) {
+	if (inp.overlay_present)
+		return 'overlay';
+	for (let d in (r.remedy.overlay.devices ?? []))
+		for (let k in keys(REMEDY_OWNER_OPT))
+			if (d[k] != null && inp.gpon[REMEDY_OWNER_OPT[k]] != null && inp.gpon[REMEDY_OWNER_OPT[k]] != '')
+				return 'owner_value';
+	// W1153: an overlay's `use` wins over gpon.onu.persona — a row that would choose the device never replaces the owner's choice
+	const ruse = r.remedy.overlay.use;
+	if (type(ruse) == 'object' && ruse.device != null && inp.gpon.persona != null && inp.gpon.persona != '' &&
+	    inp.gpon.persona != 'auto')
+		return 'owner_value';
+	if (inp.trial_open)
+		return 'trial_open';
+	const t = dig(inp.state, 'remedies', r.id, 'time_s');
+	if (type(t) == 'int' && (t > (inp.wall_s ?? time()) || (inp.wall_s ?? time()) - t < 86400))
+		return 'tried';
+	return null;
+}
+
+// the remedy section of assist.json, and the finding of the one row offered (the first active row whose signature the line
+// shows and nothing blocks): only while the line FAILS — a signature is itself a failure (a reset loop, a deactivation loop)
+function find_remedy(inp, out, rl, olt_vendor) {
+	const T = inp.remedies;
+	const S = { rl: rl, dl: deact_loop(inp), olt_vendor: olt_vendor };
+	const sec = { table: { rows: T.n, active: T.active, error: T.error },
+		signals: { reset_loop: !!rl, deactivations: S.dl ? S.dl.deactivations : 0, refused_writes: S.dl ? S.dl.refused_writes : 0 },
+		matched: [] };
+	let offered = null;
+	for (let r in T.rows) {
+		if (!r.active || !rm_matches(r.signature, S))
+			continue;
+		const why = rm_blocked(inp, r);
+		push(sec.matched, { id: r.id, state: (why || offered) ? 'not-offered' : 'offered', why: why ?? (offered ? 'another' : null) });
+		if (!why && !offered)
+			offered = r;
+	}
+	if (offered) {
+		const r = offered, mins = int(r.revert.after_s / 60);
+		push(out, finding('omci.remedy_' + r.id, 'warn', 'omci', 'omci.remedy',
+			{ id: r.id, signature: r.signature.kind, remedy_evidence: map(r.evidence, (e) => e.kind), revert_after_s: r.revert.after_s },
+			'The module knows a change that may stop this.',
+			sprintf('It changes how the module answers the OLT. The module tries it for %d minutes and keeps it only if the line then holds.', mins),
+			[ evidence('ev.remedy', { id: r.id, remedy_evidence: map(r.evidence, (e) => e.kind) },
+				'A recorded line shows it working.') ],
+			{ tier: 2, kind: 'trial', label_code: 'fix.try_remedy', label: 'Try the change', remedy: r.id,
+			  revert_after_s: r.revert.after_s, keep_if_held: true, effect: 'reregister' }));
+	}
+	return sec;
+}
+
+// TASKS #696: does omcid's Service Map say the OLT's services on a port of kind `want` (veip / pptp) the module lacks reach the
+// router through the module's own port — the router point chosen as `routed` from a plan point of that class the module does not
+// have, carrying services, and no unicast service left on a UNI it lacks (absent_uni)? A stored request that costs no service
+// is not a warning (OMCI_ENGINE_DECISIONS_2026-11-03 Q24)
+function routed_kind(inp, want) {
+	const rp = dig(inp.svcmap, 'router_point');
+	const cls = want == 'veip' ? 329 : 11;
+	if (type(rp) != 'object' || rp.source != 'routed' || type(rp.plan) != 'array')
+		return false;
+	if (!length(filter(rp.plan, (p) => p.class == cls && p.present === false && p.services > 0)))
+		return false;
+	return !length(filter(map_services(inp, false), (x) => x.role == 'unicast' && x.absent_uni === true));
 }
 
 // me.uni_type (K09): the recording shows the provider pointing a bridge port (ME 47, attribute 3 TP type: 1 PPTP, 11 VEIP)
 // or an extended VLAN entity (ME 171, attribute 1 association type: 2 PPTP, 10 VEIP) at the kind of port we do not have
-// (the TP-type values: vlan_me.c target_tp_type / assoc, DATA)
+// (the TP-type values: vlan_me.c target_tp_type / assoc, DATA). W1071: a Create answered done whose record says omcid stored it
+// (stored_requests: the default policy, TASKS #689) is counted apart; W1101 (Q24): it FAILED — in `failed` and `stored`, the
+// cost in `lost` — only where it costs a service the fix would deliver (stored_cost: one the OLT set up on a point of that
+// kind the module lacks); otherwise it is omcid.accepted's information
 function find_uni_type(inp, out) {
 	const tr = inp.trace;
 	if (!tr.available) return;
 	const g = inp.gpon;
 	const ours = (lc(g.uni_type ?? '') == 'veip') ? 'veip' : 'pptp';
-	let want = null, ok = 0, failed = 0;
+	const st = stored_index(inp.stored);
+	let want = null, ok = 0, failed = 0, stored = 0;
 	for (let i = 0; i < length(tr.records); i++) {
 		const r = tr.records[i];
 		if (r.dir != 'down' || r.type != ACT.create || (r.cls != 47 && r.cls != 171)) continue;
@@ -2315,14 +2975,23 @@ function find_uni_type(inp, out) {
 			const u = tr.records[j];
 			if (u.dir == 'up' && u.type == ACT.create && u.cls == r.cls && u.inst == r.inst) { res = u.result; break; }
 		}
-		if (res == 0) ok++; else failed++;
+		if (res === 0 && stored_at(st, r.cls, r.inst, ACT.create)) stored++;
+		else if (res == 0) ok++;
+		else failed++;
 	}
 	if (want == null) return;
+	const lost = stored ? stored_cost(inp, (c) => c == (want == 'veip' ? 329 : 11), 'uni_type') : [];
+	if (!length(lost)) stored = 0;
+	failed += stored;
 	const words = { veip: 'a virtual port (as a router-type device has)', pptp: 'a physical Ethernet port' };
-	const ev = [ evidence('ev.uni_pointer', { wants: want, has: ours, failed: failed, accepted: ok },
+	const ev = [ evidence('ev.uni_pointer', { wants: want, has: ours, failed: failed, stored: stored, accepted: ok },
 		sprintf('The OLT provisioned its service on %s.', words[want])) ];
 	if (failed == 0) return;           // accepted: omcid's placement (TASKS #672 R2 / R4) realises it at the module's own port
-	push(out, finding('me.uni_type_' + want, 'warn', 'service', 'me.uni_type', { wants: want, has: ours, failed: failed },
+	if (routed_kind(inp, want)) return;   // TASKS #696: refused or stored, but omcid routes those services to the module's own port
+	if (length(lost))
+		push(ev, ev_lost(lost));
+	push(out, finding('me.uni_type_' + want, 'warn', 'service', 'me.uni_type', { wants: want, has: ours, failed: failed, stored: stored,
+			  ...(length(lost) ? { lost: lost } : {}) },
 		'The OLT expects a different kind of port on this module.',
 		// (#526 FD10: with the fibre in, a wrong type may make the OLT de-register the serial — ISPC5 §5c.2, L1, E03)
 		sprintf('The module can present %s instead, and then re-registers. With the fibre in, a wrong type can make the OLT drop the module\'s registration.',
@@ -2595,6 +3264,114 @@ function find_omcid(inp, out) {
 		{ tier: 0, kind: 'none', label_code: 'fix.none', label: null }));
 }
 
+// TASKS #687 (W1064): omcid answers the OLT as an OEM device (omcid.json `persona`, STATUS_SCHEMA §24) — said to the owner: we
+// present the OEM's equipment to the OLT, never to the user. Only while the omcid that wrote it runs
+// W1079: an ANSWER persona (`template` false: the module's own MIB, only its OEM's answer rule — the G-010G-R, the F601, or
+// ma5671a_own by an overlay) says nothing here: the module presents its own equipment and stores nothing
+function find_persona(inp, out) {
+	const p = (inp.omcid && inp.omcid.alive) ? inp.omcid.s.persona : null;
+	if (type(p) != 'object' || type(p.name) != 'string' || p.name == '' || p.template === false)
+		return;
+	const nd = [];
+	for (let c in (type(p.not_delivered) == 'array' ? p.not_delivered : []))
+		if (type(c) == 'object' && type(c['class']) == 'int')
+			push(nd, { 'class': c['class'], name: type(c.name) == 'string' ? c.name : null });
+	const acc = type(p.accepted_unapplied) == 'int' ? p.accepted_unapplied : 0;
+	const label = type(p.label) == 'string' ? p.label : p.name;
+	// TASKS #716 (W1119 B4): the physical limit is stated (the equipment the module has no hardware for: kept, not delivered);
+	// the requests answered as that device answers them are kept as sent — never "accepted without being carried out" (a stored
+	// ME 171 is realised at the router port, omcid_place.c R5). Quiet (CODES.md §0): the page's Services line says it
+	// by item NUMBER: a G.988 name carries OMCI jargon (PPTP, UNI) and is never rendered in words (as ev.other_refused)
+	const ndn = map(nd, (c) => '' + c['class']);
+	const f = finding('omcid.persona', 'info', 'omci', 'omcid.persona',
+		{ name: p.name, label: label, accept: p.accept, not_delivered: nd, accepted: acc },
+		sprintf('The module presents itself to the OLT as %s.', label),
+		'The OLT sees that device\'s equipment.' +
+		(length(ndn) ? sprintf(' It can set up equipment this module has no hardware for (item%s %s): kept, not delivered.',
+			length(ndn) == 1 ? '' : 's', join(', ', ndn)) : '') +
+		(acc ? sprintf(' The module answered %d request%s as that device does and keeps %s as sent.', acc, acc == 1 ? '' : 's',
+			       acc == 1 ? 'it' : 'them') : ''),
+		[],
+		{ tier: 0, kind: 'none', label_code: 'fix.none', label: null });
+	f.quiet = true;
+	push(out, f);
+}
+
+// TASKS #689 (W1066): with no persona, omcid's DEFAULT POLICY answers a request the module cannot carry out as done and stores it
+// (omcid.json `persona`: accept `default`, accepted_unapplied, accepted[]) — said to the owner, who sees what the module really
+// does. Only while the omcid that wrote it runs; a persona's own count is omcid.persona's
+function find_accepted(inp, out) {
+	const p = (inp.omcid && inp.omcid.alive) ? inp.omcid.s.persona : null;
+	if (type(p) != 'object' || p.accept != 'default' || type(p.accepted_unapplied) != 'int' || p.accepted_unapplied < 1)
+		return;
+	const req = [], cls = [];
+	for (let a in (type(p.accepted) == 'array' ? p.accepted : [])) {
+		if (type(a) != 'object' || type(a['class']) != 'int' || type(a.instance) != 'int') continue;
+		push(req, { 'class': a['class'], instance: a.instance, action: type(a.action) == 'string' ? a.action : null,
+			    count: type(a.count) == 'int' ? a.count : 1 });
+		if (index(cls, a['class']) < 0) push(cls, a['class']);
+	}
+	const n = p.accepted_unapplied;
+	// W1071: the requests the record counts but no longer lists (its cap: 32 entries, the oldest gives way)
+	let listed = 0, asked = 0;
+	for (let r in req) listed += r.count;
+	// W1079: of them, the probes answered as present (a read or a Test of an item nobody created)
+	for (let r in req) if (r.action == 'get' || r.action == 'get_next' || r.action == 'get_current' || r.action == 'test') asked += r.count;
+	sort(cls);
+	// the items by their G.988 name where the class is a standard one (kb.json g988_names), for the page; null otherwise
+	const names = map(cls, (c) => ({ 'class': c, name: kb().g988_name(c) }));
+	const w = n - asked;   // the writes (the record's unlisted ones count as writes)
+	// TASKS #716 (W1119 B2, decision Q24): by design, not a shortfall — never "items it does not have" nor "they do not reach the
+	// traffic" (a stored ME 171 is realised at the router port, omcid_place.c R5). A QUIET finding (CODES.md §0 `quiet`): one
+	// neutral line, never a card of "What we found"; a stored request that costs a service is the warning of the finding that
+	// names the cost (stored_cost: me.unknown_instance, me.uni_type)
+	const pl = (k) => (k == 1) ? '' : 's';
+	const f = finding('omcid.accepted', 'info', 'omci', 'omcid.accepted',
+		{ accepted: n, unlisted: (n > listed) ? n - listed : 0, classes: cls, names: names, requests: req, ...(asked ? { asked: asked } : {}) },
+		(w > 0) ? sprintf('The module keeps %d setting%s of the OLT as sent.', w, pl(w))
+			: sprintf('The module answered %d of the OLT\'s question%s as present.', asked, pl(asked)),
+		((w > 0) ? 'It answered the OLT that ' + (w == 1 ? 'it was' : 'they were') + ' done. A setting that keeps a service from the router is named in its own warning.' : '') +
+		(asked ? sprintf('%sIt answered %d question%s about items nobody set up as present.', (w > 0) ? ' ' : '', asked, pl(asked)) : '') +
+		(length(cls) ? ' Items: ' + join(', ', map(cls, (c) => '' + c)) + '.' : ''),
+		[],
+		{ tier: 0, kind: 'none', label_code: 'fix.none', label: null });
+	f.quiet = true;
+	push(out, f);
+}
+
+// W1079 (user 2026-11-03, Q2): a write the module DRIVES and could not fit (omcid.json persona.refused[], STATUS_SCHEMA §24:
+// the driver refused a request — a hardware table full —, a table could not grow above the memory floor, no room for another
+// ME). The class's refusal reached the OLT unless the persona is promiscuous; either way the service that needs the item is not
+// delivered — a warning naming each item. The CURRENT set-up's only (last_s at or after omcid's newest MIB reset, as
+// stored_requests reads persona.accepted[]); only while the omcid that wrote it runs. Nothing to repair: no fix
+const REFUSED_CAUSE = { driver: 'the hardware had no room for it', memory: 'the module was short of memory',
+			mib_full: 'the module had no room for another item' };
+function find_refused(inp, out) {
+	const p = (inp.omcid && inp.omcid.alive) ? inp.omcid.s.persona : null;
+	if (type(p) != 'object' || type(p.refused) != 'array')
+		return;
+	const lr = num(dig(omci_counts(inp), 'mib', 'last_reset_s'));
+	const items = [];
+	for (let r in p.refused) {
+		if (type(r) != 'object' || type(r['class']) != 'int' || type(r.instance) != 'int') continue;
+		if (lr != null && type(r.last_s) == 'int' && r.last_s < lr) continue;
+		push(items, { 'class': r['class'], name: type(r.name) == 'string' ? r.name : kb().g988_name(r['class']),
+			      instance: r.instance, action: type(r.action) == 'string' ? r.action : null,
+			      cause: type(r.cause) == 'string' ? r.cause : null,
+			      count: (type(r.count) == 'int' && r.count > 0) ? r.count : 1 });
+	}
+	const n = length(items);
+	if (!n)
+		return;
+	push(out, finding('omcid.refused', 'warn', 'omci', 'omcid.refused', { refused: n, items: items },
+		sprintf('The module could not carry out %d request%s from the OLT.', n, n == 1 ? '' : 's'),
+		join(' ', map(items, (i) => sprintf('%s (item %d, instance 0x%04x): %s.', i.name ?? 'An item', i['class'], i.instance,
+						    REFUSED_CAUSE[i.cause] ?? 'it could not be carried out'))) +
+		(n == 1 ? ' The service that needs it is not delivered.' : ' The services that need them are not delivered.'),
+		[],
+		{ tier: 0, kind: 'none', label_code: 'fix.none', label: null }));
+}
+
 function find_guard(inp, out) {
 	const g = inp.gpon;
 	const log = inp.guard_log;
@@ -2742,13 +3519,14 @@ function diagnose(inp) {
 	// session — setup_errors), which every verdict and card reads; an omci_ngd without the tally: the newest single answers
 	const answers = merge_errors(errors_of(inp), trace_errors(inp.trace));
 	const errs = setup_errors(inp) ?? answers;
+	inp.stored = stored_requests(inp);                 // W1071: the requests omcid answered done and only stored
 	const omci = stage_omci(inp, reg, errs);
 	const findings = [];
 	const o = olt_of(inp);
 	const olt_vendor = (type(o) == 'object' && type(o.vendor_id) == 'string') ? o.vendor_id : null;
 	find_identity(inp, reg, omci, findings);
 	if (omci.state != 'wait' && omci.state != 'unknown') {
-		find_me(inp, findings, errs, olt_vendor, omci.code, rl ? rl.trigger.class : null);
+		find_me(inp, findings, errs, olt_vendor, omci.code, rl ? loop_classes(rl) : null);
 		find_identity_sent(inp, findings);             // E5 (W685, FD13)
 	}
 	if (omci.state == 'ok' || omci.state == 'warn') {
@@ -2757,11 +3535,15 @@ function diagnose(inp) {
 		find_mgmt(inp, findings);
 	}
 	find_reset_loop(inp, findings, rl, olt_vendor);    // W943
+	const rem = find_remedy(inp, findings, rl, olt_vendor);   // TASKS #697 (W1096): the closed remedy table, on a failing line
 	find_host_serial(inp, findings);                   // #597 FD3 / IO5 (W771)
 	find_ranging_loop(inp, findings);                  // #599 FD5 (W774): a repeated O4->O2 ranging loop
 	find_header_clip(inp, findings);                   // #599 W773 §4.8: the upstream burst-preamble budget over 1024 bits
 	find_alloc_reorder(inp, findings);                 // #599 W773 §5: a re-ranging whose Assign_Alloc-ID order changed
 	find_omcid(inp, findings);                         // TASKS #583
+	find_persona(inp, findings);                       // TASKS #687: answering the OLT as an OEM device
+	find_accepted(inp, findings);                      // TASKS #689: the default policy's requests answered done, not carried out
+	find_refused(inp, findings);                       // W1079: the writes the module drives and could not fit
 	find_guard(inp, findings);
 	find_loid(inp, findings);                     // TASKS #656: the OLT rejected the LOID (its own verdict)
 	find_remote_control(inp, findings);           // TASKS #600: an OLT tried a remote-control ME
@@ -2804,7 +3586,9 @@ function diagnose(inp) {
 		// signature needs them, reason says why)
 		recording: { available: !!(inp.trace.available || inp.trace.ring), held: inp.trace.held ?? null,
 			records: inp.trace.available ? (inp.trace.count ?? 0) : null, reason: inp.trace.available ? null : inp.trace.reason },
-		inputs: { missing: expected_missing(inp), not_running: inp.stale }
+		inputs: { missing: expected_missing(inp), not_running: inp.stale },
+		// TASKS #697: present when there is something to say — the table refused, or the line shows a signature a row may name
+		...((rem.table.error || rem.signals.reset_loop || rem.signals.deactivations) ? { remedies: rem } : {})
 	};
 }
 
@@ -2834,6 +3618,10 @@ return {
 	explain_refusals: explain_refusals, refusal_inputs: refusal_inputs,
 	readjson: readjson, read_state: read_state, shellquote: shellquote, alive: alive, dig: dig, read_uptime: read_uptime,
 	olt_of: olt_of,
+	// fixes.uc's attempt rule reads the OLT's rejections with the registration stage's own readers (one copy); its remedy trial
+	// reads the row's overlay from the table (TASKS #697: the finding names the row only)
+	remedy_table: remedy_table,
+	ploam_facts: ploam_facts, stop_is_ours: stop_is_ours, PASSWORD_WINDOW_MS: PASSWORD_WINDOW_MS,
 	// the tests' drivers (trace_equiv.uc)
 	trace_norm: trace_norm, trace_assist_doc: trace_assist_doc
 };

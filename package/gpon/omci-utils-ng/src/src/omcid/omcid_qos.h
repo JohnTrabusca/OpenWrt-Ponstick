@@ -52,6 +52,13 @@
 #define OMCID_SCHED_DS_TBS           67u        /* the DS scheduler that owns a shaper (`cmpi a0,67` @0x4426b0) */
 #define OMCID_SCHED_DS_TBS_ID        128u       /* its shaper's pq_tbs map key (`li a2,128` @0x4426bc) */
 #define OMCID_TBS_DS_INPUT           0x218u     /* its tbs_scheduler_block_input (`li v0,536` @0x4426fa) */
+/* OMCID-FIX(driver shapers kept) (W1151): the three token-bucket shapers mod_onu creates for ITSELF at gpe_init, before any
+ * omcid runs — 7.5.1 gpe_shaper_create @0x29778 takes the first index from 64 (`li s0,0x40` @0x297b8) whose link reads free
+ * (0x3ff, seeded for all 256 by tmu_init @0x65810), once per CPU egress port it shapes (the three calls of 0x2b258 @0x2b3dc:
+ * epn 68 = the "host" netdev's path at 64,000 B/s, epn 69 and 71 at 10,493,125 B/s) -> indices 64, 65, 66, on every unit
+ * (the live unit and all 48 tester TBST captures). The pq_tbs allocator skips them; see qmap_id_map. */
+#define OMCID_TBS_DRIVER_FIRST       64u
+#define OMCID_TBS_DRIVER_LAST        66u
 #define OMCID_UNI3_EGRESS_PORT       67u        /* DS egress port = 67 - physical LAN port (`li v1,67` @0x440434) */
 #define OMCID_EQ_RESERVATION_THR     40u        /* reservation_threshold (`li v0,40` @0x440292) */
 #define OMCID_TD_RATE_MAX            312500000u /* CIR/PIR bound (pool 0x44238c) — 2.5 Gbit/s in bytes/s */
