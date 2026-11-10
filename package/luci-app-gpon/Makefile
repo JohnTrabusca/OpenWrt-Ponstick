@@ -71,7 +71,7 @@
 
 include $(TOPDIR)/rules.mk
 
-LUCI_TITLE:=GPON ONU configuration (Lantiq/MA5671A)
+LUCI_TITLE:=GPON ONU configuration (Lantiq Falcon SFP)
 LUCI_DESCRIPTION:=ONU identity/VLAN/interoperability, optical calibration and module status pages for \
 	the Lantiq GPON ONU stack, from the stock2 donor image, as a JavaScript LuCI app.
 # +gpon-stack-config pulls gpon-stack-bin and the kmods transitively (#325), so menuconfig cannot select
