@@ -252,8 +252,8 @@
    }
   },
   {
-   "name": "mks_format_0x",
-   "why": "",
+   "name": "mks_0x_accepted",
+   "why": "U-Boot's sf read takes 0x too; a unit booted on max_kernel_size=0x1f0000 (2026-11-10)",
    "env": "spare",
    "facts": "spare",
    "draft": {
@@ -264,6 +264,47 @@
    "expect": {
     "diff": {
      "max_kernel_size": "0x300000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
+    ]
+   }
+  },
+  {
+   "name": "mks_0x_slow",
+   "why": "0X330000 is read as the number: past the slow bound 0x320000 (mks_slow_quarter)",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "0X330000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "0X330000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "mks_format_0x_only",
+   "why": "0x and no digits",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "0x"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "0x"
     },
     "findings": [
      "caution committed_stock",

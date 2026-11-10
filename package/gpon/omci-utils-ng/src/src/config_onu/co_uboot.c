@@ -629,7 +629,8 @@ void cu_validate(const struct cu_env *O, const struct cu_env *N, const struct cu
 
 	/* ---- max_kernel_size */
 	u32 mks;
-	if (cu_parse_hex(cu_get(N, "max_kernel_size"), false, &mks)) fnd(out, CU_ERROR, "mks_format", NULL);
+	/* with or without 0x: U-Boot's `sf read` takes both (a unit booted on max_kernel_size=0x1f0000, 2026-11-10) */
+	if (cu_parse_hex(cu_get(N, "max_kernel_size"), true, &mks)) fnd(out, CU_ERROR, "mks_format", NULL);
 	else {
 		u32 maxk = 0, ram;
 		for (int s = 0; s < 2; s++) {

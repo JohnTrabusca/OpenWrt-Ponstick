@@ -1036,7 +1036,7 @@ return view.extend({
 			return;
 		}
 		const env = st.env || {}, h = st.health || {}, hs = h.slots || [];
-		const mks = /^[0-9a-fA-F]+$/.test(env.max_kernel_size || '') ? parseInt(env.max_kernel_size, 16) : null;
+		const mks = /^(0[xX])?[0-9a-fA-F]{1,8}$/.test(env.max_kernel_size || '') ? parseInt(env.max_kernel_size, 16) : null;
 		const offs = [ 0xC0000, 0x800000 ];
 		const parts = [
 			{ id: 'uboot', label: 'U-Boot', sub: '256 KiB', offs: 0, size: 0x40000 },

@@ -293,7 +293,7 @@ function validate(O, N, F) {
 	}
 
 	/* max_kernel_size */
-	const mks = parseHex(N.max_kernel_size, false);
+	const mks = parseHex(N.max_kernel_size, true);       // with or without 0x, as U-Boot's sf read (co_uboot.c)
 	if (mks == null) add('error', 'mks_format');
 	else {
 		let maxk = 0;

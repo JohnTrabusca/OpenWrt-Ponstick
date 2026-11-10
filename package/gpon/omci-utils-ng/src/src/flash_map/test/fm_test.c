@@ -104,7 +104,7 @@ static void t_layout(void)
 		{ "kernel1_from_sf", "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}" },
 		{ "kernel1_from_sf_std", "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}" },
 		{ "kernel0_offs", "0xD0000" }, { "kernel0_offs", "C0000" }, { "image0_addr", "0xB00D0000" },
-		{ "max_kernel_size", "0x210000" }, { "max_kernel_size", "123456789" },
+		{ "max_kernel_size", "0x" }, { "max_kernel_size", "123456789" },
 		{ "addmtdparts0", "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image0)" },
 		{ "addmtdparts0", "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7400k(linux),8216k(image1)" },
 		{ "addmtdparts0", "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8128k(image1)" },
@@ -126,6 +126,19 @@ static void t_layout(void)
 	tset(&e, "kernel1_from_sf_std", "");
 	fm_layout_parse(tget, &e, &l);
 	expect(l.kind == FM_L_TWO, "fm:layout.std_absent");
+	/* max_kernel_size with 0x, as U-Boot's sf read takes it (a unit booted on 0x1f0000, 2026-11-10) */
+	spare_env(&e);
+	tset(&e, "max_kernel_size", "0x1f0000");
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_TWO && l.mks == 0x1f0000, "fm:layout.mks_0x");
+	spare_env(&e);
+	tset(&e, "max_kernel_size", "0X210000");
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_TWO && l.mks == 0x210000, "fm:layout.mks_0X");
+	spare_env(&e);
+	tset(&e, "max_kernel_size", "0x123456789");
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_UNSUPPORTED && str_eq(l.why, "max_kernel_size"), "fm:layout.mks_0x_long");
 	/* the Nokia G-010S-A's U-Boot 2015.04 clears boot_fail first (DATA: NOKIA-16MB); another prefix is still not ours */
 	spare_env(&e);
 	tset(&e, "boot_image", "setenv boot_fail;run boot_image${c_img};");

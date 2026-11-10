@@ -118,7 +118,7 @@ done < /etc/fw_env.config
 case "$N:$OFFS" in "2: 0 $((0x40000))"|"2: $((0x40000)) 0") ;; *) die 2 "/etc/fw_env.config holds $N env cop(ies) at$OFFS, expected 0x0 and 0x40000 — refusing" ;; esac
 
 # ---------------------------------------------------------------- the plan
-MKS=$(getenv max_kernel_size); MKS=${MKS#0x}
+MKS=$(getenv max_kernel_size); MKS=${MKS#0[xX]}
 case "$MKS" in ""|*[!0-9a-fA-F]*) MKS=0 ;; esac
 NEED_MKS=0; if [ $((0x$MKS)) -lt $((0x$MKS_MIN)) ]; then NEED_MKS=1; fi
 BOOTCMD=$(getenv bootcmd | sed 's/  */ /g; s/^ //; s/[ ;]*$//')

@@ -426,7 +426,7 @@ platform_check_image() {
 		v "than $kernel_span, the flashed image will fail bootm's data CRC and will not boot."
 		;;
 	*)
-		max_kernel_size="${max_kernel_size#0x}"
+		max_kernel_size="${max_kernel_size#0[xX]}"
 		case "$max_kernel_size" in
 		*[!0-9a-fA-F]*|"")
 			v "WARNING: \${max_kernel_size} = \"$max_kernel_size\" is not hex -- CHECK 6 DID NOT RUN."

@@ -28,10 +28,12 @@ static int hex0x(const char *s, u32 *v)
 	return 0;
 }
 
-/* 1-8 hex digits, no 0x (U-Boot's `sf read` size: co_uboot.h mks_format) */
+/* 1-8 hex digits, with or without 0x (U-Boot's `sf read` size: co_uboot.h mks_format; U-Boot's simple_strtoul takes both,
+ * and a unit booting with max_kernel_size=0x1f0000 must not read as "not supported", 2026-11-10) */
 static int hexbare(const char *s, u32 *v)
 {
 	if (!s || !s[0]) return -1;
+	if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) return hex0x(s, v);
 	char b[16];
 	if (strlen(s) > 8) return -1;
 	snprintf(b, sizeof b, "0x%s", s);

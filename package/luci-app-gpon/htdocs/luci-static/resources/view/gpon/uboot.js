@@ -320,7 +320,7 @@ return view.extend({
 		const self = this;
 		return {
 			reason: function(s) { return gpon.slotReasonText((self.facts.slots[s] || {}).reason); },
-			mksText: function() { const v = ub.parseHex(self.nenv.max_kernel_size, false); return v == null ? '?' : mib(v); },
+			mksText: function() { const v = ub.parseHex(self.nenv.max_kernel_size, true); return v == null ? '?' : mib(v); },
 			kernelText: function(s) { const f = self.facts.slots[s] || {}; return mib(f.kernel || 0); },
 			bootdelay: function() { return String(self.nenv.bootdelay); },
 			lineLen: function(s) { return ub.utf8len(ub.expand(self.nenv, s).text); }
@@ -478,7 +478,7 @@ return view.extend({
 	},
 
 	renderVerdict: function() {
-		const self = this, mks = ub.parseHex(this.nenv.max_kernel_size, false);
+		const self = this, mks = ub.parseHex(this.nenv.max_kernel_size, true);
 		const items = [ 0, 1 ].map(function(s) {
 			const f = self.facts.slots[s] || {};
 			const valid = self.nenv['image' + s + '_is_valid'] === '1';

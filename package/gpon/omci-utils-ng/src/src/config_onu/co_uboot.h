@@ -34,7 +34,7 @@
  *   error   committed_invalid   the committed slot is not marked valid
  *   error   committed_bad:S     the committed slot S fails the slot checker
  *   caution committed_stock     the committed slot holds the stock firmware (this image's settings are not there)
- *   error   mks_format          max_kernel_size is not 1-8 hex digits (U-Boot's `sf read` size, no 0x)
+ *   error   mks_format          max_kernel_size is not 1-8 hex digits (U-Boot's `sf read` size, with or without 0x)
  *   error   mks_small:S         max_kernel_size < slot S's uImage (64 + ih_size): U-Boot reads a truncated kernel
  *   error   mks_big:S           max_kernel_size > slot S's partition length
  *   error   mks_vpe1            ram_addr + max_kernel_size > 0x83F00000 (the read would overwrite VPE1's memory)

@@ -255,7 +255,7 @@ if [ -f /etc/peterpon_release ] && [ "$FREE_SLOT" = 0 ] \
 if [ "$UPGRADE" = 1 ] && [ -n "$BACKUP" ]; then die 3 "--backup belongs to the free-slot install — add --free-slot (an in-place upgrade keeps the other slot as it is)"; fi
 if [ "$UPGRADE" = 1 ]; then
 	_rev=$(sed -n 's/^PETERPON_REVISION=//p' /etc/peterpon_release)
-	MKS_CUR_HEX=$(getenv max_kernel_size); MKS_CUR=0; if [ -n "$MKS_CUR_HEX" ]; then MKS_CUR=$(h2d "$MKS_CUR_HEX"); fi
+	MKS_CUR_HEX=$(getenv max_kernel_size); MKS_CUR_HEX=${MKS_CUR_HEX#0[xX]}; MKS_CUR=0; if [ -n "$MKS_CUR_HEX" ]; then MKS_CUR=$(h2d "$MKS_CUR_HEX"); fi
 	MKS_SET=""
 	if [ -n "$KSPAN" ] && [ "$MKS_CUR" -lt "$KSPAN" ]; then MKS_SET=$(printf '%x' $(( ((KSPAN * 11 / 10) + 65535) / 65536 * 65536 ))); fi
 	say "this stick runs Peter-Pon ${_rev:-?} from image$RUN: upgrading it in place with sysupgrade — your settings are kept"
@@ -344,7 +344,7 @@ if [ "$NEED_FIX" = 1 ]; then plan bootcmd 'run flash_flash'; fi
 if [ "$V0" != 1 ]; then plan image0_is_valid 1; NEW_V0=1; fi
 if [ "$V1" != 1 ]; then plan image1_is_valid 1; NEW_V1=1; fi
 # max_kernel_size: U-Boot reads this many bytes of the slot before bootm; too small = "Bad Data CRC"
-MKS_CUR_HEX=$(getenv max_kernel_size); MKS_CUR=0; if [ -n "$MKS_CUR_HEX" ]; then MKS_CUR=$(h2d "$MKS_CUR_HEX"); fi
+MKS_CUR_HEX=$(getenv max_kernel_size); MKS_CUR_HEX=${MKS_CUR_HEX#0[xX]}; MKS_CUR=0; if [ -n "$MKS_CUR_HEX" ]; then MKS_CUR=$(h2d "$MKS_CUR_HEX"); fi
 if [ -n "$KSPAN" ]; then MKS_NEED=$KSPAN; MKS_TGT=$(( ((KSPAN * 11 / 10) + 65535) / 65536 * 65536 ))
 else MKS_TGT=$(( (IMG_SIZE + 65535) / 65536 * 65536 )); if [ "$MKS_TGT" -gt "$FREE_SIZE" ]; then MKS_TGT=$FREE_SIZE; fi; MKS_NEED=$MKS_TGT; fi
 if [ "$MKS_CUR" -lt "$MKS_NEED" ]; then plan max_kernel_size "$(printf '%x' "$MKS_TGT")"; fi
