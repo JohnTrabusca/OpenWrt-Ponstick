@@ -385,6 +385,15 @@ static bool eeprom_decided(const struct sid_out *o)
 	return str_eq(o->eeprom_verdict, "chip") || str_eq(o->eeprom_verdict, "emulated");
 }
 
+/* the DT model holds `s` */
+static bool dt_model_has(const struct sid_in *in, const char *s)
+{
+	u32 ml = (u32)strlen(s);
+	for (u32 j = 0; j + ml <= in->dt_model_len; j++)
+		if (!memcmp(in->dt_model + j, s, ml)) return true;
+	return false;
+}
+
 void sid_eval(const struct sid_in *in, struct sid_out *o)
 {
 	memset(o, 0, sizeof *o);
@@ -394,18 +403,17 @@ void sid_eval(const struct sid_in *in, struct sid_out *o)
 	eval_eeprom(in, o);
 	eval_maker(in, o);
 	eval_user(in, o);
-	/* built for: the DT model names none of the models that fit (board + EEPROM) */
+	/* built for: the DT model names none of the models that fit (board + EEPROM). Upstream's generic model, which the one
+	 * image for every stick carries since 2026-11-10 (user: the DTS back to the original, "SFP - Lantiq Falcon SFP Stick"),
+	 * names no stick: it is built for all of them. */
 	o->built_for_differs = false;
-	if (in->dt_model && in->dt_model_len && o->board_row >= 0) {
+	if (in->dt_model && in->dt_model_len && o->board_row >= 0 && !dt_model_has(in, "Lantiq Falcon SFP Stick")) {
 		const struct sid_board_row *b = &SID_BOARDS[o->board_row];
 		bool any = false;
 		for (u32 i = 0; i < b->nmodels; i++) {
 			bool fits = !eeprom_decided(o) || str_eq(b->model_eeprom[i], "unknown") ||
 				    str_eq(b->model_eeprom[i], o->eeprom_verdict);
-			if (!fits) continue;
-			u32 ml = (u32)strlen(b->models[i]);
-			for (u32 j = 0; j + ml <= in->dt_model_len; j++)
-				if (!memcmp(in->dt_model + j, b->models[i], ml)) { any = true; break; }
+			if (fits && dt_model_has(in, b->models[i])) { any = true; break; }
 		}
 		o->built_for_differs = !any;
 	}

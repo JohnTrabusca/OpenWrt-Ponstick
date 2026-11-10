@@ -60,6 +60,7 @@ TW_MAP = ("mtdparts=sflash:384k(Boot)ro,64k(Env),3648k(ImageA),3648k(ImageB),0x6
           "2624k@1472k(rootfs)")
 CIG_MAP = "mtdparts=sflash:256k(uboot)ro,512k(uboot_env),6144k(image0),6144k(image1),1024k(configfs),2112k(logfs),64k(ri),64k(sfp),64k(ribackup)"
 MODEL_OURS = "SFP - Huawei MA5671A\0"
+MODEL_GENERIC = "SFP - Lantiq Falcon SFP Stick\0"
 # canaries: values that must never appear in any document (status_check fails on them anywhere outside a secret field)
 CAN = {"gserial": "C4A7E1B2", "nserial": "D5B8F2C3", "mac": "ab:cd:ef", "npw": "NPWCANARY91", "goi": "GOICANARY77",
        "loid": "LOIDCANARY5", "lpwd": "LPWCAN3"}
@@ -371,6 +372,12 @@ def g_board(R):
     b = S(d).get("board", {})
     check("board.cig_likely", b.get("verdict") == "likely" and b.get("id") == "cig" and b["fits"] == ["Nokia G-010S-A"] and
           b["built_for_differs"] is True, b)
+    # upstream's generic model (the one image for every stick, 2026-11-10) names no stick: never "built for another board"
+    for nm, cl in (("generic_cig", CIG_MAP), ("generic_tw", TW_MAP), ("generic_sps", SPS_MAP)):
+        d = scen(R, nm, env=env_base(), rec=BOOT + " chip a0=255\n", cmdline=cl, model=MODEL_GENERIC)
+        b = S(d).get("board", {})
+        check("board." + nm + "_built_for_all", b.get("verdict") == "likely" and b["built_for_differs"] is False and
+              b.get("built_for") == MODEL_GENERIC.rstrip("\0"), b)
     d = scen(R, "no_cmdline", env=e, rec=rec)
     check("board.no_cmdline", "cmdline_unreadable" in S(d)["errors"] and S(d)["board"]["verdict"] == "unknown",
           S(d).get("errors"))
