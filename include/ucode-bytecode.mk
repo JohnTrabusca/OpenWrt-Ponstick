@@ -15,17 +15,20 @@
 #     The guard ALSO names the LOADER revision (UCODE_BYTECODE_LOADER below): a fix to how libucode RUNS bytecode that the
 #     helper's output depends on, with the format unchanged. r1 (W682, patch 120 in package/utils/ucode/patches): a precompiled
 #     library with another module compiled into it binds its own exports — the helper ships such libraries as one bytecode file
-#     loaded by name (-cdynlink), which an r0 libucode (ucode-bytecode-2 only, r609/r610) would misbind.
+#     loaded by name (-cdynlink), which an r0 libucode (ucode-bytecode-2 only, r609/r610) would misbind. Upstream ucode has
+#     carried that fix since 2026-10-28, so its patch 120 is gone and r1 is what the source implements.
 # A package that ships ucode and is not listed here keeps its sources; the image gate (port_scoping/scripts/ucode_inventory.py
 # --gate, build_verify 2je) fails until it is listed or its files are ledgered with a reason.
 #
 # (omci-utils-ng-assist, W892 / TASKS #657 A5: the ucode half of omci-utils-ng, split out with every file it had there — its
 #  model.uc -> model_load.uc embedding and DROP_AFTER row stay within ONE package, scripts/ucode-bytecode.py's unit.)
-# UCODE_BYTECODE_VERSION must equal ucode's own (vm.h UCODE_BYTECODE_VERSION): ucode's Build/Prepare checks it, and the script
-# checks the version byte of every file it writes.
+# UCODE_BYTECODE_VERSION and _MIN must equal ucode's own (program.h): ucode's Build/Prepare checks them, and the script checks
+# the version byte of every file it writes. ucode writes _MIN unless a program uses a newer instruction (I_STCALL: 3), so one
+# package can hold both; the guard names the newest, which a libucode must load to run them all.
 #
 
-UCODE_BYTECODE_VERSION:=2
+UCODE_BYTECODE_VERSION_MIN:=2
+UCODE_BYTECODE_VERSION:=3
 # our libucode's loader revision (bump it with a libucode patch the helper's output RELIES on; the format stays VERSION) and the
 # virtual package every bytecode package depends on. libucode also provides every older revision's name it still satisfies.
 UCODE_BYTECODE_LOADER:=1
@@ -37,7 +40,7 @@ UCODE_BYTECODE_PACKAGES:= \
 	luci-theme-footstrap luci-app-gpon omci-utils-ng omci-utils-ng-assist
 
 UCODE_BYTECODE_RUN = $(PYTHON) $(SCRIPT_DIR)/ucode-bytecode.py --ucode $(STAGING_DIR_HOSTPKG)/bin/ucode \
-	--expect-version $(UCODE_BYTECODE_VERSION) --native-root $(STAGING_DIR_ROOT)
+	--expect-version $(UCODE_BYTECODE_VERSION) --min-version $(UCODE_BYTECODE_VERSION_MIN) --native-root $(STAGING_DIR_ROOT)
 
 define __ucode_bytecode_nl
 

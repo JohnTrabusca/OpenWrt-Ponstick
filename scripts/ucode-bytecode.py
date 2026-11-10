@@ -378,7 +378,8 @@ def main():
     ap.add_argument('--ucode', help='the HOST ucode binary (staging_dir/hostpkg/bin/ucode)')
     ap.add_argument('--root', required=True, help='the root to compile in place (a package IDIR, or a rootfs copy)')
     ap.add_argument('--native-root', action='append', default=[], help='a root whose usr/lib/ucode/*.so resolve native modules')
-    ap.add_argument('--expect-version', type=int, help='UCODE_BYTECODE_VERSION every output must carry')
+    ap.add_argument('--expect-version', type=int, help='UCODE_BYTECODE_VERSION: the newest version an output may carry')
+    ap.add_argument('--min-version', type=int, help='UCODE_BYTECODE_VERSION_MIN: the oldest version an output may carry')
     ap.add_argument('--package', default='', help='name for the log lines')
     ap.add_argument('--dry-run', action='store_true', help='print the decisions, compile nothing')
     ap.add_argument('-q', '--quiet', action='store_true')
@@ -425,9 +426,9 @@ def main():
             hdr = bytecode_header(out)
             if hdr is None:
                 errors.append('%s: output is not bytecode' % rel)
-            elif a.expect_version is not None and hdr[0] != a.expect_version:
-                errors.append('%s: bytecode version %d, expected %d (UCODE_BYTECODE_VERSION in include/ucode-bytecode.mk)'
-                              % (rel, hdr[0], a.expect_version))
+            elif a.expect_version is not None and not (a.min_version or a.expect_version) <= hdr[0] <= a.expect_version:
+                errors.append('%s: bytecode version %d, expected %d to %d (UCODE_BYTECODE_VERSION in include/ucode-bytecode.mk)'
+                              % (rel, hdr[0], a.min_version or a.expect_version, a.expect_version))
             elif d['mode'] == 'module' and not hdr[1] & F_EXPORTS:
                 # (the flag is also set on a program that statically imports a module: its export table is the program's,
                 #  program.c uc_program_write — so only module => flag is checkable)

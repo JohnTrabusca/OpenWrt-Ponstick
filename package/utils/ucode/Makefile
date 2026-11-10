@@ -96,7 +96,9 @@ define Package/libucode
   # MA5671A port (TASKS #534, W657; W682): the bytecode version this VM loads, and its loader revision (include/ucode-bytecode.mk).
   # Packages that ship precompiled ucode depend on the revision, so apk cannot replace this libucode with one that would refuse
   # or misrun their bytecode. ucode-bytecode-2 (revision 0) stays provided: r1 runs every r0 program unchanged (W682 §2).
-  PROVIDES:=@ucode-bytecode-$(UCODE_BYTECODE_VERSION) @$(UCODE_BYTECODE_GUARD)
+  # This VM also loads UCODE_BYTECODE_VERSION_MIN, so packages built for it (ucode-bytecode-2r1) stay installable.
+  PROVIDES:=@ucode-bytecode-$(UCODE_BYTECODE_VERSION_MIN) @ucode-bytecode-$(UCODE_BYTECODE_VERSION_MIN)r$(UCODE_BYTECODE_LOADER) \
+	@ucode-bytecode-$(UCODE_BYTECODE_VERSION) @$(UCODE_BYTECODE_GUARD)
 endef
 
 define Package/libucode/description
@@ -130,15 +132,16 @@ endef
 
 
 # MA5671A port (TASKS #534, W657): the version the bytecode packages declare must be the one this source writes and loads.
-# W682: and the loader revision it provides must be one this source implements — revision 1 = patch 120's export binding
+# W682: and the loader revision it provides must be one this source implements — revision 1 = upstream's export binding
 # (lib.c uc_require_imports skips the exports of modules compiled into the loaded one; its comment is the marker).
 define UcodeBytecode/CheckVersion
-	grep -Eqx '#define UCODE_BYTECODE_VERSION 0x0*$(UCODE_BYTECODE_VERSION)' $(1)/include/ucode/vm.h || { \
-		echo "ucode: include/ucode/vm.h UCODE_BYTECODE_VERSION is not $(UCODE_BYTECODE_VERSION) (include/ucode-bytecode.mk):" \
-		     "update UCODE_BYTECODE_VERSION there, then rebuild every package in UCODE_BYTECODE_PACKAGES" >&2; exit 1; }
-	[ "$(UCODE_BYTECODE_LOADER)" = 1 ] && grep -q 'skip those of embedded modules' $(1)/lib.c || { \
+	grep -Eqx '#define UCODE_BYTECODE_VERSION[[:space:]]+0x0*$(UCODE_BYTECODE_VERSION)' $(1)/include/ucode/program.h && \
+	grep -Eqx '#define UCODE_BYTECODE_VERSION_MIN[[:space:]]+0x0*$(UCODE_BYTECODE_VERSION_MIN)' $(1)/include/ucode/program.h || { \
+		echo "ucode: include/ucode/program.h UCODE_BYTECODE_VERSION / _MIN are not $(UCODE_BYTECODE_VERSION) / $(UCODE_BYTECODE_VERSION_MIN) (include/ucode-bytecode.mk):" \
+		     "update them there, then rebuild every package in UCODE_BYTECODE_PACKAGES" >&2; exit 1; }
+	[ "$(UCODE_BYTECODE_LOADER)" = 1 ] && grep -q 'exports its own symbols last' $(1)/lib.c || { \
 		echo "ucode: UCODE_BYTECODE_LOADER=$(UCODE_BYTECODE_LOADER) (include/ucode-bytecode.mk) is not implemented by this source:" \
-		     "revision 1 needs patches/120-lib-bind-a-module-s-own-exports-not-those-of-embedded.patch" >&2; exit 1; }
+		     "revision 1 needs lib.c uc_require_imports to bind a module's own exports" >&2; exit 1; }
 endef
 Hooks/Prepare/Post += UcodeBytecode/CheckVersion/Target
 Hooks/HostPrepare/Post += UcodeBytecode/CheckVersion/Host
