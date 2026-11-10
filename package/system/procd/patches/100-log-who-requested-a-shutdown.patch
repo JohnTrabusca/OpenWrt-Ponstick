@@ -35,16 +35,16 @@ On a device with pstore (ramoops) the line survives the reboot it announces.
  
  static void set_stdio(const char* tty)
  {
-@@ -175,6 +176,9 @@
+@@ -182,6 +183,9 @@
  		/* Redirect output to the console for the users' benefit */
  		set_console();
  		LOG("- shutdown -\n");
 +		if (shutdown_source[0])
 +			LOG("- %s requested by %s -\n", reboot_event == RB_POWER_OFF ? "poweroff" :
 +			    reboot_event == RB_HALT_SYSTEM ? "halt" : "reboot", shutdown_source);
- 		procd_inittab_run("shutdown");
- 		sync();
+ 		procd_inittab_stop(state_shutdown_run);
  		break;
+ 
 @@ -216,12 +220,20 @@
  		procd_state_next();
  }
