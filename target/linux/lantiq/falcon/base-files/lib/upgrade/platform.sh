@@ -38,27 +38,27 @@
 # cmdlinepart wins, and CONFIG_MTD_SPLIT_FIRMWARE_NAME="linux"
 # (falcon/config-6.12) then splits whichever slot is actually running.
 #
-# ⚠ CONSEQUENCE, AND IT IS A REAL CHANGE: sysupgrade now writes THE SLOT YOU
-# BOOTED FROM. Before W320, a unit booted from image1 would have had sysupgrade
-# write image0 -- the slot it was not running. The new behaviour is the ordinary
-# OpenWrt one and the safer of the two, but do not carry the old mental model.
-# For writing the OTHER slot (the "flash from stock, activate later" flow), use
-# `mtd` directly -- port_scoping/FLASHING_PROCEDURE.md Path B.
+# ⭐ SYSUPGRADE WRITES THE OTHER SLOT, THEN STARTS IT (user, 2026-11-10: "恢复我此前 从当前分区 写往另一个分区的方案" —
+# the scheme of the user's 19.07 firmware, lib/upgrade/common.sh default_do_upgrade). Since U-Boot calls the booted slot
+# "linux", the other one keeps its name image0 / image1: that partition is written (whole-erased, the settings appended
+# as jffs2 data with -j), and only after mtd succeeded does ONE env write (fw_setenv -s) make U-Boot start it:
+# image<N>_is_valid=1, committed_image=<N> — on the Nokia G-010S-A (U-Boot 2015.04, config_onu's is_nokia_device) also
+# that firmware's boot_fail / boot_image / update_system / select_image and next_active=<N>, since its select_image
+# lets next_active decide. The running slot is never written and stays the way back (`fw_setenv committed_image <M>`;
+# on the Nokia also next_active). A failed write leaves the env, so the unit keeps booting what it runs. A bootcmd that
+# boots one slot directly (`run boot_image0/1`, ignoring committed_image) becomes `run flash_flash` in the same write.
+# W320 (2026-09-15) had made sysupgrade write the booted slot in place; that remains only for the single-slot layout
+# (`omng flash_map`, no image0 / image1 partition), where it is the only slot.
 #
 # ⚠ The DTS fixed-partitions table is the map only when the boot loader passes no mtdparts=; the bench's RAM boots DO pass
 # one (the spare's addmtdparts1, naming image1 "linux"). That is why check 0 (falcon_booted_slot) proves the running root
 # lives inside $PART_NAME and refuses a RAM boot, instead of trusting the name. Change the DTS labels and this value together.
 #
-# ⚠ WHAT THIS FILE DELIBERATELY DOES NOT DO: it does not touch the U-Boot
-# environment. Two env facts govern a flashed boot on this board and both are
-# operator decisions, not sysupgrade's:
+# Two env facts govern a flashed boot on this board:
 #   * ACTIVATION/REVERT. U-Boot's select_image picks the slot from
-#     ${committed_image} and only fails over when ${imageN_is_valid} is 0. On the
-#     SPARE (decoded from device_backup/spare/spare_mtd1_uboot_env.bin) that is
-#     committed_image=1, image0_is_valid=1, image1_is_valid=1 -- so writing the
-#     0xC0000 slot changes NOTHING until an explicit `setenv committed_image 0`,
-#     and the revert is `setenv committed_image 1`. Flash and activate are two
-#     separate, individually reversible steps in this layout.
+#     ${committed_image} and only fails over when ${imageN_is_valid} is 0 (the
+#     Nokia's from ${next_active} unless it is -1). The upgrade activates the
+#     slot it wrote (above); the revert is committed_image (and next_active) back.
 #   * ${max_kernel_size}. U-Boot reads only that many bytes of the slot into RAM
 #     (kernel0_from_sf = "sf probe 0;sf read ${ram_addr} ${kernel0_offs}
 #     ${max_kernel_size}") before bootm. The units' env holds 180000 (the live
@@ -76,7 +76,7 @@
 #     $FALCON_KSIZE_MARK and platform_do_upgrade writes that ONE variable with the
 #     real fw_setenv (since r513; RAMFS_COPY_BIN carries it into stage2) BEFORE it
 #     writes the slot, reads it back, and refuses to write the slot if that
-#     failed. `sysupgrade -T` only reports it. Nothing else in the env is touched.
+#     failed. `sysupgrade -T` only reports it. The slot switch, after the write, is the only other env write.
 #     The LuCI U-Boot page (gpon_uboot.js, config_onu co_uboot.c) flags a value
 #     above the same (kernel + kernel/4) bound as "mks_slow".
 #
@@ -90,6 +90,11 @@ RAMFS_COPY_DATA='/etc/fw_env.config /var/lock/fw_printenv.lock'
 FALCON_SLOT_MARK=/tmp/.falcon_booted_slot
 # Where check 6 leaves the max_kernel_size platform_do_upgrade must write first (hex, no 0x), when the env's is too small.
 FALCON_KSIZE_MARK=/tmp/.falcon_max_kernel_size
+# The Nokia G-010S-A's boot scripts as the user's 19.07 firmware writes them on every upgrade (its lib/upgrade/common.sh,
+# the same in 17 of the unpacked Nokia images): select_image starts ${next_active} unless it is -1, a next_active other
+# than committed_image ONCE, and clears boot_fail.
+FALCON_NOKIA_UPDATE_SYSTEM='run update_image0 && setenv committed_image 0 && setenv image0_is_valid 1 && saveenv'
+FALCON_NOKIA_SELECT_IMAGE='if test -n $committed_image ; then else setenv committed_image 0;saveenv;fi;if test -n $image0_is_valid ; then else setenv image0_is_valid 1;saveenv;fi;if test -n $image1_is_valid ; then else setenv image1_is_valid 0;saveenv;fi;if itest *${magic_addr} == ${magic_val} ; then if itest *${act_img_addr} == 0 ; then setenv next_active 0;fi;if itest *${act_img_addr} == 1 ; then setenv next_active 1;fi;mw ${magic_addr} 0x0;mw ${act_img_addr} 0x0;fi;if test $next_active = -1 ; then setenv c_img $committed_image;else setenv c_img $next_active;if test $next_active != $committed_image ;then if test $next_active = 0 ;then setenv next_active 1;setenv committed_image 1;else setenv next_active 0;setenv committed_image 0;fi;saveenv;fi;fi;setenv boot_fail 0;exit 0'
 
 # Read one U-Boot env var, or print nothing. Never fails the caller.
 falcon_uboot_env_get() {
@@ -174,25 +179,66 @@ falcon_booted_slot() {
 	echo "$po $ps"
 }
 
-# The uImage span (64 + ih_size) of the slot this upgrade does NOT write, when U-Boot may boot it (${imageN_is_valid} = 1)
-# and it starts with a uImage; else nothing. Never fails the caller. U-Boot keeps the other slot's name (image0/image1);
-# the booted one is "linux". /sys/class/mtd also lists mtdNro twins: skipped.
-falcon_other_kernel_span() {
-	local d name hdr
+# The partition this upgrade writes: the slot U-Boot did not boot, which keeps its name image0 / image1 (the booted one is
+# "linux"); "linux" itself only on the single-slot layout, which has no other. /sys/class/mtd also lists mtdNro twins: skipped.
+falcon_target_part() {
+	local d name
 	for d in /sys/class/mtd/mtd*; do
 		case "${d##*/}" in *ro) continue ;; esac
 		name="$(cat "$d/name" 2>/dev/null)"
-		case "$name" in image0|image1) ;; *) continue ;; esac
-		[ "$(falcon_uboot_env_get "${name}_is_valid")" = 1 ] || continue
+		case "$name" in image0|image1) echo "$name"; return 0 ;; esac
+	done
+	echo "$PART_NAME"
+}
+
+# The uImage span (64 + ih_size) at the start of mtd partition $1, when it starts with a uImage; else nothing. Never fails
+# the caller.
+falcon_part_kernel_span() {
+	local d hdr
+	for d in /sys/class/mtd/mtd*; do
+		case "${d##*/}" in *ro) continue ;; esac
+		[ "$(cat "$d/name" 2>/dev/null)" = "$1" ] || continue
 		hdr="$(hexdump -v -n 16 -e '1/1 "%02x"' "/dev/${d##*/}" 2>/dev/null)"
 		case "$hdr" in 27051956????????????????????????) echo $((64 + 0x${hdr#????????????????????????})) ;; esac
 		return 0
 	done
 }
 
-# Human name of a slot by its absolute offset (this board's layout: image0 at 0xC0000, image1 at 0x800000).
-falcon_slot_label() {
-	case "$1" in 786432) echo image0 ;; 8388608) echo image1 ;; *) echo "offset $1" ;; esac
+# The Nokia G-010S-A's U-Boot (2015.04; config_onu is_nokia_device, unit_env ue_core.c)
+falcon_is_nokia() {
+	case "$(falcon_uboot_env_get ver)" in *2015.04*) return 0 ;; esac
+	return 1
+}
+
+# After image$1 is written: ONE env write (fw_setenv -s — U-Boot never sees half of it) that makes U-Boot start it. A failed
+# write leaves the unit booting the firmware it ran; the new one is on flash and the message says how to start it.
+falcon_activate() {
+	local n="$1" o=$((1 - $1)) s=/tmp/.falcon_activate na=""
+	{
+		case "$(fw_printenv -n bootcmd 2>/dev/null | sed 's/  */ /g; s/^ //; s/[ ;]*$//')" in
+		"run boot_image0"|"run boot_image1")
+			[ -z "$(fw_printenv -n flash_flash 2>/dev/null)" ] || echo "bootcmd run flash_flash" ;;
+		esac
+		if falcon_is_nokia; then
+			echo "boot_fail 0"
+			echo 'boot_image run boot_image${c_img};'
+			echo "update_system $FALCON_NOKIA_UPDATE_SYSTEM"
+			echo "select_image $FALCON_NOKIA_SELECT_IMAGE"
+			echo "next_active $n"
+			na=" ; fw_setenv next_active $o"
+		fi
+		echo "image${n}_is_valid 1"
+		echo "committed_image $n"
+	} > "$s"
+	if fw_setenv -s "$s" && [ "$(fw_printenv -n committed_image 2>/dev/null)" = "$n" ] &&
+	   [ "$(fw_printenv -n "image${n}_is_valid" 2>/dev/null)" = 1 ] &&
+	   { [ -z "$na" ] || [ "$(fw_printenv -n next_active 2>/dev/null)" = "$n" ]; }; then
+		v "U-Boot starts image$n from now on. The previous firmware stays in image$o: fw_setenv committed_image $o$na ; reboot"
+	else
+		v "WARNING: image$n is written, but U-Boot could not be told to start it: the unit boots the previous firmware (image$o)."
+		v "Start the new one with: fw_setenv image${n}_is_valid 1 ; fw_setenv committed_image $n${na:+ ; fw_setenv next_active $n} ; reboot"
+	fi
+	rm -f "$s"
 }
 
 platform_check_image() {
@@ -204,37 +250,49 @@ platform_check_image() {
 	# ---- 0. we must have BOOTED FROM FLASH, and $PART_NAME must be that slot ----
 	# 74 (not forceable-by-design intent): a RAM boot has no slot of its own; write a slot from one with `mtd` directly
 	# (port_scoping/FLASHING_PROCEDURE.md Path B), naming the slot explicitly.
-	local booted committed slot
+	local booted tgt l
 	rm -f "$FALCON_SLOT_MARK"
 	booted="$(falcon_booted_slot)"
 	if [ -z "$booted" ]; then
 		v "Refusing: this system did not boot from a flash slot (no /rom squashfs or erofs from /dev/root inside \"$PART_NAME\")."
-		v "sysupgrade writes the slot the running system booted from; a RAM boot has none, and its \"$PART_NAME\""
+		v "sysupgrade writes the slot the running system did not boot from; a RAM boot booted none, and its \"$PART_NAME\""
 		v "is only a name in the boot arguments. Flash a slot explicitly with mtd instead (FLASHING_PROCEDURE.md Path B)."
 		[ -r /proc/mtd ] && sed 's/^/  /' /proc/mtd >&2
 		notify_firmware_test_result booted_from_flash 0
 		return 74
 	fi
 	notify_firmware_test_result booted_from_flash 1
+	tgt="$(falcon_target_part)"
+	if [ "$tgt" = "$PART_NAME" ]; then
+		v "Single-slot layout: writing the booted slot in place (\"$PART_NAME\", ${booted#* } bytes at ${booted%% *})."
+	else
+		v "Running from image$((1 - ${tgt#image})) (\"$PART_NAME\"): writing $tgt, which U-Boot starts after the upgrade."
+		# a slot `omng flash_test` retired (env flash_bad names it) is never written again (install.sh, config_onu switch)
+		case " $(falcon_uboot_env_get flash_bad) " in *" $tgt"[:\ ]*)
+			v "Refusing: $tgt was retired after a flash failure (flash_bad=$(falcon_uboot_env_get flash_bad))."
+			notify_firmware_test_result target_not_retired 0
+			return 74 ;;
+		esac
+		# a flash test or an `omng flash_map` job owns the other slot while it runs
+		for l in /var/lock/omng_flash_test.lock /var/lock/omng_flash_map.lock; do
+			if [ -e "$l" ] && command -v flock >/dev/null && ! flock -n "$l" true; then
+				v "Refusing: a flash job holds $l (a flash test or a flash map job is running)."
+				notify_firmware_test_result no_flash_job 0
+				return 74
+			fi
+		done
+	fi
 	echo "$booted" > "$FALCON_SLOT_MARK"
-	slot="$(falcon_slot_label "${booted%% *}")"
-	committed="$(falcon_uboot_env_get committed_image)"
-	v "Writing the booted slot: $slot (\"$PART_NAME\", ${booted#* } bytes at ${booted%% *})."
-	case "$slot:$committed" in
-	image0:1|image1:0)
-		v "NOTE: U-Boot's committed_image=$committed points at the OTHER slot (this boot was activated without saveenv),"
-		v "so the next reset boots the other slot; boot this one again the same way to run the new firmware." ;;
-	esac
 
 	# ---- 1. the partition we are told to write must actually exist ----------
 	# Property test, not a board-name test: this platform.sh is shared by every
 	# falcon device, and the precondition is simply that PART_NAME resolves.
 	# Without this, mtd falls through to open("linux") in the CWD and the failure
 	# arrives only after sysupgrade has killed userspace.
-	part_size="$(mtd_get_part_size "$PART_NAME")"
+	part_size="$(mtd_get_part_size "$tgt")"
 	case "$part_size" in
 	""|*[!0-9]*|0)
-		v "No usable mtd partition named \"$PART_NAME\" (mtd_get_part_size gave \"$part_size\")."
+		v "No usable mtd partition named \"$tgt\" (mtd_get_part_size gave \"$part_size\")."
 		v "This kernel's partition map does not match platform.sh -- see /proc/mtd."
 		[ -r /proc/mtd ] && sed 's/^/  /' /proc/mtd >&2
 		notify_firmware_test_result target_partition_present 0
@@ -308,7 +366,7 @@ platform_check_image() {
 	# short write, but only after having already erased and written up to the
 	# partition end, which destroys the slot. Refuse instead.
 	if [ "$file_size" -gt "$part_size" ]; then
-		v "Image too big for \"$PART_NAME\": $file_size > $part_size bytes."
+		v "Image too big for \"$tgt\": $file_size > $part_size bytes."
 		v "mtd write would erase and partially fill the slot before failing."
 		notify_firmware_test_result fits_partition 0
 		return 74
@@ -330,7 +388,7 @@ platform_check_image() {
 		fs_w="$(falcon_image_be32 "$1" $((rootfs_off + 40)) | sed 's/\(..\)\(..\)\(..\)\(..\)/\4\3\2\1/')"
 		[ -n "$fs_w" ] && fs_len=$(( 0x$fs_w ))
 	fi
-	erase="$(awk -v n="\"$PART_NAME\"" '$4 == n { print $3 }' /proc/mtd 2>/dev/null)"
+	erase="$(awk -v n="\"$tgt\"" '$4 == n { print $3 }' /proc/mtd 2>/dev/null)"
 	erase=$(( 0x${erase:-10000} ))
 	if [ -z "$fs_len" ] || [ "$fs_len" -le 0 ]; then
 		v "Invalid image: no rootfs length in its superblock at offset $rootfs_off."
@@ -340,7 +398,7 @@ platform_check_image() {
 	data_off=$(( (rootfs_off + fs_len + erase - 1) / erase * erase ))
 	overlay=$(( part_size - data_off ))
 	if [ "$overlay" -lt $((5 * erase)) ]; then
-		v "Image too big for a settings partition in \"$PART_NAME\": it leaves $((overlay / erase)) erase block(s) after the rootfs,"
+		v "Image too big for a settings partition in \"$tgt\": it leaves $((overlay / erase)) erase block(s) after the rootfs,"
 		v "and JFFS2 needs at least 5. The flashed system would boot read-only, with no configuration and no network."
 		notify_firmware_test_result overlay_blocks 0
 		return 74
@@ -354,7 +412,9 @@ platform_check_image() {
 	rm -f "$FALCON_KSIZE_MARK"
 	local need other want slow
 	need=$kernel_span
-	other="$(falcon_other_kernel_span)"
+	# the slot this upgrade keeps is the running one: it stays bootable (the way back), so its kernel counts too
+	other=""
+	[ "$tgt" = "$PART_NAME" ] || other="$(falcon_part_kernel_span "$PART_NAME")"
 	[ -n "$other" ] && [ "$other" -gt "$need" ] && need=$other
 	want=$(( (need + need / 10 + 0xffff) / 0x10000 * 0x10000 ))
 	slow=$(( (need + need / 4 + 0xffff) / 0x10000 * 0x10000 ))
@@ -404,11 +464,12 @@ platform_check_image() {
 }
 
 platform_do_upgrade() {
-	# Plain NOR firmware-partition write. default_do_upgrade appends the config
+	# Plain NOR firmware-partition write of the OTHER slot (falcon_target_part; the booted one only on the single-slot
+	# layout), then falcon_activate. default_do_upgrade appends the config
 	# tarball as a jffs2 file (mtd -j "$UPGRADE_BACKUP") when SAVE_CONFIG=1,
 	# which lands in the "rootfs_data" sub-partition mtdsplit_squashfs (or, for
 	# an EROFS image, mtdsplit_erofs -- patches-6.12/904) creates
-	# inside "$PART_NAME" -- so PART_NAME must span kernel + rootfs +
+	# inside the slot once it boots -- so the partition written must span kernel + rootfs +
 	# rootfs_data, i.e. the whole slot. It does.
 	# 🔴 FORCE A WHOLE-PARTITION ERASE. Added 2026-09-03.
 	#    default_do_upgrade runs `mtd $MTD_ARGS ... write - "$PART_NAME"`, and plain `mtd write`
@@ -450,8 +511,14 @@ platform_do_upgrade() {
 		[ "$got" = "$ks" ] || { v "Refusing to write: could not set U-Boot's max_kernel_size to $ks (read back \"$got\")."; exit 1; }
 		v "U-Boot's max_kernel_size is now $ks."
 	fi
-	MTD_ARGS="-e $PART_NAME"
+	# default_do_upgrade exit(1)s when mtd fails: the env is then left as it is and the unit boots what it ran
+	local tgt booted_name="$PART_NAME"
+	tgt="$(falcon_target_part)"
+	MTD_ARGS="-e $tgt"
+	PART_NAME="$tgt"
 	default_do_upgrade "$1"
+	PART_NAME="$booted_name"
+	[ "$tgt" = "$PART_NAME" ] || falcon_activate "${tgt#image}"
 }
 
 # ⭐ A BACKUP RESTORE NEVER CHANGES THIS UNIT'S OPTICAL CALIBRATION (W839, TASKS #639; DEVIATIONS §G "a restore keeps this
