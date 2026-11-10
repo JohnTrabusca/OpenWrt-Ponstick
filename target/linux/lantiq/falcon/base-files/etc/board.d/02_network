@@ -11,8 +11,8 @@ lantiq_setup_interfaces()
 	local board="$1"
 
 	case "$board" in
-	# #541: huawei,ma5671a is Device/huawei_ma5671a's board_name (its DTS's first compatible); lantiq,falcon-sfp is
-	# upstream's generic profile, which every image of ours through r605 was. Every board test of ours lists both.
+	# lantiq,falcon-sfp is the board_name of upstream's generic profile, every image of ours through r605 and again
+	# since 2026-11-10; huawei,ma5671a was #541's per-stick profile (r606 - r678). Every board test of ours lists both.
 	huawei,ma5671a|\
 	lantiq,falcon-sfp)
 		# ⛔ THE BOARD HAS NO `eth0`. The generic arm below declares lan on eth0, which does

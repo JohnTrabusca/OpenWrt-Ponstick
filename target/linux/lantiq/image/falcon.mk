@@ -107,25 +107,19 @@ define Device/lantiq_falcon-mdu
 endef
 TARGET_DEVICES += lantiq_falcon-mdu
 
+# (user, 2026-11-10: the DTS and this Makefile back to the original) ONE profile for every FALC ON SFP stick this tree
+# supports (Huawei MA5671A, Alcatel-Lucent / Nokia G-010S-P, Nokia G-010S-A): upstream's lantiq_falcon-sfp, whose DTS
+# (falcon_lantiq_falcon-sfp.dts) carries the original model "SFP - Lantiq Falcon SFP Stick". #541's per-stick profile
+# (Device/huawei_ma5671a, 2026-10-03) is folded back in: its kernel, image and package choices are this device's now.
 define Device/lantiq_falcon-sfp
   DEVICE_VENDOR := Lantiq
   DEVICE_MODEL := Falcon SFP Stick
-  IMAGE_SIZE := 7424k
-endef
-TARGET_DEVICES += lantiq_falcon-sfp
-
-# (TASKS #541, user 2026-10-03) ONE DEVICE PROFILE PER STICK. Each FALC ON stick this tree supports gets its own Device and
-# its own DTS (target/linux/lantiq/dts/falcon_<vendor>_<model>.dts) whose `model` names it; LuCI reads that model through
-# `ubus call system board`. lantiq_falcon-sfp above is upstream's generic definition, untouched and NOT selected: .config is
-# single-profile (CONFIG_TARGET_PROFILE="DEVICE_huawei_ma5671a"), so only the selected device's kernel and images are built.
-# DEVIATIONS.md §G "one device profile per stick".
-define Device/huawei_ma5671a
-  DEVICE_VENDOR := Huawei
-  DEVICE_MODEL := MA5671A
-  # board_name is the DTS's first compatible, "huawei,ma5671a" (SUPPORTED_DEVICES' default). An r605-or-older image of ours
-  # was the generic lantiq_falcon-sfp: its board_name is "lantiq,falcon-sfp", and sysupgrade (fwtool_check_image) offers this
-  # image to it only because that name is listed here too. Gate 2ik (port_scoping/scripts/gate_467.py clause U) runs both.
-  SUPPORTED_DEVICES += lantiq,falcon-sfp
+  # board_name is the DTS's first compatible, "lantiq,falcon-sfp" (SUPPORTED_DEVICES' default). sysupgrade
+  # (fwtool_check_image) offers this image to a unit whose board_name is listed here, so also: "huawei,ma5671a", our images
+  # r606 - r678 (#541's profile), and "SFP", the board_name of the stock firmware and of the 19.07 firmware (the first word
+  # of their model, lantiq_board_detect; their images list supported_devices ["SFP"]) — so the web sysupgrade of either
+  # takes this image.
+  SUPPORTED_DEVICES += huawei,ma5671a SFP
   # #531 (user, 2026-10-03): the uImage name carries Peter-Pon (U-Boot prints it at every boot; LuCI's Flash section and
   # config_onu's slot checker read it — co_uboot.c recognises both this and the older "MIPS OpenWrt Linux-6.x"). bless.sh
   # exports PETERPON_LABEL; mkimage keeps the first 32 bytes.
@@ -173,4 +167,4 @@ define Device/huawei_ma5671a
     Upgrade without keeping settings: untick Keep settings in LuCI, or run sysupgrade -n. \
     If it is still refused, the layouts differ by a major version: run sysupgrade -F -n.
 endef
-TARGET_DEVICES += huawei_ma5671a
+TARGET_DEVICES += lantiq_falcon-sfp
