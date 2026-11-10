@@ -56,5 +56,19 @@ for t in /etc/config/goi_defaults /etc/config/synce; do
 	cp -p "$R/rom$t" "$R$t" && omng_say gpon_board "board $board: $t of another board replaced by the image's own"
 done
 
-omng_say gpon_board "board $board" info
+# the hostname of the stick's own vendor image (HUAWEI / NOKIA / Alcatel-Lucent: gpon_hostname), as the 19.07 unified image's
+# uci-defaults 03_board-files set it (user, 2026-11-10): only over OpenWrt's default, an empty one, or one of the three — a
+# hostname the user chose stays. /etc/init.d/system (after uci-defaults) applies it this boot.
+name=$(gpon_hostname)
+cur=$(uci -q -c "$R/etc/config" get system.@system[0].hostname)
+case "$cur" in
+""|OpenWrt|HUAWEI|NOKIA|Alcatel-Lucent)
+	if [ "$cur" != "$name" ]; then
+		uci -q -c "$R/etc/config" set system.@system[0].hostname="$name" && uci -q -c "$R/etc/config" commit system &&
+			omng_say gpon_board "board $board: hostname ${cur:-<none>} -> $name"
+	fi
+	;;
+esac
+
+omng_say gpon_board "board $board, vendor $(gpon_vendor)" info
 exit 0
