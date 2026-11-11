@@ -104,9 +104,7 @@ function findingText(f, ctx) {
 	case 'vpe1_removed': return [ _('The SFP EEPROM firmware memory is not reserved'), _('Without it the second CPU core cannot run the EEPROM emulation: the host cannot read the module.') ];
 	case 'no_gpei': return [ _('The bench diagnostic no_gpei is on'), _('The GPON datapath is not started: no internet through this module.') ];
 	case 'line_long': return [ _('The boot line of image %d is longer than any known to work').format(s), _('%d bytes; the longest this U-Boot is known to have built is %d.').format(ctx.lineLen(s), ub.UB.KNOWN_GOOD_LEN) ];
-	case 'console_off': return [ _('The serial console is on, but the kernel does not use it'), _('ONU Configuration has the serial console on. Switch the console option on to see the kernel\'s messages.') ];
 	case 'console_unused': return [ _('The kernel writes to a serial console that is off'), _('ONU Configuration has the serial console pins off, so the kernel\'s messages go nowhere.') ];
-	case 'no_recovery': return [ _('No way to recover from serial'), _('No autoboot delay and no kernel console: a mistake could then only be fixed by re-flashing.') ];
 	case 'override_mib': return [ _('An environment MIB file overrides the configured value'), _('The module uses mib_file from U-Boot before the choice on ONU Configuration. Remove it to use that choice.') ];
 	case 'override_iop': return [ _('An environment interoperability mask overrides the configured value'), _('The module uses omci_iop_mask from U-Boot before the value on ONU Configuration. Remove it to use that value.') ];
 	case 'emergency_stop': return [ _('The PLOAM emergency stop is set'), _('The ONU goes to state O7 and stays off the PON. Remove it unless it was set on purpose.') ];
@@ -382,7 +380,7 @@ return view.extend({
 		}));
 		const e = ub.expand(this.nenv, this.preview);
 		const cur = e.ok ? e.tokens.map(function(x) { return { t: x.t, o: x.o.indexOf('env:') === 0 ? 'env' : x.o }; }) : [];
-		const kern = String(this.st.kernel_append || 'rootfstype=erofs mem=63M mem=1008K@0x3f04000').split(' ').filter(function(x) { return x; })
+		const kern = String(this.st.kernel_append || 'console=ttyLTQ0,115200 rootfstype=erofs mem=63M mem=1008K@0x3f04000').split(' ').filter(function(x) { return x; })
 			.map(function(t) { return { t: t, o: 'kernel' }; });
 		const seq = this.prevLine ? lineDiff(this.prevLine, cur) : cur.map(function(x) { return Object.assign({ st: 'keep' }, x); });
 		this.prevLine = cur;
@@ -513,8 +511,11 @@ return view.extend({
 		};
 		const rows = [];
 		const cons = (d.flashargs || []).concat(d.addmisc || []).filter(function(t) { return (/^console=ttyLTQ0,[0-9]+$/).test(t); })[0];
+		/* the kernel appends console=ttyLTQ0,115200 itself (config-6.18 CONFIG_CMDLINE, as the 19.07 firmware's did): it prints on the
+		 * pins either way; a console= of U-Boot's comes first on the line and sets the speed (2026-11-11) */
 		rows.push(this.optRow(_('Serial console'), cons ? _('The kernel prints its messages on the serial pins (%s).').format(cons) :
-			_('The kernel prints its messages on the serial pins, at U-Boot\'s speed.'), 'safe', sw('console', _('Serial console'), flashOk)));
+			_('The kernel prints its messages on the serial pins at 115200, its own setting. Switch this on to use U-Boot\'s speed instead.'),
+			'safe', sw('console', _('Serial console'), flashOk)));
 		[ 0, 1 ].forEach(function(s) {
 			const has = d['addip' + s] != null;
 			rows.push(self.optRow(_('Pass the LCT address to the kernel (image %d)').format(s),

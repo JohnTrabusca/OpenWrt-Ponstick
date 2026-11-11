@@ -47,7 +47,7 @@ const UBOOT_CMDLINE = '/proc/cmdline';
 // what our kernel APPENDS to U-Boot's bootargs: target/linux/lantiq/falcon/config-6.12 CONFIG_CMDLINE (CMDLINE_BOOL, no override).
 // luci_uboot_check.py fails when the two differ (they did: mem=1016K@0x3f02000 here vs the kernel's 1008K@0x3f04000 since
 // F-VPE1-RAM moved the window, so append_seen read false on every unit until #535)
-const UBOOT_KERNEL_APPEND = 'rootfstype=erofs mem=63M mem=1008K@0x3f04000';
+const UBOOT_KERNEL_APPEND = 'console=ttyLTQ0,115200 rootfstype=erofs mem=63M mem=1008K@0x3f04000';
 // the credential variables: sent with present + length + value (D38; until then name + present + length only, D12).
 // luci_uboot_check.py: == gpon_uboot.js CATALOGUE's kind 'secret' names
 const UBOOT_SECRETS = { nSerial: true, nPassword: true, gSerial: true, ethaddr: true, goi_config: true, goi_calibrated: true,

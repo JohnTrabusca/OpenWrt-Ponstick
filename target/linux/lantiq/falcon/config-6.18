@@ -10,7 +10,12 @@
 # (luci.gpon UBOOT_KERNEL_APPEND). The two bootargs are read by patches-6.18/919 (W915), not by an APRP loader.
 # ⚠ NO `maxvpes=1 maxtcs=1`: they reserved VPE1 / TC1 for the APRP loader, which this kernel does not build (W915; block
 #   below). A U-Boot env that still passes them (stock's do) sets two ints in mips-mt.c that nothing reads.
-CONFIG_CMDLINE="rootfstype=erofs mem=63M mem=1008K@0x3f04000"
+# ── the serial console, always (2026-11-11, user: "需要跟原先一致" — the 19.07 firmware's config-3.10 had
+#   CONFIG_CMDLINE="console=ttyLTQ0,115200"): the kernel prints on the TTL pins whatever the env holds, as 19.07's did.
+#   A G-010S-A's stock flashargs has no console=, so without it that unit's kernel said nothing on the pins while the
+#   ONU Configuration switch (asc0, U-Boot's half only, as in 19.07) read on. A flashargs console= comes first on the
+#   command line and wins for the same tty (its speed: the Boot loader page's console option keeps that role).
+CONFIG_CMDLINE="console=ttyLTQ0,115200 rootfstype=erofs mem=63M mem=1008K@0x3f04000"
 CONFIG_CMDLINE_BOOL=y
 # CONFIG_CMDLINE_OVERRIDE is not set
 # CONFIG_MIPS_CMDLINE_BUILTIN_EXTEND is not set

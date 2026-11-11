@@ -202,7 +202,6 @@
    "expect": {
     "diff": {},
     "findings": [
-     "caution console_off",
      "error mks_small:0"
     ],
     "parse": {
@@ -246,9 +245,7 @@
     "diff": {
      "max_kernel_size": "280000"
     },
-    "findings": [
-     "caution console_off"
-    ]
+    "findings": []
    }
   },
   {
@@ -688,7 +685,7 @@
   },
   {
    "name": "bootdelay_zero_noconsole",
-   "why": "",
+   "why": "bootdelay 0 is the danger; no console= token is no longer one (the kernel has its own, 2026-11-11)",
    "env": "spare",
    "facts": "spare",
    "draft": {
@@ -708,8 +705,7 @@
     },
     "findings": [
      "caution committed_stock",
-     "danger bootdelay_zero",
-     "danger no_recovery"
+     "danger bootdelay_zero"
     ]
    }
   },
@@ -1422,8 +1418,8 @@
    }
   },
   {
-   "name": "console_off",
-   "why": "",
+   "name": "console_builtin",
+   "why": "asc0 0 and no console= token in flashargs: no finding since 2026-11-11 (the kernel appends console=ttyLTQ0,115200 itself, as 19.07's did)",
    "env": "spare",
    "facts": "spare",
    "env_set": {
@@ -1441,8 +1437,7 @@
      "flashargs": "setenv bootargs rootfstype=squashfs,jffs2 maxvpes=1 maxtcs=1"
     },
     "findings": [
-     "caution committed_stock",
-     "caution console_off"
+     "caution committed_stock"
     ]
    }
   },
@@ -1816,7 +1811,6 @@
      "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
     },
     "findings": [
-     "caution console_off",
      "error mks_small:0"
     ],
     "expand": {

@@ -5250,12 +5250,6 @@ msgstr ""
 msgid "No address yet: none has crossed the module's bridge since it started."
 msgstr ""
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:109
-msgid ""
-"No autoboot delay and no kernel console: a mistake could then only be fixed "
-"by re-flashing."
-msgstr ""
-
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:863
 msgid "No bit errors: %d areas of 16 bytes read, none needed a correction."
 msgstr ""
@@ -5420,10 +5414,6 @@ msgstr ""
 msgid ""
 "No upload limit is set on the module itself: the operator enforces the "
 "subscription in the OLT."
-msgstr ""
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:109
-msgid "No way to recover from serial"
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:577
@@ -5741,12 +5731,6 @@ msgstr ""
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:625
 #: package/luci-app-gpon/root/usr/share/luci/menu.d/luci-app-gpon.json:23
 msgid "ONU Configuration"
-msgstr ""
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:107
-msgid ""
-"ONU Configuration has the serial console on. Switch the console option on to "
-"see the kernel's messages."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:108
@@ -9617,7 +9601,7 @@ msgid "The kernel prints its messages on the serial pins (%s)."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "The kernel prints its messages on the serial pins, at U-Boot's speed."
+msgid "The kernel prints its messages on the serial pins at 115200, its own setting. Switch this on to use U-Boot's speed instead."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:89
@@ -10753,10 +10737,6 @@ msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial adapter must use the new speed from the next boot."
-msgstr ""
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:107
-msgid "The serial console is on, but the kernel does not use it"
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945

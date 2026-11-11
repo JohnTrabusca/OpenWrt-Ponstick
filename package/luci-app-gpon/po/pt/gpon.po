@@ -6137,14 +6137,6 @@ msgid "No address yet: none has crossed the module's bridge since it started."
 msgstr ""
 "Ainda sem endereços: nenhum passou pela ponte do módulo desde que arrancou."
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:109
-msgid ""
-"No autoboot delay and no kernel console: a mistake could then only be fixed "
-"by re-flashing."
-msgstr ""
-"Sem atraso de arranque automático e sem consola do kernel: um erro só "
-"poderia então ser corrigido com uma nova gravação da memória flash."
-
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:863
 #, python-format
 msgid "No bit errors: %d areas of 16 bytes read, none needed a correction."
@@ -6329,10 +6321,6 @@ msgid ""
 msgstr ""
 "O próprio módulo não tem nenhum limite de envio definido: o operador impõe a "
 "subscrição na OLT."
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:109
-msgid "No way to recover from serial"
-msgstr "Sem forma de recuperar pela porta série"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:577
 #, python-format
@@ -6690,14 +6678,6 @@ msgstr "Versão da ONT"
 #: package/luci-app-gpon/root/usr/share/luci/menu.d/luci-app-gpon.json:23
 msgid "ONU Configuration"
 msgstr "Configuração da ONU"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:107
-msgid ""
-"ONU Configuration has the serial console on. Switch the console option on to "
-"see the kernel's messages."
-msgstr ""
-"A Configuração da ONU tem a consola série ativada. Ative a opção da consola "
-"para ver as mensagens do kernel."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:108
 msgid ""
@@ -11264,9 +11244,8 @@ msgid "The kernel prints its messages on the serial pins (%s)."
 msgstr "O kernel escreve as suas mensagens nos pinos série (%s)."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "The kernel prints its messages on the serial pins, at U-Boot's speed."
-msgstr ""
-"O kernel escreve as suas mensagens nos pinos série, à velocidade do U-Boot."
+msgid "The kernel prints its messages on the serial pins at 115200, its own setting. Switch this on to use U-Boot's speed instead."
+msgstr "O kernel imprime as suas mensagens nos pinos série a 115200, a sua própria definição. Ligue esta opção para usar a velocidade do U-Boot."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:89
 msgid "The kernel read runs into the EEPROM firmware's memory"
@@ -12641,10 +12620,6 @@ msgstr "A segunda versão de software"
 msgid "The serial adapter must use the new speed from the next boot."
 msgstr ""
 "O adaptador série tem de usar a nova velocidade a partir do próximo arranque."
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:107
-msgid "The serial console is on, but the kernel does not use it"
-msgstr "A consola série está ativada, mas o kernel não a usa"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
 msgid ""

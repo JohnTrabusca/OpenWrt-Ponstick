@@ -386,9 +386,8 @@ function validate(O, N, F) {
 
 	/* cross-checks */
 	const asc0 = present(N.asc0) ? N.asc0 : null;
-	if (both && asc0 === '0' && cons == null) add('caution', 'console_off');
+	/* (console_off and no_recovery retired with co_uboot.c's: the kernel appends console=ttyLTQ0,115200 itself, as 19.07's did) */
 	if (asc0 != null && asc0 !== '0' && cons != null) add('caution', 'console_unused');
-	if (both && present(bd) && bdv === 0 && cons == null) add('danger', 'no_recovery');
 	if (present(N.mib_file) && N.mib_file !== (present(luci.mib_file) ? luci.mib_file : null)) add('caution', 'override_mib');
 	if (present(N.omci_iop_mask) && N.omci_iop_mask !== (present(luci.omci_iop_mask) ? luci.omci_iop_mask : null)) add('caution', 'override_iop');
 	if (present(N.ploam_emergency_stop_state) && N.ploam_emergency_stop_state !== '0') add('danger', 'emergency_stop');

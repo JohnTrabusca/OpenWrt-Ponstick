@@ -5735,12 +5735,6 @@ msgstr ""
 msgid "No address yet: none has crossed the module's bridge since it started."
 msgstr "暂无地址：自模块启动以来，尚无设备经过其网桥。"
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:109
-msgid ""
-"No autoboot delay and no kernel console: a mistake could then only be fixed "
-"by re-flashing."
-msgstr "没有自动启动延时，也没有内核控制台：出错后只能重新刷写。"
-
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:863
 #, python-format
 msgid "No bit errors: %d areas of 16 bytes read, none needed a correction."
@@ -5914,10 +5908,6 @@ msgid ""
 "No upload limit is set on the module itself: the operator enforces the "
 "subscription in the OLT."
 msgstr "模块本身未设置上行限速：运营商在 OLT 中执行签约速率。"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:109
-msgid "No way to recover from serial"
-msgstr "无法通过串口恢复"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:577
 #, python-format
@@ -6261,12 +6251,6 @@ msgstr "ONT 版本"
 #: package/luci-app-gpon/root/usr/share/luci/menu.d/luci-app-gpon.json:23
 msgid "ONU Configuration"
 msgstr "ONU 配置"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:107
-msgid ""
-"ONU Configuration has the serial console on. Switch the console option on to "
-"see the kernel's messages."
-msgstr "“ONU 配置”中已开启 TTL 控制台。开启控制台选项即可看到内核消息。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:108
 msgid ""
@@ -10492,8 +10476,8 @@ msgid "The kernel prints its messages on the serial pins (%s)."
 msgstr "内核在串口引脚上输出消息（%s）。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "The kernel prints its messages on the serial pins, at U-Boot's speed."
-msgstr "内核以 U-Boot 的速率在串口引脚上输出消息。"
+msgid "The kernel prints its messages on the serial pins at 115200, its own setting. Switch this on to use U-Boot's speed instead."
+msgstr "内核以其自身设置的 115200 在串口引脚上输出消息。打开此项则改用 U-Boot 的速率。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:89
 msgid "The kernel read runs into the EEPROM firmware's memory"
@@ -11715,10 +11699,6 @@ msgstr "第二个软件版本"
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial adapter must use the new speed from the next boot."
 msgstr "从下次启动起，串口适配器必须使用新的速率。"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:107
-msgid "The serial console is on, but the kernel does not use it"
-msgstr "TTL 控制台已开启，但内核未使用它"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
 msgid ""

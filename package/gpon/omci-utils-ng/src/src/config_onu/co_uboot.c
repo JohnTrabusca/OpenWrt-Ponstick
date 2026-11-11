@@ -752,9 +752,9 @@ void cu_validate(const struct cu_env *O, const struct cu_env *N, const struct cu
 
 	/* ---- cross-checks */
 	const char *asc0 = cu_get(N, "asc0");
-	if (both && str_eq(asc0, "0") && !con) fnd(out, CU_CAUTION, "console_off", NULL);
+	/* (2026-11-11: console_off and no_recovery retired — the kernel appends console=ttyLTQ0,115200 itself, as the 19.07 firmware's
+	 * did, so a line without a console= token still has the serial console) */
 	if (asc0 && !str_eq(asc0, "0") && con) fnd(out, CU_CAUTION, "console_unused", NULL);
-	if (both && bd && bdv == 0 && !con) fnd(out, CU_DANGER, "no_recovery", NULL);
 	const char *mib = cu_get(N, "mib_file"), *iop = cu_get(N, "omci_iop_mask"), *es = cu_get(N, "ploam_emergency_stop_state");
 	if (mib && !str_eq(mib, F->luci_mib)) fnd(out, CU_CAUTION, "override_mib", NULL);
 	if (iop && !str_eq(iop, F->luci_iop)) fnd(out, CU_CAUTION, "override_iop", NULL);

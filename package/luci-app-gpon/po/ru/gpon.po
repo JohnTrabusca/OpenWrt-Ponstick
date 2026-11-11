@@ -6116,14 +6116,6 @@ msgid "No address yet: none has crossed the module's bridge since it started."
 msgstr ""
 "Адресов пока нет: с момента запуска через мост модуля ничего не прошло."
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:109
-msgid ""
-"No autoboot delay and no kernel console: a mistake could then only be fixed "
-"by re-flashing."
-msgstr ""
-"Нет задержки автозагрузки и нет консоли ядра: ошибку тогда можно будет "
-"исправить только перепрошивкой."
-
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:863
 #, python-format
 msgid "No bit errors: %d areas of 16 bytes read, none needed a correction."
@@ -6306,10 +6298,6 @@ msgid ""
 msgstr ""
 "Сам модуль не ограничивает исходящую скорость: оператор применяет тариф в "
 "OLT."
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:109
-msgid "No way to recover from serial"
-msgstr "Восстановление через последовательную консоль невозможно"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:577
 #, python-format
@@ -6664,14 +6652,6 @@ msgstr "Версия ONT"
 #: package/luci-app-gpon/root/usr/share/luci/menu.d/luci-app-gpon.json:23
 msgid "ONU Configuration"
 msgstr "Настройка ONU"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:107
-msgid ""
-"ONU Configuration has the serial console on. Switch the console option on to "
-"see the kernel's messages."
-msgstr ""
-"В «Настройке ONU» последовательная консоль включена. Включите параметр "
-"консоли, чтобы видеть сообщения ядра."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:108
 msgid ""
@@ -11193,9 +11173,8 @@ msgid "The kernel prints its messages on the serial pins (%s)."
 msgstr "Ядро выводит сообщения на выводы последовательного порта (%s)."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "The kernel prints its messages on the serial pins, at U-Boot's speed."
-msgstr ""
-"Ядро выводит сообщения на выводы последовательного порта на скорости U-Boot."
+msgid "The kernel prints its messages on the serial pins at 115200, its own setting. Switch this on to use U-Boot's speed instead."
+msgstr "Ядро выводит сообщения на последовательные контакты на скорости 115200 — собственная настройка. Включите, чтобы использовать скорость U-Boot."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:89
 msgid "The kernel read runs into the EEPROM firmware's memory"
@@ -12571,10 +12550,6 @@ msgid "The serial adapter must use the new speed from the next boot."
 msgstr ""
 "Начиная со следующей загрузки последовательный адаптер должен работать на "
 "новой скорости."
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:107
-msgid "The serial console is on, but the kernel does not use it"
-msgstr "Последовательная консоль включена, но ядро её не использует"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
 msgid ""

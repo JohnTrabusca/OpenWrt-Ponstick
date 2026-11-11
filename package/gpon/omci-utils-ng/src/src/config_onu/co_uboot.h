@@ -60,15 +60,15 @@
  *   danger  vpe1_removed        not all three VPE1 tokens are on the line (sfp_i2c's VPE1 firmware cannot load)
  *   danger  no_gpei             the bench datapath-skip token is on the line
  *   caution line_long:S         the U-Boot-built bootargs of valid slot S is longer than CU_KNOWN_GOOD_LEN
- *   caution console_off         asc0 = "0" (serial console on, ONU Configuration) and no console= token
  *   caution console_unused      asc0 set and not "0" (serial pins not the UART) but a console= token
- *   danger  no_recovery         bootdelay 0 and no console= token: no way to recover from serial
+ *   (console_off and no_recovery, the console= token missing, went 2026-11-11: the kernel appends console=ttyLTQ0,115200
+ *   itself, target/linux/lantiq/falcon/config-6.18 CONFIG_CMDLINE, as the 19.07 firmware's did)
  *   caution override_mib        env mib_file set and different from UCI gpon.onu.mib_file (omcid.sh: the env wins)
  *   caution override_iop        env omci_iop_mask set and different from UCI gpon.onu.omci_iop_mask (the env wins)
  *   danger  emergency_stop      ploam_emergency_stop_state set and not "0" (the ONU goes to O7 and stays off the PON)
  *   caution copies_differ       the two env copies hold different data (normal after any write: the older copy keeps
  *                               the previous values)
- *   Claims of ABSENCE (console_off, no_recovery, vpe1_removed) are made only when flashargs AND addmisc both have
+ *   Claims of ABSENCE (vpe1_removed) are made only when flashargs AND addmisc both have
  *   their template shape; a custom script's tokens are unknown.
  */
 #ifndef CO_UBOOT_H
