@@ -236,6 +236,7 @@ void gk_format_text(const struct gpon_key_form *f, char *out, size_t cap)
 	case GKF_UVLAN: snprintf(out, cap, "a VLAN from 0 to 4094, or u"); break;
 	case GKF_TVLAN: snprintf(out, cap, "pairs router:operator[@priority], comma separated, at most 16"); break;
 	case GKF_MGMT: snprintf(out, cap, "a VLAN from 1 to 4094"); break;
+	case GKF_MCAST: snprintf(out, cap, "a VLAN from 1 to 4094, or router:operator (two of them)"); break;
 	case GKF_IPV4: snprintf(out, cap, f->lo ? "an IPv4 address, optionally /prefix" : "an IPv4 address"); break;
 	case GKF_MAC: snprintf(out, cap, "a MAC address (six hex pairs, colon separated)"); break;
 	case GKF_A0: snprintf(out, cap, f->lo == SFP_A0V_OUI ? "three hex bytes xx:xx:xx" : f->lo == SFP_A0V_DATE ?
@@ -290,6 +291,7 @@ void gk_form_spec(const struct gpon_key_form *f, char *out, size_t cap)
 	case GKF_UVLAN: sb_printf(&sb, "uvlan:0:%u", OMCID_INTENT_VID_MAX); break;
 	case GKF_TVLAN: sb_printf(&sb, "tvlan:0:%u:%u:%u", OMCID_INTENT_VID_MAX, OMCID_INTENT_PCP_MAX, OMCID_INTENT_TR_MAX); break;
 	case GKF_MGMT: sb_printf(&sb, "mgmt:%u:%u", OMCID_INTENT_MGMT_MIN, OMCID_INTENT_VID_MAX); break;
+	case GKF_MCAST: sb_printf(&sb, "mcast:%u:%u", OMCID_INTENT_MGMT_MIN, OMCID_INTENT_VID_MAX); break;
 	case GKF_IPV4: sb_puts(&sb, f->lo ? "ipv4:prefix" : "ipv4"); break;
 	case GKF_MAC: sb_puts(&sb, "mac"); break;
 	case GKF_A0:
@@ -385,10 +387,12 @@ int gk_check(const char *key, const char *value, gk_get_fn get, void *u, char *w
 		/* TASKS #707: the refusal names what the stock firmware sent for any other code (co_pure.h CO_OMCC_STOCK_ELSE) */
 		snprintf(r, sizeof r, "not %s (%s)", fmt, CO_OMCC_STOCK_ELSE);
 		return dec_in(value, 0, 255) && co_omcc_known((u32)strtoul(value, NULL, 10)) ? GK_OK : refuse(why, cap, key, value, r);
-	case GKF_UVLAN: case GKF_TVLAN: case GKF_MGMT: {
+	case GKF_UVLAN: case GKF_TVLAN: case GKF_MGMT: case GKF_MCAST: {
 		static struct omcid_intent in;      /* (1.4 KB: not on a module thread's stack) */
 		int rc = omcid_svc_intent_parse(f->kind == GKF_UVLAN ? value : NULL, f->kind == GKF_TVLAN ? value : NULL,
 						f->kind == GKF_MGMT ? value : NULL, &in);
+		if (f->kind == GKF_MCAST)
+			rc = omcid_intent_mcast_parse(value, &in);
 		if (rc == 0)
 			return GK_OK;
 		if (in.n_ref) {

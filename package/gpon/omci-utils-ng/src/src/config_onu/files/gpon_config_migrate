@@ -16,6 +16,7 @@
 # step marks the configuration it changed (changed); the end commits exactly those.
 # NOT A CONVERTER (user 2026-10-29: no configuration migration while testers test): a retired option's value is never carried
 # into another option; its log line says what it did and, only where a current option does that same job, names that option.
+# The one exception is row 8 (user 2026-11-11): the 19.07 firmware's multicast VLAN, which this image does again.
 
 CHANGED=" "
 # the log lines: omng_say (/lib/functions/omng_say.sh, omci-utils-ng src/common/files) — one line on EVERY path, the kernel
@@ -50,10 +51,11 @@ has() {
 #     gpon.onu.override_commit      stock2's boot-slot switch (omcid.sh phase 7c, retired by TASKS #497; read until r653)
 #     gpon.onu.{omcidrestart,totalomcidtry}   another community firmware's omcid watchdog (monitomcid.sh); a tester's kept file
 #     gpon.onu.mod_omcc             the r603-r605 LuCI switch of omcc_version (gone since; omcc_version applies alone)
-#     gpon.onu.{iopmask,igmp_version,mvlan,mvlansource,mtvlan,forceuvlan,forceme309,forcemerule,ds_split,lan_mode}
+#     gpon.onu.{iopmask,igmp_version,mtvlan,forceuvlan,forceme309,forcemerule,ds_split,lan_mode}
 #                                   the VLAN recipes (vlan_injector) — iopmask was their switch ("VLAN Rules (Interoperability
 #                                   Mode)" on the page; NOT omci_iop_mask, omcid's interoperability bits); iopmask '1' and
-#                                   igmp_version '3' were the shipped defaults until r666 (TASKS #672 Part 2)
+#                                   igmp_version '3' were the shipped defaults until r666 (TASKS #672 Part 2); their mvlan and
+#                                   mvlansource are row 8's
 #     gpon.onu.{mock_mibs,olt_vendor}   the rules engine's (TASKS #672 Part 2)
 #     gpon.onu.{engine,engine_auto} the compatibility engine's switches (TASKS #672, W975; on by default on the page r611-r666)
 #     sfp_eeprom.default.{vendor_name,vendor_partno,vendor_rev,vendor_oui,serial_no,datecode,addr_eeprom_0,addr_eeprom_1}
@@ -79,8 +81,6 @@ gpon onu totalomcidtry the omcid watchdog of another firmware
 gpon onu mod_omcc the switch of the OMCC version field; gpon.onu.omcc_version applies without it
 gpon onu iopmask the switch of the VLAN rules, a removed feature
 gpon onu igmp_version the IGMP version of the VLAN rules, a removed feature
-gpon onu mvlan the multicast VLAN translation of the VLAN rules, a removed feature
-gpon onu mvlansource the multicast VLAN of the VLAN rules, a removed feature
 gpon onu mtvlan the N:1 VLAN translation of the VLAN rules, a removed feature
 gpon onu forceuvlan the forced untagged-VLAN rule of the VLAN rules, a removed feature; gpon.onu.uvlan applies without it
 gpon onu forceme309 the forced multicast profile of the VLAN rules, a removed feature
@@ -315,6 +315,42 @@ EOF
 	return 0
 }
 
+# ---- 8. the 19.07 firmware's multicast VLAN (user 2026-11-11: "mvlan mvlansource改成标准的名称，并在升级是自动转换"; "也采用 vlan
+#   转换的格式"): gpon.onu.mvlan (the VLAN the router got the operator's multicast on, the IPTV authentication VLAN) and
+#   gpon.onu.mvlansource (the operator's multicast VLAN) become ONE option in tvlan's form, router side first:
+#   gpon.onu.mcast_vlan 'mvlan:mvlansource', or 'mvlan' alone (every multicast VLAN). A mcast_vlan already set stays (this
+#   image's own choice). A value that is no VLAN 1-4094 is not carried (omcid would refuse it), and mvlansource without mvlan
+#   did nothing there (vlan_injector rewrote multicast only for mvlan). Both old options go; one log line either way.
+mcast_vlan() {
+	has gpon.onu.mvlan || has gpon.onu.mvlansource || return 0
+	mv=$(uci -q get gpon.onu.mvlan)
+	ms=$(uci -q get gpon.onu.mvlansource)
+	vlan_ok() {
+		case "$1" in ""|*[!0-9]*|0*) return 1 ;; esac
+		[ "$1" -le 4094 ]
+	}
+	new=""
+	if vlan_ok "$mv"; then
+		new=$mv
+		if [ -n "$ms" ]; then
+			if vlan_ok "$ms"; then new="$mv:$ms"; else new=""; fi
+		fi
+	fi
+	uci -q delete gpon.onu.mvlan
+	uci -q delete gpon.onu.mvlansource
+	changed gpon
+	if has gpon.onu.mcast_vlan; then
+		omng_say config_onu "Removed the settings gpon.onu.mvlan / mvlansource of an older firmware: gpon.onu.mcast_vlan is set already."
+	elif [ -n "$new" ]; then
+		uci -q set gpon.onu.mcast_vlan="$new"
+		omng_say config_onu "The multicast VLAN settings gpon.onu.mvlan / mvlansource are now gpon.onu.mcast_vlan '$new'."
+	else
+		omng_say config_onu "Removed the settings gpon.onu.mvlan / mvlansource of an older firmware: they held no multicast VLAN this firmware can use."
+	fi
+	return 0
+}
+
+mcast_vlan
 retired
 olt_requests
 npassword

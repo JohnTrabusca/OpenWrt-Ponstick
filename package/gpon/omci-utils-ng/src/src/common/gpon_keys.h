@@ -145,7 +145,7 @@ static const struct gpon_key GPON_KEYS[] = {
 	 * same way (W1035: omcid_config.c Phase 4). */
 	{ "network.lct.ifname", "change", "live", "config_onu", GK_KN, 0 },
 	/* (TASKS #672, W975 — W970 §1.5: E · the rules (gpon.onu.mock_mibs, omci_rules.main.*) and F · the VLAN recipes' options
-	 *  (iopmask, mvlan, mvlansource, mtvlan, forceuvlan, forceme309, forcemerule, igmp_version, ds_split, lan_mode) are retired
+	 *  (iopmask, mtvlan, forceuvlan, forceme309, forcemerule, igmp_version, ds_split, lan_mode) are retired
 	 *  with the rules engine and the recipe executor; THE migration table (config_onu files/gpon_config_migrate, its RETIRED
 	 *  rows and row 7 for /etc/config/omci_rules and /etc/omci-ng/rules.d) deletes them from a kept or restored configuration,
 	 *  one log line each — W1133; gpon_keys_check.py K9: a RETIRED row never names a row of this table) */
@@ -154,6 +154,9 @@ static const struct gpon_key GPON_KEYS[] = {
 	 * Configuration page says so ("Applied at once on Save & Apply.") */
 	{ "gpon.onu.uvlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	{ "gpon.onu.tvlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
+	/* the multicast VLAN the router gets (user 2026-11-11: the 19.07 firmware's mvlan / mvlansource — the migration table's row 8
+	 * folds them into it): omcid sets the multicast ext-VLAN of every subscriber port again at once (omcid_me_mcast.c) */
+	{ "gpon.onu.mcast_vlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	/* config_onu's own debug lines (stock2's [config_onu cmd] syslogs) and the monitor's (its reader: mon_core.c) */
 	{ "gpon.onu.vlandebug", "change", "live", "config_onu", GK_CO, GK_LUCI },
 	/* G · the driver knobs: config_onu's driver-knob phase, ONE owner (F9), at boot and at every Save & Apply (co_knobs.c) */
@@ -315,7 +318,7 @@ static const struct gpon_key_also GPON_KEY_ALSO[] = {
  *   port_scoping/archive/2026-07_replan/CFG_SET_VALIDATION_SWEEP.md D37 and our drv_onu_gtc.c #FAITHFUL D61; the message ids
  *   land in 8-bit fields of GTC_RST_ROGUE, drv_onu_ll_gtc.c gtc_rogue_set). */
 enum gk_kind { GKF_UINT, GKF_NUM, GKF_ENUM, GKF_WORD, GKF_TEXT, GKF_SAFE, GKF_FILE, GKF_IDENT, GKF_SERIAL, GKF_PLOAM, GKF_OMCC, GKF_UVLAN,
-	       GKF_TVLAN, GKF_MGMT, GKF_IPV4, GKF_MAC, GKF_A0, GKF_BR, GKF_PERSONA };
+	       GKF_TVLAN, GKF_MGMT, GKF_MCAST, GKF_IPV4, GKF_MAC, GKF_A0, GKF_BR, GKF_PERSONA };
 struct gpon_key_form {
 	const char *key;
 	enum gk_kind kind;
@@ -408,6 +411,8 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	  "The VLAN the router's untagged frames are sent on to the operator (0-4094), or u (they pass untagged): the service on that VLAN reaches the router untagged, the owner's choice; empty = as the OLT set up the router's port (the module never picks one)", NULL },
 	{ "gpon.onu.tvlan", GKF_TVLAN, 0u, 0u, NULL,
 	  "VLAN translation pairs router:operator, comma separated, e.g. 2:41,3:43,4:u,5:44@5 (VLAN 0-4094, operator side also u, @0-8 a priority; at most 16 pairs); a pair R:V is the owner's choice for the service on operator VLAN V: the router gets it on VLAN R (V:V = tagged as the operator sends it)", NULL },
+	{ "gpon.onu.mcast_vlan", GKF_MCAST, 0u, 0u, NULL,
+	  "The VLAN the router gets the operator's multicast (TV) on: A = every multicast VLAN as VLAN A, A:M = only multicast on the operator's VLAN M, as VLAN A (router side first, as tvlan; VLAN 1-4094); empty = as the OLT set it up", NULL },
 	{ "gpon.onu.vlandebug", GKF_ENUM, 0u, 0u, "0|1",
 	  "1 = config_onu and the monitor log the commands they run", NULL },
 	{ "gpon.onu.disable_rx_los_status", GKF_ENUM, 0u, 0u, "1",
@@ -595,7 +600,7 @@ bool gk_num(const char *s, unsigned *out);
 void gk_lct_device(char *out, size_t cap, const char *netifd_dev, const char *device, const char *ifname);
 /* the format for a program (W1025: `config_onu keys`' form column, which rpcd luci.gpon key_forms hands to LuCI's validators,
  * gpon.js KEYS-PURE): KIND[:ARG…], every bound the C validator applies — uint:LO:HI · num:LO:HI · enum:A|B · word · text:N · safe:N ·
- * file:N · ident:N (bytes) · serial · ploam:N (bytes) · omcc:V,V,… · uvlan:VLO:VHI · tvlan:VLO:VHI:PMAX:PAIRS · mgmt:VLO:VHI ·
+ * file:N · ident:N (bytes) · serial · ploam:N (bytes) · omcc:V,V,… · uvlan:VLO:VHI · tvlan:VLO:VHI:PMAX:PAIRS · mgmt:VLO:VHI · mcast:VLO:VHI ·
  * ipv4 · ipv4:prefix · mac · a0:text:N | a0:oui:N | a0:date:N (the field's bytes) · br:LO:HI. "" without a row. */
 void gk_form_spec(const struct gpon_key_form *f, char *out, size_t cap);
 /* GKF_PERSONA (W1153): the device names of the INSTALLED persona library, '|' separated ("fgw6|ma5671a_own|…"), as the program

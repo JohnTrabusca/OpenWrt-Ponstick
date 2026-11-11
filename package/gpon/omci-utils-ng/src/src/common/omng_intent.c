@@ -150,3 +150,34 @@ int omcid_svc_intent_parse(const char *uvlan, const char *tvlan, const char *mgm
 	}
 	return rc;
 }
+
+int omcid_intent_mcast_parse(const char *mcast_vlan, struct omcid_intent *out)
+{
+	char buf[64], *colon;
+	u32 a, m = 0;
+	if (!out)
+		return -1;
+	out->mc_router_vid = out->mc_olt_vid = 0;
+	if (!mcast_vlan || !*mcast_vlan)
+		return 0;
+	snprintf(buf, sizeof buf, "%s", mcast_vlan);
+	trim(buf);
+	if (!buf[0])
+		return 0;
+	colon = strchr(buf, ':');
+	if (colon) {
+		*colon = 0;
+		trim(colon + 1);
+	}
+	trim(buf);
+	if (!num(buf, OMCID_INTENT_VID_MAX, &a) || a < OMCID_INTENT_MGMT_MIN ||
+	    (colon && (!num(colon + 1, OMCID_INTENT_VID_MAX, &m) || m < OMCID_INTENT_MGMT_MIN))) {
+		if (colon)
+			*colon = ':';
+		refused(out, "mcast_vlan", buf, "not VLAN 1-4094 or router:operator: multicast keeps the OLT's VLAN");
+		return -1;
+	}
+	out->mc_router_vid = (u16)a;
+	out->mc_olt_vid = (u16)m;
+	return 0;
+}

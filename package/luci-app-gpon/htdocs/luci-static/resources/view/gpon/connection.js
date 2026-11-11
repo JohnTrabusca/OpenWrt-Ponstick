@@ -1513,6 +1513,9 @@ return view.extend({
 			local.push(_('PVID %s').format(vidOf(lo.untag.olt_vid)) + nif(lo.untag));
 		if (Array.isArray(lo.tvlan) && lo.tvlan.length)
 			local.push(_('VLAN translation %s').format(lo.tvlan.map(function(t) { return vidOf(t.router_vid) + '→' + vidOf(t.olt_vid) + nif(t); }).join(', ')));
+		/* gpon.onu.mcast_vlan, as written (router:operator): the multicast VLAN the router gets */
+		if (lo.mcast && lo.mcast.router_vid != null)
+			local.push(_('multicast VLAN %s').format(lo.mcast.olt_vid != null ? lo.mcast.router_vid + ':' + lo.mcast.olt_vid : String(lo.mcast.router_vid)) + nif(lo.mcast));
 		if (lo.mgmt_vid != null)
 			local.push((lo.mgmt_delivered === false) ? _('management VLAN %d (not reaching the module)').format(lo.mgmt_vid) : _('management VLAN %d').format(lo.mgmt_vid));
 		/* the route to the VLAN settings is always there: the local line when one is set, else one hint */

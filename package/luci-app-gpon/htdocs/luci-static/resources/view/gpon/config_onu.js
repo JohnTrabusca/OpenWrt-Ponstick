@@ -512,6 +512,26 @@ return view.extend({
 			return E('div', { 'id': this.cbid(section_id) }, rows.concat(refusedLines('tvlan')));
 		};
 
+		/* user 2026-11-11 (the 19.07 firmware's mvlan / mvlansource, "组播 vlan 转换为 认证vlan"; one option in tvlan's form):
+		 * the VLAN the router gets the operator's multicast (TV) on — omcid sets it on the router port's multicast subscriber
+		 * (omcid_me_mcast.c msc_update); the migration table carries an older firmware's two options into it */
+		o = s.taboption('vlan', form.Value, 'mcast_vlan', _('Multicast VLAN'), _('The VLAN the router receives the operator\'s multicast (TV) on, e.g. 45 or 45:4000'));
+		o.placeholder = '45:4000';
+		o.validate = gpon.vKey('gpon.onu.mcast_vlan');
+		T(o, _('Changes the VLAN of the operator\'s multicast (TV) on its way to the router, as the 19.07 firmware\'s "Multicast VLAN Translation" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\nA single VLAN, e.g. 45: all multicast reaches the router on VLAN 45.\nA pair router:operator, e.g. 45:4000: only multicast on the operator\'s VLAN 4000 reaches the router, on VLAN 45.\nVLAN 1-4094. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT\'s multicast VLAN.') +
+			((eff('gpon.onu.mcast_vlan') === 'live') ? '\n' + _('Applied at once on Save & Apply.') : ''));
+
+		/* whether it is in force: a multicast subscriber of the router's port carries it (the Service Map's local.mcast) */
+		o = s.taboption('vlan', form.DummyValue, '_mcast_status', _('Multicast VLAN status'));
+		o.depends({ mcast_vlan: /./ });
+		o.renderWidget = function(section_id) {
+			const mc = svcLocal ? svcLocal.mcast : null;
+			const line = !mc ? placedLine(null)
+				: (mc.placed === true) ? stLine('ok', _('In force.'))
+				: stLine('wait', _('Takes effect once the OLT sets up multicast (TV) for the router.'));
+			return E('div', { 'id': this.cbid(section_id) }, [ line ].concat(refusedLines('mcast_vlan')));
+		};
+
 		/* #604 (W779/W780): terminate the operator management VLAN on the module and DHCP an address on it (the mgmt-vlan
 		 * recipe + the ip-host-port step build the CPU/IP-host bridge port; config_onu runs DHCP on a managed network.mgmt
 		 * interface on the host netdev). A DIFFERENT VID from the internet PVID. Declared live (RK_DECL). */

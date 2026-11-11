@@ -375,7 +375,10 @@ void omcid_cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_io
 	(void)uget(io, "gpon.onu.uvlan", c->uvlan, sizeof c->uvlan);
 	(void)uget(io, "gpon.onu.tvlan", c->tvlan, sizeof c->tvlan);
 	(void)uget(io, "gpon.onu.mgmt_vlan", c->mgmt_vlan, sizeof c->mgmt_vlan);
+	(void)uget(io, "gpon.onu.mcast_vlan", c->mcast_vlan, sizeof c->mcast_vlan);   /* user 2026-11-11: 19.07's mvlan */
 	c->intent_rc = omcid_svc_intent_parse(c->uvlan, c->tvlan, c->mgmt_vlan, &c->intent);
+	if (omcid_intent_mcast_parse(c->mcast_vlan, &c->intent) < 0)
+		c->intent_rc = -1;
 	/* TASKS #687 (W1064, omcid_persona.h): the persona the CONFIGURED identity names — an explicit template wins over a SHAPE
 	 * persona */
 	{

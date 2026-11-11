@@ -1154,7 +1154,15 @@ static int msc_pkg_set(struct omci_msc_inst *in, const u8 *row_in)
  * The ZTE leg (DATA @0x41ef36-0x41efaa): the ME 65282 found at @0x41eea2 (the same lookup that zeroed the DS control) is read
  * whole through its getters under its lock (me_data_read 0x40ab28, 26 B @0x41ef52; an error returned as is — 65282 has no
  * getter, so the stored bytes), then 0x4438f0(me_id, LAN, control mode = byte 0, n = byte 1, the rows = bytes 2..25); an
- * error -> -13 "DS ExtVLAN update failed" (@0x41ef94-0x41efa8). */
+ * error -> -13 "DS ExtVLAN update failed" (@0x41ef94-0x41efa8).
+ * #CLONE-DELTA(owner multicast VLAN) (user 2026-11-11: the 19.07 firmware's mvlan, "组播 vlan 转换为 认证vlan"): with
+ * gpon.onu.mcast_vlan set (omci_mcast_owner_vlan_set) the DS leg is the owner's — "A": DS control 4 (replace the VID, G.988
+ * 9.3.27 attribute 16) with VID A, in place of the profile's control AND of a ZTE ME 65282's rows; "A:M": the profile's
+ * control stands, then ONE row of 0x4438f0's table, control 2 (the frame's VID filt -> the row's VID, the priority copied:
+ * zte_tpl_c2), translates M -> A — that table's egress pair replaces the profile's, so only M's multicast reaches the
+ * router. The US leg (the joins) stays the OLT's. */
+static u16 mc_own_router, mc_own_olt;   /* gpon.onu.mcast_vlan: A, M (0 = none / every VID) */
+
 static int msc_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *nd, u16 mask)
 {
 	struct omci_msc_inst *in = msc_inst(me->instance);
@@ -1192,9 +1200,17 @@ static int msc_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, cons
 		ds_ctrl = t[0];
 		ds_tci = get_be16(t + 1);
 	}
+	if (mc_own_router && !mc_own_olt) {
+		ds_ctrl = 4;
+		ds_tci = mc_own_router;
+	}
 	if (omci_api_mcast_ext_vlan_set(ctx, me->instance, (u16)in->lan, us_ctrl, us_tci, ds_ctrl, ds_tci) != 0)
 		return OMCID_MCAST_ERR_DRV;
-	if (zte) {
+	if (mc_own_router && mc_own_olt) {
+		const u8 row[4] = { (u8)(mc_own_olt >> 8), (u8)mc_own_olt, (u8)(mc_own_router >> 8), (u8)mc_own_router };
+		if (omci_api_mcast_zte_ext_vlan_set(ctx, me->instance, (u16)in->lan, 2, 1, row) != 0)
+			return OMCID_MCAST_ERR_DRV;
+	} else if (zte && !mc_own_router) {
 		u8 zd[OMCID_ME_DATA_MAX];
 		omcid_me_data_read(ctx, mib, zte, zd);
 		if (omci_api_mcast_zte_ext_vlan_set(ctx, me->instance, (u16)in->lan, zd[0], zd[1], zd + 2) != 0)
@@ -1203,6 +1219,26 @@ static int msc_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, cons
 	if (mask & MSC_MOP_BIT)
 		return omci_mcc_port_reset(ctx, me->instance);
 	return 0;
+}
+
+void omci_mcast_owner_vlan_set(struct omci_ctx *ctx, struct mib *mib, u16 router_vid, u16 olt_vid)
+{
+	const bool was_row = mc_own_router && mc_own_olt;
+	if (!router_vid)
+		olt_vid = 0;
+	if (router_vid == mc_own_router && olt_vid == mc_own_olt)
+		return;
+	mc_own_router = router_vid;
+	mc_own_olt = olt_vid;
+	if (!mib)
+		return;
+	for (struct me *m = mib_me_next(mib, 310, NULL); m; m = mib_me_next(mib, 310, m)) {
+		const struct omci_msc_inst *in = msc_inst(m->instance);
+		/* "A:M" no more: its row table's egress pair goes first (msc_update then programs the profile's, and a ZTE ME's rows) */
+		if (was_row && in && in->lan >= 0)
+			(void)omci_api_mcast_zte_ext_vlan_clear(ctx, m->instance, (u16)in->lan);
+		(void)msc_update(ctx, mib, m, m->data, 0);
+	}
 }
 
 /* 310 tbl_copy (DATA: stock2 @0x41e8f8): attribute 6 = rows x 20 B, bytes 0..11 as stored, 12..19 zero; another -> -7.

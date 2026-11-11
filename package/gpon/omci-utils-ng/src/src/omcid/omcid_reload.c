@@ -212,6 +212,8 @@ void omcid_rl_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const str
 		live_add(p, "tvlan");
 	if (sdiff(a->mgmt_vlan, b->mgmt_vlan))
 		live_add(p, "mgmt_vlan");
+	if (sdiff(a->mcast_vlan, b->mcast_vlan))
+		live_add(p, "mcast_vlan");   /* omcid_svc_intent_set sets every subscriber port's multicast VLAN again */
 
 	/* LIVE: the log level (omcid_dbg_level_set = the pipe's `dls`, one scale 0..OMCID_LOG_LEVEL_MAX — omcid_cli.c) and the log
 	 * target. W855: the reader (omcid_log_level_parse) already turned a stored text that is not a level into the default; a

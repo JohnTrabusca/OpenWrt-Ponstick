@@ -145,7 +145,7 @@ static void t_api_basics(void)
 	req0(&r, OMCID_API_SERVICES);
 	expect(str_eq(api(&r), "{\"tool\":\"service_map\",\"v\":1,\"pid\":null,\"mib_gen\":null,\"compiled_ms\":null,\"router_point\":null,"
 			      "\"lan\":null,\"untagged\":null,\"service_check\":null,\"services\":[],\"tconts\":[],"
-			      "\"local\":{\"untag\":null,\"tvlan\":[],\"mgmt_vid\":null,"
+			      "\"local\":{\"untag\":null,\"tvlan\":[],\"mcast\":null,\"mgmt_vid\":null,"
 			      "\"mgmt_delivered\":null,\"mgmt_placed\":null,\"mgmt_why\":null,\"mgmt_reason\":null,\"refused\":[]},\"overlay\":[],\"conflicts\":[],\"unknown\":[],\"updated_s\":null}"),
 	       "api: services before any compile = the empty Service Map document");
 	omcid_test_cli_env_end();

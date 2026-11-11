@@ -263,6 +263,7 @@ struct omcid_pl_map {
 	struct omcid_pl_svc svc[OMCID_PL_SVC_MAX];
 	struct omcid_intent intent;
 	bool untag_placed, mgmt_placed;   /* W1010: IN FORCE after the realisation (the handler's row / port), not only decided */
+	bool mc_owner_placed;             /* gpon.onu.mcast_vlan: a multicast subscriber of the router's port carries it */
 	u16 tr_placed;                    /* bit i = tvlan entry i in force */
 	s8  mgmt_delivered;               /* -1 null (no mgmt_vlan, or not placed: conflicts[] says why), 0 placed but no ANI
 					   * port of the router point's bridge carries the VID, 1 placed and carried (W995 G8) */

@@ -395,6 +395,29 @@ static void t_place_intent_parse(void)
 	expect(omcid_svc_intent_parse(NULL, NULL, "0", &in) < 0 && !in.mgmt_vid, "intent: mgmt_vlan 0 refused");
 	expect(omcid_svc_intent_parse(NULL, NULL, NULL, &in) == 0 && !in.has_untag && !in.n_tr && !in.mgmt_vid,
 	       "intent: nothing set = the empty intent");
+	/* gpon.onu.mcast_vlan (user 2026-11-11: the 19.07 firmware's mvlan / mvlansource in tvlan's form, router side first) */
+	(void)omcid_svc_intent_parse(NULL, NULL, NULL, &in);
+	expect(omcid_intent_mcast_parse("45", &in) == 0 && in.mc_router_vid == 45 && !in.mc_olt_vid,
+	       "intent: mcast_vlan 45 = every multicast VID as 45");
+	expect(omcid_intent_mcast_parse(" 45 : 4000 ", &in) == 0 && in.mc_router_vid == 45 && in.mc_olt_vid == 4000,
+	       "intent: mcast_vlan ' 45 : 4000 ' = the operator's 4000 as 45");
+	expect(omcid_intent_mcast_parse("4094:1", &in) == 0 && in.mc_router_vid == 4094 && in.mc_olt_vid == 1,
+	       "intent: mcast_vlan 4094:1 (the bounds)");
+	{
+		static const char *const bad[] = { "0", "4095", "45:0", "45:4095", "abc", "45:", ":45", "45:40:1", "u", "45@3", "-1" };
+		for (u32 i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+			char what[64];
+			(void)omcid_svc_intent_parse(NULL, NULL, NULL, &in);
+			snprintf(what, sizeof what, "intent: mcast_vlan '%s' refused, said", bad[i]);
+			expect(omcid_intent_mcast_parse(bad[i], &in) < 0 && !in.mc_router_vid && !in.mc_olt_vid && in.n_ref == 1 &&
+			       !strcmp(in.ref[0].opt, "mcast_vlan"), what);
+		}
+	}
+	expect(omcid_intent_mcast_parse("", &in) == 0 && !in.mc_router_vid && omcid_intent_mcast_parse(NULL, &in) == 0 &&
+	       !in.mc_router_vid, "intent: mcast_vlan unset = the OLT's multicast VLAN");
+	expect(omcid_svc_intent_parse("2007", "6:47", "4015", &in) == 0 && omcid_intent_mcast_parse("45:4000", &in) == 0 &&
+	       in.has_untag && in.n_tr == 1 && in.mgmt_vid == 4015 && in.mc_router_vid == 45,
+	       "intent: mcast_vlan beside the other three, each kept");
 }
 OMCID_UTEST(t_place_intent_parse);
 

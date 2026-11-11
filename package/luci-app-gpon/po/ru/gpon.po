@@ -2271,6 +2271,18 @@ msgstr "Изменено (%d)"
 msgid "Changes made by the assistant"
 msgstr "Изменения, сделанные помощником"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:521
+msgid ""
+"Changes the VLAN of the operator's multicast (TV) on its way to the router, as the 19.07 firmware's \"Multicast VLAN Translation\" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\n"
+"A single VLAN, e.g. 45: all multicast reaches the router on VLAN 45.\n"
+"A pair router:operator, e.g. 45:4000: only multicast on the operator's VLAN 4000 reaches the router, on VLAN 45.\n"
+"VLAN 1-4094. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT's multicast VLAN."
+msgstr ""
+"Меняет VLAN мультикаста (ТВ) оператора на пути к роутеру, как «Трансляция VLAN мультикаста» прошивки 19.07. Типичный случай: приставка ждёт ТВ в своём IPTV-VLAN (авторизации), а оператор передаёт его в отдельном VLAN мультикаста.\n"
+"Один VLAN, например 45: весь мультикаст приходит на роутер в VLAN 45.\n"
+"Пара роутер:оператор, например 45:4000: на роутер в VLAN 45 приходит только мультикаст из VLAN 4000 оператора.\n"
+"VLAN 1-4094. Юникаст и запросы каналов (IGMP) не меняются. Оставьте пустым, чтобы сохранить VLAN мультикаста OLT."
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/flash_map.js:397
 msgid "Changing the slot sizes"
 msgstr "Изменение размеров разделов"
@@ -3138,6 +3150,10 @@ msgstr "Отброшено движком"
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:718
 msgid "Enter a VLAN ID from 0 to 4094, or \"u\"."
 msgstr "Введите VLAN ID от 0 до 4094 или «u»."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:731
+msgid "Enter a VLAN ID from 1 to 4094, or router:operator such as 45:4000."
+msgstr "Введите VLAN ID от 1 до 4094 или роутер:оператор, например 45:4000."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:721
 msgid "Enter a VLAN ID from 1 to 4094."
@@ -5936,6 +5952,14 @@ msgstr "Мпакет/с"
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:546
 msgid "Multicast (TV)"
 msgstr "Многоадресная рассылка (ТВ)"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:518
+msgid "Multicast VLAN"
+msgstr "VLAN мультикаста"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:525
+msgid "Multicast VLAN status"
+msgstr "Состояние VLAN мультикаста"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:401
 #, python-format
@@ -9245,6 +9269,10 @@ msgstr "С тегом, VLAN %d"
 msgid "Takes effect once the OLT has set up the services."
 msgstr "Вступит в силу, когда OLT настроит услуги."
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:531
+msgid "Takes effect once the OLT sets up multicast (TV) for the router."
+msgstr "Вступит в силу, когда OLT настроит мультикаст (ТВ) для роутера."
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:720
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:919
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/flash.js:85
@@ -10346,6 +10374,12 @@ msgid ""
 "The VLAN handling of the router's port is already taken by a rule of the "
 "OLT's."
 msgstr "Обработка VLAN на порту маршрутизатора уже занята правилом OLT."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:518
+msgid ""
+"The VLAN the router receives the operator's multicast (TV) on, e.g. 45 or 45:4000"
+msgstr ""
+"VLAN, в котором роутер получает мультикаст (ТВ) оператора, например 45 или 45:4000"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:615
 msgid ""
@@ -15712,6 +15746,10 @@ msgstr "IW multicast"
 #, python-format
 msgid "multicast IW %s"
 msgstr "IW multicast %s"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1518
+msgid "multicast VLAN %s"
+msgstr "VLAN мультикаста %s"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:493
 msgid "needs a TV coax output this module does not have"

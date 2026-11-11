@@ -596,7 +596,7 @@
  "tconts": [],
  "local": {
   "untag": null,
-  "tvlan": [],
+  "tvlan": [], "mcast": null,
   "mgmt_vid": null,
   "mgmt_delivered": null,
   "mgmt_placed": null,

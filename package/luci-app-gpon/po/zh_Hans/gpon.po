@@ -2124,6 +2124,18 @@ msgstr "已更改（%d）"
 msgid "Changes made by the assistant"
 msgstr "助手所做的更改"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:521
+msgid ""
+"Changes the VLAN of the operator's multicast (TV) on its way to the router, as the 19.07 firmware's \"Multicast VLAN Translation\" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\n"
+"A single VLAN, e.g. 45: all multicast reaches the router on VLAN 45.\n"
+"A pair router:operator, e.g. 45:4000: only multicast on the operator's VLAN 4000 reaches the router, on VLAN 45.\n"
+"VLAN 1-4094. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT's multicast VLAN."
+msgstr ""
+"改变运营商组播（电视）送往路由器时的 VLAN，即 19.07 固件的“组播 VLAN 转换”。典型用途：机顶盒要在 IPTV（认证）VLAN 上收电视，而运营商用单独的组播 VLAN 下发。\n"
+"只填一个 VLAN，例如 45：所有组播都以 VLAN 45 送到路由器。\n"
+"填一对 路由器:运营商，例如 45:4000：只有运营商 VLAN 4000 上的组播以 VLAN 45 送到路由器。\n"
+"VLAN 范围 1-4094。单播流量和点播请求（IGMP）不受影响。留空则保持 OLT 设置的组播 VLAN。"
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/flash_map.js:397
 msgid "Changing the slot sizes"
 msgstr "正在更改分区大小"
@@ -2928,6 +2940,10 @@ msgstr "引擎丢弃"
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:718
 msgid "Enter a VLAN ID from 0 to 4094, or \"u\"."
 msgstr "请输入 0 到 4094 之间的 VLAN ID，或“u”。"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:731
+msgid "Enter a VLAN ID from 1 to 4094, or router:operator such as 45:4000."
+msgstr "请输入 1 到 4094 的 VLAN ID，或 路由器:运营商 形式，例如 45:4000。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:721
 msgid "Enter a VLAN ID from 1 to 4094."
@@ -5567,6 +5583,14 @@ msgstr "M包/秒"
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:546
 msgid "Multicast (TV)"
 msgstr "组播（电视）"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:518
+msgid "Multicast VLAN"
+msgstr "组播 VLAN"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:525
+msgid "Multicast VLAN status"
+msgstr "组播 VLAN 状态"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:401
 #, python-format
@@ -8718,6 +8742,10 @@ msgstr "带标签，VLAN %d"
 msgid "Takes effect once the OLT has set up the services."
 msgstr "OLT 配置好业务后生效。"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:531
+msgid "Takes effect once the OLT sets up multicast (TV) for the router."
+msgstr "OLT 为路由器配置好组播（电视）后生效。"
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:720
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:919
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/flash.js:85
@@ -9707,6 +9735,11 @@ msgid ""
 "The VLAN handling of the router's port is already taken by a rule of the "
 "OLT's."
 msgstr "路由器端口的 VLAN 处理已被 OLT 的规则占用。"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:518
+msgid ""
+"The VLAN the router receives the operator's multicast (TV) on, e.g. 45 or 45:4000"
+msgstr "路由器接收运营商组播（电视）所用的 VLAN，例如 45 或 45:4000"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:615
 msgid ""
@@ -14665,6 +14698,10 @@ msgstr "组播 IW"
 #, python-format
 msgid "multicast IW %s"
 msgstr "组播 IW %s"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1518
+msgid "multicast VLAN %s"
+msgstr "组播 VLAN %s"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:493
 msgid "needs a TV coax output this module does not have"

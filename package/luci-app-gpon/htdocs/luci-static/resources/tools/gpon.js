@@ -591,6 +591,14 @@ function kIntent(kind, a, s) {
 		const v = s === '' ? 0 : kNum(s, +a[1]);
 		return (s === '' || (v !== null && v >= +a[0])) ? null : { code: 'mgmt' };
 	}
+	/* gpon.onu.mcast_vlan (omng_intent.c omcid_intent_mcast_parse): "A" or "A:M", each a VLAN a[0]..a[1] */
+	if (kind === 'mcast') {
+		s = kTrim(s);
+		if (s === '')
+			return null;
+		const c = s.indexOf(':'), vid = function(t) { const v = kNum(kTrim(t), +a[1]); return v !== null && v >= +a[0]; };
+		return (c < 0 ? vid(s) : (vid(s.slice(0, c)) && vid(s.slice(c + 1)))) ? null : { code: 'mcast' };
+	}
 	const vmax = +a[1], pmax = +a[2], most = +a[3];
 	const groups = s.split(',').filter(function(g) { return g !== ''; });   /* strtok_r: no empty group */
 	let n = 0;
@@ -679,6 +687,7 @@ function keyCheck(spec, value, rel) {
 	case 'uvlan':
 	case 'tvlan':
 	case 'mgmt':
+	case 'mcast':
 		return kIntent(f.kind, a, b);
 	case 'ipv4':
 		return kIPv4(v, a[0] === 'prefix') ? null : no('ipv4');
@@ -719,6 +728,7 @@ function keyRefusal(spec, r) {
 	case 'tvlan_many': return _('At most 16 pairs (%d given).').format(r.n);
 	case 'tvlan_pair': return _('Invalid entry "%s". Use pairs such as 2:41,3:43,4:u,5:44@5 (VLAN 0-4094, "u" = untagged, "@0-8" = priority).').format(r.text);
 	case 'mgmt': return _('Enter a VLAN ID from 1 to 4094.');
+	case 'mcast': return _('Enter a VLAN ID from 1 to 4094, or router:operator such as 45:4000.');
 	case 'ipv4': return _('Enter an IPv4 address such as 192.168.1.1 (no leading zeros, no prefix length).');
 	case 'a0_text': return _('1 to %d printable characters, not starting with a space.').format(+a[1]);
 	case 'a0_oui': return _('Three hex bytes, e.g. 00:E0:4C.');

@@ -20,6 +20,7 @@
 #include "omcid_untag.h"
 #include "omcid_pm.h"      /* TASKS #727: the bridge-port totals */
 #include "omcid_mcc.h"     /* TASKS #727: the channels the multicast core holds */
+#include "omcid_mcast.h"   /* the owner multicast VLAN (omci_mcast_owner_vlan_set) */
 #include "../common/omng_status.h"
 #include "sysglue/omcid_rb.h"
 #include <stdio.h>
@@ -643,6 +644,20 @@ static void map_json(const struct omcid_rb_ops *rb)
 		rb->table_close(rb->u);
 	}
 	rb->array_close(rb->u);
+	/* gpon.onu.mcast_vlan (#CLONE-DELTA(owner multicast VLAN)): the VID the router gets multicast on, the operator's VID it is
+	 * for (null = every one), and whether a multicast subscriber of the router's port carries it */
+	if (m->compiled && m->intent.mc_router_vid) {
+		rb->table_open(rb->u, "mcast");
+		rb->u32(rb->u, "router_vid", m->intent.mc_router_vid);
+		if (m->intent.mc_olt_vid)
+			rb->u32(rb->u, "olt_vid", m->intent.mc_olt_vid);
+		else
+			rb->null(rb->u, "olt_vid");
+		rb->boolean(rb->u, "placed", m->mc_owner_placed);
+		rb->table_close(rb->u);
+	} else {
+		rb->null(rb->u, "mcast");
+	}
 	if (m->compiled && m->intent.mgmt_vid)
 		rb->u32(rb->u, "mgmt_vid", m->intent.mgmt_vid);
 	else
@@ -795,6 +810,8 @@ int omcid_svc_intent_set(struct omci_ctx *ctx, const struct omcid_intent *in)
 		g_check_since_s = omcid_oltreq_mono();   /* (the reader matches it to ITS change: the agent's apply time) */
 	}
 	g_started = true;
+	/* gpon.onu.mcast_vlan: the multicast VLAN the router gets, programmed per subscriber port (omcid_me_mcast.c) */
+	omci_mcast_owner_vlan_set(ctx, ctx ? ctx->mib : NULL, g_intent.mc_router_vid, g_intent.mc_olt_vid);
 	if (!ctx || !ctx->mib)
 		return 0;
 	g_dirty = false;

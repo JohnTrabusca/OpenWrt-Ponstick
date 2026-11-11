@@ -291,7 +291,7 @@ ENV_NAMES = {"nSerial", "nPassword", "omci_loid", "omci_lpwd", "sfp_a2_info", "s
 RETIRED_GPON = ["gtc.nDyingGaspEnable", "gtc.nDyingGaspHyst", "gtc.nDyingGaspMsg", "onu.omci_status", "onu.dual_vlan",
                 "onu.vlan_mapper_map", "onu.dual_vlan_mapper_list", "onu.tai_utc_offset", "onu.hook_debug",
                 "onu.mib_customized", "onu.override_commit", "onu.omcidrestart", "onu.totalomcidtry", "onu.mod_omcc",
-                "onu.iopmask", "onu.igmp_version", "onu.mvlan", "onu.mvlansource", "onu.mtvlan", "onu.forceuvlan",
+                "onu.iopmask", "onu.igmp_version", "onu.mtvlan", "onu.forceuvlan",
                 "onu.forceme309", "onu.forcemerule", "onu.ds_split", "onu.lan_mode", "onu.mock_mibs", "onu.olt_vendor",
                 "onu.engine", "onu.engine_auto"]
 RETIRED_EEPROM = ["vendor_name", "vendor_partno", "vendor_rev", "vendor_oui", "serial_no", "datecode", "addr_eeprom_0",
@@ -311,6 +311,11 @@ LOG_REMOVED = "Removed the setting %s, which this firmware does not read: "
 LOG_FILE = "Removed the file %s, which this firmware does not read: "
 LOG_PIN = "Removed the sfp_pins entry %s, which this firmware does not read: "
 LOG_RENAMED = "Settings renamed to the names the GPON driver uses:"
+# row 8 (user 2026-11-11): the 19.07 firmware's mvlan / mvlansource -> gpon.onu.mcast_vlan, tvlan's form, router side first
+LOG_MCAST = "The multicast VLAN settings gpon.onu.mvlan / mvlansource are now gpon.onu.mcast_vlan '%s'."
+LOG_MCAST_SET = "Removed the settings gpon.onu.mvlan / mvlansource of an older firmware: gpon.onu.mcast_vlan is set already."
+LOG_MCAST_NONE = ("Removed the settings gpon.onu.mvlan / mvlansource of an older firmware: they held no multicast VLAN this "
+                  "firmware can use.")
 LOG_OLTDBG = "olt_remote_debug '1' removed: an OLT's remote-debug command (ME 158) is never run now"
 SHOW_SH = "".join("echo '@@ %s'; uci -q show %s; " % (c, c) for c in CONFIGS)
 
@@ -600,7 +605,28 @@ def table_cases():
                logs=(LOG_RENAMED, LOG_REMOVED % "gpon.onu.iopmask", LOG_REMOVED % "gpon.onu.igmp_version",
                      LOG_FILE % "/etc/config/omci_rules"),
                absent_logs=("omci_iop_mask",), gone=("config/omci_rules",)))
+    L += mcast_cases()
     L += leftover_cases()
+    return L
+
+
+def mcast_cases():
+    """row 8: the 19.07 firmware's mvlan (the VLAN the router got multicast on) and mvlansource (the operator's multicast VLAN)
+    -> ONE gpon.onu.mcast_vlan 'mvlan[:mvlansource]'; both old options always go, one log line"""
+    L = []
+    onu = lambda o: {"gpon": "config gpon 'onu'\n\toption uvlan '10'\n" + "".join("\toption %s '%s'\n" % kv for kv in o)}
+    gone = {"gpon.onu.mvlan": None, "gpon.onu.mvlansource": None}
+    L.append(T("t_mcast_pair", onu([("mvlan", "45"), ("mvlansource", "4000")]), dict(gone, **{"gpon.onu.mcast_vlan": "'45:4000'"}),
+               logs=(LOG_MCAST % "45:4000",), absent_logs=(LOG_MCAST_SET, LOG_MCAST_NONE)))
+    L.append(T("t_mcast_alone", onu([("mvlan", "45")]), dict(gone, **{"gpon.onu.mcast_vlan": "'45'"}), logs=(LOG_MCAST % "45",)))
+    L.append(T("t_mcast_source_only", onu([("mvlansource", "4000")]), gone, logs=(LOG_MCAST_NONE,),
+               absent_logs=("mcast_vlan '",)))
+    for i, (mv, ms) in enumerate((("abc", "10"), ("0", ""), ("4095", ""), ("45", "x1"), ("045", ""))):
+        L.append(T("t_mcast_bad%d" % i, onu([("mvlan", mv)] + ([("mvlansource", ms)] if ms else [])), gone, logs=(LOG_MCAST_NONE,)))
+    L.append(T("t_mcast_already", onu([("mcast_vlan", "50"), ("mvlan", "45"), ("mvlansource", "4000")]), gone,
+               logs=(LOG_MCAST_SET,), absent_logs=(LOG_MCAST % "45:4000",)))
+    # nothing of row 8's: the file stays as it is
+    L.append(T("t_mcast_none", onu([("mcast_vlan", "50")]), noop=True, absent_logs=(LOG_MCAST_SET, LOG_MCAST_NONE)))
     return L
 
 

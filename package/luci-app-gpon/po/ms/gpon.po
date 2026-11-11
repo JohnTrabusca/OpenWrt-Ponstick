@@ -2225,6 +2225,18 @@ msgstr "Diubah (%d)"
 msgid "Changes made by the assistant"
 msgstr "Perubahan yang dibuat oleh pembantu"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:521
+msgid ""
+"Changes the VLAN of the operator's multicast (TV) on its way to the router, as the 19.07 firmware's \"Multicast VLAN Translation\" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\n"
+"A single VLAN, e.g. 45: all multicast reaches the router on VLAN 45.\n"
+"A pair router:operator, e.g. 45:4000: only multicast on the operator's VLAN 4000 reaches the router, on VLAN 45.\n"
+"VLAN 1-4094. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT's multicast VLAN."
+msgstr ""
+"Menukar VLAN multicast (TV) pengendali dalam perjalanan ke penghala, seperti \"Terjemahan VLAN Multicast\" firmware 19.07. Kegunaan biasa: kotak TV menjangka TV pada VLAN IPTV (pengesahan) manakala pengendali menghantarnya pada VLAN multicast yang berasingan.\n"
+"Satu VLAN, cth. 45: semua multicast sampai ke penghala pada VLAN 45.\n"
+"Sepasang penghala:pengendali, cth. 45:4000: hanya multicast pada VLAN 4000 pengendali sampai ke penghala, pada VLAN 45.\n"
+"VLAN 1-4094. Trafik unicast dan permintaan saluran (IGMP) tidak diubah. Biarkan kosong untuk mengekalkan VLAN multicast OLT."
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/flash_map.js:397
 msgid "Changing the slot sizes"
 msgstr "Mengubah saiz slot"
@@ -3089,6 +3101,11 @@ msgstr "Buangan enjin"
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:718
 msgid "Enter a VLAN ID from 0 to 4094, or \"u\"."
 msgstr "Masukkan ID VLAN dari 0 hingga 4094, atau \"u\"."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:731
+msgid "Enter a VLAN ID from 1 to 4094, or router:operator such as 45:4000."
+msgstr ""
+"Masukkan ID VLAN dari 1 hingga 4094, atau penghala:pengendali seperti 45:4000."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:721
 msgid "Enter a VLAN ID from 1 to 4094."
@@ -5888,6 +5905,14 @@ msgstr "Mpkt/s"
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:546
 msgid "Multicast (TV)"
 msgstr "Multicast (TV)"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:518
+msgid "Multicast VLAN"
+msgstr "VLAN multicast"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:525
+msgid "Multicast VLAN status"
+msgstr "Status VLAN multicast"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:401
 #, python-format
@@ -9196,6 +9221,11 @@ msgstr "Bertag, VLAN %d"
 msgid "Takes effect once the OLT has set up the services."
 msgstr "Berkuat kuasa sebaik sahaja OLT menyediakan perkhidmatan."
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:531
+msgid "Takes effect once the OLT sets up multicast (TV) for the router."
+msgstr ""
+"Berkuat kuasa sebaik sahaja OLT menyediakan multicast (TV) untuk penghala."
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:720
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:919
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/flash.js:85
@@ -10293,6 +10323,12 @@ msgid ""
 "The VLAN handling of the router's port is already taken by a rule of the "
 "OLT's."
 msgstr "Pengendalian VLAN port penghala sudah diambil oleh peraturan OLT."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:518
+msgid ""
+"The VLAN the router receives the operator's multicast (TV) on, e.g. 45 or 45:4000"
+msgstr ""
+"VLAN yang digunakan penghala untuk menerima multicast (TV) pengendali, cth. 45 atau 45:4000"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:615
 msgid ""
@@ -15645,6 +15681,10 @@ msgstr "IW multisiar"
 #, python-format
 msgid "multicast IW %s"
 msgstr "IW multisiar %s"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1518
+msgid "multicast VLAN %s"
+msgstr "VLAN multicast %s"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:493
 msgid "needs a TV coax output this module does not have"
