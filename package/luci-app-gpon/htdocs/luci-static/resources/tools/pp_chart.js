@@ -51,7 +51,7 @@ function injectStyle() {
 		'.ppc-seg button:focus-visible, .ppc-btn:focus-visible, .ppc-chip:focus-visible, .ppc-plot:focus-visible { outline:2px solid var(--primary-color-high, #1976d2); outline-offset:2px }',
 		'.ppc-legend { display:flex; flex-wrap:wrap; gap:.4em; margin:0 0 .5em; min-width:0 }',
 		'.ppc-chip { display:inline-flex; align-items:center; gap:.45em; font:inherit; font-size:12.5px; line-height:1.2; padding:.3em .65em .3em .5em; ' +
-			'margin:0; cursor:pointer; border-radius:999px; color:inherit; background:transparent; min-height:0; height:auto; max-width:100%; ' +
+			'margin:0; cursor:pointer; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); color:inherit; background:transparent; min-height:0; height:auto; max-width:100%; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); box-shadow:none; text-transform:none; transition:opacity .15s, background .15s }',
 		'.ppc-chip[aria-pressed="false"] { opacity:.5 } .ppc-chip[aria-pressed="false"] .ppc-dot { background:transparent !important }',
 		'.ppc-chip:hover { background:color-mix(in srgb, currentColor 6%, transparent) }',
@@ -71,7 +71,7 @@ function injectStyle() {
 		'.ppc-tip-e { margin-top:.35em; padding-top:.3em; border-top:1px solid var(--border-color-low, rgba(127,127,127,.2)); white-space:normal }',
 		'.ppc-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:1em; ' +
 			'font-size:13px; color:var(--pp-muted-fg, #5f6368); pointer-events:none }',
-		'.ppc-paused { position:absolute; top:6px; left:50%; transform:translateX(-50%); font-size:11.5px; font-weight:600; padding:.15em .6em; border-radius:999px; ' +
+		'.ppc-paused { position:absolute; top:6px; left:50%; transform:translateX(-50%); font-size:11.5px; font-weight:600; padding:.15em .6em; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); ' +
 			'pointer-events:none; background:color-mix(in srgb, var(--warn-color-high, #ef6c00) 18%, var(--background-color-high, #fff)); ' +
 			'border:1px solid var(--warn-color-high, #ef6c00) }',
 		'.ppc-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0 }',

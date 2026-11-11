@@ -1049,7 +1049,7 @@ function injectStyle() {
 		'.gpc-sec { margin:0 0 1.8em } .gpc-sec > h3 { margin:0 0 .6em; font-size:1.2em; display:flex; align-items:center; gap:.5em }',
 		'.gpc-sec > h3 .gpa-icon { opacity:.75 }',
 		'.gpc-count { display:inline-block; align-self:center; font-size:.75em; line-height:1.6; font-weight:600; padding:0 .6em; ' +
-			'border-radius:1em; background:var(--primary-color-high, #1976d2); color:var(--on-primary-color, #fff) }',
+			'border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); background:var(--primary-color-high, #1976d2); color:var(--on-primary-color, #fff) }',
 		'.gpc-diagram { width:100%; min-height:160px; border-radius:var(--fs-radius-base, 12px); padding:.8em .6em .4em; box-sizing:border-box; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); background:var(--background-color-high, transparent) }',
 		'.gpc-note { margin:.5em 0 0 }',

@@ -72,7 +72,7 @@ function injectStyle() {
 		'.ppf-list { margin:.3em 0 .2em; padding-left:1.2em; font-size:13px } .ppf-list li { margin:.15em 0; line-height:1.45 }',
 		'.ppf-list code { font-size:12px }',
 		'.ppf-choice { display:flex; flex-wrap:wrap; gap:.4em 1.2em; margin:.4em 0 } .ppf-choice label { display:inline-flex; align-items:center; gap:.4em }',
-		'.ppf-meter { height:8px; border-radius:999px; overflow:hidden; background:var(--border-color-low, rgba(127,127,127,.2)); margin:.4em 0; max-width:28em }',
+		'.ppf-meter { height:8px; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); overflow:hidden; background:var(--border-color-low, rgba(127,127,127,.2)); margin:.4em 0; max-width:28em }',
 		'.ppf-meter > i { display:block; height:100%; background:var(--primary-color-high, #1976d2); transition:width .4s }',
 		'.ppf-steps { list-style:none; counter-reset:ppf; margin:.4em 0; padding:0 }',
 		'.ppf-steps > li { counter-increment:ppf; position:relative; padding:.6em 0 .7em 2.3em; border-bottom:1px solid var(--border-color-low, rgba(127,127,127,.18)) }',

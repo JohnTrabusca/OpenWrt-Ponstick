@@ -849,7 +849,7 @@ function injectStyle() {
 		'.pm-stat b { display:block; font-size:1.35em; font-variant-numeric:tabular-nums; line-height:1.2; overflow-wrap:anywhere }',
 		'.pm-stat span { display:block; font-size:12.5px; color:var(--pp-muted-fg, #5f6368); line-height:1.35 }',
 		'.pm-origins { display:flex; flex-wrap:wrap; gap:.3em; margin-top:.25em }',
-		'.pm-chip { display:inline-flex; align-items:center; gap:.35em; font-size:12px; line-height:1.3; padding:.12em .55em .12em .45em; border-radius:999px; ' +
+		'.pm-chip { display:inline-flex; align-items:center; gap:.35em; font-size:12px; line-height:1.3; padding:.12em .55em .12em .45em; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); ' +
 			'border:1px solid var(--pm-c, currentColor); background:transparent; background:color-mix(in srgb, var(--pm-c, currentColor) 10%, transparent); ' +
 			'color:inherit; white-space:nowrap; font-weight:500 }',
 		'.pm-chip::before { content:""; width:.62em; height:.62em; border-radius:50%; background:var(--pm-c, currentColor); flex:none }',

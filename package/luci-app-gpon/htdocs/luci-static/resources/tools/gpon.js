@@ -54,7 +54,7 @@ function injectStyle() {
 	/* the theme adapter (tools/pp_theme.js): the tokens and --pp-* text colours this CSS reads */
 	if (!ppt.css('gpon', [
 		'.gpon-tip-badge { display:inline-block; margin-left:.35em; padding:0 .3em; font-size:85%; ' +
-			'line-height:1.3; border-radius:.7em; cursor:help; font-weight:normal; color:var(--pp-muted-fg, #666); ' +
+			'line-height:1.3; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); cursor:help; font-weight:normal; color:var(--pp-muted-fg, #666); ' +
 			'border:1px solid currentColor; vertical-align:middle; user-select:none }',
 		'.gpon-tip-badge:hover, .gpon-tip-badge:focus { color:inherit; outline:none }',
 		'.cbi-tooltip.gpon-tip { white-space:pre-line; max-width:min(32em, calc(100vw - 2em)); ' +
@@ -63,7 +63,7 @@ function injectStyle() {
 		'.gpon-mono { font-family:monospace; white-space:pre; overflow:auto; max-height:28em; ' +
 			'padding:.8em; border-radius:calc(var(--fs-radius-base, 12px) * 4 / 12); font-size:12px; line-height:1.35; ' +
 			'background:#1a1a1a; color:#f0f0f0; border:1px solid #444 }',
-		'.gpon-badge { display:inline-block; padding:.1em .6em; border-radius:1em; font-size:90%; ' +
+		'.gpon-badge { display:inline-block; padding:.1em .6em; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); font-size:90%; ' +
 			'color:#fff; background:#6e6e6e }',
 		'.gpon-badge.ok { background:#2e7d32 } .gpon-badge.warn { background:#b45309 } ' +
 			'.gpon-badge.err { background:#c62828 }',
@@ -1348,7 +1348,7 @@ function injectAssistStyle() {
 		'.gpa-testing { display:inline-flex; align-items:center; gap:.35em; font-weight:600; color:var(--pp-info-fg, #1976d2) }',
 		/* risk chips */
 		'.gpa-risk { display:inline-flex; align-items:center; gap:.35em; font-size:85%; line-height:1.3; padding:.2em .7em .2em .5em; ' +
-			'border-radius:1em; border:1px solid var(--gpa-c); color:inherit; ' +
+			'border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); border:1px solid var(--gpa-c); color:inherit; ' +
 			'background:transparent; background:color-mix(in srgb, var(--gpa-c) 12%, transparent) }',
 		'.gpa-risk .gpa-icon { width:1.1em; height:1.1em; color:var(--gpa-c) }',
 		/* notices */
@@ -1376,7 +1376,7 @@ function injectAssistStyle() {
 		'.gpa-switch { display:inline-flex; align-items:center; gap:.6em; cursor:pointer; font-weight:600 }',
 		'.gpa-switch input { appearance:none; -webkit-appearance:none; width:44px; height:24px; border-radius:var(--fs-radius-base, 12px); margin:0; ' +
 			'position:relative; cursor:pointer; background:var(--text-color-low, #bbb); transition:background .15s; flex:none; border:0 }',
-		'.gpa-switch input::after { content:""; position:absolute; left:3px; top:3px; width:18px; height:18px; border-radius:50%; ' +
+		'.gpa-switch input::after { content:""; position:absolute; left:3px; top:3px; width:18px; height:18px; border-radius:calc(var(--fs-radius-base, 12px) * 9 / 12); ' +
 			'background:#fff; transition:left .15s; box-shadow:0 1px 2px rgba(0,0,0,.3) }',
 		'.gpa-switch input:checked { background:var(--success-color-high, #2e7d32) } .gpa-switch input:checked::after { left:23px }',
 		'.gpa-switch input:focus-visible { outline:2px solid var(--primary-color-high, #1976d2); outline-offset:2px }',

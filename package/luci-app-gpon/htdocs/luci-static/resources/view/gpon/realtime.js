@@ -66,7 +66,7 @@ function injectStyle() {
 			'background:var(--pp-bg, var(--background-color-high, #fff)); border-bottom:1px solid var(--border-color-low, rgba(127,127,127,.2)) }',
 		'.pprt-tabs { display:flex; gap:.35em; overflow-x:auto; flex:1 1 20em; min-width:0; scrollbar-width:thin; padding:.1em }',
 		'.pprt-tab { display:inline-flex; align-items:center; gap:.4em; flex:none; font:inherit; font-size:13.5px; line-height:1.2; padding:.45em .85em .45em .65em; margin:0; ' +
-			'border-radius:999px; cursor:pointer; color:inherit; background:transparent; min-height:0; height:auto; white-space:nowrap; box-shadow:none; ' +
+			'border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); cursor:pointer; color:inherit; background:transparent; min-height:0; height:auto; white-space:nowrap; box-shadow:none; ' +
 			'text-transform:none; letter-spacing:normal; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)) }',
 		'.pprt-tab .gpa-icon { width:15px; height:15px; opacity:.8 }',
 		'.pprt-tab[aria-selected="true"] { background:var(--primary-color-high, #1976d2); color:var(--on-primary-color, #fff); border-color:transparent; font-weight:600 }',
@@ -87,7 +87,7 @@ function injectStyle() {
 		'.pprt-picker h4 { margin:0 0 .15em; font-size:1em } .pprt-picker p { margin:0 0 .6em; font-size:12.5px; color:var(--pp-muted-fg, #5f6b7a) }',
 		'.pprt-grp { margin:.45em 0 0 } .pprt-grp b { display:block; font-size:12px; font-weight:600; color:var(--pp-muted-fg, #5f6b7a); margin:0 0 .25em }',
 		'.pprt-picks { display:flex; flex-wrap:wrap; gap:.35em }',
-		'.pprt-pick { font:inherit; font-size:12.5px; line-height:1.2; padding:.3em .7em; margin:0; border-radius:999px; cursor:pointer; color:inherit; background:transparent; ' +
+		'.pprt-pick { font:inherit; font-size:12.5px; line-height:1.2; padding:.3em .7em; margin:0; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); cursor:pointer; color:inherit; background:transparent; ' +
 			'min-height:0; height:auto; box-shadow:none; text-transform:none; letter-spacing:normal; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); max-width:100%; ' +
 			'overflow:hidden; text-overflow:ellipsis; white-space:nowrap }',
 		'.pprt-pick[aria-pressed="true"] { background:color-mix(in srgb, var(--primary-color-high, #1976d2) 14%, transparent); border-color:var(--primary-color-high, #1976d2); font-weight:600 }',
