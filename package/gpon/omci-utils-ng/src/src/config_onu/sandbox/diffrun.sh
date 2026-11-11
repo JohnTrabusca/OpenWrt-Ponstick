@@ -63,6 +63,11 @@ C="${BASE:?}/cmp"
 #         and the gateway go into ONE env write (env_writes: stock2 wrote each with its own fw_setenv).
 #   P5    no omcid program patch (TASKS #486 P5 item 3: the library writes ME 7 attribute 1) — a reload with mod_omcid
 #         differs from stock's by it; the verb `mod` itself, a no-op since, left the program (W908, #658: no scenario)
+#   TTL1  the TTL console's kernel half follows U-Boot's asc0 (2026-11-11, config_onu.c console_follow, co_uboot.c
+#         cu_flashargs_console): at Save & Apply (switchasc, in the SAME env write as asc0) and at boot (initasc: U-Boot's
+#         setting wins, the user's 19.07 design) an off console drops console=ttyLTQ0 from a template flashargs and an on one
+#         puts it first, with one more log line; stock2 wrote asc0 alone (its kernel appended console= itself). Registered
+#         without a run here: this checkout has no sandbox_w467 (the _on cases are unchanged where flashargs already has it)
 #   SBX   (W908) the stock verbs ignore / disable / switchasc / initasc / rebootcause / rebootnum / reboot and lct_mac / lct_gw
 #         are no longer in the shipped program (init, reload and the boot run them in process): THIS sandbox build keeps them
 #         as test entry points (config_onu.c co_sbx_verb), so each scenario below still compares one function with stock's verb
@@ -148,9 +153,9 @@ SCEN=(
 "factoryreset_badeth|factoryreset|envset ethaddr=not-a-mac|env_vars:L861+W922 env_writes:F4 spawns:W922 uci_gpon:W1036 uci_network:W1036|env_is ipaddr 192.168.1.1 && env_is gatewayip - && fr_uci_clean"
 "switch|switch|:|env_order:F4 env_writes:F4"
 "switchasc_on|switchasc|uset gpon.onu.asc=1|"
-"switchasc_off|switchasc|envset asc0=0|"
+"switchasc_off|switchasc|envset asc0=0|env_vars:TTL1 syslog:TTL1"
 "initasc_on|initasc|envset asc0=0|"
-"initasc_off|initasc|uset gpon.onu.asc=1|"
+"initasc_off|initasc|uset gpon.onu.asc=1|env_vars:TTL1 syslog:TTL1"
 "ignore1|ignore|uset gpon.onu.ignore_rx_loss=1|"
 "ignore0|ignore|:|"
 "disable_on|disable|uset gpon.onu.disable_rx_los_status=1|syslog:W812 uci_gpon:W812|grep -qx \"[[:space:]]*option disable_rx_los_status '1'\" \"\$D/gpon\""

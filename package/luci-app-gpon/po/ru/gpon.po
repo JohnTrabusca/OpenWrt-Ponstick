@@ -12578,20 +12578,11 @@ msgstr "Последовательная консоль включена, но �
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
 msgid ""
-"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some "
-"hosts read those pins as TX_FAULT. It is stored in the U-Boot environment "
-"(asc0), which U-Boot reads when the module boots, so it applies only after a "
-"reboot. On this firmware Linux keeps the serial console on whatever this "
-"says: the stock firmware also switched the pins off while running, this one "
-"keeps them as the recovery console."
+"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\n"
+"It switches U-Boot's console (asc0 in the U-Boot environment) and the kernel's (console=ttyLTQ0 on its command line) together: written on Save & Apply, in use from the next boot. At every boot U-Boot's setting wins: this switch and the kernel's console follow asc0. Off frees the pins for the host. The Boot loader page shows the kernel's half."
 msgstr ""
-"Последовательная консоль модуля (UART 3,3 В TTL на контактах разъёма SFP). "
-"Некоторые хосты воспринимают эти контакты как TX_FAULT. Значение хранится в "
-"окружении U-Boot (asc0), которое U-Boot читает при загрузке модуля, поэтому "
-"оно применяется только после перезагрузки. В этой прошивке Linux оставляет "
-"последовательную консоль включённой независимо от этого параметра: стоковая "
-"прошивка отключала контакты и во время работы, а эта сохраняет их как "
-"консоль восстановления."
+"Последовательная консоль модуля (UART 3,3 В TTL на контактах разъёма SFP). Некоторые хосты воспринимают эти контакты как TX_FAULT.\n"
+"Переключает вместе консоль U-Boot (asc0 в окружении U-Boot) и консоль ядра (console=ttyLTQ0 в его командной строке): записывается при «Сохранить и применить», действует со следующей загрузки. При каждой загрузке главной остаётся настройка U-Boot: этот переключатель и консоль ядра следуют asc0. Выключенная освобождает контакты для хоста. Страница загрузчика показывает часть, относящуюся к ядру."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial console speed changes"

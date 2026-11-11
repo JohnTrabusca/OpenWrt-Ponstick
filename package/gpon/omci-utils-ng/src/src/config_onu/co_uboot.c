@@ -119,6 +119,38 @@ bool cu_parse_addmisc(const char *v, struct cu_tokens *out)
 	return false;
 }
 
+static bool console_tok(const char *t, u32 len);
+
+bool cu_flashargs_console(const char *v, bool on, const char *baud, char *out, u32 cap, bool *changed)
+{
+	struct cu_tokens tk;
+	u32 n;
+	int k;
+	bool digits = baud && *baud && strlen(baud) <= 7;
+	for (const char *q = baud; digits && *q; q++)
+		digits = *q >= '0' && *q <= '9';
+	if (changed) *changed = false;
+	if (!cap || !cu_parse_flashargs(v, &tk)) return false;
+	k = snprintf(out, cap, "%s", FLASH_PFX);
+	if (k < 0 || (u32)k >= cap) return false;
+	n = (u32)k;
+	if (on) {
+		k = snprintf(out + n, cap - n, " console=ttyLTQ0,%s", digits ? baud : "115200");
+		if (k < 0 || (u32)k >= cap - n) return false;
+		n += (u32)k;
+	}
+	for (u32 i = 0; i < tk.n; i++) {
+		if (console_tok(tk.t[i], tk.len[i])) continue;
+		if (n + 1u + tk.len[i] >= cap) return false;
+		out[n++] = ' ';
+		memcpy(out + n, tk.t[i], tk.len[i]);
+		n += tk.len[i];
+	}
+	out[n] = 0;
+	if (changed) *changed = strcmp(out, v) != 0;
+	return true;
+}
+
 /* RUN [";" RUN_STD] (co_uboot.h): retry = the stock-speed retry half (W735), which U-Boot reaches only when the first bootm
  * RETURNED (or the first run failed: `&&` then skips that bootm and hush goes on after the `;`) */
 static void boot_template(char *b, u32 cap, int slot, int addip, int retry)
