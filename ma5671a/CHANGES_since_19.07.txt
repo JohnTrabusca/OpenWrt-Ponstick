@@ -24,5 +24,5 @@
 12. web界面改用footstrap主题，圆角跟随主题设置；界面翻译支持简体中文、马来语、葡萄牙语、俄语。
 13. GPE包处理引擎由4个增至6个；/etc/config/gpon改为仅root可读（包含ploam密码、loid）；命令行提示符与19.07一致。
 14. 保存配置升级后首次启动时，会自动整理配置（删除不再使用的选项、驱动参数改用驱动自己的名称、mvlan/mvlansource转换为mcast_vlan、num_pe由4改为6），每一步都会写入系统日志。
-15. 新增g010sa_layout.sh（将诺基亚G-010S-A改为SPS闪存布局，自动处理max_kernel_size，--flash可直接写入本固件，写入前备份校准信息，写入后校验），用法见g010sa_layout.txt；install.sh v5.1支持G-010S-A。
+15. 新增falcon_upgrade.sh（三种棒子通用，从旧固件第一次升级到本固件前使用：调整max_kernel_size；诺基亚G-010S-A还会改为SPS闪存布局并备份校准信息；--flash写入当前未运行的分区，写入后校验，校验通过才切换启动分区），用法见falcon_upgrade.txt；install.sh v5.1支持G-010S-A。
 警告：此次更新变更非常大（系统、kernel、omcid全部更换），可能有未知的bug存在；长时间运行后sysupgrade可能失败，原因尚在排查，如遇到请提供/etc/sysupgrade.log；关闭ttl后串口在系统中也会断开，需要串口救砖的请保持开启。
