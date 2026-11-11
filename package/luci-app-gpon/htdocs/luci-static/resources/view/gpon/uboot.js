@@ -767,10 +767,16 @@ return view.extend({
 	},
 
 	/* D39: the footer's Save (reboot false) and Save & Apply (reboot true) — the draft written when it can be; nothing to save
-	 * is a no-op, as on a LuCI form with no change */
+	 * writes nothing, as on a LuCI form with no change, but says why (2026-11-11: a tester read the silent no-op as dead buttons) */
 	save: function(reboot) {
-		if (!this.editable() || !Object.keys(this.diff || {}).length)
+		if (this.st.ok && !this.unlocked) {
+			gpon.notify(false, _('Editing is locked: switch on "%s" first.').format(_('Unlock editing for this visit')));
 			return Promise.resolve();
+		}
+		if (!this.editable() || !Object.keys(this.diff || {}).length) {
+			gpon.notify(true, _('Nothing to save: no setting was changed.'));
+			return Promise.resolve();
+		}
 		if (this.findings.some(function(f) { return f.level === 'error'; })) {
 			gpon.notify(false, _('Fix the errors first: this change could stop the module from starting.'));
 			return Promise.resolve();

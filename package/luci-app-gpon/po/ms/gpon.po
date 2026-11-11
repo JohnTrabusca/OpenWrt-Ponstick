@@ -3039,6 +3039,10 @@ msgstr "Penyambung tepi"
 msgid "Edit boot settings…"
 msgstr "Edit tetapan but…"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:773
+msgid "Editing is locked: switch on \"%s\" first."
+msgstr "Penyuntingan dikunci: hidupkan \"%s\" dahulu."
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_metrics.js:281
 msgid "Egress buffer in use"
 msgstr "Penimbal keluar yang digunakan"
@@ -6436,6 +6440,10 @@ msgstr "Tiada apa untuk diubah: modul sudah menggunakan nilai ini."
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1673
 msgid "Nothing to fix. The page checks again every 10 seconds."
 msgstr "Tiada apa untuk dibaiki. Halaman ini menyemak semula setiap 10 saat."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:777
+msgid "Nothing to save: no setting was changed."
+msgstr "Tiada apa untuk disimpan: tiada tetapan diubah."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:2117
 #, python-format

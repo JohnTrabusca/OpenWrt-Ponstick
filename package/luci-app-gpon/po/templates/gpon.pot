@@ -2612,6 +2612,10 @@ msgstr ""
 msgid "Edit boot settings…"
 msgstr ""
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:773
+msgid "Editing is locked: switch on \"%s\" first."
+msgstr ""
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_metrics.js:281
 msgid "Egress buffer in use"
 msgstr ""
@@ -5577,6 +5581,10 @@ msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1673
 msgid "Nothing to fix. The page checks again every 10 seconds."
+msgstr ""
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:777
+msgid "Nothing to save: no setting was changed."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:2117

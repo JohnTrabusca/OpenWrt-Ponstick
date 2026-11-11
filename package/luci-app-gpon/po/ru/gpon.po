@@ -3089,6 +3089,10 @@ msgstr "Краевой разъём"
 msgid "Edit boot settings…"
 msgstr "Изменить настройки загрузки…"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:773
+msgid "Editing is locked: switch on \"%s\" first."
+msgstr "Редактирование заблокировано: сначала включите «%s»."
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_metrics.js:281
 msgid "Egress buffer in use"
 msgstr "Занято выходным буфером"
@@ -6485,6 +6489,10 @@ msgstr "Менять нечего: модуль уже использует эт
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1673
 msgid "Nothing to fix. The page checks again every 10 seconds."
 msgstr "Исправлять нечего. Страница повторяет проверку каждые 10 секунд."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:777
+msgid "Nothing to save: no setting was changed."
+msgstr "Нечего сохранять: ни одна настройка не изменена."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:2117
 #, python-format

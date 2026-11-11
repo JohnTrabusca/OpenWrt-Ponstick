@@ -3088,6 +3088,10 @@ msgstr "Conector de extremidade"
 msgid "Edit boot settings…"
 msgstr "Editar as definições de arranque…"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:773
+msgid "Editing is locked: switch on \"%s\" first."
+msgstr "A edição está bloqueada: ative primeiro \"%s\"."
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_metrics.js:281
 msgid "Egress buffer in use"
 msgstr "Memória intermédia de saída em uso"
@@ -6508,6 +6512,10 @@ msgstr "Nada a alterar: o módulo já usa estes valores."
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1673
 msgid "Nothing to fix. The page checks again every 10 seconds."
 msgstr "Nada a corrigir. A página volta a verificar a cada 10 segundos."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:777
+msgid "Nothing to save: no setting was changed."
+msgstr "Nada a guardar: nenhuma definição foi alterada."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:2117
 #, python-format
