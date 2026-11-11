@@ -1903,7 +1903,7 @@ msgstr ""
 msgid ""
 "Changes the VLAN of the operator's multicast (TV) on its way to the router, as the 19.07 firmware's \"Multicast VLAN Translation\" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\n"
 "A single VLAN, e.g. 45: all multicast reaches the router on VLAN 45.\n"
-"A pair router:operator, e.g. 45:4000: only multicast on the operator's VLAN 4000 reaches the router, on VLAN 45.\n"
+"A pair router:operator, e.g. 45:4000: the same, and the module also admits the operator's multicast on VLAN 4000 (row 0 of its multicast access list), as the 19.07 firmware's mvlan with mvlansource did.\n"
 "VLAN 1-4094. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT's multicast VLAN."
 msgstr ""
 

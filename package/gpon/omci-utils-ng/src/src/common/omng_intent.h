@@ -36,7 +36,7 @@ int  omcid_svc_intent_parse(const char *uvlan, const char *tvlan, const char *mg
 
 /* gpon.onu.mcast_vlan (user 2026-11-11: the 19.07 firmware's mvlan / mvlansource, written as a tvlan pair) into *out, after
  * omcid_svc_intent_parse (it writes mc_* only and adds to out->ref): "A" = the router gets every multicast VLAN of the
- * operator's as VID A; "A:M" = only the multicast on the operator's VID M, as VID A (router side first, as tvlan); A and M
+ * operator's as VID A; "A:M" = the same, and the operator's multicast VID M in the profile's dynamic ACL row 0 (19.07: mvlan and mvlansource; router side first, as tvlan); A and M
  * 1..4094. NULL or "" = unset (mc_* 0). 0 = parsed; < 0 = a text it refuses (mc_* left 0). */
 int  omcid_intent_mcast_parse(const char *mcast_vlan, struct omcid_intent *out);
 

@@ -518,7 +518,7 @@ return view.extend({
 		o = s.taboption('vlan', form.Value, 'mcast_vlan', _('Multicast VLAN'), _('The VLAN the router receives the operator\'s multicast (TV) on, e.g. 45 or 45:4000'));
 		o.placeholder = '45:4000';
 		o.validate = gpon.vKey('gpon.onu.mcast_vlan');
-		T(o, _('Changes the VLAN of the operator\'s multicast (TV) on its way to the router, as the 19.07 firmware\'s "Multicast VLAN Translation" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\nA single VLAN, e.g. 45: all multicast reaches the router on VLAN 45.\nA pair router:operator, e.g. 45:4000: only multicast on the operator\'s VLAN 4000 reaches the router, on VLAN 45.\nVLAN 1-4094. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT\'s multicast VLAN.') +
+		T(o, _('Changes the VLAN of the operator\'s multicast (TV) on its way to the router, as the 19.07 firmware\'s "Multicast VLAN Translation" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\nA single VLAN, e.g. 45: all multicast reaches the router on VLAN 45.\nA pair router:operator, e.g. 45:4000: the same, and the module also admits the operator\'s multicast on VLAN 4000 (row 0 of its multicast access list), as the 19.07 firmware\'s mvlan with mvlansource did.\nVLAN 1-4094. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT\'s multicast VLAN.') +
 			((eff('gpon.onu.mcast_vlan') === 'live') ? '\n' + _('Applied at once on Save & Apply.') : ''));
 
 		/* whether it is in force: a multicast subscriber of the router's port carries it (the Service Map's local.mcast) */

@@ -412,7 +412,7 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	{ "gpon.onu.tvlan", GKF_TVLAN, 0u, 0u, NULL,
 	  "VLAN translation pairs router:operator, comma separated, e.g. 2:41,3:43,4:u,5:44@5 (VLAN 0-4094, operator side also u, @0-8 a priority; at most 16 pairs); a pair R:V is the owner's choice for the service on operator VLAN V: the router gets it on VLAN R (V:V = tagged as the operator sends it)", NULL },
 	{ "gpon.onu.mcast_vlan", GKF_MCAST, 0u, 0u, NULL,
-	  "The VLAN the router gets the operator's multicast (TV) on: A = every multicast VLAN as VLAN A, A:M = only multicast on the operator's VLAN M, as VLAN A (router side first, as tvlan; VLAN 1-4094); empty = as the OLT set it up", NULL },
+	  "The VLAN the router gets the operator's multicast (TV) on: A = every multicast VLAN as VLAN A, A:M = the same, and the operator's multicast VLAN M admitted (multicast access list row 0, as 19.07's mvlansource) (router side first, as tvlan; VLAN 1-4094); empty = as the OLT set it up", NULL },
 	{ "gpon.onu.vlandebug", GKF_ENUM, 0u, 0u, "0|1",
 	  "1 = config_onu and the monitor log the commands they run", NULL },
 	{ "gpon.onu.disable_rx_los_status", GKF_ENUM, 0u, 0u, "1",

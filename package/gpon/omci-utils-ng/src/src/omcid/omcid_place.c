@@ -2384,15 +2384,11 @@ static void mc_describe(struct omcid_pl_svc *s, const struct pl_port *p)
 				      !prof || g->zte ? OMCID_PL_VID_NULL :
 				      g->ds_ctrl == 0 ? s->ds[i].olt_vid : mc_ds_router(g->ds_ctrl, g->ds_tci, s->ds[i].olt_vid);
 	/* gpon.onu.mcast_vlan (#CLONE-DELTA(owner multicast VLAN), omcid_me_mcast.c msc_update, which programs it on this same
-	 * subscriber): the owner's VID replaces what the profile gives — every VID's ("A"), or M's alone ("A:M": that row table
-	 * passes no other VID to the router; a row of every VID is M's there). The owner's choice, as an R7 row's (bit 6) */
+	 * subscriber): the owner's VID A replaces every VID the profile gives, "A" and "A:M" alike (DS control 4); M is a DACL row
+	 * there (mop_owner_dacl), so it is one of the rows above already. The owner's choice, as an R7 row's (bit 6) */
 	if (sub && prof && g_map.intent.mc_router_vid) {
-		const s32 a = g_map.intent.mc_router_vid, m = g_map.intent.mc_olt_vid;
-		for (u8 i = 0; i < s->nds; i++) {
-			if (m && s->ds[i].olt_vid == OMCID_PL_VID_ANY)
-				s->ds[i].olt_vid = m;
-			s->ds[i].router_vid = (!m || s->ds[i].olt_vid == m) ? a : OMCID_PL_VID_NULL;
-		}
+		for (u8 i = 0; i < s->nds; i++)
+			s->ds[i].router_vid = g_map.intent.mc_router_vid;
 		s->rules |= 1u << 6;
 		g_map.mc_owner_placed = true;
 	}
