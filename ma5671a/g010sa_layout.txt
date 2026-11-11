@@ -1,0 +1,127 @@
+诺基亚 G-010S-A 切换 SPS 分区布局并刷入固件（g010sa_layout.sh）使用说明
+======================================================================
+
+用途
+----
+诺基亚 G-010S-A 原厂布局每个固件槽只有 6144k，放不下我们的固件（约 6.3 MB）。
+g010sa_layout.sh 分两步完成迁移：
+  第一步：把 U-Boot env 里的分区布局改成其他 Falcon 棒子通用的 SPS 布局
+          image0 7424k（0xC0000）+ image1 8192k（0x800000）
+  第二步（--flash）：把我们的固件写进 image1，读回校验通过后，才让 U-Boot 改从 image1 启动。
+
+只适用于诺基亚 G-010S-A。华为 MA5671A 和阿朗 G-010S-P 本来就是 SPS 布局，不需要运行。
+脚本在棒子当前运行的旧固件里执行（19.07 mod、旧版 Peter-Pon 等），需要 root。
+脚本不打包进固件，需要自己拷到棒子上。
+
+
+重要：不要用旧固件的网页升级来刷我们的固件
+----------------------------------------
+19.07 mod 自带的 sysupgrade 是“先把启动切到另一个槽，再写入”。写入过程中只要被打断，
+U-Boot 就会去启动一个空槽，棒子卡在 U-Boot，只能接串口救。
+没插光纤的棒子，19.07 的 onu 驱动会因为“GTC 卡在 O1”定时强制重启，刷写几乎必然被打断。
+所以第二步一定要用本脚本的 --flash：它先写、再校验、最后才切换启动；
+中途无论重启还是断电，棒子都还能从 slot 0 启动旧固件，重新运行即可。
+
+
+第一步：切换分区布局
+--------------------
+1. 确认当前从 slot 0 启动
+   在棒子上执行：
+       grep -o 'mtdparts=[^ ]*' /proc/cmdline
+
+   - 输出里有 6144k(linux),6144k(image1)：是 slot 0，继续下一步。
+   - 输出里是 6144k(image0),6144k(linux)：是 slot 1，脚本会拒绝运行。
+     先切回 slot 0（前提是 slot 0 里有能启动的固件），重启后从第 1 步重新开始：
+       fw_setenv committed_image 0 ; fw_setenv next_active 0 ; reboot
+
+2. 把脚本拷到棒子的 /tmp
+   在电脑上执行（旧固件的 dropbear 不支持 sftp，必须加 -O）：
+       scp -O g010sa_layout.sh root@<棒子IP>:/tmp/
+
+3. 先试运行，什么都不写
+       sh /tmp/g010sa_layout.sh --dry-run
+
+   脚本会检查：U-Boot 是 2015.04、env 和 /proc/mtd 是原厂布局、
+   /etc/fw_env.config 正确、当前从 slot 0 启动，然后打印当前 env 和准备做的操作。
+   检查不通过会直接拒绝（退出码 2），什么都不会写。
+
+4. 正式运行
+       sh /tmp/g010sa_layout.sh
+
+   脚本依次：
+     a. 把 ri、sfp、ribackup 分区和 fw_printenv 输出备份到 /tmp/g010sa_backup（附 MD5SUMS）；
+     b. 把启动固定到 slot 0（committed_image 0、next_active 0、image0_is_valid 1、image1_is_valid 0），
+        并调整 max_kernel_size（U-Boot 每次启动从固件槽里读多少字节给内核）：
+          - 按“我们的内核”和“当前 slot 0 内核”中较大的那个计算，规则和我们固件的 sysupgrade 一致；
+          - 太小（如原厂的 180000，读不全我们的内核）会调大到 230000；
+          - 太大（如整槽 740000，每次启动多读 7.25 MiB，拖慢启动）会调小到 230000；
+          - 合适范围内的值保持不变；带不带 0x 前缀都可以识别；
+          - 读不到 slot 0 内核头时只会调大，不会调小。
+     c. 擦除原厂的 image1；
+     d. 写入 SPS 布局：kernel1_offs、image1_addr、addmtdparts1，最后写 addmtdparts0。
+   每个 env 变量写完都会读回确认。脚本不会自动重启。
+
+5. 重启前先把备份拷出来（/tmp 重启后就没了）
+   在电脑上执行：
+       scp -O 'root@<棒子IP>:/tmp/g010sa_backup/*' .
+
+   - ri.bin、sfp.bin（A2h 页）是这台机器自己的数据。第二步写 image1 时会把它们覆盖掉，
+     之后只能靠这份备份恢复。
+   - fw_printenv.txt 里有 GPON 序列号和密码，注意不要外传。
+
+6. 重启并检查分区
+       reboot
+   重启后执行：
+       grep -E 'linux|image1' /proc/mtd
+   应该看到 linux 是 00740000，image1 是 00800000。
+
+
+第二步：写入我们的固件（--flash）
+---------------------------------
+7. 把脚本和固件拷到棒子的 /tmp（重启后 /tmp 是空的，脚本也要重新拷）
+       scp -O g010sa_layout.sh openwrt-lantiq-falcon-lantiq_falcon-sfp-erofs-sysupgrade.bin root@<棒子IP>:/tmp/
+
+8. 试运行
+       sh /tmp/g010sa_layout.sh --flash /tmp/openwrt-lantiq-falcon-lantiq_falcon-sfp-erofs-sysupgrade.bin --dry-run
+
+   脚本会检查：env 和 /proc/mtd 已是 SPS 布局、当前从 slot 0 启动、bootcmd 是 run flash_flash，
+   固件以 uImage 开头、带我们的 OpenWrt 元数据（适用设备含 lantiq,falcon-sfp）、能放进 image1。
+   会打印固件名称、要写入的字节数和 sha256，请和编译目录里 sha256sums 的值对一下。
+
+9. 正式运行
+       sh /tmp/g010sa_layout.sh --flash /tmp/openwrt-lantiq-falcon-lantiq_falcon-sfp-erofs-sysupgrade.bin
+
+   - 第一次运行时如果 /tmp/g010sa_backup 里没有备份（重启后肯定没有），脚本会先从 image1 末尾
+     再备份一次 ri、sfp、ribackup，然后停下，什么都不写。
+     第一步的备份已经拷出来的话，可以不管它；否则先拷出来。然后再运行一次同样的命令。
+   - 第二次运行时脚本依次：
+       a. 停掉旧固件里会自己重启的东西：monitor 守护进程，以及 onu 驱动的 GTC 看门狗；
+       b. 擦除整个 image1（8192k），写入固件（元数据不写入），读回做 md5 校验，约一分钟；
+       c. 校验通过后才改 env：必要时调整 max_kernel_size，然后 image1_is_valid 1、
+          committed_image 1、next_active 1。
+
+10. 重启
+       reboot
+    我们的固件会从 slot 1 启动（/proc/mtd：image0 00740000、linux 00800000），slot 0 里还是旧固件。
+    以后升级直接用我们固件自己的网页升级：它会先写另一个槽，写完再切换。
+
+
+出错或中断怎么办
+----------------
+- 第一步中途出错或中断：直接再运行一遍 sh /tmp/g010sa_layout.sh，脚本支持从中断处继续。
+  在最后一个变量 addmtdparts0 写入之前，棒子都还是按原厂布局从 slot 0 启动。
+- 第二步在写入或校验时出错、重启或断电：env 还没改，棒子照常从 slot 0 启动旧固件，
+  重新拷入脚本和固件，再运行一遍 --flash 即可。
+- 第二步在改 env 时出错：image1 已经写好并校验过，无论 U-Boot 启动哪个槽都能起来；
+  再运行一遍 --flash 就会把切换做完。
+- 已经切换过布局的棒子再运行第一步，只会提示进行第二步，然后正常退出。
+- 万一 slot 1 启动不了，接串口在 U-Boot 里执行，回到 slot 0 的旧固件：
+      setenv committed_image 0; setenv next_active 0; saveenv; reset
+
+
+退出码
+------
+    0  完成、之前已经完成，或第二步备份完毕等你拷出
+    1  写入失败，提示里会说明当前状态
+    2  检查没通过，拒绝执行，什么都没写
+    3  参数错误（只支持 --dry-run 和 --flash 固件路径）

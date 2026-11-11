@@ -1,9 +1,11 @@
 #!/bin/sh
-# g010sa_layout.sh (v1, 2026-11-10) — move a Nokia G-010S-A from its stock flash map to the SPS one, so that our firmware
-# (6.8 MB) fits a slot. Run it ON the stick, as root, from the firmware it runs now (an older Peter-Pon, a 19.07 mod),
-# BEFORE the web sysupgrade:
+# g010sa_layout.sh (v2, 2026-11-11) — move a Nokia G-010S-A from its stock flash map to the SPS one, so that our firmware
+# (6.8 MB) fits a slot, then write our firmware into the new slot 1. Run it ON the stick, as root, from the firmware it runs
+# now (an older Peter-Pon, a 19.07 mod), in two steps with a reboot between:
 #
-#     sh /tmp/g010sa_layout.sh        then copy /tmp/g010sa_backup off, reboot, and flash our image on the web page
+#     sh /tmp/g010sa_layout.sh                          the SPS map; copy /tmp/g010sa_backup off, then reboot
+#     sh /tmp/g010sa_layout.sh --flash /tmp/<our>-erofs-sysupgrade.bin
+#                                                       writes slot 1, verifies it, then makes U-Boot start it; reboot
 #
 # WHY (user, 2026-11-10: "写一个单独的切换env的脚本，用户sysupgrade前运行，然后web执行sysupgrade"): the stock map, which
 # U-Boot passes on the kernel command line from its env (DATA: the user's unit's fw_printenv, 2026-11-10),
@@ -12,25 +14,44 @@
 # leaves a 6144 KiB slot; the SPS map every other Falcon stick uses (the user chose it, 2026-11-10)
 #     uboot 256k · uboot_env 512k · image0 7424k · image1 8192k (kernel1_offs 0x800000)
 # gives 7424 / 8192 KiB. It lives in the env only: addmtdparts0 / addmtdparts1, kernel1_offs, image1_addr.
+# WHY --flash (user, 2026-11-11: "脚本自己写入"; DATA: a user's serial log, 2026-11-11): the 19.07 mod's web sysupgrade
+# sets image1_is_valid / committed_image / next_active to slot 1 BEFORE it writes slot 1 (its lib/upgrade/common.sh), and on
+# a stick without fibre its onu driver reboots it ("[onu] Reboot forced due GTC stuck in O1") — mid-erase in that log, so
+# U-Boot started an empty slot 1 at every boot ("Wrong Image Format"). --flash writes first, verifies, and switches last.
 #
-# WHAT IT DOES, only from slot 0 (0xC0000 — its offset is the same in both maps; slot 1 moves, so running from it refuses):
-#   1. saves ri / sfp / ribackup (this unit's RI and A2h page: the SPS image1 covers them, and the first upgrade into it
+# STEP 1 (no option), only from slot 0 (0xC0000 — its offset is the same in both maps; slot 1 moves, so running from it
+# refuses):
+#   1. saves ri / sfp / ribackup (this unit's RI and A2h page: the SPS image1 covers them, and the first write into it
 #      overwrites them) to /tmp/g010sa_backup;
 #   2. makes U-Boot start slot 0 whatever the env held (committed_image 0, next_active 0, image0_is_valid 1, image1_is_valid
-#      0, a bootcmd that boots slot 1 directly becomes `run flash_flash`) and raises max_kernel_size to our kernel's need;
+#      0, a bootcmd that boots slot 1 directly becomes `run flash_flash`) and sets max_kernel_size by platform.sh check 6's
+#      rule (mks_plan), raising a stock 180000 and lowering a whole-slot 740000 that makes U-Boot copy 7.25 MiB at every boot;
 #   3. erases the stock image1 (it is not running; it becomes the tail of the SPS image0 and the head of the SPS image1);
 #   4. writes slot 1's map (kernel1_offs, image1_addr, addmtdparts1), then slot 0's (addmtdparts0) LAST.
 # Every env write is one fw_setenv, read back. Every prefix of them boots slot 0 — on the stock map, or on the SPS map,
 # where the running firmware's partition simply grows by the erased 1280 KiB. It does NOT reboot: copy the backup off first.
-# After the reboot /proc/mtd shows linux 00740000 and image1 00800000; the web sysupgrade then fits either way an old
-# firmware upgrades (in place into slot 0, or into slot 1 like the 19.07 mod and our platform.sh since e3d8a9f162).
+# After the reboot /proc/mtd shows linux 00740000 and image1 00800000.
 #
-# USAGE   sh g010sa_layout.sh [--dry-run]
-# EXIT    0 done (or already done) · 1 a write failed (the message says the state) · 2 refused, nothing written · 3 usage
+# STEP 2 (--flash IMAGE), only from slot 0 on the SPS map:
+#   1. checks the image: a uImage first, our OpenWrt metadata (supported_devices lantiq,falcon-sfp), which it does not write
+#      (sysupgrade's fwtool -t does the same), and the size of image1;
+#   2. saves ri / sfp / ribackup again, from image1's tail, when /tmp/g010sa_backup has none (it is lost at the reboot), and
+#      then STOPS: copy it off and run the same command again;
+#   3. stops what reboots the old firmware on its own: its monitor daemon (O5 reboot-try, FIFO overflow, optic restore) and
+#      the onu driver's GTC watchdog (onu gtc_watchdog_set 0). Best effort: an interruption leaves slot 0 as it was;
+#   4. writes image1 (mtd -e: the whole 8192k erased first) and reads it back (md5 of the written bytes);
+#   5. only then: max_kernel_size (if the new kernel needs it), image1_is_valid 1, committed_image 1, next_active 1 — the
+#      switch platform.sh's falcon_activate makes. Its partial states boot slot 0 once more or slot 1, both verified.
+# If slot 1 does not boot, U-Boot (serial) starts slot 0 again: setenv committed_image 0; setenv next_active 0; saveenv; reset
+# NEVER use the old firmware's web sysupgrade for this jump (above). From our firmware on, its own web sysupgrade is right.
+#
+# USAGE   sh g010sa_layout.sh [--dry-run]  ·  sh g010sa_layout.sh --flash IMAGE [--dry-run]
+# EXIT    0 done (or already done, or the backup to copy off) · 1 a write failed (the message says the state) ·
+#         2 refused, nothing written · 3 usage
 # SHELL NOTE: old busybox ash under `set -e` (install.sh's rule): no function or loop body ends in a `[ … ] && …` list.
 
 set -eu
-PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:/opt/lantiq/bin:$PATH
 export PATH
 
 ME=g010sa_layout
@@ -39,23 +60,34 @@ NOKIA_MP0='setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),6144k(l
 NOKIA_MP1='setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),6144k(image0),6144k(linux),1024k(configfs),2112k(logfs),64k(ri),64k(sfp),64k(ribackup)'
 SPS_MP0='setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(linux),8192k(image1)'
 SPS_MP1='setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)'
-# our kernel's uImage is 2,031,616 B (r678 build, 2026-11-09): + 10 % up to 64 KiB, as platform.sh check 6 sets it
-MKS_MIN=230000
+# our kernel's uImage is 2,031,616 B (r678 build, 2026-11-09): step 1 sizes max_kernel_size for it (step 2 reads the image's)
+OUR_KERNEL=2031616
+# ri / sfp / ribackup in the SPS image1: the stock 0xFD0000 / 0xFE0000 / 0xFF0000, less image1's 0x800000, in 64 KiB blocks
+TAIL_BLOCK=125
 
 say() { echo "[$ME] $*"; }
 die() { echo "[$ME] ERROR: $2" >&2; exit "$1"; }
 
 DRY=0
-case "${1:-}" in
-	"") ;;
-	--dry-run|-n) DRY=1 ;;
-	-h|--help) sed -n '2,6p' "$0"; exit 0 ;;
-	*) die 3 "unknown argument $1 (only --dry-run)" ;;
-esac
+IMG=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--dry-run|-n) DRY=1 ;;
+		--flash)
+			[ $# -gt 1 ] || die 3 "--flash needs the image: --flash /tmp/<our>-erofs-sysupgrade.bin"
+			shift
+			IMG=$1
+			;;
+		-h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+		*) die 3 "unknown argument $1 (only --dry-run and --flash IMAGE)" ;;
+	esac
+	shift
+done
 
-for t in fw_printenv fw_setenv mtd dd md5sum sed cut; do
+for t in fw_printenv fw_setenv mtd dd md5sum sed cut hexdump head tail wc tr; do
 	command -v "$t" >/dev/null 2>&1 || die 2 "required tool '$t' not found on this firmware — refusing"
 done
+[ "$(printf ab | head -c 1 2>/dev/null)" = a ] || die 2 "this firmware's head has no -c — refusing"
 if command -v id >/dev/null 2>&1; then [ "$(id -u)" = 0 ] || die 2 "must run as root"; fi
 getenv() { fw_printenv "$1" 2>/dev/null | sed -n "s/^$1=//p"; }
 mtd_dev() { sed -n "s/^\(mtd[0-9]*\): [0-9a-fA-F]* [0-9a-fA-F]* \"$1\"\$/\1/p" /proc/mtd; }
@@ -65,25 +97,61 @@ setenv_rb() { # name value — one variable, read back
 	[ "$(getenv "$1")" = "$2" ] || die 1 "fw_setenv $1 did not take (read back '$(getenv "$1")') — $3"
 	say "  $1 = $2"
 }
+# the first 16 bytes of $1 as hex; a uImage header's ih_size is its last 8 digits
+head16() { hexdump -v -n 16 -e '1/1 "%02x"' "$1" 2>/dev/null || true; }
 
-# ---------------------------------------------------------------- already on the SPS map?
-MP0=$(getenv addmtdparts0); MP1=$(getenv addmtdparts1); K1=$(getenv kernel1_offs)
-if [ "$MP0" = "$SPS_MP0" ] && [ "$MP1" = "$SPS_MP1" ] && [ "$K1" = 0x800000 ]; then
-	if [ "$(mtd_size linux)" = 00740000 ] || [ "$(mtd_size linux)" = 00800000 ]; then
-		say "this stick already runs the SPS map (/proc/mtd: linux $(mtd_size linux)) — flash our image on the web page"
+# the env copies our tools write must be the ones U-Boot reads (install.sh v4.1's check)
+check_fw_env_config() {
+	local envdev n offs d o s rest
+	envdev=/dev/$(mtd_dev uboot_env)
+	[ -r /etc/fw_env.config ] || die 2 "no /etc/fw_env.config — the env layout cannot be checked; refusing"
+	n=0; offs=""
+	while read -r d o s rest; do
+		case "$d" in ""|'#'*) continue ;; esac
+		n=$((n + 1))
+		[ "$d" = "$envdev" ] || die 2 "/etc/fw_env.config names $d, not $envdev (uboot_env) — refusing"
+		[ "$((s))" = $((0x10000)) ] || die 2 "/etc/fw_env.config: env size $s, expected 0x10000 — refusing"
+		offs="$offs $((o))"
+	done < /etc/fw_env.config
+	case "$n:$offs" in "2: 0 $((0x40000))"|"2: $((0x40000)) 0") ;; *) die 2 "/etc/fw_env.config holds $n env cop(ies) at$offs, expected 0x0 and 0x40000 — refusing" ;; esac
+}
+
+# mks_plan NEW_KERNEL — max_kernel_size: how much of a slot U-Boot copies before bootm (hex, with or without 0x).
+# platform.sh check 6's rule, so our first upgrade keeps the value: need = the larger of the kernel to be written and the
+# running slot 0's (the way back); a value in [need, need + 25 %] stays, any other becomes need + 10 %, up to 64 KiB.
+# Without slot 0's uImage header it is only raised. Sets MKS_SET (empty: kept) and MKS_PLAN.
+mks_plan() {
+	local cur mks need lower hdr k0 want slow
+	cur=$(getenv max_kernel_size)
+	mks=${cur#0[xX]}
+	case "$mks" in ""|*[!0-9a-fA-F]*) mks=0 ;; esac
+	mks=$((0x$mks))
+	need=$1
+	lower=0
+	hdr=$(head16 "/dev/$(mtd_dev linux)")
+	case "$hdr" in
+	27051956????????????????????????)
+		k0=$((64 + 0x${hdr#????????????????????????}))
+		if [ "$k0" -gt "$need" ]; then need=$k0; fi
+		lower=1
+		;;
+	esac
+	want=$(( (need + need / 10 + 0xffff) / 0x10000 * 0x10000 ))
+	slow=$(( (need + need / 4 + 0xffff) / 0x10000 * 0x10000 ))
+	MKS_SET=""
+	if [ "$mks" -lt "$need" ]; then MKS_SET=$(printf %x "$want"); fi
+	if [ "$lower" = 1 ] && [ "$mks" -gt "$slow" ]; then MKS_SET=$(printf %x "$want"); fi
+	if [ -n "$MKS_SET" ]; then
+		MKS_PLAN="max_kernel_size ${cur:-<unset>} -> $MKS_SET (the larger kernel is $need B; U-Boot copies kernel + 10 %)"
 	else
-		say "the env already holds the SPS map, the running kernel not yet: reboot, then flash our image on the web page"
+		MKS_PLAN="max_kernel_size $cur kept (fits the larger kernel, $need B)"
 	fi
-	exit 0
-fi
+}
 
-# ---------------------------------------------------------------- the stock map, every variable of it
-# (slot 1's variables may already hold the SPS values: a run interrupted in step 4 is run again; addmtdparts0 goes last)
 case "$(getenv ver)" in *2015.04*) ;; *) die 2 "U-Boot is '$(getenv ver)', not the G-010S-A's 2015.04 — this script is for the Nokia G-010S-A only" ;; esac
-[ "$MP0" = "$NOKIA_MP0" ] || die 2 "addmtdparts0 is not the stock G-010S-A map — refusing (fw_printenv addmtdparts0: '$MP0')"
-[ "$MP1" = "$NOKIA_MP1" ] || [ "$MP1" = "$SPS_MP1" ] || die 2 "addmtdparts1 is not the stock G-010S-A map — refusing (fw_printenv addmtdparts1: '$MP1')"
-case "$K1" in 0x6C0000|0x6c0000|0x800000) ;; *) die 2 "kernel1_offs is '$K1', not the stock 0x6C0000 — refusing" ;; esac
-case "$(getenv kernel0_offs)" in 0xC0000|0xc0000) ;; *) die 2 "kernel0_offs is '$(getenv kernel0_offs)', not 0xC0000 — refusing" ;; esac
+MP0=$(getenv addmtdparts0); MP1=$(getenv addmtdparts1); K1=$(getenv kernel1_offs)
+MP=""; for w in $(cat /proc/cmdline); do case "$w" in mtdparts=*) MP=${w#mtdparts=} ;; esac; done
+BOOTCMD=$(getenv bootcmd | sed 's/  */ /g; s/^ //; s/[ ;]*$//')
 for v in boot_image0 boot_image1 flash_flash; do
 	[ -n "$(getenv "$v")" ] || die 2 "the env has no $v — not the boot chain this script knows; refusing"
 done
@@ -91,8 +159,151 @@ for v in bootlimit altbootcmd upgrade_available bootcount; do
 	[ -z "$(getenv "$v")" ] || die 2 "U-Boot has '$v' (a boot counter this script does not know) — refusing"
 done
 
+# ================================================================ STEP 2: --flash IMAGE
+if [ -n "$IMG" ]; then
+	# ------------------------------------------------------------ the stick: slot 0 on the SPS map
+	if [ "$MP0" != "$SPS_MP0" ] || [ "$MP1" != "$SPS_MP1" ] || [ "$K1" != 0x800000 ]; then
+		if [ "$MP0" = "$NOKIA_MP0" ]; then die 2 "the env holds the stock map: run step 1 first (sh $0), copy the backup off, reboot, then --flash"; fi
+		die 2 "the env holds neither the stock nor the SPS map this script writes — refusing (fw_printenv addmtdparts0: '$MP0')"
+	fi
+	case "$MP" in
+		*"7424k(linux),8192k(image1)"*) ;;
+		*"7424k(image0),8192k(linux)"*) die 2 "this stick runs slot 1 already — a firmware of ours there upgrades on its own web page" ;;
+		*"6144k(linux),6144k(image1)"*) die 2 "the env holds the SPS map, the running kernel not yet: reboot, then run --flash again" ;;
+		*) die 2 "the kernel command line carries no SPS mtdparts= (a RAM boot?) — refusing" ;;
+	esac
+	for p in uboot:00040000 uboot_env:00080000 linux:00740000 image1:00800000; do
+		[ "$(mtd_size "${p%%:*}")" = "${p#*:}" ] || die 2 "/proc/mtd: \"${p%%:*}\" is '$(mtd_size "${p%%:*}")', expected ${p#*:} — refusing"
+	done
+	IMG1=/dev/$(mtd_dev image1)
+	if grep -q "^/dev/mtdblock${IMG1#/dev/mtd} " /proc/mounts; then die 2 "image1 ($IMG1) is mounted — refusing"; fi
+	case "$BOOTCMD" in
+		"run flash_flash"|"run boot_image0") ;;
+		*) die 2 "bootcmd is '$BOOTCMD', not 'run flash_flash' (select_image picks the slot) — refusing; restore it: fw_setenv bootcmd 'run flash_flash'" ;;
+	esac
+	check_fw_env_config
+
+	# ------------------------------------------------------------ the image
+	[ -f "$IMG" ] && [ -r "$IMG" ] || die 2 "no readable image at $IMG"
+	SIZE=$(($(wc -c < "$IMG")))
+	H=$(head16 "$IMG")
+	case "$H" in 27051956????????????????????????) ;; *) die 2 "$IMG does not start with a uImage — not our ...-erofs-sysupgrade.bin" ;; esac
+	KSPAN=$((64 + 0x${H#????????????????????????}))
+	# fwtool trailers from the end: 16 bytes (magic FWx0, crc32, type, pad, size of the chunk with its trailer)
+	LEN=$SIZE; META=""; i=0
+	while [ "$i" -lt 4 ] && [ "$LEN" -gt 16 ]; do
+		T=$(hexdump -v -s $((LEN - 16)) -n 16 -e '1/1 "%02x"' "$IMG")
+		case "$T" in 46577830????????????????????????) ;; *) break ;; esac
+		TS=$((0x${T#????????????????????????}))
+		[ "$TS" -gt 16 ] && [ "$TS" -le "$LEN" ] || die 2 "$IMG: a broken fwtool trailer (chunk size $TS) — refusing"
+		TT=${T#????????????????}; TT=${TT%??????????????}
+		if [ "$TT" = 01 ]; then META=$(head -c $((LEN - 16)) "$IMG" | tail -c $((TS - 16)) | tr -d '\000'); fi
+		LEN=$((LEN - TS))
+		i=$((i + 1))
+	done
+	case "$META" in
+		*'"lantiq,falcon-sfp"'*) ;;
+		"") die 2 "$IMG carries no OpenWrt metadata — not our ...-erofs-sysupgrade.bin" ;;
+		*) die 2 "$IMG is not built for lantiq,falcon-sfp (its metadata: $(echo "$META" | sed -n 's/.*"supported_devices":\[\([^]]*\)\].*/\1/p'))" ;;
+	esac
+	[ "$LEN" -gt "$KSPAN" ] || die 2 "$IMG: the kernel ($KSPAN B) leaves no root file system — refusing"
+	[ "$LEN" -le $((0x800000)) ] || die 2 "$IMG: $LEN B does not fit image1 (8192 KiB) — refusing"
+	NAME=$(dd if="$IMG" bs=32 skip=1 count=1 2>/dev/null | tr -d '\000')
+	SUM=$(head -c "$LEN" "$IMG" | md5sum | cut -d' ' -f1)
+	SHA=""
+	if command -v sha256sum >/dev/null 2>&1; then SHA=$(sha256sum "$IMG" | cut -d' ' -f1); fi
+	mks_plan "$KSPAN"
+
+	say "running slot 0 (0xC0000) on the SPS map; $(getenv ver)"
+	say "env now: bootcmd='$BOOTCMD' committed_image=$(getenv committed_image) next_active=$(getenv next_active) image0_is_valid=$(getenv image0_is_valid) image1_is_valid=$(getenv image1_is_valid) max_kernel_size=$(getenv max_kernel_size)"
+	say "image: $IMG — '$NAME', kernel $KSPAN B, $LEN B to write (of $SIZE; the metadata stays out)"
+	if [ -n "$SHA" ]; then say "  sha256 $SHA — compare it with the build's sha256sums"; fi
+	say "will: stop the old firmware's own reboots · write and verify image1 ($IMG1) · then start slot 1:"
+	say "  $MKS_PLAN"
+	say "  image1_is_valid 1 · committed_image 1 · next_active 1"
+
+	# ------------------------------------------------------------ 2. ri / sfp / ribackup, once more, before image1 covers them
+	if [ ! -s "$BACKUP/ri.bin" ] || [ ! -s "$BACKUP/sfp.bin" ] || [ ! -s "$BACKUP/ribackup.bin" ]; then
+		if [ "$DRY" = 1 ]; then say "DRY RUN — nothing written (a run saves ri/sfp/ribackup to $BACKUP first and stops)"; exit 0; fi
+		mkdir -p "$BACKUP"
+		b=$TAIL_BLOCK
+		for p in ri sfp ribackup; do
+			dd if="$IMG1" of="$BACKUP/$p.bin" bs=65536 skip=$b count=1 2>/dev/null || die 2 "backup of $p failed — nothing written"
+			b=$((b + 1))
+		done
+		fw_printenv > "$BACKUP/fw_printenv.txt" 2>/dev/null || true
+		( cd "$BACKUP" && md5sum ri.bin sfp.bin ribackup.bin > MD5SUMS )
+		say "saved $BACKUP (ri.bin sfp.bin ribackup.bin from image1's tail; fw_printenv.txt holds your GPON serial/password — keep it private)"
+		say "NOTHING WRITTEN YET. Copy it off (scp -O 'root@<stick-ip>:$BACKUP/*' .) — or skip this if you kept step 1's copy —"
+		say "then run the same command again: sh $0 --flash $IMG"
+		exit 0
+	fi
+	if [ "$DRY" = 1 ]; then say "DRY RUN — nothing written"; exit 0; fi
+
+	# ------------------------------------------------------------ 3. what reboots the old firmware on its own
+	for s in monitor monitomcid; do
+		if [ -x "/etc/init.d/$s" ]; then
+			/etc/init.d/$s stop >/dev/null 2>&1 || true
+			say "stopped /etc/init.d/$s"
+		fi
+	done
+	if command -v onu >/dev/null 2>&1 && onu gtc_watchdog_set 0 >/dev/null 2>&1; then
+		say "onu: GTC watchdog off (a stick without fibre would reboot itself in O1)"
+	else
+		say "WARNING: could not turn the onu GTC watchdog off; if the stick reboots during the write, slot 0 still starts: run this again"
+	fi
+
+	# ------------------------------------------------------------ 4. write, read back
+	STATE="nothing in the env changed: slot 0 still starts; run this again"
+	say "writing image1 ($IMG1): erasing all 8192k, then $LEN B — about a minute ..."
+	head -c "$LEN" "$IMG" | mtd -e image1 write - image1 || die 1 "mtd write image1 failed — $STATE"
+	GOT=$(head -c "$LEN" "$IMG1" | md5sum | cut -d' ' -f1)
+	[ "$GOT" = "$SUM" ] || die 1 "image1 reads back $GOT, not $SUM — $STATE"
+	say "image1 verified (md5 $SUM)"
+
+	# ------------------------------------------------------------ 5. start slot 1
+	# max_kernel_size first: it already covers slot 0's kernel. Then committed_image before next_active: committed 1 with
+	# next_active 0 boots slot 0 once more and select_image moves both to 1; every state boots a verified slot.
+	STATE="image1 is written and verified; U-Boot may start either slot. Run this again to finish"
+	if [ -n "$MKS_SET" ]; then setenv_rb max_kernel_size "$MKS_SET" "$STATE"; fi
+	if [ "$BOOTCMD" = "run boot_image0" ]; then setenv_rb bootcmd 'run flash_flash' "$STATE"; fi
+	setenv_rb image1_is_valid 1 "$STATE"
+	setenv_rb committed_image 1 "$STATE"
+	setenv_rb next_active 1 "$STATE"
+
+	cat <<EOF
+[$ME] ==================================================================
+[$ME] DONE: image1 holds our firmware, verified; U-Boot starts it at the next boot.
+[$ME]   1. reboot
+[$ME]   2. our firmware runs from slot 1 (/proc/mtd: image0 00740000, linux 00800000); slot 0 keeps the old one
+[$ME]   3. later upgrades: our own web page (it writes the other slot, then switches)
+[$ME] If slot 1 does not boot, in U-Boot (serial):
+[$ME]   setenv committed_image 0; setenv next_active 0; saveenv; reset
+[$ME] ==================================================================
+EOF
+	exit 0
+fi
+
+# ================================================================ STEP 1: the SPS map
+# ---------------------------------------------------------------- already on the SPS map?
+if [ "$MP0" = "$SPS_MP0" ] && [ "$MP1" = "$SPS_MP1" ] && [ "$K1" = 0x800000 ]; then
+	if [ "$(mtd_size linux)" = 00740000 ] || [ "$(mtd_size linux)" = 00800000 ]; then
+		say "this stick already runs the SPS map (/proc/mtd: linux $(mtd_size linux)) — step 2: sh $0 --flash /tmp/<our>-erofs-sysupgrade.bin"
+		say "(a stick that already runs our firmware upgrades on its own web page instead)"
+	else
+		say "the env already holds the SPS map, the running kernel not yet: reboot, then step 2: sh $0 --flash /tmp/<our>-erofs-sysupgrade.bin"
+	fi
+	exit 0
+fi
+
+# ---------------------------------------------------------------- the stock map, every variable of it
+# (slot 1's variables may already hold the SPS values: a run interrupted in step 4 is run again; addmtdparts0 goes last)
+[ "$MP0" = "$NOKIA_MP0" ] || die 2 "addmtdparts0 is not the stock G-010S-A map — refusing (fw_printenv addmtdparts0: '$MP0')"
+[ "$MP1" = "$NOKIA_MP1" ] || [ "$MP1" = "$SPS_MP1" ] || die 2 "addmtdparts1 is not the stock G-010S-A map — refusing (fw_printenv addmtdparts1: '$MP1')"
+case "$K1" in 0x6C0000|0x6c0000|0x800000) ;; *) die 2 "kernel1_offs is '$K1', not the stock 0x6C0000 — refusing" ;; esac
+case "$(getenv kernel0_offs)" in 0xC0000|0xc0000) ;; *) die 2 "kernel0_offs is '$(getenv kernel0_offs)', not 0xC0000 — refusing" ;; esac
+
 # the running slot, as U-Boot told the kernel: slot 0 is the one whose offset both maps share
-MP=""; for w in $(cat /proc/cmdline); do case "$w" in mtdparts=*) MP=${w#mtdparts=} ;; esac; done
 case "$MP" in
 	*"6144k(linux),6144k(image1)"*) ;;
 	*"6144k(image0),6144k(linux)"*) die 2 "this firmware runs from slot 1 (0x6C0000), which the SPS map moves. Start slot 0 first: fw_setenv committed_image 0 ; fw_setenv next_active 0 ; reboot — then run this again (slot 0 must hold a firmware that boots)" ;;
@@ -103,29 +314,15 @@ for p in uboot:00040000 uboot_env:00080000 linux:00600000 image1:00600000 ri:000
 done
 IMG1=/dev/$(mtd_dev image1)
 if grep -q "^/dev/mtdblock${IMG1#/dev/mtd} " /proc/mounts; then die 2 "image1 ($IMG1) is mounted — refusing"; fi
-
-# the env copies our tools write must be the ones U-Boot reads (install.sh v4.1's check)
-ENVDEV=/dev/$(mtd_dev uboot_env)
-[ -r /etc/fw_env.config ] || die 2 "no /etc/fw_env.config — the env layout cannot be checked; refusing"
-N=0; OFFS=""
-while read -r d o s rest; do
-	case "$d" in ""|'#'*) continue ;; esac
-	N=$((N + 1))
-	[ "$d" = "$ENVDEV" ] || die 2 "/etc/fw_env.config names $d, not $ENVDEV (uboot_env) — refusing"
-	[ "$((s))" = $((0x10000)) ] || die 2 "/etc/fw_env.config: env size $s, expected 0x10000 — refusing"
-	OFFS="$OFFS $((o))"
-done < /etc/fw_env.config
-case "$N:$OFFS" in "2: 0 $((0x40000))"|"2: $((0x40000)) 0") ;; *) die 2 "/etc/fw_env.config holds $N env cop(ies) at$OFFS, expected 0x0 and 0x40000 — refusing" ;; esac
+check_fw_env_config
 
 # ---------------------------------------------------------------- the plan
-MKS=$(getenv max_kernel_size); MKS=${MKS#0[xX]}
-case "$MKS" in ""|*[!0-9a-fA-F]*) MKS=0 ;; esac
-NEED_MKS=0; if [ $((0x$MKS)) -lt $((0x$MKS_MIN)) ]; then NEED_MKS=1; fi
-BOOTCMD=$(getenv bootcmd | sed 's/  */ /g; s/^ //; s/[ ;]*$//')
-say "running slot 0 (0xC0000) on the stock map; U-Boot $(getenv ver)"
+mks_plan "$OUR_KERNEL"
+say "running slot 0 (0xC0000) on the stock map; $(getenv ver)"
 say "env now: bootcmd='$BOOTCMD' committed_image=$(getenv committed_image) next_active=$(getenv next_active) image0_is_valid=$(getenv image0_is_valid) image1_is_valid=$(getenv image1_is_valid) max_kernel_size=$(getenv max_kernel_size)"
 say "will: back up ri/sfp/ribackup to $BACKUP · start slot 0 for good · erase the stock image1 ($IMG1) · move to the SPS map:"
 say "  image0 0xC0000 7424k · image1 0x800000 8192k (configfs, logfs, ri, sfp, ribackup leave the map)"
+say "  $MKS_PLAN"
 if [ "$DRY" = 1 ]; then say "DRY RUN — nothing written"; exit 0; fi
 
 # ---------------------------------------------------------------- 1. backup
@@ -144,7 +341,7 @@ setenv_rb image0_is_valid 1 "$STATE"
 setenv_rb committed_image 0 "$STATE"
 setenv_rb next_active 0 "$STATE"
 setenv_rb image1_is_valid 0 "$STATE"
-if [ "$NEED_MKS" = 1 ]; then setenv_rb max_kernel_size "$MKS_MIN" "$STATE"; fi
+if [ -n "$MKS_SET" ]; then setenv_rb max_kernel_size "$MKS_SET" "$STATE"; fi
 
 # ---------------------------------------------------------------- 3. erase the stock image1
 STATE="the stick still boots slot 0 on the stock map; run this script again"
@@ -163,6 +360,8 @@ cat <<EOF
 [$ME]   1. copy the backup off now (/tmp is lost at the reboot):  scp -O 'root@<stick-ip>:$BACKUP/*' .
 [$ME]   2. reboot
 [$ME]   3. check: grep -E 'linux|image1' /proc/mtd   ->  linux 00740000, image1 00800000
-[$ME]   4. flash our ...-erofs-sysupgrade.bin on the web page (System > Backup / Flash Firmware)
+[$ME]   4. copy our ...-erofs-sysupgrade.bin to /tmp and run step 2:
+[$ME]        sh $0 --flash /tmp/<our>-erofs-sysupgrade.bin
+[$ME]      NOT the old firmware's web upgrade: it switches to slot 1 before it writes it
 [$ME] ==================================================================
 EOF
