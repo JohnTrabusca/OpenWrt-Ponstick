@@ -623,9 +623,21 @@ static void map_json(strbuf *sb)
 	if (F.lay.kind) {
 		P[2].off = FM_SLOT0_OFF, P[2].size = fm_slot_size(&F.lay, 0), np = 3;
 		if (F.lay.kind == FM_L_TWO) P[3].off = F.lay.b, P[3].size = fm_slot_size(&F.lay, 1), np = 4;
+	} else {
+		/* a layout this tool does not know (a hand-edited bootcmd, 2026-11-11): the kernel's own slot partitions, by offset, as
+		 * backup_parts() takes them — the page then still shows the slots, and only the size change stays refused */
+		for (u32 i = 0; i < F.nm; i++) {
+			const struct mtd_row *r = &F.m[i];
+			if (r->offset < (s64)FM_SLOT0_OFF) continue;
+			if (!str_eq(r->name, "linux") && !str_eq(r->name, "image0") && !str_eq(r->name, "image1")) continue;
+			u32 k = r->offset == FM_SLOT0_OFF ? 2 : 3;
+			if (!P[k].size) P[k].off = (u32)r->offset, P[k].size = r->size;
+		}
+		np = 4;
 	}
-	for (u32 i = 0; i < np; i++) {
-		if (i) sb_putc(sb, ',');
+	for (u32 i = 0, done = 0; i < np; i++) {
+		if (!P[i].size) continue;
+		if (done++) sb_putc(sb, ',');
 		sb_puts(sb, "{\"name\":");
 		omng_json_str(sb, P[i].name);
 		sb_printf(sb, ",\"offset\":%u,\"size\":%u,\"mtd\":", P[i].off, P[i].size);

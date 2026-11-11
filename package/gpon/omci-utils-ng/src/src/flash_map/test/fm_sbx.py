@@ -397,6 +397,11 @@ def g_show(a):
     m = (u.doc(out) or {}).get("map")
     check("show.unsupported", m and m["layout"]["kind"] == "unsupported" and m["layout"]["why"] == "addmtdparts1" and
           "layout_unsupported" in [r["code"] for r in m["refused"]["copy"]], m and m["layout"])
+    # the slots still listed, from the kernel's own table (2026-11-11: a hand-edited bootcmd left U-Boot and env only)
+    ps = (m or {}).get("partitions") or []
+    check("show.unsupported.slots", [p["name"] for p in ps] == ["uboot", "uboot_env", "image0", "image1"] and
+          (ps[2]["offset"], ps[2]["size"], ps[2]["mtd"], ps[2]["running"]) == (0xC0000, 0x740000, 2, True) and
+          (ps[3]["offset"], ps[3]["size"]) == (0x800000, 0x800000) and ps[3]["mtd"] is not None, ps)
 
 
 def copy_ok(u, before, src, dst, dst_size, archive, name):
