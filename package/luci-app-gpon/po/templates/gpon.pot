@@ -6047,6 +6047,10 @@ msgstr ""
 msgid "Other (%s)"
 msgstr ""
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:610
+msgid "Other VLANs pass unchanged."
+msgstr ""
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:635
 msgid "Other pages own these: change them there."
 msgstr ""

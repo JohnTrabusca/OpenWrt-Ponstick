@@ -6587,6 +6587,10 @@ msgstr "原值：%s"
 msgid "Other (%s)"
 msgstr "其他（%s）"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:610
+msgid "Other VLANs pass unchanged."
+msgstr "其他 VLAN 原样通过。"
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:635
 msgid "Other pages own these: change them there."
 msgstr "这些由其他页面管理：请在那里修改。"

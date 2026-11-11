@@ -352,6 +352,17 @@ function sideVids(svc, key) {
 	return out;
 }
 
+/* a service's two sides as the lane names them: { r, o, rest }. A local VLAN translation on a service the OLT passes at any VLAN
+ * (tvlan 6:47 beside the OLT's any→any row) gives both sides a VLAN AND "any"; "any VLAN" then hid the pair the owner set
+ * (2026-11-11), so the pair is named and rest says the other VLANs still pass. "any" on one side only (the OLT sets one VLAN
+ * whatever the router sends) stays as it is */
+function laneSides(svc) {
+	const r = sideVids(svc, 'router_vid'), o = sideVids(svc, 'olt_vid');
+	const both = r.length > 1 && o.length > 1 && r.indexOf('any') >= 0 && o.indexOf('any') >= 0;
+	const no = function(x) { return x !== 'any'; };
+	return both ? { r: r.filter(no), o: o.filter(no), rest: true } : { r: r, o: o, rest: false };
+}
+
 function sideText(v) {
 	if (!v.length)
 		return '?';
@@ -536,7 +547,7 @@ function serviceLanes(map, o) {
 	let tone = 0;
 	const lanes = svcs.map(function(svc) {
 		const kind = (svc.mc || svc.role === 'multicast') ? 'tv' : 'other';
-		const r = sideVids(svc, 'router_vid'), ov = sideVids(svc, 'olt_vid');
+		const sides = laneSides(svc), r = sides.r, ov = sides.o;
 		/* a TV lane runs downstream: the operator's VLAN taken off is "− tag" there, not the upstream "+ tag" (W1140 O4) */
 		const op0 = laneOp(r, ov);
 		const op = (kind === 'tv') ? ((op0 === 'add') ? 'remove' : (op0 === 'remove') ? 'add' : op0) : op0;
@@ -595,7 +606,8 @@ function serviceLanes(map, o) {
 		const why = cut ? why0.text : null;
 		return { id: String(svc.id), members: [ String(svc.id) ], kind: kind, tone: (kind === 'other') ? (tone++ % 3) : 0,
 			title: title, name: title, left: sideText(ov), right: cut ? '' : sideText(r), mid: cut ? _('not delivered') : vlanOp(op), op: op,
-			dir: (kind === 'tv') ? 'down' : 'both', text: laneSentence(kind, r, ov, op), status: st, tip: tip, gems: gems,
+			dir: (kind === 'tv') ? 'down' : 'both', status: st, tip: tip, gems: gems,
+			text: laneSentence(kind, r, ov, op) + (sides.rest ? ' ' + _('Other VLANs pass unchanged.') : ''),
 			cut: cut, plan: plan, planHl: !!(bind && !bind.present), decision: decision, why: why };
 	});
 	const spec = {
@@ -1987,6 +1999,7 @@ return baseclass.extend({
 	laneFlow: laneFlow,
 	vidKey: vidKey,
 	vlanText: sideText,
+	laneSides: laneSides,
 	laneLayout: laneLayout,
 	wrap: wrap,
 	render: render,

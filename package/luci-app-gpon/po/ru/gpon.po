@@ -7018,6 +7018,10 @@ msgstr "Исходное: %s"
 msgid "Other (%s)"
 msgstr "Другой (%s)"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:610
+msgid "Other VLANs pass unchanged."
+msgstr "Остальные VLAN проходят без изменений."
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:635
 msgid "Other pages own these: change them there."
 msgstr "Ими управляют другие страницы: меняйте их там."

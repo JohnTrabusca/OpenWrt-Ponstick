@@ -1389,9 +1389,11 @@ return view.extend({
 		svcs.forEach(function(sv) {
 			if (!sv || sv.mc || sv.role === 'multicast' || sv.role === 'broadcast' || sv.delivered !== 'yes')
 				return;
+			/* a local translation beside the OLT's pass-through names its own VLAN, not "any" (gsvg.laneSides, 2026-11-11) */
+			const rest = gsvg.laneSides(sv).rest;
 			(Array.isArray(sv.us) ? sv.us : []).forEach(function(r) {
 				const k = gsvg.vidKey(r ? r.router_vid : null);
-				if (k != null && wan.indexOf(k) < 0)
+				if (k != null && !(rest && k === 'any') && wan.indexOf(k) < 0)
 					wan.push(k);
 			});
 		});
