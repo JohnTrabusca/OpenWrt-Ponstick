@@ -743,6 +743,10 @@ function el(tag, attrs, kids) {
 	for (const k in (attrs || {}))
 		if (attrs[k] != null)
 			e.setAttribute(k, attrs[k]);
+	/* a rounded box follows the theme's rounding as the pages' CSS does (footstrap --fs-radius-base, default 12): the CSS rx
+	 * property wins over the attribute, which stays for a browser without it; under another theme the 12px fallback keeps it */
+	if (tag === 'rect' && attrs && +attrs.rx > 0)
+		e.style.setProperty('rx', 'calc(var(--fs-radius-base, 12px) * ' + (+attrs.rx) + ' / 12)');
 	(kids || []).forEach(function(c) {
 		if (c != null)
 			e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
