@@ -107,12 +107,6 @@ struct cu_tokens { u32 n; const char *t[CU_MAXTOK]; u16 len[CU_MAXTOK]; };
 bool cu_token_ok(const char *t, u32 len);          /* 1+ bytes of [A-Za-z0-9_.,:=/+-] */
 bool cu_parse_flashargs(const char *v, struct cu_tokens *out);   /* false: not the template (out.n = 0) */
 bool cu_parse_addmisc(const char *v, struct cu_tokens *out);
-/* flashargs with the kernel console as the TTL console switch wants it (gpon.onu.asc, cmd_switch_asc: U-Boot's asc0 and the kernel's
- * console= go on and off together, 2026-11-11): on = console=ttyLTQ0,<baud> first (the page's place for it), every other
- * console=ttyLTQ0 token dropped; off = every console=ttyLTQ0 token dropped; the other tokens as they were. baud: U-Boot's
- * baudrate, digits only (else 115200). false: v is not the template (a hand-written flashargs is not touched) or out is too
- * small; *changed tells whether out differs from v */
-bool cu_flashargs_console(const char *v, bool on, const char *baud, char *out, u32 cap, bool *changed);
 int cu_parse_boot(const char *v, int slot, bool *retry);  /* -1 not the template · 0 without addip · 1 with addip;
 							   * *retry (may be NULL) = the RUN_STD half is there */
 bool cu_token_managed(const char *t, u32 len);

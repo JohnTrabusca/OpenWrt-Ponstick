@@ -240,43 +240,6 @@ static void slotimg(char *rest)
 }
 
 /* ---------------------------------------------------------------------------------------------- /proc/mtd */
-/* the TTL console switch's kernel half (cmd_switch_asc): console=ttyLTQ0,<baud> on (first) / off, the other tokens kept */
-static void test_flashargs_console(void)
-{
-	static const struct { const char *in; bool on; const char *baud; bool ok; const char *out; bool chg; } V[] = {
-		/* a G-010S-A's stock flashargs: no console= -> on adds it first */
-		{ "setenv bootargs rootfstype=squashfs,jffs2", true, "115200", true, "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2", true },
-		{ "setenv bootargs rootfstype=squashfs,jffs2", false, "115200", true, "setenv bootargs rootfstype=squashfs,jffs2", false },
-		/* the MA5671A's: already on -> unchanged; off -> dropped */
-		{ "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2", true, "115200", true,
-		  "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2", false },
-		{ "setenv bootargs console=ttyLTQ0,115200 rootfstype=squashfs,jffs2", false, "115200", true, "setenv bootargs rootfstype=squashfs,jffs2", true },
-		/* the speed follows U-Boot's baudrate; a console elsewhere in the list moves first, a second one goes */
-		{ "setenv bootargs maxvpes=1 console=ttyLTQ0,9600 maxtcs=1 console=ttyLTQ0,115200", true, "57600", true,
-		  "setenv bootargs console=ttyLTQ0,57600 maxvpes=1 maxtcs=1", true },
-		/* no or a bad baudrate: 115200 */
-		{ "setenv bootargs", true, "", true, "setenv bootargs console=ttyLTQ0,115200", true },
-		{ "setenv bootargs", true, "115200;reset", true, "setenv bootargs console=ttyLTQ0,115200", true },
-		{ "setenv bootargs", false, NULL, true, "setenv bootargs", false },
-		/* not the template (a hand-written flashargs, none, two spaces): not touched */
-		{ "setenv bootargs ${extra} console=ttyLTQ0,115200", false, "115200", false, NULL, false },
-		{ "setenv bootargs  rootfstype=squashfs,jffs2", true, "115200", false, NULL, false },
-		{ "", true, "115200", false, NULL, false },
-		{ NULL, true, "115200", false, NULL, false },
-	};
-	char out[256];
-	g_case = "flashargs_console";
-	for (u32 i = 0; i < sizeof V / sizeof V[0]; i++) {
-		bool chg = !V[i].chg;
-		bool ok = cu_flashargs_console(V[i].in, V[i].on, V[i].baud, out, sizeof out, &chg);
-		CHECK(ok == V[i].ok, "#%u: rc %d, want %d", i, ok, V[i].ok);
-		if (ok && V[i].ok)
-			CHECK(str_eq(out, V[i].out) && chg == V[i].chg, "#%u: '%s' changed %d, want '%s' %d", i, out, chg, V[i].out, V[i].chg);
-	}
-	/* too small an output: refused, never cut */
-	CHECK(!cu_flashargs_console("setenv bootargs rootfstype=squashfs,jffs2", true, "115200", out, 30, NULL), "a 30-byte output is refused");
-}
-
 static void test_proc_mtd(void)
 {
 	g_case = "proc_mtd";
@@ -587,7 +550,6 @@ int main(int argc, char **argv
 	g_case = "knowngood";
 	CHECK(knowngood == CU_KNOWN_GOOD_LEN, "the vectors' known_good_len %u != CU_KNOWN_GOOD_LEN %u", knowngood, CU_KNOWN_GOOD_LEN);
 	test_proc_mtd();
-	test_flashargs_console();
 	/* an empty or truncated input must not read as a pass */
 	g_case = "input";
 	CHECK(ncase >= 40 && nbatch >= 5 && nallow >= 20 && nbase == 2 && nimg >= 10 && nsf >= 10,

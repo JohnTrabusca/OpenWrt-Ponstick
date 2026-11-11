@@ -741,54 +741,24 @@ static int cmd_switch_image(void)
 	return 0;
 }
 
-/* The TTL console is ONE setting with two halves in the env: U-Boot's asc0 (the pins are the UART) and the kernel's
- * console=ttyLTQ0 in flashargs (it prints there). The 19.07 firmware wrote asc0 alone — its kernel appended console= itself
- * (CONFIG_CMDLINE); ours does not, so a G-010S-A's stock flashargs (no console=) left the switch on and the kernel silent
- * (2026-11-11). console_follow puts the kernel's half in step with `on` (cu_flashargs_console: a hand-written flashargs is left
- * alone); it adds the name / value to the batch (n, v at *k) and logs why. */
-static void console_follow(bool on, const char **n, const char **v, u32 *k, char *nf, u32 cap)
-{
-	char fa[CO_V], br[CO_V];
-	bool chg = false;
-	co_env_get("flashargs", fa, sizeof fa);
-	co_env_get("baudrate", br, sizeof br);
-	if (!cu_flashargs_console(fa, on, br, nf, cap, &chg) || !chg)
-		return;
-	co_log(on ? "The kernel console follows the TTL console to the pins (console=ttyLTQ0), reboot required ..."
-		  : "The kernel console leaves the TTL pins with the TTL console (console=ttyLTQ0 removed), reboot required ...");
-	n[*k] = "flashargs", v[(*k)++] = nf;
-}
-
-/* Save & Apply: the switch (gpon.onu.asc) into the env — asc0 (the G-010S-A's off is 3, as the 19.07 firmware wrote it) and the
- * kernel's half, in ONE write */
 static void cmd_switch_asc(void)
 {
-	char ae[CO_V], asc[CO_V], nf[CO_V];
-	const char *n[2], *v[2];
-	u32 k = 0;
-	bool on;
+	char ae[CO_V], asc[CO_V];
 	co_env_get("asc0", ae, sizeof ae);
 	co_uci_get("gpon.onu.asc", asc, sizeof asc);
-	on = str_eq(asc, "1");
-	if (!str_eq(ae, "0") && on) {
+	if (!str_eq(ae, "0") && str_eq(asc, "1")) {
 		co_log("Enabling TTL console, reboot required ...");
-		n[k] = "asc0", v[k++] = "0";
+		set_env1("asc0", "0");
 	}
-	if (str_eq(ae, "0") && !on) {
+	if (str_eq(ae, "0") && !str_eq(asc, "1")) {
 		co_log("Disabling TTL console, reboot required ...");
-		n[k] = "asc0", v[k++] = is_nokia_device() ? "3" : "1";
+		set_env1("asc0", is_nokia_device() ? "3" : "1");
 	}
-	console_follow(on, n, v, &k, nf, sizeof nf);
-	if (k)
-		co_env_set(n, v, k);
 }
 
-/* the boot: U-Boot's setting wins (the user's 19.07 design) — the switch follows asc0, and so does the kernel's half */
 static void cmd_init_asc(void)
 {
-	char ae[CO_V], asc[CO_V], nf[CO_V];
-	const char *n[1], *v[1];
-	u32 k = 0;
+	char ae[CO_V], asc[CO_V];
 	co_env_get("asc0", ae, sizeof ae);
 	co_uci_get("gpon.onu.asc", asc, sizeof asc);
 	if (str_eq(ae, "0") && !str_eq(asc, "1")) {
@@ -801,9 +771,6 @@ static void cmd_init_asc(void)
 		co_uci_delete("gpon.onu.asc");
 		co_uci_commit("gpon.onu.asc");
 	}
-	console_follow(str_eq(ae, "0"), n, v, &k, nf, sizeof nf);
-	if (k)
-		co_env_set(n, v, k);
 }
 
 /* ========================================================================== rx_los / rx loss / reboot */

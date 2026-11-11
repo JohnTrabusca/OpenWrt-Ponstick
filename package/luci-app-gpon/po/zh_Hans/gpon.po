@@ -11722,11 +11722,17 @@ msgstr "TTL 控制台已开启，但内核未使用它"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
 msgid ""
-"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\n"
-"It switches U-Boot's console (asc0 in the U-Boot environment) and the kernel's (console=ttyLTQ0 on its command line) together: written on Save & Apply, in use from the next boot. At every boot U-Boot's setting wins: this switch and the kernel's console follow asc0. Off frees the pins for the host. The Boot loader page shows the kernel's half."
+"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some "
+"hosts read those pins as TX_FAULT. It is stored in the U-Boot environment "
+"(asc0), which U-Boot reads when the module boots, so it applies only after a "
+"reboot. On this firmware Linux keeps the serial console on whatever this "
+"says: the stock firmware also switched the pins off while running, this one "
+"keeps them as the recovery console."
 msgstr ""
-"模块的串口控制台（SFP 金手指上的 3.3 V TTL UART）。部分主机会把这些引脚识别为 TX_FAULT。\n"
-"此开关同时控制 U-Boot 的控制台（uboot_env 中的 asc0）和内核的控制台（内核命令行中的 console=ttyLTQ0）：保存并应用时写入，下次启动生效。每次开机以 U-Boot 的设置为准：此开关和内核控制台都跟随 asc0。关闭后引脚交还给主机。引导程序页面显示的是其中内核的部分。"
+"模块的串口控制台（SFP 金手指上的 3.3 V TTL UART）。部分主机会把这些引脚识别"
+"为 TX_FAULT。该设置保存在 uboot_env（asc0）中，U-Boot 在模块启动时读取，所以"
+"重启后才生效。本固件中，无论这里怎么设置，Linux 都保留串口控制台：原版固件在"
+"运行时也会关闭这些引脚，本固件则保留它们，作为恢复控制台。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial console speed changes"

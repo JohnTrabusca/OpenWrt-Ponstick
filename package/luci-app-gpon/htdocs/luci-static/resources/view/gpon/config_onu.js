@@ -970,7 +970,7 @@ return view.extend({
 		/* Q5: text made truthful only. config_onu writes env asc0, which U-Boot reads at boot; stock's runtime pad remux
 		 * (load_ocal.sh) is omitted on this image on purpose (the bench's recovery console), so Linux ignores it. */
 		o = s.taboption('advanced', form.Flag, 'asc', _('Serial Console (ASC0)'), _('Warning: the console pins can trigger TX_FAULT on some hosts. Boot-time setting: U-Boot reads it when the module starts.'));
-		T(o, _('The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt switches U-Boot\'s console (asc0 in the U-Boot environment) and the kernel\'s (console=ttyLTQ0 on its command line) together: written on Save & Apply, in use from the next boot. At every boot U-Boot\'s setting wins: this switch and the kernel\'s console follow asc0. Off frees the pins for the host. The Boot loader page shows the kernel\'s half.'));
+		T(o, _('The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0), which U-Boot reads when the module boots, so it applies only after a reboot. On this firmware Linux keeps the serial console on whatever this says: the stock firmware also switched the pins off while running, this one keeps them as the recovery console.'));
 
 		/* sfp_eeprom.default.allow_host_boot_env (omci-utils-ng sfp_i2c, DECISIONS.md D6): 1/true/on/yes = allowed */
 		o = s.taboption('advanced', form.Flag, 'allow_host_boot_env', _('Host May Change Boot Settings'), (eff('sfp_eeprom.default.allow_host_boot_env') === 'live')

@@ -12512,11 +12512,19 @@ msgstr "Konsol bersiri hidup, tetapi kernel tidak menggunakannya"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
 msgid ""
-"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\n"
-"It switches U-Boot's console (asc0 in the U-Boot environment) and the kernel's (console=ttyLTQ0 on its command line) together: written on Save & Apply, in use from the next boot. At every boot U-Boot's setting wins: this switch and the kernel's console follow asc0. Off frees the pins for the host. The Boot loader page shows the kernel's half."
+"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some "
+"hosts read those pins as TX_FAULT. It is stored in the U-Boot environment "
+"(asc0), which U-Boot reads when the module boots, so it applies only after a "
+"reboot. On this firmware Linux keeps the serial console on whatever this "
+"says: the stock firmware also switched the pins off while running, this one "
+"keeps them as the recovery console."
 msgstr ""
-"Konsol bersiri modul (UART TTL 3.3 V pada pin tepi SFP). Sesetengah hos membaca pin itu sebagai TX_FAULT.\n"
-"Ia menghidupkan dan mematikan konsol U-Boot (asc0 dalam persekitaran U-Boot) dan konsol kernel (console=ttyLTQ0 pada baris perintahnya) bersama-sama: ditulis semasa Simpan & Guna, digunakan dari but seterusnya. Pada setiap but tetapan U-Boot diutamakan: suis ini dan konsol kernel mengikut asc0. Mati membebaskan pin untuk hos. Halaman pemuat but menunjukkan bahagian kernel."
+"Konsol bersiri modul (UART TTL 3.3 V pada pin tepi SFP). Sesetengah hos "
+"membaca pin itu sebagai TX_FAULT. Ia disimpan dalam persekitaran U-Boot "
+"(asc0), yang dibaca U-Boot semasa modul but, jadi ia berkesan hanya selepas "
+"but semula. Pada perisian tegar ini Linux mengekalkan konsol bersiri "
+"mengikut tetapan ini: perisian tegar stok turut mematikan pin itu semasa "
+"berjalan, yang ini mengekalkannya sebagai konsol pemulihan."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial console speed changes"
