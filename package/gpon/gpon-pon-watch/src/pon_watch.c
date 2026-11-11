@@ -5641,6 +5641,9 @@ static const char *const BUILD_CMDS[][3] = {
 		   0x3800000, 64 KiB: console-ramoops-0, plus dmesg-ramoops-N after an oops/panic) — empty after a power-up */
 		{ "previous boot's kept kernel log (/sys/fs/pstore)",
 		  "for f in /sys/fs/pstore/*; do [ -f \"$f\" ] && { echo \"-- $f\"; cat \"$f\"; }; done 2>/dev/null; true", "" },
+		/* 2026-11-11: the last upgrade's messages, as /etc/init.d/sysupgrade_log saved them from pstore at the boot after it */
+		{ "last sysupgrade log (/etc/sysupgrade.log)",
+		  "cat /etc/sysupgrade.log 2>/dev/null || echo '(none: no upgrade was logged on this slot)'", "" },
 		/* r632 (user 2026-10-08: "the logger should log the NOR chip so that we know what we are dealing with"): the part spi-nor
 		   probed (name, maker, JEDEC id) and its SFDP table — what the chip says it can do (fast/dual/quad reads, its quad-enable
 		   method) — and how the kernel reads it, through the GPON driver's register reader (never /dev/mem): EBUCC bit 0 = EBU

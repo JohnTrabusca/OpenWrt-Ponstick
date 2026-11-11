@@ -96,6 +96,24 @@ FALCON_KSIZE_MARK=/tmp/.falcon_max_kernel_size
 FALCON_NOKIA_UPDATE_SYSTEM='run update_image0 && setenv committed_image 0 && setenv image0_is_valid 1 && saveenv'
 FALCON_NOKIA_SELECT_IMAGE='if test -n $committed_image ; then else setenv committed_image 0;saveenv;fi;if test -n $image0_is_valid ; then else setenv image0_is_valid 1;saveenv;fi;if test -n $image1_is_valid ; then else setenv image1_is_valid 0;saveenv;fi;if itest *${magic_addr} == ${magic_val} ; then if itest *${act_img_addr} == 0 ; then setenv next_active 0;fi;if itest *${act_img_addr} == 1 ; then setenv next_active 1;fi;mw ${magic_addr} 0x0;mw ${act_img_addr} 0x0;fi;if test $next_active = -1 ; then setenv c_img $committed_image;else setenv c_img $next_active;if test $next_active != $committed_image ;then if test $next_active = 0 ;then setenv next_active 1;setenv committed_image 1;else setenv next_active 0;setenv committed_image 0;fi;saveenv;fi;fi;setenv boot_fail 0;exit 0'
 
+# The upgrade's messages also go to the kernel log (2026-11-11). A web upgrade runs sysupgrade through rpcd, which keeps none
+# of its output, and stage2 prints only on the serial console. ramoops keeps the kernel log across the warm reboot that ends
+# an upgrade (or a failed one), and /etc/init.d/sysupgrade_log copies that part of it into the next boot's overlay as
+# /etc/sysupgrade.log. Both stages include /lib/upgrade, platform.sh after common.sh, so this v() replaces common.sh's
+# there. One open of /dev/kmsg per line: the kernel rate-limits each open to 10 lines per 5 s unless printk_devkmsg is on.
+FALCON_KMSG_TAG=sysupgrade
+FALCON_MTD_LOG=/tmp/.falcon_mtd.log
+
+falcon_kmsg() {
+	echo "<5>$FALCON_KMSG_TAG: $*" > /dev/kmsg 2>/dev/null
+}
+
+v() {
+	_v "$(date) upgrade: $@"
+	falcon_kmsg "$@"
+	logger -p info -t upgrade "$@"
+}
+
 # Read one U-Boot env var, or print nothing. Never fails the caller.
 falcon_uboot_env_get() {
 	[ -x /usr/sbin/fw_printenv ] || return 0
@@ -516,7 +534,19 @@ platform_do_upgrade() {
 	tgt="$(falcon_target_part)"
 	MTD_ARGS="-e $tgt"
 	PART_NAME="$tgt"
-	default_do_upgrade "$1"
+	# mtd's own messages (stderr) into the kernel log as well: carriage returns and backspaces split lines; its progress
+	# marks ([e], [w], ...), blank lines and _v's copies of the v() lines are dropped, the last 20 kept. Shown on the console
+	# afterwards. default_do_upgrade's exit 1 ends only the subshell.
+	local rc
+	( default_do_upgrade "$1" ) 2>"$FALCON_MTD_LOG"
+	rc=$?
+	cat "$FALCON_MTD_LOG" >&2
+	tr '\r\b' '\n\n' < "$FALCON_MTD_LOG" | grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*\[.\][[:space:]]*$' -e ' upgrade: ' |
+	tail -n 20 | while read -r l; do
+		falcon_kmsg "mtd: $l"
+	done
+	[ "$rc" = 0 ] || { v "Writing $tgt failed (mtd exit $rc): the unit keeps booting the firmware it ran."; exit 1; }
+	v "Wrote $tgt."
 	PART_NAME="$booted_name"
 	[ "$tgt" = "$PART_NAME" ] || falcon_activate "${tgt#image}"
 }
