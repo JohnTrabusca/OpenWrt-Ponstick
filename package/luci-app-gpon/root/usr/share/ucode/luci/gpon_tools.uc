@@ -29,7 +29,8 @@ const be32 = H.be32, crc32 = H.crc32, envmap = H.envmap, exec_argv = H.exec_argv
 // and uboot_value answers them too; only the logger's export strips them.
 //   uboot_state   { env: the non-secret CATALOGUE values, unknown: [ { name, length } ], secrets: { name: { present, length, value } },
 //                   health: `config_onu uboot_state` (copies, base, the slots as config_onu's checker sees them, UCI's
-//                   mib_file / omci_iop_mask, the undo names), slots: per slot its name and the uImage's build time (the verdict is health's),
+//                   mib_file / omci_iop_mask, the undo names), slots: per slot health's verdict (ok, kernel, kind, reason,
+//                   name) and the uImage's build time,
 //                   running_slot, ram_boot, cmdline, kernel_append, append_seen, undo: { present, when, names } }
 //   uboot_value   '{"name"}'   one variable's value (the page's "Show" of an unknown variable; D38: a credential too)
 //   uboot_apply   '{"changes":{"set":{name:value},"delete":[name]},"base":"8 hex","confirm":"uboot"}'   -> `config_onu uboot_set`
@@ -175,9 +176,11 @@ function uboot_exec(args, secs) {
 
 // one slot as the page draws it: config_onu's checker's verdict (`uboot_state`'s slots: ok, kind, reason, name, kernel — the ONE
 // bootability rule of the image, W909 / W903 F13: this plugin had a second checker in ucode) and the uImage's build time, which only
-// the 64-byte header holds (the page's "built …")
+// the 64-byte header holds (the page's "built …"). (2026-11-11: the verdict itself was left out, so the status page's Flash card
+// read every slot as "not bootable", the running one too, with no kernel size)
 function uboot_slot_view(s) {
-	const r = { slot: s.slot, present: !!s.present, dev: s.dev, size: s.size, name: s.name };
+	const r = { slot: s.slot, present: !!s.present, dev: s.dev, size: s.size, name: s.name,
+		ok: s.ok === true, kernel: s.kernel, kind: s.kind, reason: s.reason };
 	if (!s.present || type(s.dev) != 'string' || !match(s.dev, /^mtd[0-9]+$/))
 		return r;
 	const h = read_at('/dev/' + s.dev, 0, 64);

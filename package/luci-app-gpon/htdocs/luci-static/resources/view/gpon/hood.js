@@ -1072,7 +1072,7 @@ return view.extend({
 				[ _('Built'), typeof f.time === 'number' ? new Date(f.time * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : null ],
 				[ _('Kernel'), f.kernel ? mib(f.kernel) : null ],
 				[ _('Root filesystem'), f.rootfs ? mib(f.rootfs) : null ],
-				[ _('Checked'), f.present ? (f.ok ? _('bootable') : (f.reason || _('not bootable'))) : null ]
+				[ _('Checked'), f.present ? (f.ok ? _('bootable') : (f.reason ? gpon.slotReasonText(f.reason) : _('not bootable'))) : null ]
 			]), self.insp.part(s) ]);
 		});
 		cards.unshift(this.ubootCard());
