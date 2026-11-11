@@ -123,6 +123,28 @@ int main(void)
 		u8 s3b = 0;
 		for (int i = 0; i < 95; i++) s3b = (u8)(s3b + c[i]);
 		CHECK(c[95] == s3b && c[63] == b[63] && s3 == s3b, "A2 CC_DMI");
+		/* SFP-CC: which checksum is wrong. The image a unit stored (11.35, 2026-11-11): A0[93] 0xa0 under the CC_EXT of 0xe0 */
+		for (int i = 0; i < 96; i++) c[i] = b[i];
+		sfp_checksums(c, 0);
+		CHECK(sfp_cc_bad(c, 0) == 0, "cc: a right A0 -> 0");
+		c[93] = (u8)(c[93] ^ 0x40);
+		CHECK(sfp_cc_bad(c, 0) == SFP_CC_EXT, "cc: A0 byte 93 changed -> CC_EXT");
+		c[12] = (u8)(c[12] + 13);
+		CHECK(sfp_cc_bad(c, 0) == (SFP_CC_BASE | SFP_CC_EXT), "cc: and byte 12 -> both");
+		c[93] = (u8)(c[93] ^ 0x40);
+		CHECK(sfp_cc_bad(c, 0) == SFP_CC_BASE, "cc: byte 12 alone -> CC_BASE");
+		c[63] = (u8)(c[63] + 13);
+		CHECK(sfp_cc_bad(c, 0) == 0, "cc: CC_BASE follows -> 0");
+		c[95] = (u8)(c[95] + 1);
+		CHECK(sfp_cc_bad(c, 0) == SFP_CC_EXT, "cc: the checksum byte itself wrong -> CC_EXT");
+		CHECK(c[95] == (u8)(s2 + 1) && c[93] == b[93], "cc: sfp_cc_bad changes nothing");
+		for (int i = 0; i < 96; i++) c[i] = b[i];
+		sfp_checksums(c, 1);
+		CHECK(sfp_cc_bad(c, 1) == 0, "cc: a right A2 -> 0");
+		c[63] = (u8)(c[63] + 1);
+		CHECK(sfp_cc_bad(c, 1) == SFP_CC_DMI, "cc: A2 byte 63 is data, not a checksum -> CC_DMI");
+		c[0] = (u8)(c[0] - 1);
+		CHECK(sfp_cc_bad(c, 1) == 0, "cc: A2 sum unchanged -> 0");
 	}
 	/* 6. strtoul / strtol */
 	{

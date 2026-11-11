@@ -341,6 +341,15 @@ void sfp_checksums(u8 *b, int minor)
 	}
 }
 
+u32 sfp_cc_bad(const u8 *b, int minor)
+{
+	u8 c[96];
+	for (int i = 0; i < 96; i++) c[i] = b[i];
+	sfp_checksums(c, minor);
+	if (minor) return c[95] != b[95] ? SFP_CC_DMI : 0;
+	return (c[63] != b[63] ? SFP_CC_BASE : 0) | (c[95] != b[95] ? SFP_CC_EXT : 0);
+}
+
 static bool all_zero(const u8 *p, u32 n) { for (u32 i = 0; i < n; i++) if (p[i]) return false; return true; }
 bool sfp_a0_loaded(const u8 *a0) { return !all_zero(a0, 20); }
 bool sfp_thresholds_zero(const u8 *a2) { return all_zero(a2, 40); }

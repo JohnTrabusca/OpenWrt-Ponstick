@@ -105,6 +105,13 @@ int sfp_ident_parse(const char *list, u32 *mask);
 void sfp_sn_bytes(u8 out[8], const char *str);
 /* fn_403a74 over a 96-byte buffer: minor 0 -> [63] = sum(0..62), [95] = sum(64..94); minor 1 -> [95] = sum(0..94) */
 void sfp_checksums(u8 *buf96, int minor);
+/* SFP-CC (2026-11-11): the checksums of a 96-byte image that do not match its bytes, as a mask — minor 0: SFP_CC_BASE
+ * (A0[63] != sum(0..62)), SFP_CC_EXT (A0[95] != sum(64..94)); minor 1: SFP_CC_DMI (A2[95] != sum(0..94)). 0 = all right.
+ * A host that checks them (RouterOS: "eeprom-checksum: bad") shows nothing of a module whose stored image has a wrong one. */
+#define SFP_CC_BASE 1u
+#define SFP_CC_EXT  2u
+#define SFP_CC_DMI  4u
+u32 sfp_cc_bad(const u8 *buf96, int minor);
 
 /* D8 / S2: has the driver region been LOADED (by `-d yes`)? The driver zeroes it at insmod; `-s` never writes
  * A0[0..19] or A2[0..94], and the daemon's own A2 writes are all >= 96. These are the BYTE halves of the test; the

@@ -360,6 +360,7 @@ static void thr_restore(const u8 *a0id, const u8 *a2, u32 dec);
 /* SFP-BR-LANE (#623): A0[0..63] as this run left them in the driver (the load, then a0v_boot's fields) — br_boot's base,
  * kept here so the boot derivation costs no extra EEPROM read (the sandbox differential's ioctl stream stays stock's) */
 static u8 g_a0_now[64];
+static u32 g_env_whole;                                 /* SFP-CC: bit m: instance m was loaded from a WHOLE stored image */
 static int load_defaults(bool hw_present)
 {
 	static u8 buf[SFP_IMG];
@@ -380,6 +381,7 @@ static int load_defaults(bool hw_present)
 				 : dev_set(m, m ? sfp_default_a2 : sfp_default_a0, m ? 384 : 256, 0);
 		if (r) return r;
 		g_loaded_here |= 1u << m;
+		if (from_env && dec >= SFP_IMG) g_env_whole |= 1u << m;
 		if (m == 0) {
 			memcpy(a0id, from_env ? buf : sfp_default_a0, sizeof a0id);
 			memcpy(g_a0_now, a0id, sizeof g_a0_now);
@@ -401,6 +403,53 @@ static int fix_checksums(int minor)
 	if (r < 0) return r;
 	sfp_checksums(b, minor);
 	return dev_set(minor, b, 96, 0);
+}
+
+/* SFP-CC (2026-11-11): `-d yes`, right after the load: a STORED image whose checksums do not match its bytes gets them
+ * recomputed — in the EEPROM and in the stored image (ONE env_update per image, only when one is wrong, so it is written
+ * ONCE: the next boot finds nothing to do). Stock loads A0 as stored and fixes only A2's CC_DMI, in the EEPROM, after the
+ * load; an A0 stored with a byte changed and its checksum not (a unit seen with A0[93] 0xa0 under the CC_EXT of 0xe0) then
+ * reaches the host as it is, and a host that checks it (RouterOS: "eeprom-checksum: bad") shows nothing of the module. The
+ * checksum follows the bytes, never the other way round: which byte was meant is not knowable here. Nothing for a physical
+ * A0 EEPROM, an instance loaded from the built-in default or from a short image, or an env that could not be read. One
+ * stderr + syslog line per image naming the checksum, the stored and the computed value (no data byte). */
+static void cc_boot(bool hw_present)
+{
+	static u8 img[SFP_IMG];
+	static const char *const cc_name[3] = { "CC_BASE (A0h byte 63)", "CC_EXT (A0h byte 95)", "CC_DMI (A2h byte 95)" };
+	static const u8 cc_off[3] = { 63, 95, 95 };
+	char what[160], msg[288];
+	if (g_env_failed) return;
+	for (int m = 0; m < 2; m++) {
+		if ((m == 0 && hw_present) || !(g_env_whole >> m & 1)) continue;
+		if (dev_get(m, img, SFP_IMG, 0) < 0) continue;
+		u32 bad = sfp_cc_bad(img, m);
+		if (!bad) continue;
+		u8 was[96];
+		memcpy(was, img, sizeof was);
+		sfp_checksums(img, m);
+		u32 n = 0;
+		what[0] = 0;
+		for (u32 i = 0; i < 3; i++)
+			if (bad >> i & 1)
+				n += (u32)snprintf(what + n, sizeof what - n, "%s%s 0x%02x -> 0x%02x", n ? ", " : "", cc_name[i],
+						   was[cc_off[i]], img[cc_off[i]]);
+		int r = dev_set(m, img, 96, 0);
+		if (r) {
+			snprintf(msg, sizeof msg, "%s: %s: the stored checksum does not match its bytes; writing the EEPROM failed "
+				    "(ret=%d): nothing corrected", img_key(m), what, r);
+		} else {
+			if (m == 0) memcpy(g_a0_now, img, sizeof g_a0_now);     /* SFP-BR-LANE: br_boot's base */
+			bool written = false;
+			r = sfp_store_image(m, img, "checksums", &written);
+			if (r == ENV_EUNREADABLE) env_unreadable("EEPROM checksums corrected in the EEPROM but NOT stored");
+			snprintf(msg, sizeof msg, "%s: %s: the stored checksum did not match its bytes; corrected %s", img_key(m),
+				    what, r ? "in the EEPROM for this boot; storing it in the U-Boot environment FAILED, the next "
+				    "boot tries again" : "in the EEPROM and stored");
+		}
+		ERR("sfp_i2c: %s\n", msg);
+		slog(r ? LOG_ERR : LOG_NOTICE, "%s", msg);
+	}
 }
 
 /* ------------------------------------------------------------------------------------ SFP-BR-LANE (TASKS #623) */
@@ -1304,7 +1353,8 @@ parsed:
 		hw_record(present != -1);                   /* SFP-A0-CHIP (W847): stick_id's input */
 		load_defaults(present != -1);
 		did_defaults = !g_env_failed;               /* F1: nothing was loaded -> no CC_DMI over the zero region */
-		a0v_boot(present != -1);                    /* IO4: the configured A0 vendor fields over the loaded A0 */
+		cc_boot(present != -1);                     /* SFP-CC: a stored image's wrong checksums, corrected and stored */
+		a0v_boot(present != -1);                   /* IO4: the configured A0 vendor fields over the loaded A0 */
 		br_boot(present != -1);                     /* SFP-BR-LANE (#623): A0h byte 12, the EEPROM only */
 		wp_boot();                                  /* SFP-WP (#624): write_protect '1' -> the SDK set, before -P enable */
 	}

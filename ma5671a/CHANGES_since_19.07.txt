@@ -25,4 +25,5 @@
 13. GPE包处理引擎由4个增至6个；/etc/config/gpon改为仅root可读（包含ploam密码、loid）；命令行提示符与19.07一致。
 14. 保存配置升级后首次启动时，会自动整理配置（删除不再使用的选项、驱动参数改用驱动自己的名称、mvlan/mvlansource转换为mcast_vlan、num_pe由4改为6），每一步都会写入系统日志。
 15. 新增falcon_upgrade.sh（三种棒子通用，从旧固件第一次升级到本固件前使用：调整max_kernel_size；诺基亚G-010S-A还会改为SPS闪存布局并备份校准信息；--flash写入当前未运行的分区，写入后校验，校验通过才切换启动分区），用法见falcon_upgrade.txt；install.sh v5.1支持G-010S-A。
+16. SFP EEPROM开机加载时检查uboot_env中保存的A0h/A2h镜像校验和（CC_BASE、CC_EXT、CC_DMI），与内容不一致时按实际内容重新计算，写入EEPROM并保存（只写一次，系统日志会记录），避免路由器（如RouterOS显示eeprom-checksum: bad）不显示模块信息；注意RouterOS只在模块插入或接口重新启用时读取识别信息，棒子重启后不会重读。
 警告：此次更新变更非常大（系统、kernel、omcid全部更换），可能有未知的bug存在；长时间运行后sysupgrade可能失败，原因尚在排查，如遇到请提供/etc/sysupgrade.log；关闭ttl后串口在系统中也会断开，需要串口救砖的请保持开启。
