@@ -67,7 +67,7 @@ function injectStyle() {
 		'.pps-filter { display:flex; flex-wrap:wrap; align-items:center; gap:.4em .8em; margin:0 0 .4em }',
 		'.pps-filter input { flex:1 1 10em; min-width:0; max-width:18em; margin:0 }',
 		'.pps-filter span { font-size:12px; color:var(--pp-muted-fg, #5f6b7a); font-variant-numeric:tabular-nums }',
-		'.pps-list { max-height:18em; overflow:auto; border-radius:8px; border:1px solid var(--border-color-low, rgba(127,127,127,.2)) }',
+		'.pps-list { max-height:18em; overflow:auto; border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); border:1px solid var(--border-color-low, rgba(127,127,127,.2)) }',
 		'.pps-hscroll { overflow-x:auto; max-width:100% }',
 		/* #531: footstrap's sticky table heading inside a scrolling box slid over the first row — it sticks to the box's top here */
 		':is(.pps-list, .pps-hscroll) :is(.th, th) { top:0 !important }',

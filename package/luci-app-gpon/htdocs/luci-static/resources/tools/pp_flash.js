@@ -83,7 +83,7 @@ function injectStyle() {
 		'.ppf-steps > li.locked::before { opacity:.6 }',	/* only the number: a dimmed step's TEXT failed WCAG contrast in every theme (W853) */
 		'.ppf-steps h5 { margin:0 0 .2em; font-size:1em; font-weight:650 }',
 		'.ppf-blocks { display:grid; grid-template-columns:repeat(auto-fill, minmax(4.6em, 1fr)); gap:4px; margin:.5em 0; max-width:40em }',
-		'.ppf-blocks span { font-size:12px; text-align:center; padding:.25em 0; border-radius:6px; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); ' +
+		'.ppf-blocks span { font-size:12px; text-align:center; padding:.25em 0; border-radius:calc(var(--fs-radius-base, 12px) * 6 / 12); border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); ' +
 			'font-variant-numeric:tabular-nums }',
 		'.ppf-blocks span.ok { border-color:var(--pp-ok-fg, #2e7d32); color:var(--pp-ok-fg, #2e7d32) }',
 		'.ppf-blocks span.failed { border-color:var(--pp-err-fg, #c62828); color:var(--pp-err-fg, #c62828); font-weight:700 }',

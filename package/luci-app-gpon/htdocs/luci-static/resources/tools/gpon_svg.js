@@ -1348,9 +1348,9 @@ function skStyle() {
 		/* legend + card */
 		'.sk-leg { display:flex; flex-wrap:wrap; align-items:center; gap:.3em 1.1em; font-size:12.5px; margin:.35em 0 0; color:var(--sk-muted) }',
 		'.sk-leg span { display:inline-flex; align-items:center; gap:.4em; white-space:nowrap }',
-		'.sk-sw { width:18px; height:6px; border-radius:3px; flex:none }',
+		'.sk-sw { width:18px; height:6px; border-radius:calc(var(--fs-radius-base, 12px) * 3 / 12); flex:none }',
 		'.sk-tip { position:absolute; z-index:6; pointer-events:none; min-width:12em; max-width:min(22em, calc(100% - 8px)); box-sizing:border-box; ' +
-			'padding:.55em .75em .6em; border-radius:10px; font-size:12.5px; line-height:1.45; background:var(--sk-bg); color:var(--sk-fg); ' +
+			'padding:.55em .75em .6em; border-radius:calc(var(--fs-radius-base, 12px) * 10 / 12); font-size:12.5px; line-height:1.45; background:var(--sk-bg); color:var(--sk-fg); ' +
 			'border:1px solid var(--sk-border); box-shadow:0 8px 24px var(--sk-shadow) }',
 		'.sk-tip[hidden] { display:none } .sk-tip b { display:block; font-weight:650; margin:0 0 .2em }',
 		'.sk-tip table { border-collapse:collapse; width:100% } .sk-tip td { padding:.08em 0; vertical-align:top }',

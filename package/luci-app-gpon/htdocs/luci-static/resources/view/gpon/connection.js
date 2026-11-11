@@ -1050,7 +1050,7 @@ function injectStyle() {
 		'.gpc-sec > h3 .gpa-icon { opacity:.75 }',
 		'.gpc-count { display:inline-block; align-self:center; font-size:.75em; line-height:1.6; font-weight:600; padding:0 .6em; ' +
 			'border-radius:1em; background:var(--primary-color-high, #1976d2); color:var(--on-primary-color, #fff) }',
-		'.gpc-diagram { width:100%; min-height:160px; border-radius:12px; padding:.8em .6em .4em; box-sizing:border-box; ' +
+		'.gpc-diagram { width:100%; min-height:160px; border-radius:var(--fs-radius-base, 12px); padding:.8em .6em .4em; box-sizing:border-box; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); background:var(--background-color-high, transparent) }',
 		'.gpc-note { margin:.5em 0 0 }',
 		'.gpc-wan { display:flex; align-items:center; gap:.55em; margin:.1em 0 .8em; font-size:1.25em; font-weight:600 }',

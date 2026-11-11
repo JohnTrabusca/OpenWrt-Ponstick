@@ -33,18 +33,18 @@ const TIME_STEPS = [ 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 72
 
 function injectStyle() {
 	ppt.css('pp_chart', [
-		'.ppc { position:relative; border-radius:14px; padding:.9em 1em .7em; margin:0 0 1.2em; box-sizing:border-box; min-width:0; ' +
+		'.ppc { position:relative; border-radius:calc(var(--fs-radius-base, 12px) * 14 / 12); padding:.9em 1em .7em; margin:0 0 1.2em; box-sizing:border-box; min-width:0; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.28)); background:var(--background-color-high, transparent); ' +
 			'box-shadow:0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04) }',
 		'.ppc-head { display:flex; flex-wrap:wrap; align-items:center; gap:.5em .9em; margin:0 0 .55em }',
 		'.ppc-title { margin:0; font-size:1.05em; font-weight:600; flex:1 1 auto; min-width:8em }',
 		'.ppc-tools { display:flex; align-items:center; gap:.4em; flex-wrap:wrap }',
-		'.ppc-seg { display:inline-flex; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); border-radius:8px; overflow:hidden }',
+		'.ppc-seg { display:inline-flex; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); overflow:hidden }',
 		'.ppc-seg button, .ppc-btn { font:inherit; font-size:12.5px; line-height:1; padding:.45em .7em; margin:0; border:0; cursor:pointer; ' +
 			'background:transparent; color:inherit; min-height:0; height:auto; box-shadow:none; text-transform:none; letter-spacing:normal }',
 		'.ppc-seg button + button { border-left:1px solid var(--border-color-medium, rgba(127,127,127,.35)) }',
 		'.ppc-seg button[aria-pressed="true"] { background:var(--primary-color-high, #1976d2); color:var(--on-primary-color, #fff); font-weight:600 }',
-		'.ppc-btn { display:inline-flex; align-items:center; gap:.35em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); border-radius:8px }',
+		'.ppc-btn { display:inline-flex; align-items:center; gap:.35em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12) }',
 		'.ppc-btn .gpa-icon { width:14px; height:14px }',
 		'.ppc-btn[aria-pressed="true"] { background:color-mix(in srgb, var(--warn-color-high, #ef6c00) 16%, transparent); ' +
 			'border-color:var(--warn-color-high, #ef6c00) }',
@@ -59,9 +59,9 @@ function injectStyle() {
 		'.ppc-chip-l { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }',
 		'.ppc-chip-v { font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap }',
 		'.ppc-side { display:inline-flex; opacity:.55; margin-left:-.15em } .ppc-side svg { display:block }',
-		'.ppc-plot { position:relative; width:100%; touch-action:pan-y; outline:none; border-radius:6px }',
+		'.ppc-plot { position:relative; width:100%; touch-action:pan-y; outline:none; border-radius:calc(var(--fs-radius-base, 12px) * 6 / 12) }',
 		'.ppc-plot canvas { position:absolute; left:0; top:0; display:block }',
-		'.ppc-tip { position:absolute; z-index:5; pointer-events:none; min-width:11em; max-width:min(22em, 90%); padding:.55em .7em; border-radius:10px; ' +
+		'.ppc-tip { position:absolute; z-index:5; pointer-events:none; min-width:11em; max-width:min(22em, 90%); padding:.55em .7em; border-radius:calc(var(--fs-radius-base, 12px) * 10 / 12); ' +
 			'font-size:12.5px; line-height:1.35; background:var(--background-color-high, #fff); color:var(--text-color-highest, #1f2328); ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); box-shadow:0 8px 24px rgba(0,0,0,.16); font-variant-numeric:tabular-nums }',
 		'.ppc-tip[hidden], .ppc-empty[hidden], .ppc-paused[hidden] { display:none }',
@@ -76,7 +76,7 @@ function injectStyle() {
 			'border:1px solid var(--warn-color-high, #ef6c00) }',
 		'.ppc-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0 }',
 		'@media (prefers-reduced-motion: reduce) { .ppc-chip { transition:none } }',
-		'@media (max-width: 480px) { .ppc { padding:.7em .6em .5em; border-radius:12px } .ppc-tools { width:100% } }'
+		'@media (max-width: 480px) { .ppc { padding:.7em .6em .5em; border-radius:var(--fs-radius-base, 12px) } .ppc-tools { width:100% } }'
 	]);
 }
 
