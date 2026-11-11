@@ -967,10 +967,11 @@ return view.extend({
 		o = s.taboption('advanced', form.Flag, 'sn_power_cycling', _('Discovery Power Stepping'), _('Until the OLT assigns an ONU-ID, try full, -3 dB and -6 dB launch power in turn. Off by default; applied immediately.'));
 		T(o, _('For an OLT that requests serial numbers but never registers this module: its burst may reach the OLT too weak or too strong.\nOn: while the module has no ONU-ID, the ONU driver steps its launch power full, -3 dB, -6 dB, full again, every 10 serial number responses, starting from the level the OLT requested, until the OLT assigns an ONU-ID. The OLT\'s later power commands are obeyed as usual.\nOff (default): the launch power stays at the level the OLT requested, as in the stock firmware.\nOff by default because, on an OLT that already receives the module, it only slows registration and changes the power while the OLT measures it. Applied immediately on Save & Apply.'));
 
-		/* Q5: text made truthful only. config_onu writes env asc0, which U-Boot reads at boot; stock's runtime pad remux
-		 * (load_ocal.sh) is omitted on this image on purpose (the bench's recovery console), so Linux ignores it. */
-		o = s.taboption('advanced', form.Flag, 'asc', _('Serial Console (ASC0)'), _('Warning: the console pins can trigger TX_FAULT on some hosts. Boot-time setting: U-Boot reads it when the module starts.'));
-		T(o, _('The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0), which U-Boot reads when the module boots, so it applies only after a reboot. On this firmware Linux keeps the serial console on whatever this says: the stock firmware also switched the pins off while running, this one keeps them as the recovery console.'));
+		/* Q5: config_onu writes env asc0, which U-Boot reads at boot; off (1) also has `config_onu boot ocal` drive the console
+		 * pads low once Linux runs, as the 19.07 firmware's load_ocal.sh did (cb_steps.c cb_step_ocal_env). A Nokia's off is 3,
+		 * which that arm never acted on (2026-11-11). */
+		o = s.taboption('advanced', form.Flag, 'asc', _('Serial Console (ASC0)'), _('Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot.'));
+		T(o, _('The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07.'));
 
 		/* sfp_eeprom.default.allow_host_boot_env (omci-utils-ng sfp_i2c, DECISIONS.md D6): 1/true/on/yes = allowed */
 		o = s.taboption('advanced', form.Flag, 'allow_host_boot_env', _('Host May Change Boot Settings'), (eff('sfp_eeprom.default.allow_host_boot_env') === 'live')

@@ -5185,6 +5185,10 @@ msgstr "Linha de comandos do kernel"
 msgid "Kernel command line options"
 msgstr "Opções da linha de comandos do kernel"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
+msgid "Kernel console speed"
+msgstr "Velocidade da consola do kernel"
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:850
 msgid "Kernel loading"
 msgstr "Carregamento do kernel"
@@ -8473,11 +8477,6 @@ msgstr "Consola série (ASC0)"
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1012
 msgid "Serial Number"
 msgstr "Número de série"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "Serial console"
-msgstr "Consola série"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1007
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/hood.js:515
@@ -12621,21 +12620,13 @@ msgid "The serial adapter must use the new speed from the next boot."
 msgstr ""
 "O adaptador série tem de usar a nova velocidade a partir do próximo arranque."
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
-msgid ""
-"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some "
-"hosts read those pins as TX_FAULT. It is stored in the U-Boot environment "
-"(asc0), which U-Boot reads when the module boots, so it applies only after a "
-"reboot. On this firmware Linux keeps the serial console on whatever this "
-"says: the stock firmware also switched the pins off while running, this one "
-"keeps them as the recovery console."
-msgstr ""
-"A consola série do módulo (UART TTL de 3,3 V nos pinos da extremidade SFP). "
-"Alguns anfitriões leem esses pinos como TX_FAULT. É guardada no ambiente do "
-"U-Boot (asc0), que o U-Boot lê quando o módulo arranca, pelo que só se "
-"aplica após um reinício. Neste firmware, o Linux mantém a consola série de "
-"acordo com esta definição: o firmware original também desativava os pinos "
-"durante o funcionamento, este mantém-nos como consola de recuperação."
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:518
+msgid "The serial console itself is switched on and off by Serial Console (ASC0) under ONU Configuration."
+msgstr "A própria consola série liga-se e desliga-se em Consola série (ASC0), na Configuração da ONU."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:974
+msgid "The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07."
+msgstr "A consola série do módulo (UART TTL de 3,3 V nos pinos da borda SFP). Alguns hosts leem esses pinos como TX_FAULT.\nFica guardada no ambiente do U-Boot (asc0) e aplica-se a partir do próximo arranque. Desligada, silencia o U-Boot e, depois de o sistema arrancar, os pinos da consola passam a saídas simples mantidas em nível baixo, como no firmware 19.07, pelo que a consola série deixa de responder. Num Nokia G-010S-A, desligada é guardada como 3, que só o U-Boot trata, como no 19.07."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial console speed changes"
@@ -14101,6 +14092,10 @@ msgid ""
 "discouraged."
 msgstr ""
 "Aviso: já existe uma calibração. Substituí-la é fortemente desaconselhado."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:973
+msgid "Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot."
+msgstr "Aviso: os pinos da consola podem ativar TX_FAULT em alguns hosts. Aplica-se após reiniciar."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:944
 msgid ""

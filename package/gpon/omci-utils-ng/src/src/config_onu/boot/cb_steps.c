@@ -847,10 +847,26 @@ int cb_step_host_pin(void)
 /* service_started(): bertEnable=1 -> sleep 10; optic bertms 23; optic berte
  *   is1PPS_mode=true -> onu gpetpcs 2 0 0 0 0
  *   isTod_init=true -> onu gpetpcs 2 3 0 0 0 (is1PPS_mode=true) | onu gpetpcs 0 3 0 0 0; sleep 2; onu gpeti 4095 100 1
- *   (load_ocal.sh's wrappers echo a failure on stdout; stock's stty and asc0 arms stay omitted: its BENCH_DEVIATION) */
+ *   isTod_init!=true and asc0=1 -> echo 2 > export; echo low > gpio2/direction; echo 32 > export; echo low > gpio32/direction
+ *   (load_ocal.sh's wrappers echo a failure on stdout; stock's stty arm stays omitted: its BENCH_DEVIATION)
+ * The asc0 arm is back (2026-11-11): it is how the 19.07 firmware switched the serial console off — U-Boot's asc0 only
+ * silences U-Boot, the kernel appends console=ttyLTQ0,115200 itself, so Linux keeps the pins until they become GPIO
+ * outputs driven low (the GPIO request remuxes the pad, pinctrl-lantiq.c). Only "1", as 19.07 on every model: a Nokia's
+ * off is 3, which this arm never saw. The SoC pins go through omng_gpio_num (the banks' dynamic bases). */
+static void asc0_pin_low(u32 pin)
+{
+	char t[16], p[64];
+	long g = omng_gpio_num(pin);
+	if (g < 0) return;
+	snprintf(t, sizeof t, "%ld", g);
+	(void)cb_echo_to("/sys/class/gpio/export", t);
+	snprintf(p, sizeof p, "/sys/class/gpio/gpio%ld/direction", g);
+	(void)cb_echo_to(p, "low");
+}
+
 int cb_step_ocal_env(void)
 {
-	char bert[V_CAP], pps[V_CAP], tod[V_CAP];
+	char bert[V_CAP], pps[V_CAP], tod[V_CAP], asc0[V_CAP];
 	cb_env_f2("bertEnable", bert, sizeof bert);
 	if (str_eq(bert, "1")) {
 		(void)mono_sleep_ms(10000);
@@ -868,6 +884,12 @@ int cb_step_ocal_env(void)
 		(void)cb_onu_lit(str_eq(pps, "true") ? "gpetpcs 2 3 0 0 0" : "gpetpcs 0 3 0 0 0", CB_ONU_ECHO);
 		(void)mono_sleep_ms(2000);
 		(void)cb_onu_lit("gpeti 4095 100 1", CB_ONU_ECHO);
+	} else {
+		cb_env_f2("asc0", asc0, sizeof asc0);
+		if (str_eq(asc0, "1")) {
+			asc0_pin_low(2);
+			asc0_pin_low(32);
+		}
 	}
 	return cb_step_rc();
 }

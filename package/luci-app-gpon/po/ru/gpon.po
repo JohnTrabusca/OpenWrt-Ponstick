@@ -5167,6 +5167,10 @@ msgstr "Командная строка ядра"
 msgid "Kernel command line options"
 msgstr "Параметры командной строки ядра"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
+msgid "Kernel console speed"
+msgstr "Скорость консоли ядра"
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:850
 msgid "Kernel loading"
 msgstr "Загрузка ядра"
@@ -8438,11 +8442,6 @@ msgstr "Последовательная консоль (ASC0)"
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1012
 msgid "Serial Number"
 msgstr "Серийный номер"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "Serial console"
-msgstr "Последовательная консоль"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1007
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/hood.js:515
@@ -12551,22 +12550,13 @@ msgstr ""
 "Начиная со следующей загрузки последовательный адаптер должен работать на "
 "новой скорости."
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
-msgid ""
-"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some "
-"hosts read those pins as TX_FAULT. It is stored in the U-Boot environment "
-"(asc0), which U-Boot reads when the module boots, so it applies only after a "
-"reboot. On this firmware Linux keeps the serial console on whatever this "
-"says: the stock firmware also switched the pins off while running, this one "
-"keeps them as the recovery console."
-msgstr ""
-"Последовательная консоль модуля (UART 3,3 В TTL на контактах разъёма SFP). "
-"Некоторые хосты воспринимают эти контакты как TX_FAULT. Значение хранится в "
-"окружении U-Boot (asc0), которое U-Boot читает при загрузке модуля, поэтому "
-"оно применяется только после перезагрузки. В этой прошивке Linux оставляет "
-"последовательную консоль включённой независимо от этого параметра: стоковая "
-"прошивка отключала контакты и во время работы, а эта сохраняет их как "
-"консоль восстановления."
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:518
+msgid "The serial console itself is switched on and off by Serial Console (ASC0) under ONU Configuration."
+msgstr "Саму последовательную консоль включает и выключает параметр «Последовательная консоль (ASC0)» в разделе «Настройка ONU»."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:974
+msgid "The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07."
+msgstr "Последовательная консоль модуля (3,3 В TTL UART на контактах разъёма SFP). Некоторые хосты считывают эти контакты как TX_FAULT.\nНастройка хранится в окружении U-Boot (asc0) и действует со следующей загрузки. Выключение заглушает U-Boot, а после запуска системы контакты консоли становятся обычными выходами с низким уровнем, как в прошивке 19.07, и последовательная консоль перестаёт отвечать. На Nokia G-010S-A выключение хранится как 3, его обрабатывает только U-Boot, как в 19.07."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial console speed changes"
@@ -14015,6 +14005,10 @@ msgid ""
 msgstr ""
 "Внимание: калибровка уже существует. Перезаписывать её настоятельно не "
 "рекомендуется."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:973
+msgid "Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot."
+msgstr "Внимание: на некоторых хостах контакты консоли вызывают TX_FAULT. Применяется после перезагрузки."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:944
 msgid ""

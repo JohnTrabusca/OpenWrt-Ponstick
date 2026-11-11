@@ -4824,6 +4824,10 @@ msgstr "内核命令行"
 msgid "Kernel command line options"
 msgstr "内核命令行选项"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
+msgid "Kernel console speed"
+msgstr "内核控制台速率"
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:850
 msgid "Kernel loading"
 msgstr "内核加载"
@@ -7961,11 +7965,6 @@ msgstr "TTL 控制台（ASC0）"
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1012
 msgid "Serial Number"
 msgstr "序列号"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "Serial console"
-msgstr "TTL 控制台"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1007
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/hood.js:515
@@ -11700,19 +11699,13 @@ msgstr "第二个软件版本"
 msgid "The serial adapter must use the new speed from the next boot."
 msgstr "从下次启动起，串口适配器必须使用新的速率。"
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
-msgid ""
-"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some "
-"hosts read those pins as TX_FAULT. It is stored in the U-Boot environment "
-"(asc0), which U-Boot reads when the module boots, so it applies only after a "
-"reboot. On this firmware Linux keeps the serial console on whatever this "
-"says: the stock firmware also switched the pins off while running, this one "
-"keeps them as the recovery console."
-msgstr ""
-"模块的串口控制台（SFP 金手指上的 3.3 V TTL UART）。部分主机会把这些引脚识别"
-"为 TX_FAULT。该设置保存在 uboot_env（asc0）中，U-Boot 在模块启动时读取，所以"
-"重启后才生效。本固件中，无论这里怎么设置，Linux 都保留串口控制台：原版固件在"
-"运行时也会关闭这些引脚，本固件则保留它们，作为恢复控制台。"
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:518
+msgid "The serial console itself is switched on and off by Serial Console (ASC0) under ONU Configuration."
+msgstr "串口控制台本身的开关是“ONU 配置”中的“TTL 控制台（ASC0）”。"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:974
+msgid "The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07."
+msgstr "模块的串口控制台（SFP 金手指上的 3.3 V TTL UART）。部分主机会把这些引脚识别为 TX_FAULT。\n该设置保存在 U-Boot 环境变量（asc0）中，下次启动时生效。关闭后 U-Boot 不再输出；系统启动后，控制台引脚会变成保持低电平的普通输出脚（与 19.07 固件相同），串口控制台随之不再响应。Nokia G-010S-A 关闭时保存为 3，与 19.07 一样只由 U-Boot 处理。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial console speed changes"
@@ -13052,6 +13045,10 @@ msgid ""
 "Warning: a calibration already exists. Overwriting it is strongly "
 "discouraged."
 msgstr "警告：校准信息已存在，强烈建议不要覆盖。"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:973
+msgid "Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot."
+msgstr "警告：部分主机会把控制台引脚识别为 TX_FAULT。重启后生效。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:944
 msgid ""

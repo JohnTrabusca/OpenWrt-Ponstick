@@ -512,10 +512,12 @@ return view.extend({
 		const rows = [];
 		const cons = (d.flashargs || []).concat(d.addmisc || []).filter(function(t) { return (/^console=ttyLTQ0,[0-9]+$/).test(t); })[0];
 		/* the kernel appends console=ttyLTQ0,115200 itself (config-6.18 CONFIG_CMDLINE, as the 19.07 firmware's did): it prints on the
-		 * pins either way; a console= of U-Boot's comes first on the line and sets the speed (2026-11-11) */
-		rows.push(this.optRow(_('Serial console'), cons ? _('The kernel prints its messages on the serial pins (%s).').format(cons) :
-			_('The kernel prints its messages on the serial pins at 115200, its own setting. Switch this on to use U-Boot\'s speed instead.'),
-			'safe', sw('console', _('Serial console'), flashOk)));
+		 * pins either way; a console= of U-Boot's comes first on the line and sets the speed (2026-11-11).
+		 * The serial console's on/off is ONU Configuration's switch (env asc0), not this row (2026-11-11). */
+		rows.push(this.optRow(_('Kernel console speed'), (cons ? _('The kernel prints its messages on the serial pins (%s).').format(cons) :
+			_('The kernel prints its messages on the serial pins at 115200, its own setting. Switch this on to use U-Boot\'s speed instead.')) +
+			' ' + _('The serial console itself is switched on and off by Serial Console (ASC0) under ONU Configuration.'),
+			'safe', sw('console', _('Kernel console speed'), flashOk)));
 		[ 0, 1 ].forEach(function(s) {
 			const has = d['addip' + s] != null;
 			rows.push(self.optRow(_('Pass the LCT address to the kernel (image %d)').format(s),

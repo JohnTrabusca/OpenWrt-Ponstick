@@ -4388,6 +4388,10 @@ msgstr ""
 msgid "Kernel command line options"
 msgstr ""
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
+msgid "Kernel console speed"
+msgstr ""
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:850
 msgid "Kernel loading"
 msgstr ""
@@ -7339,11 +7343,6 @@ msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1012
 msgid "Serial Number"
-msgstr ""
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "Serial console"
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1007
@@ -10739,14 +10738,12 @@ msgstr ""
 msgid "The serial adapter must use the new speed from the next boot."
 msgstr ""
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
-msgid ""
-"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some "
-"hosts read those pins as TX_FAULT. It is stored in the U-Boot environment "
-"(asc0), which U-Boot reads when the module boots, so it applies only after a "
-"reboot. On this firmware Linux keeps the serial console on whatever this "
-"says: the stock firmware also switched the pins off while running, this one "
-"keeps them as the recovery console."
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:518
+msgid "The serial console itself is switched on and off by Serial Console (ASC0) under ONU Configuration."
+msgstr ""
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:974
+msgid "The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
@@ -12001,6 +11998,10 @@ msgstr ""
 msgid ""
 "Warning: a calibration already exists. Overwriting it is strongly "
 "discouraged."
+msgstr ""
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:973
+msgid "Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:944

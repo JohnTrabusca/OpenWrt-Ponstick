@@ -5122,6 +5122,10 @@ msgstr "Baris arahan kernel"
 msgid "Kernel command line options"
 msgstr "Pilihan baris arahan kernel"
 
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
+msgid "Kernel console speed"
+msgstr "Kelajuan konsol kernel"
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:850
 msgid "Kernel loading"
 msgstr "Pemuatan kernel"
@@ -8391,11 +8395,6 @@ msgstr "Konsol Bersiri (ASC0)"
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1012
 msgid "Serial Number"
 msgstr "Nombor siri"
-
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:516
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:517
-msgid "Serial console"
-msgstr "Konsol bersiri"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:1007
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/hood.js:515
@@ -12486,21 +12485,13 @@ msgid "The serial adapter must use the new speed from the next boot."
 msgstr ""
 "Penyesuai bersiri mesti menggunakan kelajuan baharu mulai but seterusnya."
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:945
-msgid ""
-"The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some "
-"hosts read those pins as TX_FAULT. It is stored in the U-Boot environment "
-"(asc0), which U-Boot reads when the module boots, so it applies only after a "
-"reboot. On this firmware Linux keeps the serial console on whatever this "
-"says: the stock firmware also switched the pins off while running, this one "
-"keeps them as the recovery console."
-msgstr ""
-"Konsol bersiri modul (UART TTL 3.3 V pada pin tepi SFP). Sesetengah hos "
-"membaca pin itu sebagai TX_FAULT. Ia disimpan dalam persekitaran U-Boot "
-"(asc0), yang dibaca U-Boot semasa modul but, jadi ia berkesan hanya selepas "
-"but semula. Pada perisian tegar ini Linux mengekalkan konsol bersiri "
-"mengikut tetapan ini: perisian tegar stok turut mematikan pin itu semasa "
-"berjalan, yang ini mengekalkannya sebagai konsol pemulihan."
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:518
+msgid "The serial console itself is switched on and off by Serial Console (ASC0) under ONU Configuration."
+msgstr "Konsol bersiri itu sendiri dihidupkan dan dimatikan oleh Konsol Bersiri (ASC0) di bawah Konfigurasi ONU."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:974
+msgid "The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07."
+msgstr "Konsol bersiri modul (UART TTL 3.3 V pada pin tepi SFP). Sesetengah hos membaca pin itu sebagai TX_FAULT.\nIa disimpan dalam persekitaran U-Boot (asc0) dan berkuat kuasa mulai but seterusnya. Mati menyenyapkan U-Boot, dan selepas sistem bermula pin konsol menjadi output biasa yang ditahan rendah, seperti pada perisian tegar 19.07, jadi konsol bersiri berhenti menjawab. Pada Nokia G-010S-A, mati disimpan sebagai 3, yang hanya diproses oleh U-Boot, seperti pada 19.07."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "The serial console speed changes"
@@ -13948,6 +13939,10 @@ msgid ""
 "discouraged."
 msgstr ""
 "Amaran: kalibrasi sudah wujud. Menulis gantinya sangat tidak digalakkan."
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:973
+msgid "Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot."
+msgstr "Amaran: pin konsol boleh mencetuskan TX_FAULT pada sesetengah hos. Berkuat kuasa selepas but semula."
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:944
 msgid ""
