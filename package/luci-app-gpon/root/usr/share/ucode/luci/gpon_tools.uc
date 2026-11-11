@@ -1004,8 +1004,13 @@ function flash_backup_plan() {
 	if (r.d == null || type(r.d.flash_map) != 'object' || type(r.d.flash_map.backup) != 'object')
 		return { error: r.timed_out ? 'timeout' : 'failed', rc: r.rc };
 	const t = gmtime(time());
+	// named after the unit as LuCI's own backup is (backup-<hostname>-…): HUAWEI / NOKIA / Alcatel-Lucent unless the user chose
+	// another (98_gpon_board), so one file tells the sticks apart (2026-11-11: every stick's was "ma5671a-flash-…")
+	let host = replace(trim(readfile('/proc/sys/kernel/hostname') ?? ''), /[^A-Za-z0-9._-]+/g, '_');
+	if (host == '' || host == '_')
+		host = 'falcon-sfp';
 	return { plan: r.d.flash_map.backup, exec: FM_EXEC,
-		 filename: sprintf('ma5671a-flash-%04d%02d%02d-%02d%02d.tar', t.year, t.mon, t.mday, t.hour, t.min) };
+		 filename: sprintf('%s-flash-%04d%02d%02d-%02d%02d.tar', host, t.year, t.mon, t.mday, t.hour, t.min) };
 }
 // FLASH-MAP-END
 

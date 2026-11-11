@@ -307,7 +307,7 @@ return view.extend({
 		const self = this;
 		return L.resolveDefault(callBackupPlan(), null).then(function(pl) {
 			const all = (name === 'all');
-			const base = (pl && pl.filename) ? pl.filename.replace(/\.tar$/, '') : 'ma5671a-flash';
+			const base = (pl && pl.filename) ? pl.filename.replace(/\.tar$/, '') : 'falcon-sfp-flash';
 			const args = all ? [ 'flash_map', 'backup' ] : [ 'flash_map', 'backup', '--part', name ];
 			ui.showModal(_('Preparing the download'), [ E('p', { 'class': 'spinning' }, [ _('Reading the flash…') ]) ]);
 			return fs.exec_direct(OMNG, args, 'blob').then(function(blob) {

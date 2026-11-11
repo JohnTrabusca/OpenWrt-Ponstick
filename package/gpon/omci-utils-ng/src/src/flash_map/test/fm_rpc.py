@@ -11,7 +11,7 @@ document with the rc the real program gives, garbage, another tool's document, a
                 --json`, `layout plan --json --boundary N|--factory|--single`, `status --json`, `backup --plan --json`)
   doc_passed    the applet's document is the answer (a refused plan / start too: rc 3 is an answer)
   status        rc 0 finished · 4 running · 5 died · 1 + "null" none
-  backup_plan   { plan, exec: the cgi-exec command, filename: ma5671a-flash-<date>.tar }
+  backup_plan   { plan, exec: the cgi-exec command, filename: <hostname>-flash-<date>.tar (the hostname as the plugin reads it) }
   bad_args      a start without its confirm word, a settings that is not a bool, a boundary not a multiple of 64 / outside the
                 flash / a string, two layouts at once, none, an unknown part, a shell payload — {error:'bad_args'}, the applet NOT run
   no_injection  the payloads (`touch <case>/INJECTED`) left no marker
@@ -203,8 +203,10 @@ def evaluate(res):
           and out("status_none") == {"state": "none", "doc": None},
           {n: out(n) for n in ("status_finished", "status_running", "status_died", "status_none")})
     bp = out("backup_plan")
+    # the plugin names the file after /proc/sys/kernel/hostname (qemu-user: the host's), [^A-Za-z0-9._-] runs as "_"
+    HOST = re.sub(r"[^A-Za-z0-9._-]+", "_", open("/proc/sys/kernel/hostname").read().strip()) or "falcon-sfp"
     check("rpc.backup_plan", bp.get("plan") == PLAN["backup"] and bp.get("exec") == EXEC and
-          re.match(r"^ma5671a-flash-\d{8}-\d{4}\.tar$", bp.get("filename") or "") is not None, bp)
+          re.match(r"^" + re.escape(HOST) + r"-flash-\d{8}-\d{4}\.tar$", bp.get("filename") or "") is not None, (HOST, bp))
     check("rpc.bad_args", all(out(n) == {"error": "bad_args"} and calls(n) == "" for n in BAD),
           {n: (out(n), calls(n)) for n in BAD if out(n) != {"error": "bad_args"} or calls(n)})
     check("rpc.no_injection", not INJECTED, sorted(INJECTED))
