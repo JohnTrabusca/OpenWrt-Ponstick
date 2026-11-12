@@ -226,7 +226,9 @@ static int i2c_block_read(int fd, u8 reg, u32 len, u8 *out, int *err)
 	for (int i = 1; i <= block[0] && i < 34; i++) out[i - 1] = block[i];
 	return block[0];
 }
-/* fn_403560 check_hw_eeprom: 0 = a physical SFF EEPROM answers at 0x50 with 03 04 01 00 00 00, -1 = absent */
+/* fn_403560 check_hw_eeprom: 0 = a physical SFF EEPROM answers at 0x50 with 03 04 (SFP, serial ID; stock: 03 04 01 00 00 00),
+ * -1 = absent */
+#define SFP_PROBE_GAP_US 10000u                 /* SFP-A0-PROBE: the wait after a failed try (> an EEPROM's write cycle) */
 static bool g_probe_nobus;                       /* SFP-A0-CHIP record: the last probe could not open / address i2c-0 */
 static int check_hw_eeprom(void)
 {
@@ -247,16 +249,25 @@ static int check_hw_eeprom(void)
 	   only when no try found the chip and at least one read failed. Same tries, same delay-free loop, same result.
 	   W1135 (TASKS #726 C, sudo's G-010S-P: five "ret -1" and nothing else): the line also carries each try's errno and
 	   the text of each distinct one — the evidence of whether a chip NAKs, nothing answers, or the bus is stuck. */
+	/* SFP-A0-PROBE (2026-11-12, Alcatel/Nokia A0h shadowed): two changes against stock's loop.
+	   (1) the identifier: stock wants the six bytes 03 04 01 00 00 00 exactly (SFP, MOD_DEF 4, SC connector, no compliance
+	       code). A G-010S-P / G-010S-A chip that names another connector (byte 2) or carries a compliance code (3..5) then
+	       reads "absent" and our A0h went to 0x50 OVER the chip. SFF-8472's identity is bytes 0-1: 03 (SFP/SFP+) 04 (MOD_DEF
+	       4, serial ID); bytes 2-5 describe the transceiver, never whether there is one. The exact signature still matches.
+	   (2) the timing: stock's five tries run back to back, so one bus hiccup (the bit-banged i2c-gpio at boot, a chip still
+	       in its power-up or write cycle, tWR <= 5-10 ms) fails all five within microseconds. A failed try now waits
+	       SFP_PROBE_GAP_US before the next one; a board without the chip pays at most 4 gaps (~40 ms) once per `-d yes`. */
 	int res = -1, rets[5], errs[5], fails = 0;
 	for (u32 i = 0; i < 5; i++) {
 		u8 b[6] = { 0, 0, 0, 0, 0, 0 };
+		if (i && fails) usleep(SFP_PROBE_GAP_US);
 		int r = i2c_block_read(fd, 0, 6, b, &errs[i]);
 		rets[i] = r;
 		if (r != 6) {
 			fails++;
 			continue;
 		}
-		if (!memcmp(b, sfp_hw_sig, 6)) { res = 0; break; }
+		if (!memcmp(b, sfp_hw_sig, 6) || (b[0] == 0x03 && b[1] == 0x04)) { res = 0; break; }
 	}
 	sio_close(fd);
 	if (res && fails) {
@@ -287,6 +298,7 @@ static int check_hw_eeprom(void)
  * again with ours off, and if nothing answers then, A0h goes back to 0x50 and counts as absent. Returns check_hw_eeprom's
  * convention: 0 = a physical EEPROM (A0h off), -1 = none (A0h at 0x50). */
 static int g_a0_left = -1;                        /* the A0h address this run's `-d yes` left (-1 unknown): the record's a0= */
+static const char *a0_board_chip(void);           /* SFP-A0-BOARD, below */
 static int a0_chip(void)
 {
 	u8 was = 0;
@@ -300,6 +312,12 @@ static int a0_chip(void)
 		return 0;
 	}
 	if ((!known || was == 0x50) && check_hw_eeprom() != 0) {
+		const char *why = a0_board_chip();         /* SFP-A0-BOARD: a flaky re-probe on a chip board keeps A0h off */
+		if (why) {
+			g_a0_left = SFP_A0_OFF;
+			slog(LOG_NOTICE, "the re-probe with the emulated A0h off found nothing, but %s: A0h stays off", why);
+			return 0;
+		}
 		r = dev_addr_set(0, 0x50);
 		g_a0_left = r ? SFP_A0_OFF : 0x50;
 		if (r) ERR("EEPROM %d address 0x%02X set failed, ret=%d\n", 0, 0x50u, r);
@@ -311,6 +329,43 @@ static int a0_chip(void)
 	slog(LOG_NOTICE, "a physical EEPROM answers at i2c-0 0x50: the emulated A0h is switched off, so the host reads A0h from "
 			 "the chip; A2h (0x51) stays emulated");
 	return 0;
+}
+
+/* SFP-A0-BOARD (2026-11-12): the probe found NO chip — is this a board that has one anyway? The 19.07 images answered it by
+ * FIRMWARE: Alcatel's and Nokia's sfp_i2c_vpe.bin start A0h at 0xFFFF (`li $3,0xffff` @0x77E), Huawei's at 0x50 — the only two
+ * bytes the two engines differ in — and Nokia's own sfp_eeprom.sh never runs `-d yes` at all. We ship ONE engine (A0h starts
+ * OFF) for every board, so the probe alone decided, and on a G-010S-P whose probe fails (sudo r674/r677: "5 of 5 reads failed")
+ * `-d yes` put our A0h at 0x50 over the chip: the host read the emulated (Huawei default) A0h instead of the module's own.
+ * Returns the reason (for the log) when A0h must stay OFF, NULL when it is emulated at 0x50 (stock's rule):
+ *   sfp_eeprom.default.a0_source  'chip' = off · 'emulated' = 0x50 · 'auto', empty or absent = the env below
+ *   U-Boot env board_vendor       alcatel / nokia = off · huawei = 0x50 (the override gpon_board.sh / gpon_vendor honour)
+ *   U-Boot env ver                2015.04 = the CIG board, Nokia G-010S-A (a physical A0h by design) = off
+ *   no stored A0h image           sfp_a0_low_128 absent AND gSerial without HWTC = a G-010S-P's env (W1060: every Huawei and
+ *                                 FS unit stores its emulated A0h; the G-010S-P dump's env has none) = off
+ * An env that cannot be read decides nothing (0x50, stock's rule). */
+static const char *a0_board_chip(void)
+{
+	static char v[ENV_V];
+	char c[16];
+	if (ucf_get_str("sfp_eeprom.default.a0_source", c, sizeof c) == 0 && c[0]) {
+		if (str_eq(c, "chip")) return "sfp_eeprom.default.a0_source is 'chip'";
+		if (str_eq(c, "emulated")) return NULL;
+		if (!str_eq(c, "auto"))
+			slog(LOG_WARNING, "sfp_eeprom.default.a0_source is neither 'auto', 'chip' nor 'emulated': read as 'auto'");
+	}
+	int g = env_get("board_vendor", v, sizeof v);
+	if (g == ENV_UNREADABLE) return NULL;
+	if (g == 0) {
+		if (str_eq(v, "alcatel")) return "U-Boot board_vendor is alcatel";
+		if (str_eq(v, "nokia")) return "U-Boot board_vendor is nokia";
+		if (str_eq(v, "huawei")) return NULL;
+	}
+	if (env_get("ver", v, sizeof v) == 0 && strstr(v, "2015.04")) return "U-Boot 2015.04: the Nokia G-010S-A board";
+	g = env_get("sfp_a0_low_128", v, sizeof v);
+	if (g != ENV_ABSENT) return NULL;                  /* stored (an emulated-A0h unit) or unreadable */
+	g = env_get("gSerial", v, sizeof v);
+	if (g == ENV_UNREADABLE || (g == 0 && strstr(v, "HWTC"))) return NULL;
+	return "no stored A0h image (sfp_a0_low_128) and no Huawei factory serial: a G-010S-P's environment";
 }
 
 /* SFP-A0-CHIP (TASKS #640, W847): THE ONE export of this boot's EEPROM check, for `omng stick_id` (which never probes the bus
@@ -1342,7 +1397,19 @@ parsed:
 	if (dflt == 1) {
 		int present = check_hw_eeprom();
 		bool nobus = g_probe_nobus;
-		if (present == -1) {
+		const char *why = present == -1 ? a0_board_chip() : NULL;
+		if (why) {
+			/* SFP-A0-BOARD: nothing answered, but this board carries its own A0h chip — keep ours OFF (the 19.07
+			 * Alcatel/Nokia engine's 0xFF), never 0x50 over the chip; A2h stays emulated */
+			int r = dev_addr_set(0, SFP_A0_OFF);
+			g_a0_left = r ? -1 : (int)SFP_A0_OFF;
+			if (r) ERR("EEPROM %d address 0x%02X set failed, ret=%d\n", 0, SFP_A0_OFF, r);
+			slog(LOG_NOTICE, "no EEPROM answered at i2c-0 0x50, but %s: the emulated A0h stays off so the host reads the "
+					 "module's own A0h chip (sfp_eeprom.default.a0_source 'emulated' turns it on)", why);
+			ERR("sfp_i2c: A0h left to the physical EEPROM: %s\n", why);
+			present = 0;
+			nobus = false;
+		} else if (present == -1) {
 			int r = dev_addr_set(0, 0x50);
 			g_a0_left = r ? -1 : 0x50;
 			if (r) ERR("EEPROM %d address 0x%08X set failed, ret=%d\n", 0, (u32)r, 80);
