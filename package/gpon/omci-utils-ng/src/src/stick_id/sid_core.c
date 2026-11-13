@@ -625,8 +625,8 @@ void sid_render_text(const struct sid_in *in, const struct sid_out *o, strbuf *s
 	if (str_eq(o->eeprom_verdict, "chip")) sb_puts(sb, "a physical EEPROM chip on the module");
 	else if (str_eq(o->eeprom_verdict, "emulated")) sb_puts(sb, "emulated by the SoC (no chip)");
 	else if (str_eq(o->eeprom_verdict, "undetermined"))
-		sb_puts(sb, "not decided: no chip answered the EEPROM check, but the module's settings hold no stored EEPROM image, as on a "
-			    "Nokia G-010S-P, whose chip that check does not always see; the emulated EEPROM is switched on");
+		sb_puts(sb, "not decided: no chip answered the EEPROM check, but the module's settings hold no stored EEPROM image, as on an "
+			    "Alcatel-Lucent G-010S-P, whose chip that check does not always see; the emulated EEPROM is switched on");
 	else sb_puts(sb, "not measured");
 	if (str_eq(o->eeprom_basis, "boot_probe")) sb_puts(sb, " - from this boot's EEPROM check\n");
 	else if (str_eq(o->eeprom_basis, "a0_address")) sb_puts(sb, " - from the A0h address the EEPROM service started with\n");

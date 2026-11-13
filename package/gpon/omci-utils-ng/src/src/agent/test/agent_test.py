@@ -2870,7 +2870,7 @@ def g_issue(a, C):
         s.put("usr/sbin/omng", "#!/bin/sh\n[ \"$1 $2\" = 'stick_id --json' ] || exit 2\ncat <<'EOF'\n%s\nEOF\n" % json.dumps(
             {"schema": "omci-ng/1", "tool": "stick_id", "stick_id": {"version": 1, "board": {
                 "verdict": "certain", "id": "sps", "name": "Source Photonics SPS-34-24T-HP-TDFO",
-                "models": ["Huawei MA5671A", "Nokia G-010S-P", "FS GPON-ONU-34-20BI"], "fits": ["Nokia G-010S-P"]},
+                "models": ["Huawei MA5671A", "Alcatel-Lucent G-010S-P", "FS GPON-ONU-34-20BI"], "fits": ["Alcatel-Lucent G-010S-P"]},
                 "built_for": "Huawei MA5671A", "eeprom": {"verdict": "chip"},
                 "maker": {"verdict": "probably", "vendor": "ALCL", "name": "Nokia", "aka": None},
                 "user_set": {"nserial_vendor": "ZQXV"}}}), 0o755)
@@ -2888,7 +2888,7 @@ def g_issue(a, C):
         C(rc == 0 and j and j["code"] == "issue" and j["labels"] == ["bug"] and j["title"] == "No IPTV since r699 (r700)",
           "issue --json: code issue, title from the symptom's first line + the revision, label bug", out[:400])
         for part, why in (("No IPTV since r699\nit worked before", "the owner's words"), ("Peter-Pon r700", "firmware"),
-                          ("- module: Nokia G-010S-P (board Source Photonics SPS-34-24T-HP-TDFO, certain); EEPROM chip; maker "
+                          ("- module: Alcatel-Lucent G-010S-P (board Source Photonics SPS-34-24T-HP-TDFO, certain); EEPROM chip; maker "
                            "probably Nokia\n", "module: stick_id's board, the model it fits, EEPROM, maker (W1135)"),
                           ("- firmware built for: Huawei MA5671A (board huawei,ma5671a)\n", "what the firmware was built for"),
                           ("PLOAM state O5", "line"),

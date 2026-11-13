@@ -307,27 +307,24 @@ static int a0_chip(void)
 	if (r) {
 		g_a0_left = known ? was : -1;
 		ERR("EEPROM %d address 0x%02X set failed, ret=%d\n", 0, SFP_A0_OFF, r);
-		slog(LOG_ERR, "a physical EEPROM answers at i2c-0 0x50, and switching the emulated A0h off failed (error %d): "
-			      "the host may read both at 0x50", r);
+		slog(LOG_ERR, "switching emulated A0h off failed (error %d)", r);
 		return 0;
 	}
 	if ((!known || was == 0x50) && check_hw_eeprom() != 0) {
 		const char *why = a0_board_chip();         /* SFP-A0-BOARD: a flaky re-probe on a chip board keeps A0h off */
 		if (why) {
 			g_a0_left = SFP_A0_OFF;
-			slog(LOG_NOTICE, "the re-probe with the emulated A0h off found nothing, but %s: A0h stays off", why);
+			slog(LOG_NOTICE, "physical EEPROM (%s): emulated A0h disabled", why);
 			return 0;
 		}
 		r = dev_addr_set(0, 0x50);
 		g_a0_left = r ? SFP_A0_OFF : 0x50;
 		if (r) ERR("EEPROM %d address 0x%02X set failed, ret=%d\n", 0, 0x50u, r);
-		slog(LOG_WARNING, "the EEPROM that answered at i2c-0 0x50 was this module's own emulated A0h (nothing answers with it "
-				  "off): A0h stays emulated at 0x50");
+		slog(LOG_WARNING, "emulated A0h restored at 0x50 (no physical chip answered)");
 		return -1;
 	}
 	g_a0_left = SFP_A0_OFF;
-	slog(LOG_NOTICE, "a physical EEPROM answers at i2c-0 0x50: the emulated A0h is switched off, so the host reads A0h from "
-			 "the chip; A2h (0x51) stays emulated");
+	slog(LOG_NOTICE, "physical EEPROM detected: emulated A0h disabled");
 	return 0;
 }
 
@@ -348,7 +345,7 @@ static const char *a0_board_chip(void)
 	static char v[ENV_V];
 	char c[16];
 	if (ucf_get_str("sfp_eeprom.default.a0_source", c, sizeof c) == 0 && c[0]) {
-		if (str_eq(c, "chip")) return "sfp_eeprom.default.a0_source is 'chip'";
+		if (str_eq(c, "chip")) return "a0_source=chip";
 		if (str_eq(c, "emulated")) return NULL;
 		if (!str_eq(c, "auto"))
 			slog(LOG_WARNING, "sfp_eeprom.default.a0_source is neither 'auto', 'chip' nor 'emulated': read as 'auto'");
@@ -356,16 +353,16 @@ static const char *a0_board_chip(void)
 	int g = env_get("board_vendor", v, sizeof v);
 	if (g == ENV_UNREADABLE) return NULL;
 	if (g == 0) {
-		if (str_eq(v, "alcatel")) return "U-Boot board_vendor is alcatel";
-		if (str_eq(v, "nokia")) return "U-Boot board_vendor is nokia";
+		if (str_eq(v, "alcatel")) return "board_vendor=alcatel";
+		if (str_eq(v, "nokia")) return "board_vendor=nokia";
 		if (str_eq(v, "huawei")) return NULL;
 	}
-	if (env_get("ver", v, sizeof v) == 0 && strstr(v, "2015.04")) return "U-Boot 2015.04: the Nokia G-010S-A board";
+	if (env_get("ver", v, sizeof v) == 0 && strstr(v, "2015.04")) return "Nokia G-010S-A";
 	g = env_get("sfp_a0_low_128", v, sizeof v);
 	if (g != ENV_ABSENT) return NULL;                  /* stored (an emulated-A0h unit) or unreadable */
 	g = env_get("gSerial", v, sizeof v);
 	if (g == ENV_UNREADABLE || (g == 0 && strstr(v, "HWTC"))) return NULL;
-	return "no stored A0h image (sfp_a0_low_128) and no Huawei factory serial: a G-010S-P's environment";
+	return "G-010S-P";
 }
 
 /* SFP-A0-CHIP (TASKS #640, W847): THE ONE export of this boot's EEPROM check, for `omng stick_id` (which never probes the bus
@@ -1404,9 +1401,8 @@ parsed:
 			int r = dev_addr_set(0, SFP_A0_OFF);
 			g_a0_left = r ? -1 : (int)SFP_A0_OFF;
 			if (r) ERR("EEPROM %d address 0x%02X set failed, ret=%d\n", 0, SFP_A0_OFF, r);
-			slog(LOG_NOTICE, "no EEPROM answered at i2c-0 0x50, but %s: the emulated A0h stays off so the host reads the "
-					 "module's own A0h chip (sfp_eeprom.default.a0_source 'emulated' turns it on)", why);
-			ERR("sfp_i2c: A0h left to the physical EEPROM: %s\n", why);
+			slog(LOG_NOTICE, "physical EEPROM (%s): emulated A0h disabled", why);
+			ERR("sfp_i2c: physical EEPROM (%s): emulated A0h disabled\n", why);
 			present = 0;
 			nobus = false;
 		} else if (present == -1) {

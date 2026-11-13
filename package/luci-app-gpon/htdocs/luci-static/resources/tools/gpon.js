@@ -348,10 +348,31 @@ function clockInfo() {
 /* TASKS #640: the commercial model a stick_id document points at — the board family's models whose EEPROM fits what was measured
  * (`board.fits`), narrowed by the maker's factory marks (`maker.name`, factory or probably), or the only one that fits; null when the
  * document does not single one out (an FS unit and an MA5671A share the family and the emulated EEPROM). Never from user-set values. */
-function stickModel(sid) {
+function stickModel(sid, brd) {
+	if (sid && sid.stick_id)
+		sid = sid.stick_id;
 	const bd = sid && sid.board, mk = sid && sid.maker;
-	if (!bd || (bd.verdict !== 'certain' && bd.verdict !== 'likely'))
+	const hname = String((brd && brd.hostname) || '');
+	if (!bd || (bd.verdict !== 'certain' && bd.verdict !== 'likely')) {
+		if (hname === 'Alcatel-Lucent') return 'Alcatel-Lucent G-010S-P';
+		if (hname === 'NOKIA') return 'Nokia G-010S-A';
 		return null;
+	}
+
+	if (bd.id === 'sps') {
+		const eep = (sid && sid.eeprom && sid.eeprom.verdict) || '';
+		if (eep === 'chip' || hname === 'Alcatel-Lucent')
+			return 'Alcatel-Lucent G-010S-P';
+		if (eep === 'emulated') {
+			if (mk && mk.name === 'FS') return 'FS GPON-ONU-34-20BI';
+			return 'Huawei MA5671A';
+		}
+	} else if (bd.id === 'cig' || hname === 'NOKIA') {
+		return 'Nokia G-010S-A';
+	} else if (bd.id === 'tw') {
+		return 'Zyxel PMG3000-D20B';
+	}
+
 	const fits = Array.isArray(bd.fits) ? bd.fits.filter(function(f) { return typeof f === 'string' && f !== ''; }) : [];
 	if (mk && (mk.verdict === 'factory' || mk.verdict === 'probably') && mk.name) {
 		const w = String(mk.name).toLowerCase();
@@ -381,11 +402,12 @@ function stickTitle(r, b) {
 	const d = r && r.stick_id;
 	if (!d)
 		return stickName(b);
-	return stickModel(d) || String((d.board && d.board.name) || '');
+	return stickModel(d, b) || String((d.board && d.board.name) || '');
 }
 /* W1063: the EEPROM verdict of a stickId() answer ('chip' · 'emulated' · 'undetermined' · 'not_measured'), null without a document */
 function stickEeprom(r) {
-	const e = r && r.stick_id && r.stick_id.eeprom;
+	const sid = (r && r.stick_id) ? r.stick_id : r;
+	const e = sid && sid.eeprom;
 	return (e && typeof e.verdict === 'string') ? e.verdict : null;
 }
 

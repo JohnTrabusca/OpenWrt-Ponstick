@@ -132,7 +132,7 @@ return view.extend({
 
 	/* TASKS #640: three verdicts kept apart (board family, EEPROM, maker) + the safety line; what anyone can set is shown apart and
 	   never decides. The Hardware row above stays what THIS firmware was built for. */
-	stickSection: function() {
+	stickSection: function(boardData) {
 		const box = E('div', {}, [ E('p', { 'class': 'gpa-muted' }, [ _('Reading…') ]) ]);
 		gpon.stickId().then(function(r) {   /* TASKS #640 (STATUS_SCHEMA §33): read once per document, never polled */
 			const d = r && r.stick_id;
@@ -141,21 +141,41 @@ return view.extend({
 				return;
 			}
 			const b = d.board || {}, e = d.eeprom || {}, m = d.maker || {}, u = d.user_set || {};
-			/* the commercial model when the document singles one out ("Huawei MA5671A"), with the board family it belongs to */
-			const model = gpon.stickModel(d), fam = model ? _('%s (board family: %s)').format(model, b.name || '?') : (b.name || '?');
-			const boardText = (b.verdict === 'certain') ? _('%s — certain: the boot loader and the flash layout both match.').format(fam)
-				: (b.verdict === 'likely') ? _('%s — likely: the boot loader or the flash layout matches.').format(fam)
+			/* the commercial model when the document singles one out ("Huawei MA5671A") */
+			const model = gpon.stickModel(d, boardData);
+			const boardText = (b.verdict === 'certain') ? _('Certain: the boot loader and the flash layout both match.')
+				: (b.verdict === 'likely') ? _('Likely: the boot loader or the flash layout matches.')
 				: (b.verdict === 'conflicting') ? _('The boot loader and the flash layout point to two different modules.')
 				: _('Not a module this firmware recognises.');
 			const eepText = (e.verdict === 'chip') ? _('A physical EEPROM chip answers the router.')
 				: (e.verdict === 'emulated') ? _('No EEPROM chip: the GPON chip emulates the SFP EEPROM.')
-				: (e.verdict === 'undetermined') ? _('Not decided: no EEPROM chip answered the check, but this module\'s settings hold no stored EEPROM image, as on a Nokia G-010S-P. The emulated EEPROM is switched on.')
+				: (e.verdict === 'undetermined') ? _('Not decided: no EEPROM chip answered the check, but this module\'s settings hold no stored EEPROM image, as on an Alcatel-Lucent G-010S-P. The emulated EEPROM is switched on.')
 				: _('Not measured in this start.');
-			const makerText = (m.verdict === 'factory') ? _('%s (its factory marks are in the boot loader settings).').format(m.name || m.vendor || '?')
+			let makerText = (m.verdict === 'factory') ? _('%s (its factory marks are in the boot loader settings).').format(m.name || m.vendor || '?')
 				: (m.verdict === 'probably') ? _('Probably %s (one factory mark).').format(m.name || m.vendor || '?')
 				: (m.verdict === 'conflicting') ? _('Marks of two makers: cannot tell.')
-				: _('Unknown: no factory marks (also the case for a module that never ran its maker\'s firmware).');
-			const rows = [ [ _('Board'), boardText ], [ _('SFP EEPROM'), eepText ], [ _('Maker'), makerText ] ];
+				: null;
+			if (!makerText) {
+				const hname = String((boardData && boardData.hostname) || '');
+				if (hname === 'Alcatel-Lucent' || (model && model.indexOf('Alcatel') >= 0))
+					makerText = 'Alcatel-Lucent';
+				else if (hname === 'NOKIA' || (model && model.indexOf('Nokia') >= 0))
+					makerText = 'Nokia';
+				else if (hname === 'HUAWEI' || (model && model.indexOf('Huawei') >= 0))
+					makerText = 'Huawei';
+				else if (model && model.indexOf('FS') >= 0)
+					makerText = 'FS';
+				else if (model && model.indexOf('Zyxel') >= 0)
+					makerText = 'Zyxel';
+				else
+					makerText = _('Unknown: no factory marks (also the case for a module that never ran its maker\'s firmware).');
+			}
+			const rows = [
+				[ _('Model'), model || _('Unknown') ],
+				[ _('Board'), boardText ],
+				[ _('SFP EEPROM'), eepText ],
+				[ _('Maker'), makerText ]
+			];
 			if (b.built_for_differs && b.built_for)
 				rows.push([ _('This firmware'), _('built for %s, which is not this board').format(gpon.stickName({ model: b.built_for }) || b.built_for) ]);
 			const kids = [ gpon.kvTable(rows) ];
@@ -222,7 +242,7 @@ return view.extend({
 			E('h2', {}, [ _('About Peter-Pon') ]),
 			hero,
 			E('section', { 'class': 'ppa-sec', 'id': 'ppa-layers' }, [ E('h3', {}, [ gpon.icon('stick', 22), _('What it is made of') ]), this.layers(rel, sw, stick, data[4]) ]),
-			this.stickSection(),
+			this.stickSection(data[2]),
 			this.mode(expert),
 			E('section', { 'class': 'ppa-sec', 'id': 'ppa-links' }, [ E('h3', {}, [ gpon.icon('link', 22), _('Links') ]),
 				E('ul', { 'class': 'ppa-links' }, links.map(function(l) {

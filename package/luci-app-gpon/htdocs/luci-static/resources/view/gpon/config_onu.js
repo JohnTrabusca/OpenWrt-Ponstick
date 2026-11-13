@@ -235,7 +235,9 @@ return view.extend({
 			L.resolveDefault(gpon.callServices(), null),               /* W1010: whether each local VLAN setting is in force */
 			L.resolveDefault(gpon.callMibTemplates(), null),            /* W1010: the Expert-mode MIB template selector */
 			gpon.loadKeyForms(),                                        /* W1025: the registry's forms every field validates by */
-			L.resolveDefault(gpon.callOmcidState(), null)               /* TASKS #699 (W1100 W5/W6): the persona omcid answers as */
+			L.resolveDefault(gpon.callOmcidState(), null),              /* TASKS #699 (W1100 W5/W6): the persona omcid answers as */
+			gpon.stickId(),
+			gpon.board()
 		]);
 	},
 
@@ -994,6 +996,14 @@ return view.extend({
 		 * Under each field: what the router reads now and the value before the first change (sfp_i2c.json identity /
 		 * identity_original). Validation = the backend's sfp_a0v_parse. */
 		const sfpDoc = (data[3] && data[3].sfp_i2c) || {};
+		const stickIdRes = data[9] || null;
+		const boardData = data[10] || {};
+		const stickModel = gpon.stickModel(stickIdRes, boardData) || '';
+		const eepromVerdict = gpon.stickEeprom(stickIdRes);
+		const isPhysical = (eepromVerdict === 'chip') ||
+			(sfpDoc.eeprom_addr && sfpDoc.eeprom_addr[0] === 255) ||
+			(stickModel.indexOf('Alcatel') >= 0 || stickModel.indexOf('G-010S-P') >= 0 || stickModel.indexOf('G-010S-A') >= 0) ||
+			(boardData.hostname === 'Alcatel-Lucent' || boardData.hostname === 'NOKIA');
 		const a0Now = sfpDoc.identity || null;
 		const a0Orig = sfpDoc.identity_original || null;
 		const a0Apply = (eff('sfp_eeprom.default.a0_vendor_name') === 'live')
@@ -1021,14 +1031,27 @@ return view.extend({
 			f.placeholder = (cur != null && cur !== '') ? cur : _('empty: keep what the module presents');
 			f.validate = gpon.vKey('sfp_eeprom.default.' + f.option);
 			T(f, tip + '\n' + a0Keep + '\n' + a0Apply);
+			if (isPhysical) {
+				f.readonly = true;
+				f.disabled = true;
+				if (cur != null && cur !== '')
+					f.cfgvalue = function() { return cur; };
+			}
 			return f;
 		};
 
 		o = s.taboption('sfp', form.DummyValue, '_sfp_note');
 		o.rawhtml = true;
-		o.default = '<div class="alert-message notice">' +
-			_('What the router reads from the module (SFF-8472 page A0h). Some routers and switches accept only certain SFP vendors or part numbers; these fields let the module present other values. Wrong values can make a router refuse the module. The OLT never reads these fields: they do not change the GPON serial or the ONU identity.') +
-			'</div>';
+		if (isPhysical) {
+			o.default = '<div class="alert-message warning">' +
+				_('A physical EEPROM chip answers the router.') + ' ' +
+				_('On Alcatel and Nokia modules with a physical EEPROM chip, SFP A0h parameters are read directly from the hardware chip and cannot be modified by software.') +
+				'</div>';
+		} else {
+			o.default = '<div class="alert-message notice">' +
+				_('What the router reads from the module (SFF-8472 page A0h). Some routers and switches accept only certain SFP vendors or part numbers; these fields let the module present other values. Wrong values can make a router refuse the module. The OLT never reads these fields: they do not change the GPON serial or the ONU identity.') +
+				'</div>';
+		}
 
 		o = s.taboption('sfp', form.Value, 'a0_vendor_name', _('Vendor Name'), a0Desc('vendor'));
 		a0Field(o, _('The SFP vendor name the router shows for the module (up to 16 characters).'));
@@ -1064,6 +1087,15 @@ return view.extend({
 		o.value('12', brWords(12));
 		o.validate = gpon.vKey('sfp_eeprom.default.a0_br_nominal');
 		T(o, _('The bit rate the module tells the router (EEPROM page A0h, in units of 100 Mbit/s). This module was made saying 1.2 Gbit/s although it runs at 2.5 Gbit/s, so a router that trusts that value links at 1 Gbit/s.\nAutomatic (empty, the default): 2.5 Gbit/s, unless the U-Boot setting sgmii_mode makes the link 1 Gbit/s.\nFactory: what the module was made with.\nIf the router does not link after a change, choose Factory.') + '\n' + a0Apply);
+		if (isPhysical) {
+			o.readonly = true;
+			o.disabled = true;
+			o.cfgvalue = function() {
+				if (brNow && brNow.value != null)
+					return String(brNow.value);
+				return '25';
+			};
+		}
 
 		/* TASKS #624 (user 2026-10-15): the Lantiq SDK's write-protect set (A0h 0-127, A2h 0-127 except A2h 110's control bits;
 		 * the user area A2h 128-247 stays writable), enforced by our TC2 engine; '1' = on, absent / '0' = off (Huawei stock); live
@@ -1078,6 +1110,11 @@ return view.extend({
 		o.default = '0';
 		o.rmempty = true;
 		T(o, _('A router can write into the module\'s EEPROM and so change the identity and settings it reads back. With protection on, the module refuses those writes. The router can still use the user area and switch the laser off. Huawei\'s firmware leaves this off.') + '\n' + a0Apply);
+		if (isPhysical) {
+			o.readonly = true;
+			o.disabled = true;
+			o.cfgvalue = function() { return '0'; };
+		}
 
 		/* TASKS #620: omcid applies both at once on its reload (omci_log_level = omcid_dbg_level_set, the pipe's `dls`; the log
 		 * target reopened) — config_onu declares them live. The switch "Custom OMCI Log Level" (mod_omci_log_level) is gone: omcid

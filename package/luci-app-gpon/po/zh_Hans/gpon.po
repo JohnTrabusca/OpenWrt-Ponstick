@@ -677,14 +677,12 @@ msgid "%s — %s"
 msgstr "%s — %s"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/about.js:146
-#, python-format
-msgid "%s — certain: the boot loader and the flash layout both match."
-msgstr "%s — 确定：引导程序和闪存布局都匹配。"
+msgid "Certain: the boot loader and the flash layout both match."
+msgstr "确定：引导程序和闪存布局都匹配。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/about.js:147
-#, python-format
-msgid "%s — likely: the boot loader or the flash layout matches."
-msgstr "%s — 可能：引导程序或闪存布局之一匹配。"
+msgid "Likely: the boot loader or the flash layout matches."
+msgstr "大概率：引导程序或闪存布局匹配。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/logger.js:242
 #, python-format
@@ -5981,11 +5979,11 @@ msgstr "尚未连接"
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/about.js:152
 msgid ""
 "Not decided: no EEPROM chip answered the check, but this module's settings "
-"hold no stored EEPROM image, as on a Nokia G-010S-P. The emulated EEPROM is "
-"switched on."
+"hold no stored EEPROM image, as on an Alcatel-Lucent G-010S-P. The emulated "
+"EEPROM is switched on."
 msgstr ""
 "未确定：检查时没有 EEPROM 芯片响应，但此模块的设置中没有保存的 EEPROM 映像，"
-"与 Nokia G-010S-P 相同。模拟 EEPROM 已开启。"
+"与 Alcatel-Lucent G-010S-P 相同。模拟 EEPROM 已开启。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon_svg.js:578
 msgid "Not delivered: the findings below say what is missing."
@@ -16481,3 +16479,7 @@ msgstr "− 标签"
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/status/include/15_gpon.js:121
 msgid "▼ marks the module's own levels, ▲ the router's."
 msgstr "▼ 标记模块自身的门限，▲ 标记路由器的门限。"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1037
+msgid "On Alcatel and Nokia modules with a physical EEPROM chip, SFP A0h parameters are read directly from the hardware chip and cannot be modified by software."
+msgstr "在带有实体 EEPROM 芯片的 Alcatel 与 Nokia 模块上，SFP A0h 参数直接由硬件芯片读取，无法通过软件修改。"

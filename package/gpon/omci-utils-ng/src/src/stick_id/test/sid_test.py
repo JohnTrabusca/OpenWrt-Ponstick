@@ -261,7 +261,7 @@ def g_maker(R):
     s = S(d)
     check("maker.g010sp_probably_nokia", maker(d) == ("probably", "ALCL", ["omci_loid"]) and s["maker"]["name"] == "Nokia" and
           s["maker"]["aka"] == "Alcatel-Lucent", maker(d))
-    check("board.g010sp_fits_built_for", s.get("board", {}).get("fits") == ["Nokia G-010S-P"] and
+    check("board.g010sp_fits_built_for", s.get("board", {}).get("fits") == ["Alcatel-Lucent G-010S-P"] and
           s["board"]["built_for_differs"] is True and s["eeprom"]["verdict"] == "chip" and s["safety"] == "ok",
           (s.get("board", {}).get("fits"), s.get("board", {}).get("built_for_differs"), s.get("eeprom"), s.get("safety")))
     check("user.g010sp_shown", s["user_set"]["nserial_vendor"] == "ALCL" and s["user_set"]["mac_oui"] == "00:06:B5" and
@@ -382,7 +382,7 @@ def g_board(R):
     check("board.no_cmdline", "cmdline_unreadable" in S(d)["errors"] and S(d)["board"]["verdict"] == "unknown",
           S(d).get("errors"))
     d = scen(R, "fits_unmeasured", env=e, cmdline=SPS_MAP, boot=None)
-    check("board.fits_all_when_unmeasured", S(d)["board"]["fits"] == ["Huawei MA5671A", "Nokia G-010S-P", "FS GPON-ONU-34-20BI"]
+    check("board.fits_all_when_unmeasured", S(d)["board"]["fits"] == ["Huawei MA5671A", "Alcatel-Lucent G-010S-P", "FS GPON-ONU-34-20BI"]
           and S(d)["board"]["built_for_differs"] is False, S(d).get("board"))
 
 
@@ -421,9 +421,9 @@ def g_eeprom(R):
         check("eeprom.%s" % name, got == (verdict, basis, safety), got)
     d = scen(R, "ee_noimg_fits", env=g, cmdline=SPS_MAP, rec=BOOT + " none a0=80\n")
     check("eeprom.noimg_fits_every_model", sorted(S(d)["board"]["fits"]) == sorted(S(d)["board"]["models"]) and
-          "Nokia G-010S-P" in S(d)["board"]["fits"], S(d).get("board", {}).get("fits"))
+          "Alcatel-Lucent G-010S-P" in S(d)["board"]["fits"], S(d).get("board", {}).get("fits"))
     d = scen(R, "ee_img_fits", env=e, cmdline=SPS_MAP, rec=BOOT + " none a0=80\n")
-    check("eeprom.img_fits_emulated_models", "Nokia G-010S-P" not in S(d)["board"]["fits"] and
+    check("eeprom.img_fits_emulated_models", "Alcatel-Lucent G-010S-P" not in S(d)["board"]["fits"] and
           "Huawei MA5671A" in S(d)["board"]["fits"], S(d).get("board", {}).get("fits"))
     d = scen(R, "ee_no_bootid", env=e, cmdline=SPS_MAP, rec=BOOT + " chip a0=255\n", boot=None)
     check("eeprom.no_boot_id_is_other_boot", S(d)["eeprom"]["record"] == "other_boot" and
