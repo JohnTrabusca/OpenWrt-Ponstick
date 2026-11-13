@@ -68,8 +68,7 @@ switch_to_ramfs() {
 	}
 
 	sync
-	/bin/mount -o remount,ro /mnt >/dev/null 2>&1 || true
-	/bin/umount -l /mnt >/dev/null 2>&1 || true
+	# Skip lazy umount of /mnt and /overlay to avoid jffs2 busy-inode kernel warning on 6.18
 
 	grep -e "^/dev/dm-.*" -e "^/dev/loop.*" /proc/mounts | while read bdev mp _r; do
 		umount $mp
@@ -79,11 +78,6 @@ switch_to_ramfs() {
 	[ "$RAMFS_COPY_LVM" ] && {
 		mkdir -p /tmp/lvm/cache
 		$RAMFS_COPY_LVM vgchange -aln --ignorelockingfailure
-	}
-
-	grep -q " /overlay " /proc/mounts && {
-		/bin/mount -o noatime,remount,ro /overlay >/dev/null 2>&1 || true
-		/bin/umount -l /overlay >/dev/null 2>&1 || true
 	}
 }
 
