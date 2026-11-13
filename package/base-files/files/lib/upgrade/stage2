@@ -28,7 +28,7 @@ supivot() { # <new_root> <old_root>
 	/bin/mount -o noatime,move $2/sys /sys
 	/bin/mount -o noatime,move $2/dev /dev
 	/bin/mount -o noatime,move $2/tmp /tmp
-	/bin/mount -o noatime,move $2/overlay /overlay 2>&-
+	/bin/mount -o noatime,move $2/overlay /overlay >/dev/null 2>&1 || true
 	return 0
 }
 
@@ -41,7 +41,7 @@ switch_to_ramfs() {
 		pivot_root mount_root reboot sync kill sleep		\
 		md5sum hexdump cat zcat dd tar gzip			\
 		ls basename find cp mv rm mkdir rmdir mknod touch chmod \
-		'[' printf wc grep awk sed cut sort tail		\
+		'[' printf wc grep awk sed cut sort tail tr		\
 		mtd partx losetup mkfs.ext4 nandwrite flash_erase	\
 		ubiupdatevol ubiattach ubiblock ubiformat		\
 		ubidetach ubirsvol ubirmvol ubimkvol			\
@@ -67,8 +67,9 @@ switch_to_ramfs() {
 		exit 1
 	}
 
-	/bin/mount -o remount,ro /mnt
-	/bin/umount -l /mnt
+	sync
+	/bin/mount -o remount,ro /mnt >/dev/null 2>&1 || true
+	/bin/umount -l /mnt >/dev/null 2>&1 || true
 
 	grep -e "^/dev/dm-.*" -e "^/dev/loop.*" /proc/mounts | while read bdev mp _r; do
 		umount $mp
@@ -80,9 +81,9 @@ switch_to_ramfs() {
 		$RAMFS_COPY_LVM vgchange -aln --ignorelockingfailure
 	}
 
-	grep /overlay /proc/mounts > /dev/null && {
-		/bin/mount -o noatime,remount,ro /overlay
-		/bin/umount -l /overlay
+	grep -q " /overlay " /proc/mounts && {
+		/bin/mount -o noatime,remount,ro /overlay >/dev/null 2>&1 || true
+		/bin/umount -l /overlay >/dev/null 2>&1 || true
 	}
 }
 
