@@ -648,12 +648,11 @@ def _cc(st, ou):
 
 
 def _cc_stored_bad(st, ou):
-    """a stored A0 whose CC_EXT is wrong (0xe0 over bytes that do not sum to it): stock serves 0xe0, ours the sum; neither writes
-    the env; ours says it once in syslog"""
+    """a stored A0 whose CC_EXT is wrong (0xe0 over bytes that do not sum to it): stock serves 0xe0, ours repairs and stores the sum"""
     ok, why = _cc(st, ou)
     s0, o0 = st["inst0"][1:641], ou["inst0"][1:641]
-    line = ou.get("syslog", "").count("EEPROM A0h: the stored sfp_a0_low_128 has a wrong checksum (extended 0xe0 -> ")
-    ok = ok and s0[95] == 0xe0 and not cc_right(s0, 0) and cc_right(o0, 0) and writes(ou) == 0 and line == 1
+    line = ou.get("syslog", "").count("CC_EXT (A0h byte 95) 0xe0 -> ")
+    ok = ok and s0[95] == 0xe0 and not cc_right(s0, 0) and cc_right(o0, 0) and writes(ou) == 1 and line == 1
     return ok, why + "; stock serves CC_EXT 0x%02x, ours 0x%02x, ours' line x%d, ours' writes %s" % (s0[95], o0[95], line, writes(ou))
 
 
