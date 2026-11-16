@@ -16,7 +16,7 @@ default_me_validate reads (decoded 2026-10-14, mips16_dis 0x42a980-0x42ab58 + th
     D+8 offset · D+12 size (top byte) · D+16 prop word · D+20 OMCC mask · D+24 get handler · D+28 format
     D+32/36 minimum (u64 hi/lo) · D+40/44 maximum (u64 hi/lo) · D+48 bit-field mask · D+52/56 ENUM code points (u16) / count
 TASKS #629: src/omcid/me_desc/omcid819_later.json's rows (MaxLinear omcid 8.19.3's descriptors: prop, OMCC mask, format, min,
-max, bit-field mask) are emitted too — `append` rows after the class's stock2 attributes (offset = stock2's data size + the
+max, bit-field mask; a `g988` row, TASKS #736, the same fields from G.988) are emitted too — `append` rows after the class's stock2 attributes (offset = stock2's data size + the
 earlier appended sizes, no get handler, no code points), and each `a4` layout as its own class in omcid_vd_a4[] (kind =
 stock2's record's: 8.19.3's 336 records have no validate slot of their own, INFERENCE that its me_data_write checks the
 record limits as stock2's does), which omcid_vd_class returns at OMCC 0xA4 / 0xB4.
@@ -124,8 +124,8 @@ def generate(elf):
             attrs.append('{ %2d, %3d, %d, 0x%04x, 0x%03x, %d, %d, 0x%xull, 0x%xull, 0x%x, %d, %s }' % (
                 n, off, size, prop, omcc, 1 if getter else 0, fmt, mn, mx, bf, pc if fmt == 6 else 0, ev))
         off = sum(x['size'] for x in c['attrs'])
-        for x in app.get(cid, []):   # 8.19.3 (TASKS #629)
-            attrs.append(later_row(x, off) + ',   /* 8.19.3 %s */' % x['desc'])
+        for x in app.get(cid, []):   # 8.19.3 (TASKS #629); a G.988 row (TASKS #736) has no 8.19.3 descriptor
+            attrs.append(later_row(x, off) + (',   /* 8.19.3 %s */' % x['desc'] if 'desc' in x else ',   /* G.988 */'))
             off += x['size']
         kinds[cid] = kind
         if attrs:
@@ -158,6 +158,14 @@ def generate(elf):
 
 def main():
     a = sys.argv[1:]
+    # W1163: `--help` used to regenerate omcid_validate_tbl.c; now it prints the usage and an unknown argument is refused (rc 2)
+    if '-h' in a or '--help' in a:
+        print(__doc__.strip())
+        return
+    for i, x in enumerate(a):
+        if x not in ('--check', '--stock2', '--skip-missing') and not (i and a[i - 1] == '--stock2'):
+            print('gen_validate: unknown argument %r (--help)' % x, file=sys.stderr)
+            sys.exit(2)
     path = None
     if '--stock2' in a:
         path = a[a.index('--stock2') + 1]

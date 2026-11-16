@@ -4,7 +4,7 @@
 tester_report.py's output; no identity value survives the scrub): the documents assist_test.py's r599 scenarios diagnose.
 
 Per case: `model` (the omci-ng model.json section the tick carries, when it carries one), `ngd_omci` (ngd.json's omci.me /
-omci.mib / omci.last_errors), `ngd_state`, `trace` (the omci_trace TEXT lines of run-omci_trace turned into the JSON records
+omci.mib / omci.last_errors, as that image wrote them; the test hands them to omci_stats.json), `trace` (the omci_trace TEXT lines of run-omci_trace turned into the JSON records
 omci_trace --json prints: seq, clock_s, dir, type (G.988 number), class, inst, result), `source` (the files read).
 
 usage: r599_extract.py [--logs DIR]     (re-run only when the tester documents change; the fixtures are committed)
@@ -65,7 +65,7 @@ def main():
         model = section(text, "model.json")
         recs = trace_records(os.path.join(a.logs, d, "run-omci_trace.scrubbed.txt"))
         doc = {"source": ["port_scoping/tester_logs/%s/%s" % (d, tick), "port_scoping/tester_logs/%s/run-omci_trace.scrubbed.txt" % d],
-               "model": model, "ngd_state": ngd["state"],
+               "model": model,
                "ngd_omci": {k: ngd["omci"][k] for k in ("me", "mib", "last_errors")}, "trace": recs}
         p = os.path.join(HERE, name + ".json")
         with open(p, "w") as f:

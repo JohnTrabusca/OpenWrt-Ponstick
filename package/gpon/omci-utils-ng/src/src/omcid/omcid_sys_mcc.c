@@ -116,10 +116,23 @@ fail:
 int omci_mcc_sys_rx(struct omci_ctx *ctx)
 {
 	static u8 buf[OMCID_MCC_PKT_MAX];
-	long n = recv(mcc_fd, buf, sizeof buf, 0);
+	struct sockaddr_ll from;
+	socklen_t fl = sizeof from;
+	long n;
+	memset(&from, 0, sizeof from);
+	n = recvfrom(mcc_fd, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
 	if (n < 0) n = -errno;
 	if (n <= 0)
 		return n < 0 ? (int)n : 0;
+	/* OMCID-FIX(mcc own frames) (TASKS #750) — stock2 parses them: an ETH_P_ALL socket also receives every frame ANOTHER sender
+	 * puts on "exc" (PACKET_OUTGOING; the core's own re-injections are not looped back to this socket) — the kernel's own
+	 * IPv6 frames when the interface comes up (Laz's r678 unit: exc tx 2 frames of 90 B before any exception arrived, and
+	 * igmp.malformed 2). They carry no exception header: stock2 drops them as "packet receive failed", which the frame
+	 * counts read as malformed. Ours drops them unparsed and counts them as the module's own */
+	if (from.sll_pkttype == PACKET_OUTGOING) {   /* (zeroed above: an address the kernel did not fill reads PACKET_HOST) */
+		omci_mcc_own_frame();
+		return 0;
+	}
 	/* W1090 / W1112 (TASKS #692): a DHCP / PPPoE-discovery exception (set only while the router-frame observer watches, and
 	 * only over redirection rows that COPY the frame — omcid_untag.h, THE OBSERVER'S PRECONDITION) — observed, never sent on
 	 * (OMCID-FIX(router discovery watch)): the packet engine forwarded the frame itself, so a send would deliver it twice */

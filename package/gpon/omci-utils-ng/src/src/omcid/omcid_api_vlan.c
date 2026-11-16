@@ -939,6 +939,60 @@ int omci_api_ext_vlan_action_add(struct omci_ctx *ctx, u32 key, u8 ds, u32 entry
 	return ev_set(ctx, &b);
 }
 
+/* TASKS #730 (2) (W1160, ours — OMCID-FIX(me78 merge)): k rule slots opened at the HEAD of (key, dir)'s entry — its rules move
+ * up k, num_valid_rules + k (created on first use, as action_add's index get) — so the caller's rules, written there with
+ * action_add (entry < k: "replace"), come first in the entry's row order; more than OMCID_EXT_VLAN_RULES in all -> -1, nothing
+ * written. *idx = the entry */
+int omci_api_ext_vlan_rules_open(struct omci_ctx *ctx, u32 key, u8 ds, u32 k, u32 *idx)
+{
+	struct gpe_ext_vlan_buf b;
+	int rc = omci_api_ext_vlan_idx_get(ctx, key, ds, idx);
+	if (rc != 0)
+		return rc;
+	rc = ev_get(ctx, *idx, &b);
+	if (rc != 0)
+		return rc;
+	if (b.num_valid_rules + k > OMCID_EXT_VLAN_RULES)
+		return OMCI_API_ERROR;
+	for (u32 i = b.num_valid_rules; i-- > 0;) {
+		memcpy(b.rule[i + k], b.rule[i], sizeof b.rule[0]);
+		memcpy(b.treat[i + k], b.treat[i], sizeof b.treat[0]);
+	}
+	for (u32 i = 0; i < k; i++) {
+		memset(b.rule[i], 0, sizeof b.rule[0]);
+		memset(b.treat[i], 0, sizeof b.treat[0]);
+	}
+	b.num_valid_rules = (u16)(b.num_valid_rules + k);
+	return ev_set(ctx, &b);
+}
+
+/* ... and the k head slots closed again (the rules after them move down; the freed tail zeroed). An entry the key does not
+ * map: nothing to do (0) */
+int omci_api_ext_vlan_rules_close(struct omci_ctx *ctx, u32 key, u8 ds, u32 k)
+{
+	struct gpe_ext_vlan_buf b;
+	u32 idx, n;
+	int rc;
+	if (!k || vmap_get(ds ? VM_EV_DS : VM_EV_US, key, &idx) != OMCI_API_SUCCESS)
+		return 0;
+	rc = ev_get(ctx, idx, &b);
+	if (rc != 0)
+		return rc;
+	n = b.num_valid_rules;
+	if (k > n)
+		k = n;
+	for (u32 i = 0; i + k < n; i++) {
+		memcpy(b.rule[i], b.rule[i + k], sizeof b.rule[0]);
+		memcpy(b.treat[i], b.treat[i + k], sizeof b.treat[0]);
+	}
+	for (u32 i = n - k; i < n; i++) {
+		memset(b.rule[i], 0, sizeof b.rule[0]);
+		memset(b.treat[i], 0, sizeof b.treat[0]);
+	}
+	b.num_valid_rules = (u16)(n - k);
+	return ev_set(ctx, &b);
+}
+
 /* ====================================================================== LAN-port / GEM-port / bridge-port == */
 /* stock2 0x446334 (no 4.5.0 counterpart under this name — 4.5.0 programs the LAN table inside the ME code): RMW LAN-port row
  * `lan`: ext_vlan egress enable/index, ingress enable/index, incremental (word 3, DWARF). */

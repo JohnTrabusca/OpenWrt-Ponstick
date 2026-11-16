@@ -10,6 +10,7 @@
  * The api-context offsets stock2 keeps this state at are named next to each field in omcid.h (struct omci_qos_state).
  */
 #include "omcid_qos.h"
+#include "omcid_equip.h"   /* omcid_onu_g_traff_mgmt_latched: the option the module runs (W1164) */
 #include "base/base.h"
 #include <string.h>
 
@@ -146,12 +147,13 @@ bool omcid_iop_isset(const struct omci_ctx *ctx, u32 mask)
 }
 
 /* stock2 caches ONU-G attr 4 twice (omci ctx+2028 written by ONU-G me_update @0x420724 after omci_api_onu_g_update @0x43e494
- * stored it at api ctx+5168); both are the ONU-G instance's attr 4. INFERENCE: reading the MIB is that value once ONU-G's
- * update has run (attr 4 is read-only to the OLT); ONU-G's hooks belong to the equipment group. */
+ * stored it at api ctx+5168); both are the ONU-G instance's attr 4, read-only in its record — the template's value. Ours: the
+ * option the module runs, latched by the ONU-G init from the template (OMCID-FIX(tm mode own), omcid_me_equip.c) — what the OLT
+ * reads or writes as attribute 4 never moves it (W1164); 0 while the MIB has no ONU-G. ONU-G's hooks are the equipment group's */
 u8 omcid_traffic_management_opt(struct omci_ctx *ctx)
 {
 	struct me *g = ctx && ctx->mib ? mib_me_find(ctx->mib, 256, 0) : NULL;
-	return g ? g->data[26] : 0u;   /* ONU-G attr 4 "Traffic management opt" @26 (omcid_me_base.c) */
+	return g ? omcid_onu_g_traff_mgmt_latched() : 0u;
 }
 
 /* =================================================================================== traffic descriptor ===== */

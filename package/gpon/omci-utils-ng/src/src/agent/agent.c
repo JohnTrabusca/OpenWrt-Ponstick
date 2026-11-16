@@ -106,6 +106,12 @@ bool ag_enabled(void)
 	return conf_get("enabled", v, sizeof v) && str_eq(v, "1");
 }
 
+bool ag_monitor_enabled(void)
+{
+	char v[16];
+	return conf_get("monitor", v, sizeof v) && str_eq(v, "1");
+}
+
 bool ag_conf_str(const char *opt, char *out, u32 cap)
 {
 	return conf_get(opt, out, cap);
@@ -503,22 +509,38 @@ static u32 topics(const char *g, u32 n, struct topic *t, u32 cap)
 	return k;
 }
 
+/* a help buffer of at least want bytes (grown, never shrunk; the applet exits after one verb) — false when out of memory */
+static bool help_buf(struct ag_fbuf *b, u32 want)
+{
+	if (b->cap >= want) return true;
+	char *np = realloc(b->p, want);
+	if (!np) return false;
+	b->p = np;
+	b->cap = want;
+	return true;
+}
+
 static int cmd_help(int argc, char **argv)
 {
 	struct ag_args a;
 	int r = ag_parse(argc, argv, &a);
 	if (r) return r;
 	bool json = a.json, all = ag_flag(&a, "--all");
-	static char ref[256 * 1024];
-	long n = io_read_file(ag_p(AG_GUIDE), ref, sizeof ref);
+	/* W1182: the reference, the text and the JSON answer are sized to the reference (up to AG_JV_FILE_MAX): fixed 256 KiB
+	 * buffers made a 264,561-byte GUIDE.md (262,030 at r679; W1169 / W1170 / W1179 / W1180 regenerated it) "not-installed" —
+	 * every help call, and agent_test's ref / keys groups behind it, refused (File too large) */
+	static struct ag_fbuf refb, txb, obb;
+	long n = ag_read_grow(ag_p(AG_GUIDE), &refb);
 	if (n <= 0)
 		return ag_fail(AG_USAGE, json, "not-installed", "the reference %s cannot be read (%s)", AG_GUIDE,
 			       n < 0 ? strerror((int)-n) : "empty");
+	const char *ref = refb.p;
 	static struct topic t[128];
 	u32 nt = topics(ref, (u32)n, t, ARRAY_LEN(t));
 	strbuf tx;
-	static char tb[256 * 1024];
-	sb_init(&tx, tb, sizeof tb);
+	/* the answer is the index, the whole reference or the topics asked: twice the reference holds any of them asked twice */
+	if (!help_buf(&txb, 2u * (u32)n + 4096u)) return ag_fail(AG_REFUSED, json, "internal", "out of memory for the reference");
+	sb_init(&tx, txb.p, txb.cap);
 	if (all && a.npos) return ag_fail(AG_USAGE, json, "usage", "help takes --all or topics, not both");
 	if (all) sb_putn(&tx, ref, (u32)n);
 	else if (!a.npos) sb_putn(&tx, ref, nt ? (u32)(t[0].start - ref) : (u32)n);      /* the index */
@@ -542,9 +564,16 @@ static int cmd_help(int argc, char **argv)
 	}
 	if (!sb_ok(&tx)) return ag_fail(AG_REFUSED, json, "internal", "the reference does not fit the answer buffer");
 	if (!json) return ag_out(&tx);
-	static char ob[320 * 1024];
+	/* the JSON form: the text escaped — a byte that is not plain JSON becomes at most six (\u00XX; a 4-byte UTF-8 sequence's
+	 * surrogate pair is 12 for 4 bytes) — plus the head */
+	u32 esc = 8192u;
+	for (u32 i = 0; i < tx.len; i++) {
+		u8 c = (u8)tx.buf[i];
+		esc += c >= 0x20 && c < 0x7f && c != '"' && c != '\\' ? 1u : 6u;
+	}
+	if (!help_buf(&obb, esc)) return ag_fail(AG_REFUSED, json, "internal", "out of memory for the answer");
 	strbuf sb;
-	sb_init(&sb, ob, sizeof ob);
+	sb_init(&sb, obb.p, obb.cap);
 	ag_json_head(&sb, true, "help");
 	sb_puts(&sb, ",\"version\":");
 	omng_json_str(&sb, AG_VERSION);
@@ -757,6 +786,10 @@ static int cmd_status(int argc, char **argv)
 		sb_printf(&sb, ",\"ready\":%s,\"idle_off_s\":%u,\"off_in_s\":", lv.ready ? "true" : "false", lv.idle_off);
 		if (lv.off_in_s >= 0) sb_printf(&sb, "%lld", (long long)lv.off_in_s); else sb_puts(&sb, "null");
 		sb_puts(&sb, "}");
+		/* TASKS #739 item 7: the monitoring key (its own switch; the key itself only in `page` and the owner's monitor_key) */
+		bool men = ag_monitor_enabled();
+		sb_printf(&sb, ",\"monitor\":{\"enabled\":%s,\"user\":\"%s\",\"ready\":%s,\"object\":\"omci.monitor\"}",
+			  men ? "true" : "false", AG_MON_USER, men && ag_mon_login_ready() ? "true" : "false");
 		/* W1007 item 4: which interfaces reach the API — off the live firewall (W1037) */
 		const struct reach *fr = fw_reach();
 		sb_puts(&sb, ",\"reach\":");
@@ -808,6 +841,8 @@ static int cmd_status(int argc, char **argv)
 		} else sb_puts(&sb, "reachable from: unknown (the network configuration cannot be read)");
 		sb_putc(&sb, '\n');
 	}
+	sb_printf(&sb, "monitoring key: %s\n", ag_monitor_enabled() ? (ag_mon_login_ready() ? "on (user " AG_MON_USER ", read only: "
+		  "omci.monitor telemetry)" : "on, its login not set up (run /etc/init.d/omci_agent reload)") : "off");
 	sb_printf(&sb, "open experiment: %s\n", o.buf);
 	sb_printf(&sb, "revert timer: %s\n", timer_running() ? "running" : "stopped");
 	sb_printf(&sb, "re-registration attempts in the last 24 h: %u (their limits and outcomes: help safety, omci_assist --json)\n",
@@ -1198,6 +1233,11 @@ void ag_ucode_paths(char *prog, u32 pcap, char *bin, u32 bcap)
 #define AG_DOOR_WAIT_MS 25000u
 static bool g_door;
 
+bool ag_door(void)
+{
+	return g_door;
+}
+
 static int door_ucode(char **av, char **envp, bool json)
 {
 	/* (an unnamed file in /tmp: nothing to remove, whichever of the two ends first) */
@@ -1420,6 +1460,10 @@ int main(int argc, char **argv, char **envp)
 	if (str_eq(v, "auth")) return ag_auth(argc, argv);          /* (both run while off: switching off revokes the login) */
 	if (str_eq(v, "idle")) return ag_idle(argc, argv);
 	if (str_eq(v, "off")) return cmd_off(argc, argv, envp);
+	/* TASKS #739 item 7: the monitoring key's snapshot answers whatever the agent switch says, and touches no heartbeat (a
+	 * monitoring tool polling every minute must never keep the agent API from switching itself off); its switch is the owner's */
+	if (str_eq(v, "telemetry")) return ag_telemetry(argc, argv);
+	if (str_eq(v, "monitor_key")) return ag_monitor_key(argc, argv);
 	/* switched off: refused (the system's own closes — the timer, the switch going off, the boot — are system verbs, above) */
 	if (!ag_enabled())
 		return ag_fail(AG_OFF, json, "off", "the agent API is switched off; ask the user to switch it on (LuCI: PON Logger, "
@@ -1434,5 +1478,6 @@ int main(int argc, char **argv, char **envp)
 	if (str_eq(v, "report")) return cmd_report(argc, argv);
 	if (str_eq(v, "issue")) return ag_issue(argc, argv);
 	if (str_eq(v, "inspect")) return ag_inspect(argc, argv);
+	if (str_eq(v, "wait")) return ag_wait(argc, argv);
 	return exec_ucode(argc, argv, envp);
 }

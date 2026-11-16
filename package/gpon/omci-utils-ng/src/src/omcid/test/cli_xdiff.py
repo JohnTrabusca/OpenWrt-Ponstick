@@ -760,18 +760,21 @@ def mda_norm(b):
 
 # CDALATER (W914 found it unclassified here; the unit test's golden replay has carried it since TASKS #629, omcid_test_cli.c
 # later_attr_lines): ours's classes 268, 310 and 341 carry one attribute more than stock2's (8.19.3's records,
-# OMCID-FIX(gem ctp key ring) / (msc preview table) / (gem ctp pmhd key errors)), so a class dump (`cda` /
+# OMCID-FIX(gem ctp key ring) / (msc preview table) / (gem ctp pmhd key errors)), and 347 (G.988's attribute 15), so a class dump (`cda` /
 # `class_dump_all`) prints one line more right after each class's last stock2 line — and nothing else differs
 CDA_LATER = ((b'\n 8 Traffic desc prof ptr DS      2b PTR  RWS-O------\nClass ID    = 272',
               b' 9 Encryption key ring           1b UINT RWS-O------\n'),
              (b'\n 5 Service package table        20b TBL  RW--OUTP-E-\nClass ID    = 311',
               b' 6 Allowed preview Gr.          22b TBL  RW--OUTP-E-\n'),
              (b'\n 5 Transmitted payload bytes     8b UINT R----------\nClass ID    = 343',
-              b' 6 Encryption key errors         4b UINT R----------\n'))
+              b' 6 Encryption key errors         4b UINT R----------\n'),
+             # TASKS #736 (W1163, OMCID-FIX(ipv6 host relay options)): ME 347's G.988 attribute 15
+             (b'\n13 Curr on-link prfx tbl        26b TBL  R----UTP-E-\nClass ID    = 349',
+              b'14 Relay agent options           2b UINT RW--O------\n'))
 
 
 def cda_later(b):
-    """stock2's class dump with ours's three later attribute lines inserted, or None when an anchor is missing"""
+    """stock2's class dump with ours's four later attribute lines inserted, or None when an anchor is missing"""
     for after, line in CDA_LATER:
         i = b.find(after)
         if i < 0:
@@ -781,15 +784,16 @@ def cda_later(b):
     return b
 
 
-# the XML class dump (`cdx` / `class_dump_xml`): the same three attributes, one element each, after the class's last stock2 one
+# the XML class dump (`cdx` / `class_dump_xml`): the same four attributes, one element each, after the class's last stock2 one
 CDX_LATER = (b'\t<attribute attr_name="Encryption key ring" size="1" pos="9" type="UINT"  r="x" w="x" sbc="x" optional="x"/>\n',
              b'\t<attribute attr_name="Allowed preview Gr." size="22" pos="6" type="TBL"  r="x" w="x" optional="x" upload="x" '
              b'table="x" no_swap="x" template="x"/>\n',
-             b'\t<attribute attr_name="Encryption key errors" size="4" pos="6" type="UINT"  r="x"/>\n')
+             b'\t<attribute attr_name="Encryption key errors" size="4" pos="6" type="UINT"  r="x"/>\n',
+             b'\t<attribute attr_name="Relay agent options" size="2" pos="14" type="UINT"  r="x" w="x" optional="x"/>\n')
 
 
 def cdx_less(b):
-    """ours's XML class dump without its three later attribute elements (each exactly once, each the last of its class), or
+    """ours's XML class dump without its four later attribute elements (each exactly once, each the last of its class), or
     None"""
     for line in CDX_LATER:
         i = b.find(line)
@@ -1016,11 +1020,11 @@ def selftest():
                         {'reply': MDA_O.replace(b'0x0004', b'0x0005')}), False, 'mda: another value differs'),
         (expected_reply({'req': b'@run build/mips/omci_pipe md', 'reply': MDA_S}, {'reply': MDA_O}), False, 'mda rule: not mda'),
         (expected_io(b'@run build/mips/omci_pipe 0 md', rd, []), True, 'a client\'s md with the pipe number 0'),
-        (expected_reply({'req': b'cda\n', 'reply': CDA_S}, {'reply': cda_later(CDA_S)}), True, 'cda: the three later lines'),
+        (expected_reply({'req': b'cda\n', 'reply': CDA_S}, {'reply': cda_later(CDA_S)}), True, 'cda: the four later lines'),
         (expected_reply({'req': b'cda\n', 'reply': CDA_S}, {'reply': cda_later(CDA_S).replace(b'RWS-O', b'R---O', 1)}), False,
          'cda: another line differs too'),
-        (expected_reply({'req': b'cda\n', 'reply': CDA_S}, {'reply': CDA_S + b'x'}), False, 'cda: not the three lines'),
-        (expected_reply({'req': b'cdx\n', 'reply': CDX_S}, {'reply': CDX_O}), True, 'cdx: the three later elements'),
+        (expected_reply({'req': b'cda\n', 'reply': CDA_S}, {'reply': CDA_S + b'x'}), False, 'cda: not the four lines'),
+        (expected_reply({'req': b'cdx\n', 'reply': CDX_S}, {'reply': CDX_O}), True, 'cdx: the four later elements'),
         (expected_reply({'req': b'cdx\n', 'reply': CDX_S}, {'reply': CDX_O.replace(b'pos="9"', b'pos="8"')}), False,
          'cdx: a later element changed'),
         (expected_reply({'req': b'quit\n', 'reply': None}, {'reply': b''}), True, 'quit: answered empty before the end'),
@@ -1240,7 +1244,7 @@ def main():
                                 'OMCID-FIX(mdx table close) (+ the MDA values: SysUpTime, a clock; OMCID-FIX(tx level no power))'
                                 if mdx_step(s['req']) else
                                 'MDA: SysUpTime (a clock) + OMCID-FIX(tx level no power)' if mda_step(s['req']) else
-                                'CDALATER: TASKS #629, three later-G.988 attributes' if _verb(s['req']) in
+                                'CDALATER: TASKS #629 / #736, four later-G.988 attributes' if _verb(s['req']) in
                                 ('cda', 'class_dump_all', 'cdx', 'class_dump_xml') else
                                 'ASYNC: stock2 queued the frames (drain dots)'}
                 print('EXPECTED %r%s (%s)' % (s['req'], tag, '; '.join('%s: %s' % (k, why[k]) for k in known)))

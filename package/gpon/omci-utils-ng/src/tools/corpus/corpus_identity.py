@@ -71,6 +71,16 @@ capture's name). LINE = corpus_labels.json `lines` / `line`, else the tester row
     corpus_identity.py bisect   --out DIR --trees T [--jobs N] [--household-goldens DIR | --no-household]
                                 only the --keep runs DIR still lacks (after a scorer change), then score
     corpus_identity.py score    --out DIR [--json FILE] [--table FILE]     score existing runs (DIR/unit, DIR/identity, DIR/keep/*)
+    corpus_identity.py profile  --out D --profile EXPORT SESSION [--trees T | --repo R]
+                                W1203 (W1189 §1.7 intake, tools/corpus/profile_intake.py step 4): the contributor's own session
+                                replayed twice — `unit` = his report's options alone (--config unit), `profile` = the same with
+                                his EXPORT imported as the applet imports it (the installed pair under /etc/omci-ng/profiles,
+                                every option of what the OLT sees removed, the plan's changes with --labels: persona = x_<name>,
+                                the stack rows, the label options) — scored like a unit / identity pair; D/profile_check.json =
+                                {session, unit, profile, not_worse, why, kpi, answers_acted_on}: not_worse = every service the
+                                unit's run delivers to the router reaches it with the profile, by the same F>O pair; anything
+                                not measurable is NOT not-worse (never a silent pass). Exit 0 not worse · 1 worse / not
+                                measurable · 2 BROKEN PROBE · 3 usage
     corpus_identity.py selftest [--live --trees T]                         the scorer's mutants on the stored fixtures (no qemu,
                                 ~2 s); --live also replays the fixture session (qemu, ~3 min): a mutant SETTING must change the
                                 count, and the fixtures must still be what the build gives (--write-fixtures re-pins them)
@@ -920,6 +930,143 @@ def cmd_run(a, labels):
     return finish(a.out, labels, trees, worst)
 
 
+def profile_verdict(rec):
+    """W1203: a scored unit / profile pair -> (not_worse, why) — not worse = every target of the unit's run reaches the router
+    with the profile by an F>O pair the unit's run carries; not measurable / BROKEN = not shown, so False"""
+    k = rec.get("kpi") or {}
+    if k.get("class") == NOT_MEASURABLE:
+        return False, "not measurable: %s" % (k.get("why") or k.get("sub"))
+    v = rec.get("verdict_685") or {}
+    tok = rec.get("targets_ok") or {}
+    if v.get("verdict") == "worked unattended":
+        ans = rec.get("answers_acted_on") or {}
+        extra = ("; an answer the OLT acts on differs: %s" % "; ".join(
+            "%s %s -> %s" % (d["what"], ",".join(d["unit"]), ",".join(d["identity"])) for d in ans.get("differ") or [])
+                 if ans.get("differ") else "" if ans.get("read") else "; the answers the OLT acts on were not read")
+        return True, "every service the unit's run delivers reaches the router with the profile (%d of %d)%s" % (
+            tok.get("identity", 0), tok.get("unit", 0), extra)
+    return False, "with the profile %d of the %d service(s) the unit's run delivers reach the router (lost: %s)" % (
+        tok.get("identity", 0), tok.get("unit", 0), ", ".join(map(str, v.get("lost") or [])) or "?")
+
+
+def cmd_profile(a, labels):
+    """W1203 (W1189 §1.7): the contributor's session replayed with his export imported — D/profile_check.json"""
+    if len(a.sessions) != 1:
+        raise Usage("profile wants exactly one SESSION (the contributor's report directory name)")
+    if not a.profile or not os.path.isfile(a.profile):
+        raise Usage("profile wants --profile EXPORT (an export document, <name>.ontprofile.json)")
+    s = a.sessions[0]
+    try:
+        doc = jload(a.profile)
+    except (OSError, ValueError) as e:
+        raise Usage("--profile %s is not JSON: %s" % (a.profile, e))
+    if not isinstance(doc, dict) or doc.get("format") != 3 or doc.get("kind") != "export":
+        raise Usage("--profile %s is not a profile export (format 3, kind export)" % a.profile)
+    hh = [] if a.no_household else household_dirs(a.household_goldens)
+    if s.startswith("household:") and inside_repo(a.out, a.repo):
+        raise Usage("--out %s is inside the repository and the session is a household one (D12)" % a.out)
+    os.makedirs(a.out, exist_ok=True)
+    res_path = os.path.join(a.out, "profile_check.json")
+    if os.path.exists(res_path):
+        os.unlink(res_path)
+    RT = _load("profile_roundtrip")
+    # the session first (cheap; nothing built or prepared for a session the corpus lacks): a replay that cannot run shows nothing,
+    # so the answer is NOT not-worse, with its reason in the result file the intake reads
+    inv = {i["session"]: i for i in CR.inventory(os.path.join(a.repo, "port_scoping", "tester_logs"), hh)}
+    if s not in inv:
+        why = "the corpus holds no session %s (a report filed under port_scoping/tester_logs, or household:<capture>)" % s
+        json.dump({"session": s, "unit": None, "profile": None, "not_worse": False, "why": why}, open(res_path, "w"), indent=1,
+                  sort_keys=True)
+        print("corpus_identity: %s" % why)
+        return 1
+
+    def broken(why):
+        json.dump({"session": s, "unit": None, "profile": None, "not_worse": False, "why": "BROKEN PROBE: " + why},
+                  open(res_path, "w"), indent=1, sort_keys=True)
+        print("corpus_identity: BROKEN PROBE: %s" % why)
+        return 2
+    try:
+        binary = RT.build(os.path.join(a.out, "profile_rt"))
+        cr, s2 = RT.stock2_dir()
+    except RT.Broken as e:
+        return broken(str(e))
+    trees = a.trees
+    if not trees:
+        trees = os.path.join(a.out, "trees")
+        if os.path.isdir(os.path.join(trees, "head")):
+            shutil.rmtree(os.path.join(trees, "head"))
+        rc = runner(["prepare", "--trees", trees, "--labels", "head", "--repo", a.repo], os.path.join(a.out, "prepare.log"))
+        if rc != 0:
+            return broken("corpus_run prepare rc %d (%s)" % (rc, os.path.join(a.out, "prepare.log")))
+    tree = os.path.join(trees, "head")
+    # the installed pair: THE applet's installer (pf_import_read)
+    inst = os.path.join(a.out, "profile")
+    if os.path.isdir(inst):
+        shutil.rmtree(inst)
+    os.makedirs(inst)
+    rc, out, err = RT.run(binary, ["install", "--file", os.path.abspath(a.profile), "--dir", inst], "install")
+    if rc:
+        json.dump({"session": s, "unit": None, "profile": None, "not_worse": False,
+                   "why": "the applet's import refuses the export: %s" % err}, open(res_path, "w"), indent=1, sort_keys=True)
+        print("corpus_identity: the applet's import refuses the export: %s" % err)
+        return 1
+    xname = json.loads(out)["name"]
+    locs = sorted(glob.glob(os.path.join(inst, xname + ".*")))
+    # the session's unit configuration (the runner's --config unit), the options of what the OLT sees removed, the plan over it
+    reads = CR.omcid_reads(tree)
+    uci, _r, _rec = CR.config_of(inv[s], "unit", (), (), None, reads)
+    _rc, out, _e = RT.run(binary, ["olt-keys"], "olt-keys")
+    olt = set(out.split())
+    if not olt:
+        return broken("profile_rt olt-keys printed no key")
+    onu_b = {k: v for k, v in uci.items() if "gpon.onu." + k not in olt}
+    lib = os.path.join(tree, "omci-utils-ng", "build", "personas.json")
+    if not os.path.isfile(lib):
+        return broken("the tree's library %s is not built" % lib)
+    root = RT.make_root(os.path.join(a.out, "plan_root"), jload(lib), onu_b, {}, s2)
+    for f in locs:
+        shutil.copyfile(f, os.path.join(root, "etc/omci-ng/profiles", os.path.basename(f)))
+    rc, out, err = RT.run(binary, ["plan", "--root", root, "--file", os.path.abspath(a.profile), "--labels"], "plan")
+    if rc:
+        json.dump({"session": s, "unit": None, "profile": None, "not_worse": False,
+                   "why": "the applet's plan refuses the import: %s" % err}, open(res_path, "w"), indent=1, sort_keys=True)
+        print("corpus_identity: the applet's plan refuses the import: %s" % err)
+        return 1
+    try:
+        onu_b = RT.apply_changes(onu_b, [l for l in out.splitlines() if l.strip()])
+    except RT.Broken as e:
+        return broken(str(e))
+    unset = sorted(k for k in uci if k not in onu_b)
+    sets = ["%s=%s" % (k, v) for k, v in sorted(onu_b.items()) if uci.get(k) != v]
+    hargs = sum((["--household", d] for d in hh), []) if s.startswith("household:") else []
+    com = ["--trees", trees, "--image", "head", "--repo", a.repo, "--jobs", "1", "--config", "unit"] + hargs
+    for mode, extra in (("unit", []), ("identity", sum((["--unset", k] for k in unset), []) + sum((["--set", x] for x in sets), [])
+                                       + sum((["--local-profile", f] for f in locs), []))):
+        d = os.path.join(a.out, mode)
+        if os.path.isdir(d):
+            shutil.rmtree(d)
+        t0 = time.time()
+        rc = runner(["run", "--out", d] + com + extra + [s], d + ".log")
+        print("corpus_identity: %s run rc %d, %.0f s" % ("profile" if mode == "identity" else mode, rc, time.time() - t0),
+              flush=True)
+    runs = load_runs(a.out)
+    ures, pres = runs["unit"].get(s), runs["identity"].get(s)
+    rec = score_session(s, ures, pres, {}, labels)
+    ok, why = profile_verdict(rec)
+    pe = (pres or {}).get("persona") or {}
+    if pres and pres.get("verdict") == "RUN" and pe.get("name") != xname:
+        ok, why = False, "the profile's replay ran base %s, not the imported %s" % (pe.get("name"), xname)
+    out_doc = {"session": s, "profile": {"name": xname, "based_on": (doc.get("based_on") or {}).get("name"),
+                                         "replay": rec.get("identity"), "persona": pe},
+               "unit": {"replay": rec.get("unit"), "persona": (ures or {}).get("persona")},
+               "not_worse": ok, "why": why, "kpi": rec.get("kpi"), "answers_acted_on": rec.get("answers_acted_on"),
+               "targets": rec.get("targets"), "targets_ok": rec.get("targets_ok"),
+               "changes": {"unset": unset, "set": [x.split("=", 1)[0] for x in sets]}}
+    json.dump(out_doc, open(res_path, "w"), indent=1, sort_keys=True, default=str)
+    print("corpus_identity: profile %s on %s: %s — %s" % (xname, s, "NOT WORSE" if ok else "WORSE / NOT SHOWN", why))
+    return 0 if ok else 1
+
+
 def bisect(out, labels, com):
     """the --keep runs a failing session still lacks: every reset option omcid reads alone, then (where no single one restored a
     lost target) every pair of them; a run already present for a session is not repeated -> the worst rc"""
@@ -1140,6 +1287,50 @@ def selftest(a, labels):
     expect("config identity --keep / --set", uci.get("uvlan") == "7" and uci.get("uni_type") == "pptp" and "uvlan" in rec["kept"])
     uci, rules, _rec = CR.config_of(info, "unit", (), (), None, None)
     expect("config unit: the report's options alone", uci == info["uci"] and rules == info["rules_uci"])
+    # W1189 / W1203: a tree whose omcid reads no gpon.onu.mod_omcid replays the unit the upgrade's migration leaves — before the
+    # mode filters: the switch at '1' keeps the versions (identity mode too), any other value takes them with it
+    mi = dict(info, uci=dict(info["uci"], mod_omcid="1", omcid_version="V1"))
+    u1, _r, r1 = CR.config_of(mi, "identity", (), (), {}, {"vendor_id"})
+    mi0 = dict(info, uci=dict(info["uci"], mod_omcid="0", omcid_version="V1"))
+    u0, _r, r0 = CR.config_of(mi0, "unit", (), (), None, {"vendor_id"})
+    uo, _r, ro = CR.config_of(mi0, "unit", (), (), None, {"vendor_id", "mod_omcid"})
+    expect("config migration: switch 1 keeps the version (identity mode), switch 0 drops it, a tree reading the switch "
+           "migrates nothing", u1.get("omcid_version") == "V1" and "mod_omcid" not in u1 and
+           r1.get("migrated") == ["mod_omcid"] and "omcid_version" not in u0 and
+           r0.get("migrated") == ["mod_omcid", "omcid_version"] and uo.get("mod_omcid") == "0" and "migrated" not in ro)
+    uu, _r, ru = CR.config_of(dict(info, uci=dict(info["uci"], vendor_id="X")), "unit", (), ("persona=x_a",), None, None,
+                              ("vendor_id",))
+    expect("config --unset / --set (W1203, T1's replay): the option gone, the set one there, both named",
+           "vendor_id" not in uu and uu.get("persona") == "x_a" and ru["unset"] == ["vendor_id"] and ru["set"] == ["persona"])
+    # W1203: a library device's template (omcid.json mib.template "persona:fgw6", r679) is never a file the harness lays out;
+    # the owner's base choice comes back from omcid's document when the scrubbed `uci show` dropped it
+    expect("harness template: a file name kept, a persona: name -> the default",
+           CR.harness_template({"template": "data_4g_8q.ini"})[0] == "data_4g_8q.ini" and
+           CR.harness_template({"template": "persona:fgw6"})[0] == CR.HARNESS_DEFAULT_MIB and
+           CR.harness_template({})[0] == CR.HARNESS_DEFAULT_MIB)
+    ri = {"uci": {"uvlan": "7"}, "persona_option": "fgw6"}
+    CR.restore_persona(ri)
+    rk = {"uci": {"persona": "g010g_r"}, "persona_option": "fgw6"}
+    CR.restore_persona(rk)
+    expect("persona restore: the document's base option fills an absent option, never overrides one",
+           ri["uci"].get("persona") == "fgw6" and ri.get("restored") == ["persona"] and rk["uci"]["persona"] == "g010g_r" and
+           "restored" not in rk)
+    # W1203: the profile mode's verdict (profile_intake.py step 4): every target reached = not worse; a lost target or a
+    # session that cannot be measured = NOT not-worse (never a silent pass)
+    pv_ok = profile_verdict({"verdict_685": {"verdict": "worked unattended"}, "targets_ok": {"unit": 2, "identity": 2},
+                             "answers_acted_on": {"read": True, "differ": []}})
+    pv_lost = profile_verdict({"verdict_685": {"verdict": "the user had to set uvlan", "lost": ["bp:0x1"]},
+                               "targets_ok": {"unit": 2, "identity": 1}, "kpi": {"class": KPI[3]}})
+    pv_nm = profile_verdict({"kpi": {"class": NOT_MEASURABLE, "why": "unit: BROKEN PROBE"}})
+    expect("profile verdict: every target -> not worse; a lost one / not measurable -> not",
+           pv_ok[0] is True and pv_lost[0] is False and "bp:0x1" in pv_lost[1] and pv_nm[0] is False and
+           "not measurable" in pv_nm[1])
+    expect("persona record: version 2 (the maker code from stack.serial_maker_code) and version 1",
+           CR.persona_record({"v": 2, "name": "fgw6", "base": {"by": "owner"}, "stack": {"name": "broadcom",
+                                                                                        "serial_maker_code": "PTIN"}})
+           ["maker_code"] == "PTIN" and
+           CR.persona_record({"name": None, "rule": "default", "stack": {"name": "huawei"}, "serial": {"maker_code": "HWTC"}})
+           ["maker_code"] == "HWTC" and CR.persona_record(None) is None)
     expect("config usage: --keep outside identity refused", CR.check_config_args("unit", ["uvlan"], []) is not None and
            CR.check_config_args("identity", ["vendor_id"], []) is not None and CR.check_config_args("identity", [], ["x"])
            is not None and CR.check_config_args("identity", ["uvlan"], ["uvlan=3"]) is None)
@@ -1292,7 +1483,7 @@ def live(a, labels, F, expect):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog=__doc__.split("\n\n", 1)[1])
-    ap.add_argument("cmd", choices=("run", "score", "bisect", "selftest"))
+    ap.add_argument("cmd", choices=("run", "score", "bisect", "profile", "selftest"))
     ap.add_argument("sessions", nargs="*")
     ap.add_argument("--out", default=None)
     ap.add_argument("--repo", default=REPO_DEFAULT)
@@ -1304,6 +1495,7 @@ def main(argv=None):
     ap.add_argument("--json", default="")
     ap.add_argument("--table", default="")
     ap.add_argument("--labels-file", default=os.path.join(HERE, "corpus_labels.json"))
+    ap.add_argument("--profile", default=None, help="profile: the export document the session is replayed with (W1203)")
     ap.add_argument("--live", action="store_true", help="selftest: also replay the fixture session (qemu)")
     ap.add_argument("--write-fixtures", action="store_true", help="selftest --live: re-pin the fixtures from this build")
 
@@ -1314,7 +1506,7 @@ def main(argv=None):
     ap.error = usage_error
     a = ap.parse_intermixed_args(argv)
     a.repo = os.path.abspath(a.repo)
-    for k in ("out", "trees"):
+    for k in ("out", "trees", "profile"):
         if getattr(a, k):
             setattr(a, k, os.path.abspath(getattr(a, k)))
     try:
@@ -1329,7 +1521,7 @@ def main(argv=None):
             return selftest(a, labels)
         if not a.out:
             raise Usage("--out DIR is required for %s" % a.cmd)
-        return {"run": cmd_run, "bisect": cmd_bisect, "score": cmd_score}[a.cmd](a, labels)
+        return {"run": cmd_run, "bisect": cmd_bisect, "score": cmd_score, "profile": cmd_profile}[a.cmd](a, labels)
     except Usage as e:
         usage_error(str(e))
 

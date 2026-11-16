@@ -24,6 +24,7 @@
 #include "omcid_uni.h"
 #include "omcid_alarm.h"   /* omcid_arc_interval_set (stock2 arc_interval_set 0x4291b4) */
 #include "omcid_equip.h"   /* the ONE OMCC store (omcid_omcc_supports) */
+#include "omcid_persona.h" /* TASKS #736: a template device's upload decides ME 347's */
 #include "str/str.h"
 #include <string.h>
 #include <stdio.h>
@@ -110,6 +111,7 @@ static const struct me_attr ip6h_attrs[] = {
 	{ 12, 25, 168, 1, 0, "DUID" },
 	{ 13, 17, 193, 1, 1, "On-link prefix" },
 	{ 14, 26, 210, 1, 0, "Curr on-link prfx tbl" },
+	{ 15,  2, 236, 1, 1, "Relay agent options" },   /* OMCID-FIX(ipv6 host relay options): G.988's attribute 15 */
 };
 
 /* ======================================================================== default_me_validate (DATA/INFERENCE)
@@ -1081,7 +1083,9 @@ static int ip6h_init(struct omci_ctx *ctx, struct mib *mib, struct me *me, const
 	u16 exec;
 	(void)init;
 	(void)h;
-	if (!omcid_omcc_supports(0x300u))   /* 0x4086a0 reads ctx+4416 = the OMCC-version bit (0x408318 @0x408360) */
+	/* 0x4086a0 reads ctx+4416 = the OMCC-version bit (0x408318 @0x408360). TASKS #736: under a template device the OEM's
+	 * upload decides (its template line, '?' = not uploaded): the FGW6 uploads its IPv6 host 2 at OMCC 0x86 (W1062 #489) */
+	if (!omcid_omcc_supports(0x300u) && !omcid_persona_shape_in_force())
 		me->flags |= OMCID_ME_F_HIDDEN;
 	memset(buf, 0, sizeof buf);
 	if (host_uci_get("network.host6.ip6addr", val, sizeof val) >= 0 && list_token(val, 0, tok, sizeof tok))
@@ -1301,7 +1305,7 @@ static const struct me_class me_netaddr = {
 };
 static const struct me_class me_ip6h = {
 	.class_id = 347, .name = "IPv6 Host Config data",
-	.attrs = ip6h_attrs, .nattr = (u8)ARRAY_LEN(ip6h_attrs), .data_size = 236,
+	.attrs = ip6h_attrs, .nattr = (u8)ARRAY_LEN(ip6h_attrs), .data_size = 238,
 	.actions = { [OMCI_ACT_SET] = uni_set, [OMCI_ACT_GET] = uni_get, [OMCID_UNI_ACT_TEST] = uni_test },
 	.init_ex = uni_init_ex, .shutdown_ex = uni_shutdown_ex, .update_ex = uni_update_ex, .validate_ex = uni_validate_ex,
 };

@@ -103,11 +103,17 @@ MUTANTS = [
     ("preinit_root_rom_only", "flash_map.c", " || strstr(mounts_buf, \"/dev/root / \") != NULL;", ";", "layout.shrink.settings_restored"),
     # ---- the backup
     ("backup_env_not_first", "flash_map.c",
-     "\tp[n++] = (struct bpart){ \"uboot_env\", \"uboot_env.bin\", FM_ENV_OFF, FM_ENV_SIZE };\n\tp[n++] = (struct bpart){ \"uboot\", \"uboot.bin\", 0, FM_UBOOT_SIZE };",
-     "\tp[n++] = (struct bpart){ \"uboot\", \"uboot.bin\", 0, FM_UBOOT_SIZE };\n\tp[n++] = (struct bpart){ \"uboot_env\", \"uboot_env.bin\", FM_ENV_OFF, FM_ENV_SIZE };",
+     "\tp[n++] = (struct bpart){ \"uboot_env\", \"uboot_env.bin\", FM_ENV_OFF, FM_ENV_SIZE, -1 };\n\tp[n++] = (struct bpart){ \"uboot\", \"uboot.bin\", 0, FM_UBOOT_SIZE, -1 };",
+     "\tp[n++] = (struct bpart){ \"uboot\", \"uboot.bin\", 0, FM_UBOOT_SIZE, -1 };\n\tp[n++] = (struct bpart){ \"uboot_env\", \"uboot_env.bin\", FM_ENV_OFF, FM_ENV_SIZE, -1 };",
      "backup.order"),
     ("backup_sum_wrong", "flash_map.c", "\t\t\tsha256_update(&c, blk_a, n);\n\t\t\tif (live && o < span_pre)", "\t\t\tif (o) sha256_update(&c, blk_a, n);\n\t\t\tif (live && o < span_pre)",
      "backup.sums"),
+    # ---- W1238: a layout this tool does not know lists the kernel's slot partitions (the map AND the backup: one rule)
+    ("map_unknown_no_slots", "flash_map.c", "\t\tnp = kernel_slots(P, np, 4);", "\t\t(void)0;", "show.unsupported_slots"),
+    ("map_unknown_not_marked", "flash_map.c", "\tbool from_kernel = !F.lay.kind;", "\tbool from_kernel = false;",
+     "show.unsupported_slots"),
+    ("map_kernel_mtd_lost", "flash_map.c", "\t\tint mi = P[i].mtd;", "\t\tint mi = -1;", "show.unsupported_slots"),
+    ("backup_unknown_no_slots", "flash_map.c", "\treturn kernel_slots(p, n, 4);", "\treturn n;", "show.unsupported_backup_same"),
 ]
 
 

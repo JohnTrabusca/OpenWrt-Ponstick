@@ -26,7 +26,9 @@
 const struct omcid_vd_class *omcid_vd_class(u16 class_id)
 {
 	u32 lo = 0, hi = omcid_vd_nclasses;
-	if (omcid_omcc_a4())   /* OMCID-FIX(dyn pwr a4 layout): ME 336's 12-attribute record limits (8.19.3) */
+	/* OMCID-FIX(dyn pwr a4 layout): ME 336's 12-attribute record limits (8.19.3); TASKS #736: under a template device's
+	 * later layout too */
+	if (omcid_omcc_a4() || (class_id == 336 && omcid_dyn_pwr_later()))
 		for (u32 i = 0; i < omcid_vd_a4_n; i++)
 			if (omcid_vd_a4[i].class_id == class_id)
 				return &omcid_vd_a4[i];

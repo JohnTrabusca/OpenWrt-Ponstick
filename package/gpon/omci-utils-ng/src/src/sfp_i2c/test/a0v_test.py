@@ -45,6 +45,19 @@ valid; sbx_diff.img_br):
                  bytes back, CC_BASE included), 0 writes, status br_nominal {value, stored 12, source, lane_mode null}, record
   br_status      the daemon after a derived boot: br_nominal {25, 12, lane, 0}
   br_hostwrite   a host write into A0 on a derived boot: D7 stores A0[20] with byte 12 = 12 and the stored CC_BASE, nothing else
+W1238 (SFP-CC: the EEPROM serves correct checksums; DEVIATIONS §G — stock2 loads a stored image as stored). The fixtures carry
+right sums (mkimg.py); post= puts a wrong one in on purpose. Every expectation is summed HERE:
+  cc_a0_bad      stored A0 with CC_BASE AND CC_EXT wrong, `-d yes` -> EEPROM sums right, every other A0 byte = the stored image,
+                 0 env writes and the env file byte-identical, ONE line naming both sums (stored -> served);  the next boot -> the
+                 same (the stored copy is untouched);  then `-s` of an A0 field (a legitimate save) -> the stored sums right
+  cc_a0_ext      only CC_EXT wrong (a tester's unit: A0[95] 0xe0) -> only it corrected, the line names only it, 0 writes
+  cc_a2_bad      stored A2 with CC_DMI wrong -> EEPROM A2[95] right, and right already in the A2 LOAD's own data (stock's boot
+                 CC_DMI only rewrites it afterwards), NO line (W1243: A2 is corrected quietly — stock serves the same bytes;
+                 a unit whose stored A2 carries a stale CC_DMI must not log it at every boot), 0 writes
+  cc_ok          right sums -> the EEPROM = the stored images byte for byte, no line, 0 writes
+  cc_default     no stored image -> the built-in defaults with right sums (A0 0x2c / 0xc6, A2 0x2e), no line, 0 writes
+  cc_hup_factory a stored A0 (byte 12 = 12) with CC_BASE wrong, a derived boot, then the daemon's SIGHUP to a0_br_nominal
+                 `factory` -> byte 12 back AND a right CC_BASE (never the stored wrong one), 0 writes
 Exit 0 all hold · 1 a property failed · 2 BROKEN PROBE (a run produced no rc or no env).
 
   a0v_test.py --bin build/mips/sfp_i2c.sbx --work <.../build/scratch/sfp_i2c_sandbox> --sandbox <sandbox_w472> [--keep] [--only RE]
@@ -130,7 +143,7 @@ def no_values_logged(res, extra=()):
 
 MUTANTS = [
     # (file, name, old, new, the scenarios that must FAIL)
-    ("sfp_i2c.c", "no_boot_apply", "\t\ta0v_boot(present != -1);", "\t\tif (0) a0v_boot(present != -1);", ("set_two", "all_six", "default_a0")),
+    ("sfp_i2c.c", "no_boot_apply", "\t\ta0v_boot(a0_chip_serves);", "\t\tif (0) a0v_boot(a0_chip_serves);", ("set_two", "all_six", "default_a0")),
     ("sfp_i2c.c", "boot_no_store", "r = sfp_store_image(0, img, \"A0 vendor fields\", &written);", "r = 0; (void)written;",
      ("set_two",)),
     ("sfp_i2c.c", "boot_always_store", "if (!ch) return;                                                    /* the loaded A0",
@@ -175,7 +188,7 @@ MUTANTS = [
     ("sfp_daemon.c", "br_no_hup", "\t\tbr_live();                                                /* SFP-BR-LANE (#623) */\n",
      "\t\tif (0) br_live();\n",
      ("br_hup_factory", "br_hup_13")),
-    ("sfp_i2c.c", "br_no_boot", "\t\tbr_boot(present != -1);", "\t\tif (0) br_boot(present != -1);",
+    ("sfp_i2c.c", "br_no_boot", "\t\tbr_boot(a0_chip_serves);", "\t\tif (0) br_boot(a0_chip_serves);",
      ("br_lane_unset", "br_saves", "br_status")),
     ("sfp_i2c.c", "br_not_recorded", "\t\tb.applied = r == 0;", "\t\tb.applied = false;", ("br_saves", "br_lane_unset")),
     # (a first version mutated sfp_br_want's FACTORY arm: EQUIVALENT — br_boot / br_live pass lane -1 for `factory`, and
@@ -185,6 +198,20 @@ MUTANTS = [
     ("sfp_img.c", "br_1g_lane_25", "(lane_mode == 0 || lane_mode == 2 || lane_mode == 5) ? SFP_BR_25G", "(lane_mode != 9) ? SFP_BR_25G",
      ("br_lane_1", "br_lane_3", "br_lane_4")),
     ("sfp_img.c", "br_view_cc_kept", "(u8)(img[63] + base[SFP_BR_OFF] - live)", "img[63]", ("br_saves", "br_hostwrite")),
+    # W1238 (SFP-CC)
+    ("sfp_i2c.c", "cc_no_repair", "\t\tif (from_env) cc_repair(m, buf);", "\t\tif (0) cc_repair(m, buf);",
+     ("cc_a0_bad", "cc_a0_ext", "cc_a2_bad")),
+    ("sfp_i2c.c", "cc_repair_stores", "\t\tif (from_env) cc_repair(m, buf);",
+     "\t\tif (from_env) { cc_repair(m, buf); sfp_store_image(m, buf, \"cc\", 0); }", ("cc_a0_bad", "cc_a0_ext", "cc_a2_bad")),
+    ("sfp_i2c.c", "cc_silent", "\tif (!bad || minor) return;\n\tchar t[96];", "\tif (1) return;\n\tchar t[96];",
+     ("cc_a0_bad", "cc_a0_ext")),
+    # W1243: the A2 half says its line again (t initialised: with only CC_DMI wrong no part is written into it)
+    ("sfp_i2c.c", "cc_a2_loud", "\tif (!bad || minor) return;\n\tchar t[96];", "\tif (!bad) return;\n\tchar t[96] = \"\";",
+     ("cc_a2_bad",)),
+    ("sfp_img.c", "cc_ext_unfixed", "\tif (t[95] != b[95]) { b[95] = t[95];", "\tif (0) { b[95] = t[95];",
+     ("cc_a0_bad", "cc_a0_ext", "cc_a2_bad")),
+    ("sfp_daemon.c", "cc_hup_stored_base", "\tif (got) sfp_cc_fix(st, 0, 0);", "\tif (0) sfp_cc_fix(st, 0, 0);",
+     ("cc_hup_factory",)),
 ]
 
 
@@ -624,6 +651,135 @@ def run_all(a, binary, keep, only=None, verbose=True):
 
     if want("br_hostwrite"):
         groups.append((14, g_br_hostwrite))
+
+    # ------------------------------------------------------------------ W1238 (SFP-CC): the served copy's checksums
+    CC_TAIL = "the router reads the corrected value; the stored copy is corrected at its next save"
+    CC_ANY = "has a wrong checksum ("
+
+    def a2_drv(res):
+        return bytes(res["inst1"][1:1 + 640])
+
+    def a2_stored(res, when="env_after"):
+        return sd.decode_img((res[when][0] or {}).get("sfp_a2_info"))
+
+    def cc_sums(img, minor):
+        return (sum(img[0:63]) & 0xff, sum(img[64:95]) & 0xff) if minor == 0 else (None, sum(img[0:95]) & 0xff)
+
+    def cc_line(minor, parts):
+        return "EEPROM %s: the stored %s has a wrong checksum (%s): %s" % (
+            "A2h" if minor else "A0h", "sfp_a2_info" if minor else "sfp_a0_low_128",
+            ", ".join("%s 0x%02x -> 0x%02x" % p for p in parts), CC_TAIL)
+
+    def cc_served(r, minor, b):
+        """(ok, why): the EEPROM instance = the stored image b with its sums made right (summed here), nothing else moved"""
+        d = a0_drv(r) if minor == 0 else a2_drv(r)
+        pos = (63, 95) if minor == 0 else (95,)
+        s0, s1 = cc_sums(d, minor)
+        right = d[95] == s1 and (minor == 1 or d[63] == s0)
+        rest = b is not None and all(d[i] == b[i] for i in range(640) if i not in pos)
+        return right and rest, "EEPROM sums right %s, rest = stored %s" % (right, rest)
+
+    def env_quiet(r):
+        return sd.writes(r) == 0 and r["envraw_after"] == r["envraw_before"]
+
+    def g_cc_a0(scen, post):
+        def f(sb):
+            setup = FRESH + "; " + A2N + "; " + A0M.replace(" raw=37:000000)", " raw=37:000000 %s)" % post)
+            r1, r2, r3 = run(sb, scen, [(["-d", "yes"], setup), (["-d", "yes"], REBOOT), (["-i0", "-s", "Vendor"], "")])
+            b = a0_stored_before(r1)
+            want0, want1 = cc_sums(b, 0) if b else (None, None)
+            parts = ([("base", b[63], want0)] if b and b[63] != want0 else []) + \
+                    ([("extended", b[95], want1)] if b and b[95] != want1 else [])
+            line = cc_line(0, parts)
+            fixture = bool(parts) and len(parts) == (1 if scen == "cc_a0_ext" else 2)
+            rows = []
+            for part, r in (("boot", r1), ("next boot", r2)):
+                ok_s, why = cc_served(r, 0, b)
+                n = r["syslog"].count(line)
+                ok = fixture and ok_s and env_quiet(r) and n == 1 and r["syslog"].count(CC_ANY) == 1 and r["rc"] == 0
+                rows.append((scen, part, ok, "fixture sums wrong %s (%s), %s, writes %s, env bytes same %s, the line x%d" % (
+                    fixture, parts, why, sd.writes(r), r["envraw_after"] == r["envraw_before"], n), r))
+            s3 = a0_stored(r3)
+            ok = s3 is not None and s3[20:26] == b"Vendor" and cks_ok(s3) and sd.writes(r3) == 1 and cks_ok(a0_drv(r3))
+            rows.append((scen, "-s A0 field", ok, "the save stores right sums %s (field %s), writes %s" % (
+                s3 is not None and cks_ok(s3), s3 is not None and s3[20:26] == b"Vendor", sd.writes(r3)), r3))
+            return rows
+        return f
+
+    if want("cc_a0_bad"):
+        groups.append((4, g_cc_a0("cc_a0_bad", "post=63:00 post=95:e0")))
+    if want("cc_a0_ext"):
+        groups.append((4, g_cc_a0("cc_a0_ext", "post=95:e0")))
+
+    def g_cc_a2(sb):
+        a2 = A2N.replace("pw34567890)", "pw34567890 post=95:00)")
+        r = run(sb, "cc_a2_bad", [(["-d", "yes"], FRESH + "; " + a2 + "; " + A0M)])[0]
+        b = a2_stored(r, "env_before")
+        want = cc_sums(b, 1)[1] if b else None
+        line = cc_line(1, [("diagnostics", b[95], want)]) if b else "-"
+        ok_s, why = cc_served(r, 1, b)
+        fixture = b is not None and b[95] != want
+        n = r["syslog"].count(line)
+        # the A2 load itself (the first whole-image set of SFP1) already carries the right sum: the repair, not stock's later
+        # CC_DMI pass, is what the EEPROM holds from the first byte
+        rx = re.compile(r"^SFP1 cmd=82845300 nr=0\(set\) ctrl\.len=\d+ count=(\d+) start=0 data=\[([0-9a-f ]*)\]")
+        loads = [m for m in (rx.match(l) for l in sd.norm_ioctl(r["ioctl"], False)) if m and int(m.group(1)) >= 96]
+        ld = bytes.fromhex(loads[0].group(2)) if loads else b""
+        load_ok = len(ld) >= 96 and ld[95] == sum(ld[0:95]) & 0xff
+        quiet = CC_ANY not in r["syslog"]
+        ok = fixture and ok_s and load_ok and env_quiet(r) and quiet and r["rc"] == 0
+        return [("cc_a2_bad", "boot", ok, "fixture CC_DMI wrong %s, %s, the load's CC_DMI right %s (%d load(s)), writes %s, "
+                 "no checksum line %s (the old line x%d)" % (fixture, why, load_ok, len(loads), sd.writes(r), quiet, n), r)]
+
+    if want("cc_a2_bad"):
+        groups.append((2, g_cc_a2))
+
+    def g_cc_ok(sb):
+        r = run(sb, "cc_ok", [(["-d", "yes"], FRESH + "; " + A2N + "; " + A0M)])[0]
+        b0, b2 = a0_stored_before(r), a2_stored(r, "env_before")
+        same0 = b0 is not None and a0_drv(r) == bytes(b0[:640])
+        same2 = b2 is not None and a2_drv(r) == bytes(b2[:640])
+        fixture = b0 is not None and b2 is not None and cks_ok(b0) and b2[95] == cc_sums(b2, 1)[1]
+        ok = fixture and same0 and same2 and env_quiet(r) and CC_ANY not in r["syslog"] and r["rc"] == 0
+        return [("cc_ok", "boot", ok, "fixture sums right %s, EEPROM A0 / A2 = stored byte for byte %s / %s, writes %s, "
+                 "a line %s" % (fixture, same0, same2, sd.writes(r), CC_ANY in r["syslog"]), r)]
+
+    if want("cc_ok"):
+        groups.append((2, g_cc_ok))
+
+    def g_cc_default(sb):
+        r = run(sb, "cc_default", [(["-d", "yes"], FRESH + "; envset sfp_a2_info ''; envset sfp_a0_low_128 ''")])[0]
+        d0, d2 = a0_drv(r), a2_drv(r)
+        k = r["env_before"][0] or {}
+        fixture = "sfp_a0_low_128" not in k and "sfp_a2_info" not in k
+        dflt = open(sd.STOCK, "rb").read()
+        st0, st2 = dflt[0x6bbc:0x6bbc + 256], dflt[0x6a3c:0x6a3c + 384]           # stock's built-in images (wrong sums)
+        rest = all(d0[i] == st0[i] for i in range(256) if i not in (63, 95)) and \
+            all(d2[i] == st2[i] for i in range(384) if i != 95)
+        sums = (d0[63], d0[95], d2[95]) == (0x2c, 0xc6, 0x2e) and cks_ok(d0) and d2[95] == cc_sums(d2, 1)[1]
+        ok = fixture and rest and sums and env_quiet(r) and CC_ANY not in r["syslog"] and r["rc"] == 0
+        return [("cc_default", "boot", ok, "no stored image %s, EEPROM = stock's defaults but the sums %s, sums "
+                 "%02x/%02x/%02x right %s, writes %s, a line %s" % (fixture, rest, d0[63], d0[95], d2[95], sums, sd.writes(r),
+                                                                   CC_ANY in r["syslog"]), r)]
+
+    if want("cc_default"):
+        groups.append((2, g_cc_default))
+
+    def g_cc_hup_factory(sb):
+        prep = FRESH + "; " + sd.img_br().replace("raw=12:0c)", "raw=12:0c post=63:00)")
+        rs = daemon(sb, "cc_hup_factory", prep, cfg_text(a0_br_nominal="factory").encode())
+        p, r = rs[0], rs[-1]
+        b = a0_stored_before(p)
+        d, dp = a0_drv(r), a0_drv(p)
+        fixture = b is not None and b[12] == 12 and b[63] != cc_sums(b, 0)[0]
+        ok = (fixture and d[12] == 12 and br_cc(d) and b is not None and all(d[i] == b[i] for i in range(640) if i != 63) and
+              sd.writes(p) == 0 and sd.writes(r) == 0 and dp[12] == 25 and br_cc(dp))
+        return [("cc_hup_factory", "daemon", ok, "fixture CC_BASE wrong %s, boot byte 12 %d CC ok %s, after SIGHUP byte 12 %d "
+                 "CC_BASE 0x%02x right %s, writes %s/%s" % (fixture, dp[12], br_cc(dp), d[12], d[63], br_cc(d),
+                                                          sd.writes(p), sd.writes(r)), r)]
+
+    if want("cc_hup_factory"):
+        groups.append((14, g_cc_hup_factory))
 
     import queue
     n = max(1, min(sd.test_slots.width(sd.RSS_MB), len(groups)))

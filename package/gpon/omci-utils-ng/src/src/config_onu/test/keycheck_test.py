@@ -13,6 +13,9 @@ build given (under qemu-mips) and states the exit code and the refused keys it m
   nul        a NUL byte                                       -> rc 2
   notkv      a line without '='                               -> rc 2
   blanks     values with a blank at either end (gpon_keys.h BLANKS: refused by the validator) -> rc 1
+  rows16 / rows17 / rows_joined / rows_bad (W1189) a row list as one KEY=ITEM line per item: its items counted over its lines —
+             16 quirk rows accepted, 17 refused ONCE; lines that each hold rows joined by one space counted the same; a refused
+             row reported once, with no count line on top (rows_bad33: 33 rows, one of them refused)
 usage: keycheck_test.py --bin <build/mips/config_onu(.sbx)> [--qemu qemu-mips-static] [--only a,b]
 rc 0 every case PASS · 1 a case FAILED · 2 BROKEN PROBE (the binary did not run)"""
 import argparse, os, subprocess, sys
@@ -31,6 +34,13 @@ def cases():
         ("notkv", (ok + "gpon.onu.ip_hosts\n").encode(), 2, []),
         ("blanks", "gpon.onu.ip_hosts= 2\ngpon.gpe.num_pe=6 \ngpon.onu.uni_type=pptp\n".encode(), 1,
          ["gpon.onu.ip_hosts", "gpon.gpe.num_pe"]),
+        ("rows16", ("gpon.onu.persona_quirk=+dyn_pwr_later\n" * 16 + ok).encode(), 0, []),
+        ("rows17", ("gpon.onu.persona_quirk=+dyn_pwr_later\n" * 17 + ok).encode(), 1, ["gpon.onu.persona_quirk"]),
+        ("rows_joined", ("gpon.onu.persona_quirk=+dyn_pwr_later -unknown_class_4\n" * 9).encode(), 1, ["gpon.onu.persona_quirk"]),
+        ("rows_bad", ("gpon.onu.persona_answer=257.get=0\ngpon.onu.persona_answer=257.get=8\n" + ok).encode(), 1,
+         ["gpon.onu.persona_answer"]),
+        ("rows_bad33", ("".join("gpon.onu.persona_answer=%d.get=0\n" % (1000 + i) for i in range(32)) +
+                        "gpon.onu.persona_answer=257.get=8\n").encode(), 1, ["gpon.onu.persona_answer"]),
     ]
 
 

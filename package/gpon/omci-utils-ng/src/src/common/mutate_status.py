@@ -66,8 +66,9 @@ MUTANTS = [
     #  each is RE-AIMED at a test that runs this tree's daemon or function: integ.py's json scenario (the canary is now ITS
     #  canary, which the document validator's secret scan looks for), ngd_test's ring and OLT-text cases)
     # (TASKS #632 N2.7: ngd.json's `omci` is rendered by ngd_omci_json, the renderer omci_stats.json shares — the section key's line)
-    ("ngd_json_leaks_loid", "src/omci_ngd/ngd_pure.c", "\tsb_puts(sb, \"},\\\"omci\\\":\");",
-     "\tsb_puts(sb, \",\\\"loid\\\":\\\"CANARYLOID77\\\"\");\n\tsb_puts(sb, \"},\\\"omci\\\":\");",
+    # (W1224 removed ngd.json's `omci`: W1246 re-aims at the close of the `trace` object — the canary still lands in ngd.json)
+    ("ngd_json_leaks_loid", "src/omci_ngd/ngd_pure.c", "\tomng_json_bool(sb, in->trace_enabled != 0);\n\tsb_putc(sb, '}');",
+     "\tomng_json_bool(sb, in->trace_enabled != 0);\n\tsb_puts(sb, \",\\\"loid\\\":\\\"CANARYLOID77\\\"\");\n\tsb_putc(sb, '}');",
      "ngd_json", "FAIL json.envelope"),
     ("sfp_publishes_password", "src/sfp_i2c/sfp_daemon.c",
      "\t\t\tsb_printf(&sb, \", \\\"auth_mode\\\": %u },\\n\", D.a2id[232]);",

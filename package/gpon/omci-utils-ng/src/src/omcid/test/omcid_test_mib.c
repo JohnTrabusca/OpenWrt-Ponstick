@@ -1586,7 +1586,7 @@ static void t_fw_omcc_later(void)
  * MIB from every template with an ONU-G line, and ONU2-G attribute 2 answers the configured version. With stock2's mapping
  * 0x80 / 0x81 (128 / 129) failed every shipped template at the ONU-G line (-7: attr 4 = 2 needs a bit in 0x3fc) and omcid never
  * started. Templates: the three fixtures, or OMCID_OMCC_TEMPLATES (paths, ':'-separated — `make test-omcid-omcc` hands it every
- * shipped one); OMCID_OMCC_VALUES (decimal, ','-separated — presets.json's `omcc` values) adds versions that must load the same
+ * shipped one); OMCID_OMCC_VALUES (decimal, ','-separated — the persona library's `omcc` values) adds versions that must load the same
  * way (an unknown one would be reported as 0x82: it fails here). */
 static u32 omcc80_template(const char *path, const u32 *vers, u32 nv, u32 *used)
 {
@@ -1875,6 +1875,144 @@ static void t_fw_transport(void)
 	expect(omci_parse(f, 39, &m) == -EBADMSG && omci_parse(f, 40, &m) == 0 && !m.mic_bad,
 	       "OMCID-FIX(short baseline frame): < 40 dropped; 40 (no MIC) parsed");
 }
+/* ======================================================================== the class walk (W1218, W1215 P3)
+ * mib_me_next steps from prev's own node when prev is a live linked ME of the class, and walks from the head otherwise. Its
+ * answer must be the one it always gave — the first instance of the class above prev->instance, read at the call — whatever
+ * the caller's loop body did: nothing, deleting prev, deleting prev and creating an ME that takes its node (same class: linked
+ * at another place; another class), deleting the next one. Two classes of 400 and 200 instances (past the 512 static nodes:
+ * grown nodes walked too), created in a scattered order; the reference is a presence map of each class. */
+#define WALK_SPAN 2048u
+static bool walk_a[WALK_SPAN], walk_b[WALK_SPAN];
+static int walk_ref(const bool *present, int after)
+{
+	for (u32 i = (u32)(after + 1); i < WALK_SPAN; i++)
+		if (present[i])
+			return (int)i;
+	return -1;
+}
+static bool walk_is(const struct me *got, const bool *present, int after)
+{
+	int want = walk_ref(present, after);
+	return want < 0 ? got == NULL : got != NULL && got->instance == (u16)want;
+}
+
+static u32 walk_count(const bool *present)
+{
+	u32 n = 0;
+	for (u32 i = 0; i < WALK_SPAN; i++)
+		n += present[i];
+	return n;
+}
+
+static void t_fw_walk(void)
+{
+	static struct mib m;
+	enum { A = 268, B = 277 };
+	u32 n, bad, steps;
+	struct me *p;
+	mib_init(&m);
+	omcid_rows_mem_set(NULL, NULL);
+	memset(walk_a, 0, sizeof walk_a);
+	memset(walk_b, 0, sizeof walk_b);
+	expect(!mib_me_next(&m, A, NULL) && !mib_me_next(&m, B, NULL), "walk: classes 268 and 277 start empty");
+	bad = 0;
+	for (u32 i = 0; i < 400; i++) {   /* i * 977 mod 2048: a bijection (977 is odd), so 400 distinct, scattered instances */
+		u16 inst = (u16)((i * 977u) % WALK_SPAN);
+		bad += !mib_me_create(&m, A, inst, NULL);
+		walk_a[inst] = true;
+	}
+	for (u32 i = 0; i < 200; i++) {
+		u16 inst = (u16)((i * 1231u) % WALK_SPAN);
+		bad += !mib_me_create(&m, B, inst, NULL);
+		walk_b[inst] = true;
+	}
+	expect(!bad && mib_nodes_grown(&m) > 0, "walk: 400 + 200 MEs made, past the static nodes");
+	/* a plain walk: every instance once, in order */
+	n = bad = 0;
+	for (p = mib_me_next(&m, A, NULL), bad += !walk_is(p, walk_a, -1); p; n++) {
+		int at = p->instance;
+		p = mib_me_next(&m, A, p);
+		bad += !walk_is(p, walk_a, at);
+	}
+	expect(!bad && n == 400, "walk: a plain walk of 400 visits each in instance order");
+	/* the body deletes prev and creates an ME of the SAME class 1000 above it. No node is free before the delete, so the new
+	 * ME takes prev's node: the next step reads the new instance and goes on above it, as the walk from the head did */
+	n = bad = steps = 0;
+	for (p = mib_me_next(&m, A, NULL); p && steps < 4096u; steps++) {
+		u16 old = p->instance, up = (u16)(old + 1000u);
+		if (old % 2u == 0 && up < WALK_SPAN && !walk_a[up]) {
+			bad += mib_me_delete(&m, A, old) != OMCI_MR_OK;
+			walk_a[old] = false;
+			bad += !mib_me_create(&m, A, up, NULL);
+			walk_a[up] = true;
+			n += p->instance == up;   /* the node reused (what the case is about) */
+		}
+		{
+			int at = p->instance;
+			p = mib_me_next(&m, A, p);
+			bad += !walk_is(p, walk_a, at);
+		}
+	}
+	expect(!bad && n > 0 && steps < 4096u, "walk: prev deleted and its node taken by a new ME of the class — the next step is the "
+	       "first instance above the new one, as before");
+	/* the same with an ME of ANOTHER class taking prev's node: the walk of A reads prev's (now B's) instance */
+	n = bad = steps = 0;
+	for (p = mib_me_next(&m, A, NULL); p && steps < 4096u; steps++) {
+		u16 old = p->instance;
+		if (old % 5u == 1 && !walk_b[old]) {
+			bad += mib_me_delete(&m, A, old) != OMCI_MR_OK;
+			walk_a[old] = false;
+			bad += !mib_me_create(&m, B, old, NULL);
+			walk_b[old] = true;
+			n += p->class_id == B;
+		}
+		{
+			int at = p->instance;
+			p = mib_me_next(&m, A, p);
+			bad += !walk_is(p, walk_a, at);
+		}
+	}
+	expect(!bad && n > 0, "walk: prev deleted and its node taken by another class's ME — the walk of the class goes on above it");
+	/* the body deletes prev (every third), nothing created: the walk goes on from where it was */
+	n = bad = 0;
+	steps = walk_count(walk_a);
+	for (p = mib_me_next(&m, A, NULL); p; n++) {
+		if (n % 3u == 0) {
+			bad += mib_me_delete(&m, A, p->instance) != OMCI_MR_OK;
+			walk_a[p->instance] = false;
+		}
+		{
+			int at = p->instance;   /* (a deleted node keeps its bytes: the walk from the head reads them too) */
+			p = mib_me_next(&m, A, p);
+			bad += !walk_is(p, walk_a, at);
+		}
+	}
+	expect(!bad && n == steps && walk_count(walk_a) < steps, "walk: deleting prev in the body — every instance still visited once, "
+	       "in order");
+	/* the body deletes the NEXT instance: never visited */
+	n = bad = 0;
+	for (p = mib_me_next(&m, A, NULL); p; n++) {
+		int nx = walk_ref(walk_a, p->instance), at = p->instance;
+		if (nx >= 0 && n % 4u == 0) {
+			bad += mib_me_delete(&m, A, (u16)nx) != OMCI_MR_OK;
+			walk_a[nx] = false;
+		}
+		p = mib_me_next(&m, A, p);
+		bad += !walk_is(p, walk_a, at);
+	}
+	expect(!bad && n == walk_count(walk_a), "walk: deleting the next instance in the body — it is skipped");
+	/* prev of another class, or a copy outside the MIB: the first instance above its instance */
+	bad = n = 0;
+	for (struct me *b = mib_me_next(&m, B, NULL); b; b = mib_me_next(&m, B, b), n++) {
+		struct me copy = *b;
+		bad += !walk_is(mib_me_next(&m, A, b), walk_a, b->instance) + !walk_is(mib_me_next(&m, A, &copy), walk_a, b->instance);
+	}
+	expect(!bad && n == walk_count(walk_b), "walk: prev an ME of another class, or a copy of one — the first instance above it");
+	mib_free(&m);
+}
+#undef WALK_SPAN
+
+OMCID_UTEST(t_fw_walk);
 OMCID_UTEST(t_fw_model);
 OMCID_UTEST(t_fw_group_consistency);
 OMCID_UTEST(t_fw_fallback_actions);

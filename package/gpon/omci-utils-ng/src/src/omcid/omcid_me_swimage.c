@@ -38,6 +38,7 @@
 #include "omcid_oltreq.h"
 #include "omcid_fwver.h"
 #include "omcid_config.h"   /* the configured software version (TASKS #621) */
+#include "omcid_persona.h"  /* TASKS #736: a template device's presented images */
 #include "str/str.h"
 #include "sha256/sha256.h"
 #include "io/io.h"
@@ -244,6 +245,18 @@ int omcid_swimage_boot_read(void)
 		g_boot.committed[img] = g_boot.rcommitted[img];
 		g_boot.active[img] = g_boot.ractive[img];
 		memcpy(g_boot.version[img], g_boot.rversion[img], OMCID_SWIMAGE_VERSION_LEN);
+	}
+	/* TASKS #736: a template device PRESENTS its OEM's images (the FGW6: image 1 3HDMSW00000000 committed + active, image 0
+	 * valid, neither, its version 14 bytes of its RAM — W1062 #67 / #69): the presented picture the pretence lays itself over,
+	 * as over the real one; the real values (r*) stay what the pretence's basis and every log line read */
+	for (u32 img = 0; img < 2; img++) {
+		const struct omcid_persona_swimg *ps = omcid_persona_swimage(img);
+		if (!ps)
+			continue;
+		memcpy(g_boot.version[img], ps->version, OMCID_SWIMAGE_VERSION_LEN);
+		g_boot.committed[img] = ps->committed;
+		g_boot.active[img] = ps->active;
+		g_boot.valid[img] = ps->valid;
 	}
 	if (g_boot.status == 0)
 		pretend_overlay();

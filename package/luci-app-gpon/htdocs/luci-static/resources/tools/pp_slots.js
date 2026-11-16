@@ -170,8 +170,9 @@ function facts(doc) {
 			u ? (u.data_crc_ok === true ? 'pps-ok' : (u.data_crc_ok === false ? 'pps-bad' : '')) : '' ],
 		[ 'rootfs', _('Root filesystem'), r.type ? [ fsName(r.type), r.compression, mib(r.bytes) ].filter(function(x) { return x; }).join(' · ') : null,
 			r.type && r.block_size ? _('blocks of %s').format(mib(r.block_size)) : null ],
-		[ 'openwrt', 'OpenWrt', osr.DISTRIB_DESCRIPTION || osr.DISTRIB_RELEASE || null, osr.DISTRIB_REVISION && osr.DISTRIB_DESCRIPTION &&
-			osr.DISTRIB_DESCRIPTION.indexOf(osr.DISTRIB_REVISION) < 0 ? osr.DISTRIB_REVISION : null ],
+		/* OpenWrt's own fields: since #742 the DESCRIPTION names Peter-Pon (the row below says it) — an older slot's describes OpenWrt */
+		[ 'openwrt', 'OpenWrt', [ osr.DISTRIB_ID, osr.DISTRIB_RELEASE, osr.DISTRIB_REVISION ].filter(function(x) { return x; }).join(' ') ||
+			osr.DISTRIB_DESCRIPTION || null, null ],
 		[ 'peterpon', 'Peter-Pon', pp.PETERPON_REVISION ? pp.PETERPON_REVISION + (pp.PETERPON_BUILD_DATE ? ' · ' + pp.PETERPON_BUILD_DATE : '') : null ],
 		[ 'vendor', _('Vendor image'), vendorLine(f['/opt/lantiq/image_version']) ],
 		[ 'packages', _('Packages'), pk ? String(pk.length) : null ]

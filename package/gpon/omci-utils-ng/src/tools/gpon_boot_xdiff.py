@@ -49,8 +49,16 @@ lct.sh line — a native reference's own config_onu line is compared as it is), 
 — the ONE model, L1 calls it too: the onu step's gtccs / gtci / psmcs / gpei / gpe_tod_nmea_cfg_set CLI texts with every empty or
 refused option at the registry's default, equal only where the new text is exactly that rule over the case's configuration and the
 reference's those values with the empty ones dropped; each refusal's syslog line and boot.refused row new-only, confirmed by the new
-config_onu's key_check — cases omcid.sh:no_onu, omcid.sh:no_gpon, d3_distinct). D-2 (no /dev/optic0) is L1's new-only
-case, not run here.
+config_onu's key_check — cases omcid.sh:no_onu, omcid.sh:no_gpon, d3_distinct), and D-26 (W1169 — vie_native.d26_files, W1182:
+sfp_i2c's EEPROM check says what it saw in one syslog line and its record sfp_i2c.hw_eeprom gains ` acks=<hex>`; declared only
+where the reference has neither, each line the form of the record's verdict, at most one per `-d yes`, the record the
+reference's text + exactly that token; the box's i2c-0 cannot be addressed, so every case is `nobus` and the scan of
+0x51..0x57 is not exercised here — sbx_diff's `W1169 scan` is its axis), and D-27 (W1238 / W1243 S5, DEVIATIONS §G "the EEPROM
+serves correct checksums", SFP-CC; W1255: r682's bless failed every boot case on it): `sfp_i2c -d yes` loads its EEPROM images
+with their checksums the sums of their bytes (the built-in defaults: stock2's A0 CC_BASE / CC_EXT 00 / 00 and A2 CC_DMI ff), so a
+`set` load pair may differ ONLY at A0 63 / 95, A2 95 with the new side's bytes the sums (sbx_diff's SFP-CC rule), and the run record
+sfp_i2c.br (compared as text) only at its base's CC_BASE, the new one the sum — per line; any other byte stays a difference.
+D-2 (no /dev/optic0) is L1's new-only case, not run here.
 Anything else that differs is a FAIL.
 FIRST RESULT: port_scoping/a4_specs/W889_native_bringup_proof.md §7.
 CASES: L2_CASES (base, env shapes that change driver arguments, a flash ip=, a recovered goi_config, the env copies differing) or
@@ -59,8 +67,10 @@ CASES: L2_CASES (base, env shapes that change driver arguments, a flash ip=, a r
 reference against itself PASSES; c2 against the SHIM (today's scripts in the native order, vie_native_shim/) PASSES; m1 the shim's
 `onu` without the CLI's trailing space, m2 its `optic` with the laser-table mutant (both built from the WORKING tree: a pre-W917
 revision has no cli_join.c), m3 the shim with N before O, m4 the shim's lan.sh with a word changed each FAIL, and (W1026, when the
-working tree is native) d21: the working tree without D-21 FAILS exactly its three cases (the model's own controls are vie_native's
-c6). A NATIVE reference
+working tree is native) d21: the working tree's three D-21 cases PASS with D-21 and FAIL without it (W1182: the PASS half is
+what makes the FAIL D-21's — r679's record read "landed" while the cases failed either way; the model's own controls are
+vie_native's c6), and d26: case base PASSES with D-26 and FAILS without it, and d27 alike for D-27 (both shapes also run d27u:
+D-27's model on synthetic pairs — a data byte beside the sums, a sum that is not one, another reply or minor are refused). A NATIVE reference
 (the default HEAD since #657 B; the shim needs the retired scripts there): c1 the reference against itself, no declaration,
 PASSES; c2 the same WITH the declarations over EVERY case PASSES (a declaration fires per case; none may fire on one side alone);
 and each must FAIL, the reference changed in ONE place: m1 `onu` + `config_onu` rebuilt from the reference's sources without the CLI's trailing
@@ -84,7 +94,7 @@ goi_normalise — so config_apply reads the un-normalised goi_defaults on BOTH s
 --ref-rev's sources with THIS tree's gbx.mk/gbx_dev.c: a reference revision whose src/omng/tool.mk lists differ builds what that
 revision lists. Run under port_scoping/scripts/host_guard.sh (qemu).
 """
-import argparse, hashlib, os, re, shutil, subprocess, sys
+import argparse, fcntl, hashlib, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ONG = os.path.dirname(HERE)                                  # omci-utils-ng
@@ -136,13 +146,38 @@ def toolchain():
     return tc
 
 
+def tree_lock(tree):
+    """an exclusive flock held while a tree's files are written or built (W1182): two runs of this tool at once (the suites run
+    gpon_boot_xdiff.selftest and gpon_boot_xdiff.native.selftest side by side) share the default --work and the working tree's
+    build/mips — the lock serialises the builds of ONE tree; builds of different trees still overlap. The caller closes it."""
+    d = os.path.join(tree, "build")
+    os.makedirs(d, exist_ok=True)
+    f = open(os.path.join(d, ".gbx_build.lock"), "a+")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
 def build(tree, out, extra=()):
-    """gbx-bins of an omci-utils-ng tree into out/ -> {name: path}. An out/ dir is ONE tree's with ONE flag set: make judges
+    """gbx-bins of an omci-utils-ng tree into out.<key>/ -> {name: path}. An out dir is ONE tree's with ONE flag set: make judges
     freshness by timestamps alone, so a dir another tree (or another --ref-rev, or a mutant flag) filled keeps that tree's
     programs whenever they are newer than this tree's sources — 2026-10-27: bin_ref/sfp_i2c, copied from --ref-rev 4db60b04's
     build at 18:59, stayed in a --ref-rev 710f3113 run (its source sfp_i2c.sbx dated 10-24) and the reference chain ran a
-    post-#663 sfp_i2c: 5 identity cases FAILED on the reference side. out/.tree names the tree + flags; another one empties out/."""
+    post-#663 sfp_i2c: 5 identity cases FAILED on the reference side. out/.tree names the tree + flags; another one empties out/.
+    W1182 (2026-11-09): the dir NAME carries the key as well (out.<sha1 of tree + flags>), so two runs at once never share one.
+    With the one name `bin_ref`, gpon_boot_xdiff.native.selftest (--ref-rev 9e3703c4) emptied and refilled the dir while
+    gpon_boot_xdiff.selftest (--ref-rev 710f3113) ran its cases from it: its c2 then ran a native-era `onu` (gtccs with every
+    option) under the pinned scripts and DID NOT LAND in both traced luci-mutants runs (2026-11-07, 2026-11-09), while the row run
+    alone passed. The build itself runs under tree_lock."""
     key = os.path.realpath(tree) + "\n" + " ".join(extra) + "\n"
+    out = "%s.%s" % (out, hashlib.sha1(key.encode()).hexdigest()[:12])
+    lk = tree_lock(tree)
+    try:
+        return _build(tree, out, extra, key)
+    finally:
+        lk.close()
+
+
+def _build(tree, out, extra, key):
     stamp = os.path.join(out, ".tree")
     try:
         same = open(stamp).read() == key
@@ -175,20 +210,33 @@ def ref_tree_src(rev, work):
     sha = rp.stdout.strip()[:12]
     base = os.path.join(work, "ref_src", sha)
     tree = os.path.join(base, "omci-utils-ng")
-    if not os.path.isdir(tree):
-        os.makedirs(base, exist_ok=True)
-        a = subprocess.run(["git", "-C", REPO, "archive", sha, "omci-utils-ng"], capture_output=True)
-        if a.returncode != 0:
-            broken("git archive %s: %s" % (rev, a.stderr.decode(errors="replace")))
-        import io, tarfile
-        tarfile.open(fileobj=io.BytesIO(a.stdout)).extractall(base)
-    d = os.path.join(tree, "tools/gpon_boot_xdiff")
-    os.makedirs(d, exist_ok=True)
-    for f in ("gbx.mk", "gbx_dev.c"):
-        shutil.copyfile(os.path.join(GBX, f), os.path.join(d, f))
-    # the recorder's reply rules are tests/fakedev_reply.h (W919): THIS tree's, so both sides answer by one rule set
-    os.makedirs(os.path.join(tree, "tests"), exist_ok=True)
-    shutil.copyfile(os.path.join(ONG, "tests/fakedev_reply.h"), os.path.join(tree, "tests/fakedev_reply.h"))
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    # W1182: extracted under a lock into a private dir, then renamed into place — a second run at once never builds from a
+    # half-extracted tree; the copies below are written under the tree's build lock (a concurrent make reads gbx.mk)
+    with open(os.path.join(os.path.dirname(base), ".extract.lock"), "a+") as xl:
+        fcntl.flock(xl, fcntl.LOCK_EX)
+        if not os.path.isdir(tree):
+            a = subprocess.run(["git", "-C", REPO, "archive", sha, "omci-utils-ng"], capture_output=True)
+            if a.returncode != 0:
+                broken("git archive %s: %s" % (rev, a.stderr.decode(errors="replace")))
+            import io, tarfile
+            tmp = base + ".part"
+            shutil.rmtree(tmp, ignore_errors=True)
+            shutil.rmtree(base, ignore_errors=True)
+            os.makedirs(tmp)
+            tarfile.open(fileobj=io.BytesIO(a.stdout)).extractall(tmp)
+            os.rename(tmp, base)
+    lk = tree_lock(tree)
+    try:
+        d = os.path.join(tree, "tools/gpon_boot_xdiff")
+        os.makedirs(d, exist_ok=True)
+        for f in ("gbx.mk", "gbx_dev.c"):
+            shutil.copyfile(os.path.join(GBX, f), os.path.join(d, f))
+        # the recorder's reply rules are tests/fakedev_reply.h (W919): THIS tree's, so both sides answer by one rule set
+        os.makedirs(os.path.join(tree, "tests"), exist_ok=True)
+        shutil.copyfile(os.path.join(ONG, "tests/fakedev_reply.h"), os.path.join(tree, "tests/fakedev_reply.h"))
+    finally:
+        lk.close()
     return tree
 
 
@@ -253,7 +301,95 @@ BOOT_DOCS = {
     "tmp/run/omci-ng/boot.steps": lambda s: re.sub(r"^(\S+ \S+ \S+) \d+ \d+ (-?\d+)$", r"\1 T MS \2", s, flags=re.M),
     "tmp/run/omci-ng/boot.json": lambda s: re.sub(r'"(start_ms|ms|pid|uptime_s|updated_s)":\d+', r'"\1":N',
                                                   s.replace(',"refused":[]', '')),
+    # D-26 (W1182): sfp_i2c's per-boot EEPROM-check record compared as TEXT (vie_native.d26_files reads it), unchanged
+    n.D26_REC: lambda s: s,
 }
+# D-27 (W1238, W1243 S5; DEVIATIONS §G "the EEPROM serves correct checksums", marker SFP-CC; W1255): `sfp_i2c -d yes` loads every
+# EEPROM image with its checksums RIGHT — the built-in defaults carry the sums of their bytes (stock2's .rodata images: A0 CC_BASE /
+# CC_EXT 00 / 00, A2 CC_DMI ff), a stored image's wrong sum is corrected in the copy it loads. sbx_diff's SFP-CC rule, here at the
+# boot's level: a `set` load pair (same minor, count, start 0, reply) may differ ONLY at the checksum bytes (A0 63 / 95, A2 95), and
+# the new side holds there the sum of its own bytes (an in-range image — sums right — loads as stored, so nothing differs). The
+# per-boot run record sfp_i2c.br carries A0[0..63] as its base: it may differ only at base[63] (CC_BASE), the new one the sum of
+# base[0..62]. Applied per line; any other byte, a wrong new sum or a shifted stream stays a difference. L1 (vie_native) stubs
+# sfp_i2c: this axis is L2's alone.
+D27_REC = "tmp/run/omci-ng/sfp_i2c.br"
+BOOT_DOCS[D27_REC] = lambda s: s
+D27_LOAD = re.compile(r"^(sfp_i2c-dev SFP([01]) cmd=82845300 nr=0\(set\) ctrl\.len=\d+ count=\d+ start=0 data=\[)([0-9a-f ]*)(\].*)$")
+D27_CC = {0: (63, 95), 1: (95,)}
+D27_MODE = None        # the selftest's d27 control only: "off" = no D-27 (case base must FAIL)
+
+
+def d27_right(d, minor):
+    """the image's checksum bytes are the sums of its bytes (SFF-8472: CC_BASE 0..62, CC_EXT 64..94; A2 CC_DMI 0..94)"""
+    return len(d) >= 96 and d[95] == sum(d[64 if minor == 0 else 0:95]) & 0xff and (minor == 1 or d[63] == sum(d[0:63]) & 0xff)
+
+
+def d27_line(x, y):
+    """one ioctl line pair -> True where it is ONE load differing only at the checksum bytes, the new one right"""
+    mx, my = D27_LOAD.match(x), D27_LOAD.match(y)
+    if not mx or not my or mx.group(1) != my.group(1) or mx.group(4) != my.group(4):
+        return False
+    minor = int(mx.group(2))
+    try:
+        dx, dy = bytes.fromhex(mx.group(3)), bytes.fromhex(my.group(3))
+    except ValueError:
+        return False
+    diff = {i for i in range(min(len(dx), len(dy))) if dx[i] != dy[i]}
+    return len(dx) == len(dy) and bool(diff) and diff <= set(D27_CC[minor]) and d27_right(dy, minor)
+
+
+def d27_stream(ri, ni):
+    """-> (ri with each declared load line replaced by its new counterpart, how many); a stream of another length: none"""
+    if D27_MODE == "off" or len(ri) != len(ni):
+        return ri, 0
+    out = list(ri)
+    k = 0
+    for i, (x, y) in enumerate(zip(ri, ni)):
+        if x != y and d27_line(x, y):
+            out[i] = y
+            k += 1
+    return out, k
+
+
+def d27_rec(o, nw):
+    """the two sfp_i2c.br texts -> True where they differ ONLY at base[63], the new one sum(base[0..62])"""
+    po, pn = n.d26_text(o), n.d26_text(nw)
+    if po is None or pn is None or po == pn:
+        return False
+    a, b = po.rstrip("\n").split(" "), pn.rstrip("\n").split(" ")
+    if len(a) != 8 or len(b) != 8 or a[:7] != b[:7] or a[0] != "sfp_i2c_br" or po.endswith("\n") != pn.endswith("\n"):
+        return False
+    try:
+        ba, bb = bytes.fromhex(a[7]), bytes.fromhex(b[7])
+    except ValueError:
+        return False
+    return (len(ba) == len(bb) == 64 and {i for i in range(64) if ba[i] != bb[i]} == {63}
+            and bb[63] == sum(bb[0:63]) & 0xff)
+
+
+def d27_controls():
+    """the model's own controls on synthetic pairs: each must hold, or D-27 is a BROKEN PROBE"""
+    a0 = bytearray(range(1, 97)) + bytearray(160)
+    a0[63], a0[95] = 0, 0
+    good = bytearray(a0)
+    good[63], good[95] = sum(good[0:63]) & 0xff, sum(good[64:95]) & 0xff
+    line = lambda m, d, rc="rc=0": ("sfp_i2c-dev SFP%d cmd=82845300 nr=0(set) ctrl.len=644 count=%d start=0 data=[%s] -> %s"
+                                    % (m, len(d), " ".join("%02x" % c for c in d), rc))
+    other = bytearray(good)
+    other[62] ^= 1
+    other[63] = sum(other[0:63]) & 0xff                      # right sums, but a DATA byte moved too
+    wrong = bytearray(good)
+    wrong[95] ^= 0x10                                         # only a checksum byte, but not the sum
+    rec = lambda base: "text:sfp_i2c_br 1 BOOT 0 0 25 -1 %s\n" % bytes(base[:64]).hex()      # (as the box returns a text file)
+    cases = (("the default's sums corrected", d27_line(line(0, a0), line(0, good)), True),
+             ("a data byte beside the sums", d27_line(line(0, a0), line(0, other)), False),
+             ("a checksum byte that is not the sum", d27_line(line(0, a0), line(0, wrong)), False),
+             ("another reply", d27_line(line(0, a0), line(0, good, "rc=-1")), False),
+             ("another minor", d27_line(line(0, a0), line(1, good)), False),
+             ("the record's CC_BASE corrected", d27_rec(rec(a0), rec(good)), True),
+             ("the record with a data byte moved", d27_rec(rec(a0), rec(other)), False))
+    bad = [x for x, got, want in cases if got != want]
+    return not bad, bad
 
 
 def run_side(ctx, tag, case, bins, raw):
@@ -360,6 +496,10 @@ def check(ctx, case, bins_ref, bins_new, raw, verbose):
             if k and not any(l.startswith("onu cli [lanpmcg ") for l in ri):
                 ni = [l for i, l in enumerate(ni) if i not in set(k)]
                 note += " (D-12: the lct step's %d read-back(s) before the filter write)" % len(k)
+            # D-27 (W1238 SFP-CC): the EEPROM loads with their checksum bytes the sums of their bytes — that byte alone, per line
+            ri, k27 = d27_stream(ri, ni)
+            if k27:
+                note += " (D-27: %d EEPROM load(s) with right checksums)" % k27
         # (W1026: D4_WORDS — gtccs without / with the vendor default's ten words where 7.5.1's scan rejected both — is RETIRED:
         # since W1023's O3 the new gtccs is complete, so it never fired; that line is D-21's below)
         d21o = {}
@@ -512,6 +652,17 @@ def check(ctx, case, bins_ref, bins_new, raw, verbose):
                     d.append("D-25: the host path limit line, %s in the new stream" % n25)
                 fn["dev/kmsg"] = (fn["dev/kmsg"][0], [m for m in fn["dev/kmsg"][1] if m not in n25])
                 note += " (D-25: the host path limit line)"
+        # D-26 (W1169, vie_native's d26_files — the one model): sfp_i2c's EEPROM check line(s) and its record's acks= token are
+        # new-only — declared only where the reference has neither, each line the form of the record's verdict
+        if not raw:
+            hit26, d26 = n.d26_files(fo, fn)
+            d += d26
+            if hit26:
+                note += " (D-26: the EEPROM check's line and record token)"
+            # D-27, the file side: sfp_i2c.br's base (A0[0..63]) with its CC_BASE the sum of its bytes — that byte alone
+            if D27_MODE != "off" and d27_rec(fo.get(D27_REC), fn.get(D27_REC)):
+                fn[D27_REC] = fo[D27_REC]
+                note += " (D-27: the run record's CC_BASE)"
         # D-23 (W1036, vie_native's): the lct step ends with the env's ipaddr / netmask / gatewayip made equal to network.lct —
         # declared only where the new side says so ("Setting …" / "Removing Gateway …" in its syslog) and the reference does not:
         # those lines go, the env's CURRENT copies compare without the three variables (each line's value checked), and the
@@ -685,6 +836,12 @@ def main():
             for x in f[:6]:
                 print("    " + x)
             return landed
+        # d27u (W1255): D-27's model on synthetic pairs — the checksum bytes made the sums are declared; a data byte beside
+        # them, a checksum that is not the sum, another reply or minor, a record with a data byte moved are not
+        good27, bad27 = d27_controls()
+        print("[gpon_boot_xdiff] d27u D-27's model on its synthetic pairs: %s" %
+              ("landed" if good27 else "DID NOT LAND (%s)" % "; ".join(bad27)))
+        ok &= good27
         if n.is_native(ref_tree):
             if not os.path.isfile(os.path.join(ref_src, "lib/gpon/cli_join.c")):
                 broken("--selftest on a native reference needs --ref-rev at or after W917 (lib/gpon/cli_join.c: the one CLI join "
@@ -733,15 +890,45 @@ def main():
                 # model's own controls — a default the registry does not give, an unconfirmed refusal — are vie_native's c6)
                 bins_new = build(ONG, os.path.join(work, "bin_new"))
                 ctx_new = n.Ctx(a.root, ref_tree, new_tree, ref_out, new_out, None, None, False, False)
+                # W1182: and the SAME cases WITH D-21 must PASS — else "fails without it" says nothing about D-21 (r679's
+                # release record: the three cases failed either way, on W1169's then-undeclared EEPROM check lines, and the
+                # control read "landed")
+                on_all = run_cases(ctx_new, bins_ref, bins_new, only=n.D21_CONTROLS[0][1] + "|base", all_=True, quiet=True)
+                on = [x for x in on_all if not x.startswith("base: ")]
                 n.D21_MODE = "off"
                 try:
                     f = run_cases(ctx_new, bins_ref, bins_new, only=n.D21_CONTROLS[0][1], all_=True, quiet=True)
                 finally:
                     n.D21_MODE = None
                 need = len(n.D21_CONTROLS[0][1].split("|"))
-                print("[gpon_boot_xdiff] d21 the working tree without D-21 must FAIL its %d cases: %s" %
-                      (need, "landed" if len(f) == need else "DID NOT LAND (%d)" % len(f)))
-                ok &= len(f) == need
+                good = not on and len(f) == need
+                print("[gpon_boot_xdiff] d21 the working tree's %d D-21 cases must PASS with it and FAIL without it: %s" %
+                      (need, "landed" if good else "DID NOT LAND (%d fail with D-21, %d of %d without)" % (len(on), len(f), need)))
+                for x in on[:6]:
+                    print("    with D-21: " + x)
+                ok &= good
+                # d26 (W1182): case base (one D-26 declares: the box's i2c-0 cannot be addressed — the nobus line, acks=00) must
+                # PASS with D-26 (the run above) and FAIL without it
+                n.D26_MODE = "off"
+                try:
+                    f = run_cases(ctx_new, bins_ref, bins_new, only="base", quiet=True)
+                finally:
+                    n.D26_MODE = None
+                b_on = [x for x in on_all if x.startswith("base: ")]
+                print("[gpon_boot_xdiff] d26 case base must PASS with D-26 and FAIL without it: %s" %
+                      ("landed" if f and not b_on else "DID NOT LAND (with: %s; without: %s)" % (b_on or "pass", f or "pass")))
+                ok &= bool(f) and not b_on
+                # d27 (W1255): case base (the built-in default images: no stored A0 / A2 in the box's env) must PASS with D-27
+                # (the run above) and FAIL without it — the reference (710f3113, before W1238) loads stock2's sums 00 / 00 / ff
+                global D27_MODE
+                D27_MODE = "off"
+                try:
+                    f = run_cases(ctx_new, bins_ref, bins_new, only="base", quiet=True)
+                finally:
+                    D27_MODE = None
+                print("[gpon_boot_xdiff] d27 case base must PASS with D-27 and FAIL without it: %s" %
+                      ("landed" if f and not b_on else "DID NOT LAND (with: %s; without: %s)" % (b_on or "pass", f or "pass")))
+                ok &= bool(f) and not b_on
         print("[gpon_boot_xdiff] selftest %s" % ("PASS: every control landed" if ok else "FAIL"))
         sys.exit(0 if ok else 2)
     if a.shim:

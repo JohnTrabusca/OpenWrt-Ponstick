@@ -9,7 +9,7 @@
 #   build/host/sid_host         the PURE core (sid_core.c + uboot_inspect's ui_core.c) for the host with ASan/UBSan
 #   build/mips/stick_id         the applet (a symlink to omng)
 #   make test-stick_id          sticks_check.py (the table's shape, every src DATA/INFERENCE, every vendor id a kb.json vendor,
-#                               the rows against the git-ignored dumps when present, gen_sticks --check) + sid_test.py: every
+#                               the rows against the git-ignored dumps when present — a G-010S-A mtd0 via SID_CIG_UBOOT=PATH, W1175 — gen_sticks --check) + sid_test.py: every
 #                               maker row of the design's table on SYNTHETIC env / U-Boot / cmdline / record fixtures, the
 #                               unknown and conflicting-marks cases, user values that must not decide, the EEPROM record
 #                               (this boot, another boot, malformed, nobus) and its fallback, the safety line, the committed
@@ -30,8 +30,11 @@
 SID_DIR  := src/stick_id
 # the stick_id applet's files — the ONE list (W917, #658 F-R): omng links it (src/omng/tool.mk, read after every tool.mk),
 # and a build here that links the applet derives from it
-OMNG_SRC_stick_id         := src/stick_id/stick_id.c src/stick_id/sid_core.c   # ui_core.c + ui_hash.c: OMNG_SHARED (W852)
+OMNG_SRC_stick_id         := src/stick_id/stick_id.c   # ui_core.c + ui_hash.c: OMNG_SHARED (W852)
 OMNG_DEP_stick_id         := src/stick_id/sticks_gen.h
+# W1244: the core and the board / maker reader are OMNG_SHARED (src/omng/tool.mk) — sfp_i2c (itself OMNG_SHARED: omci_ngd's EEPROM
+# monitor calls it) judges sfp_eeprom.default.a0_source 'chip' with them (sid.h sid_chipless_model, sid_read.h)
+SID_OMNG_SHARED           := src/stick_id/sid_core.c src/stick_id/sid_read.c
 SID_INC  := -I$(SID_DIR) -Isrc/uboot_inspect -Isrc/sfp_i2c -Isrc/common
 SID_CORE := $(SID_DIR)/sid_core.c src/uboot_inspect/ui_core.c src/uboot_inspect/ui_hash.c src/sfp_i2c/sfp_img.c \
             src/common/omng_status.c

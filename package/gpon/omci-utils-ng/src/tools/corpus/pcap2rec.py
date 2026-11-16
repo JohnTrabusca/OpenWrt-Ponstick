@@ -9,9 +9,12 @@ the form the corpus runner and the harness's encoder read (src/trace/rec_parse.c
     pcap2rec.py --selftest
 
 THE RECORD (each Ethernet frame of ethertype 0x88B5, an 802.1Q tag skipped):
-  bytes   the OMCI message after the Ethernet header: baseline (device id 0x0A, 48 bytes) whole; extended (0x0B) - its length
-          is 10 + the content length (bytes 8-9) + the 4-byte MIC - flagged EXT (0x04), and TRUNC (0x01) when longer than the 48
-          bytes a raw line holds (the encoder then refuses it: never fed half). A frame shorter than 48 bytes, or of another
+  bytes   the OMCI message after the Ethernet header, decided by its device id (byte 3): baseline (0x0A) - the header and its
+          32 content bytes at least (40), the trailer and the MIC when the frame has them: its length (44 without the MIC,
+          48 with it); extended (0x0B) - the 10-byte header and its whole content (bytes 8-9 = the content length; the MIC may
+          be absent): its length is 10 + the content length + 4 (the MIC), flagged EXT (0x04), and TRUNC (0x01) when longer
+          than the 48 bytes a raw line holds (the encoder then refuses it: never fed half). A raw line pads a shorter message
+          with zero bytes (rec_parse marks them past the length). A frame shorter than its format's minimum, or of another
           device id, is not an OMCI message: skipped and counted.
   dir     auto (default): our omci_trace's pseudo-MACs when the frame carries them (src 02:00:00:"OLT" = down, "ONU" = up),
           else the message type: AR set = a request (down), AK set = an answer (up), neither = an ONU notification (Alarm 16,
@@ -36,6 +39,7 @@ ETH_OMCI = 0x88B5
 MAC_OLT, MAC_ONU = bytes([2, 0, 0]) + b"OLT", bytes([2, 0, 0]) + b"ONU"
 F_TRUNC, F_EXT = 0x01, 0x04
 UP_NOTIFY, DOWN_NOAR = {16, 17, 27}, {20}
+BASE_MIN = 40                                                   # a baseline message: the 8-byte header + 32 content bytes
 
 
 class NotCapture(Exception):
@@ -132,13 +136,23 @@ def convert(data, rule="auto", clock="pcap", source="capture"):
             skipped["not 0x88B5 Ethernet"] += 1
             continue
         src, msg = x
-        if len(msg) < 48 or msg[3] not in (0x0A, 0x0B):
+        # W1159: the device id first, then each format's own length (until W1159 every frame under 48 bytes was dropped here:
+        # every extended message shorter than that - most of them - and the 44-byte MIC-less baseline form)
+        if len(msg) < 4 or msg[3] not in (0x0A, 0x0B):
             skipped["short or not a baseline/extended OMCI message"] += 1
             continue
-        flags, n = 0, 48
-        if msg[3] == 0x0B:
-            n = 10 + struct.unpack_from(">H", msg, 8)[0] + 4
-            flags |= F_EXT | (F_TRUNC if n > 48 else 0)
+        if msg[3] == 0x0A:
+            if len(msg) < BASE_MIN:
+                skipped["short or not a baseline/extended OMCI message"] += 1
+                continue
+            flags, n = 0, min(len(msg), 48)
+        else:
+            clen = struct.unpack_from(">H", msg, 8)[0] if len(msg) >= 10 else None
+            if clen is None or len(msg) < 10 + clen:
+                skipped["short or not a baseline/extended OMCI message"] += 1
+                continue
+            n = 10 + clen + 4
+            flags = F_EXT | (F_TRUNC if n > 48 else 0)
         d = direction(src, msg, rule)
         if d is None:
             undecided.append({"frame": k, "head": msg[:8].hex()})
@@ -234,6 +248,20 @@ def selftest():
         ck("a non-capture is refused", True)
     lines, s = convert(_pcapng([b"\x00" * 20]), source="t")
     ck("a short frame is skipped and counted", s["records"] == 0 and s["skipped"]["short or not a baseline/extended OMCI message"] == 1)
+    # W1159: the device id decides before any length - a short extended message, a MIC-less baseline one
+    ext0 = struct.pack(">HBBHHH", 0x3001, 0x4d, 0x0B, 2, 0, 0) + b"\x12\x34\x56\x78"     # MIB reset, content 0: 14 bytes
+    ext1 = struct.pack(">HBBHHH", 0x3002, 0x52, 0x0B, 263, 0x8001, 1) + b"\x07"           # Test select 7, no MIC: 11 bytes
+    b44 = _baseline(0x3003, 0x49, 256, 0, b"\x80\x00")[:44]                                # baseline without the MIC
+    b39 = _baseline(0x3004, 0x49, 256, 0, b"\x80\x00")[:39]
+    bad = struct.pack(">HBBHHH", 0x3005, 0x52, 0x0B, 263, 0x8001, 8) + b"\x07"           # content length past the frame
+    lines, s = convert(_pcapng([ext0, ext1, b44, b39, bad]), source="t")
+    recs = [l.split() for l in lines if not l.startswith("#")]
+    ck("extended messages under 48 bytes are kept, EXT, their own length (14; 11 + the MIC = 15)",
+       len(recs) == 3 and recs[0][3:5] == ["14", "0x04"] and recs[1][3:5] == ["15", "0x04"] and recs[1][5][:22] == ext1.hex())
+    ck("a 44-byte baseline message (no MIC) is kept, its length 44, padded to the raw line's 48",
+       recs[2][3:5] == ["44", "0x00"] and recs[2][5] == (b44 + b"\0" * 4).hex())
+    ck("a baseline message under 40 bytes and an extended one shorter than its content length are skipped",
+       s["skipped"]["short or not a baseline/extended OMCI message"] == 2 and s["extended"] == 2)
     # the line form is what rec_parse's raw_line reads: "seq clock dir len 0xFF hex96"
     import re
     ck("every line in raw_line's form",

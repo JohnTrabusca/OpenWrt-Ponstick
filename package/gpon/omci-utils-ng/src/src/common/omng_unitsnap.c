@@ -44,7 +44,8 @@ static const struct ue_name UE_NAMES[] = {
 	{ "nOntVersion", UE_C_ANCHOR }, { "nOmcidVersion", UE_C_ANCHOR },
 	{ "ipaddr", UE_C_LCT }, { "netmask", UE_C_LCT }, { "gatewayip", UE_C_LCT },
 	{ "asc0", UE_C_CONSOLE }, { "asc", UE_C_CONSOLE },
-	/* env-only GPON settings */
+	/* env-only GPON settings (W1189 §2 G5: mib_file and omci_iop_mask have no reader on this firmware — classed here so the reset
+	 * deletes them, never restored: unit_env ue_core.c NO_READER) */
 	{ "mib_file", UE_C_SETTING }, { "omci_iop_mask", UE_C_SETTING }, { "olt_type", UE_C_SETTING },
 	{ "sgmii_mode", UE_C_SETTING }, { "bertEnable", UE_C_SETTING }, { "gDtiaGentEnable", UE_C_SETTING },
 	{ "is1PPS_mode", UE_C_SETTING }, { "isTod_init", UE_C_SETTING }, { "sfp_i2c_addr_eeprom_0", UE_C_SETTING },

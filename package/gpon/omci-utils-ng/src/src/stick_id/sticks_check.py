@@ -9,7 +9,13 @@ CLAUSES (each prints one line; rc 1 if any fails):
             64-hex sha256, a release string or null, 1..2 flash maps of 1..16 positive KiB sizes, and at least one sha256 or
             one map (a row nothing can match is dead); every mark: a unique id, a kind key_vendor (key) | key_prefix_version
             (key, marker) | any_key (1..4 keys), a text; preboot ids unique; every OUI "XX:XX:XX" upper-case with a vendor or a
-            name; every `src` text (rows and the *_src notes) starts with DATA or INFERENCE
+            name; every `src` text (rows and the *_src notes) starts with DATA or INFERENCE; W1178: a board's `bringup`
+            (src/common/omng_board.h) holds only known keys, pins named tx_fault / mod_def with a 1..3-digit SoC pin and an
+            ASC_RX / ASC_TX / no restriction, asc0_off "1".."3", booleans as booleans, goi_defaults rows [section, key, value]
+            (a goi_defaults section, no quote, no key twice), and each fact its own DATA/INFERENCE *_src; W1183: a board's
+            `converted` layout {mtdparts_k: one map of 1..16 sizes, not one of the row's own maps; env: 1..4 [key, value]
+            pairs, no key twice, no USER-class key (committed_image / imageN_is_valid change with every flash); text; a
+            DATA/INFERENCE src} only on a row with a sha256 (the conversion is read only when S1 names the row)
   vendors   every vendor a mark or an OUI names is a key of src/kb/kb.json `vendors` (the names come from there — never a
             second maker table)
   user      no mark keys on a USER-class env key (nSerial, ethaddr, image_name, imageN_version, preboot, the EEPROM images, our
@@ -37,8 +43,12 @@ USER_KEYS = {'nSerial', 'ethaddr', 'image_name', 'image0_version', 'image1_versi
 # env keys OUR stack (or stock's) writes on a user's action, so a mark on them needs a `without` key whose presence proves the
 # user path cannot be the source: omci_loid / omci_lpwd — `sfp_i2c -g` writes them on any unit whose user set a LOID
 GUARDED_KEYS = {'omci_loid', 'omci_lpwd'}
+# W1169: env keys whose VALUE a user or a cloning guide sets (the cloned ONT's software version: Laz's unit carries a Huawei ONT's
+# V5R022..., jpatriarca's a PTIN ONT's 3GN8...): a mark may key on one only as key_value_prefix (a value nobody clones onto a
+# stick: the stick's OWN firmware's version) AND with a `without` guard
+VALUE_KEYS = {'omci_version'}
 EEPROM = ('chip', 'emulated', 'unknown')
-KINDS = ('key_vendor', 'key_prefix_version', 'any_key')
+KINDS = ('key_vendor', 'key_prefix_version', 'any_key', 'key_value_prefix')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
 OUI = re.compile(r'^[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}$')
 
@@ -65,6 +75,8 @@ def check_shape(d):
         ms = b.get('models', [])
         if not 1 <= len(ms) <= 4 or any(not isinstance(m, dict) or not m.get('name') or m.get('eeprom') not in EEPROM for m in ms):
             bad.append('%s: models must be 1..4 {name, eeprom chip|emulated|unknown}' % i)
+        if any(isinstance(m, dict) and m.get('vendor') is not None and not isinstance(m['vendor'], str) for m in ms):
+            bad.append('%s: a model vendor must be a vendor id or null' % i)
         sh = b.get('uboot_sha256', [])
         if len(sh) > 4 or any(not isinstance(h, str) or not HEX64.match(h) for h in sh):
             bad.append('%s: uboot_sha256 must be 0..4 lowercase 64-hex' % i)
@@ -79,6 +91,8 @@ def check_shape(d):
             bad.append('%s: neither a sha256 nor a flash map: nothing can match it' % i)
         if not tagged(b.get('src')):
             bad.append('%s: src not DATA/INFERENCE' % i)
+        bad += check_bringup(i, b.get('bringup'))
+        bad += check_converted(i, b)
     mids = set()
     for m in d.get('marks', []):
         i = m.get('id')
@@ -88,9 +102,9 @@ def check_shape(d):
         k = m.get('kind')
         if k not in KINDS:
             bad.append('%s: kind %r' % (i, k))
-        if k in ('key_vendor', 'key_prefix_version') and not m.get('key'):
+        if k in ('key_vendor', 'key_prefix_version', 'key_value_prefix') and not m.get('key'):
             bad.append('%s: no key' % i)
-        if k == 'key_prefix_version' and not m.get('marker'):
+        if k in ('key_prefix_version', 'key_value_prefix') and not m.get('marker'):
             bad.append('%s: no marker' % i)
         if k == 'any_key' and not 1 <= len(m.get('keys', [])) <= 4:
             bad.append('%s: any_key needs 1..4 keys' % i)
@@ -107,6 +121,89 @@ def check_shape(d):
     return bad
 
 
+# W1178: a board's bring-up row (src/common/omng_board.h; compiled into src/common/omng_board_gen.h). The pin NAMES are the
+# ones config_onu's read_pins takes from a board row (co_knobs.c) — tx_disable / los stay the shipped sfp_pins' on every board;
+# the goi_defaults rows are section.key of /etc/config/goi_defaults; every fact carries its own tagged *_src
+BRINGUP_KEYS = {'pins', 'pins_src', 'asc0_pin_mode', 'asc0_off', 'asc0_src', 'goi_defaults', 'goi_defaults_src', 'goi_legacy_tref',
+                'goi_legacy_tref_src', 'env_next_active', 'env_next_active_src'}
+BRINGUP_PINS = ('tx_fault', 'mod_def')
+GOI_SECTIONS = ('global', 'ranges', 'temperature_tables', 'dcdc_apd', 'transmitter', 'transmit_power', 'monitor', 'measurement',
+                'omu', 'bosa', 'fcsi')
+IDENT = re.compile(r'^[A-Za-z0-9_]{1,63}$')
+VALUE = re.compile(r"^[^'\n]{1,63}$")
+
+
+def check_bringup(i, bu):
+    if bu is None:
+        return []
+    bad = []
+    if not isinstance(bu, dict):
+        return ['%s: bringup is not an object' % i]
+    for k in bu:
+        if k not in BRINGUP_KEYS:
+            bad.append('%s: bringup key %r unknown (omng_board.h has no field for it)' % (i, k))
+    for p in bu.get('pins', []):
+        if not isinstance(p, dict) or p.get('name') not in BRINGUP_PINS or not re.match(r'^[0-9]{1,3}$', str(p.get('pin', ''))) \
+                or p.get('restriction') not in (None, 'ASC_RX', 'ASC_TX'):
+            bad.append('%s: bringup pin %r: name tx_fault|mod_def, a 1..3-digit SoC pin, restriction ASC_RX|ASC_TX|none' % (i, p))
+    names = [p.get('name') for p in bu.get('pins', []) if isinstance(p, dict)]
+    if len(set(names)) != len(names):
+        bad.append('%s: bringup pin named twice' % i)
+    if 'asc0_off' in bu and bu['asc0_off'] not in ('1', '2', '3'):
+        bad.append('%s: asc0_off must be "1".."3" (0 is the console ON)' % i)
+    for k in ('asc0_pin_mode', 'goi_legacy_tref', 'env_next_active'):
+        if k in bu and not isinstance(bu[k], bool):
+            bad.append('%s: %s must be true/false' % (i, k))
+    seen = set()
+    for g in bu.get('goi_defaults', []):
+        if not (isinstance(g, list) and len(g) == 3 and g[0] in GOI_SECTIONS and IDENT.match(str(g[1])) and VALUE.match(str(g[2]))):
+            bad.append('%s: goi_defaults row %r: [section, key, value] (a goi_defaults section, no quote in the value)' % (i, g))
+        elif (g[0], g[1]) in seen:
+            bad.append('%s: goi_defaults %s.%s twice' % (i, g[0], g[1]))
+        else:
+            seen.add((g[0], g[1]))
+    for fact, src in (('pins', 'pins_src'), ('asc0_pin_mode', 'asc0_src'), ('asc0_off', 'asc0_src'), ('goi_defaults', 'goi_defaults_src'),
+                      ('goi_legacy_tref', 'goi_legacy_tref_src'), ('env_next_active', 'env_next_active_src')):
+        if fact in bu and not tagged(bu.get(src)):
+            bad.append('%s: bringup %s without a DATA/INFERENCE %s' % (i, fact, src))
+    return bad
+
+
+# W1183: a board's converted layout (sid.h conv_*; read by sid_core.c eval_board only when S1 names the row)
+def check_converted(i, b):
+    cv = b.get('converted')
+    if cv is None:
+        return []
+    if not isinstance(cv, dict):
+        return ['%s: converted is not an object' % i]
+    bad = []
+    for k in cv:
+        if k not in ('mtdparts_k', 'env', 'text', 'src'):
+            bad.append('%s: converted key %r unknown (sid.h has no field for it)' % (i, k))
+    m = cv.get('mtdparts_k')
+    if not isinstance(m, list) or not 1 <= len(m) <= 16 or any(not isinstance(k, int) or isinstance(k, bool) or not 0 < k < 65536
+                                                               for k in m):
+        bad.append('%s: converted.mtdparts_k must be one map of 1..16 sizes 1..65535 KiB' % i)
+    elif m in b.get('mtdparts_k', []):
+        bad.append('%s: converted.mtdparts_k is one of the row\'s own maps (nothing to convert)' % i)
+    env = cv.get('env')
+    if not isinstance(env, list) or not 1 <= len(env) <= 4 or any(
+            not isinstance(e, list) or len(e) != 2 or not all(isinstance(x, str) and x for x in e) for e in env):
+        bad.append('%s: converted.env must be 1..4 [key, value] pairs of non-empty strings' % i)
+    else:
+        keys = [e[0] for e in env]
+        if len(set(keys)) != len(keys):
+            bad.append('%s: converted.env names a key twice' % i)
+        for k in keys:
+            if k in USER_KEYS:
+                bad.append('%s: converted.env keys on %r, a USER-class value (it changes on its own)' % (i, k))
+    if not cv.get('text') or not tagged(cv.get('src')):
+        bad.append('%s: converted.text missing or converted.src not DATA/INFERENCE' % i)
+    if not b.get('uboot_sha256'):
+        bad.append('%s: converted on a row with no sha256 (S1 must name the row)' % i)
+    return bad
+
+
 def check_vendors(d, kb):
     bad = []
     for m in d.get('marks', []):
@@ -115,6 +212,10 @@ def check_vendors(d, kb):
     for o in d.get('ouis', []):
         if o.get('vendor') is not None and o['vendor'] not in kb:
             bad.append('oui %s names vendor %r, not a kb.json vendor' % (o.get('oui'), o['vendor']))
+    for b in d.get('boards', []):                     # W1169: a model's maker
+        for m in b.get('models', []):
+            if isinstance(m, dict) and m.get('vendor') is not None and m['vendor'] not in kb:
+                bad.append('model %s names vendor %r, not a kb.json vendor' % (m.get('name'), m['vendor']))
     return bad
 
 
@@ -129,6 +230,9 @@ def check_user(d):
                 bad.append('mark %s keys on %r, a USER-class value (it must never decide a maker)' % (m.get('id'), k))
             if k in GUARDED_KEYS and not m.get('without'):
                 bad.append('mark %s keys on %r, which `sfp_i2c -g` writes for a user\'s LOID, without a `without` guard' %
+                           (m.get('id'), k))
+            if k in VALUE_KEYS and (m.get('kind') != 'key_value_prefix' or not m.get('without') or not m.get('marker')):
+                bad.append('mark %s keys on %r, a value users set, other than as key_value_prefix with a `without` guard' %
                            (m.get('id'), k))
     return bad
 
@@ -156,6 +260,10 @@ def check_real(d, real):
         want += [('sps', p, None) for p in [os.path.join(real, 'mtd0_uboot.bin')] + sorted(glob.glob(os.path.join(real, 'spare', 'spare_mtd0*.bin')))]
         want += [('sps', p, None) for p in sorted(glob.glob(os.path.join(top, 'external_repos', '*_alcatel_lucent-lantiq_falcon', 'mtd', 'mtd0')))]
         want += [('tw', os.path.join(top, 'fw_zyxel.bin'), 384 * 1024)]
+    # W1175: the G-010S-A's U-Boot comes from a tester's private flash dump, never kept in the repository or device_backup —
+    # name its mtd0 (the 256 KiB U-Boot partition, extracted outside the tree) in SID_CIG_UBOOT to measure the `cig` row
+    if os.environ.get('SID_CIG_UBOOT'):
+        want += [('cig', os.environ['SID_CIG_UBOOT'], None)]
     bad, done, skipped = [], 0, []
     for row, p, n in want:
         if not os.path.isfile(p):
@@ -204,6 +312,24 @@ def selftest(d, kb):
     x = copy.deepcopy(d); x['boards'][0]['src'] = 'measured once'; cases.append(('shape', x))
     x = copy.deepcopy(d); x['boards'][1]['mtdparts_k'] = copy.deepcopy(x['boards'][0]['mtdparts_k']); cases.append(('maps', x))
     x = copy.deepcopy(d); x['ouis'][0]['oui'] = 'e8:68:19'; cases.append(('shape', x))
+    # W1178: the bring-up rows (each planted on the cig row)
+    cig = [k for k, b in enumerate(d['boards']) if b.get('bringup')]
+    if cig:
+        c = cig[0]
+        x = copy.deepcopy(d); x['boards'][c]['bringup']['pins'].append({'name': 'tx_disable', 'pin': '33'}); cases.append(('shape', x))
+        x = copy.deepcopy(d); x['boards'][c]['bringup']['asc0_off'] = '0'; cases.append(('shape', x))
+        x = copy.deepcopy(d); x['boards'][c]['bringup']['goi_defaults'].append(['bosa', 'LoopMode', "2'"]); cases.append(('shape', x))
+        x = copy.deepcopy(d); x['boards'][c]['bringup']['goi_defaults_src'] = 'from a forum'; cases.append(('shape', x))
+        x = copy.deepcopy(d); x['boards'][c]['bringup']['lan_led'] = 1; cases.append(('shape', x))
+    # W1183: the converted layout (planted on the row that has one)
+    cv = [k for k, b in enumerate(d['boards']) if b.get('converted')]
+    if cv:
+        c = cv[0]
+        x = copy.deepcopy(d); x['boards'][c]['converted']['env'].append(['committed_image', '1']); cases.append(('shape', x))
+        x = copy.deepcopy(d); x['boards'][c]['converted']['mtdparts_k'] = copy.deepcopy(x['boards'][c]['mtdparts_k'][0])
+        cases.append(('shape', x))
+        x = copy.deepcopy(d); x['boards'][c]['converted']['src'] = 'from the tool'; cases.append(('shape', x))
+        x = copy.deepcopy(d); x['boards'][c]['uboot_sha256'] = []; cases.append(('shape', x))
     bad = 0
     for clause, x in cases:
         r = run(x, kb, None, verbose=False)

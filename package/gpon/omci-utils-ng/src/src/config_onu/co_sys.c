@@ -29,6 +29,7 @@
 #include "../common/omng_paths.h"
 #include "../common/omng_env.h"       /* THE env open/buffers and THE MTD guard (r626 D4); OMNG_PROGRAM_PATH */
 #include "../common/omng_estop.h"     /* TASKS #632 (b): the O7 latch's file */
+#include "../common/omng_board.h"     /* W1178: the board fact */
 #include "boot/cb_pure.h"             /* the old env reader's rule (cb_cut_f2, cb_estop: vector-tested against the script) */
 extern char **environ;                 /* POSIX: the program declares it (musl: <unistd.h> only with _GNU_SOURCE) */
 
@@ -472,6 +473,19 @@ const char *co_env_peek(const char *name)
 bool co_env_readable(void)
 {
 	return env_load() == 0;
+}
+
+static char g_board_ver[256];
+static bool board_ver(const char *name, char *out, size_t cap)
+{
+	(void)name;
+	return strlcpy(out, g_board_ver, cap) < cap && out[0];
+}
+
+const struct omng_board_row *co_board(void)
+{
+	bool have = co_env_get("ver", g_board_ver, sizeof g_board_ver) == 0;
+	return omng_board_get(have ? board_ver : NULL, NULL);
 }
 
 int co_env_get(const char *name, char *out, size_t cap)

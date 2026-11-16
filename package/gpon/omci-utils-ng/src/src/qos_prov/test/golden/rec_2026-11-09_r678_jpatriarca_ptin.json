@@ -1,0 +1,557 @@
+{
+ "complete": true,
+ "counts": {
+  "applied": 8,
+  "descriptors": 16,
+  "from_omci": 0,
+  "objects": 0,
+  "uses": 8
+ },
+ "descriptors": [
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 494,
+    "t": 33
+   },
+   "egress_color_marking": 1,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 7,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 2,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 312500000
+     },
+     "gem_port": 640,
+     "hw": null,
+     "inst": 7,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 7,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 496,
+    "t": 33
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 8,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": []
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 508,
+    "t": 33
+   },
+   "egress_color_marking": 1,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 9,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 2,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 312500000
+     },
+     "gem_port": 641,
+     "hw": null,
+     "inst": 9,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 9,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 510,
+    "t": 33
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 10,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": []
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 522,
+    "t": 33
+   },
+   "egress_color_marking": 1,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 11,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 2,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 312500000
+     },
+     "gem_port": 642,
+     "hw": null,
+     "inst": 11,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 11,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 524,
+    "t": 33
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 12,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": []
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 536,
+    "t": 33
+   },
+   "egress_color_marking": 1,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 13,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 2,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 312500000
+     },
+     "gem_port": 643,
+     "hw": null,
+     "inst": 13,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 13,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 538,
+    "t": 33
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 14,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": []
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 550,
+    "t": 34
+   },
+   "egress_color_marking": 1,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 15,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 2,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 312500000
+     },
+     "gem_port": 644,
+     "hw": null,
+     "inst": 15,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 15,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 552,
+    "t": 34
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 16,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": []
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 564,
+    "t": 34
+   },
+   "egress_color_marking": 1,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 17,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 2,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 312500000
+     },
+     "gem_port": 645,
+     "hw": null,
+     "inst": 17,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 17,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 566,
+    "t": 34
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 18,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": []
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 578,
+    "t": 34
+   },
+   "egress_color_marking": 1,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 19,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 2,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 312500000
+     },
+     "gem_port": 646,
+     "hw": null,
+     "inst": 19,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 19,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 580,
+    "t": 34
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 20,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": []
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 592,
+    "t": 34
+   },
+   "egress_color_marking": 1,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 21,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": [
+    {
+     "applied": "yes",
+     "attr": 5,
+     "candidates": [],
+     "class": 268,
+     "dir": "us",
+     "expect": {
+      "cbs": 1048575,
+      "cir": 2,
+      "color_aware": 0,
+      "mode": 2,
+      "pbs": 1048575,
+      "pir": 312500000
+     },
+     "gem_port": 647,
+     "hw": null,
+     "inst": 21,
+     "match": null,
+     "order_known": true,
+     "target": "meter",
+     "td": 21,
+     "why_not": null
+    }
+   ]
+  },
+  {
+   "accepted": true,
+   "cbs": 0,
+   "cir": 0,
+   "color_mode": 0,
+   "created": {
+    "seq": 594,
+    "t": 34
+   },
+   "egress_color_marking": 0,
+   "exists": true,
+   "ingress_color_marking": 0,
+   "inst": 22,
+   "meter_type": 0,
+   "pbs": 0,
+   "pir": 0,
+   "rate_scale": 1,
+   "reject": null,
+   "set": null,
+   "uses": []
+  }
+ ],
+ "errors": [
+  "iop:unknown"
+ ],
+ "iop_known": false,
+ "iop_mask": null,
+ "objects": [],
+ "source": {
+  "hardware": false,
+  "mib": "log",
+  "mib_built_s": 156,
+  "mib_sync": 111,
+  "recording": true,
+  "recording_complete": false
+ },
+ "td_target": "meter",
+ "tm_option": 2,
+ "version": 1
+}

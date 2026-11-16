@@ -2176,8 +2176,7 @@
   ]
  ],
  "ngd": {
-  "resets": 1,
-  "spawns": 0
+  "resets": 1
  },
  "template": "data_1g_8q_us1280_ds512.ini",
  "trace": "# omci_trace: 10 record(s) shown, 10 written since the ring was created (it holds the last 1023), 0 skipped (being written or overwritten); recording ON\n#1 t=20s down OLT>ONU tci=0x0001 MIB reset request class 2 (ONU data) inst 0x0000\n#2 t=20s up ONU>OLT tci=0x0001 MIB reset response class 2 (ONU data) inst 0x0000 result 0 (success)\n#3 t=21s down OLT>ONU tci=0x0002 MIB upload request class 2 (ONU data) inst 0x0000\n#4 t=21s up ONU>OLT tci=0x0002 MIB upload response class 2 (ONU data) inst 0x0000 upload commands 226\n#5 t=22s down OLT>ONU tci=0x0010 Create request class 45 (MAC bridge service profile) inst 0x0001\n#6 t=22s up ONU>OLT tci=0x0010 Create response class 45 (MAC bridge service profile) inst 0x0001 result 0 (success)\n#7 t=22s down OLT>ONU tci=0x0011 Create request class 47 (MAC bridge port configuration data) inst 0x1102\n#8 t=22s up ONU>OLT tci=0x0011 Create response class 47 (MAC bridge port configuration data) inst 0x1102 result 0 (success)\n#9 t=23s down OLT>ONU tci=0x0012 Create request class 268 (GEM port network CTP) inst 0x0003\n#10 t=23s up ONU>OLT tci=0x0012 Create response class 268 (GEM port network CTP) inst 0x0003 result 0 (success)\n"

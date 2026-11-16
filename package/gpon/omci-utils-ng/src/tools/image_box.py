@@ -18,6 +18,8 @@ teardown that cannot be skipped.
                                            # with its default action); teardown = PR_SET_PDEATHSIG on that process
     ImageBox(…, netns=True)                # its own network namespace (lo only); netdevs by name: pre="ip link add …" (host ip)
     ImageBox(…, time_offset=N)             # a time namespace: CLOCK_MONOTONIC / BOOTTIME (= /proc/uptime) minus N seconds
+    ImageBox(…, qemu=PATH)                 # another qemu-mips-static bound in the host's place (W1248: a QEMU_STRACE run takes
+                                           # port_scoping/scripts/qemu_strace_pin.sh's 8.2.2 — Arch's 11.1.2 crashes in its tracer)
     argv, env = b.host_cmd(["/usr/bin/x"]) # the host argv + environment, for an instrument that starts (and samples) the
                                            # process itself — pidns=False, preexec_fn=image_box.pdeathsig (guest_peak)
     run_root(case_root, ["/bin/prog", "arg"], kill_after=60)   # a test's own tree (no image dirs): bare, netns, no PID ns,
@@ -84,14 +86,31 @@ WRAPPER_C = r"""
    THIS process the program's fd (AT_EXECFD); qemu, exec'd normally, gets no AT_EXECFD and opens the program itself — so that fd
    is closed first, or the guest inherits it and every fd it opens is one higher than under the host's entry (W929: omcid's
    driver fds 5-8 instead of 4-7). */
+/* The entry's P flag hands this process [wrapper, the program's path, its own argv[0], its arguments...]. qemu is told the
+   layout through its own `-0 ARGV0` option, which every qemu-user has. The old wrapper set argv[0] to "…-binfmt-P" instead, a
+   convention only Debian's patched qemu understands (upstream reads the P flag from AT_FLAGS, which an exec in between loses):
+   on Arch every program then ran under the wrong argv[0] — busybox answered "applet not found" (2026-11-11). argv[0] of qemu
+   itself must NOT end in -binfmt-P, or Debian's qemu would re-read the layout. */
 int main(int argc, char **argv) {
     unsigned long xfd = getauxval(AT_EXECFD);
-    (void)argc;
+    char **q;
+    int i, n = 0;
     if (xfd > 2)
         close((int)xfd);
+    if (argc < 2)
+        return 127;
     setenv("QEMU_CPU", "34Kf", 0);
-    argv[0] = "/.qemu/mips-binfmt-P";   /* Debian's qemu: an argv[0] ending in -binfmt-P = the P (preserve-argv0) layout */
-    execv(argv[0], argv);
+    q = malloc(sizeof(char *) * (size_t)(argc + 4));
+    if (!q)
+        return 127;
+    q[n++] = "qemu-mips-static";
+    q[n++] = "-0";
+    q[n++] = argc > 2 ? argv[2] : argv[1];   /* a program started with an empty argv: its path stands in */
+    q[n++] = argv[1];
+    for (i = 3; i < argc; i++)
+        q[n++] = argv[i];
+    q[n] = NULL;
+    execv("/.qemu/mips-binfmt-P", q);        /* the host's qemu-mips-static, bound onto this path in the box */
     return 127;
 }
 """
@@ -121,7 +140,7 @@ def _registration():
     try:
         host = open("/proc/sys/fs/binfmt_misc/qemu-mips").read()
     except OSError:
-        raise BoxBroken("no qemu-mips binfmt handler on the host (apt install qemu-user-static binfmt-support)")
+        raise BoxBroken("no qemu-mips binfmt handler on the host (Debian: qemu-user-static binfmt-support; Arch: qemu-user-static qemu-user-static-binfmt)")
     magic = _re.search(r"^magic ([0-9a-f]+)", host, _re.M).group(1)
     mask = _re.search(r"^mask ([0-9a-f]+)", host, _re.M).group(1)
     if not os.path.isfile(QEMU):
@@ -190,8 +209,11 @@ atexit.register(_atexit)
 class ImageBox:
     def __init__(self, image, root=None, binds=("lib", "bin", "sbin", "usr"), copy=False, work=None, keep=False,
                  passwd=True, proc=True, host_devs=("null",), dev_rbind=False, time_offset=None, fixed_urandom=True,
-                 extra_binds=(), bare=False, pidns=True, netns=False, prefix="image_box."):
+                 extra_binds=(), bare=False, pidns=True, netns=False, prefix="image_box.", qemu=None):
         self.image = os.path.abspath(image)
+        self.qemu = os.path.abspath(qemu) if qemu else QEMU     # the qemu-mips-static bound onto /.qemu/mips-binfmt-P
+        if qemu and not os.access(self.qemu, os.X_OK):
+            raise BoxBroken("no executable qemu at %s" % self.qemu)
         if not bare and not os.path.exists(os.path.join(self.image, "bin/busybox")):
             raise BoxBroken("no image root at %s (no bin/busybox)" % self.image)
         precheck()
@@ -291,7 +313,7 @@ class ImageBox:
         run = ('exec %s "$r" %s' % (C, tail)) if self.bare else ('exec %s "$r" /bin/busybox env -i %s%s %s' % (C, base, e, tail))
         script = ('r=$1; %s -t binfmt_misc none /proc/sys/fs/binfmt_misc && printf "%%s" "$2" > /proc/sys/fs/binfmt_misc/register'
                   ' || exit 97; %s %s %s --bind %s "$r/.qemu/mips-binfmt-P" || exit 97; %s%s%s'
-                  % (M, binds, devs, M, QEMU, procm, (pre.rstrip().rstrip(";") + "; ") if pre else "", run))
+                  % (M, binds, devs, M, _q(self.qemu), procm, (pre.rstrip().rstrip(";") + "; ") if pre else "", run))
         # "i": the box's own SysV IPC namespace (W1137, 2026-11-06: without it a guest's msgget / semget / shmget reached the
         # HOST's objects — a third-party daemon left its queue and semaphores there and could list the host's segments)
         flags = "mi" + ("n" if self.netns else "") + ("pf" if self.pidns else "")
@@ -542,13 +564,49 @@ def _selftest(image):
     ok(before and gone, "a tool killed by SIGKILL leaves no box process (before: %d, after: %s)" % (len(before), "none" if gone
                                                                                                     else "STILL RUNNING"))
     shutil.rmtree(os.path.dirname(broot), ignore_errors=True)
+    # W1248: qemu= binds THAT qemu — a copy of the host's (its own inode) runs the box's MIPS programs, the default box does not
+    qd = tempfile.mkdtemp(prefix="image_box_qemu.")
+    try:
+        qc = os.path.join(qd, "qemu-mips-static")
+        shutil.copy2(QEMU, qc)
+        qst = os.stat(qc)
+
+        def runs_on_copy(box):
+            d = box.spawn("exec sleep 30")
+            seen = False
+            for _ in range(50):
+                for pid in filter(str.isdigit, os.listdir("/proc")):
+                    try:
+                        st = os.stat("/proc/%s/exe" % pid)
+                    except OSError:
+                        continue
+                    if (st.st_dev, st.st_ino) == (qst.st_dev, qst.st_ino):
+                        seen = True
+                if seen:
+                    break
+                time.sleep(0.1)
+            box.stop(d)
+            return seen
+        with ImageBox(image, qemu=qc) as b:
+            ok(runs_on_copy(b), "qemu=PATH: the box's MIPS program runs on that qemu (no process of the copy %s seen)" % qc)
+        with ImageBox(image) as b:
+            ok(not runs_on_copy(b), "the default box runs a MIPS program on the copy given to ANOTHER box (the probe sees a "
+                                    "process it should not)")
+        try:
+            ImageBox(image, qemu=os.path.join(qd, "absent"))
+            ok(False, "qemu= naming no executable is not refused")
+        except BoxBroken:
+            pass
+    finally:
+        shutil.rmtree(qd, ignore_errors=True)
     for f in fails:
         print("image_box selftest FAIL: " + f)
     if not fails:
         print("image_box selftest OK (a MIPS command, rc/stdout/stdin/env, a cleared environment still on 34Kf, a list run "
               "directly with an exact environment, read-only image binds, its own PID namespace, the host's /proc, a time "
               "namespace, a network namespace with a dummy link, the host's /dev, a bare tree, a SIGTERM without a PID namespace, a timeout, spawn/stop, run_root on a case root, the image's "
-              "ubusd reachable from a second command, the root removed, and NO box process left when the tool is SIGKILLed)")
+              "ubusd reachable from a second command, the root removed, NO box process left when the tool is SIGKILLed, and "
+              "qemu= running the box on the qemu it names)")
     return 1 if fails else 0
 
 

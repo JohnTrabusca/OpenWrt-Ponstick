@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # gpon_config_migrate — THE table of what this image changes in the state an older image left: options retired, options
 # renamed, values moved (/etc/config/gpon, nmea, synce, sfp_eeprom, sfp_pins, pon_watch), the files of removed features
-# (/etc/config/omci_rules, /etc/config/omci, /etc/omci-ng/rules.d, /etc/omci-ng/olt_memory.json: row 7), and /etc/config/gpon's
-# mode (root-only: row 6).
+# (/etc/config/omci_rules, /etc/config/omci, /etc/omci-ng/rules.d, /etc/omci-ng/olt_memory.json, the persona overlay and the
+# agent's answer table: row 7), /etc/config/gpon's mode (root-only: row 6), and the identity redesign's ONE-TIME row (row 8).
 # ONE table, two callers:
 #   /etc/uci-defaults/96_gpon_config_migrate   once per image: the first boot of an upgrade that kept the settings
 #   `omng unit_env restore`                    after it installed a backup's files — uci-defaults do not run again after a
@@ -11,6 +11,9 @@
 # Every step below is one row of the table (W922, TASKS #657 D2 step 4; W927, TASKS #657 D3: the renames, and the three
 # migrations that were uci-defaults scripts of their own until then — 96_gpon_native_config, 96_gpon_olt_requests,
 # 98_gpon_six_pe — so a restored backup gets them too; W1133: the RETIRED table of row 1 and row 7, what removed features left).
+# Every row but row 8 acts on a state an older image left (an old name, a retired option or file, an old default), so the table
+# runs at every upgrade and restore; row 8 removes a value this image's own page may store as the owner's choice, so it runs
+# ONCE per unit (its record: ONCE_FILE).
 # Idempotent: a second run changes nothing (and commits nothing). Exit 0 always (a uci-defaults script that fails is kept and
 # run again at every boot). Never prints, logs or keeps a credential value: the log lines name options and files only. Each
 # step marks the configuration it changed (changed); the end commits exactly those.
@@ -38,6 +41,11 @@ has() {
 #   gpon.onu.omci_log_level 5..7  omcid's levels are 0..4 (omcid_dbg_level_set refuses >= 5, so 5..7 changed nothing while
 #                                 the page offered 1..7 as "1 = errors only … 7 = everything"): -> 0 ("everything", what
 #                                 the old scale's top meant)
+#   gpon.onu.mod_omcid            (W1189 §2 G4, the user 2026-11-10) the switch of the two software versions, retired: a version
+#                                 typed applies. Where the switch is set and not '1', a stored omcid_version / omcid_version2
+#                                 was never sent to the OLT -> deleted, one line each (it would start being sent). The switch
+#                                 itself is a RETIRED row. With no switch stored nothing is deleted: the old page wrote the
+#                                 switch with every version it stored, and a version a later image stores has no switch
 #   RETIRED  one row per option: `<config> <section> <option> <what it did>` — deleted where present, one log line each. The
 #            rows, by origin (W1133: every option an image from r600 on shipped or wrote, or a tester's kept configuration
 #            holds, that no reader of this image takes — DATA: the r600-r677 images' /etc/config, LuCI forms, uci-defaults and
@@ -58,6 +66,7 @@ has() {
 #                                   mvlansource are row 8's
 #     gpon.onu.{mock_mibs,olt_vendor}   the rules engine's (TASKS #672 Part 2)
 #     gpon.onu.{engine,engine_auto} the compatibility engine's switches (TASKS #672, W975; on by default on the page r611-r666)
+#     gpon.onu.mod_omcid            the switch of the software versions (W1189 §2 G4; the versions it held off: above)
 #     sfp_eeprom.default.{vendor_name,vendor_partno,vendor_rev,vendor_oui,serial_no,datecode,addr_eeprom_0,addr_eeprom_1}
 #                                   read only by sfp_eeprom.sh's commented-out vendor functions (the A0h fields are a0_*)
 #     pon_watch.main.slow_off_applied   the marker of r668-r670's 95_pon_watch_slow_off (gone with W1021)
@@ -91,6 +100,7 @@ gpon onu mock_mibs the mock ME classes of the OMCI rules, a removed feature
 gpon onu olt_vendor the OLT maker the OMCI rules assumed, a removed feature
 gpon onu engine the switch of the automatic fixes, a removed feature
 gpon onu engine_auto the switch of the automatic watched answers, a removed feature
+gpon onu mod_omcid the switch of the software version fields; gpon.onu.omcid_version applies without it
 sfp_eeprom default vendor_name an EEPROM field no program used; sfp_eeprom.default.a0_vendor_name sets the vendor name
 sfp_eeprom default vendor_partno an EEPROM field no program used; sfp_eeprom.default.a0_vendor_pn sets the part number
 sfp_eeprom default vendor_rev an EEPROM field no program used; sfp_eeprom.default.a0_vendor_rev sets the revision
@@ -114,6 +124,15 @@ retired() {
 	case "$lvl" in
 		5|6|7) uci -q set gpon.onu.omci_log_level='0' && changed gpon ;;
 	esac
+	sw=$(uci -q get gpon.onu.mod_omcid)
+	if has gpon.onu.mod_omcid && [ "$sw" != "1" ]; then
+		for o in omcid_version omcid_version2; do
+			has "gpon.onu.$o" || continue
+			uci -q delete "gpon.onu.$o" || continue
+			changed gpon
+			omng_say config_onu "Removed the setting gpon.onu.$o: it was stored while its switch was off, so the OLT never received it; enter it again to send it."
+		done
+	fi
 	while read -r cfg sec opt why; do
 		[ -n "$why" ] || continue
 		has "$cfg.$sec.$opt" || continue
@@ -272,7 +291,10 @@ private_mode() {
 #   (base-files' keep.d keeps /etc/config/, omci-utils-ng's keeps /etc/omci-ng/), so without this row it stays for good.
 #   RETIRED_FILES   `<path> <what it held>`: /etc/config/omci_rules (the rules engine's switches, TASKS #672 Part 2, shipped
 #                   until r666), /etc/config/omci (stock2's omcid paths, gone with #618 — shipped until r653),
-#                   /etc/omci-ng/olt_memory.json (the Connection assistant's OLT memory, memory.uc, deleted by W974; r611-r666)
+#                   /etc/omci-ng/olt_memory.json (the Connection assistant's OLT memory, memory.uc, deleted by W974; r611-r666),
+#                   /etc/omci-ng/persona_overlay.json and /etc/omci-ng/agent_answers.json (W1189 §2 G1 / G2, the user 2026-11-10:
+#                   what an agent's trial left — `try persona:` / `try answer:`, r673-r680; their content is not converted, the
+#                   identity changes are gpon.onu options now)
 #   /etc/omci-ng/rules.d   what the rules engine read: every NAME.rules (the owner's, the Connection assistant's
 #                   60-assistant-*.rules) and the README it shipped (r600-r666); the directory goes only when that empties it
 #                   (a file of another kind is not this table's)
@@ -284,6 +306,8 @@ RETIRED_FILES='
 /etc/config/omci_rules the switches of the OMCI rules, a removed feature
 /etc/config/omci the paths of the original OMCI daemon, which nothing read
 /etc/omci-ng/olt_memory.json what the Connection assistant remembered about the OLT, a removed feature
+/etc/omci-ng/persona_overlay.json the ONT model changes an agent tried, a removed format; such changes are settings of the ONU Configuration page now
+/etc/omci-ng/agent_answers.json the fixed answers an agent tried, a removed format; gpon.onu.persona_answer holds such answers now
 '
 leftovers() {
 	while read -r f why; do
@@ -358,10 +382,15 @@ renames
 six_pe
 private_mode
 leftovers
-case "$CHANGED" in *" gpon "*) uci -q commit gpon ;; esac
+uni_default
+case "$CHANGED" in *" gpon "*) uci -q commit gpon || ONCE_NEW="" ;; esac
 case "$CHANGED" in *" sfp_eeprom "*) uci -q commit sfp_eeprom ;; esac
 case "$CHANGED" in *" sfp_pins "*) uci -q commit sfp_pins ;; esac
 case "$CHANGED" in *" nmea "*) uci -q commit nmea ;; esac
 case "$CHANGED" in *" synce "*) uci -q commit synce ;; esac
 case "$CHANGED" in *" pon_watch "*) uci -q commit pon_watch ;; esac
+for w in $ONCE_NEW; do
+	[ -d /etc/omci-ng ] || mkdir -p /etc/omci-ng || break
+	echo "$w" >> "$ONCE_FILE"
+done
 exit 0

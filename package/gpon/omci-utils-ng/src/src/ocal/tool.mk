@@ -26,7 +26,8 @@ OCAL_INC := -I$(OCAL_DIR) -Ilib -Isrc/optic -Isrc/goi_decode -Isrc/config_onu -I
 # W845: ocal_optic_drv_init runs the goi engine `optic config_apply` runs — src/optic/optic_cal.c with its key model
 # (src/goi_decode) and config_onu's archive parser — linked from the objects src/optic/tool.mk builds (oc_*.o, optic_cal.o).
 OCAL_ENGINE_O := $(BM)/obj/optic_cal.o $(BM)/obj/oc_gd_core.o $(BM)/obj/oc_gd_fields.o $(BM)/obj/oc_co_goi.o \
-                 $(BM)/obj/oc_co_inflate.o $(BM)/obj/oc_co_pure.o $(BM)/obj/oc_omng_status.o
+                 $(BM)/obj/oc_co_inflate.o $(BM)/obj/oc_co_pure.o $(BM)/obj/oc_omng_status.o \
+                 $(BM)/obj/oc_omng_board.o $(BM)/obj/oc_omng_board_sys.o
 # ocal_cal.c holds the %f getters/setters + the search/table verbs (C double + libc %f + libm), ocal_cli.c the integer
 # handlers, the server, sscanf and dispatch (its current_level_get averages in float too, as the vendor's engine does) —
 # float is allowed in omng (TASKS #606, 2026-10-21). The link appends -lm (after libng.a, before libc) + -lpthread.

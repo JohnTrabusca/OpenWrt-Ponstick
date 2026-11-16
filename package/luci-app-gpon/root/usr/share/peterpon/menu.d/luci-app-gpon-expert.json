@@ -1,4 +1,7 @@
 {
+	"admin/gpon/profile": {
+		"title": "ONT Profile"
+	},
 	"admin/gpon/mib": {
 		"title": "MIB"
 	},

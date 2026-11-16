@@ -2176,8 +2176,7 @@
   ]
  ],
  "ngd": {
-  "resets": 1,
-  "spawns": 0
+  "resets": 1
  },
  "omci_stats": {
   "omci_stats": {

@@ -110,7 +110,7 @@ deprecated" warnings are to be fixed, not silenced). DEVIATIONS F-GPIO-BASE.
  /* pinmux helpers exported (non-static) by drivers/pinctrl/pinctrl-falcon.c */
  extern int  pinctrl_falcon_get_range_size(int id);
  extern void pinctrl_falcon_add_gpio_range(struct pinctrl_gpio_range *range);
-@@ -447,7 +455,7 @@
+@@ -460,7 +468,7 @@
  	p->gpio_chip.direction_output	= falcon_gpio_direction_output;
  	p->gpio_chip.get		= falcon_gpio_get;
  	p->gpio_chip.set		= falcon_gpio_set;
@@ -119,7 +119,7 @@ deprecated" warnings are to be fixed, not silenced). DEVIATIONS F-GPIO-BASE.
  	p->gpio_chip.ngpio		= size;
  
  	/* cascade IRQ from the ICU (hwirq 44..48) */
-@@ -494,16 +502,43 @@
+@@ -507,16 +515,43 @@
  
  	range->name	= "FALCON GPIO";
  	range->id	= bank;

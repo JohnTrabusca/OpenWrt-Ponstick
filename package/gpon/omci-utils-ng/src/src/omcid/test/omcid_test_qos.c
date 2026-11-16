@@ -191,7 +191,14 @@ static int qs_pos(u32 cmd, u32 nth)   /* position of the nth (0-based) issue of 
 
 static void qs_mark(struct cap *cap) { Q.n = 0; cap->n = cap->total = 0; }
 
-static void set_tm(struct mib *mib, u8 tm) { mib_me_find(mib, 256, 0)->data[26] = tm; }
+/* the template's traffic management option = tm: the ONU-G's attribute 4 as a MIB build gives it, and the option the module runs
+ * (the init latches it from there: OMCID-FIX(tm mode own), W1164) */
+static void set_tm(struct mib *mib, u8 tm)
+{
+	struct me *g = mib_me_find(mib, 256, 0);
+	g->data[26] = tm;
+	omcid_onu_g_init(mib, g);
+}
 static void set_scale(struct mib *mib, u16 s) { set_be16(mib_me_find(mib, 257, 0)->data + 40, s); }
 
 /* the MIB-build path of a template ME (stock2 me_init -> me_data_write -> me_update with is_initialized false) */

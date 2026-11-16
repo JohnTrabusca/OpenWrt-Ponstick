@@ -350,6 +350,18 @@ u32 sfp_cc_bad(const u8 *b, int minor)
 	return (c[63] != b[63] ? SFP_CC_BASE : 0) | (c[95] != b[95] ? SFP_CC_EXT : 0);
 }
 
+u32 sfp_cc_fix(u8 *b, int minor, u8 old[2])
+{
+	u8 t[96];
+	memcpy(t, b, sizeof t);
+	sfp_checksums(t, minor);
+	if (old) { old[0] = b[63]; old[1] = b[95]; }
+	u32 bad = 0;
+	if (minor == 0 && t[63] != b[63]) { b[63] = t[63]; bad |= SFP_CC_BASE; }
+	if (t[95] != b[95]) { b[95] = t[95]; bad |= minor == 0 ? SFP_CC_EXT : SFP_CC_DMI; }
+	return bad;
+}
+
 static bool all_zero(const u8 *p, u32 n) { for (u32 i = 0; i < n; i++) if (p[i]) return false; return true; }
 bool sfp_a0_loaded(const u8 *a0) { return !all_zero(a0, 20); }
 bool sfp_thresholds_zero(const u8 *a2) { return all_zero(a2, 40); }
@@ -601,7 +613,8 @@ const char *sfp_br_src_text(int src)
 	return src == SFP_BR_SRC_FACTORY ? "factory" : src == SFP_BR_SRC_OVERRIDE ? "override" : "lane";
 }
 
-static u8 sum63(const u8 *a) { u8 s = 0; for (int i = 0; i < 63; i++) s = (u8)(s + a[i]); return s; }
+/* CC_BASE over a0[0..62] — sfp_checksums' sum (the one computation), on a copy: callers hold only A0[0..63] */
+static u8 sum63(const u8 *a) { u8 t[96]; memset(t, 0, sizeof t); memcpy(t, a, 63); sfp_checksums(t, 0); return t[63]; }
 static bool same63(const u8 *a, const u8 *b) { for (int i = 0; i < 63; i++) if (a[i] != b[i]) return false; return true; }
 
 bool sfp_br_put(u8 *a0, u8 value, const u8 *base)

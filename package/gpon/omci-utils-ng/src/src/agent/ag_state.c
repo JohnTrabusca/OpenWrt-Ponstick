@@ -20,11 +20,13 @@
 #include "ag_verbs.h"
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -130,7 +132,10 @@ int ag_uci_value(const char *pkg, const char *sec, const char *opt, char *out, u
 /* ---------------------------------------------------------------------------------------------------- services digest */
 /* THE SERVICES, ONE ROW EACH (W1067: Wacke's agent tied his tvlan 6<->47 to GEM 4095 / Alloc-ID 517 — the multicast port — where
  * his Service Map carries it on service bp:0x0101, GEM 261: the map spreads one service over us[] / ds[] / gem_ports[], and his
- * multicast row names the same T-CONT). Per service of omcid's Service Map (STATUS_SCHEMA service_map): id, role, delivered, traffic (TASKS #727: a multicast service's traffic.state, null otherwise), why;
+ * multicast row names the same T-CONT). Per service of omcid's Service Map (STATUS_SCHEMA service_map): id, role, purpose,
+ * delivered, traffic (TASKS #727: a multicast service's traffic.state, null otherwise), why, reason, delivery {choice, by,
+ * olt_vid} (TASKS #729, W1210: what a service is for, why one is not delivered as a code, how it reaches the router and the
+ * VLAN an owner's choice keys on — an agent had to fetch the whole map for them; null where the map has none);
  * vlans = each router VID <-> OLT VID pair of its us[] / ds[] (the values as the map has them: a number, "any", "untagged", null =
  * not towards the router), dir both | up | down; gems = each GEM port with its T-CONT's Alloc-ID (null: none) and direction. A
  * pcp / ethertype filter is not repeated here: doc:service_map has it. Bounded (SVC_MAX rows, PAIR_MAX pairs and GEM_MAX ports per
@@ -184,6 +189,8 @@ static bool put_services(strbuf *sb, struct jv sm, bool *cut)
 		put_val_or_null(sb, svc, "id");
 		sb_puts(sb, ",\"role\":");
 		put_val_or_null(sb, svc, "role");
+		sb_puts(sb, ",\"purpose\":");
+		put_val_or_null(sb, svc, "purpose");
 		sb_puts(sb, ",\"delivered\":");
 		put_val_or_null(sb, svc, "delivered");
 		/* TASKS #727 (W1136): a multicast service's frames toward the router (seen | not_seen | unknown; null otherwise) —
@@ -192,6 +199,19 @@ static bool put_services(strbuf *sb, struct jv sm, bool *cut)
 		put_val_or_null(sb, svc, "traffic.state");
 		sb_puts(sb, ",\"why\":");
 		put_val_or_null(sb, svc, "why");
+		sb_puts(sb, ",\"reason\":");
+		put_val_or_null(sb, svc, "reason");
+		/* (the three members an owner's choice keys on, by name: a member the map gains later stays in the map) */
+		sb_puts(sb, ",\"delivery\":");
+		if (jv_get(svc, "delivery", &v) && jv_is(v, '{')) {
+			sb_puts(sb, "{\"choice\":");
+			put_val_or_null(sb, v, "choice");
+			sb_puts(sb, ",\"by\":");
+			put_val_or_null(sb, v, "by");
+			sb_puts(sb, ",\"olt_vid\":");
+			put_val_or_null(sb, v, "olt_vid");
+			sb_putc(sb, '}');
+		} else sb_puts(sb, "null");
 		struct vpair pr[PAIR_MAX];
 		u32 np = 0;
 		if (add_pairs(svc, "us", true, pr, &np)) *cut = true;
@@ -847,35 +867,166 @@ static int get_file(strbuf *sb, const char *path, bool read_clears)
 	return 0;
 }
 
-/* W1091 (TASKS #695): the persona overlay — what `try persona:FILE` writes (/etc/omci-ng/persona_overlay.json) — and what omcid
- * made of it (omcid.json persona.library: the library file, the overlay applied or refused with its reason, its sha256) */
-static int get_persona(strbuf *sb, const char *rest)
+/* profile: (W1195, W1189 §1.5, §1.8) — the module's identity to the OLT as omcid resolved it: omcid.json's `persona` member,
+ * verbatim (version 2: base, stack, evidence, presented[], shape, facts[], changes[], router_advice[]), and writer_running =
+ * that omcid is the one running (false: the member is the last one a stopped omcid wrote). The owner's changes are gpon.onu
+ * options (try uci:), a whole profile is try profile:NAME|FILE — help profile */
+static int get_profile(strbuf *sb, const char *rest)
 {
 	static struct ag_fbuf db;
-	struct jv d, lib;
-	long n;
+	struct jv d, p;
 	if (rest[0]) {
-		sb_puts(sb, ",\"ok\":false,\"error\":\"persona: takes no name (the overlay is one file)\"");
+		sb_puts(sb, ",\"ok\":false,\"error\":\"profile: takes no name (the profile in force is one; the library's devices: "
+			"get file:/var/run/omci-ng/library.json)\"");
 		return AG_USAGE;
 	}
-	n = io_read_file(ag_p(AG_PERSONA_OVERLAY), g_val, sizeof g_val);
-	if (n == -EFBIG) {
-		sb_puts(sb, ",\"ok\":false,\"error\":\"the overlay is larger than 64 KiB: read it over ssh\"");
+	long n = ag_read_grow(ag_p(AG_D_OMCID), &db);
+	d = n > 0 ? jv_at(db.p, db.p + n) : (struct jv){ NULL, 0 };
+	if (!jv_get(d, "omcid.persona", &p)) {
+		sb_puts(sb, ",\"ok\":true,\"exists\":false,\"value\":null,\"writer_running\":null,\"note\":\"omcid has written no "
+			"profile yet (omcid.json absent or without persona)\"");
+		return 0;
+	}
+	s64 pid = jv_get_s64(d, "pid", 0);
+	sb_puts(sb, ",\"ok\":true,\"exists\":true,\"writer_running\":");
+	sb_puts(sb, pid > 0 ? (ag_pid_alive(pid) ? "true" : "false") : "null");
+	sb_puts(sb, ",\"value\":");
+	jv_put(sb, p);
+	return 0;
+}
+
+/* proc:[NAME] — THE PROCESSES (TASKS #729, W1210: the API had no read for "what runs, since when, and what holds the memory":
+ * service: is procd's view of ONE service, state's memory one number, and file: reads a path it must already know). /proc
+ * only, no program started. Every user process (a kernel thread — stat's flags carry PF_KTHREAD — is counted, not listed):
+ * pid, ppid, name (its comm), state (the kernel's letter), threads, rss_kb / vsz_kb (status VmRSS / VmSize; 0 for a process
+ * that ended and is not reaped yet, state Z: it has no memory map), cpu_ms (user + system time since it started), age_s (since
+ * it started, on the uptime clock; null: not known), cmd (its command line, cut at PROC_CMD bytes) — largest rss_kb first,
+ * then by pid. proc:NAME = only the processes whose comm is NAME (exists false:
+ * none). Bounded (PROC_MAX rows): cut = more processes than rows. A process that ends between the directory read and its
+ * files is left out, never an error. */
+#define PROC_MAX 192u
+#define PROC_CMD 160u
+#define PROC_PF_KTHREAD 0x00200000u      /* include/linux/sched.h PF_KTHREAD: "I am a kernel thread" (stat field 9, flags) */
+struct prow { u32 pid, ppid, threads; u64 rss_kb, vsz_kb, cpu_ms, start_ms; char st; char name[20]; };
+
+/* "KEY:   N kB" of a /proc/PID/status text: true and *kb */
+static bool status_kb(const char *t, const char *key, u64 *kb)
+{
+	size_t kl = strlen(key);
+	for (const char *p = t; p && *p;) {
+		if (!strncmp(p, key, kl) && p[kl] == ':') return parse_u64(p + kl + 1, NULL, 10, kb) == 0;
+		p = strchr(p, '\n');
+		if (p) p++;
+	}
+	return false;
+}
+
+/* one process's row from its stat and status files: 1 a user process, 0 a kernel thread, -1 gone / unreadable */
+static int proc_row(u32 pid, struct prow *r)
+{
+	char p[64], b[2048];
+	snprintf(p, sizeof p, "/proc/%u/stat", pid);
+	if (io_read_file(ag_p(p), b, sizeof b) <= 0) return -1;
+	/* "PID (COMM) S PPID …": COMM may hold spaces and parentheses, so the fields start after the LAST ')' */
+	char *o = strchr(b, '('), *c = strrchr(b, ')');
+	if (!o || !c || c < o || c[1] != ' ' || !c[2] || c[3] != ' ') return -1;      /* (a cut line: no state, no fields) */
+	*c = 0;
+	strlcpy(r->name, o + 1, sizeof r->name);
+	r->pid = pid;
+	r->st = c[2];
+	/* the fields after the state, by their number in proc(5): 4 ppid, 9 flags, 14 utime, 15 stime, 20 threads, 22 starttime
+	 * (clock ticks: USER_HZ, 100 a second on every Linux ABI) */
+	u64 f[23] = { 0 };
+	const char *q = c + 3;
+	for (u32 k = 4; k <= 22; k++) {
+		const char *e;
+		while (*q == ' ') q++;
+		if (*q == '-') q++;                       /* (tpgid and the priority may be negative: their value is not used) */
+		if (parse_u64(q, &e, 10, &f[k])) return -1;
+		q = e;
+	}
+	r->ppid = (u32)f[4];
+	r->cpu_ms = (f[14] + f[15]) * 10u;
+	r->threads = (u32)f[20];
+	r->start_ms = f[22] * 10u;
+	if (f[9] & PROC_PF_KTHREAD) return 0;
+	/* its memory: absent for a process that ended and waits to be reaped (state Z) — 0, still a process */
+	snprintf(p, sizeof p, "/proc/%u/status", pid);
+	r->rss_kb = r->vsz_kb = 0;
+	if (io_read_file(ag_p(p), b, sizeof b) <= 0) return -1;
+	(void)status_kb(b, "VmSize", &r->vsz_kb);
+	(void)status_kb(b, "VmRSS", &r->rss_kb);
+	return 1;
+}
+
+static int prow_cmp(const void *a, const void *b)
+{
+	const struct prow *x = a, *y = b;
+	if (x->rss_kb != y->rss_kb) return x->rss_kb > y->rss_kb ? -1 : 1;
+	return x->pid < y->pid ? -1 : x->pid > y->pid;
+}
+
+static int get_proc(strbuf *sb, const char *name)
+{
+	static struct prow rows[PROC_MAX];
+	if (name[0] && (!name_ok(name) || strlen(name) > 15)) {
+		sb_puts(sb, ",\"ok\":false,\"error\":\"proc: takes nothing (every process) or a process name of at most 15 characters "
+			"(proc:omcid)\"");
+		return AG_USAGE;
+	}
+	DIR *d = opendir(ag_p("/proc"));
+	if (!d) {
+		sb_printf(sb, ",\"ok\":false,\"error\":\"/proc cannot be read: %s\"", strerror(errno));
 		return AG_REFUSED;
 	}
-	if (n < 0)
-		sb_puts(sb, ",\"ok\":true,\"exists\":false,\"value\":null");
-	else {
-		sb_puts(sb, ",\"ok\":true,\"exists\":true,\"value\":");
-		omng_json_strn(sb, g_val, (u32)n);
+	u32 n = 0, total = 0, kthreads = 0;
+	bool cut = false;
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		u32 pid;
+		struct prow r;
+		if (parse_u32_full(e->d_name, 10, &pid)) continue;
+		int k = proc_row(pid, &r);
+		if (k < 0) continue;
+		if (k == 0) { kthreads++; continue; }
+		total++;
+		if (name[0] && !str_eq(r.name, name)) continue;
+		if (n == PROC_MAX) { cut = true; continue; }
+		rows[n++] = r;
 	}
-	n = ag_read_grow(ag_p(AG_D_OMCID), &db);
-	d = n > 0 ? jv_at(db.p, db.p + n) : (struct jv){ NULL, 0 };
-	sb_puts(sb, ",\"library\":");
-	if (jv_get(d, "omcid.persona.library", &lib))
-		jv_put(sb, lib);
-	else
-		sb_puts(sb, "null");
+	closedir(d);
+	qsort(rows, n, sizeof rows[0], prow_cmp);
+	u64 up = ag_uptime_ms();
+	sb_printf(sb, ",\"ok\":true,\"exists\":%s,\"value\":{\"processes\":%u,\"kernel_threads\":%u,\"cut\":%s,\"list\":[",
+		  n || !name[0] ? "true" : "false", total, kthreads, cut ? "true" : "false");
+	for (u32 i = 0; i < n; i++) {
+		const struct prow *r = &rows[i];
+		char p[64], cmd[PROC_CMD + 1], st[2] = { r->st, 0 };
+		sb_printf(sb, "%s{\"pid\":%u,\"ppid\":%u,\"name\":", i ? "," : "", r->pid, r->ppid);
+		omng_json_str(sb, r->name);
+		sb_puts(sb, ",\"state\":");
+		omng_json_str(sb, st);
+		sb_printf(sb, ",\"threads\":%u,\"rss_kb\":%llu,\"vsz_kb\":%llu,\"cpu_ms\":%llu,\"age_s\":", r->threads,
+			  (unsigned long long)r->rss_kb, (unsigned long long)r->vsz_kb, (unsigned long long)r->cpu_ms);
+		if (up >= r->start_ms) sb_printf(sb, "%llu", (unsigned long long)((up - r->start_ms) / 1000u));
+		else sb_puts(sb, "null");
+		/* the command line: its words are NUL-separated (a space here); cut at PROC_CMD bytes; "" when it cannot be read */
+		snprintf(p, sizeof p, "/proc/%u/cmdline", r->pid);
+		long cn = 0;
+		int fd = open(ag_p(p), O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			cn = io_read_full(fd, cmd, PROC_CMD);
+			close(fd);
+		}
+		if (cn < 0) cn = 0;
+		while (cn > 0 && (cmd[cn - 1] == 0 || cmd[cn - 1] == '\n')) cn--;
+		for (long k = 0; k < cn; k++)
+			if (cmd[k] == 0) cmd[k] = ' ';
+		sb_puts(sb, ",\"cmd\":");
+		omng_json_strn(sb, cmd, (u32)cn);
+		sb_putc(sb, '}');
+	}
+	sb_puts(sb, "]}");
 	return 0;
 }
 
@@ -977,7 +1128,6 @@ int ag_get(int argc0, char **argv0)
 	struct ag_args pa;
 	int pr = ag_parse(argc0, argv0, &pa);
 	if (pr) return pr;
-	/* (--reveal: W947 §3.1, kept for callers of the design; values are always in clear) */
 	bool json = pa.json, read_clears = ag_flag(&pa, "--read-clears");
 	/* the targets and a driver target's words, in order (the options are out of the list); argv[0] stays the verb */
 	static char *words[ARRAY_LEN(pa.pos) + 1];
@@ -1029,9 +1179,11 @@ int ag_get(int argc0, char **argv0)
 			else if (str_startswith(t, "service:")) rc = get_service(&sb, t + 8);
 			else if (str_startswith(t, "file:")) rc = get_file(&sb, t + 5, read_clears);
 			else if (str_startswith(t, "doc:")) rc = get_doc(&sb, t + 4);
-			else if (str_startswith(t, "persona:")) rc = get_persona(&sb, t + 8);   /* W1091 (TASKS #695) */
+			else if (str_startswith(t, "profile:")) rc = get_profile(&sb, t + 8);   /* W1195 (W1189 §1.8) */
+			else if (str_startswith(t, "proc:")) rc = get_proc(&sb, t + 5);         /* TASKS #729 (W1210) */
 			else {
-				sb_puts(&sb, ",\"ok\":false,\"error\":\"unknown target kind (uci: key: env: me: service: driver: file: doc: persona:)\"");
+				sb_puts(&sb, ",\"ok\":false,\"error\":\"unknown target kind (uci: key: env: me: service: driver: file: doc: proc: "
+					"profile:)\"");
 				rc = AG_USAGE;
 			}
 		}

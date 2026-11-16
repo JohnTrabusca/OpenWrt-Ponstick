@@ -236,7 +236,7 @@ return view.extend({
 			this.boardBox
 		]);
 		this.show(this.board.id);
-		window.addEventListener('hashchange', function() {
+		ppt.on(window, 'hashchange', function() {
 			const hh = parseHash();
 			const ids = hh.m ? validIds(hh.m.split(',')) : [];
 			if (ids.length) {
@@ -246,7 +246,7 @@ return view.extend({
 			}
 			else if (hh.board)
 				self.show(hh.board);
-		});
+		}, { node: this.root });
 		return this.root;
 	},
 

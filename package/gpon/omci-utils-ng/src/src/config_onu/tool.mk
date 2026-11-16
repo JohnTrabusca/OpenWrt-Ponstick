@@ -28,16 +28,19 @@ CO_BOOT        := $(addprefix $(CO_DIR)/boot/,cb_main.c cb_sys.c cb_steps.c)
 CO_APPLET_SYS  := $(addprefix $(CO_DIR)/,co_sys.c config_onu.c co_knobs.c co_uboot_cmd.c co_stall_sys.c co_cred_sys.c) $(CO_BOOT)
 OMNG_SRC_config_onu := $(CO_APPLET_SYS) $(CO_APPLET_PURE)
 OMNG_FL_config_onu  := -DCONFIG_ONU_MTD_WRITE=1
-CO_PURE  := $(addprefix $(CO_DIR)/,co_pure.c co_goi.c co_inflate.c co_uboot.c) $(CO_APPLET_PURE) src/common/omng_cmdline.c
-CO_SYS   := $(CO_APPLET_SYS) src/common/gpon_keys.c src/common/omng_intent.c src/common/omng_reboot.c src/common/omng_line.c src/common/omng_env.c src/common/omng_status.c \
+CO_PURE  := $(addprefix $(CO_DIR)/,co_pure.c co_goi.c co_inflate.c co_uboot.c) $(CO_APPLET_PURE) src/common/omng_cmdline.c \
+            src/common/omng_board.c
+# W1189 (§1.3): the owner's identity rows' ONE grammar, which the option validator (src/common/gpon_keys.c) calls per item
+CO_PROWS := src/common/omng_prof_rows.c
+CO_SYS   := $(CO_APPLET_SYS) src/common/omng_board_sys.c src/common/gpon_keys.c $(CO_PROWS) src/common/omng_intent.c src/common/omng_reboot.c src/common/omng_line.c src/common/omng_env.c src/common/omng_status.c \
             src/common/omng_fwzone.c src/common/omng_fwzone_sys.c
 # config_onu as a standalone program (the mutation harnesses' control and mutant builds, cc_test; tools/mkvars.py co_program):
 # its sources, the stored-EEPROM decoder and the goi engine boot/cb_steps.c runs in process — recursive, so omng's list is read
 # wherever it is defined
 CO_PROG   = $(sort $(CO_PURE) $(CO_SYS) $(CO_IMGSRC) $(OMNG_GOI_ENGINE))
 CO_HDRS  := $(wildcard $(CO_DIR)/*.h) $(wildcard $(CO_DIR)/boot/*.h) src/common/omng_lct.h src/common/omng_loid.h src/common/omng_envguard.h src/common/omng_reboot.h src/common/omng_ident.h src/common/omng_gpio.h \
-            src/common/omng_env.h src/common/omng_estop.h src/common/omng_status.h src/common/gpon_keys.h src/common/omng_mac.h src/common/omng_cmdline.h \
-            src/common/omng_fwzone.h \
+            src/common/omng_env.h src/common/omng_estop.h src/common/omng_status.h src/common/gpon_keys.h src/common/omng_prof_rows.h src/common/omng_mac.h src/common/omng_cmdline.h \
+            src/common/omng_fwzone.h src/common/omng_board.h src/common/omng_board_gen.h \
             src/sfp_i2c/sfp_img.h $(HDRS)
 CO_VEC   := $(SCRATCH)/config_onu_vectors
 CO_SBXW  := $(abspath $(SCRATCH))/config_onu_sandbox
@@ -144,7 +147,7 @@ test-config_onu-mips: $(BM)/co_test $(CO_VEC)/goi/cases.txt
 # test/keys_test.c (R the two tables agree, V accept / refuse per kind incl. W1020's repeat 4 and W1022's uvlan banana / 99999,
 # S no credential in a reason, D every shipped option passes and every bring-up default IS the shipped value), host (ASan/UBSan)
 # and MIPS under qemu; -mutants: test/keys_mutate.py — each mutant of the validator or the table must fail it.
-KEYS_TEST_SRC := src/common/gpon_keys.c src/common/omng_intent.c $(CO_DIR)/co_pure.c src/sfp_i2c/sfp_img.c
+KEYS_TEST_SRC := src/common/gpon_keys.c $(CO_PROWS) src/common/omng_intent.c $(CO_DIR)/co_pure.c src/sfp_i2c/sfp_img.c
 KEYS_SHIPPED  := $(BIG)/openwrt-build/openwrt/package/gpon/gpon-stack-config/files/etc/config
 $(BH)/keys_test: $(CO_DIR)/test/keys_test.c $(KEYS_TEST_SRC) src/common/gpon_keys.h src/common/omng_intent.h $(CO_HDRS) $(PURE_SRC) \
                  $(HDRS) | $(BH)

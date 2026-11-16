@@ -131,10 +131,7 @@ function report(doc) {
 		for (let e in f.evidence)
 			s += '    - ' + wrap(e.text, '      ', 98) + '\n';
 		if (f.fix.kind != 'none') {
-			if (f.fixes)
-				s += sprintf('    Fixes — %s%s\n', f.fix.tier_label, f.applied ? ' — one is APPLIED' : '');
-			else
-				s += sprintf('    Fix: %s — %s%s\n', f.fix.label, f.fix.tier_label, f.applied ? ' — APPLIED' : '');
+			s += sprintf('    Fix: %s — %s%s\n', f.fix.label, f.fix.tier_label, f.applied ? ' — APPLIED' : '');
 			if (f.applied)
 				s += sprintf('         omci_assist undo %s\n', f.id);
 			else if (f.fix.kind == 'ask')
@@ -206,7 +203,7 @@ if (o.verb == 'report') {
 }
 if (o.verb == 'explain') {
 	const doc = D.run(ropts);
-	const x = F.explain(o.id, doc);
+	const x = F.explain(o.id, doc, o.root);
 	if (!x) {
 		warn(sprintf('omci_assist: no current finding has the id %s\n', o.id));
 		exit(1);

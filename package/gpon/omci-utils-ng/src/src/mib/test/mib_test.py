@@ -276,7 +276,7 @@ class Box:
         if sc.get('trace') is not None: open(self.p('tmp/trace.txt'), 'w').write(sc['trace'])
         elif os.path.exists(self.p('tmp/trace.txt')): os.unlink(self.p('tmp/trace.txt'))
         n = sc.get('ngd') or {}
-        json.dump({'schema': 'omci-ng/1', 'tool': 'omci_ngd', 'omci_ngd': {'state': {'resets': n.get('resets', 0), 'spawns': n.get('spawns', 0)}}},
+        json.dump({'schema': 'omci-ng/1', 'tool': 'omci_ngd', 'omci_ngd': {'state': {'resets': n.get('resets', 0)}}},
                   open(self.p('sbx/var/run/omci-ng/ngd.json'), 'w'))
         # W986: omcid's Service Map (its overlay's LOCAL instances are the module's own MEs: origin `ours`)
         sp = self.p('sbx/var/run/omci-ng/service_map.json')
@@ -1059,7 +1059,7 @@ def scenario_from_tester(docpath, tracepath, template='data_1v_8q.ini'):
     trace = ('# omci_trace: %d record(s) shown, %d written since the ring was created (it holds the last 1023), 0 skipped (being '
              'written or overwritten); recording ON\n' % (len(seqs), seqs[-1] if seqs else 0)) + \
         ''.join('\n'.join(recs[q]) + '\n' for q in seqs)
-    return {'about': 'the biggest tester MIB (W822 peak)', 'hidden': [], 'mib': mib, 'ngd': {'resets': 1, 'spawns': 1},
+    return {'about': 'the biggest tester MIB (W822 peak)', 'hidden': [], 'mib': mib, 'ngd': {'resets': 1},
             'template': template, 'trace': trace}
 
 
@@ -1587,7 +1587,8 @@ MUTANTS = [
      "\t\t\tif (last) { pair(st, last); last = null; }\n\t\t\tif (index(l, ' uploads ME ') > 0) return;",
      "\t\t\tif (index(l, ' uploads ME ') > 0) return;", 'scenario:r599_daniil_veip'),
     # TASKS #632 N1.2: the API path (mib.uc) and its client + adapter (model.uc's until TASKS #672 moved them into mib.uc)
-    ('api key ignores seq', "return sprintf('g%d.%d:%s:%s', parts.gen, parts.seq,", "return sprintf('g%d.%d:%s:%s', parts.gen, 0,", 'api_cache'),
+    # (W1224 put the literal 'x' in place of recipe.json's mtime: W1246 re-aims the needle at the current format)
+    ('api key ignores seq', "return sprintf('g%d.%d:x:%s', parts.gen, parts.seq,", "return sprintf('g%d.%d:x:%s', parts.gen, 0,", 'api_cache'),
     ('api settling ignored', "if (type(st.quiet_ms) == 'int' && st.quiet_ms < model().API_QUIET_MS) {",
      "if (false && st.quiet_ms < model().API_QUIET_MS) {", 'api_cache'),
     ('api upload ignored', "\t\tme.upload = rep.upload;", "\t\tme.upload = true;", 'scenario:r599_daniil_veip'),

@@ -66,7 +66,13 @@ def pool_size(rss_mb=300):
     v = os.environ.get("OMNG_TEST_SLOTS")
     if v:
         return max(1, int(v))
-    cpu = max(1, (os.cpu_count() or 2) - 2)
+    # the CPUs this process may run on (a bless pinned with taskset gets 9 of 16 — os.cpu_count() would size the pool for all 16,
+    # W1168), minus two for everything else, as before
+    try:
+        ncpu = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        ncpu = os.cpu_count() or 2
+    cpu = max(1, ncpu - 2)
     ram = max(1, (mem_available_mb() - 2048) // max(rss_mb, 1))    # keep 2 GiB for everything else
     return max(1, min(cpu, ram))
 

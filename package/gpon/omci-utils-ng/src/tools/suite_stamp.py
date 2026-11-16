@@ -4,11 +4,17 @@
 
     suite_stamp.py [--suite S] [--stamps DIR] check [--explain]   rc 0 every row has a passing run for its current inputs · 1 a row
                                                  has none (named, with the first input that changed) · 3 DIRTY
-    suite_stamp.py [--suite S] [--stamps DIR] run [--all]   check; run ONLY the rows without a valid stamp (--all: every row),
-                                                 each under strace; stamp each row that passed · rc 0 every row passed (stamped
-                                                 or unchanged) · 5 a row FAILED (its rc) · 3 DIRTY · 8 NOT PASSED, NOT FAILED:
-                                                 every row that did not pass ended rc 75 (W837: a timing row the host starved —
-                                                 tools/host_starve.py), no stamp for them; re-run on a quieter host
+    suite_stamp.py [--suite S] [--stamps DIR] run [--all] [--rows NAME[,NAME…]]
+                                                 check; run ONLY the rows without a valid stamp (--all: every row; --rows: only
+                                                 those named — THE way to run a suite row, at merge time too: it stamps, so the
+                                                 bless does not run it again), each under the input recorder (fsrec when healthy,
+                                                 else strace); stamp each row that passed · rc 0 every row passed (stamped
+                                                 or unchanged) · 5 a row FAILED (its rc) · 3 DIRTY / REFUSED recorder · 2 a --rows
+                                                 name is not a row / BROKEN PROBE (the recorder did not start) · 8 NOT PASSED, NOT
+                                                 FAILED: every row that did not pass ended rc 75 (W837: a timing row the host
+                                                 starved — tools/host_starve.py), no stamp for them; re-run on a quieter host
+    suite_stamp.py [--suite S] [--stamps DIR] cost [--budget]   the suite's cost on record (every row's last stamp): critical
+                                                 path, five heaviest rows · rc 0 · 4 (--budget) over BUDGET_S · 2 BROKEN PROBE
     suite_stamp.py [--suite S] [--stamps DIR] forget-since EPOCH   delete the row stamps written at or after EPOCH (rc 0)
     suite_stamp.py [--suite S] rows              the suite's rows, one per line (name<TAB>command or goal)
     suite_stamp.py waived [--manifest FILE]      the waiver in force ($SUITE_WAIVE, below), validated against every suite's rows:
@@ -28,16 +34,33 @@ WHY. The bless built omci-utils-ng (from git HEAD) and luci-app-gpon without the
 (`run`, through suite_run_guarded.sh), build_verify's gate 2iz refuses an image whose suites are not stamped.
 PER ROW, ON THE INPUTS IT READS (W912, F-SUITEKEY, 2026-10-25). Until W912 each suite had ONE key over coarse input groups (the whole
 omci-utils-ng tree, the whole rootfs, the whole luci-app-gpon package), so an omcid-only commit re-ran all 32 LuCI rows (~58 CPU-min)
-and a LuCI JS edit all 93 omci-utils-ng targets. Now every row is run under `strace` (file syscalls only, seccomp-bpf — the input
-recorder of port_scoping/scripts/bvj_cache.py, the gate pool's cache) and its stamp holds the fingerprint of every path its process
-tree read, stat'ed, listed, looked up or executed: a later check re-fingerprints them, and only a row whose inputs moved runs again.
+and a LuCI JS edit all 93 omci-utils-ng targets. Now every row runs under an input RECORDER and its stamp holds the fingerprint of
+every path its process tree read, stat'ed, listed, looked up or executed: a later check re-fingerprints them, and only a row whose
+inputs moved runs again.
+THE RECORDER (W1167, the user's decision of 2026-11-08, W1166 §4): fsrec — the eBPF recorder (port_scoping/fsrec/, installed once by
+port_scoping/scripts/fsrec_install.sh, driven by port_scoping/scripts/fsrec.py) — whenever it is installed and healthy
+(recorder_choice: root-owned, `sudo -n fsrec --check`, a delegated cgroup scope), else strace (file syscalls only, seccomp-bpf — the
+recorder of port_scoping/scripts/bvj_cache.py, the gate pool's cache). $SUITE_STAMP_RECORDER=strace forces strace; =fsrec makes an
+unusable fsrec a REFUSAL (rc 3), never a silent strace run. The recorder is started by `fsrec.py launch`, outside any sandbox —
+suite_run_guarded.sh puts it outside host_guard (whose bwrap maps only the user: sudo cannot gain root inside) and hands its pipe in;
+with no launch above, run_rows wraps suite_profile in one itself. Its delegated cgroup scope holds each traced recipe line in its own
+cgroup, suite_profile's session adopts the pipe, and the kernel names every path (a dirfd's and the cwd's walk to the
+process root); the events go through the SAME bvj_cache.analyse() as strace's, so every rule below holds for both. Nothing is
+ptraced, so the run IS the verdict — the untraced re-run, the leak-detection pass and the RAM retry below exist only under strace. A
+line whose record is incomplete (a loss, a setuid process, a process that left its cgroup, a path the kernel could not read) or a
+recorder session that did not end whole (fsrec.status) stamps nothing. strace and its passes are removed once recorder_equiv.py has
+proven fsrec equal on the current suites and the orchestrator says so (one way).
+COST (W1166 E): a stamp carries its row's wall, CPU, span and critical path ("cp": the longest chain of the targets that ran, through
+make's prerequisites) and its recorder; `run` prints the run's span, critical path and five heaviest rows; `cost` the same from the
+stamps; `cost --budget` exits 4 over BUDGET_S (bless_preflight's suite_cost WARN) — rows last run under strace carry the traced wall
+and are reported apart, never held against the budget.
   · cmds suites (luci, luci-mutants): a row = one list line (name + command); its inputs = its command's process tree.
   · make suites (omci-utils-ng, -mutants): a row = one goal of BEHAVIOUR_TESTS / MUTANT_TESTS (read from make, print-vars); its
     inputs = the traced recipe lines of every target in the goal's make closure that ran, PLUS every FILE in that closure (make's
     own database: sources and build outputs, by content — a source edit is seen even when its build output was up to date and no
     recipe ran), PLUS the goal's expanded recipes (`make -j1 -n -B <goal>`: make itself is not traced, so a recipe's text and the
     variables it uses are an input this way — another tool.mk's edit leaves the goal alone).
-  · NOT inputs: /proc /sys /dev /run, /tmp, ~/.cache, the browser's profile and the desktop's dconf store (~/.config/dconf), the
+  · NOT inputs: /proc /sys /dev /run, /tmp (and a host /etc link into one of them: /etc/resolv.conf), ~/.cache, the browser's profile and the desktop's dconf store (~/.config/dconf), the
     paths host_guard.sh replaces with a stub (reboot / systemctl …), an image's etc/mtab, every work directory under
     omci-utils-ng/build/scratch except the pinned references n2ref / lhref / rtlast (status_json.<pid>, ref_src/<rev>/, each
     sandbox's tree), __pycache__, the run's own output dir, the stamp store, and every path the row itself created. A path read
@@ -60,13 +83,13 @@ tree read, stat'ed, listed, looked up or executed: a later check re-fingerprints
     reads status_json.<pid> as one token; a process inside an image box (pivot_root) reaching a path through a directory fd, an
     fchdir / getdents64 fd or a cwd strace cannot name is skipped and counted (its reads are of the box's copy, which the row's
     traced process made).
-  · A row that FAILS under tracing is re-run untraced and that run is the verdict (tracing never manufactures a result). A row that
+  · STRACE ONLY: a row that FAILS under tracing is re-run untraced and that run is the verdict (tracing never manufactures a result). A row that
     passes untraced is traced ONCE MORE with its trace in RAM (TRACE_RETRY_ROOT = /dev/shm, W1143 + W1144: a traced timing row
     stalls when strace blocks on its own writes to a disk trace under fsync load — W1144's lv_latency failed 3/3 on ext4, passed 3/3
     on tmpfs), when twice its first trace fits min(RETRY_MAX_MB, the tmpfs's free space, MemAvailable − PARSE_RESERVE_MB); a pass
-    there is stamped from that trace merged with the first (more inputs, never fewer). The rest of a run's traces stays on DISK: a
-    mutants run writes 5-20 GB (W1143's 2-row sample alone 4.8 GB, one row's single line 3.1 GB) on a 22 GB machine with 7-10 GB
-    available, and parsing during the rows would load the very timing rows it is meant to spare. A row that passes only untraced
+    there is stamped from that trace merged with the first (more inputs, never fewer). The rest of a run's traces is written to
+    DISK (a mutants run writes 5-35 GB, one row's single line 3.1 GB, on a 22 GB machine with 7-10 GB available) and parsed as each
+    line finishes (STREAM PARSE below). A row that passes only untraced
     is reported, not stamped, and its disk-traced run's logs are kept and named. A trace that cannot be parsed is reported and the row is not stamped (it runs
     again next time) — never guessed.
 TRACES (W1052, 2026-11-02): a full mutants run writes ~20 GB of strace output. Each target's traces are parsed ONCE, as a stream
@@ -84,7 +107,17 @@ target's rows are not stamped, a trace is never dropped; the parent deletes each
 (kind, path) — not an input / changed mid-run / its fingerprint — is decided ONCE for every row that lists it (the mutants goals
 share their compile targets' closure), and each target's sanitiser scan runs once. bvj_cache's argument tokenizer takes runs of plain
 characters in one step (5.8x on 1.9M real trace lines, the same answers). One line reports the phase: `stamping N s — sanitiser scan,
-trace parse (units, GB, workers), inputs judged and fingerprinted`.
+trace parse (units, GB, workers), inputs judged and fingerprinted; parsed while the rows ran: units, GB, workers, the drain`.
+STREAM PARSE (W1161, TASKS #723): until W1161 every trace waited on disk for the end of the run (r678's zip: 35 GB for the mutants
+suite) and its parse was the stamping's tail. A traced line's trace is complete when its strace exits; suite_profile's wrap.sh then
+writes <line>/done, and StreamParse (a thread of `run`) hands each finished line to STREAM_JOBS (2; SUITE_STAMP_STREAM_JOBS=N, 0 =
+off, bounded by MemAvailable like the pool) SCHED_IDLE workers — CPU time the rows do not want, never theirs — which run the same
+_parse_unit plus the line's size and its sanitiser grep; the parent keeps the result and deletes the line's trace at once. When the
+rows end the stream finishes the lines it holds and parse_traces parses what is left, with the streamed results merged in their line
+order (`pre`). The stamp is the post-run parse's exactly (the same function on the same complete files; selftest: streamed + post-run
+== serial). A stream worker that fails or dies leaves its line, and every line not yet handed out, to the post-run parse. The disk
+holds the lines still running plus the stream's backlog, not the run's whole trace; one long line (a mutants row is ONE line) stays
+on disk until it ends.
 DIRTY: an uncommitted change in omci-utils-ng (the package builds from `git archive HEAD`) or the two sandboxes stamps nothing in the
 real store (rc 3): a passing run would describe bytes the image does not carry.
 EVERY TARGET RUNS SOMEWHERE (`targets`, W912 — `make test` showed targets broken for days that no suite ran). From make's own rule
@@ -103,10 +136,13 @@ copy) — the record of it.
 HOST STARVED (W837): a timing row that held only once the host's run-queue wait was taken off exits 75 (tools/host_starve.py
 RC_STARVED; $SUITE_STARVED_LOG — set to <out>/starved.log — gets one line per such row). A run whose every failing row ended 75 is
 rc 8: no stamp, and not a FAIL.
-LIMITATIONS: what strace cannot see is not an input — a process inside an image box (pivot_root) reaching a path through a directory
-fd or a cwd strace cannot name is skipped and counted (W932: its reads are of the box's copy, which the row's traced process made); a
-path read inside a chroot is recorded at its in-box name (the box's sources
-are recorded where the row copied them from), time and randomness, an environment variable (the row's command text is part of its
+LIMITATIONS: what the recorder cannot see is not an input. Under strace: a process inside an image box reaching a path through a
+directory fd or a cwd strace cannot name is skipped and counted (W932: its reads are of the box's copy, which the row's traced process
+made); a box file strace names by its HOST path through -y (unshare + chroot: the image boxes) lands in the run-scoped copy, only its
+in-box name's `resolve` is mapped. Under fsrec: every path is named as the process itself names it — in a box its in-box name, mapped
+under the box roots (expand_inputs), the file's CONTENT an input there (stronger than strace's resolve: recorder_equiv's SUBSUMED);
+not hooked: 32-bit syscalls, io_uring, what strace's model ignores too (xattrs, statfs). Both: a path read inside a chroot is
+recorded at its in-box name (the box's sources are recorded where the row copied them from), time and randomness, an environment variable (the row's command text is part of its
 identity; its environment is not), a file a make recipe #includes that make's database does not list (stale for make itself too).
 A stat'ed file whose size, mode and mtime are unchanged is not re-read (as before W1143: an edit that keeps all three is not seen); a
 system-prefix file is judged by its metadata. The index key holds every entry of the repository, so `check` (spdx_check's
@@ -115,8 +151,9 @@ a seconds-long row. A row that failed traced and passed untraced, whose RAM retr
 stamped: no passing run of it recorded inputs.
 Stamps: <store>/<suite>/rows/<sha of the row>.json; a `make clean` forgets them. SUITE_STAMP_TOP overrides the repo root (selftest).
 RUN LOCK (W1142): `run` on the real store holds the repo's run lock (port_scoping/scripts/run_lock.py) for the run, or runs inside
-the bless / zip that holds it (their RUN_LOCK_TOKEN); another holder -> rc 4 REFUSED, nothing runs. --stamps / SUITE_STAMP_TOP: no lock.
-Exit codes as above; 2 usage; 3 also a REFUSED waiver; 4 REFUSED (the run lock is held by another run).
+the bless / zip that holds it (their RUN_LOCK_TOKEN); another holder -> rc 4 REFUSED, nothing runs. --stamps / SUITE_STAMP_TOP / a
+TOP other than the repo (the selftest's fixture): no lock.
+Exit codes as above; 2 usage; 3 also a REFUSED waiver or recorder; 4 REFUSED (the run lock is held by another run).
 """
 import glob, hashlib, json, os, re, shlex, shutil, stat as stat_mod, subprocess, sys, tempfile, time
 
@@ -151,6 +188,7 @@ TARGET_EXEMPT = {
     "test-slot_inspect-rpc": "a subset re-run: test-slot_inspect runs the same slot_inspect_rpc.py --mutants",
     "test-uboot_inspect-rpc": "a subset re-run: test-uboot_inspect-mutants runs the same uboot_inspect_rpc.py --mutants",
     "test-stick_id-pin": "a filer (TASKS #715): tester_report.py --file runs it with SID_PIN=<report> to add that report's pin",
+    "test-mib_build_equiv": "a build-tree equivalence suite run by the orchestrator, not TOOL_TESTS",
     "test-qos_prov-pin": "a filer (TASKS #715): tester_report.py --file runs it with QOS_PROV_REC=<report> to write its golden",
 }
 
@@ -685,6 +723,12 @@ def ignored_input(p, extra):
     # /sbin/reboot changed" on every check). And an unpacked image's etc/mtab is a link into /proc/mounts.
     if p in HOST_GUARD_STUBBED or p.endswith("/etc/mtab"):
         return True
+    # a host file that is a link INTO a runtime tree is that tree's (r681: /etc/resolv.conf -> /run/systemd/resolve/stub-resolv.conf,
+    # rewritten by every network change — a link drop between a suite and build_verify unstamped ten LuCI rows)
+    if p.startswith("/etc/") and os.path.islink(p):
+        r = os.path.realpath(p)
+        if r.startswith(("/proc/", "/sys/", "/dev/", "/run/", "/tmp/", "/var/tmp/")):
+            return True
     # run-scoped scratch, not inputs (r662): every work directory under build/scratch but the pinned references (RUN_SCOPED) —
     # status_json.<pid> (a new pid every run), a pinned commit's ref_src/<rev>/ extraction, each sandbox's own tree
     if run_scoped(p):
@@ -708,6 +752,8 @@ def line_inputs(tdir, line, written, broken):
     """one recipe line's trace dir (<tdir>/<line>/tr.<pid>…) -> (its inputs [(kind, path)], the box-internal note or None, the number of
     trace files read); `written` and `broken` as trace_inputs'"""
     import bvj_cache
+    if os.path.exists(os.path.join(line, "fsrec")):
+        return fsrec_line_inputs(tdir, line, written, broken)
     files = glob.glob(os.path.join(line, "tr.*"))
     if not files:
         broken.append("no trace files in %s" % os.path.relpath(line, os.path.dirname(tdir)))
@@ -726,6 +772,52 @@ def line_inputs(tdir, line, written, broken):
     except (bvj_cache.Broken, OSError, IndexError, ValueError, AssertionError) as e:
         broken.append("unparsable trace (%s)" % str(e)[:120])
         return [], None, len(files)
+
+
+def fsrec_line_inputs(tdir, line, written, broken):
+    """W1167: a line recorded by fsrec (wrap.sh's <line>/fsrec marker; the demux wrote <line>/ev and <line>/fsrec.json) -> the same
+    (inputs, box note, files read) as a strace line. The events go through the same bvj_cache.analyse(), their paths absolute (the
+    kernel resolved them). An incomplete record (a loss, a setuid process, an escape, an unreadable path) is `broken`: no stamp."""
+    import bvj_cache
+    import fsrec
+    why = fsrec.line_verdict(line)
+    if why:
+        broken.append(why)
+        return [], None, 0
+    try:
+        cwd = open(os.path.join(line, "cwd")).read().strip()
+        boxed = []
+        ins, _why = bvj_cache.analyse(fsrec.line_events(os.path.join(line, "ev"), boxed), cwd, written=written, boxed=boxed)
+    except (bvj_cache.Broken, OSError, ValueError) as e:
+        broken.append("unreadable record (%s)" % str(e)[:120])
+        return [], None, 1
+    note = None
+    if boxed:
+        note = ("suite_stamp: %s: %d event(s) whose base left the process's root (a detached mount), skipped (first: %s)"
+                % (os.path.relpath(line, os.path.dirname(tdir)), len(boxed), boxed[0][:80]))
+    return ins, note, 1
+
+
+# ---------------------------------------------------------------------------------------------- the input recorder (W1167)
+RECORDERS = ("fsrec", "strace")
+
+
+def recorder_choice():
+    """-> (recorder, why): "fsrec" (the eBPF recorder, port_scoping/scripts/fsrec.py) when it is installed and healthy, else
+    "strace" with the reason. $SUITE_STAMP_RECORDER=strace forces strace; =fsrec makes an unusable fsrec a REFUSAL (Refused), never
+    a silent strace run. Until the orchestrator retires strace both stay (W1167: proven equal first, recorder_equiv.py)."""
+    want = os.environ.get("SUITE_STAMP_RECORDER", "")
+    if want not in ("",) + RECORDERS:
+        raise Refused("SUITE_STAMP_RECORDER=%s: want fsrec, strace or unset" % want)
+    if want == "strace":
+        return "strace", "SUITE_STAMP_RECORDER=strace"
+    import fsrec
+    ok, why = fsrec.health()
+    if ok:
+        return "fsrec", why
+    if want == "fsrec":
+        raise Refused("SUITE_STAMP_RECORDER=fsrec, but fsrec is not usable: %s" % why)
+    return "strace", "fsrec not usable: %s" % why
 
 
 # ---------------------------------------------------------------------------------------------- the parse pool (W1143)
@@ -808,18 +900,142 @@ def _pool_unit(tdir, t, line):
     return globals()["_parse_unit"](tdir, t, line)
 
 
-def parse_traces(tdir, jobs=None):
+# ---------------------------------------------------------------------------------------------- the stream parse (W1161)
+SAN_RX = r"lib[almt]san\.so"            # a sanitiser runtime in a trace: its row's verdict is an untraced run (do_run)
+STREAM_JOBS = 2                         # stream-parse workers during the rows (SCHED_IDLE); SUITE_STAMP_STREAM_JOBS=N, 0 = off
+
+
+def _sanitised_dir(d):
+    """does any trace file under d name a sanitiser runtime (grep -rlqE, the same test do_run applies to a target's dir)"""
+    return subprocess.run(["grep", "-rlqE", SAN_RX, d], capture_output=True).returncode == 0
+
+
+def _stream_unit(tdir, t, line):
+    """a stream worker: one finished line trace -> (_parse_unit's result, its trace bytes, sanitised?) — everything the stamping
+    later needs from the trace, taken before the parent deletes it"""
+    r = globals()["_parse_unit"](tdir, t, line)
+    # an fsrec line ran untraced by ptrace, so leak detection was ON: no sanitiser re-run is needed (W1167)
+    return r, _unit_size(line), (False if os.path.exists(os.path.join(line, "fsrec")) else _sanitised_dir(line))
+
+
+def _idle_worker():
+    """a stream worker runs only on CPU time nothing else wants (SCHED_IDLE; nice 19 where that is refused): the rows it runs
+    beside are the timing rows host_starve.py meters"""
+    try:
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+    except (AttributeError, OSError):
+        try:
+            os.nice(19)
+        except OSError:
+            pass
+
+
+def stream_jobs():
+    """$SUITE_STAMP_STREAM_JOBS when set (0 = no stream parse), else min(STREAM_JOBS, (MemAvailable − PARSE_RESERVE_MB) / PARSE_MB)"""
+    env = os.environ.get("SUITE_STAMP_STREAM_JOBS", "")
+    if env.isdigit():
+        return int(env)
+    try:
+        avail = [int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:")][0]
+    except (OSError, IndexError, ValueError):
+        avail = 0
+    return max(0, min(STREAM_JOBS, (avail - PARSE_RESERVE_MB) // PARSE_MB))
+
+
+class StreamParse:
+    """W1161 (TASKS #723): the traced rows' line traces parsed WHILE the suite runs. suite_profile's wrap.sh writes <line>/done
+    once that line's strace has exited (the trace is whole); every second this thread hands each finished line to a pool of
+    `jobs` SCHED_IDLE workers (_stream_unit: the same _parse_unit the stamping runs, plus the line's size and its sanitiser
+    answer) and deletes the line's trace as soon as the parent holds the result. r678's zip: the mutants suite's traces reached
+    35 GB on disk and their parse was the stamping's tail; now a row's trace lives until the rows after it have run a little, and
+    only what is still unparsed when the rows end is parsed then (parse_traces, with these results as `pre`). Exactness: a unit's
+    result is _parse_unit on the same complete files, so the stamp is the post-run parse's. A worker that fails or dies leaves its
+    line (and every line not yet handed out, once the pool is broken) on disk for the post-run parse — a trace is never dropped."""
+
+    def __init__(self, tdir, jobs):
+        import threading
+        self.tdir, self.jobs = tdir, jobs
+        self.pre, self.sizes, self.san, self.seen, self.errors = {}, {}, {}, set(), []
+        self.stop_ev = threading.Event()
+        self.th = threading.Thread(target=self._loop, name="suite_stamp-stream", daemon=True)
+
+    def start(self):
+        if self.jobs > 0:
+            self.th.start()
+        return self
+
+    def stop(self):
+        """wait for the lines already handed out (the rows are over: their workers now have the CPUs) -> self"""
+        self.stop_ev.set()
+        if self.th.is_alive():
+            self.th.join()
+        return self
+
+    def _loop(self):
+        import concurrent.futures, multiprocessing
+        ex = concurrent.futures.ProcessPoolExecutor(max_workers=self.jobs, mp_context=multiprocessing.get_context("fork"),
+                                                    initializer=_idle_worker)
+        inflight, broken = {}, False
+        try:
+            while True:
+                for f in [f for f in inflight if f.done()]:
+                    u = inflight.pop(f)
+                    try:
+                        r, size, san = f.result()
+                    except Exception as e:      # noqa: BLE001 — a dead worker breaks the pool: the rest waits for the post-run parse
+                        self.errors.append("%s: %s" % (os.path.relpath(u[1], self.tdir), e.__class__.__name__))
+                        broken = True
+                        continue
+                    self.pre[u], self.sizes[u], self.san[u] = r, size, san
+                    shutil.rmtree(u[1], ignore_errors=True)
+                if self.stop_ev.is_set():
+                    if not inflight:
+                        return
+                    time.sleep(0.2)
+                    continue
+                if not broken and len(inflight) < self.jobs:
+                    for done in sorted(glob.glob(os.path.join(self.tdir, "*", "*", "done"))):
+                        line = os.path.dirname(done)
+                        u = (os.path.basename(os.path.dirname(line)), line)
+                        if u in self.seen:
+                            continue
+                        self.seen.add(u)
+                        try:
+                            inflight[ex.submit(_stream_unit, self.tdir, u[0], line)] = u
+                        except Exception:     # noqa: BLE001 — a broken pool refuses work: the post-run parse takes the line
+                            broken = True
+                            break
+                        if len(inflight) >= self.jobs:
+                            break
+                self.stop_ev.wait(1.0)
+        finally:
+            ex.shutdown(wait=True, cancel_futures=True)
+
+    def target_san(self, t):
+        return any(v for (tt, _l), v in self.san.items() if tt == t)
+
+    def target_bytes(self, t):
+        return sum(v for (tt, _l), v in self.sizes.items() if tt == t)
+
+
+def parse_traces(tdir, jobs=None, pre=None):
     """every target's traces under tdir, each read ONCE and deleted as soon as it is read -> ({target: (inputs, broken)}, written,
     {target: trace files read}, jobs, trace bytes, units). The units are the recipe lines (<target>/<line>), largest first, over `jobs` worker
     processes (parse_jobs): r678's mutants stamping parsed 5-7 GB of traces on ONE core for over an hour with the machine idle.
     The result is the serial parse's, exactly: a target's inputs are its lines' in sorted line order, `broken` likewise, `written`
     the union, the box notes printed in that order. A unit whose worker died (the low-memory reaper, a crash) is BROKEN for its
-    target — a trace is never dropped silently: its row is not stamped and runs again."""
-    targets = sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []
-    units = [(t, line) for t in targets for line in sorted(glob.glob(os.path.join(tdir, t, "*")))]
-    jobs = jobs or parse_jobs(len(units))
-    size = {u: _unit_size(u[1]) for u in units}
-    got, written = {}, set()
+    target — a trace is never dropped silently: its row is not stamped and runs again. `pre` (W1161): {(target, line path):
+    _parse_unit's result} the stream parse already holds (their traces are gone) — merged in their line order as if parsed here;
+    the counts returned are the post-run parse's own (jobs, bytes and units it parsed)."""
+    pre = pre or {}
+    disk = sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []
+    todo_units = [(t, line) for t in disk for line in sorted(glob.glob(os.path.join(tdir, t, "*"))) if (t, line) not in pre]
+    targets = sorted(set(disk) | {t for t, _l in pre})
+    units = sorted(set(todo_units) | set(pre), key=lambda u: (targets.index(u[0]), u[1]))
+    jobs = jobs or parse_jobs(len(todo_units))
+    size = {u: _unit_size(u[1]) for u in todo_units}
+    got, written = dict(pre), set()
+    units, all_units = todo_units, units
     if jobs <= 1:
         for t, line in units:
             got[(t, line)] = _parse_unit(tdir, t, line)
@@ -850,7 +1066,7 @@ def parse_traces(tdir, jobs=None):
             got[(t, line)] = (t, line, [], set(), ["trace parse worker failed on %s (%s)" % (os.path.relpath(line, tdir),
                                                                                           why[(t, line)])], None, 0)
     parsed, ntr, of = {}, {}, {}
-    for u in units:
+    for u in all_units:
         of.setdefault(u[0], []).append(u)
     for t in targets:
         ins, broken = [], []
@@ -876,16 +1092,143 @@ def esc(t):
     return t.replace("/", "__")
 
 
-def write_stamp(suite, name, cmd, inputs, wall, store):
+def write_stamp(suite, name, cmd, inputs, cost, store, recorder="strace"):
+    """cost: run_costs()'s for the row — {"wall", "cpu", "span", "cp"} in seconds (W1166 E: until W1167 every stamp said "wall": 0.0,
+    the literal do_run passed)"""
     d = store_dir(suite, store)
     os.makedirs(d, exist_ok=True)
     p = row_path(suite, name, cmd, store)
+    cost = cost or {}
     rec = {"suite": suite, "row": name, "cmd": cmd, "stamped": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "t": time.time(),
-           "head": _git("rev-parse", "--short=12", "HEAD")[1], "wall": round(wall, 1), "inputs": inputs}
+           "head": _git("rev-parse", "--short=12", "HEAD")[1], "recorder": recorder,
+           "wall": round(cost.get("wall", 0.0), 3), "cpu": round(cost.get("cpu", 0.0), 3), "span": round(cost.get("span", 0.0), 3),
+           "cp": round(cost.get("cp", 0.0), 3), "inputs": inputs}
     tmp = p + ".tmp.%d" % os.getpid()
     with open(tmp, "w") as f:
         json.dump(rec, f)
     os.replace(tmp, p)
+
+
+# ---------------------------------------------------------------------------------------------- cost on record (W1166 E, W1167)
+# The critical path each suite may take before the pre-flight WARNS (seconds; bless_preflight.py runs `cost --budget`).
+#  · omci-utils-ng (DATA): r678's untraced full run (/tmp/suite_omci-utils-ng.rdzj96hz, run_costs over make's DAG): span 1,268 s,
+#    critical path 1,212 s = one row, test-config_onu-migrate-mutants (7,640 CPU-s), then test-agent 1,073 s, test-vendor-exec-diff
+#    676 s. 1,320 s = that span + ~4 %: today's suite passes, a row that grows by a minute does not. W1168 shards the top two: lower it then.
+#  · luci (DATA traced, INFERENCE untraced): 2026-11-07's traced run: longest row luci_local_render_gate 772 s; two rows measured
+#    both ways ran 0.27x / 0.46x traced (luci_local_render_feed 675 -> 185 s, gpon_boot_xdiff 303 -> 138 s) => ~210-355 s untraced;
+#    480 s until fsrec's first full run puts the number on record.
+#  · the mutants suites (the zip's): luci-mutants' traced longest row 1,249 s (vendor_init_equiv.native.selftest) => ~350-575 s
+#    untraced (the same ratios): 900 s; omci-utils-ng-mutants has no untraced run on record: 1,800 s, a placeholder.
+# A budget is a creep alarm, not a gate: re-set it from `cost` (with its numbers in this comment) when a row is sharded.
+BUDGET_S = {"omci-utils-ng": 1320, "omci-utils-ng-mutants": 1800, "luci": 480, "luci-mutants": 900}
+
+
+def run_costs(sp, todo, out, db):
+    """-> ({row: {"wall", "cpu", "span", "cp"}}, run span, (critical path s, [targets])) from suite_profile's <out>/records.tsv.
+    A make row's wall / CPU = the sum over every target of its closure that RAN in this run (depth-1 recipe lines); "cp" = the
+    longest chain of such targets through make's prerequisites (with -j: the lower bound of the row's span); "span" = its first
+    line's start to its last line's end. A cmds row: its own line(s), cp = wall. Wall and CPU are what wrap.sh's /usr/bin/time saw."""
+    import suite_profile
+    recs = suite_profile.records(out)
+    mode = "cmds" if sp["kind"] == "cmds" else "make"
+    by = {x["target"]: x for x in suite_profile.summarise(recs, mode)}
+    d1 = [r for r in recs if r["depth"] == 1]
+    span = (max(r["end"] for r in d1) - min(r["start"] for r in d1)) if d1 else 0.0
+    rows = {}
+    if mode == "cmds":
+        for n, _ in todo:
+            x = by.get(n)
+            if x:
+                rows[n] = {"wall": x["wall"], "cpu": x["cpu"], "span": x["span"], "cp": x["wall"]}
+        top = max(((by[n]["wall"], [n]) for n, _ in todo if n in by), default=(0.0, []))
+        return rows, span, top
+    deps = db[0] if db else {}
+    memo = {}
+
+    def cpath(t, stack):
+        if t in memo:
+            return memo[t]
+        best = (0.0, [])
+        for d_ in sorted(deps.get(t, ())):
+            if d_ not in stack:
+                c = cpath(d_, stack | {t})
+                if c[0] > best[0]:
+                    best = c
+        w = by[t]["wall"] if t in by else 0.0
+        memo[t] = (w + best[0], ([t] if t in by else []) + best[1])
+        return memo[t]
+    saved = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(saved, 20000))
+    try:
+        top = (0.0, [])
+        for n, g in todo:
+            cl = [t for t in closure(deps, [g]) if t in by] if deps else ([g] if g in by else [])
+            if not cl:
+                continue
+            c = cpath(g, frozenset())
+            rows[n] = {"wall": sum(by[t]["wall"] for t in cl), "cpu": sum(by[t]["cpu"] for t in cl),
+                       "span": max(by[t]["last"] for t in cl) - min(by[t]["first"] for t in cl), "cp": c[0]}
+            if c[0] > top[0]:
+                top = c
+    finally:
+        sys.setrecursionlimit(saved)
+    return rows, span, top
+
+
+def cost_lines(suite, rows, span=None, top=None, budget=None):
+    """the cost summary: [span,] critical path (+ its chain), the five heaviest rows; over the budget -> a WARN line last"""
+    out = []
+    if span is not None:
+        out.append("suite_stamp: %s cost — this run's span %.0f s" % (suite, span))
+    cp = top[0] if top else max((c.get("cp", 0.0) for c in rows.values()), default=0.0)
+    chain = " <- ".join(top[1][:6]) + (" …" if top and len(top[1]) > 6 else "") if top and top[1] else \
+        (max(rows, key=lambda n: rows[n].get("cp", 0.0)) if rows else "")
+    out.append("suite_stamp: %s critical path %.0f s (%s)" % (suite, cp, chain or "nothing ran"))
+    heavy = sorted(rows.items(), key=lambda kv: -kv[1].get("wall", 0.0))[:5]
+    if heavy:
+        out.append("suite_stamp: %s heaviest rows: %s" % (suite, "; ".join(
+            "%s %.0f s wall, %.0f CPU-s" % (n, c.get("wall", 0.0), c.get("cpu", 0.0)) for n, c in heavy)))
+    if budget is not None and cp > budget:
+        out.append("suite_stamp: WARN %s's critical path %.0f s is over its budget %d s (BUDGET_S): a row grew — shard it, or re-set "
+                   "the budget from this line with a reason" % (suite, cp, budget))
+    return out, cp
+
+
+def do_cost(suite, store=None, budget=False):
+    """`cost`: the suite's cost ON RECORD — every row's last stamp (wall, CPU, cp) -> the critical path (the largest row cp) and the
+    five heaviest rows; with --budget rc 4 when over BUDGET_S (bless_preflight prints it as WARN, never a failure). rc 0 · 4 over
+    budget · 2 BROKEN PROBE (the rows cannot be read). A row stamped before W1167 has no cost: counted, not guessed."""
+    rows = suite_rows(suite)
+    if rows is None:
+        print("suite_stamp: %s BROKEN PROBE: its rows cannot be read" % suite)
+        return 2
+    have, none = {}, []
+    for n, c in rows:
+        try:
+            rec = json.load(open(row_path(suite, n, c, store)))
+        except (OSError, ValueError):
+            none.append(n)
+            continue
+        if "cp" in rec:                  # a W1167 stamp (one before it said "wall": 0.0, nothing else)
+            have[n] = rec
+        else:
+            none.append(n)
+    if not have:
+        print("suite_stamp: %s cost — no row has a cost on record yet (%d row(s): stamped before W1167, or never)" % (suite, len(rows)))
+        return 0
+    # a row stamped from a strace run carries strace's wall (~3x the row's own, W1166 §2): reported, never held against the budget
+    fs = {n: r for n, r in have.items() if r.get("recorder") == "fsrec"}
+    st = {n: r for n, r in have.items() if r.get("recorder") != "fsrec"}
+    cp = 0.0
+    if fs:
+        lines, cp = cost_lines(suite, fs, budget=BUDGET_S.get(suite) if budget else None)
+        print("\n".join(lines))
+    if st:
+        lines, _ = cost_lines(suite + " (rows last run under strace: their wall is the traced one, not held against the budget)", st)
+        print("\n".join(lines))
+    if none:
+        print("suite_stamp: %s cost — %d of %d row(s) have no cost on record (not in the numbers above)" % (suite, len(none), len(rows)))
+    return 4 if budget and fs and cp > BUDGET_S.get(suite, float("inf")) else 0
 
 
 # ---------------------------------------------------------------------------------------------- the recorded waiver (W1048)
@@ -1018,12 +1361,42 @@ def do_check(suite, explain=False, store=None, quiet=False):
     return (1 if miss else 0), (rows, miss, waived, why)
 
 
-def run_rows(suite, todo, out, traced=True):
-    """run `todo` [(name, cmd)] through suite_profile.py (traced into <out>/trace) -> {name: rc}; wall per name in <out>"""
+class RecorderBroken(Exception):
+    pass
+
+
+def recorder_started(out, rec):
+    """after suite_profile: under fsrec, a recorder that never started means NOTHING ran (suite_profile refuses to run unrecorded)"""
+    if rec != "fsrec":
+        return
+    try:
+        s = open(os.path.join(out, "fsrec.status")).readline().strip()
+    except OSError:
+        s = "suite_profile wrote no fsrec.status (it did not start: %s)" % (
+            open(os.path.join(out, "fsrec.err")).read().strip()[:200] if os.path.exists(os.path.join(out, "fsrec.err")) else "no log")
+    if s.startswith("the recorder did not start") or s.startswith("suite_profile wrote no"):
+        raise RecorderBroken(s)
+
+
+def run_rows(suite, todo, out, traced=True, rec="strace"):
+    """run `todo` [(name, cmd)] through suite_profile.py (recorded into <out>/trace by `rec`) -> {name: rc}; wall per name in <out>.
+    rec "fsrec" (W1167): suite_profile adopts the recorder of the `fsrec.py launch` above (its pipe passed down), or runs under one
+    started here; each line in its own cgroup under the recorder; nothing is ptraced, so leak detection stays on and the run is the
+    verdict"""
     sp = SUITES[suite]
     import bvj_cache
     env = dict(os.environ, SUITE_STARVED_LOG=os.path.join(out, "starved.log"))
-    if traced:
+    env.pop("SUITE_RECORDER", None)
+    pre, fds = [], ()
+    if traced and rec == "fsrec":
+        import fsrec
+        env.update(SUITE_TRACE_DIR=os.path.join(out, "trace"), SUITE_RECORDER="fsrec")
+        a = fsrec.adopted()
+        if a:
+            fds = (a[0],)       # the recorder `fsrec.py launch` started above (suite_run_guarded.sh: outside host_guard)
+        else:
+            pre = [sys.executable, os.path.join(PS, "fsrec.py"), "launch", "--"]     # one, here (outside any sandbox)
+    elif traced:
         env.update(SUITE_TRACE_DIR=os.path.join(out, "trace"), SUITE_TRACE_SYSCALLS=bvj_cache.MODELLED + "," + bvj_cache.UNMODELLED)
         # LeakSanitizer refuses to run under ptrace ("does not work under ptrace") and aborts the sanitised host helpers: the TRACED
         # run (it records inputs) keeps ASan but not leak detection; a row whose trace loaded libasan gets its verdict from an
@@ -1031,22 +1404,24 @@ def run_rows(suite, todo, out, traced=True):
         env["ASAN_OPTIONS"] = (env.get("ASAN_OPTIONS", "") + ":detect_leaks=0").lstrip(":")
     else:
         env.pop("SUITE_TRACE_DIR", None)
-    prof = os.path.join(PS, "suite_profile.py")
+    prof = pre + [sys.executable, os.path.join(PS, "suite_profile.py")]
     if sp["kind"] == "cmds":
         lst = os.path.join(out, "list.tsv")
         with open(lst, "w") as f:
             f.write("".join("%s\t%s\n" % r for r in todo))
-        argv = [sys.executable, prof, "cmds", "--list", lst, "-j", str(sp["jobs"]), "--out", out]
-        subprocess.call(argv, cwd=TOP, env=env)
+        argv = prof + ["cmds", "--list", lst, "-j", str(sp["jobs"]), "--out", out]
+        subprocess.call(argv, cwd=TOP, env=env, pass_fds=fds)
+        recorder_started(out, rec if traced else None)
         rcs = {}
         for l in open(os.path.join(out, "records.tsv"), errors="replace"):
             f = l.rstrip("\n").split("\t")
             if len(f) > 3:
                 rcs[f[0]] = int(f[3] or 0)
         return {n: rcs.get(n, 127) for n, _ in todo}
-    argv = [sys.executable, prof, "make", "--dir", os.path.join(TOP, sp["dir"]), "--out", out, "-k", "--"] + [g for _, g in todo]
+    argv = prof + ["make", "--dir", os.path.join(TOP, sp["dir"]), "--out", out, "-k", "--"] + [g for _, g in todo]
     print("suite_stamp: %s" % " ".join(shlex.quote(x) for x in argv), flush=True)
-    subprocess.call(argv, cwd=TOP, env=env)
+    subprocess.call(argv, cwd=TOP, env=env, pass_fds=fds)
+    recorder_started(out, rec if traced else None)
     txt = open(os.path.join(out, "make.log"), errors="replace").read()
     sys.stdout.write(txt[-20000:] if len(txt) > 20000 else txt)
     failed = {}
@@ -1101,24 +1476,47 @@ def prune_stale_traces(tmp=None):
     return gone
 
 
-def do_run(suite, run_all=False, store=None):
+def do_run(suite, run_all=False, store=None, only=None):
+    """`run`: the rows without a valid stamp (run_all: every row; only: just these names — `run --rows`, W1166 D) are run, recorded,
+    and each that passed is stamped"""
     rc0, x = do_check(suite, store=store, quiet=True)
     if rc0 in (2, 3):
         do_check(suite, store=store)
         return rc0
     rows, miss, waived, why = x
+    if only is not None:
+        names = {n for n, _ in rows}
+        bad = [n for n in only if n not in names]
+        if bad:
+            print("suite_stamp: --rows: %s %s not a row of the %s suite (suite_stamp.py --suite %s rows; a waived row is not run)"
+                  % (", ".join(bad), "is" if len(bad) == 1 else "are", suite, suite))
+            return 2
     for l in waived_lines(suite, waived, why):
         print(l, flush=True)
     todo = [(n, c) for n, c in rows] if run_all else [(n, c) for n, c, _ in miss]
+    if only is not None:
+        todo = [(n, c) for n, c in todo if n in only]
+    scope = "all" if run_all else "inputs changed"
+    if only is not None:
+        scope = "--rows %s%s" % (",".join(only), ", all of them" if run_all else ", those without a valid stamp")
     if not todo:
-        print("suite_stamp: %s PASSED for these inputs — all %d row(s) stamped, nothing to run%s" % (suite, len(rows),
-                                                                                                    waived_tail(waived, why)))
+        print("suite_stamp: %s PASSED for these inputs — %s, nothing to run%s" % (suite, ("the %d row(s) named are stamped" % len(only))
+                                                                                if only is not None else ("all %d row(s) stamped" % len(rows)),
+                                                                                waived_tail(waived, why)))
         return 0
-    print("suite_stamp: %s — %d of %d row(s) to run (%s)" % (suite, len(todo), len(rows), "all" if run_all else "inputs changed"), flush=True)
+    try:
+        rec, rwhy = recorder_choice()
+    except Refused as e:
+        print("suite_stamp: REFUSED — %s; nothing ran" % e)
+        return 3
+    print("suite_stamp: %s — %d of %d row(s) to run (%s); recorder %s (%s)" % (suite, len(todo), len(rows), scope, rec, rwhy),
+          flush=True)
     prune_stale_traces()
     out = tempfile.mkdtemp(prefix="suite_%s." % suite)
     own_trace(out)
     retry_dir = None              # the RAM trace of the traced-failed rows' second run (W1143), if any
+    # W1161: each finished line's trace is parsed and deleted WHILE the rows run (StreamParse; SUITE_STAMP_STREAM_JOBS=0: off)
+    stream = StreamParse(os.path.join(out, "trace"), stream_jobs())
     try:
         t0 = time.time()
         # a make goal's expanded recipes before the run: one that differs after it (a makefile edited meanwhile) is not stamped
@@ -1127,9 +1525,22 @@ def do_run(suite, run_all=False, store=None):
         # the tree's version-control index(es) by their entries before the run: a `git status` anyone runs meanwhile rewrites the stat
         # cache and moves the file's times, which alone is not "an input changed while the suite ran" (W1143; judge() below)
         index_before = {p: git_index_fp(p) for p in index_paths()}
-        res = run_rows(suite, todo, out)
-        # a row that fails UNDER TRACING is re-run untraced: that run is its verdict (tracing never manufactures a result)
-        failed = [(n, c) for n, c in todo if res[n] != 0]
+        stream.start()
+        try:
+            res = run_rows(suite, todo, out, rec=rec)
+        except RecorderBroken as e:
+            print("suite_stamp: %s BROKEN PROBE — the recorder did not start, nothing ran: %s" % (suite, e))
+            return 2
+        finally:
+            t_drain = time.time()
+            stream.stop()                 # the lines already handed out finish; the rest is parse_traces' below
+            t_drain = time.time() - t_drain
+        t_rows = time.time() - t0
+        # STRACE ONLY — the three passes that exist because ptrace interferes (W1166 §2): a row that fails UNDER TRACING is re-run
+        # untraced (that run is its verdict: tracing never manufactures a result), a sanitised row's verdict is an untraced run with
+        # leak detection on, a timing row that failed traced is traced once more in RAM. Under fsrec nothing is ptraced: the run
+        # is the verdict, leak detection was on, the timing was the rows' own — none of them runs.
+        failed = [(n, c) for n, c in todo if res[n] != 0] if rec == "strace" else []
         only_traced = set()
         if failed:
             out2 = tempfile.mkdtemp(prefix="suite_%s.untraced." % suite)
@@ -1151,10 +1562,9 @@ def do_run(suite, run_all=False, store=None):
             # one scan per target (W1143: a target in many goals' closures — the 372-line compile targets of the mutants suite — was
             # grepped again for every goal that did not short-circuit on an earlier one)
             if t not in san_of:
-                san_of[t] = subprocess.run(["grep", "-rlqE", r"lib[almt]san\.so", os.path.join(tdir, esc(t))],
-                                           capture_output=True).returncode == 0
+                san_of[t] = stream.target_san(esc(t)) or _sanitised_dir(os.path.join(tdir, esc(t)))
             return san_of[t]
-        for n, c in todo:
+        for n, c in (todo if rec == "strace" else ()):
             if res[n] != 0 or n in only_traced:
                 continue
             names = [n] if sp["kind"] == "cmds" else [t for t in closure(db[0], [c]) if os.path.isdir(os.path.join(tdir, esc(t)))]
@@ -1179,7 +1589,7 @@ def do_run(suite, run_all=False, store=None):
         retried = set()
         if only_traced:
             rows_ = [(n, c) for n, c in todo if n in only_traced]
-            need = sum(_tree_size(os.path.join(tdir, esc(t))) for t in sorted({t for n, c in rows_ for t in (
+            need = sum(_tree_size(os.path.join(tdir, esc(t))) + stream.target_bytes(esc(t)) for t in sorted({t for n, c in rows_ for t in (
                 [n] if sp["kind"] == "cmds" else closure(db[0], [c]))}))
             ok, why_not = retry_fits(need)
             if ok:
@@ -1201,7 +1611,8 @@ def do_run(suite, run_all=False, store=None):
         # mutants run; what a row's stamp needs (its inputs, the parse failures) is kept per target. W1143: in a pool of workers,
         # one recipe line per unit (parse_traces) — the run's rows are over, the machine is otherwise idle
         t_parse = time.time()
-        parsed, written, _ntr, pjobs, pbytes, punits = parse_traces(tdir)
+        parsed, written, _ntr, pjobs, pbytes, punits = parse_traces(tdir, pre=stream.pre)
+        sbytes, sunits = sum(stream.sizes.values()), len(stream.pre)
         if retry_dir:
             rp, rw, _n, _j, rb, ru = parse_traces(os.path.join(retry_dir, "trace"))
             for t, (ins_, br_) in rp.items():
@@ -1241,6 +1652,14 @@ def do_run(suite, run_all=False, store=None):
         fp = Fp()
         stamped, unstamped = [], []
         dirty = dirty_paths(suite)
+        # W1166 E: each row's wall / CPU / critical path from this run's records (the RAM retry's rows: the first, traced run's)
+        costs, run_span, run_top = run_costs(sp, todo, out, db)
+        # W1167: a recorder session that did not end whole (it died, a loss no line could be charged with, an unregistered cgroup)
+        # stamps NOTHING of this run
+        run_bad = None
+        if rec == "fsrec":
+            import fsrec
+            run_bad = fsrec.run_status(out)
         # W1143: what is decided about one (kind, path) — not an input / changed mid-run / its fingerprint — and its in-box names do
         # not depend on the row, and the goals of a make suite share most of their closure (every mutants goal holds the same
         # compile targets' inputs): each is decided once, for every row that lists it
@@ -1274,6 +1693,9 @@ def do_run(suite, run_all=False, store=None):
                                      "interfered — the row runs again next time)%s" % (
                                          "; the traced run with the trace in RAM failed too" if retry_dir else "")))
                 continue
+            if run_bad:
+                unstamped.append((n, "the recorder's session was incomplete: %s" % run_bad))
+                continue
             ins_n, broken_n = row_inputs(n, c)
             if broken_n:
                 unstamped.append((n, broken_n[0]))
@@ -1302,16 +1724,23 @@ def do_run(suite, run_all=False, store=None):
             if nwhy:
                 unstamped.append((n, nwhy))
                 continue
-            write_stamp(suite, n, c, inputs, 0.0, store)
+            write_stamp(suite, n, c, inputs, costs.get(n), store, recorder=rec)
             stamped.append((n, len(inputs)))
         t_judge = time.time() - t_judge
         shutil.rmtree(tdir, ignore_errors=True)      # the traces (GBs on a full suite) are read; a failure keeps only the row logs
         print("suite_stamp: stamping %.0f s — sanitiser scan %.0f s, trace parse %.0f s (%d line trace(s), %.1f GB, %d worker(s)), "
-              "inputs judged and fingerprinted %.0f s (%d distinct)" % (t_san + t_parse + t_judge, t_san, t_parse, punits, pbytes / 1e9,
-                                                                       pjobs, t_judge, len(judged)), flush=True)
+              "inputs judged and fingerprinted %.0f s (%d distinct); parsed while the rows ran: %d line trace(s), %.1f GB (%d "
+              "SCHED_IDLE worker(s), %.0f s to finish after them%s)" % (
+                  t_san + t_parse + t_judge, t_san, t_parse, punits, pbytes / 1e9, pjobs, t_judge, len(judged), sunits,
+                  sbytes / 1e9, stream.jobs, t_drain, "; %d left to the stamping: %s" % (len(stream.errors), stream.errors[0])
+                  if stream.errors else ""), flush=True)
         bad = [(n, res[n]) for n, _ in todo if res[n] != 0]
         for n, w in unstamped:
             print("suite_stamp: NOT STAMPED %s — %s" % (n, w))
+        print("suite_stamp: %s — the rows ran %.0f s, recorded by %s%s" % (suite, t_rows, rec, "" if rec == "fsrec" else (
+            "; strace's re-runs (untraced, leak detection, RAM retry) are not in that number")))
+        for l in cost_lines(suite, costs, run_span, run_top, BUDGET_S.get(suite) if rec == "fsrec" else None)[0]:
+            print(l)
         print("suite_stamp: %s — %d row(s) unchanged (not run), %d run: %d passed and stamped (%s inputs), %d passed not stamped, %d failed%s%s"
               % (suite, len(rows) - len(todo), len(todo), len(stamped), sum(k for _, k in stamped), len(unstamped), len(bad),
                  (": " + ", ".join("%s rc %d" % x for x in bad)) if bad else "", waived_tail(waived, why)))
@@ -1333,6 +1762,7 @@ def do_run(suite, run_all=False, store=None):
     finally:
         # the traces (GBs on a full suite) never outlive the run, whatever ended it — a failing row keeps its logs, not its
         # traces; a run that was KILLED cannot get here, and the next run deletes its traces (prune_stale_traces)
+        stream.stop()
         shutil.rmtree(os.path.join(out, "trace"), ignore_errors=True)
         if retry_dir:
             shutil.rmtree(retry_dir, ignore_errors=True)     # in RAM: never left behind
@@ -1354,8 +1784,8 @@ def run_lock_take(what, store):
     """W1142: a run of the REAL store holds the repo's run lock (port_scoping/scripts/run_lock.py) — the tree must not move while
     the rows read it. Inside a bless / zip (their token in the environment) nothing is taken; another run holding it -> False
     (refused, said). An experiment's own --stamps store and the selftest's SUITE_STAMP_TOP take no lock. -> fd, None or False"""
-    if store or os.environ.get("SUITE_STAMP_TOP"):
-        return None
+    if store or os.environ.get("SUITE_STAMP_TOP") or TOP != REPO:
+        return None      # (W1167) TOP != REPO: the selftest's fixture tree, set in-process — it took the REAL lock (rc 4 under a bless)
     try:
         import run_lock
     except ImportError:
@@ -1400,14 +1830,29 @@ def main(argv):
         return 2
     if argv == ["check"] or argv == ["check", "--explain"]:
         return do_check(suite, explain=len(argv) == 2, store=store)[0]
-    if argv in (["run"], ["run", "--all"]):
-        lk = run_lock_take("suite_stamp.py --suite %s run" % suite, store)
+    if argv[:1] == ["run"]:
+        rest, run_all, only = argv[1:], False, None
+        while rest:
+            if rest[0] == "--all":
+                run_all, rest = True, rest[1:]
+            elif rest[0] == "--rows" and len(rest) >= 2 and only is None:
+                only = [x for x in rest[1].split(",") if x]
+                if not only:
+                    print("suite_stamp: --rows names no row", file=sys.stderr)
+                    return 2
+                rest = rest[2:]
+            else:
+                print("suite_stamp: run: unknown argument %r (run [--all] [--rows NAME[,NAME...]])" % rest[0], file=sys.stderr)
+                return 2
+        lk = run_lock_take("suite_stamp.py --suite %s run%s" % (suite, (" --rows " + ",".join(only)) if only else ""), store)
         if lk is False:
             return 4
         try:
-            return do_run(suite, run_all=len(argv) == 2, store=store)
+            return do_run(suite, run_all=run_all, store=store, only=only)
         finally:
             run_lock_drop(lk)
+    if argv in (["cost"], ["cost", "--budget"]):
+        return do_cost(suite, store, budget=len(argv) == 2)
     if argv == ["rows"]:
         rows = suite_rows(suite)
         if rows is None:
@@ -1426,7 +1871,7 @@ def selftest():
     import io, contextlib
     global TOP
     ok = True
-    saved_top, saved = TOP, {k: dict(v) for k, v in SUITES.items()}
+    saved_top, saved, saved_budget = TOP, {k: dict(v) for k, v in SUITES.items()}, dict(BUDGET_S)
     # not under /tmp: /tmp is not an input (ignored_input), so a fixture there would record nothing
     sd = os.path.join(REPO, "omci-utils-ng", "build", "scratch")
     os.makedirs(sd, exist_ok=True)
@@ -1434,6 +1879,11 @@ def selftest():
     checks = []
     saved_tmp = tempfile.tempdir
     saved_env = {k: os.environ.pop(k, None) for k in ("SUITE_WAIVE", "SUITE_WAIVE_WHY")}   # an ambient waiver biases nothing here
+    # the clauses up to "recorder:" are strace's (a row failing only when ptraced, the RAM retry, a stamp's recorder "strace"): pinned
+    # to strace, or a host where fsrec is installed and healthy runs them under fsrec and five fail (W1185, measured 2026-11-09);
+    # the recorder clauses below set / clear it themselves, and the fsrec path patches recorder_choice
+    saved_env["SUITE_STAMP_RECORDER"] = os.environ.get("SUITE_STAMP_RECORDER")
+    os.environ["SUITE_STAMP_RECORDER"] = "strace"
     G = globals()
     try:
         TOP = d
@@ -1492,8 +1942,8 @@ def selftest():
                        not ignored_listing("file", os.path.join(d, "omci-utils-ng/build/mips"))))
         seen_tr, _pt = [], G["parse_traces"]
 
-        def spy(td, jobs=None):
-            r = _pt(td, jobs)
+        def spy(td, jobs=None, pre=None):
+            r = _pt(td, jobs, pre)
             seen_tr.append((td, dict(r[2])))
             return r
         G["parse_traces"] = spy
@@ -1778,8 +2228,8 @@ def selftest():
         _rr = G["run_rows"]
 
         def rr_then(act):
-            def rr(suite, todo, out, traced=True):
-                r = _rr(suite, todo, out, traced)
+            def rr(suite, todo, out, traced=True, rec="strace"):
+                r = _rr(suite, todo, out, traced, rec)
                 if traced:
                     act()
                 return r
@@ -1872,6 +2322,40 @@ def selftest():
                        mut[0] != ser[0]))
         checks.append(("parse pool: a worker that dies → its target BROKEN (the row is not stamped), the other targets complete",
                        bool(died[0]["t2"][1]) and all(died[0]["t%d" % i] == ser[0]["t%d" % i] for i in (0, 1, 3))))
+
+        # W1161 — the stream parse: lines marked done are parsed (and their traces deleted) while "the rows run"; one line still
+        # running (no done) is left to the stamping; the merged result == the serial parse's. Mutants: a streamed unit dropped
+        # (its trace already gone) → differs; a stream worker that dies → its line stays on disk and the result is still the serial one
+        def streamed(mutate=None, drop=None):
+            mk_traces()
+            for ld in sorted(glob.glob(os.path.join(ptr, "*", "*"))):
+                if not ld.endswith("/t0/101.1"):
+                    open(os.path.join(ld, "done"), "w").close()
+            if mutate:
+                G["_parse_unit"] = mutate
+            try:
+                sp_ = StreamParse(ptr, 2).start()
+                for _ in range(200):
+                    if len(sp_.pre) + len(sp_.errors) >= 11:
+                        break
+                    time.sleep(0.05)
+                sp_.stop()
+            finally:
+                G["_parse_unit"] = _pu
+            left = sorted(os.path.relpath(x, ptr) for x in glob.glob(os.path.join(ptr, "*", "*")))
+            pre = {u: v for u, v in sp_.pre.items() if not (drop and u[0] == drop and u == min(k for k in sp_.pre if k[0] == drop))}
+            return sp_, left, parse_traces(ptr, jobs=2, pre=pre)
+        with contextlib.redirect_stdout(io.StringIO()):
+            s_ok, left_ok, r_ok = streamed()
+            s_dead, left_dead, r_dead = streamed(dies)
+            _s, _l, r_drop = streamed(drop="t1")
+        checks.append(("stream parse: 11 finished lines parsed while running and their traces deleted, the running one left to the "
+                       "stamping; merged == the serial parse", len(s_ok.pre) == 11 and left_ok == ["t0/101.1"] and r_ok[:3] == ser[:3]
+                       and r_ok[5] == 1))
+        checks.append(("stream parse: a worker that dies → its line (and every one not handed out) stays for the stamping, the "
+                       "result is the serial parse's", bool(s_dead.errors) and r_dead[:3] == ser[:3]))
+        checks.append(("stream parse mutant: a streamed unit dropped → the merged result differs: the clause above bites",
+                       r_drop[0] != ser[0]))
         # make suites: the goal's closure FILES are inputs even when nothing rebuilt them
         rc, o = run("--suite", "fm", "--stamps", store, "run")
         checks.append(("make: a cold run runs both goals and stamps them", rc == 0 and ran() == ["test-x", "test-y"]))
@@ -1888,6 +2372,125 @@ def selftest():
         rc, o = run("--suite", "fm", "--stamps", store, "check")
         checks.append(("make: a VARIABLE one goal's recipe uses changed → only that goal (its expanded recipes)", rc == 1
                        and "test-x (recipe" in o and "test-y (" not in o))
+        # W1166 E: a stamp carries the row's real cost (until W1167 every stamp said "wall": 0.0)
+        sy = json.load(open(row_path("fm", "test-y", "test-y", store)))
+        checks.append(("cost: a stamp carries its row's wall, CPU, span, critical path and recorder (strace here)",
+                       sy.get("wall", 0) > 0 and "cpu" in sy and "span" in sy and sy.get("cp", 0) > 0 and sy.get("recorder") == "strace"))
+        # W1166 D: run --rows — only the named rows; a stamped one runs only with --all; an unknown name is refused
+        rc, o = run("--suite", "fm", "--stamps", store, "run", "--rows", "test-y")
+        checks.append(("--rows: a named row that holds its stamp → nothing runs (rc 0), the other row's miss is left alone",
+                       rc == 0 and ran() == [] and run("--suite", "fm", "--stamps", store, "check")[0] == 1))
+        rc, o = run("--suite", "fm", "--stamps", store, "run", "--all", "--rows", "test-y")
+        checks.append(("--rows --all: only the named row runs", rc == 0 and ran() == ["test-y"]))
+        checks.append(("--rows: a name that is not a row → 2, nothing runs", run("--suite", "fm", "--stamps", store, "run", "--rows",
+                                                                                 "test-nope")[0] == 2 and ran() == []))
+        rc, o = run("--suite", "fm", "--stamps", store, "run", "--rows", "test-x")
+        checks.append(("--rows: the missed row named → it runs and is stamped", rc == 0 and ran() == ["test-x"]
+                       and run("--suite", "fm", "--stamps", store, "check")[0] == 0))
+        BUDGET_S["fm"] = 0.0
+        rc, o = run("--suite", "fm", "--stamps", store, "cost", "--budget")
+        checks.append(("cost: from the stamps, strace rows reported apart and never held against the budget (rc 0)",
+                       rc == 0 and "critical path" in o and "under strace" in o and "WARN" not in o))
+        # W1167: the recorder choice — an unusable fsrec forced by SUITE_STAMP_RECORDER=fsrec is a REFUSAL, never a silent strace run
+        import fsrec as fsrec_mod
+        saved_h = fsrec_mod._HEALTH.get("r")
+        fsrec_mod._HEALTH["r"] = (False, "selftest: not usable")
+        os.environ["SUITE_STAMP_RECORDER"] = "fsrec"
+        try:
+            rc, o = run("--suite", "fm", "--stamps", store, "run", "--all")
+            checks.append(("recorder: SUITE_STAMP_RECORDER=fsrec with fsrec unusable → REFUSED (3), nothing ran",
+                           rc == 3 and "REFUSED" in o and ran() == []))
+            os.environ["SUITE_STAMP_RECORDER"] = "bogus"
+            checks.append(("recorder: an unknown SUITE_STAMP_RECORDER → REFUSED (3)",
+                           run("--suite", "fm", "--stamps", store, "run", "--all")[0] == 3))
+            os.environ.pop("SUITE_STAMP_RECORDER")
+            checks.append(("recorder: fsrec unusable and nothing forced → strace", recorder_choice()[0] == "strace"))
+        finally:
+            os.environ.pop("SUITE_STAMP_RECORDER", None)
+            if saved_h is None:
+                fsrec_mod._HEALTH.pop("r", None)
+            else:
+                fsrec_mod._HEALTH["r"] = saved_h
+        # W1167: the fsrec path end to end with the unprivileged stand-in recorder (port_scoping/fsrec/fake_recorder.py: it sees no
+        # syscall; each line "reads" inputs/<row>.txt) — the delegated scope, a cgroup per line, the registry, the demux, the stream
+        # parse, the stamps (recorder fsrec), --rows, the budget, and NO strace re-run pass for a failing row
+        scope_ok = subprocess.run(fsrec_mod.SCOPE_ARGV + ["true"], capture_output=True).returncode == 0
+        if not scope_ok:
+            print("  SKIP  fsrec path: no delegated cgroup scope here (systemd-run --user --scope)")
+        else:
+            fake = os.path.join(REPO, "port_scoping", "fsrec", "fake_recorder.py")
+            w("inputs/fa.txt", "1\n")
+            w("inputs/fb.txt", "1\n")
+            w("port_scoping/suites/fx.tsv", "fa\tcat inputs/fa.txt >/dev/null && echo fa >> %s\n"
+                                            "fb\tcat inputs/fb.txt >/dev/null && echo fb >> %s\n" % (log, log))
+            SUITES["fx"] = {"kind": "cmds", "list": "port_scoping/suites/fx.tsv", "jobs": 2, "dirty": ["omci-utils-ng"]}
+            saved_rc = G["recorder_choice"]
+            G["recorder_choice"] = lambda: ("fsrec", "selftest: the stand-in recorder")
+            os.environ["SUITE_FSREC_FAKE_RECORDER"] = fake
+            try:
+                rc, o = run("--suite", "fx", "--stamps", store, "run")
+                try:
+                    sa = json.load(open(row_path("fx", "fa", "cat inputs/fa.txt >/dev/null && echo fa >> %s" % log, store)))
+                except OSError:
+                    sa = {"inputs": []}
+                checks.append(("fsrec path: a cold run runs both rows and stamps them from the recorder's events (recorder fsrec, "
+                               "the row's file an input)", rc == 0 and ran() == ["fa", "fb"] and sa.get("recorder") == "fsrec"
+                               and [["file", os.path.join(d, "inputs/fa.txt")]] == [x[:2] for x in sa["inputs"]
+                                                                                  if x[1].endswith("inputs/fa.txt")][:1]))
+                w("inputs/fb.txt", "2\n")
+                rc, o = run("--suite", "fx", "--stamps", store, "run")
+                checks.append(("fsrec path: one row's input changed → only that row runs", rc == 0 and ran() == ["fb"]))
+                BUDGET_S["fx"] = 0.0
+                rc, o = run("--suite", "fx", "--stamps", store, "cost", "--budget")
+                checks.append(("cost: fsrec rows over the budget → rc 4 with a WARN line", rc == 4 and "WARN fx" in o))
+                w("port_scoping/suites/fx.tsv", "fa\tcat inputs/fa.txt >/dev/null && echo fa >> %s\nff\tcat inputs/ff.txt; exit 3\n" % log)
+                before = set(glob.glob(os.path.join(d, "suite_fx.*")))
+                rc, o = run("--suite", "fx", "--stamps", store, "run")
+                after = set(glob.glob(os.path.join(d, "suite_fx.*"))) - before
+                checks.append(("fsrec path: a failing row → rc 5, and no untraced / leak-detection re-run pass (strace's)",
+                               rc == 5 and not any(".untraced." in x or ".lsan." in x or ".retry." in x for x in after)))
+                # W1181: the kernel skips a recorder run while row fs runs (the stand-in answers ctl.*.skip with an L; the row waits
+                # until the session has published the count), then row fn runs: wrap.sh's fsrec.base is read before fn's cgroup
+                # exists, so only fs loses its stamp — not the whole run
+                w("inputs/fs.txt", "1\n")
+                w("inputs/fn.txt", "1\n")
+                fs_cmd = ('cat inputs/fs.txt >/dev/null && : > "$SUITE_FSREC_REG/ctl.0001.skip" && '
+                          'until [ "$(cat "$SUITE_FSREC_MISS")" = 1 ]; do sleep 0.02; done')
+                w("port_scoping/suites/fx.tsv", "fs\t%s\nfn\tcat inputs/fn.txt >/dev/null\n" % fs_cmd)
+                SUITES["fx"]["jobs"] = 1
+                rc, o = run("--suite", "fx", "--stamps", store, "run")
+                SUITES["fx"]["jobs"] = 2
+                checks.append(("fsrec path: a kernel skip while row fs ran costs fs its stamp (the skip named), row fn after it is "
+                               "stamped — not the whole run (W1181)",
+                               not os.path.exists(row_path("fx", "fs", fs_cmd, store))
+                               and os.path.exists(row_path("fx", "fn", "cat inputs/fn.txt >/dev/null", store))
+                               and re.search(r"NOT STAMPED fs\b.*skipped 1 run", o) is not None))
+            finally:
+                G["recorder_choice"] = saved_rc
+                os.environ.pop("SUITE_FSREC_FAKE_RECORDER", None)
+            # the BLESS's path, nothing patched: `fsrec.py launch` OUTSIDE host_guard.sh (bwrap maps only the user: sudo cannot gain
+            # root inside), this tool INSIDE it adopting the launch's pipe (health() sees it), on this fixture (SUITE_STAMP_TOP)
+            hg = os.path.join(PS, "host_guard.sh")
+            if shutil.which("bwrap"):
+                w("inputs/ga.txt", "1\n")
+                w("port_scoping/suites/luci.tsv", "ga\tcat inputs/ga.txt >/dev/null\n")
+                sg = os.path.join(d, "store_g")
+                r = subprocess.run([sys.executable, os.path.join(PS, "fsrec.py"), "launch", "--", hg, "--log", os.path.join(d, "hg.log"),
+                                    "--", sys.executable, os.path.abspath(__file__), "--suite", "luci", "--stamps", sg, "run"],
+                                   env=dict(os.environ, SUITE_STAMP_TOP=d, SUITE_FSREC_FAKE_RECORDER=fake), capture_output=True,
+                                   text=True, cwd=d)
+                try:
+                    st_g = json.load(open(row_path("luci", "ga", "cat inputs/ga.txt >/dev/null", sg)))
+                except (OSError, ValueError):
+                    st_g = {}
+                checks.append(("fsrec path, as the bless runs it: launch outside host_guard, suite_stamp inside adopts the pipe → "
+                               "recorder fsrec, the row stamped from its events", r.returncode == 0 and "recorder fsrec (the recorder "
+                               "`fsrec.py launch` started" in r.stdout and st_g.get("recorder") == "fsrec"
+                               and any(x[1] == os.path.join(d, "inputs/ga.txt") for x in st_g.get("inputs", []))))
+                if r.returncode != 0 or st_g.get("recorder") != "fsrec":
+                    print("    guarded run rc %d:\n%s" % (r.returncode, (r.stdout + r.stderr)[-1500:]))
+            else:
+                print("  SKIP  fsrec path inside host_guard: no bwrap here")
         # DIRTY: the real store refuses; an experiment's store does not
         w("omci-utils-ng/src/a.c", "v2\n")
         checks.append(("an uncommitted omci-utils-ng change → DIRTY (3) for check and run in the real store",
@@ -1958,6 +2561,8 @@ def selftest():
                 os.environ[k] = v
         SUITES.clear()
         SUITES.update(saved)
+        BUDGET_S.clear()
+        BUDGET_S.update(saved_budget)
         shutil.rmtree(d, ignore_errors=True)
     for n, g in checks:
         print("  %s  %s" % ("PASS" if g else "FAIL", n))

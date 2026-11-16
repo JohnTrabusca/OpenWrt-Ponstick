@@ -147,9 +147,9 @@ static void t_ploam(void)
 	       m.pl[1].count == 2 && m.pl[1].secret && m.pl[1].cred_kind == NGD_CRED_KEY && !memcmp(m.pl[1].cred, key2 + 2, 8),
 	       "ev: Password / Encryption_Key entries kept, marked secret (the latest key fragment)");
 	expect(has(d, "{\"mono_ms\":1000,\"last_ms\":1002,\"count\":3,\"dir\":\"us\",\"id\":2,\"name\":\"Password\","
-		      "\"onu_id\":5,\"redacted\":false,\"secret\":true,\"info\":\"\",\"ident\":null,\"credential\":{\"secret\":true,\"kind\":\"password\","
+		      "\"onu_id\":5,\"secret\":true,\"info\":\"\",\"ident\":null,\"credential\":{\"secret\":true,\"kind\":\"password\","
 		      "\"hex\":\"505743414e4152593432\",\"text\":\"PWCANARY42\"}}"), "ev: Password json: the password kept, marked secret");
-	expect(has(d, "\"name\":\"Encryption_Key\",\"onu_id\":5,\"redacted\":false,\"secret\":true,\"info\":\"key_index=1 fragment=1\",\"ident\":null,"
+	expect(has(d, "\"name\":\"Encryption_Key\",\"onu_id\":5,\"secret\":true,\"info\":\"key_index=1 fragment=1\",\"ident\":null,"
 		      "\"credential\":{\"secret\":true,\"kind\":\"key\",\"hex\":\"deadbeef13579bdf\",\"text\":"),
 	       "ev: Encryption_Key json: the key fragment kept, marked secret");
 	{
@@ -180,22 +180,22 @@ static void t_ploam(void)
 	n = ploam_el(b, NGD_ONU_EV_PLOAM_DS, 3, 0x0e, c_port); ngd_ev_onu(&m, t++, b, n, false);
 	n = ploam_el(b, NGD_ONU_EV_PLOAM_DS, 3, 0x2a, c_rt); ngd_ev_onu(&m, t++, b, n, false);
 	d = render(&m);
-	expect(has(d, "\"name\":\"Upstream_Overhead\",\"onu_id\":255,\"redacted\":false,\"secret\":false,\"info\":\"guard=32 t1=8 t2=4 flags=0x25 preeq=258\",\"ident\":null"),
+	expect(has(d, "\"name\":\"Upstream_Overhead\",\"onu_id\":255,\"secret\":false,\"info\":\"guard=32 t1=8 t2=4 flags=0x25 preeq=258\",\"ident\":null"),
 	       "ev: Upstream_Overhead decoded");
-	expect(has(d, "\"name\":\"Assign_ONU-ID\",\"onu_id\":255,\"redacted\":false,\"secret\":false,\"info\":\"assign=3 target=self\",\"ident\":\"<UNIT-GPON-SERIAL>\""),
+	expect(has(d, "\"name\":\"Assign_ONU-ID\",\"onu_id\":255,\"secret\":false,\"info\":\"assign=3 target=self\",\"ident\":\"<UNIT-GPON-SERIAL>\""),
 	       "ev: Assign_ONU-ID for our own serial: serial in ident");
-	expect(has(d, "\"name\":\"Ranging_Time\",\"onu_id\":3,\"redacted\":false,\"secret\":false,\"info\":\"path=0 eqd=4660\""), "ev: Ranging_Time decoded");
-	expect(has(d, "\"name\":\"Assign_Alloc-ID\",\"onu_id\":3,\"redacted\":false,\"secret\":false,\"info\":\"alloc=1025 type=1\""), "ev: Assign_Alloc-ID decoded");
-	expect(has(d, "\"dir\":\"us\",\"id\":9,\"name\":\"Acknowledge\",\"onu_id\":3,\"redacted\":false,\"secret\":false,\"info\":\"ack=Assign_Alloc-ID\""),
+	expect(has(d, "\"name\":\"Ranging_Time\",\"onu_id\":3,\"secret\":false,\"info\":\"path=0 eqd=4660\""), "ev: Ranging_Time decoded");
+	expect(has(d, "\"name\":\"Assign_Alloc-ID\",\"onu_id\":3,\"secret\":false,\"info\":\"alloc=1025 type=1\""), "ev: Assign_Alloc-ID decoded");
+	expect(has(d, "\"dir\":\"us\",\"id\":9,\"name\":\"Acknowledge\",\"onu_id\":3,\"secret\":false,\"info\":\"ack=Assign_Alloc-ID\""),
 	       "ev: Acknowledge names the acknowledged type only");
-	expect(has(d, "\"name\":\"PON-ID\",\"onu_id\":255,\"redacted\":false,\"secret\":false,\"info\":\"type=0x21 tx_power=300\",\"ident\":\"PON\\\\x5c7\\\\x01\""),
+	expect(has(d, "\"name\":\"PON-ID\",\"onu_id\":255,\"secret\":false,\"info\":\"type=0x21 tx_power=300\",\"ident\":\"PON\\\\x5c7\\\\x01\""),
 	       "ev: PON-ID: text ident escaped");
 	expect(has(d, "\"info\":\"ctrl=disable_one target=other\",\"ident\":null"), "ev: Disable_Serial_Number decoded");
 	expect(!has(d, "ABCD") && !leaks(d, c_dsn + 1, 8), "ev: another ONU's serial is not kept");
 	expect(has(d, "\"info\":\"port=291 enable=1\""), "ev: Configure_Port-ID decoded");
-	expect(has(d, "\"dir\":\"us\",\"id\":1,\"name\":\"Serial_Number_ONU\",\"onu_id\":255,\"redacted\":false,\"secret\":false,\"info\":\"gem=1 power=0\",\"ident\":\"<UNIT-GPON-SERIAL>\""),
+	expect(has(d, "\"dir\":\"us\",\"id\":1,\"name\":\"Serial_Number_ONU\",\"onu_id\":255,\"secret\":false,\"info\":\"gem=1 power=0\",\"ident\":\"<UNIT-GPON-SERIAL>\""),
 	       "ev: Serial_Number_ONU: serial in ident");
-	expect(has(d, "\"id\":42,\"name\":\"unknown\",\"onu_id\":3,\"redacted\":false,\"secret\":false,\"info\":\"\",\"ident\":null"),
+	expect(has(d, "\"id\":42,\"name\":\"unknown\",\"onu_id\":3,\"secret\":false,\"info\":\"\",\"ident\":null"),
 	       "ev: an unknown type keeps no byte");
 	expect(has(d, "\"ploam\":[{\"mono_ms\":19,") , "ev: ploam newest first");
 	/* before our own serial is known, a downstream serial cannot be told apart: not kept */
@@ -505,7 +505,7 @@ static void t_kept(void)
 	d = render(&m);
 	expect(has(d, "\"ploam_kept\":[{\"mono_ms\":27,\"last_ms\":27,\"count\":1,\"dir\":\"us\",\"id\":9,\"name\":\"Acknowledge\",") &&
 	       has(d, "{\"mono_ms\":12,\"last_ms\":12,\"count\":1,\"dir\":\"ds\",\"id\":10,\"name\":\"Assign_Alloc-ID\",\"onu_id\":3,"
-		      "\"redacted\":false,\"secret\":false,\"info\":\"alloc=0 type=0\",\"ident\":null,\"credential\":null}],\"alarms\":") &&
+		      "\"secret\":false,\"info\":\"alloc=0 type=0\",\"ident\":null,\"credential\":null}],\"alarms\":") &&
 	       has(d, "\"lost\":{\"timeline\":0,\"ploam\":52,\"alarms\":0,\"link\":0,\"optic_states\":0,\"ploam_kept\":0}"),
 	       "ev: ploam_kept json: newest first, the ploam shape, lost.ploam_kept");
 	/* r605: O5 -> O6 (LOS: no message), the OLT's Deactivate_ONU-ID, O6 -> O2, then a re-activation burst of 60 entries */

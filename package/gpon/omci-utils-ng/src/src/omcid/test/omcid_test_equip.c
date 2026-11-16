@@ -13,6 +13,7 @@
 #include "omcid_alarm.h"   /* the ARC timer (omcid_alarm_tick / _next_deadline) */
 #include "omcid_qos.h"
 #include "omcid_config.h"   /* the identity omcid sets (TASKS #621) */
+#include "omcid_persona.h"  /* TASKS #735 / #736: the stock ONT's rules and presented readings */
 #include "str/str.h"
 #include <string.h>
 #include <stdio.h>
@@ -1109,6 +1110,68 @@ static void t_eq_ani_g_test(void)
 }
 OMCID_UTEST(t_eq_ani_g_test);
 
+/* TASKS #735: the ANI-G Test the Huawei lines refused (Laz / Micallan r677: result 3 every 5-15 min). The HYPOTHESIS that the
+ * extended message path reads the select byte wrong is REFUTED here: an extended Test with select 7 is accepted like a baseline
+ * one (and the r677 traces hold no extended frame: no " [extended]" record). What differs is the select: a Huawei OLT sends 0x00
+ * too (odi-oss live-bundle 231), and every Huawei stack read runs the self test whatever the select (the library's huawei
+ * quirks: ani_g_test_any_select). Without that quirk (no stack, another maker's, Huawei's own MA5671A = ma5671a_own) stock2's 3
+ * stands. */
+static int ext_test(struct omci_ctx *ctx, struct mib *mib, u16 tci, u8 sel, u8 *rsp, struct omci_msg *r)
+{
+	u8 req[16];
+	int n;
+	set_be16(req, tci);
+	req[2] = (u8)(OMCI_MT_AR | OMCID_MT_TEST);
+	req[3] = OMCI_DEV_EXTENDED;
+	set_be16(req + 4, 263);
+	set_be16(req + 6, 0x8001);
+	set_be16(req + 8, 1);   /* the content length */
+	req[10] = sel;
+	n = msg_handle(ctx, mib, req, 11, rsp, OMCI_FRAME_MAX);
+	return n > 0 ? omci_parse(rsp, (u32)n, r) : -1;
+}
+static void t_mode_anig_select(void)
+{
+	struct omci_ctx ctx;
+	static struct mib mib;
+	static struct cap cap;
+	u8 c[1], rsp[OMCI_FRAME_MAX];
+	struct omci_msg r;
+	eq_setup(&ctx, &mib, &cap, true, 0xa0);
+	ani_g_make(&mib);
+	omcid_test_persona_set(NULL);
+	omcid_test_stack_set(NULL);
+	expect(ext_test(&ctx, &mib, 0x5101, 7, rsp, &r) == 0 && r.extended && r.content_len == 1 &&
+	       r.content[0] == OMCI_MR_OK && H.defer_tci == 0x5101,
+	       "ani-g test extended select 7: accepted and deferred (the extended path reads the select at byte 10)");
+	c[0] = 0;
+	H.defer_tci = 0;
+	xfer(&ctx, &mib, 0x5102, OMCID_MT_TEST, 263, 0x8001, c, 1, rsp, &r);
+	expect(r.content[0] == OMCI_MR_PARAM_ERR && H.defer_tci == 0,
+	       "ani-g test select 0, no stack: stock2's 3 (parameter error), nothing deferred");
+	omcid_test_stack_set(omcid_persona_stack_of("HWTC"));
+	xfer(&ctx, &mib, 0x5103, OMCID_MT_TEST, 263, 0x8001, c, 1, rsp, &r);
+	expect(r.content[0] == OMCI_MR_OK && H.defer_class == 263 && H.defer_tci == 0x5103,
+	       "ani-g test select 0, the Huawei stack: 0 and the self test deferred (the Huawei ONT's answer)");
+	expect(ext_test(&ctx, &mib, 0x5104, 0, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK && H.defer_tci == 0x5104,
+	       "ani-g test extended select 0, the Huawei stack: 0 and deferred");
+	H.defer_tci = 0;
+	xfer(&ctx, &mib, 0x5105, OMCID_MT_TEST, 256, 0, c, 1, rsp, &r);
+	expect(r.content[0] == OMCI_MR_PARAM_ERR && H.defer_tci == 0,
+	       "onu-g test select 0, the Huawei stack: still 3 (the rule is ANI-G's)");
+	omcid_test_persona_set(omcid_persona_find("ma5671a_own"));
+	xfer(&ctx, &mib, 0x5106, OMCID_MT_TEST, 263, 0x8001, c, 1, rsp, &r);
+	expect(r.content[0] == OMCI_MR_PARAM_ERR && H.defer_tci == 0,
+	       "ani-g test select 0, ma5671a_own with an HWTC serial: 3 (Huawei's MA5671A is the Lantiq omcid: the device wins)");
+	omcid_test_persona_set(NULL);
+	omcid_test_stack_set(omcid_persona_stack_of("ZTEG"));
+	xfer(&ctx, &mib, 0x5107, OMCID_MT_TEST, 263, 0x8001, c, 1, rsp, &r);
+	expect(r.content[0] == OMCI_MR_PARAM_ERR, "ani-g test select 0, the ZTE stack (no such rule): 3");
+	omcid_test_stack_set(NULL);
+	eq_done();
+}
+OMCID_UTEST(t_mode_anig_select);
+
 /* ================================================================================ cardholder / circuit pack */
 static void t_eq_circuit_pack(void)
 {
@@ -1360,6 +1423,44 @@ static void t_eq_dyn_pwr_later(void)
 }
 OMCID_UTEST(t_eq_dyn_pwr_later);
 
+/* TASKS #736: under the FGW6 (quirk dyn_pwr_later) ME 336 is the 12-attribute class at 0xA0, a template capability 0x04 is
+ * kept, an OLT's watchful-sleep mode is stored and read back — and the driver is handed mode 0 (user: "store and report the
+ * OLT's power mode, never hand a sleep mode to the driver") */
+static void t_persona_dyn_pwr(void)
+{
+	struct omci_ctx ctx;
+	static struct mib mib;
+	static struct cap cap;
+	u8 img[OMCID_ME_DATA_MAX], c[32], rsp[OMCI_FRAME_MAX];
+	struct omci_msg r;
+	const struct me_class *cls;
+	struct me *d;
+	int err = 0;
+	omcid_test_persona_set(omcid_persona_find("fgw6"));
+	eq_setup(&ctx, &mib, &cap, false, 0xa0);
+	cls = mib_class_lookup(&mib, 336);
+	expect(!omcid_omcc_a4() && cls && cls->nattr == 12 && omcid_model_find(336)->nattr == 12 && omcid_vd_class(336)->nattr == 12,
+	       "336 under the FGW6 at 0xA0: the 12-attribute layout (class, model, validate)");
+	memset(img, 0, sizeof img);
+	img[0] = 0x04;
+	d = mib_me_create_ex(&ctx, &mib, 336, 0, OMCID_MECREATE_ACTIVE, img, &err);
+	expect(d && d->data[0] == 0x04, "336 under the FGW6: the template capability 0x04 (watchful sleep) kept");
+	if (d) {
+		set_be16(c, 0x4000);
+		c[2] = 4;
+		cap.n = 0;
+		xfer(&ctx, &mib, 1, OMCI_ACT_SET, 336, 0, c, 3, rsp, &r);
+		expect(r.content[0] == OMCI_MR_OK && d->data[1] == 4 && cap.n == 1 && cap.ev[0].cmd == 0x80280800u &&
+		       get_be32(cap.ev[0].buf) == 0, "336 under the FGW6: mode 4 stored, the driver handed mode 0");
+		set_be16(c, 0x4000);
+		xfer(&ctx, &mib, 2, OMCI_ACT_GET, 336, 0, c, 2, rsp, &r);
+		expect(r.content[0] == OMCI_MR_OK && r.content[3] == 4, "336 under the FGW6: Get reads the OLT's mode 4 back");
+	}
+	eq_done();
+	omcid_test_persona_set(NULL);
+}
+OMCID_UTEST(t_persona_dyn_pwr);
+
 /* ================================================================================ 287 table contents */
 static void t_eq_selfdesc(void)
 {
@@ -1529,18 +1630,23 @@ static void t_eq_ident(void)
 	p = mib_me_create(&mib, 6, 0x0102, NULL);
 	expect(p && !memcmp(p->data + 10, "ALL-VER       ", 14) && !memcmp(p->data + 24, "ALLV", 4) &&
 	       !memcmp(p->data + 31, "ALL-EQUIPMENT       ", 20), "ident: ME 6 'all' = the rule me6-identity's attrs 4 / 5 / 9");
-	/* the traffic management option: presented, never stored */
+	/* the traffic management option: what the OLT reads (attribute 4) is the configured one; the option the module RUNS stays
+	 * the template's (OMCID-FIX(tm mode own), W1164) */
 	set_be16(c, 0x1000);
 	xfer(&ctx, &mib, 0x50, OMCI_ACT_GET, 256, 0, c, 2, rsp, &r);
 	expect(r.content[0] == OMCI_MR_OK && get_be16(r.content + 1) == 0x1000 && r.content[3] == (u8)id.tm,
 	       "ident: a Get of ONU-G attr 4 answers the configured traffic management option");
-	expect(g->data[26] == tm_stored && omcid_traffic_management_opt(&ctx) == tm_stored,
-	       "ident: the MIB keeps the template's option (omcid's QoS handling reads it)");
+	expect(g->data[26] == (u8)id.tm && omcid_traffic_management_opt(&ctx) == tm_stored &&
+	       omcid_onu_g_traff_mgmt_latched() == tm_stored,
+	       "ident: ONU-G attr 4 holds the configured option; the module runs the template's (omcid's QoS handling reads it)");
 	omcid_me_data_read(&ctx, &mib, g, data);
 	expect(data[26] == (u8)id.tm, "ident: the pipe's whole-ME read presents it too");
 	id.tm = -1;
+	mib_init(&mib);
+	g = mib_me_find(&mib, 256, 0);
 	xfer(&ctx, &mib, 0x51, OMCI_ACT_GET, 256, 0, c, 2, rsp, &r);
-	expect(r.content[0] == OMCI_MR_OK && r.content[3] == tm_stored, "ident: tm -1 -> the template's option");
+	expect(r.content[0] == OMCI_MR_OK && r.content[3] == tm_stored && omcid_traffic_management_opt(&ctx) == tm_stored,
+	       "ident: tm -1 -> the template's option (a MIB build: the re-registration a tm_option change makes)");
 	/* refused / absent -> the EEPROM, as stock2 */
 	id.vendor_src = OMCID_ID_REFUSED;
 	id.equip_src = OMCID_ID_EEPROM;

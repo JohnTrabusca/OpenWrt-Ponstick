@@ -24,7 +24,7 @@
 #include "omcid_qos.h"     /* omcid_omcc_mask(ctx): the one OMCC bit (ctx->omcc_mask) */
 #include "omcid_table.h"   /* struct omci_tbl_class: a class's table attributes and its staged-data update */
 #include "omcid_equip.h"   /* omcid_equip_volatile_read: the equipment classes' get handlers */
-#include "omcid_uni.h"     /* omcid_uni_refresh: the UNI classes' get handlers */
+#include "omcid_uni.h"     /* omcid_uni_refresh_me: the UNI classes' get handlers */
 #include "omcid_alarm.h"   /* omcid_notify_format_reset: the ONE notification-format latch (ctx+4420) */
 #include "omcid_ubusapi.h" /* TASKS #632 N1.0: the generation pair (omcid_mib_built / omcid_mib_touch) and the ME origin */
 #include "omcid_pool.h"     /* W874: the nodes and upload entries past the static parts */
@@ -138,24 +138,29 @@ void mib_free(struct mib *m)
 	mibx_release(m);
 }
 
+/* the lowest free node, as a scan from 0 finds it: m->pool_free_lo holds "every static node below it is used" (0 after the
+ * build's memset; pool_free lowers it, a take raises it), so the scan starts there (W1218, W1215 P6 — a MIB build was n²/2
+ * node visits). A taken node is "allocated, not linked" (MIB_NODE_UNLINKED) until me_link gives it its place. */
 static int pool_alloc(struct mib *m)
 {
 	struct mibx *x;
 	struct mib_node *e;
 	u32 i;
-	for (i = 0; i < OMCID_MIB_POOL; i++)
+	for (i = m->pool_free_lo; i < OMCID_MIB_POOL; i++)
 		if (!m->pool[i].used) {
 			m->pool[i].used = true;
-			m->pool[i].next = -1;
+			m->pool[i].next = MIB_NODE_UNLINKED;
+			m->pool_free_lo = i + 1u;
 			return (int)i;
 		}
+	m->pool_free_lo = OMCID_MIB_POOL;
 	x = mibx(m, true);
 	if (!x || !(e = omcid_pool_take(&x->nodes, &i))) {   /* OMCID-FIX(mib nodes under the memory floor) */
 		mibx_tidy(x);
 		return -1;
 	}
 	e->used = true;
-	e->next = -1;
+	e->next = MIB_NODE_UNLINKED;
 	return (int)(OMCID_MIB_POOL + i);
 }
 
@@ -165,6 +170,8 @@ static int pool_alloc(struct mib *m)
 static void pool_free(struct mib *m, int n)
 {
 	nd(m, n)->used = false;
+	if ((u32)n < m->pool_free_lo)
+		m->pool_free_lo = (u32)n;
 }
 
 /* the grown node chunks no ME uses given back (after a destroy) */
@@ -177,11 +184,21 @@ static void pool_trim(struct mib *m)
 	mibx_tidy(x);
 }
 
+/* classes[] is sorted by class id with no duplicate (mib_register_class, its only writer, inserts in order and keeps the first
+ * registration): a binary search, as omcid_model_find (W1218, W1215 P2) */
 static struct mib_class *class_slot(struct mib *m, u16 class_id)
 {
-	for (u32 i = 0; i < m->nclass; i++)
-		if (m->classes[i].class_id == class_id)
-			return &m->classes[i];
+	u32 lo = 0, hi = m->nclass;
+	while (lo < hi) {
+		u32 mid = (lo + hi) / 2u;
+		u16 c = m->classes[mid].class_id;
+		if (c == class_id)
+			return &m->classes[mid];
+		if (c < class_id)
+			lo = mid + 1u;
+		else
+			hi = mid;
+	}
 	return NULL;
 }
 
@@ -371,11 +388,22 @@ enum omci_result mib_me_discard(struct mib *m, u16 class_id, u16 instance)
 	return OMCI_MR_UNKNOWN_ME_INST;
 }
 
+/* the first instance of the class above prev's (prev NULL: the first one). W1218 (W1215 P3): when prev is a live node LINKED in
+ * this class's list, that is its successor — one step instead of a walk from the head (a class walk was n²/2 node visits).
+ * Anything else keeps the walk from the head, the answer it always gave: prev deleted inside the caller's loop (its node free,
+ * or taken again by a create not yet linked — MIB_NODE_UNLINKED), a node of another class, or a struct me outside this MIB.
+ * A live linked node of the class has, in the sorted list, exactly the instances above its own after it. */
 struct me *mib_me_next(struct mib *m, u16 class_id, const struct me *prev)
 {
 	struct mib_class *c = class_slot(m, class_id);
+	int at;
 	if (!c)
 		return NULL;
+	at = mib_me_node(m, prev);
+	if (at >= 0 && nd(m, at)->me.class_id == class_id && nd(m, at)->next != MIB_NODE_UNLINKED) {
+		int n = nd(m, at)->next;
+		return n >= 0 ? &nd(m, n)->me : NULL;
+	}
 	for (int n = c->head; n >= 0; n = nd(m, n)->next)
 		if (!prev || nd(m, n)->me.instance > prev->instance)
 			return &nd(m, n)->me;   /* the list is sorted by instance: the first one past prev */
@@ -539,9 +567,9 @@ u32 omcid_get_read_count(const struct me *me, u16 mask, bool extended)
  * attribute an OMCID-FIX below opens for the OLT answered -14 "not_valid" there (sudo r677: `get me:310.257.6` -14 on the
  * rows his OLT had set). An attribute the model does not carry is valid (stock2's record has no mask for it).
  * Stock2's own rule is the OMCC mask (mib_create @0x40c91e); the exceptions are ours: */
-bool omcid_attr_valid(const struct omci_ctx *ctx, u16 class_id, u8 n)
+static bool attr_valid_in(const struct omci_ctx *ctx, const struct omcid_model_class *mc, u16 class_id, u8 n)
 {
-	const struct omcid_model_attr *ma = omcid_model_attr(omcid_model_find(class_id), n);
+	const struct omcid_model_attr *ma = omcid_model_attr(mc, n);
 	if (!ma || (ma->omcc_mask & omcid_omcc_mask(ctx)))
 		return true;
 	/* ONU-G attributes 10-12 valid at every OMCC version — OMCID-FIX(onu-g logical at any omcc), omcid_me_equip.c (Get /
@@ -561,14 +589,22 @@ bool omcid_attr_valid(const struct omci_ctx *ctx, u16 class_id, u8 n)
 	return false;
 }
 
-/* every attribute the class has that is valid at the MIB's OMCC version (omcid_attr_valid) */
+bool omcid_attr_valid(const struct omci_ctx *ctx, u16 class_id, u8 n)
+{
+	return attr_valid_in(ctx, omcid_model_find(class_id), class_id, n);
+}
+
+/* every attribute the class has that is valid at the MIB's OMCC version (omcid_attr_valid); the model class looked up once
+ * (W1218, W1215 P4 — it was once per attribute; the lookup's answer does not change inside the loop) */
 u16 omcid_me_valid_mask(const struct mib *mib, const struct me_class *cls)
 {
+	const struct omcid_model_class *mc;
 	u16 mask = 0;
 	if (!cls)
 		return 0;
+	mc = omcid_model_find(cls->class_id);
 	for (u8 i = 0; i < cls->nattr; i++)
-		if (omcid_attr_valid(mib->ctx, cls->class_id, cls->attrs[i].number))
+		if (attr_valid_in(mib->ctx, mc, cls->class_id, cls->attrs[i].number))
 			mask |= (u16)(0x8000u >> (cls->attrs[i].number - 1));
 	return mask;
 }
@@ -936,6 +972,7 @@ static int me_copy(struct omci_ctx *ctx, struct mib *m, const struct me *me, u32
 {
 	const struct me_class *cls = me->cls;
 	const struct omcid_model_class *mc = omcid_model_find(me->class_id);
+	const struct omcid_lib_class *oem = omcid_persona_class_fact(me->class_id);
 	u8 data[OMCID_ME_DATA_MAX];
 	int cur = -1;
 	u32 sum = 0;
@@ -962,8 +999,10 @@ static int me_copy(struct omci_ctx *ctx, struct mib *m, const struct me *me, u32
 			continue;
 		if (!(prop & OMCID_AP_RD))
 			continue;
-		if (!(omask & omcid_omcc_mask(m->ctx)))
-			continue;
+		if (!(omask & omcid_omcc_mask(m->ctx)) && !(oem && (oem->present & omci_attr_bit(n))))
+			continue;   /* (TASKS #748: unless the stock ONT uploads it at this version - the G-010G-R's ONU-G 10-12) */
+		if (oem && (oem->absent & omci_attr_bit(n)))
+			continue;   /* TASKS #736: an attribute the stock ONT's class lacks (the FGW6's ONU2-G 14) */
 		if (cls->tbl && (cls->tbl->tbl_mask & omci_attr_bit(n)))
 			continue;   /* a table attribute (the VLAN group's tbl_mask; the model's TABLE bit is tested above) */
 		if (sum + at->size <= OMCID_MIB_COPY_VALUES) {

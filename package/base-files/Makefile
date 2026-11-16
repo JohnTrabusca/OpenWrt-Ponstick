@@ -9,6 +9,7 @@
 include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/kernel.mk
 include $(INCLUDE_DIR)/version.mk
+PETERPON_LABEL ?= dev
 include $(INCLUDE_DIR)/feeds.mk
 
 PKG_NAME:=base-files
@@ -193,6 +194,11 @@ define Package/base-files/install
 		$(1)/etc/openwrt_release \
 		$(1)/etc/openwrt_version \
 		$(1)/usr/lib/os-release
+	# #CLONE-DELTA(release description) — Peter-Pon (TASKS #742, the user 2026-11-07): the release DESCRIPTION names the firmware — what the stock System card's
+	# Firmware Version, `ubus call system board` and the other-slot inspector show. ID, release, revision, feeds and image file
+	# names stay OpenWrt's (bless.sh exports PETERPON_LABEL; any other build says "dev").
+	$(SED) "s#^DISTRIB_DESCRIPTION='\(.*\)'#DISTRIB_DESCRIPTION='Peter-Pon $(PETERPON_LABEL) (\1)'#" $(1)/etc/openwrt_release
+	$(SED) 's#^PRETTY_NAME="\(.*\)"#PRETTY_NAME="Peter-Pon $(PETERPON_LABEL) (\1)"#' $(1)/usr/lib/os-release
 
 
 	$(SED) "s#%PATH%#$(TARGET_INIT_PATH)#g" \

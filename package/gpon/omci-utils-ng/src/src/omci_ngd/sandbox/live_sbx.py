@@ -33,7 +33,8 @@ retired files held, answered by the method (see "W900" below) — and a page's h
                sample by sample, the SLOW sample = the last value; then an older driver (no new line, no gtc_alarm) and an EMPTY
                gtc_alarm (GTC not mapped): every new id null, never 0
   lv_tcg       W659 §6: /proc/driver/onu/tcont_grant (W653 §6.1's exact format) in live_slow's tcont_grant — a fibre-like read
-               (two data Alloc-IDs + the OMCC), the bench's all-zero read, a torn-heavy read, an absent file (null); then a SLOW read
+               (two data Alloc-IDs + the OMCC; the SStart / SStop range on one, W1179), the bench's all-zero read, a torn-heavy
+               read, the driver's widest file (24 records, > 4 KiB), an absent file (null); then a SLOW read
                (a FIFO whose writer holds the read 600 ms, as the driver's 64 sleeps do): FAST samples stay 1 s apart and an ONU
                FIFO element sent DURING the blocked read is drained within the guardian's grace — the worker thread, not the loop,
                blocks
@@ -56,6 +57,22 @@ LIMITS: qemu-user on the host kernel: this proves the daemon's logic, files and 
 real ioctls (the bench does that). The latency numbers are qemu's (a relative comparison, not the 34Kc's).
 """
 import argparse, json, os, random, re, shutil, signal, socket, struct, subprocess, sys, threading, time
+
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -109,14 +126,23 @@ def tcg_text(recs, samples=64, torn=0, invalid=0, repeat=0, changed=0, used=None
     out = ["samples=%d" % samples, "window_ns=%d" % window_ns, "entries_nonzero=%d" % nonzero, "entries_torn=%d" % torn,
            "entries_invalid=%d" % invalid, "entries_repeat=%d" % repeat, "ids_dropped=0", "tcont_used=0x%08x" % used,
            "tcont_changed=%d" % changed, "ids=%d" % len(recs)]
-    for alloc, slot, omcc, hits, nbytes, idx, flags in recs:
-        out.append("alloc=%d slot=%d omcc=%d hits=%d bytes=%d bytes_per_s=%d idx_mask=0x%08x flags_or=0x%03x"
-                   % (alloc, slot, omcc, hits, nbytes, nbytes * 125, idx, flags))
+    for r in recs:                                    # an 8th element = the SStart / SStop range (patch 999zzzzzzzzzzzzz4, W1179)
+        alloc, slot, omcc, hits, nbytes, idx, flags = r[:7]
+        line = ("alloc=%d slot=%d omcc=%d hits=%d bytes=%d bytes_per_s=%d idx_mask=0x%08x flags_or=0x%03x"
+                % (alloc, slot, omcc, hits, nbytes, nbytes * 125, idx, flags))
+        if len(r) > 7:
+            line += " sstart_min=%d sstart_max=%d sstop_min=%d sstop_max=%d" % r[7]
+        out.append(line)
     return "\n".join(out) + "\n"
 
 
-TCG_FIBRE = tcg_text([(1024, 0, 0, 64, 61440, 1, 0x40), (1025, 1, 0, 32, 6400, 2, 0x40), (12, 31, 1, 64, 1280, 1 << 31, 0xc0)],
-                     repeat=3)
+# 1024 as a W1179 driver prints it (the range), 1025 and the OMCC as an older one does (none)
+TCG_FIBRE = tcg_text([(1024, 0, 0, 64, 61440, 1, 0x40, (16, 40, 975, 999)), (1025, 1, 0, 32, 6400, 2, 0x40),
+                      (12, 31, 1, 64, 1280, 1 << 31, 0xc0)], repeat=3)
+# W1179: 24 records at their widest — the driver's worst case is 4,384 bytes, more than the 4 KiB the reader once took
+TCG_WIDE = tcg_text([(4072 + i, 32, 0, 2048, 39813120, 0xffffffff, 0xfff, (19439, 19439, 19439, 19439)) for i in range(24)],
+                    used=0, window_ns=18446744073709551615)
+assert len(TCG_WIDE) > 4096
 TCG_BENCH = tcg_text([(255, 31, 1, 0, 0, 0, 0)], window_ns=70000000)
 TCG_TORN = tcg_text([(1024, 0, 0, 20, 20000, 1, 0x40), (777, 32, 0, 5, 500, 2, 0xfff)], torn=1500, invalid=7, repeat=30, changed=1,
                     used=0x80000001)
@@ -1168,8 +1194,16 @@ def scen_restart(top, binary, keep):
     t.start()
     ok = E.wait_for(lambda: os.path.exists(t.p(BIN)) and bin_read(t)[2] >= 2, 2 * SLOW_MS / 1000 + 4)
     check("live.slow_collects", ok, os.listdir(t.p("var/run/omci-ng")))
+    # W1184: the GTC error totals since boot — the fake gtctcg counts 2 corrected HEC errors a second from the fake device's
+    # start: the total is the register (the first read is the since-boot count), the other counters 0, the state file written
+    g0 = sec(t, SLOW, "live_slow").get("gtc_totals") or {}
+    st0 = open(t.p("var/run/omci-ng/live_gtc.state")).read() if os.path.exists(t.p("var/run/omci-ng/live_gtc.state")) else ""
+    check("live.gtot_counts", g0.get("hec_corrected", 0) >= 2 and g0.get("bip") == 0 and g0.get("fec_uncorrectable_codewords") == 0
+          and g0.get("reads", 0) >= 2 and g0.get("restored") is False and st0.startswith("gtc_totals 1 "), (g0, st0))
     t.stop(close_devs=False)                              # the fake devices accept the next daemon's handles
     _, ncol, n, seq, times = bin_read(t)
+    st1 = open(t.p("var/run/omci-ng/live_gtc.state")).read() if os.path.exists(t.p("var/run/omci-ng/live_gtc.state")) else ""
+    hec1 = int(st1.split()[-5]) if st1.count(" ") >= 17 else -1      # the last hec_corrected total the stopped daemon counted
     t.start()
     ok = E.wait_for(lambda: "SLOW history restored (%d samples, seq %d)" % (n, seq) in t.logtext(), 5.0)
     mine = lambda: (doc(t, INDEX) or {}).get("pid") == t.proc.pid
@@ -1177,6 +1211,10 @@ def scen_restart(top, binary, keep):
     after = sec(t, SLOW, "live_slow")
     check("live.slow_restored", ok and ok2 and after.get("t", [])[:n] == times and after.get("seq", 0) >= seq,
           (seq, after.get("seq"), times, after.get("t")))
+    g1 = after.get("gtc_totals") or {}
+    check("live.gtot_carried_over", "GTC error totals carried over" in t.logtext() and g1.get("restored") is True and
+          hec1 >= 2 and g1.get("hec_corrected", -1) >= hec1 and g1.get("since_ms") == g0.get("since_ms"),
+          (hec1, g0, g1, t.logtext()[-300:]))
     check("live.fast_empty_after_restart", sec(t, TAIL).get("seq", 99) <= 2, sec(t, TAIL).get("seq"))
     # another boot's file (its samples later than this uptime) is not restored
     t.stop(close_devs=False)
@@ -1445,6 +1483,10 @@ def scen_tcg(top, binary, keep):
           g.get("tcont_changed") is False and g.get("entries_repeat") == 3 and sorted(al) == [12, 1024, 1025] and
           al[1024]["slot"] == 0 and al[1024]["share_pm"] == 1000 and al[1024]["kbps"] == 61440 and al[1025]["share_pm"] == 500 and
           al[1025]["kbps"] == 6400 and al[12]["omcc"] is True and al[12]["slot"] == 31 and g.get("sum_kbps") == 69120, g)
+    # W1179: the driver's SStart / SStop range where it printed one, null where it did not (an older driver's line)
+    rng = ("sstart_min", "sstart_max", "sstop_min", "sstop_max")
+    check("live.tcg_range", 1024 in al and 1025 in al and [al[1024].get(k) for k in rng] == [16, 40, 975, 999] and
+          all(k in al[1025] and al[1025][k] is None for k in rng), {a: [al[a].get(k, "missing") for k in rng] for a in al})
     # the read ENDED strictly before the SLOW sample it is shown with (W900: the `live` method renders the CURRENT grant at the
     # call, after the loop collected a read requested AT the tick — the mutant tcg_requested_at_the_tick then shows t_ms == the
     # sample's; the file written at the tick could not have held that read yet)
@@ -1466,6 +1508,11 @@ def scen_tcg(top, binary, keep):
     al = {a["alloc"]: a for a in g.get("allocs", [])}
     check("live.tcg_torn", g.get("entries_torn") == 1500 and g.get("entries_invalid") == 7 and g.get("tcont_changed") is True and
           777 in al and al[777]["slot"] is None, g)
+    put(t, TG, TCG_WIDE)
+    g = slow_after(mono()).get("tcont_grant") or {}
+    al = {a["alloc"]: a for a in g.get("allocs", [])}
+    check("live.tcg_wide_file", len(al) == 24 and 4095 in al and al[4095].get("sstop_max") == 19439 and
+          al[4095].get("hits") == 2048, "%d bytes put: %s" % (len(TCG_WIDE), str(g)[:200] if g else "null"))
     os.unlink(t.p(TG))
     sl = slow_after(mono())
     check("live.tcg_absent_null", "tcont_grant" in sl and sl["tcont_grant"] is None, sl.get("tcont_grant", "missing"))
@@ -2034,7 +2081,7 @@ def rpcd_run(t, steps, with_diag=False):
     plan = {"plugin": os.path.join(w, "luci.gpon"), "steps": steps, "root": t.d,
             "diagnose": os.path.realpath(DIAGNOSE) if with_diag else None}
     open(os.path.join(w, "plan.json"), "w").write(json.dumps(plan))
-    env = {"QEMU_LD_PREFIX": E.U.IMAGE_ROOT, "QEMU_CPU": "34Kf", "PATH": "/usr/bin:/bin"}
+    env = {"QEMU_LD_PREFIX": E.U.IMAGE_ROOT, "QEMU_CPU": "34Kf", "PATH": "/usr/bin:/bin", **qemu_target.env(E.U.IMAGE_ROOT)}
     stop = threading.Event()
 
     def uptime():                                  # the assistant's now (its root's proc/uptime) = the daemon's clock

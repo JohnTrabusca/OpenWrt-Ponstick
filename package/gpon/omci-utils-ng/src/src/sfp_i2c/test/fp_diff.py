@@ -50,6 +50,22 @@ Exit 0 iff no EXACT mismatch, no rule broken and the LEDGER equal to the file. A
 (exit 2), never a pass. (TASKS #617 retired the host build of "ours" — sfp_sf.c / sfp_fp.c for x86 — with the code it tested.)
 """
 import argparse, os, random, struct, subprocess, sys
+
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
 from decimal import Decimal, getcontext
 from fractions import Fraction
 
@@ -263,22 +279,22 @@ def main():
         else: v = repr(struct.unpack(">d", struct.pack(">Q", gen64(r)))[0])
         add(["strtod " + v], "rand")
     env = dict(os.environ)
-    oracle = run([a.qemu, "-L", a.stock2, a.oracle], L, env)
+    oracle = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), L, env)
     if len(oracle) != len(L):
         print("fp_diff: BROKEN PROBE — oracle answered %d of %d lines" % (len(oracle), len(L))); return 2
     # stage 2: the dBm values exactly as stock computes them, taken from the ORACLE's own log10 results
     logs = oracle[base:base + 65536]
     stage2 = ["dmul %s 4024000000000000" % lg for lg in logs]
-    prod = run([a.qemu, "-L", a.stock2, a.oracle], stage2)
+    prod = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), stage2)
     stage3 = ["d2f %s" % p for p in prod]
-    fl = run([a.qemu, "-L", a.stock2, a.oracle], stage3)
+    fl = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), stage3)
     stage4 = ["f2d %s" % f for f in fl]
-    dd = run([a.qemu, "-L", a.stock2, a.oracle], stage4)
+    dd = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), stage4)
     add(stage2 + stage3 + stage4, "dbm")
     i_d = len(L)                               # the oracle's "%.2f" of word u's dBm is line i_d + u
     add(["fmt 2 %s" % d for d in dd], "dbm")
     add(["fmt 3 %016x" % d_of_f(gen32(r)) for _ in range(n)], "rand")
-    oracle += prod + fl + dd + run([a.qemu, "-L", a.stock2, a.oracle], L[i_d:])
+    oracle += prod + fl + dd + run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), L[i_d:])
     if len(oracle) != len(L):
         print("fp_diff: BROKEN PROBE — the oracle's dBm stages answered %d of %d lines" % (len(oracle), len(L))); return 2
     # [slope] the daemon's start line as stock computes it, from the env STRING: (float)strtod(s) -> (double) -> "%f" —
@@ -287,10 +303,10 @@ def main():
     slopes = [q[len("strtod "):] for q, dom in zip(L, D) if dom == "env"]
     slopes += ["%s%d.%0*d" % (r.choice(["", "", "-"]), r.randrange(0, 301), k, r.randrange(0, 10 ** k))
                for k in (r.randrange(1, 8) for _ in range(n // 2))]
-    s1 = run([a.qemu, "-L", a.stock2, a.oracle], ["strtod " + v for v in slopes])
-    s2 = run([a.qemu, "-L", a.stock2, a.oracle], ["d2f %s" % x.split(" ")[0] for x in s1])
-    s3 = run([a.qemu, "-L", a.stock2, a.oracle], ["f2d %s" % x for x in s2])
-    s4 = run([a.qemu, "-L", a.stock2, a.oracle], ["fmt 3 %s" % x for x in s3])
+    s1 = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), ["strtod " + v for v in slopes])
+    s2 = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), ["d2f %s" % x.split(" ")[0] for x in s1])
+    s3 = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), ["f2d %s" % x for x in s2])
+    s4 = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), ["fmt 3 %s" % x for x in s3])
     if not (len(s1) == len(s2) == len(s3) == len(s4) == len(slopes)):
         print("fp_diff: BROKEN PROBE — the oracle's slope stages answered %d/%d/%d/%d of %d lines"
               % (len(s1), len(s2), len(s3), len(s4), len(slopes))); return 2
@@ -311,7 +327,7 @@ def main():
         for dst, op, s1, s2 in prog:
             lines = ["%s %s%s" % (op, s1[1:] if s1[0] == "#" else rg[s1],
                                   "" if s2 is None else " " + (s2[1:] if s2[0] == "#" else rg[s2])) for rg in regs]
-            out = run([a.qemu, "-L", a.stock2, a.oracle], lines)
+            out = run(([a.qemu, "-L", a.stock2] + qemu_target.args(a.stock2) + [a.oracle]), lines)
             if len(out) != len(lines):
                 return None
             for rg, o in zip(regs, out):

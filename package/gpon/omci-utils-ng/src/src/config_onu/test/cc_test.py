@@ -721,7 +721,7 @@ MUTANTS = [
      "\t\tif (co_uci_get(\"gpon.ploam.nPassword\", g_cfgpw, sizeof g_cfgpw) != 0) g_cfgpw[0] = 0;", "e2e:vendor_default_config"),
     ("env_unreadable_overwrites", "co_cred_sys.c", "\tif (!co_env_readable()) {", "\tif (0) {", "e2e:env_unreadable"),
     # W876: the LOID pair read from the env only again (omcid registers with the configured texts — D37)
-    ("loid_env_only", "co_cred_sys.c", "if (co_uci_get_raw(OMNG_LOID_KEY(i), g_cfgraw, sizeof g_cfgraw) == 0)", "if (0)",
+    ("loid_env_only", "co_cred_sys.c", "if (co_uci_get(OMNG_LOID_KEY(i), g_cfgraw, sizeof g_cfgraw) == 0)", "if (0)",
      "e2e:loid_configured"),
     # the configured text taken whatever omcid does with it (blank / a byte >= 0x80: omcid reads the env)
     ("loid_config_unconditional", "co_cred_sys.c", "\t\tif (src == OMNG_LOID_CONFIG) {", "\t\tif (src != OMNG_LOID_ENV) {",

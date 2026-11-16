@@ -25,6 +25,22 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tools"))
 import qh_sbx as QS  # noqa: E402
 import test_slots  # noqa: E402  (#512: the machine-wide case pool)
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
+
 ONE_MARK = "QH_RPC_ONE "
 
 MARK = ("// QOS-HW-BEGIN", "// QOS-HW-END")
@@ -84,7 +100,7 @@ def ucode_run(a, plugin_src, work, name, steps, wrapper_body, svcmap=None):
     script = os.path.join(d, "t.uc")
     open(script, "w").write("'use strict';\nconst PLUGIN = %s;\nconst STEPS = %s;\n%s" % (json.dumps(pp), json.dumps(steps), UC))
     env = dict(os.environ, QEMU_CPU=os.environ.get("QEMU_CPU", "34Kf"))
-    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root, os.path.join(a.root, "usr/bin/ucode"), "-L",
+    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root] + qemu_target.args(a.root) + [os.path.join(a.root, "usr/bin/ucode"), "-L",
                         os.path.join(a.root, "usr/lib/ucode"), script], capture_output=True, text=True, timeout=300, env=env)
     try:
         res = json.loads(p.stdout.strip().splitlines()[-1])

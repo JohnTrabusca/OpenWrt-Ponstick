@@ -69,24 +69,32 @@ CRED_CHANGE = {"schema": "omci-ng/1", "tool": "cred_change", "version": "omci-ut
 # bytes personal (only with consent); a document as omcid_cfg_render renders it (the test-omcid-json fixture's shape, shortened)
 OMCID_DOC = {"schema": "omci-ng/1", "tool": "omcid", "version": "omci-utils-ng omcid 1", "pid": 1712,
              "omcid": {"version": 1, "config": "uci",
-                       "mib": {"template": "data_1v_8q.ini", "path": "/etc/mibs/data_1v_8q.ini", "source": "auto", "env": None,
-                               "uci": None, "uni_type": "veip", "veip_layout": "prx126",
-                               "transforms": ["identity", "veip_prx126", "pon_slot"], "slot": 14, "slot_ignored": False,
+                       "mib": {"template": "data_1v_8q.ini", "path": "/etc/mibs/data_1v_8q.ini", "source": "auto",
+                               "transforms": ["identity", "veip_prx126", "pon_slot"],
                                "loaded": True, "mes": 112, "error": None, "builds": 1,
                                "edits": {"moved": [{"class": 11, "from": 257, "to": 3585}],
                                          "values": [{"class": 329, "instance": 3585, "attr": 4, "hex": "ffff"}],
                                          "identity": [{"class": 256, "instance": 0, "attr": 1, "hex": "51575859"}],
                                          "truncated": False}},
                        "omcc_version": {"value": 160, "source": "default"},
-                       "iop_mask": {"value": 32, "source": "env", "env": "0x20", "uci": "0x10"},
+                       "iop_mask": {"value": 32, "source": "uci", "uci": "0x20"},
                        "lct": {"port": 1, "device": "lct0", "source": "uci"},
                        "log": {"level": 3, "level_source": "default", "target": "/tmp/log/omcid_debug", "target_source": "default"},
                        "identity": {"vendor_id": "QWXY", "ont_version": "ZQ619VERSION", "equipment_id": "ZQ619EQUIPMENT",
-                                    "cp_hw_ver_sync": False,
-                                    "presented": {"vendor_id": "51575859", "equipment_id": None, "ont_version": None,
-                                                  "tm_option": None, "sw_version": [None, None],
-                                                  "logical": [D38_LOID.encode().hex() + "00" * (24 - len(D38_LOID)),
-                                                              D38_LPWD.encode().hex() + "00" * (12 - len(D38_LPWD))]}}},
+                                    "presented": {"logical": [D38_LOID.encode().hex() + "00" * (24 - len(D38_LOID)),
+                                                              D38_LPWD.encode().hex() + "00" * (12 - len(D38_LPWD))]}},
+                       # W1189 (the profile in force, version 2): a label row and a label change carry their class themselves
+                       # (`own`: personal — only with consent), a model row is kept in both modes
+                       "persona": {"v": 2, "model_key": "00112233445566ff",
+                                   "presented": [{"id": "vendor_id", "class": "personal", "pclass": "label", "me": "256.1",
+                                                  "value": "QWXY", "hex": "51575859", "from": "owner", "base": None,
+                                                  "uci": "gpon.onu.vendor_id", "runs": None},
+                                                 {"id": "omcc", "class": "diagnostic", "pclass": "model", "me": "257.2",
+                                                  "value": "160", "hex": "a0", "from": "module", "base": None,
+                                                  "uci": "gpon.onu.omcc_version", "runs": None}],
+                                   "changes": [{"uci": "gpon.onu.equipment_id", "class": "personal", "value": "ZQ619EQUIPMENT",
+                                                "field": "equipment_id", "state": "applied", "why": None}],
+                                   "changes_n": 1, "changes_more": 0}},
              "uptime_s": 3, "updated_s": 42}
 
 
@@ -195,6 +203,14 @@ def check(r, a, exe, label=''):
                  OMCID_DOC['omcid']['mib']['edits']['moved'] and om.get('iop_mask') == OMCID_DOC['omcid']['iop_mask'],
                  '%s: omcid.json (%s) keeps the template, the moved ids and the IOP mask (TASKS #619)' % (tag, mode),
                  txt[txt.find('omcid.json'):][:300])
+            pp = (om.get('persona') or {}).get('presented') or [{}, {}]
+            pc = ((om.get('persona') or {}).get('changes') or [{}])[0]
+            r.ok(len(pp) == 2 and pp[1].get('value') == '160' and pp[1].get('hex') == 'a0' and pp[0].get('id') == 'vendor_id' and
+                 pp[0].get('from') == 'owner' and (pp[0].get('value') == 'QWXY') == consent and
+                 (pp[0].get('hex') == '51575859') == consent and pc.get('state') == 'applied' and
+                 (pc.get('value') == 'ZQ619EQUIPMENT') == consent and om.get('persona', {}).get('model_key') == '00112233445566ff',
+                 '%s: omcid.json (%s): the profile keeps a model row whole and a label row\'s structure; its label values %s '
+                 '(W1189)' % (tag, mode, 'kept' if consent else 'dropped'), str(om.get('persona'))[:400])
             r.ok((consent and all(v in txt for v in ids)) or (not consent and not [v for v in ids if v in txt]),
                  '%s: omcid.json identity texts / bytes %s (TASKS #619)' % (tag, 'kept' if consent else 'dropped'),
                  [v for v in ids if (v in txt) != consent])

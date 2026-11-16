@@ -10,6 +10,7 @@
 #define OMCID_TEST_H
 #include "omcid.h"
 #include "base/base.h"
+#include "omcid_library.h"   /* omcid_test_lib_load's reader / lister types */
 #include <sys/socket.h>
 
 #if defined(__mips__)
@@ -66,13 +67,37 @@ void d1pm_content(u8 *c, u16 tp_ptr, const u16 itp[8], u8 unmarked, u8 dflt, u8 
  * MIB built as the harness's daemon builds it; req = one command-pipe request, the reply returned */
 bool omcid_test_cli_env(const char *tmpl);
 bool omcid_test_cli_env_text(const char *text, u32 len, u32 omcc);   /* TASKS #687: a template TEXT (a persona's) */
-/* W1091: THE persona library as it ships (src/presets/personas.json + persona/, read through the loader the daemon runs — the
- * build's validator), current before any test; OMCID_TEST_LIBRARY_DIR overrides the directory. The file reader the tests hand
- * the loader (the daemon's io_read_file contract) and the shipped library's text (for an overlay test's parse) */
+bool omcid_test_cli_env_omcc(const char *tmpl, u32 omcc);            /* TASKS #736: a fixture template at another OMCC */
+/* W1091: THE persona library as it ships (build/personas.json — `make library`: the fragments of src/presets/ merged, format
+ * 3 — and the templates of src/presets/persona/, read through the loader the daemon runs: the build's validator), current
+ * before any test; OMCID_TEST_LIBRARY names another file, OMCID_TEST_TEMPLATES another template directory (with its final
+ * /). The file reader the tests hand the loader (the daemon's io_read_file contract) */
 struct omcid_library;
+struct omcid_persona;
+struct omcid_rb_ops;
+/* W1189 (omcid_profile.h): THE PROFILE IN FORCE of a test that names a device and / or a stack directly — the profile the two
+ * give with no owner's change (omcid_profile_of, the device as the identity chooses it: its held facts stay held), set as the
+ * running one. Each call keeps the other half; (NULL, NULL) = the module's own answers (the default policy) */
+void omcid_test_persona_set(const struct omcid_persona *d);
+void omcid_test_stack_set(const struct omcid_persona *s);
+/* ... with the owner's rows of one option over them (kind = enum omng_prow_kind; text = the option's list joined by one
+ * space, static storage; NULL = none) */
+void omcid_test_rows_set(int kind, const char *text);
+/* the `persona` member of a status document for the running profile (a configuration with nothing else in it) into rb */
+void omcid_test_persona_render(const struct omcid_rb_ops *rb);
 long omcid_test_lib_read(void *user, const char *path, char *buf, u32 cap);
-const char *omcid_test_lib_dir(void);
+const char *omcid_test_lib_file(void);
+const char *omcid_test_lib_tmpl(void);
 const struct omcid_library *omcid_test_library(void);   /* the shipped one (loaded at the start) */
+/* W1218: every other library a test makes goes through THE loader too (omcid_library_refresh, the daemon's): the shipped text
+ * `text` (NULL = the tests' shipped file) and the local profiles of local_dir through ls / rd (NULL = none; rd NULL = the disk:
+ * the templates). The result is CURRENT (a refresh makes it so) and cached; the same inputs give the same library again.
+ * omcid_test_lib_base: the tests' library current again (the cache keeps the others: a configuration may still point into one);
+ * omcid_test_lib_sweep: that, and every other library freed (the daemon's sweep with the tests' library alone live). */
+const struct omcid_library *omcid_test_lib_load(const char *text, const char *local_dir, omcid_lib_read_fn rd,
+						omcid_lib_list_fn ls);
+void omcid_test_lib_base(void);
+void omcid_test_lib_sweep(void);
 const struct omcid_mibfile_res *omcid_test_cli_tmpl_res(void);   /* the last template load's result */
 void omcid_test_cli_env_end(void);
 void omcid_test_cli_serial(const u8 *sn);   /* W813: the driver's GTC serial number (8 bytes; NULL = zeros) */

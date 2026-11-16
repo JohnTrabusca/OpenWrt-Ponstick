@@ -9,6 +9,10 @@
  *                                          tester_report keep it, or --raw — rebuilt by the recording parser
  *                                          (rp_parse), every byte the recording does not hold = FILL (hex, e.g. 00 / ff / 5a),
  *                                          written in order with their recorded clock (the recording's seq is its own: 1..n)
+ *   trace_mkring keep DIR FILE FILL         (TASKS #737, W1157) the same recording through omci.log AND omcid's kept-log
+ *                                          machine (src/common/omci_keep.h, as omcid_sys_log.c drives it): DIR/omci.log and
+ *                                          each kept log made (omci_first.log, omci_latest.log, omci_refused.log), one line
+ *                                          per kept log on stdout (records, bytes, 16-KiB pages, how it ended)
  * --v3 golden: the same 26 messages; the answer a rule rewrote also carries its before-image (the message as omcid made it).
  * changed  (TASKS #632 N2.6) what format 3 adds, with canaries: an ONU-G Get answer a rule rewrote whose BEFORE-image holds the
  *          serial (CANARYSN), an extended ONU-G Set of 300 bytes whose canary (CANARYTAIL) sits past byte 48, an extended
@@ -25,6 +29,7 @@
 #include "ring2_writer.h"
 #include "omci_cred.h"
 #include "omci_log.h"
+#include "omci_keep.h"
 #include "rec_parse.h"
 #include "str/str.h"
 #include "parse/parse.h"
@@ -38,6 +43,22 @@ static struct omio_trace ring;
 static struct omio_stats page;
 static bool v3;                                          /* --v3: OUR omcid's log (omci_log.h) instead of the ring */
 static u8 lg[OLOG_FILE_BYTES] __attribute__((aligned(8)));
+
+/* ---- `keep` (TASKS #737, W1157): a recording replayed through omcid's KEPT-log machine (src/common/omci_keep.h) as
+ * omcid_sys_log.c drives it — every record into omci.log (lg), then okeep_record — into DIR/omci.log and the kept logs it made.
+ * One line per kept log on stdout: what it holds and what it costs (its bytes, and the 16-KiB pages tmpfs gives it on the unit). */
+static u8 kept_buf[OKEEP_N][OLOG_KEEP_PIN_BYTES] __attribute__((aligned(8)));
+static u32 kept_made[OKEEP_N];
+static void *kept_fresh(void *u, u32 which, u32 now_s)
+{
+	(void)u;
+	memset(kept_buf[which], 0, okeep_bytes(which));
+	olog_init_fresh(kept_buf[which], okeep_bytes(which), now_s, which + 1u);
+	kept_made[which]++;
+	return kept_buf[which];
+}
+static struct okeep keep = { .fresh = kept_fresh };
+static bool keep_mode;
 
 /* MK_BEFORE (this tool's own bit, never a record flag): the record carries `before` as its before-image (format 3 only) —
  * omcid writes none since the policy stage went (omci_log.h); the readers keep reading one */
@@ -54,7 +75,11 @@ static void put(u32 dir, const u8 *m, u32 len, u32 flags, const u8 *before, u32 
 		return;
 	}
 	if (len >= 4u && m[3] == OMIO_DEV_EXT) flags |= OLOG_F_EXT;
-	(void)olog_put(lg, dir, flags, 3, page.clock_s, 0, m, len, b, b ? blen : 0u);
+	{
+		u32 seq = olog_put(lg, dir, flags, 3, page.clock_s, 0, m, len, b, b ? blen : 0u);
+		if (keep_mode)
+			okeep_record(&keep, lg, seq, dir, flags, 3, page.clock_s, 0, m, len);
+	}
 }
 
 static void hdr(u32 enabled)
@@ -207,7 +232,7 @@ static void changed(void)
 }
 
 static char text[2u << 20];
-static struct rp_rec rrec[4096];
+static struct rp_rec rrec[8192];
 static u8 big[65536];
 
 /* a recording -> the ring: rp_parse's records, unknown bits = fill; 0 ok, 2 unreadable / nothing parsed */
@@ -246,6 +271,37 @@ int main(int argc, char **argv, char **envp)
 		v3 = true;
 		argv++;
 		argc--;
+	}
+	if (argc == 5 && str_eq(argv[1], "keep")) {
+		/* trace_mkring keep DIR FILE FILL: the recording through omci.log and the kept-log machine; DIR gets omci.log and
+		 * every kept log the machine made; stdout one line per kept log (W1157's measurement) */
+		static const char *const name[OKEEP_N] = { "omci_first.log", "omci_latest.log", "omci_refused.log" };
+		char p[512];
+		u32 fill = 0;
+		v3 = keep_mode = true;
+		if (parse_u32_full(argv[4], 16, &fill) || fill > 0xffu || from_text(argv[3], fill)) return 2;
+		snprintf(p, sizeof p, "%s/omci.log", argv[2]);
+		fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (fd < 0 || io_write_all(fd, lg, sizeof lg) <= 0) return 2;
+		close(fd);
+		for (u32 i = 0; i < OKEEP_N; i++) {
+			const struct olog_hdr *h = (const struct olog_hdr *)(const void *)kept_buf[i];
+			u32 used = OLOG_HDR_BYTES + h->wpos, recs = 0, sz;
+			if (!kept_made[i]) { printf("%s: none\n", name[i]); continue; }
+			for (u32 q = 0; q < h->wpos; q += sz) {
+				const struct olog_rec *r = okeep_rec_at(h, q, &sz);
+				if (!sz) break;
+				recs += r != NULL;
+			}
+			printf("%s: made %u; holds %u record(s) (#%u..#%u), %u bytes = %u page(s) of 16 KiB; state %s; not_kept %u; opened_s %u\n",
+			       name[i], kept_made[i], recs, recs ? h->tseq : 0u, h->head, used, (used + 16383u) / 16384u,
+			       h->state ? olog_end_name(h->state) : "open", h->not_kept, h->opened_s);
+			snprintf(p, sizeof p, "%s/%s", argv[2], name[i]);
+			fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+			if (fd < 0 || io_write_all(fd, kept_buf[i], okeep_bytes(i)) <= 0) return 2;
+			close(fd);
+		}
+		return 0;
 	}
 	if (argc == 5 && str_eq(argv[2], "text")) {
 		u32 fill = 0;

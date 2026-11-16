@@ -22,6 +22,21 @@
 #include <string.h>
 #include <sys/socket.h>
 
+/* the groups the MCC holds on LAN port `port`, read through the core's own reader (omci_mcc_groups_each, the TV overview's):
+ * W1200 removed omci_mcc_port_groups, a counter no product code called (the r680 review's Minor 11) */
+struct mcc_pg { u8 port; u32 n; };
+static void mcc_pg_one(const struct omci_mcc_group_info *g, void *user)
+{
+	struct mcc_pg *c = user;
+	c->n += g->port == c->port;
+}
+static u32 mcc_port_groups(u8 port)
+{
+	struct mcc_pg c = { port, 0 };
+	(void)omci_mcc_groups_each(mcc_pg_one, &c);
+	return c.n;
+}
+
 /* ================================================================================== the fake driver additions */
 struct mlog { u32 cmd; u32 size; u8 b[208]; };
 static struct mfake {
@@ -429,7 +444,16 @@ static void t_mc_ext_vlan(void)
 	       rowget(&M.cap, OMCID_GPE_TBL_LAN_PORT, 1, 3, 31, 1) == 1 && rowget(&M.cap, OMCID_GPE_TBL_LAN_PORT, 1, 2, 6, 0x7f) == us,
 	       "MC ext-VLAN: LAN port 1 egress (DS) / ingress (US) enable + index");
 	expect(omci_api_mcast_ext_vlan_set(&ctx, 0x0101, 1, 0, 0, 8, 0) == OMCI_API_ERROR, "MC ext-VLAN: DS control 8 -> -1");
-	expect(omci_api_mcast_ext_vlan_set(&ctx, 0x0101, 1, 4, 0, 0, 0) == OMCI_API_ERROR, "MC ext-VLAN: US control 4 -> -1");
+	/* TASKS #740 (OMCID-FIX(tv choice)): US control 4 is ours — the outer tag stripped: the DS control 1 template (@0x48e0e4,
+	 * 0f00000000000101 / ...0101 / ...0100: priority 15 = no tag added) in the US set, the same treatments the DS set gets for
+	 * control 1; 5 and up stay refused as stock2 refuses 4 */
+	expect(omci_api_mcast_ext_vlan_set(&ctx, 0x0101, 1, 0, 0, 1, 0) == 0 &&
+	       omci_api_mcast_ext_vlan_set(&ctx, 0x0101, 1, OMCID_MC_US_STRIP, 0, 0, 0) == 0 && ev_num(us) == 3 &&
+	       evw(us, EV_OFF_TREAT(0)) == 0x0000000fu && evw(us, EV_OFF_TREAT(0) + 4) == 0x8600000fu &&
+	       evw(us, EV_OFF_TREAT(1) + 4) == 0x8600000fu && evw(us, EV_OFF_TREAT(2) + 4) == 0x8200000fu &&
+	       evw(us, EV_OFF_TREAT(2)) == evw(ds, EV_OFF_TREAT(2)) && evw(us, EV_OFF_TREAT(1) + 4) == evw(ds, EV_OFF_TREAT(1) + 4),
+	       "MC ext-VLAN: US control 4 (ours) = the strip template, as the DS set's control 1");
+	expect(omci_api_mcast_ext_vlan_set(&ctx, 0x0101, 1, 5, 0, 0, 0) == OMCI_API_ERROR, "MC ext-VLAN: US control 5 -> -1");
 	expect(omci_api_mcast_ext_vlan_set(&ctx, 0x0101, 1, 0, 0, 1, 0) == 0 && rowget(&M.cap, OMCID_GPE_TBL_LAN_PORT, 1, 3, 31, 1) == 0,
 	       "MC ext-VLAN: US control 0 -> ingress written disabled");
 	expect(omci_api_mcast_ext_vlan_clear(&ctx, 0x0101, 1) == 0 && !(evw(us, EV_OFF_W1) >> 31) && !(evw(ds, EV_OFF_W1) >> 31) &&
@@ -1009,7 +1033,7 @@ static void t_mcc_igmpv2(void)
 	n = igmp2(f, 0x16, 0, IP4(192, 168, 1, 20), IP4(239, 1, 1, 5), IP4(239, 1, 1, 5));
 	expect(omci_mcc_rx(&ctx, f, n) == 1 && M.sent == 1 && M.last_len == n && memcmp(M.last, f, n) == 0,
 	       "IGMPv2 join (no ME 310): processed and re-injected unchanged");
-	expect(omci_mcc_port_groups(0) == 1, "IGMPv2 join: the group is held on LAN 0");
+	expect(mcc_port_groups(0) == 1, "IGMPv2 join: the group is held on LAN 0");
 	l = nth(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD, 0);
 	expect(l && l->size == 192 && lw(l, 0) == 1 && lw(l, 4) == 0 && lw(l, 8) == 2 && lw(l, 12) == 1 && lw(l, 16) == 1 &&
 	       get_be32(l->b + 20) == IP4(239, 1, 1, 5) && lw(l, 24) == 0 && lw(l, 28) == 0,
@@ -1024,11 +1048,11 @@ static void t_mcc_igmpv2(void)
 	expect(l && lw(l, 12) == 3, "IGMPv2: the bridge's two ports aggregate (port map 3)");
 	/* leave from LAN 0 */
 	n = igmp2(f, 0x17, 0, IP4(192, 168, 1, 20), IP4(239, 1, 1, 5), IP4(224, 0, 0, 2));
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 0 && omci_mcc_port_groups(1) == 1, "IGMPv2 leave");
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(0) == 0 && mcc_port_groups(1) == 1, "IGMPv2 leave");
 	l = nth(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD, 2);
 	expect(l && lw(l, 12) == 2, "IGMPv2 leave: the filter keeps LAN 1 only");
 	n = igmp2(f, 0x17, 1, IP4(192, 168, 1, 21), IP4(239, 1, 1, 5), IP4(224, 0, 0, 2));
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(1) == 0, "IGMPv2 leave of the last port");
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(1) == 0, "IGMPv2 leave of the last port");
 	l = nth(OMCID_IOC_GPE_IPV4_MC_PORT_DELETE, 0);
 	expect(l && lw(l, 0) == 0 && lw(l, 8) == 1 && get_be32(l->b + 16) == IP4(239, 1, 1, 5),
 	       "IGMPv2 leave: no group left -> the port entry removed (dir 0)");
@@ -1060,14 +1084,14 @@ static void t_mcc_ploam_leave_o5(void)
 	mfix(&ctx, &mib);
 	bench(&ctx, &mib);
 	n = igmp2(f, 0x16, 0, IP4(192, 168, 1, 20), IP4(239, 1, 1, 5), IP4(239, 1, 1, 5));
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 1, "ploam O5 leave: fixture — a group on LAN 0");
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(0) == 1, "ploam O5 leave: fixture — a group on LAN 0");
 	expect(mib_me_create(&mib, 310, 0x0101, &why) != NULL, "ploam O5 leave: an ME 310 on the bridge port of LAN 0");
 	b[3] = 5; b[7] = 4;                                        /* current 5, previous 4: entering O5 */
-	expect(omcid_alarm_onu_event(&ctx, OMCID_ONU_EV_PLOAM_STATE, b, sizeof b) == 1 && omci_mcc_port_groups(0) == 1, "ploam O4->O5: nothing reset");
+	expect(omcid_alarm_onu_event(&ctx, OMCID_ONU_EV_PLOAM_STATE, b, sizeof b) == 1 && mcc_port_groups(0) == 1, "ploam O4->O5: nothing reset");
 	b[3] = 5; b[7] = 5;
-	expect(omcid_alarm_onu_event(&ctx, OMCID_ONU_EV_PLOAM_STATE, b, sizeof b) == 1 && omci_mcc_port_groups(0) == 1, "ploam O5->O5: nothing reset");
+	expect(omcid_alarm_onu_event(&ctx, OMCID_ONU_EV_PLOAM_STATE, b, sizeof b) == 1 && mcc_port_groups(0) == 1, "ploam O5->O5: nothing reset");
 	b[3] = 2; b[7] = 5;                                        /* current 2, previous 5: leaving O5 */
-	expect(omcid_alarm_onu_event(&ctx, OMCID_ONU_EV_PLOAM_STATE, b, sizeof b) == 1 && omci_mcc_port_groups(0) == 0,
+	expect(omcid_alarm_onu_event(&ctx, OMCID_ONU_EV_PLOAM_STATE, b, sizeof b) == 1 && mcc_port_groups(0) == 0,
 	       "ploam O5->O2: every ME 310's MCC port reset (0x406450 -> mcc_port_reset), the group gone");
 	expect(mib.lock.depth == 0, "ploam O5 leave: no MIB lock left held");
 }
@@ -1092,10 +1116,10 @@ static void t_mcc_query_aging(void)
 	expect(omci_mcc_next_due_ms() == (s64)(1000 + 260000), "query: the group's aging timer = now + 260 s");
 	M.now = 1000 + 259999;
 	omci_mcc_tick(&ctx);
-	expect(omci_mcc_port_groups(0) == 1, "aging: not yet");
+	expect(mcc_port_groups(0) == 1, "aging: not yet");
 	M.now = 1000 + 260000;
 	omci_mcc_tick(&ctx);
-	expect(omci_mcc_port_groups(0) == 0 && count_cmd(OMCID_IOC_GPE_IPV4_MC_PORT_DELETE) == 1, "aging: the group expires, port entry removed");
+	expect(mcc_port_groups(0) == 0 && count_cmd(OMCID_IOC_GPE_IPV4_MC_PORT_DELETE) == 1, "aging: the group expires, port entry removed");
 	/* a query going UP is blocked */
 	n = igmp2(f, 0x11, 0, IP4(10, 0, 0, 1), 0, IP4(224, 0, 0, 1));
 	f[3] = 0x20 | 23;
@@ -1280,7 +1304,7 @@ static void t_mcc_restricted(void)
 	acl_row(row, 0x40, 1, 0, 0, IP4(239, 1, 1, 0), IP4(239, 1, 1, 255), 4000);
 	expect(set_row(&ctx, &mib, 309, 1, 7, row, 24) == OMCI_MR_OK, "restricted: DACL 239.1.1.0/24, ibw 4000");
 	n = igmp2(f, 0x16, 1, IP4(192, 168, 1, 30), IP4(239, 1, 1, 5), IP4(239, 1, 1, 5));
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(1) == 1, "restricted: an allowed join passes");
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(1) == 1, "restricted: an allowed join passes");
 	set_be16(c, omci_attr_bit(3));
 	expect(act(&ctx, &mib, OMCI_ACT_GET, 311, 0x0102, c, 2) == OMCI_MR_OK && get_be32(rsp_buf + 11) == 1, "311: join counter 1");
 	set_be16(c, omci_attr_bit(2));
@@ -1290,12 +1314,12 @@ static void t_mcc_restricted(void)
 	       get_be32(got + 14) == IP4(192, 168, 1, 30) && get_be32(got + 2) == 0 && got[22] == 0 && got[23] == 0,
 	       "311: row {vlan 0, no source (EXCLUDE), 239.1.1.5, 4000, client, 0} (OMCID-FIX agl reserved)");
 	n = igmp2(f, 0x16, 1, IP4(192, 168, 1, 30), IP4(239, 9, 9, 9), IP4(239, 9, 9, 9));
-	expect(omci_mcc_rx(&ctx, f, n) == 0 && omci_mcc_port_groups(1) == 1, "restricted: an unlisted group is dropped");
+	expect(omci_mcc_rx(&ctx, f, n) == 0 && mcc_port_groups(1) == 1, "restricted: an unlisted group is dropped");
 	mib_me_find(&mib, 309, 1)->data[MOP_D_UNAUTH] = 1;
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(1) == 1, "restricted: unauthorised-join pass -> re-injected, no group");
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(1) == 1, "restricted: unauthorised-join pass -> re-injected, no group");
 	/* the DACL row removed: its groups go (OMCID-FIX acl fwd rem client) */
 	acl_row(row, 0x80, 1, 0, 0, 0, 0, 0);
-	expect(set_row(&ctx, &mib, 309, 1, 7, row, 24) == OMCI_MR_OK && omci_mcc_port_groups(1) == 0,
+	expect(set_row(&ctx, &mib, 309, 1, 7, row, 24) == OMCI_MR_OK && mcc_port_groups(1) == 0,
 	       "restricted: deleting the DACL row removes its group");
 }
 OMCID_UTEST(t_mcc_restricted);
@@ -1325,15 +1349,15 @@ static void t_mc_sacl_static(void)
 	mfix(&ctx, &mib);
 	mk_sub(&ctx, &mib, 0, 0, 0);
 	acl_row(row, 0x40, 1, 0, 0, IP4(232, 0, 0, 1), IP4(232, 0, 0, 3), 0);
-	expect(set_row(&ctx, &mib, 309, 1, 8, row, 24) == OMCI_MR_OK && omci_mcc_port_groups(1) == 0,
+	expect(set_row(&ctx, &mib, 309, 1, 8, row, 24) == OMCI_MR_OK && mcc_port_groups(1) == 0,
 	       "SACL: a SACL row alone creates no flow (the 310 refresh does)");
 	M.now += 1000;
 	omci_mcc_tick(&ctx);
-	expect(omci_mcc_port_groups(1) == 3, "SACL: the 1-s refresh applies 232.0.0.1..3 as static flows");
+	expect(mcc_port_groups(1) == 3, "SACL: the 1-s refresh applies 232.0.0.1..3 as static flows");
 	l = nth(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD, 0);
 	expect(l && lw(l, 24) == 0 && lw(l, 12) == 2 && get_be32(l->b + 20) == IP4(232, 0, 0, 1), "SACL: an EXCLUDE (any source) filter on LAN 1");
 	acl_row(row, 0x80, 1, 0, 0, 0, 0, 0);
-	expect(set_row(&ctx, &mib, 309, 1, 8, row, 24) == OMCI_MR_OK && omci_mcc_port_groups(1) == 0,
+	expect(set_row(&ctx, &mib, 309, 1, 8, row, 24) == OMCI_MR_OK && mcc_port_groups(1) == 0,
 	       "SACL: deleting the row removes the static groups");
 }
 OMCID_UTEST(t_mc_sacl_static);
@@ -1349,10 +1373,10 @@ static void t_mc_reset(void)
 	n = igmp2(f, 0x16, 1, IP4(192, 168, 1, 30), IP4(239, 1, 1, 5), IP4(239, 1, 1, 5));
 	(void)omci_mcc_rx(&ctx, f, n);
 	(void)omci_api_ani_exception_meter_rate_update(&ctx, 60);
-	expect(omci_mcc_port_groups(1) == 1 && omci_api_ext_vlan_idx_get(&ctx, 0x01350102u, 0, &us) == 0, "reset: set up");
+	expect(mcc_port_groups(1) == 1 && omci_api_ext_vlan_idx_get(&ctx, 0x01350102u, 0, &us) == 0, "reset: set up");
 	M.n = 0;
 	expect(act(&ctx, &mib, OMCI_ACT_MIB_RESET, 2, 0, NULL, 0) == OMCI_MR_OK, "reset: MIB reset");
-	expect(omci_mcc_port_groups(1) == 0 && count_cmd(OMCID_IOC_GPE_IPV4_MC_PORT_DELETE) == 1, "reset: groups removed from the hardware");
+	expect(mcc_port_groups(1) == 0 && count_cmd(OMCID_IOC_GPE_IPV4_MC_PORT_DELETE) == 1, "reset: groups removed from the hardware");
 	expect(!(evw(us, EV_OFF_W1) >> 31), "reset: the MC ext-VLAN entry deleted");
 	expect(M.meter.cir == 320000, "reset: the ANI exception meter restored");
 	expect(!omci_mcast_msc(0x0102) && !omci_mcast_mop(1), "reset: the ME state dropped");
@@ -1426,15 +1450,24 @@ static void t_mc_65531_flows(void)
 	       emop_row(&ctx, &mib, 8, 2, 1, e4, 0) == 0, "65531 flows: SACL 232.0.0.1 - 232.0.0.2");
 	M.now += 1000;
 	omci_mcc_tick(&ctx);
-	expect(omci_mcc_port_groups(1) == 2, "65531 flows: the IPv4 SACL range -> 2 static groups (not 0.0.0.0)");
+	expect(mcc_port_groups(1) == 2, "65531 flows: the IPv4 SACL range -> 2 static groups (not 0.0.0.0)");
 	expect(emop_row(&ctx, &mib, 7, 0, 2, NULL, 0) == 0 && emop_row(&ctx, &mib, 7, 1, 2, lo6, 0) == 0 &&
 	       emop_row(&ctx, &mib, 7, 2, 2, hi6, 0) == 0, "65531 flows: DACL ff3e::0 - ff3e::ff");
 	n = mldv2(f, 1, 4, in6);
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(1) == 3, "65531 flows: ff3e::42 joins");
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(1) == 3, "65531 flows: ff3e::42 joins");
 	n = mldv2(f, 1, 4, other6);
-	expect(omci_mcc_rx(&ctx, f, n) == 0 && omci_mcc_port_groups(1) == 3, "65531 flows: ff3f::42 (same low bits) is refused");
+	expect(omci_mcc_rx(&ctx, f, n) == 0 && mcc_port_groups(1) == 3, "65531 flows: ff3f::42 (same low bits) is refused");
+	{   /* TASKS #750: the TV document's channel test reads the same rows (omci_mcc_acl_covers) — static and dynamic */
+		const struct me *prof = mib_me_find(&mib, 65531, 1);
+		static const u8 s1[16] = { 232, 0, 0, 1 }, s3[16] = { 232, 0, 0, 3 };
+		expect(prof && omci_mcc_acl_covers(prof, s1) == 1 && omci_mcc_acl_covers(prof, s3) == 0,
+		       "tv acl 65531: 232.0.0.1 inside the SACL range, 232.0.0.3 outside");
+		expect(prof && omci_mcc_acl_covers(prof, in6) == 1 && omci_mcc_acl_covers(prof, other6) == 0,
+		       "tv acl 65531: ff3e::42 inside the DACL range, ff3f::42 outside");
+		expect(omci_mcc_acl_covers(NULL, s1) == -1, "tv acl 65531: no profile -> no list");
+	}
 	omcid_omcc_version_set(0xA0);
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(1) == 4,
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(1) == 4,
 	       "65531 flows: without OMCC 0x300 an MLD report is unrestricted (port_me_get -11)");
 }
 OMCID_UTEST(t_mc_65531_flows);
@@ -1525,10 +1558,10 @@ static void t_mc_309_rows(void)
 	}
 	/* a join of the group of row 300 (key 299) from LAN 1: the ACL row is there, the group is joined */
 	n = igmp2(f, 0x16, 1, IP4(192, 168, 1, 30), grp_of(299), grp_of(299));
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(1) == 1,
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(1) == 1,
 	       "309 rows: a join of row 300's group (224.0.40.44) passes the DACL and is held");
 	n = igmp2(f, 0x16, 1, IP4(192, 168, 1, 30), grp_of(500), grp_of(500));
-	expect(omci_mcc_rx(&ctx, f, n) == 0 && omci_mcc_port_groups(1) == 1, "309 rows: a group no row lists is still refused");
+	expect(omci_mcc_rx(&ctx, f, n) == 0 && mcc_port_groups(1) == 1, "309 rows: a group no row lists is still refused");
 	/* THE MEMORY FLOOR: fill the mapping, then a growth under OMNG_MEM_FLOOR_KB + its size is refused like stock2's failed malloc */
 	cap = in->dmem.bytes / (u32)sizeof(struct omci_mop_node);
 	for (u32 k = in->nd; k < cap; k++) {
@@ -1559,7 +1592,7 @@ static void t_mc_309_rows(void)
 	base = (u32)omcid_rows_mapped();
 	acl_row(row, 0xc0, 0, 0, 0, 0, 0, 0);
 	expect(set_row(&ctx, &mib, 309, 1, 7, row, 24) == OMCI_MR_OK && in->nd == 0 && in->dmem.bytes == 0 && !in->d &&
-	       omcid_rows_mapped() == base - n && omci_mcc_port_groups(1) == 0,
+	       omcid_rows_mapped() == base - n && mcc_port_groups(1) == 0,
 	       "309 rows: Clear empties the DACL, removes its group and gives the mapping back");
 	acl_row(row, 0x40, 3, 0, 0, IP4(232, 0, 0, 1), IP4(232, 0, 0, 1), 0);
 	expect(set_row(&ctx, &mib, 309, 1, 8, row, 24) == OMCI_MR_OK && in->ns == 1 && in->smem.bytes > 0, "309 rows: a SACL row mapped");
@@ -1786,7 +1819,7 @@ static void t_w874_mcc_groups(void)
 	expect(set_row(&ctx, &mib, 309, 1, 8, row, 24) == OMCI_MR_OK, "w874 mc: a SACL row of 300 addresses");
 	M.now += 1000;
 	omci_mcc_tick(&ctx);
-	expect(omci_mcc_port_groups(1) == 300, "w874 mc: the refresh applies all 300 static groups (the 257th past the old pool)");
+	expect(mcc_port_groups(1) == 300, "w874 mc: the refresh applies all 300 static groups (the 257th past the old pool)");
 	{   /* ME 311 on the same bridge port: its IPv4 active group list is 300 x 24 = 7,200 B — past the static 4,096-B copy */
 		u8 c1 = 0;
 		expect(act(&ctx, &mib, OMCI_ACT_CREATE, 311, 0x0102, &c1, 1) == OMCI_MR_OK &&
@@ -1794,7 +1827,7 @@ static void t_w874_mcc_groups(void)
 		       "w874 mc: ME 311's active group list of the port: 300 x 24 = 7,200 B (msm_need)");
 	}
 	acl_row(row, 0x80, 1, 0, 0, 0, 0, 0);
-	expect(set_row(&ctx, &mib, 309, 1, 8, row, 24) == OMCI_MR_OK && omci_mcc_port_groups(1) == 0,
+	expect(set_row(&ctx, &mib, 309, 1, 8, row, 24) == OMCI_MR_OK && mcc_port_groups(1) == 0,
 	       "w874 mc: deleting the row removes the 300 groups");
 	omci_tbl_copy_reset();
 }
@@ -1900,7 +1933,7 @@ static void t_mcc_nokia_r677(void)
 		n = igmp3(f, 0, cvid, 4, IP4(224, 0, 39, 1));          /* CHANGE_TO_EXCLUDE {} = join */
 		snprintf(nm, sizeof nm, "nokia r677: an IGMPv3 join of 224.0.39.1 (client VID %s) holds the group on LAN 0",
 			 v ? "100" : "none");
-		expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 1, nm);
+		expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(0) == 1, nm);
 		l = nth(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD, 0);
 		snprintf(nm, sizeof nm, "nokia r677: ... and writes its filter row {fid 0, bridge 0, port map 1, 224.0.39.1, EXCLUDE "
 			 "none} (client VID %s)", v ? "100" : "none");
@@ -1920,7 +1953,7 @@ static void t_mcc_nokia_r677(void)
 		}
 		/* a group the DACL does not list: unauthorised, forwarded to the OLT (attr 15 = 1), no group */
 		n = igmp3(f, 0, cvid, 4, IP4(239, 1, 2, 3));
-		expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 1,
+		expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(0) == 1,
 		       "nokia r677: an unlisted group is re-injected (unauthorised joins forwarded) and holds no group");
 	}
 	/* (b) a whole-range ME 281 row on GEM 2047 restricts nothing the DACL allows */
@@ -1929,7 +1962,7 @@ static void t_mcc_nokia_r677(void)
 	expect(mgi_row(&ctx, &mib, 2047, 0, IP4(224, 0, 0, 0), IP4(239, 255, 255, 255)) == OMCI_MR_OK,
 	       "nokia r677: ME 281 row {GEM 2047, 224.0.0.0 - 239.255.255.255}");
 	n = igmp3(f, 0, 0, 4, IP4(224, 0, 39, 2));
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 1 && count_cmd(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD) == 1,
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(0) == 1 && count_cmd(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD) == 1,
 	       "nokia r677: with the whole-range ME 281 row the join holds its group and writes the filter row");
 	/* (c) an ME 281 row whose range or GEM port does not cover the channel: the record is skipped SILENTLY — the report is
 	 * still re-injected (no unauthorised / discarded record), no group, no filter row: from outside, a join that reached
@@ -1938,7 +1971,7 @@ static void t_mcc_nokia_r677(void)
 	nokia_r677(&ctx, &mib);
 	(void)mgi_row(&ctx, &mib, 4095, 0, IP4(224, 0, 0, 0), IP4(239, 255, 255, 255));
 	n = igmp3(f, 0, 0, 4, IP4(224, 0, 39, 3));
-	expect(omci_mcc_rx(&ctx, f, n) == 1 && omci_mcc_port_groups(0) == 0 && count_cmd(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD) == 0,
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(0) == 0 && count_cmd(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD) == 0,
 	       "nokia r677: an ME 281 row on another GEM port -> the join is re-injected, no group, no filter row");
 	/* (e) stock2's shape of the same session: at its OMCC 160 it refuses the three attribute-6 Sets (9, omcid_exec_diff on
 	 * this recording: frames 278-280), so ME 310 has no package row and its default profile is the 0x0000 the OLT set —
@@ -1948,7 +1981,7 @@ static void t_mcc_nokia_r677(void)
 	mfix(&ctx, &mib);
 	nokia_r677_ex(&ctx, &mib, false);
 	n = igmp3(f, 0, 0, 4, IP4(224, 0, 39, 5));
-	expect(omci_mcc_rx(&ctx, f, n) == 0 && omci_mcc_port_groups(0) == 0 && M.sent == 0,
+	expect(omci_mcc_rx(&ctx, f, n) == 0 && mcc_port_groups(0) == 0 && M.sent == 0,
 	       "nokia r677, stock2's shape (no package row, default profile 0): the join is dropped, not re-injected, no group");
 	/* (d) the same provisioning from a non-ALCL OLT: VLAN-AWARE, the filter row in the FID of VID 99 (the fake: VID + 16) */
 	mfix(&ctx, &mib);

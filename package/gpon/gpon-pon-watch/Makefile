@@ -18,7 +18,8 @@
 #     before it is written. CREDENTIALS (serial digits, PLOAM password, LOID, LOID password, keys) are blanked by the logger
 #     itself in BOTH modes (D38).
 #   · ONE WAY FOR EACH SOURCE (W911, TASKS #658): the omci-ng documents go through omci-utils-ng's stripper LINKED IN
-#     (libomng_strip.a + omng_strip.h, omci-utils-ng's Build/InstallDev; the schema compiled once per start); every child starts
+#     (libomng_strip.a + omng_strip.h, omci-utils-ng's Build/InstallDev; the schema compiled once per start); the identity
+#     export's fields and their classes from its profile_fields.h (TASKS #734: profile.json's allow-list); every child starts
 #     through omci-utils-ng's proc_spawn (libomng_proc.a + proc/proc.h: posix_spawn, never fork — W1012, W1021); the syslog comes
 #     from logd's own stream over ubus (libubus); the MIB key from OUR omcid's omcid.json. The selftest is compiled only into the
 #     host test build (-DPW_SELFTEST, port_scoping/scripts/pw_hostbuild.py): this package ships none of it.
@@ -34,7 +35,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gpon-pon-watch
 PKG_VERSION:=2.0
-PKG_RELEASE:=62
+PKG_RELEASE:=68
 PKG_MAINTAINER:=Pedro Teixeira <pedroteixeira@metric4.io>
 PKG_LICENSE:=GPL-2.0-only
 
@@ -76,8 +77,10 @@ define Package/gpon-pon-watch/description
   stripper refuses a document, a one-line note is stored instead, never the raw file. The
   system log is read from logd directly (no logread process). When the provider's set-up has settled it also reads the static configuration
   (the change tier, kept in the run's change.log) and collects omcid's MIB (mib.json) into the run's mib.log (without consent
-  the service structure kept, identity and addresses masked). Credentials are blanked by the logger
-  itself in every mode.
+  the service structure kept, identity and addresses masked). Each pack also carries the identity the
+  module shows the OLT as its export (profile.json: whole with consent, otherwise only what it is based
+  on and the changes that hold no label value) and the identity library (library.json). Credentials are
+  blanked by the logger itself in every mode.
 endef
 
 define Package/gpon-pon-watch/conffiles

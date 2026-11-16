@@ -108,6 +108,10 @@ struct ev_inst {
 	struct ev_row *r;             /* n rows in list order (= rmem.p; NULL while empty) */
 	struct omcid_rows rmem;
 	bool sink;                    /* TASKS #687: associated with a persona's SINK (omcid_persona.h): stored, nothing driven */
+	/* TASKS #717 (W1187): the owner's delivery rows ev_program last put first (OMCID-FIX(owner delivery first)) — a change of
+	 * them re-programs the table (omcid_ev_owner_sync) */
+	u32 nown;
+	u8 own[OMCID_EV_OWN_MAX][16];
 };
 static struct ev_inst ev_insts[OMCID_EV_INST_MAX];
 _Static_assert(OMCID_EV_INST_MAX >= 961u / 64u + 1u, "one ME 171 per ext-VLAN entry the driver can have (ev_create's bound)");
@@ -212,19 +216,104 @@ static const struct ev_row *ev_at_idx(const struct ev_inst *in, u32 k)
 	return hit;
 }
 
-/* program every row, in idx order, into the US and DS ext-VLAN entries after clearing them: the shared tail of the three
- * vendor arms (DATA: hwtc @0x415cf0-0x415e36, alcl @0x416004-0x4161e4, comm @0x416386-0x416650). Returns 0 or -13 / an
- * api error. */
-static int ev_program(struct omci_ctx *ctx, const struct ev_inst *in, u8 ds_mode, enum ev_vendor vendor)
+/* OMCID-FIX(owner delivery first) — TASKS #717 (W1187), ours: THE OWNER'S DELIVERY CHOICE REPLACES THE ROUTER-SIDE TREATMENT
+ * OF ITS OPERATOR VLAN, IN BOTH DIRECTIONS. The owner's choice for operator VLAN V (gpon.onu.uvlan V = untagged, tvlan V:V =
+ * tagged, R:V = VLAN R: R7 of omcid_place.h) is one row of P's table, and stock2's arms program every row in idx order — ALCL /
+ * comm sorted by the 8 filter bytes, HWTC with a new row at the head — each row's downstream rule being its inverse. The GPE
+ * matches a set's non-default rules FIRST MATCH in row order (DATA: W966 H-EXT-ORDER, LAN egress 64/65 re-measured on the
+ * bench; tools/frame_walk H-EXT-ORDER). So on a SORTED table every OLT row whose router side sorts before the owner's (a
+ * priority-tagged VID 0, a VID 1 — a Nokia OLT's habit) took V downstream first, and the router never received the owner's
+ * form (DATA, kytech's ALCL line 2026-11-09: tvlan 2132:2132 reported "in force"; his vlan_hw: downstream 2132 -> VID 0 at LAN
+ * egress row 66, the owner's 2132 -> 2132 at row 69 unreachable — frame_walk UNREACHABLE_RULE). Now the rows the placement names
+ * for this ME (omcid_place_owner_rows) are programmed FIRST, in both directions (in idx order among themselves), and every
+ * other row's DOWNSTREAM rule keyed on an owned VID (a single- or double-tag rule whose outer VID filter is V) is not
+ * programmed: downstream V reaches the router exactly in the owner's form; upstream the owner's form reaches V, and the
+ * router's frames in the OLT's other forms still reach the OLT as its rows send them (their upstream rules stand: the line
+ * keeps working whichever form the router sends). With no owner row in the table the program is stock2's, rule for rule and in
+ * the same ioctl order. The ME 78 merge puts the owner's rows at the head of the ME 78's own sets (OMCID-FIX(me78 merge)). */
+
+/* is `row` one of the owner's rows (byte for byte) */
+static bool ev_owned_row(const u8 (*own)[16], u32 nown, const u8 *row)
 {
-	u32 key = omci_ext_vlan_key(171, in->me_id), us_i = 0, ds_i = 0;
+	for (u32 i = 0; i < nown; i++)
+		if (!memcmp(own[i], row, 16))
+			return true;
+	return false;
+}
+
+/* the owner's rows the placement names for this ME that the table holds (as the placement wrote them) -> own[], and the
+ * operator VIDs they own -> vids[] (a row whose OLT side is a VID: an inner tag added with a VID, no outer tag) */
+static u32 ev_owner_rows(struct omci_ctx *ctx, const struct ev_inst *in, u8 (*own)[16], u16 *vids, u32 *nv)
+{
+	u8 want[OMCID_EV_OWN_MAX][16];
+	u32 n = ctx && ctx->mib ? omcid_place_owner_rows(ctx->mib, in->me_id, want, OMCID_EV_OWN_MAX) : 0, k = 0;
+	*nv = 0;
+	for (u32 i = 0; i < n; i++) {
+		struct omcid_ev_fields f;
+		bool held = false;
+		for (u32 j = 0; j < in->n && !held; j++)
+			held = !memcmp(in->r[j].data, want[i], 16);
+		if (!held)
+			continue;
+		memcpy(own[k++], want[i], 16);
+		omcid_ev_row_decode(want[i], &f);
+		if (f.t_remove != 3 && f.t_o_prio == 15 && f.t_i_prio != 15 && f.t_i_vid < 4096)
+			vids[(*nv)++] = f.t_i_vid;
+	}
+	return k;
+}
+
+/* a DOWNSTREAM rule keyed on an owned operator VID: single- or double-tag, its outer VID filter enabled on one of vids */
+static bool ev_ds_keys(const u8 *ds, const u16 *vids, u32 nv)
+{
+	if (!(ds[EVA_ONE] || ds[EVA_TWO]) || !ds[EVA_O_VID_EN])
+		return false;
+	for (u32 i = 0; i < nv; i++)
+		if ((get_be16(ds + EVA_O_VID) & 0x0fffu) == vids[i])
+			return true;
+	return false;
+}
+
+/* where the table's actions go: the driver (rec NULL: action_add, as stock2), or a record of them in issue order (the
+ * placement's walk, omcid_ev_walk: what the program would leave in the sets, without a write) */
+struct ev_rec { u32 nus, nds; u8 us[OMCID_EXT_VLAN_RULES][EVA_SIZE], ds[OMCID_EXT_VLAN_RULES][EVA_SIZE]; };
+static int ev_emit(struct omci_ctx *ctx, struct ev_rec *rec, u32 key, u8 ds, u32 entry, const u8 *a)
+{
+	if (!rec)
+		return omci_api_ext_vlan_action_add(ctx, key, ds, entry, a);
+	if (entry >= OMCID_EXT_VLAN_RULES)
+		return OMCI_API_ERROR;   /* action_add's own bound: the 65th rule of a direction fails */
+	memcpy(ds ? rec->ds[entry] : rec->us[entry], a, EVA_SIZE);
+	if (ds)
+		rec->nds = entry + 1u;
+	else
+		rec->nus = entry + 1u;
+	return 0;
+}
+
+/* program every row, in idx order, into the US and DS ext-VLAN entries after clearing them: the shared tail of the three
+ * vendor arms (DATA: hwtc @0x415cf0-0x415e36, alcl @0x416004-0x4161e4, comm @0x416386-0x416650) — the owner's rows first
+ * (OMCID-FIX(owner delivery first), above). rec: NULL = the driver; else the actions are only recorded (nothing cleared or
+ * written; in->own untouched). Returns 0 or -13 / an api error. */
+static int ev_program_to(struct omci_ctx *ctx, struct ev_inst *in, u8 ds_mode, enum ev_vendor vendor, struct ev_rec *rec)
+{
+	u32 key = omci_ext_vlan_key(171, in->me_id), us_i = 0, ds_i = 0, nown, nv = 0;
+	u8 own[OMCID_EV_OWN_MAX][16];
+	u16 vids[OMCID_EV_OWN_MAX];
 	bool iop4_discard = false;
 	int rc;
 	/* the rows in idx order: order(k) = the LAST row (in list order) whose idx is k, NULL none — the array the program
 	 * walked until W874, without its 128-row stack bound */
 #define order(k) ev_at_idx(in, (k))
-	rc = omci_api_ext_vlan_tag_oper_table_clear(ctx, in->me_id, ds_mode);
-	(void)rc;   /* stock ignores it (the call's v0 is never tested @0x415cf6 / @0x41600a / @0x41638c) */
+	nown = ev_owner_rows(ctx, in, own, vids, &nv);
+	if (rec) {
+		rec->nus = rec->nds = 0;
+	} else {
+		rc = omci_api_ext_vlan_tag_oper_table_clear(ctx, in->me_id, ds_mode);
+		(void)rc;   /* stock ignores it (the call's v0 is never tested @0x415cf6 / @0x41600a / @0x41638c) */
+		in->nown = nown;
+		memcpy(in->own, own, sizeof in->own);
+	}
 
 	/* comm only, IOP option 0x04 (DATA @0x41639a-0x4164ba): when some row's US action is a NON-default one, every DS default
 	 * rule gets discard_enable (@0x4165fe) */
@@ -243,38 +332,56 @@ static int ev_program(struct omci_ctx *ctx, const struct ev_inst *in, u8 ds_mode
 			}
 		}
 
-	for (u32 k = 0; k < in->n; k++) {
-		u32 f[EVF_NUM];
-		u8 ds[EVA_SIZE], us[EVA_SIZE];
-		if (!order(k))
-			continue;
-		ev_filter(order(k)->data, f);
-		if (omci_api_ext_vlan_filter2action(ctx, ds_mode, f, ds, us) != 0)
-			return -13;   /* "DRV ERR(%d) Can't map ExtVLAN filter to action" */
-		if (us[EVA_VALID]) {
-			if (omci_api_ext_vlan_action_add(ctx, key, 0, us_i, us) != 0)
-				return -13;   /* "Can't set US ExtVLAN action" */
-			us_i++;
-		}
-		if (!ds[EVA_VALID])
-			continue;
-		if (vendor == EV_COMM && ds[EVA_DEF] && iop4_discard)
-			ds[EVA_DISCARD] = 1;
-		if (omcid_iop_isset(ctx, 0x08u)) {   /* IOP 0x08: the DS action's bytes 14 and 24 zeroed (@0x415df8) */
-			ds[EVA_O_PRIO_EN] = 0;
-			ds[EVA_I_PRIO_EN] = 0;
-		}
-		if (vendor == EV_ALCL && ds[EVA_DEF] && ds[EVA_ONE]) {
-			if (omci_api_ext_vlan_action_add(ctx, key, 1, ds_i, ev_iop_ds) != 0)
-				return -13;   /* "Can't set IOP DS ExtVLAN action" */
+	/* pass 0: the owner's rows (W1187; none: skipped); pass 1: every other row, as stock2 programs it */
+	for (u32 pass = nown ? 0u : 1u; pass < 2u; pass++)
+		for (u32 k = 0; k < in->n; k++) {
+			u32 f[EVF_NUM];
+			u8 ds[EVA_SIZE], us[EVA_SIZE];
+			bool mine;
+			if (!order(k))
+				continue;
+			mine = ev_owned_row((const u8 (*)[16])own, nown, order(k)->data);
+			if (mine != (pass == 0u))
+				continue;
+			ev_filter(order(k)->data, f);
+			if (omci_api_ext_vlan_filter2action(ctx, ds_mode, f, ds, us) != 0)
+				return -13;   /* "DRV ERR(%d) Can't map ExtVLAN filter to action" */
+			if (us[EVA_VALID]) {
+				if (ev_emit(ctx, rec, key, 0, us_i, us) != 0)
+					return -13;   /* "Can't set US ExtVLAN action" */
+				us_i++;
+			}
+			if (!ds[EVA_VALID])
+				continue;
+			if (!mine && ev_ds_keys(ds, vids, nv))
+				continue;   /* W1187: an owned operator VID reaches the router in the owner's form only */
+			if (vendor == EV_COMM && ds[EVA_DEF] && iop4_discard)
+				ds[EVA_DISCARD] = 1;
+			if (omcid_iop_isset(ctx, 0x08u)) {   /* IOP 0x08: the DS action's bytes 14 and 24 zeroed (@0x415df8) */
+				ds[EVA_O_PRIO_EN] = 0;
+				ds[EVA_I_PRIO_EN] = 0;
+			}
+			if (vendor == EV_ALCL && ds[EVA_DEF] && ds[EVA_ONE]) {
+				if (ev_emit(ctx, rec, key, 1, ds_i, ev_iop_ds) != 0)
+					return -13;   /* "Can't set IOP DS ExtVLAN action" */
+				ds_i++;
+			}
+			if (ev_emit(ctx, rec, key, 1, ds_i, ds) != 0)
+				return -13;   /* "Can't set DS ExtVLAN action" */
 			ds_i++;
 		}
-		if (omci_api_ext_vlan_action_add(ctx, key, 1, ds_i, ds) != 0)
-			return -13;   /* "Can't set DS ExtVLAN action" */
-		ds_i++;
-	}
 	return 0;
 #undef order
+}
+
+static int ev_program(struct omci_ctx *ctx, struct ev_inst *in, u8 ds_mode, enum ev_vendor vendor)
+{
+	return ev_program_to(ctx, in, ds_mode, vendor, NULL);
+}
+
+static enum ev_vendor ev_vendor_now(void)
+{
+	return omci_olt_vendor_is(KB_VENDOR_HWTC) ? EV_HWTC : omci_olt_vendor_is(KB_VENDOR_ALCL) ? EV_ALCL : EV_COMM;
 }
 
 static void ev_insert(struct ev_inst *in, u32 pos, const u8 *row, u8 def)
@@ -718,11 +825,117 @@ static const struct me_attr vtocd_attrs[] = {
 };
 
 /* me_update (DATA: stock2 @0x424ebc): the api call with (data[0], data[1..2], data[3], data[4], data[5..6]); -13 on error */
+/* OMCID-FIX(me78 merge) — TASKS #730 (2) (W1160), ours: ONE ext-VLAN table for the router port where the OLT runs its VLAN
+ * handling with a (G.988-valid) ME 78 and the owner set uvlan / tvlan (the user, 2026-11-07: the broader merge may be built
+ * without tester data). The table IS the ME 78's own pair of sets, as stock2's builders make them (exact for the OLT's
+ * operation: nothing of it is translated), with the owner's rows — R7's G.988 9.3.13 rows, encoded by the ME 171 group's
+ * own filter2action / action_add — at its HEAD: first in row order, and non-default before default, so an owner's row wins
+ * for what it names under both readings of the matcher (frame_walk H-EXT-ORDER) and the ME 78's operation stands for the
+ * rest. stock2's builders OR their bits into rules 0..n-1 of an entry they GET, so the owner's rows are taken off before
+ * every run of the ME 78's update and put back after it; the LAN port's enables then cover a direction only the owner's rows
+ * use (an ME 78 mode 0 programs no set). The placement names the rows (omcid_place_me78_rows, asked here as R1 is asked by
+ * bp_uni_core); none named = stock2's update alone. A merge that cannot be written is recorded (omcid_me78_merged), the
+ * OLT's answer is stock2's either way. */
+#define M78_MAX 4u
+#define M78_ROWS 17u   /* uvlan + 16 tvlan pairs */
+static struct { bool used; u16 inst; u32 k_us, k_ds, rows; int rc; } m78[M78_MAX];
+
+static int m78_slot(u16 inst, bool make)
+{
+	int free_i = -1;
+	for (u32 i = 0; i < M78_MAX; i++) {
+		if (m78[i].used && m78[i].inst == inst)
+			return (int)i;
+		if (!m78[i].used && free_i < 0)
+			free_i = (int)i;
+	}
+	if (!make || free_i < 0)
+		return -1;
+	memset(&m78[free_i], 0, sizeof m78[free_i]);
+	m78[free_i].used = true;
+	m78[free_i].inst = inst;
+	return free_i;
+}
+
+bool omcid_me78_merged(u16 inst, u32 *rows, int *rc)
+{
+	int i = m78_slot(inst, false);
+	if (i < 0)
+		return false;
+	*rows = m78[i].rows;
+	*rc = m78[i].rc;
+	return true;
+}
+
+/* the owner's rows off the head of both sets (before stock2's builders run) */
+static void m78_unmerge(struct omci_ctx *ctx, u16 inst)
+{
+	int i = m78_slot(inst, false);
+	u32 key = omci_ext_vlan_key(78, inst);
+	if (i < 0)
+		return;
+	(void)omci_api_ext_vlan_rules_close(ctx, key, 0, m78[i].k_us);
+	(void)omci_api_ext_vlan_rules_close(ctx, key, 1, m78[i].k_ds);
+	m78[i].used = false;
+}
+
+static int m78_merge(struct omci_ctx *ctx, u16 inst, u8 us_mode, u8 ds_mode, const u8 (*rows)[16], u32 n, u32 lan)
+{
+	u8 us[M78_ROWS][EVA_SIZE], ds[M78_ROWS][EVA_SIZE];
+	u32 nus = 0, nds = 0, iu = 0, id = 0, key = omci_ext_vlan_key(78, inst);
+	int s = m78_slot(inst, true), rc = 0;
+	if (s < 0)
+		return OMCI_API_ERROR;
+	for (u32 r = 0; r < n && r < M78_ROWS; r++) {
+		u32 f[EVF_NUM];
+		u8 a_ds[EVA_SIZE], a_us[EVA_SIZE];
+		ev_filter(rows[r], f);
+		if (omci_api_ext_vlan_filter2action(ctx, 0, f, a_ds, a_us) != 0) {
+			rc = OMCI_API_ERROR;
+			goto out;
+		}
+		if (a_us[EVA_VALID])
+			memcpy(us[nus++], a_us, EVA_SIZE);
+		if (a_ds[EVA_VALID])
+			memcpy(ds[nds++], a_ds, EVA_SIZE);
+	}
+	if (nus && (rc = omci_api_ext_vlan_rules_open(ctx, key, 0, nus, &iu)) != 0)
+		goto out;
+	m78[s].k_us = nus;
+	for (u32 k = 0; k < nus && rc == 0; k++)
+		rc = omci_api_ext_vlan_action_add(ctx, key, 0, k, us[k]);
+	if (rc == 0 && nds && (rc = omci_api_ext_vlan_rules_open(ctx, key, 1, nds, &id)) == 0)
+		m78[s].k_ds = nds;
+	for (u32 k = 0; k < nds && rc == 0; k++)
+		rc = omci_api_ext_vlan_action_add(ctx, key, 1, k, ds[k]);
+	if (rc == 0) {
+		if (us_mode && !nus)
+			rc = omci_api_ext_vlan_idx_get(ctx, key, 0, &iu);
+		if (rc == 0 && ds_mode && !nds)
+			rc = omci_api_ext_vlan_idx_get(ctx, key, 1, &id);
+		if (rc == 0)
+			rc = omci_api_lan_port_ext_vlan_set(ctx, lan & 0xffffu, ds_mode != 0 || nds, (u8)id, us_mode != 0 || nus,
+							    (u8)iu, 1);
+	}
+out:
+	m78[s].rows = n;
+	m78[s].rc = rc;
+	return rc;
+}
+
 static int vtocd_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, const u8 *nd, u16 mask)
 {
-	(void)mib; (void)mask;
-	return omci_api_vlan_tagging_operation_conf_data_update(ctx, me->instance, nd[0], get_be16(nd + 1), nd[3], nd[4],
-								 get_be16(nd + 5)) != 0 ? -13 : 0;
+	u8 rows[M78_ROWS][16];
+	u32 n = 0, lan = 0;
+	int rc;
+	bool want = omcid_place_me78_rows(mib, me->instance, rows, M78_ROWS, &n, &lan) && n;
+	(void)mask;
+	m78_unmerge(ctx, me->instance);
+	rc = omci_api_vlan_tagging_operation_conf_data_update(ctx, me->instance, nd[0], get_be16(nd + 1), nd[3], nd[4],
+							      get_be16(nd + 5));
+	if (rc == 0 && want)
+		(void)m78_merge(ctx, me->instance, nd[0], nd[3], (const u8 (*)[16])rows, n, lan);
+	return rc != 0 ? -13 : 0;
 }
 
 /* me_validate (DATA: stock2 @0x424f88): default_me_validate (attr 1 in 0..2, attr 3 in 0..1, attr 4 in 0..11 — the record's
@@ -766,7 +979,10 @@ static enum omci_result vtocd_create(struct omci_ctx *ctx, struct mib *mib, stru
  * goes on */
 static void vtocd_shutdown(struct omci_ctx *ctx, struct mib *mib, struct me *me)
 {
+	int i = m78_slot(me->instance, false);
 	(void)mib;
+	if (i >= 0)
+		m78[i].used = false;   /* (TASKS #730: the destroy below takes the merged rows with the sets) */
 	(void)omci_api_vlan_tagging_operation_conf_data_destroy(ctx, me->instance);
 }
 
@@ -831,6 +1047,132 @@ void omcid_ev_row_decode(const u8 *row, struct omcid_ev_fields *f)
 	f->t_i_prio = (u8)v[EVF_T_I_PRIO];
 	f->t_i_vid = (u16)v[EVF_T_I_VID];
 	f->t_i_tpid = (u8)v[EVF_T_I_TPID];
+}
+
+/* ===================================================== TASKS #717 (W1187): the owner's rows in force, and what the GPE does */
+/* the placement's owner rows changed for ME 171 inst (or went): its table re-programmed when the rows ev_program last put first
+ * differ from the ones the table now holds of them (no write otherwise) */
+void omcid_ev_owner_sync(struct omci_ctx *ctx, u16 inst)
+{
+	struct ev_inst *in = ev_inst(inst);
+	u8 own[OMCID_EV_OWN_MAX][16];
+	u16 vids[OMCID_EV_OWN_MAX];
+	u32 nv = 0, n;
+	if (!in || in->sink || !in->n)
+		return;
+	n = ev_owner_rows(ctx, in, own, vids, &nv);
+	if (n == in->nown && !memcmp(own, in->own, n * 16u))
+		return;
+	(void)ev_program(ctx, in, in->ds_mode, ev_vendor_now());
+}
+
+/* one action against a frame (the GPE's rule + treatment, as tools/frame_walk reads a vlan_hw row: W642 §1.1-1.3 — the fields
+ * DATA, what the firmware does with them INFERENCE): match -> *out the treated frame (discard: -1); no match 0 */
+static bool ev_act_match(const u8 *a, const struct omcid_ev_frame *f)
+{
+	bool ety = false;
+	for (u32 n = 1; n <= 5; n++)
+		ety = ety || a[EVA_ETY1 + n - 1];
+	if (ety && (f->ety < 1 || f->ety > 5 || !a[EVA_ETY1 + f->ety - 1]))
+		return false;
+	if (f->ntags == 0)
+		return a[EVA_ZERO] != 0;
+	if (f->ntags == 1 ? !a[EVA_ONE] : !a[EVA_TWO])
+		return false;
+	if (a[EVA_O_VID_EN] && (get_be16(a + EVA_O_VID) & 0x0fffu) != f->vid[0])
+		return false;
+	if (a[EVA_O_PRIO_EN] && (a[EVA_O_PRIO] & 7u) != f->pcp[0])
+		return false;
+	if (f->ntags == 2) {
+		if (a[EVA_I_VID_EN] && (get_be16(a + EVA_I_VID) & 0x0fffu) != f->vid[1])
+			return false;
+		if (a[EVA_I_PRIO_EN] && (a[EVA_I_PRIO] & 7u) != f->pcp[1])
+			return false;
+	}
+	return true;
+}
+
+/* the treatment: [tag A][tag B][the received outer, kept][the received inner, kept]; VID 4096 / 4097 = the received inner /
+ * outer one, priority 8 / 9 = the received inner / outer one (frame_walk _treat; a VID copied from a tag the frame lacks =
+ * OTHER). W1200: a PRIORITY the walk cannot tell (copied from a tag the frame lacks, 10 from the DSCP) leaves the tag with its
+ * VID and OMCID_EV_PCP_UNKNOWN, as frame_walk keeps it with priority "?" — stock2's downstream inverse of a single-tag row that
+ * sets an explicit priority is exactly that (treatment priority 8 on a one-tag frame, omcid_api_vlan.c ev_map), and until W1200
+ * every such service and every owner's tvlan R:V@P read "another form" */
+static int ev_act_treat(const u8 *a, const struct omcid_ev_frame *f, struct omcid_ev_frame *o)
+{
+	static const u8 tsel[2] = { EVA_TA, EVA_TB }, vsel[2] = { EVA_TA_VID, EVA_TB_VID };
+	struct omcid_ev_frame r;
+	if (a[EVA_DISCARD])
+		return -1;
+	memset(&r, 0, sizeof r);
+	r.ety = f->ety;
+	for (u32 t = 0; t < 2; t++) {
+		u8 tr = a[tsel[t]] & 15u;
+		u16 vc = get_be16(a + vsel[t]) & 0x1fffu;
+		s32 vid, pcp;
+		if (tr > 10)
+			continue;
+		vid = vc <= 4094 ? (s32)vc : vc == 4096 ? (f->ntags == 2 ? (s32)f->vid[1] : -1) :
+		      vc == 4097 ? (f->ntags >= 1 ? (s32)f->vid[0] : -1) : -1;
+		pcp = tr <= 7 ? (s32)tr : tr == 8 && f->ntags == 2 ? (s32)f->pcp[1] : tr == 9 && f->ntags >= 1 ? (s32)f->pcp[0] :
+		      (s32)OMCID_EV_PCP_UNKNOWN;   /* (a copy from a tag the frame lacks; 10: from the DSCP) */
+		if (vid < 0 || r.ntags >= 2)
+			return -2;
+		r.vid[r.ntags] = (u16)vid;
+		r.pcp[r.ntags++] = (u8)pcp;
+	}
+	if (f->ntags >= 1 && !a[EVA_OUTER_NOT_GEN]) {
+		if (r.ntags >= 2)
+			return -2;
+		r.vid[r.ntags] = f->vid[0];
+		r.pcp[r.ntags++] = f->pcp[0];
+	}
+	if (f->ntags >= 2 && !a[EVA_INNER_NOT_GEN]) {
+		if (r.ntags >= 2)
+			return -2;
+		r.vid[r.ntags] = f->vid[1];
+		r.pcp[r.ntags++] = f->pcp[1];
+	}
+	*o = r;
+	return 1;
+}
+
+/* first match over n actions: the non-default rules in row order, then the default ones (frame_walk H-EXT-ORDER, its base
+ * reading; DATA for two non-default rules: W966's LAN egress 64/65) */
+static int ev_walk_acts(const u8 (*acts)[EVA_SIZE], u32 n, const struct omcid_ev_frame *f, struct omcid_ev_frame *o)
+{
+	for (u32 pass = 0; pass < 2u; pass++)
+		for (u32 i = 0; i < n; i++)
+			if (acts[i][EVA_VALID] && (acts[i][EVA_DEF] != 0) == (pass == 1u) && ev_act_match(acts[i], f))
+				return ev_act_treat(acts[i], f, o);
+	*o = *f;
+	return 0;
+}
+
+int omcid_ev_walk(struct omci_ctx *ctx, u16 inst, u8 ds, const struct omcid_ev_frame *f, struct omcid_ev_frame *o)
+{
+	static struct ev_rec rec;
+	struct ev_inst *in = ev_inst(inst);
+	if (!in || in->sink || ev_program_to(ctx, in, in->ds_mode, ev_vendor_now(), &rec) != 0)
+		return -3;
+	return ds ? ev_walk_acts((const u8 (*)[EVA_SIZE])rec.ds, rec.nds, f, o) : ev_walk_acts((const u8 (*)[EVA_SIZE])rec.us, rec.nus, f, o);
+}
+
+int omcid_ev_walk_rows(struct omci_ctx *ctx, const u8 (*rows)[16], u32 n, u8 ds, const struct omcid_ev_frame *f,
+		       struct omcid_ev_frame *o)
+{
+	static u8 acts[OMCID_EV_OWN_MAX][EVA_SIZE];
+	u32 k = 0;
+	for (u32 r = 0; r < n && k < OMCID_EV_OWN_MAX; r++) {
+		u32 fv[EVF_NUM];
+		u8 a_ds[EVA_SIZE], a_us[EVA_SIZE];
+		ev_filter(rows[r], fv);
+		if (omci_api_ext_vlan_filter2action(ctx, 0, fv, a_ds, a_us) != 0)
+			return -3;
+		if ((ds ? a_ds : a_us)[EVA_VALID])
+			memcpy(acts[k++], ds ? a_ds : a_us, EVA_SIZE);
+	}
+	return ev_walk_acts((const u8 (*)[EVA_SIZE])acts, k, f, o);
 }
 
 /* ================================================================================ the static me_class tables = */

@@ -13,6 +13,7 @@
  * NEVER written: goi_config, goi_defaults, the U-Boot env, any mtd, any file.
  * rc: 0 a plan (added, or nothing to add) · 1 refused / unreadable · 2 usage. */
 #include "gd.h"
+#include "omng_board.h"
 #include <errno.h>
 #include "str/str.h"
 #include "io/io.h"
@@ -25,7 +26,7 @@
 #define DEF_CAP  (32 * 1024)
 #define OVL_CAP  (DEF_CAP + 2048)
 
-static char g_cfg[CFG_CAP], g_def[DEF_CAP], g_ovl[OVL_CAP];
+static char g_cfg[CFG_CAP], g_def[DEF_CAP], g_ovl[OVL_CAP + 2048], g_brd[DEF_CAP + 2048];
 static struct gd_norm g_norm;
 static char p_cfg[512], p_def[512];
 
@@ -108,7 +109,9 @@ int main(int argc, char **argv, char **envp)
 		return 1;
 	}
 	u32 olen = 0;
-	gd_norm(g_cfg, (u32)nc, g_def, (u32)nd, &g_norm, g_ovl, sizeof g_ovl, &olen);
+	/* W1178: the text step O plans on — goi_defaults + this unit's board values (root / only; src/common/omng_board.h) */
+	u32 bl = str_eq(root, "/") ? omng_board_goi_text(omng_board_get(NULL, NULL), g_def, (u32)nd, g_brd, sizeof g_brd) : 0;
+	gd_norm(g_cfg, (u32)nc, bl ? g_brd : g_def, bl ? bl : (u32)nd, &g_norm, g_ovl, sizeof g_ovl, &olen);
 	char kb[256];
 	strbuf ks;
 	sb_init(&ks, kb, sizeof kb);

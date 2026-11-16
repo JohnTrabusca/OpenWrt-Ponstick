@@ -18,10 +18,15 @@ THE CASES (each asserts the outcome AND the log lines; the holder's pid is the o
     envlock_test.py --mips-build "<cc cmd with {dir} {out}>" --work <.../build/scratch/envlock> [--mutants]
 rc 0 all PASS · 1 a case FAILED (or a mutant survived) · 2 BROKEN PROBE (the build failed, the program printed no result line,
 the holder never took the lock) · 3 usage
+THE BOX ROOT is on tmpfs (/dev/shm), like the unit's /var/lock (/tmp): lock_holder matches /proc/locks by the file's st_dev and
+inode, and on btrfs stat() reports the SUBVOLUME's anonymous device while /proc/locks prints the superblock's (W1248, measured on
+the Arch laptop: stat 0:54, /proc/locks 00:1e for one file) — with the root under build/scratch on btrfs the holder could never be
+named. Every case with a holder first checks that /proc/locks names the holder's pid with the file's own device and inode (else
+BROKEN PROBE: this filesystem's stat device is not the one /proc/locks prints), so a host where the instrument cannot work says so.
 LIMITS: timing cases on a loaded host — the short case's holder lets go at 300 ms against a 1000 ms quiet wait (3x), the long
 case's at 2500 against 5000; a host starved for seconds can still fail them (the run says the waited ms).
 """
-import argparse, os, re, shutil, struct, subprocess, sys, zlib
+import argparse, os, re, shutil, struct, subprocess, sys, tempfile, zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
 from image_box import ImageBox  # noqa: E402  (W929: THE image box)
 
@@ -33,11 +38,27 @@ VARS = "bootcmd=run flash_flash\0committed_image=0\0image0_is_valid=1\0"
 HOLDER = r'''
 import ctypes, fcntl, os, sys, time
 ctypes.CDLL(None).prctl(15, b"envholder", 0, 0, 0)          # PR_SET_NAME: /proc/<pid>/comm
+os.sched_setaffinity(0, {int(sys.argv[3])})                 # the decoy's CPU (see DECOY)
 fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o666)
 fcntl.flock(fd, fcntl.LOCK_EX)
 sys.stdout.write("held %d\n" % os.getpid()); sys.stdout.flush()
 time.sleep(float(sys.argv[2]))
 fcntl.flock(fd, fcntl.LOCK_UN)
+'''
+
+# W1248: a DECOY flock on another file of the SAME filesystem, by another process, listed in /proc/locks BEFORE the holder's line:
+# a matcher that ignores the inode (mutant holder_wrong_inode) then names the decoy. The kernel lists /proc/locks per CPU, each
+# CPU's list newest first (fs/locks.c locks_insert_global_locks: hlist_add_head on this CPU's list), so the decoy runs on the
+# holder's CPU and locks AFTER it (told on stdin); the order is checked, never assumed (BROKEN PROBE otherwise). On the Mint host
+# the root filesystem's own locks happened to play this part; on a tmpfs root nothing else holds a lock.
+DECOY = r'''
+import fcntl, os, sys
+os.sched_setaffinity(0, {int(sys.argv[2])})
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o666)
+sys.stdin.readline()
+fcntl.flock(fd, fcntl.LOCK_EX)
+sys.stdout.write("held %d\n" % os.getpid()); sys.stdout.flush()
+sys.stdin.readline()
 '''
 
 
@@ -63,27 +84,91 @@ def build_root(R, prog):
     os.chmod(os.path.join(R, "bin/prog"), 0o755)
 
 
+SHM = "/dev/shm"     # tmpfs: the box root's filesystem (see THE BOX ROOT)
+
+
+def proc_locks_lines(dev):
+    """[(pid, maj:min:inode)] of /proc/locks' holder lines (no waiter "->" line) on the device `dev`, in the file's order"""
+    want = "%02x:%02x:" % (os.major(dev), os.minor(dev))
+    out = []
+    for l in open("/proc/locks"):
+        f = l.split()
+        if len(f) >= 6 and f[1] != "->" and f[5].startswith(want):
+            out.append((int(f[4]), f[5]))
+    return out
+
+
+def proc_locks_names(path, pid):
+    """W1248: does /proc/locks hold a line for `path` (by stat's device and inode, as lock_holder matches) naming `pid`?"""
+    st = os.stat(path)
+    want = "%02x:%02x:%d" % (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
+    for l in open("/proc/locks"):
+        f = l.split()
+        if len(f) >= 6 and f[1] != "->" and f[4] == str(pid) and f[5] == want:
+            return True
+    return False
+
+
 def one_case(work, prog, name, hold_s, lock_ms):
     """-> (ok, text) or (None, text) for a broken probe"""
-    R = os.path.join(work, "root")
+    os.makedirs(work, exist_ok=True)
+    R = tempfile.mkdtemp(prefix="envlock_root.", dir=SHM)
+    try:
+        return _one_case(R, prog, name, hold_s, lock_ms)
+    finally:
+        shutil.rmtree(R, ignore_errors=True)
+
+
+def _one_case(R, prog, name, hold_s, lock_ms):
     build_root(R, prog)
-    holder = None
+    procs = []
+    try:
+        return _run_case(R, name, hold_s, lock_ms, procs)
+    finally:
+        for q in procs:
+            if q.poll() is None:
+                q.kill()
+                q.wait(timeout=30)
+
+
+def _run_case(R, name, hold_s, lock_ms, procs):
+    holder = decoy = None
     hpid = None
+    cpu = min(os.sched_getaffinity(0))
     if hold_s:
-        holder = subprocess.Popen([sys.executable, "-c", HOLDER, os.path.join(R, "var/lock/fw_printenv.lock"), str(hold_s)],
-                                  stdout=subprocess.PIPE, text=True)
+        lk = os.path.join(R, "var/lock/fw_printenv.lock")
+        decoy = subprocess.Popen([sys.executable, "-c", DECOY, os.path.join(R, "var/lock/decoy.lock"), str(cpu)],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        holder = subprocess.Popen([sys.executable, "-c", HOLDER, lk, str(hold_s), str(cpu)], stdout=subprocess.PIPE, text=True)
+        procs += [holder, decoy]
         line = holder.stdout.readline()
         m = re.match(r"held (\d+)$", line.strip())
         if not m:
-            holder.kill()
             return None, "the holder never took the lock (%r)" % line
         hpid = int(m.group(1))
+        decoy.stdin.write("go\n"); decoy.stdin.flush()
+        line = decoy.stdout.readline()
+        m = re.match(r"held (\d+)$", line.strip())
+        if not m:
+            return None, "the decoy never took its lock (%r)" % line
+        dpid = int(m.group(1))
+        st = os.stat(lk)
+        if not proc_locks_names(lk, hpid):
+            return None, ("/proc/locks does not name the holder (pid %d) by the lock file's stat device %d:%d and inode %d on %s: "
+                          "this filesystem's stat device is not the one /proc/locks prints (btrfs subvolume?) — lock_holder "
+                          "cannot name a holder here" % (hpid, os.major(st.st_dev), os.minor(st.st_dev), st.st_ino, R))
+        on_dev = proc_locks_lines(st.st_dev)
+        if not on_dev or on_dev[0][0] != dpid:
+            return None, ("the decoy's lock (pid %d) is not the first /proc/locks line on the lock file's device (%r): a "
+                          "matcher ignoring the inode could not be told apart" % (dpid, on_dev[:4]))
     box = ImageBox(R, root=R, binds=(), bare=True, pidns=False, proc="host", netns=True, host_devs=(), passwd=False,
                    fixed_urandom=False)
     p = box.run(["/bin/prog", "read", str(lock_ms), "committed_image"], env=None, text=True, errors="replace", timeout=120,
                 wrap=("timeout", "-s", "KILL", "60"))
     if holder:
         holder.wait(timeout=30)
+        decoy.stdin.close()
+        decoy.wait(timeout=30)
     out, err = (p.stdout or "").strip(), p.stderr or ""
     m = re.match(r"rc=(-?\d+) ms=(\d+) value=(\S+)$", out)
     if not m:

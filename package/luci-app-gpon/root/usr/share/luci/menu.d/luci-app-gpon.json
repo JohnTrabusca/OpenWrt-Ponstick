@@ -27,6 +27,13 @@
 			"path": "gpon/config_onu"
 		}
 	},
+	"admin/gpon/profile": {
+		"order": 12,
+		"action": {
+			"type": "view",
+			"path": "gpon/profile"
+		}
+	},
 	"admin/gpon/mib": {
 		"order": 17,
 		"action": {

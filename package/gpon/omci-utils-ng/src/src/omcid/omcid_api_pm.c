@@ -661,6 +661,19 @@ int omci_api_gem_rx_total_get(struct omci_ctx *ctx, u32 gpix, u64 *frames, u64 *
 	return 0;
 }
 
+/* W1180 (TASKS #754, ours): the frames a GEM port carried both ways since the driver loaded — the same totals, received (from
+ * the OLT) and sent (to it): the Service Map's evidence of whether the OLT uses a service the module could not place */
+int omci_api_gem_frames_total_get(struct omci_ctx *ctx, u32 gpix, u64 *rx_frames, u64 *tx_frames)
+{
+	u32 w[9];
+	int rc = gem_total_get(ctx, gpix & 0xffffu, w);
+	if (rc != 0)
+		return rc;
+	*rx_frames = get64(w, 1u + GEM_RX_FRAMES / 4u);
+	*tx_frames = get64(w, 1u + GEM_TX_FRAMES / 4u);
+	return 0;
+}
+
 int omci_api_lan_tx_mc_total_get(struct omci_ctx *ctx, u32 lan, u64 *mc)
 {
 	u32 w[PM_LAN_THR_WORDS];

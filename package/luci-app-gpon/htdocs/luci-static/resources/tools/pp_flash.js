@@ -573,14 +573,13 @@ function tools(o) {
 		if (!plan)
 			return;
 		const what = o.slotText ? o.slotText(free) : null;
-		ui.showModal(_('Erase and test %s?').format(imageName(free)), [
-			E('p', {}, [ what ? _('Everything in %s is erased: %s.').format(imageName(free), what) : _('Everything in %s is erased.').format(imageName(free)) ]),
-			E('p', {}, [ _('It is marked not bootable first and stays empty after the test. The module keeps running from %s. The test takes %s.')
-				.format(imageName(running), duration(plan.estimate_s)) ]),
-			E('div', { 'class': 'right' }, [
-				btn(_('Cancel'), ui.hideModal), ' ',
-				btn(_('Erase and test'), function() {
-					ui.hideModal();
+		gpon.dialog({ title: _('Erase and test %s?').format(imageName(free)),
+			body: [ E('p', {}, [ what ? _('Everything in %s is erased: %s.').format(imageName(free), what) : _('Everything in %s is erased.').format(imageName(free)) ]),
+				E('p', {}, [ _('It is marked not bootable first and stays empty after the test. The module keeps running from %s. The test takes %s.')
+					.format(imageName(running), duration(plan.estimate_s)) ]) ],
+			actions: [ { label: _('Cancel'), cancel: true, cls: 'cbi-button' },
+				{ label: _('Erase and test'), cls: 'cbi-button cbi-button-negative important', fn: function(dlg) {
+					dlg.close();
 					L.resolveDefault(callFtStart('free', FT.patterns, 'erase'), { error: 'rpc' }).then(function(r) {
 						const d = r && r.flash_test;
 						if (!d || (d.refused || []).length || d.state === 'refused' || d.state === 'failed') {
@@ -594,9 +593,7 @@ function tools(o) {
 						ftPaint();
 						FT.poll.now();
 					});
-				}, 'cbi-button-negative important')
-			])
-		]);
+				} } ] });
 	}
 
 	function freeSlot() {
@@ -800,14 +797,13 @@ function tools(o) {
 
 	function evConfirm() {
 		const rebuild = EV.mode === 'rebuild', full = EV.mode === 'full';
-		ui.showModal(rebuild ? _('Repair the boot settings?') : _('Test the boot settings area?'), [
-			E('p', {}, [ rebuild ? _('Each copy of the boot settings is erased and rewritten in turn, with the settings the module starts from.')
-				: _('Every block of the area is tested, one half at a time; then both copies of the boot settings are rewritten with the same settings.') ]),
-			E('p', {}, [ _('The module stays startable throughout. Do not power it off until the run has finished.') ]),
-			E('div', { 'class': 'right' }, [
-				btn(_('Cancel'), ui.hideModal), ' ',
-				btn(rebuild ? _('Repair') : _('Start the test'), function() {
-					ui.hideModal();
+		gpon.dialog({ title: rebuild ? _('Repair the boot settings?') : _('Test the boot settings area?'),
+			body: [ E('p', {}, [ rebuild ? _('Each copy of the boot settings is erased and rewritten in turn, with the settings the module starts from.')
+					: _('Every block of the area is tested, one half at a time; then both copies of the boot settings are rewritten with the same settings.') ]),
+				E('p', {}, [ _('The module stays startable throughout. Do not power it off until the run has finished.') ]) ],
+			actions: [ { label: _('Cancel'), cancel: true, cls: 'cbi-button' },
+				{ label: rebuild ? _('Repair') : _('Start the test'), cls: 'cbi-button cbi-button-negative important', fn: function(dlg) {
+					dlg.close();
 					L.resolveDefault(callEnvGo(rebuild ? 'rebuild' : 'envtest', full), { error: 'rpc' }).then(function(r) {
 						const d = r && r.unit_env_envtest;
 						if (!d || d.result === 'refused') {
@@ -818,9 +814,7 @@ function tools(o) {
 						EV.error = null;
 						return evLoad().then(function() { EV.poll.now(); });
 					});
-				}, 'cbi-button-negative important')
-			])
-		]);
+				} } ] });
 	}
 
 	function envArea() {

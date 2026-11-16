@@ -56,8 +56,9 @@ THE AXES (each compared whole; a declaration names the ones it may change):
   its verdict whatever its class, ` [UNCALIBRATED]` on every difference line under a Service Map member naming a marked ME, the marks
   in its --json row, and a summary line; pin-service-maps stores them beside the map. The class is never changed by it.
   THE SERIAL CONTROL (W1095, not an axis): the runner replays every session with its report's serial maker code (corpus_run.py
-  serial_of: a synthetic serial, the code kept); a session with a code whose omcid.json persona.serial does not name that code - or
-  a run without the runner's serial record (older than W1095), or no persona at all - is BROKEN; otherwise its lines start
+  serial_of: a synthetic serial, the code kept); a session with a code whose omcid.json persona does not name that code
+  (version 2: persona.stack.serial_maker_code; an older tree's version 1: persona.serial.maker_code — corpus_run.persona_record)
+  - or a run without the runner's serial record (older than W1095), or no persona at all - is BROKEN; otherwise its lines start
   `persona: serial CODE -> device D, stack S`. The stack's answer changes are ordinary axis differences.
 
 THE DECLARATIONS (corpus_changes.json, DATA - the parts edit it, never this file): {"format": 1, "changes": [ROW…]}; a ROW is
@@ -639,7 +640,8 @@ def tag_uncal(lines, prefixes):
 
 def serial_control(res):
     """W1095: the positive control that a session's serial reached omcid — None, or why not (BROKEN). The runner gives every
-    session its report's maker code (corpus_run.serial_of); omcid.json's persona.serial must then name that code. A run
+    session its report's maker code (corpus_run.serial_of); omcid.json's persona must then name that code (the run record's
+    persona.maker_code: corpus_run.persona_record reads version 2's stack.serial_maker_code, version 1's serial.maker_code). A run
     without the runner's `serial` record predates W1095; a run whose omcid wrote no persona cannot be checked."""
     s = (res.get("run") or {}).get("serial")
     if s is None:
@@ -1252,8 +1254,8 @@ def cli_selftest(a, corpus, g, expect):
             # (W1095: the runner's serial record; HWTC + omcid's matching persona, the control's passing case)
             x["run"] = dict(x.get("run") or {}, serial={"code": "HWTC", "where": "uci", "factory_code": "HWTC", "own": False,
                                                        "placed": ["env:gSerial", "uci:nSerial"]})
-            x["persona"] = {"name": None, "accept": "default", "rule": "default", "stack": "huawei", "maker_code": "HWTC",
-                            "own": False}
+            x["persona"] = {"v": 2, "name": None, "accept": "default", "by": "none", "stack": "huawei", "stack_by": "serial",
+                            "maker_code": "HWTC"}
             json.dump(dict(x, verdict="RUN"), open(os.path.join(out, CR.safe(n) + ".json"), "w"))
             json.dump({"replies": reps}, open(os.path.join(out, "work", CR.safe(n), "worker.json"), "w"))
         ch = os.path.join(tmp, "changes.json")

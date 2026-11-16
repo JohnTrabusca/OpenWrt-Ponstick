@@ -15,6 +15,7 @@
 #include "omcid_place.h"   /* TASKS #696: an OLT ME 171 takes back the slot a LOCAL one holds */
 #include "omcid_alarm.h"   /* omcid_notify_rx */
 #include "omcid_persona.h" /* TASKS #687: the persona's answer rule */
+#include "omcid_asked.h"   /* W1158 (TASKS #738): the ledger of what the OLT asked and how it was answered */
 #include "base/base.h"
 #include <string.h>
 #include <errno.h>
@@ -83,17 +84,37 @@ static u8 rsp_result(const struct omci_rsp *r, enum omci_result hr)
 static const struct omci_msg *g_olt_msg;
 static struct mib *g_olt_mib;
 
+/* W1158 (TASKS #738, omcid_asked.h): what this OLT request was and how each step answered it — filled along the paths below
+ * (the result before and after the answer rule, the store), recorded by msg_handle once the answer is built. Observes only. */
+static struct omcid_asked_obs g_ob;
+static bool g_ob_on;
+
+/* the answer framed: an OLT frame's extended answer first takes the stock ONT's content length (TASKS #745,
+ * omcid_persona_ext_shape) — every path below ends here */
+static int finish(struct omci_rsp *rsp, u8 *out, u32 cap, u32 *out_len)
+{
+	int rc;
+	if (g_olt_msg)
+		omcid_persona_ext_shape(g_olt_msg, rsp);
+	g_olt_msg = NULL;
+	rc = omci_rsp_finalize(rsp, out, cap, out_len);
+	return rc != 0 ? rc : (int)*out_len;
+}
+
 /* Build a result-only response (the error/ack case: result byte, the rest zero-padded by the codec). */
 static int result_only(struct omci_rsp *rsp, u8 result, u8 *out, u32 cap, u32 *out_len)
 {
 	omci_rsp_put_u8(rsp, result);
-	if (g_olt_msg && omcid_persona_answer(g_olt_mib, g_olt_msg, rsp))
+	g_ob.own = omcid_asked_result(g_ob.action, rsp);
+	if (g_olt_msg && omcid_persona_answer(g_olt_mib, g_olt_msg, rsp)) {
 		g_failed = false;   /* answered success (a persona's rule or the default policy's, TASKS #689) */
-	g_olt_msg = NULL;
-	return omci_rsp_finalize(rsp, out, cap, out_len) == 0 ? (int)*out_len : -ENOBUFS;
+		g_ob.rewritten = true;
+	}
+	g_ob.result = omcid_asked_result(g_ob.action, rsp);
+	return finish(rsp, out, cap, out_len);
 }
 
-int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len, u8 *rsp, u32 rsp_cap)
+static int handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len, u8 *rsp, u32 rsp_cap)
 {
 	struct omci_msg m;
 	struct omci_rsp r;
@@ -101,7 +122,6 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 	const struct me_class *cls;
 	me_action_fn handler;
 	u32 out_len = 0;
-	int rc;
 
 	bool olt;
 	g_failed = true;
@@ -119,11 +139,60 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 	/* an accepted extended request switches the ONU's notifications to the extended format until MIB-Reset (stock2
 	 * msg_handle @0x409614-0x409636; the latch is the alarm group's) */
 	omcid_notify_rx(&m);
+	if (olt) {
+		memset(&g_ob, 0, sizeof g_ob);
+		g_ob.cls = m.class_id;
+		g_ob.inst = m.instance;
+		g_ob.tci = m.tci;
+		g_ob.action = m.action;
+		g_ob.content = m.content;
+		g_ob.content_len = m.content_len;
+		g_ob.own = g_ob.result = 0xff;   /* (no answer until one is built: an AR=0 download section stays so) */
+		g_ob_on = true;
+	}
 
 	omci_rsp_start(&r, &m);
 	g_olt_msg = olt ? &m : NULL;   /* (TASKS #687) the persona's answer rule: OLT frames only */
 	omcid_resource_begin();        /* W1079: what this frame's handling could not fit (omcid_persona.h) */
+	(void)omcid_persona_value_take();   /* W1164: no OEM value refusal of an earlier frame carries over */
 	g_olt_mib = mib;
+
+	/* W1189 (TASKS #734, omcid_profile.h R5; TASKS #739 item 6 before it): THE FIXED ANSWER — a row of the owner's
+	 * gpon.onu.persona_answer for this (class, action[, instance]), else a fixed_answers row of the base, else of the stack,
+	 * decides the answer before every other path: its result alone, NOTHING carried out (no store, no answer rule, no handler,
+	 * no driver). A success answer carries no data (a Get: no attribute); a Create answered 0 creates nothing. OLT frames
+	 * only; no row = this is never true (every answer the engine's). The ledger records the owner's row as answer `owner`
+	 * with the row's text, the stock ONT's own as `as_oem` (omcid_asked.h). W1208: a row may name the request's attribute
+	 * MASK (the content's first two bytes of a Set / Get / Get next / Get current data / Set table); a write answered 0
+	 * here counts in the MIB data sync like one carried out — G.988's counter of the successful Creates, Deletes and Sets
+	 * the OLT's MIB copy now holds, and the stock ONT's own rule on this path (W1201 §2.3: the FGW5 increments it at once
+	 * for the requests its not-supported handler answers 0) */
+	if (olt) {
+		u8 ar = 0;
+		const struct omng_prow *row = NULL;
+		/* (the content's first two bytes whatever the action: a row names a mask only for an action whose request carries
+		 * one — omng_prow_action_masked, the loader's and the row grammar's rule — so a Create's never meets a mask) */
+		u16 rmask = m.content_len >= 2 ? get_be16(m.content) : 0;
+		if (omcid_persona_fixed(m.class_id, m.action, m.instance, rmask, &ar, &row)) {   /* profile-mutant:answer_first */
+			omci_rsp_put_u8(&r, ar);
+			g_failed = ar != OMCI_MR_OK;
+			if (ar == OMCI_MR_OK && (m.action == OMCI_ACT_CREATE || m.action == OMCI_ACT_DELETE ||
+						 m.action == OMCI_ACT_SET || m.action == OMCI_ACT_SET_TABLE))
+				mib_data_sync_bump(mib);   /* profile-mutant:answer_sync */
+			g_ob.fixed = true;
+			g_ob.owner = row;
+			g_ob.own = g_ob.result = omcid_asked_result(m.action, &r);
+			/* the result is the row's; the frame stays the stock ONT's (finish: the extended lengths in force, W1163) */
+			return finish(&r, rsp, rsp_cap, &out_len);
+		}
+	}
+
+	/* TASKS #748 (W1171): a stock ONT whose stack refuses a class outside its class set before any handler (quirk
+	 * unknown_class_4: CIG's MecMgr — its receive path looks the class up in libmib's tables and answers 4, every other byte
+	 * 0, for every message type: W1171's harness, Get / Set / Create / Delete / Get current data of 336, 297, 48, 79, 65529,
+	 * 347 and 287) — answered so whatever the module holds of the class (its own ME 287 included); nothing carried out */
+	if (olt && omcid_persona_quirk(OMCID_PQ_UNKNOWN_CLASS_4) && !omcid_persona_known(m.class_id))
+		return result_only(&r, (u8)OMCI_MR_UNKNOWN_ME, rsp, rsp_cap, &out_len);
 
 	me  = mib_me_find(mib, m.class_id, m.instance);
 	cls = mib_class_lookup(mib, m.class_id);
@@ -138,9 +207,9 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 	if (olt && !me && omcid_accept_serve(ctx, mib, &m, &r)) {
 		omcid_svc_olt_frame(m.class_id, m.action);   /* TASKS #696: a write kept there is the OLT's plan too (R5 reads it) */
 		g_failed = r.clen && r.content[0] != OMCI_MR_OK;
-		g_olt_msg = NULL;
-		rc = omci_rsp_finalize(&r, rsp, rsp_cap, &out_len);
-		return rc != 0 ? rc : (int)out_len;
+		g_ob.served = true;
+		g_ob.own = g_ob.result = omcid_asked_result(m.action, &r);
+		return finish(&r, rsp, rsp_cap, &out_len);
 	}
 	if (!cls)
 		return result_only(&r, OMCI_MR_UNKNOWN_ME, rsp, rsp_cap, &out_len);
@@ -228,7 +297,7 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 		/* TASKS #689 (W1066): what the default policy HELD for this ME (a value its class refused): read by an OLT Get, ended
 		 * by a Set the class accepts or by its Delete */
 		if (olt && me != &transient)
-			omcid_accept_after(mib, me, &m, &r);
+			g_ob.held_read = omcid_accept_after(mib, me, &m, &r);
 		mib->ctx = prev;
 		g_failed = hr != OMCI_MR_OK && hr != OMCI_RESULT_NO_REPLY;
 		/* TASKS #672: a row the OLT wrote may have taken ours' place; a Delete drops the ME's entries */
@@ -243,11 +312,32 @@ int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len
 	}
 	mib_unlock(mib);
 
-	if (g_olt_msg && omcid_persona_answer(mib, &m, &r))
+	g_ob.own = omcid_asked_result(m.action, &r);
+	/* W1164: the stock ONT refuses the value (omcid_set_perm: a persona `refuse` rule) — its answer stands, no answer rule
+	 * rewrites it (the default policy would store a refused value and answer it done) */
+	g_ob.oem_value = g_olt_msg && omcid_persona_value_take();
+	if (g_olt_msg && !g_ob.oem_value && omcid_persona_answer(mib, &m, &r)) {
 		g_failed = false;
-	g_olt_msg = NULL;
-	rc = omci_rsp_finalize(&r, rsp, rsp_cap, &out_len);
-	if (rc != 0)
-		return rc;
-	return (int)out_len;
+		g_ob.rewritten = true;
+	}
+	g_ob.result = omcid_asked_result(m.action, &r);
+	return finish(&r, rsp, rsp_cap, &out_len);
+}
+
+/* the central router (above) and, for an OLT request, its record (W1158, TASKS #738: omcid_asked.h — the ledger reads what the
+ * paths above set; it changes no answer) */
+int msg_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *req, u32 req_len, u8 *rsp, u32 rsp_cap)
+{
+	struct omcid_asked_obs prev = g_ob;   /* (a frame handled inside another's handling keeps the outer one's record) */
+	bool prev_on = g_ob_on;
+	int rc;
+	g_ob_on = false;
+	rc = handle(ctx, mib, req, req_len, rsp, rsp_cap);
+	if (g_ob_on) {
+		g_ob.cause = omcid_resource_cause();
+		omcid_asked_note(&g_ob);
+	}
+	g_ob = prev;
+	g_ob_on = prev_on;
+	return rc;
 }

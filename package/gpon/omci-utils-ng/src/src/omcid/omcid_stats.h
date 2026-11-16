@@ -3,8 +3,8 @@
  * STATUS_SCHEMA §27; omcid_sys_stats.c, MIPS). Until N2.7 these were omci_ngd's ngd.json `omci` section, read by omci_ngd from the
  * in-process hook's stats page at its 2-s tick; since N2.7 the producer of the counters publishes them: the same object
  * (ngd_pure.c ngd_omci_json — one renderer), the same refusal tally (#592, ngd_tally_*) — read at every refused answer omcid sends
- * and at every OLT MIB reset, so the 16-slot ring never overruns between two reads. ngd.json keeps its `omci` keys with neutral
- * values (STATUS_SCHEMA §2 rule 4); its readers prefer this document when it exists.
+ * and at every OLT MIB reset, so the 16-slot ring never overruns between two reads. The one source of the counters: ngd.json's
+ * neutral copy is gone (W1224, STATUS_SCHEMA §2 rule 4).
  * The counters themselves are omcid's in-memory struct since TASKS #632 W832 (omcid_hook.h omio_counters; lib_hook's shared stats
  * page /var/run/omci-ng/stats until then): at omcid's start the previous omcid's document of this boot is read back
  * (ngd_omci_parse, byte-exact or not at all) and its counts continue, as the page's did across an omcid restart.

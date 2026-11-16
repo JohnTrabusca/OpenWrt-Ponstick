@@ -26,6 +26,8 @@ Cases (a fresh root each; after each step the env file is re-parsed):
   refuse_mib_set          mib_file SET (delete-only): rc 2
   refuse_bootdelay_delete bootdelay deleted (set-only): rc 2
   refuse_mks_small        max_kernel_size 100000 < both kernels: rc 2 + mks_small:0 and mks_small:1
+  set_mks_0x              (W1186) max_kernel_size=0x300000 (U-Boot's 0x form, read by its simple_strtoul): rc 0, read back as typed
+  refuse_mks_0X           (W1186) max_kernel_size=0X300000 (U-Boot's `sf read` refuses an uppercase X): rc 2 + mks_format
   write_fail              an env the writer refuses (two config lines on one copy, uenv difference 7): rc 3, UNDO_FILE removed
   undo_refused_kept       an UNDO_FILE whose values fail validation: rc 2, the file kept
   undo_bad_name           an UNDO_FILE naming bootcmd: rc 2
@@ -40,6 +42,8 @@ Cases (a fresh root each; after each step the env file is re-parsed):
   sf_fast                 (W735) uboot_sf fast: rc 0; kernel0/1_from_sf `sf probe 0 104000000;…`, kernel0/1_from_sf_std = the stock
                           text, boot_image0/1 = each slot's own run with the retry half; NOTHING else changed; ONE write (the other
                           copy = the original data); NO undo file; then the env RUN by the hush model (below) in every scenario
+  sf_fast_mks_0x          (W1186) sf_fast on an env holding max_kernel_size=0x400000 (a tester's unit: the bring-up's uboot_sf was
+                          refused with mks_format): the same writes, max_kernel_size kept as it was
   sf_twice                uboot_sf fast twice: the second is rc 1 "nothing" and leaves the env file byte-identical
   sf_fast_only            uboot_sf fast-only: only kernel0/1_from_sf change
   sf_stock_back           uboot_sf fast, then stock: the env is the original, name for name
@@ -240,7 +244,9 @@ def case_state_json(c):
     c.want(s0["present"] and s0["ok"] and s0["kind"] == "ours" and s0["kernel"] == 64 + OURS_K and s0["dev"] == "mtd2", "slot0 %s" % s0)
     c.want(s1["present"] and s1["ok"] and s1["kind"] == "stock" and s1["kernel"] == 64 + STOCK_K and s1["dev"] == "mtd5" and
            s1["size"] == 0x800000, "slot1 %s" % s1)
-    c.want(j["luci"]["mib_file"] == "auto.ini" and j["luci"]["omci_iop_mask"] is None, "luci %s" % j["luci"])
+    # W1189 (spec §2 G5): the U-Boot variables mib_file / omci_iop_mask are no longer read, so the page needs no UCI facts to
+    # compare them with — the member is gone (the box's gpon.onu.mib_file must not reappear in the JSON)
+    c.want("luci" not in j, "a luci member %s" % j.get("luci"))
     c.want(j["undo"] == {"present": False}, "undo %s" % j["undo"])
     c.want(0 < j["used"] < j["total"] == 0x10000 - 5, "used/total %s/%s" % (j["used"], j["total"]))
 
@@ -309,6 +315,15 @@ def case_set_one(c):
     c.want(c.undo_text() == "# omng uboot_undo 1\nbootdelay=3\n", "undo %r" % c.undo_text())
     c.want(c.undo_mode() == 0o600, "undo mode %s" % (oct(c.undo_mode()) if c.undo_mode() is not None else "(no file)"))
     return k0
+
+
+def case_set_mks_0x(c):
+    k0, _ = c.env()
+    p = c.batch("max_kernel_size=0x300000\n")
+    k1, _ = c.env()
+    c.want(p.returncode == 0 and p.stdout.startswith("written max_kernel_size"), "rc %d %r" % (p.returncode, p.stdout))
+    c.want(k1.get("max_kernel_size") == "0x300000", "max_kernel_size %r" % k1.get("max_kernel_size"))
+    same_except(c, k0, k1, {"max_kernel_size"})
 
 
 def case_one_batch(c):
@@ -608,12 +623,15 @@ CASES = [
     ("refuse_bootdelay_delete", {}, lambda c: refused(c, "bootdelay\n", 2, ["may not be removed"])),
     ("refuse_mks_small", {}, lambda c: refused(c, "max_kernel_size=100000\n", 2,
                                                 ["finding error mks_small:0", "finding error mks_small:1"])),
+    ("set_mks_0x", {}, case_set_mks_0x),
+    ("refuse_mks_0X", {}, lambda c: refused(c, "max_kernel_size=0X300000\n", 2, ["finding error mks_format"])),
     ("write_fail", {"fwcfg": "/dev/envfile 0x0 0x10000 0x10000\n/dev/envfile 0x0 0x10000 0x10000\n"}, case_write_fail),
     ("undo_refused_kept", {"undo": "# omng uboot_undo 1\nmax_kernel_size=100000\n"}, case_undo_refused_kept),
     ("undo_bad_name", {"undo": "bootcmd=run x\n"}, case_undo_bad_name),
     ("refuse_retry_without_std", {}, lambda c: refused(
         c, "boot_image1=%s\n" % (RUN(1, True) + ";" + RUN(1, True, "kernel%d_from_sf_std")), 2, ["finding error sf_fallback:1"])),
     ("sf_fast", {}, case_sf_fast),
+    ("sf_fast_mks_0x", {"envx": ["max_kernel_size=0x400000"]}, case_sf_fast),
     ("sf_twice", {}, case_sf_twice),
     ("sf_fast_only", {}, case_sf_fast_only),
     ("sf_stock_back", {}, case_sf_stock_back),

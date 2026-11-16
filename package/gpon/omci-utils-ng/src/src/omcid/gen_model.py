@@ -32,7 +32,9 @@ OUTPUT (omcid_model.c, PURE tier)
     8.19.3's class records, the same Lantiq base): `append` rows go after stock2's last attribute of the class (its data
     size grows by their sizes: the STOCK2_DS check becomes stock2's size + the appended sizes); `a4` = a whole alternative
     layout of a class (ME 336's 12 attributes) emitted as omcid_model_a4[], which omcid_model_find returns instead of the
-    stock2 class at OMCC 0xA4 / 0xB4 (omcid_omcc_a4). `--later-binary <8.19.3 omcid>` re-reads every row's descriptor.
+    stock2 class at OMCC 0xA4 / 0xB4 (omcid_omcc_a4). `--later-binary <8.19.3 omcid>` re-reads every row's descriptor. A row
+    with `g988` instead of `desc` (TASKS #736, W1163: ME 347 attribute 15) is laid out from G.988 where 8.19.3's record lacks
+    the attribute; --later-binary checks only the `desc` rows.
 A class listed in STANDIN_UPDATE gets `.update = omcid_fb_update_<id>` (hand-written in omcid_fallback.c) — a stand-in
 hardware hook for a class whose group has not landed. Empty since the equipment group registered 263 ANI-G (its
 omci_api_ani_g_update, omcid_api_equip.c, replaced the framework's stand-in at the 2026-10-13 merge).
@@ -183,7 +185,9 @@ def verify_later(path):
             return a4[cid]['attrs']
         return merged_attrs(stock[str(cid)], cid, app)
     rows = [(cid, r) for cid, rr in app.items() for r in rr] + [(cid, r) for cid, v in a4.items() for r in v['attrs']]
-    bad = []
+    bad = ['class %d attr %d: neither an 8.19.3 descriptor (desc) nor a G.988 reference (g988)' % (cid, r['n'])
+           for cid, r in rows if 'desc' not in r and not r.get('g988')]
+    rows = [(cid, r) for cid, r in rows if 'desc' in r]   # a G.988 row has no 8.19.3 descriptor to re-read
     for cid, r in rows:
         b = int(r['desc'], 16)
         ws = [w(b + 4 * i) for i in range(16)]
@@ -213,7 +217,8 @@ def class_block(w, tag, cid, c, attrs, ds):
     for a in attrs:
         w('\t{ %2d, %3d, %d, 0x%03x, 0x%03x, %s },%s' % (a['n'], a['size'], FMT[a['fmt']], propbits(a['prop']),
                                                      a['omcc_mask'], cstr(a['name']),
-                                                     '   /* 8.19.3 %s */' % a['desc'] if 'desc' in a else ''))
+                                                     '   /* 8.19.3 %s */' % a['desc'] if 'desc' in a else
+                                                     '   /* G.988 */' if a.get('g988') else ''))
     w('};')
     w('static const struct me_attr fa_%d%s[] = {' % (cid, tag))
     offs = 0
@@ -304,6 +309,15 @@ def generate():
 
 def main():
     a = sys.argv[1:]
+    # W1163: `--help` used to regenerate omcid_model.c (an unknown argument ran the default action); now it prints the usage
+    # and an unknown argument is refused (rc 2)
+    if '-h' in a or '--help' in a:
+        print(__doc__.strip())
+        return 0
+    for i, x in enumerate(a):
+        if x not in ('--check', '--binary', '--later-binary') and not (i and a[i - 1] in ('--binary', '--later-binary')):
+            print('gen_model: unknown argument %r (--help)' % x, file=sys.stderr)
+            return 2
     if '--binary' in a:
         i = a.index('--binary')
         bad = verify_binary(a[i + 1])

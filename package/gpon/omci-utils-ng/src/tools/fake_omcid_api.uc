@@ -129,6 +129,9 @@ return function(DIR) {
 		case 'reregister': return S.reregister ?? { result: 'ok', line: 'cycled', mib: 'rebuilt', took_ms: 1 };
 		case 'reload':     return S.reload ?? { result: 'ok' };
 		case 'services':   return S.services ?? { ok: false, error: 'unavailable' };   // TASKS #672: the Service Map
+		case 'profile_resolve':   // W1230: the draft's preview — the state's answer (default: an empty draft is the profile in force)
+			return S.profile_resolve ?? { ok: true, same: true, checks: [], plan: { reregister: [], live: [], refused: [] },
+				persona: { v: 2 }, suggest: [], suggest_more: 0 };
 		}
 		return { ok: false, error: 'invalid', detail: 'unknown method' };
 	}

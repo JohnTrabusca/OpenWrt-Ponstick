@@ -40,6 +40,22 @@ base and are listed as exempt). Unit dumps are NOT read here.
 import argparse, json, math, os, random, re, shutil, struct, subprocess, sys, zlib
 from fractions import Fraction
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
+
 # W909 (TASKS #658, W903 F3): luci.gpon's on-demand blocks (this test's among them) live in ONE module beside the plugin
 # (root/usr/share/ucode/luci/gpon_tools.uc, the plugin's TOOLS_LIB). The test works on both as one text (TOOLS_SEP between: its
 # block and PATHS lines are found wherever they live) and writes them back as a pair, the plugin's TOOLS_LIB pointed at the copy.
@@ -886,7 +902,7 @@ def group_rpc(a, work):
         specs.append([name, os.path.join(d, "luci.gpon")])
     script = os.path.join(rw, "t.uc")
     open(script, "w").write("'use strict';\nconst CASES = %s;\n%s" % (json.dumps(specs), UC))
-    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.ucode_root, ucode, "-L",
+    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.ucode_root] + qemu_target.args(a.ucode_root) + [ucode, "-L",
                         os.path.join(a.ucode_root, "usr/lib/ucode"), script], capture_output=True, text=True, timeout=300)
     try:
         res = json.loads(p.stdout.strip().splitlines()[-1])

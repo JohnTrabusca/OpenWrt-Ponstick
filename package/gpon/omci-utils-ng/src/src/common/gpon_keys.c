@@ -6,10 +6,12 @@
  * never set and one ERR line was the only sign (W1020 O3). Where a reader has a grammar of its own this file CALLS that
  * grammar instead of restating it: the identity texts (omng_ident.h), the local intent (omng_intent.c, omcid's own parser), the
  * GPON serial and the PLOAM password (config_onu co_pure.c, what the boot hands the driver), the OMCC versions (co_omcc_known, the
- * list omcid's MIB build uses), the SFP A0h fields and bit rate (sfp_img.c, what the EEPROM monitor writes). PURE. */
+ * list omcid's MIB build uses), the SFP A0h fields and bit rate (sfp_img.c, what the EEPROM monitor writes), the owner's identity
+ * rows (omng_prof_rows.h: the library loader's and omcid's resolver's one grammar, W1189 §1.3). PURE. */
 #include "gpon_keys.h"
 #include "omng_ident.h"
 #include "omng_intent.h"
+#include "omng_prof_rows.h"
 #include "../config_onu/co_pure.h"
 #include "../sfp_i2c/sfp_img.h"
 #include "base/base.h"
@@ -161,9 +163,10 @@ static bool safe_char(char c)
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr("._@:+=%,/^-", c);
 }
 
-/* ---- GKF_PERSONA (W1153): the installed library's device names, as the program learned them (gpon_keys.h) ---- */
-static char g_pdev[GK_PERSONA_LIST_MAX];
-static bool g_pdev_set;
+/* ---- GKF_PERSONA (W1153) / GKF_PSTACK (W1189): the installed library's device / stack names, as the program learned them
+ *      (gpon_keys.h) ---- */
+static char g_pdev[GK_PERSONA_LIST_MAX], g_pstk[GK_PSTACK_LIST_MAX];
+static bool g_pdev_set, g_pstk_set;
 
 bool gk_persona_name_ok(const char *s)
 {
@@ -175,14 +178,15 @@ bool gk_persona_name_ok(const char *s)
 	return true;
 }
 
-bool gk_persona_devices_set(const char *list)
+/* a '|' separated list of library names -> buf (cap bytes); NULL = none known (*set false) */
+static bool names_set(char *buf, size_t cap, bool *set, const char *list)
 {
 	char one[32];
-	g_pdev_set = false;
-	g_pdev[0] = 0;
+	*set = false;
+	buf[0] = 0;
 	if (!list)
 		return true;
-	if (strlen(list) >= sizeof g_pdev)
+	if (strlen(list) >= cap)
 		return false;
 	for (const char *p = list; *p;) {
 		const char *e = strchr(p, '|');
@@ -197,12 +201,101 @@ bool gk_persona_devices_set(const char *list)
 		if (e && !*p)
 			return false;   /* a trailing '|' */
 	}
-	memcpy(g_pdev, list, strlen(list) + 1);
-	g_pdev_set = true;
+	memcpy(buf, list, strlen(list) + 1);
+	*set = true;
 	return true;
 }
 
+bool gk_persona_devices_set(const char *list) { return names_set(g_pdev, sizeof g_pdev, &g_pdev_set, list); }
 const char *gk_persona_devices(void) { return g_pdev_set ? g_pdev : NULL; }
+bool gk_persona_stacks_set(const char *list) { return names_set(g_pstk, sizeof g_pstk, &g_pstk_set, list); }
+const char *gk_persona_stacks(void) { return g_pstk_set ? g_pstk : NULL; }
+
+/* `omcid --library-names` -> both lists (gpon_keys.h) */
+bool gk_library_names_set(const char *text)
+{
+	static char dev[GK_PERSONA_LIST_MAX], stk[GK_PSTACK_LIST_MAX];
+	strbuf d, s;
+	(void)gk_persona_devices_set(NULL);
+	(void)gk_persona_stacks_set(NULL);
+	if (!text)
+		return false;
+	sb_init(&d, dev, sizeof dev);
+	sb_init(&s, stk, sizeof stk);
+	for (const char *p = text; *p;) {
+		const char *e = strchr(p, '\n');
+		size_t l = e ? (size_t)(e - p) : strlen(p);
+		char one[32];
+		strbuf *to;
+		if (l < 3 || p[1] != ' ' || (p[0] != 'd' && p[0] != 's') || l - 2 >= sizeof one)
+			return false;
+		memcpy(one, p + 2, l - 2);
+		one[l - 2] = 0;
+		to = p[0] == 'd' ? &d : &s;   /* (each name is judged where the lists are set, below: names_set) */
+		if (to->len)
+			sb_putc(to, '|');
+		sb_puts(to, one);
+		p = e ? e + 1 : p + l;
+	}
+	if (!sb_ok(&d) || !sb_ok(&s) || !gk_persona_devices_set(dev) || !gk_persona_stacks_set(stk)) {
+		(void)gk_persona_devices_set(NULL);
+		(void)gk_persona_stacks_set(NULL);
+		return false;
+	}
+	return true;
+}
+
+/* ---- GKF_PROW (W1189): a list of the owner's rows — the row kind its arg names, and the words a row of that kind may name */
+static int prow_kind(const char *arg)
+{
+	static const char *const K[] = { "quirk", "answer", "attr", "class", "fact" };
+	static const int V[] = { OMNG_PROW_QUIRK, OMNG_PROW_ANSWER, OMNG_PROW_ATTR, OMNG_PROW_CLASS, OMNG_PROW_FACT };
+	for (u32 i = 0; arg && i < ARRAY_LEN(K); i++)
+		if (!strcmp(arg, K[i]))
+			return V[i];
+	return -1;
+}
+
+static const char *const *prow_words(int k)
+{
+	return k == OMNG_PROW_QUIRK ? omng_prow_quirk_words() : k == OMNG_PROW_ANSWER ? omng_prow_action_words() :
+	       k == OMNG_PROW_FACT ? omng_prow_fact_words() : NULL;
+}
+
+static void put_words(strbuf *sb, const char *const *w, const char *sep)
+{
+	for (u32 i = 0; w && w[i]; i++) {
+		if (i)
+			sb_puts(sb, sep);
+		sb_puts(sb, w[i]);
+	}
+}
+
+/* a library name list ('|' separated) in words: ", " separated */
+static void put_names(strbuf *sb, const char *list)
+{
+	for (const char *p = list; *p; p++) {
+		if (*p == '|')
+			sb_puts(sb, ", ");
+		else
+			sb_putc(sb, *p);
+	}
+}
+
+unsigned gk_list_max(const struct gpon_key_form *f) { return f && f->kind == GKF_PROW ? f->hi : 0u; }
+
+unsigned gk_list_items(const char *value)
+{
+	unsigned n = 0;
+	for (const char *p = value; p && *p;) {
+		p += strspn(p, " ");
+		if (!*p)
+			break;
+		n++;
+		p += strcspn(p, " ");
+	}
+	return n;
+}
 
 void gk_format_text(const struct gpon_key_form *f, char *out, size_t cap)
 {
@@ -233,7 +326,7 @@ void gk_format_text(const struct gpon_key_form *f, char *out, size_t cap)
 	case GKF_SERIAL: snprintf(out, cap, "4 letters and 8 hex digits, or 16 hex digits"); break;
 	case GKF_PLOAM: snprintf(out, cap, "up to 10 printable characters (text) or 20 hex digits (hex)"); break;
 	case GKF_OMCC: snprintf(out, cap, "an OMCC version: 128-134, 150, 160-164 or 176-180"); break;
-	case GKF_UVLAN: snprintf(out, cap, "a VLAN from 0 to 4094, or u"); break;
+	case GKF_UVLAN: case GKF_MCVLAN: snprintf(out, cap, "a VLAN from 0 to 4094, or u"); break;
 	case GKF_TVLAN: snprintf(out, cap, "pairs router:operator[@priority], comma separated, at most 16"); break;
 	case GKF_MGMT: snprintf(out, cap, "a VLAN from 1 to 4094"); break;
 	case GKF_MCAST: snprintf(out, cap, "a VLAN from 1 to 4094, or router:operator (two of them)"); break;
@@ -248,17 +341,48 @@ void gk_format_text(const struct gpon_key_form *f, char *out, size_t cap)
 			strbuf sb;
 			sb_init(&sb, out, (u32)cap);
 			sb_puts(&sb, "auto, generic, or a device of the persona library: ");
-			for (const char *p = g_pdev; *p; p++) {
-				if (*p == '|')
-					sb_puts(&sb, ", ");
-				else
-					sb_putc(&sb, *p);
-			}
+			put_names(&sb, g_pdev);
 		} else {
 			snprintf(out, cap, g_pdev_set ? "auto or generic (the persona library has no device)" :
 				 "auto or generic (no persona library could be read)");
 		}
 		break;
+	case GKF_PSTACK:
+		if (g_pstk_set && g_pstk[0]) {
+			strbuf sb;
+			sb_init(&sb, out, (u32)cap);
+			sb_puts(&sb, "empty, or a stack of the persona library: ");
+			put_names(&sb, g_pstk);
+		} else {
+			snprintf(out, cap, g_pstk_set ? "empty (the persona library has no stack)" :
+				 "empty (no persona library could be read)");
+		}
+		break;
+	case GKF_PROW: {
+		strbuf sb;
+		int k = prow_kind(f->arg);
+		sb_init(&sb, out, (u32)cap);
+		sb_printf(&sb, "up to %u items, each ", f->hi);
+		if (k == OMNG_PROW_QUIRK) {
+			sb_puts(&sb, "+WORD or -WORD (WORD one of: ");
+			put_words(&sb, prow_words(k), ", ");
+			sb_putc(&sb, ')');
+		} else if (k == OMNG_PROW_ANSWER) {
+			sb_puts(&sb, "CLASS.ACTION[.INSTANCE][/MASK]=RESULT (CLASS and INSTANCE 0-65535, ACTION one of: ");
+			put_words(&sb, prow_words(k), ", ");
+			sb_puts(&sb, "; MASK the request's attribute mask 0x0001-0xffff, for set, get, get_next, get_current_data and "
+				"set_table only; RESULT 0-7 or 9)");
+		} else if (k == OMNG_PROW_ATTR) {
+			sb_puts(&sb, "CLASS.N=r, rw, absent or present (CLASS 0-65535, N 1-16)");
+		} else if (k == OMNG_PROW_CLASS) {
+			sb_puts(&sb, "CLASS=absent or present (CLASS 0-65535)");
+		} else if (k == OMNG_PROW_FACT) {
+			sb_puts(&sb, "+SCOPE.FACT or -SCOPE.FACT (SCOPE device or stack, FACT one of: ");
+			put_words(&sb, prow_words(k), ", ");
+			sb_putc(&sb, ')');
+		}
+		break;
+	}
 	}
 }
 
@@ -288,7 +412,7 @@ void gk_form_spec(const struct gpon_key_form *f, char *out, size_t cap)
 			if (co_omcc_known(v))
 				sb_printf(&sb, n++ ? ",%u" : "%u", v);
 		break;
-	case GKF_UVLAN: sb_printf(&sb, "uvlan:0:%u", OMCID_INTENT_VID_MAX); break;
+	case GKF_UVLAN: case GKF_MCVLAN: sb_printf(&sb, "uvlan:0:%u", OMCID_INTENT_VID_MAX); break;   /* (TASKS #740: one grammar) */
 	case GKF_TVLAN: sb_printf(&sb, "tvlan:0:%u:%u:%u", OMCID_INTENT_VID_MAX, OMCID_INTENT_PCP_MAX, OMCID_INTENT_TR_MAX); break;
 	case GKF_MGMT: sb_printf(&sb, "mgmt:%u:%u", OMCID_INTENT_MGMT_MIN, OMCID_INTENT_VID_MAX); break;
 	case GKF_MCAST: sb_printf(&sb, "mcast:%u:%u", OMCID_INTENT_MGMT_MIN, OMCID_INTENT_VID_MAX); break;
@@ -301,6 +425,18 @@ void gk_form_spec(const struct gpon_key_form *f, char *out, size_t cap)
 	case GKF_BR: sb_printf(&sb, "br:%u:%u", SFP_BR_MIN, SFP_BR_MAX); break;
 	/* W1153: the two words + the installed library's device names, as an enum (LuCI's validator has the kind already) */
 	case GKF_PERSONA: sb_printf(&sb, "enum:auto|generic%s%s", g_pdev_set && g_pdev[0] ? "|" : "", g_pdev_set ? g_pdev : ""); break;
+	/* W1189: the installed library's stacks (LuCI's validator: empty or one of them) */
+	case GKF_PSTACK: sb_printf(&sb, "pstack:%s", g_pstk_set ? g_pstk : ""); break;
+	/* W1189: the row kind, the most items, the words a row of that kind may name (omng_prof_rows.h) */
+	case GKF_PROW: {
+		const char *const *w = prow_words(prow_kind(f->arg));
+		sb_printf(&sb, "prow:%s:%u", f->arg ? f->arg : "", f->hi);
+		if (w) {
+			sb_putc(&sb, ':');
+			put_words(&sb, w, "|");
+		}
+		break;
+	}
 	}
 	if (!sb_ok(&sb))
 		out[0] = 0;
@@ -387,12 +523,14 @@ int gk_check(const char *key, const char *value, gk_get_fn get, void *u, char *w
 		/* TASKS #707: the refusal names what the stock firmware sent for any other code (co_pure.h CO_OMCC_STOCK_ELSE) */
 		snprintf(r, sizeof r, "not %s (%s)", fmt, CO_OMCC_STOCK_ELSE);
 		return dec_in(value, 0, 255) && co_omcc_known((u32)strtoul(value, NULL, 10)) ? GK_OK : refuse(why, cap, key, value, r);
-	case GKF_UVLAN: case GKF_TVLAN: case GKF_MGMT: case GKF_MCAST: {
+	case GKF_UVLAN: case GKF_TVLAN: case GKF_MGMT: case GKF_MCAST: case GKF_MCVLAN: {
 		static struct omcid_intent in;      /* (1.4 KB: not on a module thread's stack) */
 		int rc = omcid_svc_intent_parse(f->kind == GKF_UVLAN ? value : NULL, f->kind == GKF_TVLAN ? value : NULL,
 						f->kind == GKF_MGMT ? value : NULL, &in);
 		if (f->kind == GKF_MCAST)
 			rc = omcid_intent_mcast_parse(value, &in);
+		else if (f->kind == GKF_MCVLAN)
+			rc = omcid_svc_intent_parse_mc(value, &in);
 		if (rc == 0)
 			return GK_OK;
 		if (in.n_ref) {
@@ -422,6 +560,47 @@ int gk_check(const char *key, const char *value, gk_get_fn get, void *u, char *w
 		if (!strcmp(value, "auto") || !strcmp(value, "generic"))
 			return GK_OK;
 		return gk_persona_name_ok(value) && g_pdev_set && enum_has(g_pdev, value) ? GK_OK : refuse(why, cap, key, value, r);
+	case GKF_PSTACK:
+		/* W1189: a name of the list the program set (the installed library's stacks); empty (above) = the automatic choice */
+		return gk_persona_name_ok(value) && g_pstk_set && enum_has(g_pstk, value) ? GK_OK : refuse(why, cap, key, value, r);
+	case GKF_PROW: {
+		/* W1189: one item, or items separated by ONE space (a C reader's view of a list); each item through THE row grammar
+		 * (omng_prof_rows.h), and at most hi of them */
+		int k = prow_kind(f->arg);
+		unsigned n = 0;
+		if (k < 0)
+			return refuse(why, cap, key, NULL, "a list of a kind the validator does not know");
+		if (!printable(value) || value[0] == ' ' || value[strlen(value) - 1] == ' ')
+			return refuse(why, cap, key, value, "not rows separated by one space");
+		for (const char *p = value; *p;) {
+			size_t l = strcspn(p, " ");
+			char item[96], pw[200];
+			struct omng_prow row;
+			if (!l)
+				return refuse(why, cap, key, value, "not rows separated by one space (an empty item)");
+			if (l >= sizeof item)
+				return refuse(why, cap, key, NULL, "a row longer than any row of its kind");
+			memcpy(item, p, l);
+			item[l] = 0;
+			pw[0] = 0;
+			if (!omng_prow_parse((enum omng_prow_kind)k, item, &row, pw, sizeof pw)) {
+				if (cap)
+					snprintf(why, cap, "%s: the row \"%.48s\" is refused: %s", key, item,
+						 pw[0] ? pw : "not a row of this list");
+				return GK_REFUSED;
+			}
+			n++;
+			p += l;
+			if (*p)
+				p++;
+		}
+		if (n > f->hi) {
+			if (cap)
+				snprintf(why, cap, "%s: %u rows, at most %u", key, n, f->hi);
+			return GK_REFUSED;
+		}
+		return GK_OK;
+	}
 	}
 	return refuse(why, cap, key, value, "of a kind the validator does not know");
 }

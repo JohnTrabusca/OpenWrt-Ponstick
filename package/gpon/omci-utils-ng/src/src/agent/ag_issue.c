@@ -205,7 +205,17 @@ static void part_module(strbuf *sb, const char *model, const char *board)
 		sb_puts(sb, "not identified (omng stick_id gave no answer)\n");
 	} else {
 		jv_get_str(d, "stick_id.board.name", name, sizeof name);
-		if (name[0]) {
+		char smodel[64] = "", basis[16] = "";
+		jv_get_str(d, "stick_id.board.model", smodel, sizeof smodel);
+		jv_get_str(d, "stick_id.board.model_basis", basis, sizeof basis);
+		if (name[0] && smodel[0]) {
+			/* W1169 (TASKS #749): the ONE model stick_id names — the fit whose maker the factory marks name, or the only
+			 * fit — leads the line; the board and how sure stay beside it */
+			md_text(sb, smodel, 60);
+			sb_printf(sb, " (%s; board ", !strcmp(basis, "maker") ? "the maker's marks" : "the only model its EEPROM fits");
+			md_text(sb, name, 80);
+			sb_printf(sb, ", %s)", verdict);
+		} else if (name[0]) {
 			/* the models the board's EEPROM verdict fits, else every model of the board */
 			bool any = false;
 			for (int pass = 0; pass < 2 && !any; pass++)

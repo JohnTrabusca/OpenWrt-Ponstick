@@ -362,9 +362,12 @@ static void t_rules_same(void)
 	expect(in_batch(p, "nSerial", "OTHR00000002") && !in_batch(p, "omci_loid", NULL) && !in_batch(p, "sfp_a2_info", NULL),
 	       "ue:same.identity_from_snapshot");
 	/* snapshot-sourced: set, and deleted when the snapshot lacks them */
-	expect(row_is(p, "omci_iop_mask", UE_A_SET, "18", "from_snapshot"), "ue:same.setting_set");
-	expect(row_is(p, "mib_file", UE_A_DELETE, NULL, "from_snapshot"), "ue:same.setting_deleted");
 	expect(row_is(p, "olt_type", UE_A_DELETE, NULL, "from_snapshot"), "ue:same.olt_type_deleted");
+	/* W1189 (§2 G5): mib_file / omci_iop_mask have no reader — never written, whether the snapshot holds one (omci_iop_mask)
+	 * or only the current env does (mib_file) */
+	expect(row_is(p, "omci_iop_mask", UE_A_SKIP, NULL, "no_reader"), "ue:same.no_reader_snapshot");
+	expect(row_is(p, "mib_file", UE_A_SKIP, NULL, "no_reader"), "ue:same.no_reader_current");
+	expect(!in_batch(p, "omci_iop_mask", NULL) && !in_batch(p, "mib_file", NULL), "ue:same.no_reader_not_written");
 	expect(row_is(p, "nOmcidVersion", UE_A_SET, "SRCOMCID", "from_snapshot"), "ue:same.anchor_set");
 	expect(row_is(p, "nOntVersion", UE_A_DELETE, NULL, "from_snapshot"), "ue:same.anchor_deleted");
 	/* the U-Boot page's rows */
@@ -383,7 +386,7 @@ static void t_rules_same(void)
 	expect(!in_batch(p, "committed_image", NULL) && !in_batch(p, "max_kernel_size", NULL), "ue:same.batch_no_boot");
 	expect(p->uboot_refused[0] == 0, "ue:same.uboot_ok");
 	/* the batch: exactly the SET/DELETE rows, deletes as "" */
-	expect(in_batch(p, "gatewayip", "") && in_batch(p, "mib_file", "") && in_batch(p, "asc0", "0"), "ue:same.batch_shape");
+	expect(in_batch(p, "gatewayip", "") && in_batch(p, "olt_type", "") && in_batch(p, "asc0", "0"), "ue:same.batch_shape");
 	u32 sd = 0;
 	for (u32 i = 0; i < p->n; i++) sd += p->r[i].act == UE_A_SET || p->r[i].act == UE_A_DELETE;
 	expect(sd == p->nb, "ue:same.batch_count");
@@ -410,8 +413,10 @@ static void t_rules_other(void)
 	expect(!in_batch(p, "ethaddr", NULL) && !in_batch(p, "goi_config", NULL) && !in_batch(p, "gSerial", NULL),
 	       "ue:other.no_factory_written");
 	/* what travels still travels */
-	expect(row_is(p, "ipaddr", UE_A_SET, "192.168.1.1", NULL) && row_is(p, "omci_iop_mask", UE_A_SET, "18", NULL),
+	expect(row_is(p, "ipaddr", UE_A_SET, "192.168.1.1", NULL) && row_is(p, "nOmcidVersion", UE_A_SET, "SRCOMCID", NULL),
 	       "ue:other.settings_travel");
+	expect(row_is(p, "omci_iop_mask", UE_A_SKIP, NULL, "no_reader") && !in_batch(p, "omci_iop_mask", NULL),
+	       "ue:other.no_reader_not_written");
 }
 
 /* Q4 (W848): another module's archive leaves EXACTLY the backup's identity — what this module holds and the backup has not is
@@ -611,7 +616,8 @@ static void t_rules_old_archive(void)
 	const struct ue_plan *p = plan(CUR, NULL, CONF, true, UE_V_UNKNOWN);
 	expect(row_is(p, "ipaddr", UE_A_SET, "192.168.1.1", "from_config"), "ue:old.ipaddr");
 	expect(row_is(p, "asc0", UE_A_SET, "0", "from_config"), "ue:old.asc0_from_config");
-	expect(row_is(p, "mib_file", UE_A_SKIP, NULL, "no_snapshot"), "ue:old.setting_untouched");
+	expect(row_is(p, "olt_type", UE_A_SKIP, NULL, "no_snapshot"), "ue:old.setting_untouched");
+	expect(row_is(p, "mib_file", UE_A_SKIP, NULL, "no_reader"), "ue:old.no_reader");
 	expect(row_is(p, "nOntVersion", UE_A_SKIP, NULL, "no_snapshot"), "ue:old.anchor_untouched");
 	expect(row_is(p, "bootdelay", UE_A_SKIP, NULL, "no_snapshot"), "ue:old.uboot_untouched");
 	expect(!in_batch(p, "mib_file", NULL) && !in_batch(p, "bootdelay", NULL) && !in_batch(p, "goi_config", NULL),
@@ -634,8 +640,9 @@ static void t_rules_conflict(void)
 	static const char *const CU[] = { "ver=x", "asc0=0", "ipaddr=192.168.1.1", "netmask=255.255.255.0", NULL };
 	const struct ue_plan *p = plan(CU, snap_of(S), C, true, UE_V_MATCH);
 	/* env-only settings: the snapshot's value (the env wins at start) */
-	expect(row_is(p, "mib_file", UE_A_SET, "data/env.ini", "from_snapshot"), "ue:conflict.mib_snapshot_wins");
 	expect(row_is(p, "olt_type", UE_A_SET, "2", "from_snapshot"), "ue:conflict.olt_type");
+	/* W1189 (§2 G5): no reader, so no conflict either — the configuration's option is the one in force */
+	expect(row_is(p, "mib_file", UE_A_SKIP, NULL, "no_reader"), "ue:conflict.mib_no_reader");
 	/* the console: the snapshot's state ("1" = off) over gpon.onu.asc '1' (on) */
 	expect(row_is(p, "asc0", UE_A_SET, "1", "from_snapshot"), "ue:conflict.asc0_snapshot_wins");
 	/* lct: the configuration's (CIDR form) over the snapshot's address */
@@ -648,12 +655,14 @@ static void t_rules_conflict(void)
 		i |= str_eq(p->conflict_names[k], "ipaddr");
 		iop |= str_eq(p->conflict_names[k], "omci_iop_mask");
 	}
-	expect(m && o && a && i && !iop, "ue:conflict.reported");
+	expect(!m && o && a && i && !iop, "ue:conflict.reported");
 }
 
 static void t_rules_lct_console(void)
 {
-	static const char *const CU[] = { "ver=U-Boot 2015.04", "asc0=0", "ipaddr=10.0.0.1", "gatewayip=10.0.0.254", NULL };
+	/* W1178: the G-010S-A's U-Boot banner as its env carries it (the board fact's env tier, omng_board.h) */
+	static const char *const CU[] = { "ver=U-Boot 2015.04-lantiq-gpon-1.3.6.1 (Feb 07 2018 - 17:12:06)", "asc0=0",
+					  "ipaddr=10.0.0.1", "gatewayip=10.0.0.254", NULL };
 	/* a CIDR list (the first entry is the one ip= can carry), a gateway that is not an address, the Nokia console value */
 	static const struct kv C[] = { { "network", "" }, { "gpon", "" }, { "network.lct.ipaddr", "192.168.8.1/16 10.1.1.1/8" },
 				       { "network.lct.gateway", "router" }, { NULL, NULL } };
@@ -662,6 +671,13 @@ static void t_rules_lct_console(void)
 	       "ue:lct.cidr");
 	expect(row_is(p, "gatewayip", UE_A_SKIP, NULL, "gateway_invalid"), "ue:lct.gateway_invalid");
 	expect(row_is(p, "asc0", UE_A_SET, "3", "from_config"), "ue:console.nokia_off");
+	/* W1178: a bare "2015.04" names no board row (stock2's strstr did): the default console-off value; and the MA5671A's own
+	 * U-Boot banner stays on "1" */
+	static const char *const CB[] = { "ver=U-Boot 2015.04", "asc0=0", NULL };
+	static const char *const CM[] = { "ver=U-Boot 2011.12-lantiq-gpon-1.2.24 (Nov 03 2014 - 22:46:28)", "asc0=0", NULL };
+	static const struct kv C0[] = { { "network", "" }, { "gpon", "" }, { NULL, NULL } };
+	expect(row_is(plan(CB, NULL, C0, true, UE_V_UNKNOWN), "asc0", UE_A_SET, "1", "from_config"), "ue:console.bare_2015_default");
+	expect(row_is(plan(CM, NULL, C0, true, UE_V_UNKNOWN), "asc0", UE_A_SET, "1", "from_config"), "ue:console.ma5671a_off");
 	/* W861: a gateway is restored only when it is a usable host of one of the LCT's subnets (co_lct_gw) — here the list's
 	 * SECOND entry — and stock's 192.168.2.0 (another subnet's network address) is restored as no gateway */
 	static const struct kv G1[] = { { "network", "" }, { "network.lct.ipaddr", "192.168.8.1/16 10.1.1.1/8" },

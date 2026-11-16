@@ -43,19 +43,19 @@ static bool all_digits(const char *s, u32 min, u32 max)
 	return n >= min && n <= max;
 }
 
-/* 1-8 hex digits (prefix0x: an optional 0x/0X first) -> 0 and *v, else -1 */
-static int cu_parse_hex(const char *s, bool prefix0x, u32 *v)
+/* U-Boot's reading of a hex argument (co_uboot.h cu_uboot_hex, W1186): simple_strtoul(s, &end, 16) over the whole word */
+int cu_uboot_hex(const char *s, u32 *v)
 {
-	if (!s) return -1;
-	if (prefix0x && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
-	u32 n = 0, x = 0;
-	for (; s[n]; n++) {
-		int d = hex_digit(s[n]);
-		if (d < 0 || n >= 8) return -1;
+	if (!s || !s[0]) return -1;
+	if (s[0] == '0' && s[1] == 'x' && hex_digit(s[2]) >= 0) s += 2;   /* lowercase x only, and only before a digit */
+	u64 x = 0;
+	for (; *s; s++) {
+		int d = hex_digit(*s);
+		if (d < 0) return -1;                  /* U-Boot stops here: *end != 0, `sf read` refuses the command */
 		x = x << 4 | (u32)d;
+		if (x > 0xffffffffu) return -1;        /* U-Boot's unsigned long is 32 bits: it would wrap, i.e. misread */
 	}
-	if (!n) return -1;
-	*v = x;
+	*v = (u32)x;
 	return 0;
 }
 
@@ -629,8 +629,7 @@ void cu_validate(const struct cu_env *O, const struct cu_env *N, const struct cu
 
 	/* ---- max_kernel_size */
 	u32 mks;
-	/* with or without 0x: U-Boot's `sf read` takes both (a unit booted on max_kernel_size=0x1f0000, 2026-11-10) */
-	if (cu_parse_hex(cu_get(N, "max_kernel_size"), true, &mks)) fnd(out, CU_ERROR, "mks_format", NULL);
+	if (cu_uboot_hex(cu_get(N, "max_kernel_size"), &mks)) fnd(out, CU_ERROR, "mks_format", NULL);
 	else {
 		u32 maxk = 0, ram;
 		for (int s = 0; s < 2; s++) {
@@ -640,7 +639,7 @@ void cu_validate(const struct cu_env *O, const struct cu_env *N, const struct cu
 			if (mks > sf->size) fnd_slot(out, CU_ERROR, "mks_big", s);
 			if (sf->kernel > maxk) maxk = sf->kernel;
 		}
-		if (!cu_parse_hex(cu_get(N, "ram_addr"), true, &ram) && (u64)ram + mks > CU_VPE1_BASE) fnd(out, CU_ERROR, "mks_vpe1", NULL);
+		if (!cu_uboot_hex(cu_get(N, "ram_addr"), &ram) && (u64)ram + mks > CU_VPE1_BASE) fnd(out, CU_ERROR, "mks_vpe1", NULL);
 		/* (kernel + kernel/4) rounded up to 64 KiB: platform.sh check 6's bound (#534) */
 		if (maxk && (u64)mks > (((u64)maxk + maxk / 4 + 0xffffu) & ~(u64)0xffffu)) fnd(out, CU_INFO, "mks_slow", NULL);
 	}
@@ -755,9 +754,12 @@ void cu_validate(const struct cu_env *O, const struct cu_env *N, const struct cu
 	/* (2026-11-11: console_off and no_recovery retired — the kernel appends console=ttyLTQ0,115200 itself, as the 19.07 firmware's
 	 * did, so a line without a console= token still has the serial console) */
 	if (asc0 && !str_eq(asc0, "0") && con) fnd(out, CU_CAUTION, "console_unused", NULL);
-	const char *mib = cu_get(N, "mib_file"), *iop = cu_get(N, "omci_iop_mask"), *es = cu_get(N, "ploam_emergency_stop_state");
-	if (mib && !str_eq(mib, F->luci_mib)) fnd(out, CU_CAUTION, "override_mib", NULL);
-	if (iop && !str_eq(iop, F->luci_iop)) fnd(out, CU_CAUTION, "override_iop", NULL);
+	/* W1189 (§2 G5): stock2's U-Boot inputs of the MIB template and the IOP mask are not read by this firmware — the options
+	 * gpon.onu.mib_file / omci_iop_mask are their one home. One still set is named; DEL_NAMES lets the page remove it */
+	static const char *const UNUSED[] = { "mib_file", "omci_iop_mask" };
+	for (u32 i = 0; i < ARRAY_LEN(UNUSED); i++)
+		if (cu_get(N, UNUSED[i])) fnd(out, CU_INFO, "unused_variable", UNUSED[i]);
+	const char *es = cu_get(N, "ploam_emergency_stop_state");
 	if (es && !str_eq(es, "0")) fnd(out, CU_DANGER, "emergency_stop", NULL);
 	if (F->identical == 0) fnd(out, CU_INFO, "copies_differ", NULL);   /* normal after any write: the other copy keeps the old values */
 }

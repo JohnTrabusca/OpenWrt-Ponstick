@@ -1,6 +1,7 @@
 {
  "_source": {
-  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-10-24_r660_sudo_cig (corpus_run.py prepare --labels head at e20130f2, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), then the members W1150 moved out of the document (delivered / delivery / ds / us, traffic state / arrived / forwarded / since_s: the Service Map keeps them) deleted and pid nulled. Nothing else changed: 194 dynamic access-control rows (the first 32 shown), each one channel 224.0.39.N with an imputed bandwidth of 6,630,000 B/s, ME 310 max 22 groups / 25,500,000 B/s enforced; the fake driver counts no frame (rates 0)."
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-10-24_r660_sudo_cig (corpus_run.py prepare --labels head at e20130f2, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), then the members W1150 moved out of the document (delivered / delivery / ds / us, traffic state / arrived / forwarded / since_s: the Service Map keeps them) deleted and pid nulled. Nothing else changed: 194 dynamic access-control rows (the first 32 shown), each one channel 224.0.39.N with an imputed bandwidth of 6,630,000 B/s, ME 310 max 22 groups / 25,500,000 B/s enforced; the fake driver counts no frame (rates 0). W1170 (TASKS #750): moved to the document's new shape — `watching.channels[]` became `groups[]` with each group's `tv` / `not_tv` (the omcid_tv.c rule), `channels` the TV ones; `igmp` gained `malformed_why` / `malformed_type` / `own`: the replay's `malformed` count was the harness's own kernel frames on its dummy exc (a replay at 6a5ee544 of the r678 sessions writes `malformed` 0 and `own` 3 / 7 for the same frames), so it moved to `own`.",
+  "choosable": "W1160 (TASKS #740 follow-up): `choosable` as OUR omcid wrote it at the end of corpus_run.py's replay of 2026-10-24_r660_sudo_cig at 173e4085 (the dry evaluation of the TV choice; no setting)"
  },
  "tool": "tv",
  "v": 1,
@@ -8,6 +9,16 @@
  "mib_gen": 1,
  "present": true,
  "why": "the OLT set up 1 multicast service",
+ "choice": null,
+ "choosable": {
+  "ok": true,
+  "reason": null,
+  "why": "the module can deliver the TV untagged or on a VLAN of the owner's choice, its channel requests going back as the OLT expects them",
+  "now": {
+   "untagged": true,
+   "vid": null
+  }
+ },
  "services": [
   {
    "service": "bp:0x110a",
@@ -371,8 +382,9 @@
  "services_total": 1,
  "watching": {
   "source": "router",
-  "channels": [],
-  "total": 0
+  "groups": [],
+  "total": 0,
+  "channels": 0
  },
  "igmp": {
   "source": "module",
@@ -381,7 +393,18 @@
   "queries": 0,
   "rate_dropped": 0,
   "refused": 0,
-  "malformed": 6,
+  "malformed": 0,
+  "malformed_why": {
+   "exception": 0,
+   "tagging": 0,
+   "checksum": 0,
+   "not_igmp": 0,
+   "short": 0,
+   "type": 0,
+   "direction": 0
+  },
+  "malformed_type": null,
+  "own": 6,
   "failed": 0
  },
  "updated_s": 876254

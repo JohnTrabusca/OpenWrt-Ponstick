@@ -23,6 +23,10 @@
  *             record format 2 can hold exactly as format 2 (text, raw, pcap; JSON + its extras; the declared before line),
  *             --mask (message and before-image), an extended message whole and marked to its end, --since / --last / skipped;
  *             L13 a record whose size disagrees with its lengths stops the walk at it
+ *   keep      TASKS #737 (W1157), the KEPT logs (src/common/omci_keep.h): K1-K17 — no pin before a MIB reset; the first pin
+ *             with its 60-s pre-roll and omci.log's numbers; a reset inside a burst; QUIET / CAP / FULL / GAP; the latest pin;
+ *             the refused log (whole bytes + answer, distinct, unanswered by eviction and by a TCI sent again, an injected
+ *             answer ignored); a restarted omcid attaching; a file that cannot be made; the reader's kind words and --hex
  * rc 0 all pass, 1 a failure. */
 #if !defined(__mips__)
 #include <stdio.h>
@@ -35,6 +39,7 @@ static void after_copy(u32 n);
 static void lap_writer(void);
 #define OLOG_AFTER_COPY() lap_writer()          /* TASKS #632 N2.6: a writer between the log's copy and the tpos re-read */
 #include "../trace_dec.c"
+#include "omci_keep.h"
 #include "str/str.h"
 #include <string.h>
 
@@ -1209,6 +1214,204 @@ static void t_log(void)
 	       s3.skipped == i3.held - s3.count, "L12 reader: records released while it copied count as skipped");
 }
 
+/* ---- TASKS #737 (W1157): the KEPT logs (src/common/omci_keep.h) driven as omcid_sys_log.c drives them: every record into
+ * omci.log (lg), then okeep_record. K1-K16; each name says the rule. */
+static u8 kbuf[OKEEP_N][OLOG_KEEP_PIN_BYTES] __attribute__((aligned(8)));
+static u32 kmade[OKEEP_N];
+static u32 kfail;                                 /* 1: the next fresh() fails (a file that cannot be made) */
+static void *kfresh(void *u, u32 which, u32 now_s)
+{
+	(void)u;
+	if (kfail) { kfail = 0; return NULL; }
+	memset(kbuf[which], 0, okeep_bytes(which));
+	olog_init_fresh(kbuf[which], okeep_bytes(which), now_s, which + 1u);
+	kmade[which]++;
+	return kbuf[which];
+}
+static struct okeep K;
+static u32 kput(u32 dir, u32 flags, const u8 *m, u32 len, u32 sec)
+{
+	u32 f = flags | (len >= 4u && m[3] == OMIO_DEV_EXT ? OLOG_F_EXT : 0u);
+	u32 seq = olog_put(lg, dir, f, dir ? 1u : 3u, sec, 0, m, len, NULL, 0);
+	okeep_record(&K, lg, seq, dir, f, dir ? 1u : 3u, sec, 0, m, len);
+	return seq;
+}
+/* a baseline request (tci, action, class, content) and its answer (result r; -1: no answer) at sec */
+static u32 kreq(u16 tci, u32 act, u32 cls, const u8 *c, u32 clen, s32 r, u32 sec)
+{
+	static u8 m[48];
+	u32 seq;
+	msg(m, OMIO_MT_AR | act, cls, 0, c, clen, true);
+	m[0] = (u8)(tci >> 8); m[1] = (u8)tci;
+	seq = kput(OMIO_DIR_DOWN, 0, m, 48, sec);
+	if (r >= 0) {
+		u8 res = (u8)r;
+		msg(m, OMIO_MT_AK | act, cls, 0, &res, 1, false);
+		m[0] = (u8)(tci >> 8); m[1] = (u8)tci;
+		(void)kput(OMIO_DIR_UP, 0, m, 44, sec);
+	}
+	return seq;
+}
+static u32 krecs(const void *map, u32 *flags_or)
+{
+	const struct olog_hdr *h = map;
+	u32 n = 0, sz, p;
+	if (flags_or) *flags_or = 0;
+	for (p = 0; p < h->wpos; p += sz) {
+		const struct olog_rec *r = okeep_rec_at(map, p, &sz);
+		if (!sz) break;
+		if (r) { n++; if (flags_or) *flags_or |= r->flags; }
+	}
+	return n;
+}
+static const struct olog_rec *krec(const void *map, u32 i)
+{
+	const struct olog_hdr *h = map;
+	u32 sz, p;
+	for (p = 0; p < h->wpos; p += sz) {
+		const struct olog_rec *r = okeep_rec_at(map, p, &sz);
+		if (!sz) break;
+		if (r && !i--) return r;
+	}
+	return NULL;
+}
+
+static void t_keep(void)
+{
+	static u8 m[OLOG_MSG_MAX];
+	struct olog_hdr *F = (struct olog_hdr *)(void *)kbuf[OKEEP_FIRST], *L = (struct olog_hdr *)(void *)kbuf[OKEEP_LATEST],
+			*R = (struct olog_hdr *)(void *)kbuf[OKEEP_REFUSED];
+	const struct olog_rec *r;
+	struct trc_src s;
+	struct trc_info inf;
+	u32 s_id, s_reset, head1, n, fl, t;
+	bool ok;
+
+	memset(&K, 0, sizeof K);
+	K.fresh = kfresh;
+	olog_init(lg, sizeof lg, 0, 1);
+	/* K16 a fresh kept log writes its header only (tmpfs: the pages it holds, not its size) */
+	kbuf[OKEEP_FIRST][64] = 0x5a;
+	olog_init_fresh(kbuf[OKEEP_FIRST], OLOG_KEEP_PIN_BYTES, 9, OLOG_KIND_FIRST);
+	expect(kbuf[OKEEP_FIRST][64] == 0x5a && olog_check(kbuf[OKEEP_FIRST], OLOG_KEEP_PIN_BYTES) == 0 && F->kind == OLOG_KIND_FIRST &&
+	       F->head == 0u && F->tseq == 1u, "K16 keep: olog_init_fresh writes the header only, and makes a valid empty log");
+	memset(kbuf, 0, sizeof kbuf);
+
+	/* K1 before any MIB reset: nothing is kept (a request at t=40 and one at t=100, both answered) */
+	(void)kreq(0x0101, OMIO_ACT_GET, 256, (const u8 *)"\x80\x00", 2, 0, 40);
+	s_id = kreq(0x0102, OMIO_ACT_GET, 257, (const u8 *)"\x40\x00", 2, 0, 100);
+	expect(!kmade[OKEEP_FIRST] && !kmade[OKEEP_LATEST] && !kmade[OKEEP_REFUSED] && !K.open,
+	       "K1 keep: no MIB reset yet, no refusal: no kept log is made");
+	/* K2 the OLT's MIB reset opens the first pin, with the pre-roll (the 60 s before it: t=100, not t=40) */
+	s_reset = kreq(0x0103, OMIO_ACT_RESET, OMIO_CLASS_DATA, NULL, 0, 0, 110);
+	r = krec(F, 0);
+	expect(kmade[OKEEP_FIRST] == 1u && K.open == OKEEP_FIRST + 1u && F->opened_s == 110u && F->tseq == s_id && r && r->seq == s_id &&
+	       r->sec == 100u && krecs(F, NULL) == 4u && F->head == s_reset + 1u,
+	       "K2 keep: the MIB reset opens the first pin: the identification 10 s before it (and its answer) first, nothing older than 60 s");
+	/* K3 the burst: numbered as in omci.log; K4 a MIB reset inside it stays in it */
+	for (t = 111; t < 150; t++) (void)kreq((u16)(0x0200 + t), OMIO_ACT_SET, 84, (const u8 *)"\x80\x00", 2, 0, t);
+	(void)kreq(0x0300, OMIO_ACT_RESET, OMIO_CLASS_DATA, NULL, 0, 0, 150);
+	head1 = ((struct olog_hdr *)(void *)lg)->head;
+	expect(F->head == head1 && krecs(F, NULL) == head1 - s_id + 1u && !kmade[OKEEP_LATEST] && K.open == OKEEP_FIRST + 1u,
+	       "K3+K4 keep: every record of the burst is in the pin with omci.log's numbers; a MIB reset inside it begins no new one");
+	/* K5 60 s without an OLT message: the pin ends QUIET, and the message after the silence is not in it */
+	(void)kreq(0x0301, OMIO_ACT_GET, 263, (const u8 *)"\x80\x00", 2, 0, 210);
+	expect(F->state == OLOG_END_QUIET && F->head == head1 && !K.open, "K5 keep: 60 s without an OLT message ends the pin (QUIET), "
+	       "the next message stays out");
+	/* K6 a later MIB reset: the LATEST pin; the first one is never touched again */
+	s_reset = kreq(0x0302, OMIO_ACT_RESET, OMIO_CLASS_DATA, NULL, 0, 0, 300);
+	r = krec(L, 0);
+	expect(kmade[OKEEP_LATEST] == 1u && kmade[OKEEP_FIRST] == 1u && K.open == OKEEP_LATEST + 1u && L->opened_s == 300u &&
+	       F->head == head1 && F->state == OLOG_END_QUIET && r && r->seq == s_reset && L->kind == OLOG_KIND_LATEST,
+	       "K6 keep: a later MIB reset opens the latest pin (nothing within 60 s before it: the reset first); the first is kept as it was");
+	/* K7 a refusal: the request's WHOLE bytes, then the answer; the same request again (another TCI) is not added; another
+	 * test select is */
+	(void)kreq(0x1111, 18, 263, (const u8 *)"\x07", 1, 3, 301);
+	ok = kmade[OKEEP_REFUSED] == 1u && krecs(R, NULL) == 2u && (r = krec(R, 0)) && r->dir == OMIO_DIR_DOWN && r->len == 48u &&
+	     okeep_msg(r)[8] == 0x07 && okeep_be16(okeep_msg(r)) == 0x1111 && (r = krec(R, 1)) && r->dir == OMIO_DIR_UP &&
+	     okeep_result(okeep_msg(r), r->len) == 3;
+	(void)kreq(0x1112, 18, 263, (const u8 *)"\x07", 1, 3, 302);
+	ok = ok && krecs(R, NULL) == 2u;
+	(void)kreq(0x1113, 18, 263, (const u8 *)"\x01", 1, 3, 303);
+	(void)kreq(0x1114, 18, 263, (const u8 *)"\x01", 1, 6, 303);       /* the same request, another answer: distinct */
+	expect(ok && krecs(R, NULL) == 6u && R->kind == OLOG_KIND_REFUSED,
+	       "K7 keep: a refused request is kept whole with its answer; a repeat (another TCI) is not; another test select or answer is");
+	/* K8 an answer of 0 is no refusal; an answer with no result byte (MIB upload) is none either */
+	(void)kreq(0x1115, OMIO_ACT_GET, 263, (const u8 *)"\x80\x00", 2, 0, 304);
+	(void)kreq(0x1116, OMIO_ACT_MIB_UPLOAD, OMIO_CLASS_DATA, NULL, 0, 5, 304);   /* (byte 8 of an upload answer: a count) */
+	expect(krecs(R, NULL) == 6u, "K8 keep: a success, and an answer whose action carries no result, are not refusals");
+	/* K9 a request with no answer: kept (NOANSWER) once OKEEP_PEND later requests came; K10 one the OLT sends again: at once */
+	(void)kreq(0x3333, OMIO_ACT_GET, 262, (const u8 *)"\x80\x00", 2, -1, 305);
+	ok = krecs(R, NULL) == 6u;
+	for (n = 0; n < OKEEP_PEND; n++) (void)kreq((u16)(0x3400 + n), OMIO_ACT_GET, 262, (const u8 *)"\x40\x00", 2, 0, 305);
+	ok = ok && krecs(R, &fl) == 7u && (fl & OLOG_F_NOANSWER) && (r = krec(R, 6)) && okeep_be16(okeep_msg(r)) == 0x3333;
+	(void)kreq(0x4444, OMIO_ACT_SET, 262, (const u8 *)"\x80\x00\x01", 3, -1, 306);
+	(void)kreq(0x4444, OMIO_ACT_SET, 262, (const u8 *)"\x80\x00\x01", 3, 0, 306);
+	expect(ok && krecs(R, NULL) == 8u && (r = krec(R, 7)) && okeep_be16(okeep_msg(r)) == 0x4444 && (r->flags & OLOG_F_NOANSWER),
+	       "K9+K10 keep: an unanswered request is kept alone (no answer) when OKEEP_PEND later ones came, or when its TCI comes again");
+	/* K11 an injected answer (INTERNAL) is not the OLT request's answer */
+	msg(m, OMIO_MT_AR | OMIO_ACT_SET, 84, 0, (const u8 *)"\x80\x00", 2, true);
+	m[0] = 0x55; m[1] = 0x55;
+	(void)kput(OMIO_DIR_DOWN, 0, m, 48, 307);
+	msg(m, OMIO_MT_AK | OMIO_ACT_SET, 84, 0, (const u8 *)"\x03", 1, false);
+	m[0] = 0x55; m[1] = 0x55;
+	(void)kput(OMIO_DIR_UP, OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL, m, 44, 307);
+	(void)kput(OMIO_DIR_UP, 0, m, 44, 307);
+	expect(krecs(R, NULL) == 10u && (r = krec(R, 9)) && !(r->flags & OLOG_F_INTERNAL),
+	       "K11 keep: an injected (INTERNAL) answer is not matched; the OLT's answer is");
+	/* K12 600 s after its reset, the OLT still talking every 30 s: the pin ends CAP */
+	for (t = 330; t <= 900; t += 30) (void)kreq((u16)(0x5000 + t), OMIO_ACT_GET, 263, (const u8 *)"\x80\x00", 2, 0, t);
+	expect(L->state == OLOG_END_CAP && !K.open, "K12 keep: 600 s after its MIB reset, the OLT still talking: the pin ends (CAP)");
+	/* K13 a pin that fills: what does not fit is counted; the OLT's next reset ends it FULL and begins the next latest pin */
+	(void)kreq(0x6000, OMIO_ACT_RESET, OMIO_CLASS_DATA, NULL, 0, 0, 1000);
+	pat(m, 1, 1500);
+	m[3] = OMIO_DEV_EXT;
+	for (n = 0; n < 100u; n++) (void)kput(OMIO_DIR_DOWN, 0, m, 1500, 1001);
+	ok = L->not_kept > 0u && !L->state && kmade[OKEEP_LATEST] == 2u && L->wpos <= L->data_size;
+	head1 = L->head;
+	(void)kreq(0x6001, OMIO_ACT_RESET, OMIO_CLASS_DATA, NULL, 0, 0, 1002);
+	expect(ok && head1 == ((struct olog_hdr *)(void *)lg)->head - 2u && kmade[OKEEP_LATEST] == 3u && L->state == OLOG_END_OPEN &&
+	       L->opened_s == 1002u && K.open == OKEEP_LATEST + 1u,
+	       "K13 keep: a full pin counts what it could not keep (its numbering whole); the next reset begins a new latest pin");
+	/* K14 a pin kept across an omcid restart: attach finds it open, with its newest OLT message's time */
+	(void)kreq(0x6002, OMIO_ACT_GET, 263, (const u8 *)"\x80\x00", 2, 0, 1010);
+	{
+		struct okeep K2;
+		memset(&K2, 0, sizeof K2);
+		for (n = 0; n < OKEEP_N; n++) K2.map[n] = kbuf[n];
+		okeep_attach(&K2);
+		expect(K2.open == OKEEP_LATEST + 1u && K2.last_down_s == 1010u, "K14 keep: a restarted omcid finds the open pin and its last OLT message");
+	}
+	/* K15 omci.log made anew under omcid: its numbering restarts, the open pin ends GAP; a fresh() that fails keeps nothing */
+	olog_init(lg, sizeof lg, 0, 1);
+	(void)kreq(0x6003, OMIO_ACT_GET, 263, (const u8 *)"\x80\x00", 2, 0, 1011);
+	ok = L->state == OLOG_END_GAP && !K.open;
+	kfail = 1;
+	(void)kreq(0x6004, OMIO_ACT_RESET, OMIO_CLASS_DATA, NULL, 0, 0, 1012);
+	expect(ok && !K.open && kmade[OKEEP_LATEST] == 3u && L->state == OLOG_END_GAP,
+	       "K15 keep: omci.log made anew ends the open pin (GAP); a pin that cannot be made leaves the old file and keeps nothing");
+	/* K17 the reader: a kept log loads like omci.log, with its words; --hex's line */
+	expect(trc_load(kbuf[OKEEP_REFUSED], OLOG_KEEP_REFUSED_BYTES, lwork, sizeof lwork, &s, &inf) == 0 && inf.kind == OLOG_KIND_REFUSED &&
+	       s.count == krecs(R, NULL) && s.skipped == 0u &&
+	       trc_load(kbuf[OKEEP_FIRST], OLOG_KEEP_PIN_BYTES, lwork, sizeof lwork, &s, &inf) == 0 && inf.kind == OLOG_KIND_FIRST &&
+	       inf.state == OLOG_END_QUIET && inf.opened_s == 110u && s.count == krecs(F, NULL) && s.skipped == 0u,
+	       "K17 reader: a kept log reads like omci.log (every record, none skipped) with its kind / state / opened_s");
+	{
+		static struct trc_rec rr;
+		static char t2[4096];
+		strbuf sb;
+		trc_load(kbuf[OKEEP_REFUSED], OLOG_KEEP_REFUSED_BYTES, lwork, sizeof lwork, &s, &inf);
+		trc_get(&s, 0, &rr);
+		sb_init(&sb, t2, sizeof t2);
+		trc_hex(&sb, &rr);
+		trc_get(&s, 6, &rr);
+		trc_text(&sb, &rr);
+		expect(sb.len > 20u && !strncmp(t2, "      [hex: 1111520a01070000070000", 34) && has(t2, sb.len, "]\n#") &&
+		       has(t2, sb.len, " [no answer: omcid did not answer it]"),
+		       "K17 reader: --hex's line holds the request's bytes; an unanswered request's header says so");
+	}
+}
+
 int main(int argc, char **argv, char **envp)
 {
 	(void)argc;
@@ -1221,6 +1424,7 @@ int main(int argc, char **argv, char **envp)
 	t_decode();
 	t_create();
 	t_log();
+	t_keep();
 	SAY("trace_test: %s (%d checks, %d failed)\n", fails ? "FAILED" : "PASSED", checks, fails);
 	return fails ? 1 : 0;
 }

@@ -62,13 +62,16 @@
 #define OLOG_F_EXT       0x04u
 #define OLOG_F_DROPPED   0x10u            /* upstream, always with INTERNAL: not sent — held by omcid */
 #define OLOG_F_INTERNAL  0x20u            /* upstream, with DROPPED: the answer to a frame the OLT did not send (an `rmr`
-                                           * injection, ubus `simulate`) */
+                                           * injection) */
+#define OLOG_F_NOANSWER  0x40u            /* downstream, the refused log only (TASKS #737): an OLT request that asked for an
+                                           * answer (AR) and got none from omcid — not recognised (a bad frame, an action
+                                           * outside the request set) or dropped */
 /* origin: who made the message (omcid.h OMCID_ORIGIN_* + 1; 0 = not known). Downstream: the OLT, always. */
 #define OLOG_O_UNKNOWN   0u
-#define OLOG_O_N         8u
+#define OLOG_O_N         6u
 static inline const char *olog_origin_name(u32 o)
 {
-	static const char *const n[OLOG_O_N] = { NULL, "onu", "template", "olt", "pipe", "api", "simulate", "policy" };
+	static const char *const n[OLOG_O_N] = { NULL, "onu", "template", "olt", "pipe", "policy" };
 	return o < OLOG_O_N ? n[o] : NULL;
 }
 
@@ -85,8 +88,34 @@ struct olog_hdr {
 	u32 created_s;    /* CLOCK_MONOTONIC s when the file was created */
 	u32 enabled;      /* 1 = record (gpon.onu.omci_record, default 1); 0 = nothing is written; omcid's own word */
 	u32 starts;       /* omcid processes that have written to this file (1 = the one that created it) */
-	u32 reserved[4];
+	/* TASKS #737 (W1157): a KEPT log's four words (src/common/omci_keep.h); 0 in the recording itself (the ring), and in every
+	 * log written before #737 (these were reserved, always 0) */
+	u32 kind;         /* OLOG_KIND_*: 0 the recording (a ring); else a kept log, which never wraps (it fills, then keeps no more) */
+	u32 state;        /* a provisioning pin: 0 still open, else OLOG_END_* (why it ended); the refused log: 0 */
+	u32 opened_s;     /* a pin: the CLOCK_MONOTONIC s of the OLT's MIB reset that opened it; the refused log: 0 */
+	u32 not_kept;     /* records (a pin) / requests (the refused log) that did not fit: the log was full */
 };
+#define OLOG_KIND_RING     0u
+#define OLOG_KIND_FIRST    1u     /* the first provisioning since the boot (omci_first.log) — never replaced */
+#define OLOG_KIND_LATEST   2u     /* the latest re-provisioning (omci_latest.log) — replaced by the next one */
+#define OLOG_KIND_REFUSED  3u     /* every distinct OLT request omcid refused or did not answer, with its answer (omci_refused.log) */
+#define OLOG_KIND_N        4u
+#define OLOG_END_OPEN      0u
+#define OLOG_END_QUIET     1u     /* OLOG_KEEP_QUIET_S with no OLT message */
+#define OLOG_END_CAP       2u     /* OLOG_KEEP_CAP_S after the MIB reset that opened it, the OLT still talking */
+#define OLOG_END_FULL      3u     /* full, and the OLT's next MIB reset began the next pin */
+#define OLOG_END_GAP       4u     /* the recording's numbering jumped (omci.log made anew): what follows is not this burst's */
+#define OLOG_END_N         5u
+static inline const char *olog_kind_name(u32 k)
+{
+	static const char *const n[OLOG_KIND_N] = { "recording", "first", "latest", "refused" };
+	return k < OLOG_KIND_N ? n[k] : NULL;
+}
+static inline const char *olog_end_name(u32 e)
+{
+	static const char *const n[OLOG_END_N] = { NULL, "quiet", "cap", "full", "gap" };
+	return e < OLOG_END_N ? n[e] : NULL;
+}
 struct olog_rec {
 	u32 seq;          /* 1, 2, …; 0 = a PAD record (the rest of the ring is skipped) */
 	u32 sec;          /* CLOCK_MONOTONIC */
@@ -155,18 +184,58 @@ static inline u32 olog_size_at(const u8 *data, u32 D, u32 p, u32 *seq)
 	return sz;
 }
 
+/* TASKS #737: a new, empty log in a map whose bytes are ALL ZERO already (a file just sized by ftruncate): only the header is
+ * written, so a kept log costs the memory of what it holds (tmpfs gives a page only when it is written), never its size */
+static inline void olog_init_fresh(void *map, u32 bytes, u32 created_s, u32 kind)
+{
+	struct olog_hdr *h = (struct olog_hdr *)map;
+	memset(map, 0, OLOG_HDR_BYTES);
+	h->magic = OLOG_MAGIC;
+	h->version = OLOG_VERSION;
+	h->bytes = bytes;
+	h->data_off = OLOG_HDR_BYTES;
+	h->data_size = (bytes - OLOG_HDR_BYTES) & ~3u;
+	h->tseq = 1u;
+	h->created_s = created_s;
+	h->enabled = 1u;
+	h->kind = kind;
+}
+
+/* TASKS #737: 1 when a message of len bytes fits in a KEPT log without releasing anything (it never wraps: [0, wpos) is every
+ * record it holds, oldest first, and a record that does not fit is not written) */
+static inline u32 olog_room(const void *map, u32 len)
+{
+	const struct olog_hdr *h = (const struct olog_hdr *)map;
+	u32 need = olog_align4(OLOG_REC_HDR + (len > OLOG_MSG_MAX ? OLOG_MSG_MAX : len));
+	return h->tpos == 0u && h->wpos <= h->data_size && need <= h->data_size - h->wpos;
+}
+
+/* one message into the log as record number seq (seq != 0; the recording passes head + 1 — olog_put). A kept pin passes the
+ * RECORDING's number, so its records read as the same #seq as in omci.log; the first record of an empty log sets tseq (the
+ * readers then see [seq, head] held, nothing skipped). Otherwise as olog_put. */
+static inline u32 olog_put_seq(void *map, u32 seq, u32 dir, u32 flags, u32 origin, u32 sec, u32 ms, const u8 *m, u32 len,
+			       const u8 *b, u32 blen);
 /* one message into the log: dir, flags (OLOG_F_*), origin (OLOG_O_*), the time, the message m[0..len) and a before-image
  * b[0..blen) (NULL / 0: omcid's only call; the readers' tests write one). Returns the record's seq, or 0 when nothing was
  * written (recording off, not a valid log). ONE writer (see the header). */
 static inline u32 olog_put(void *map, u32 dir, u32 flags, u32 origin, u32 sec, u32 ms, const u8 *m, u32 len, const u8 *b,
 			   u32 blen)
 {
+	u32 seq = ((const struct olog_hdr *)map)->head + 1u;
+	if (!seq) seq = 1u;                                               /* (2^32 records: 0 means a pad) */
+	return olog_put_seq(map, seq, dir, flags, origin, sec, ms, m, len, b, blen);
+}
+static inline u32 olog_put_seq(void *map, u32 seq, u32 dir, u32 flags, u32 origin, u32 sec, u32 ms, const u8 *m, u32 len,
+			       const u8 *b, u32 blen)
+{
 	struct olog_hdr *h = (struct olog_hdr *)map;
 	u8 *data = (u8 *)map + OLOG_HDR_BYTES;
-	u32 D = h->data_size, w = h->wpos, t = h->tpos, ts = h->tseq, need, pad, off, s, sq, seq;
+	u32 D = h->data_size, w = h->wpos, t = h->tpos, ts = h->tseq, need, pad, off, s, sq;
 	struct olog_rec *r;
-	if (!__atomic_load_n(&h->enabled, __ATOMIC_RELAXED) || !m)
+	if (!__atomic_load_n(&h->enabled, __ATOMIC_RELAXED) || !m || !seq)
 		return 0;
+	if (w == t && !h->head)                                           /* the log's first record: the oldest is this one */
+		__atomic_store_n(&h->tseq, ts = seq, __ATOMIC_RELAXED);
 	if (len > OLOG_MSG_MAX) { len = OLOG_MSG_MAX; flags |= OLOG_F_TRUNC; }
 	if (!b) blen = 0;
 	if (blen > OLOG_MSG_MAX) blen = OLOG_MSG_MAX;
@@ -193,8 +262,6 @@ static inline u32 olog_put(void *map, u32 dir, u32 flags, u32 origin, u32 sec, u
 		w += pad;
 		off = 0;
 	}
-	seq = h->head + 1u;
-	if (!seq) seq = 1u;                                               /* (2^32 records: 0 means a pad) */
 	r = (struct olog_rec *)(void *)(data + off);
 	r->seq = seq;
 	r->sec = sec;

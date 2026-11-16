@@ -109,12 +109,19 @@ gpon.onu.olt_fw_download change reregister
 gpon.onu.vendor_id change reregister
 gpon.onu.equipment_id change reregister
 gpon.onu.ont_version change reregister
-gpon.onu.mod_omcid change reregister
 gpon.onu.omcid_version change reregister
 gpon.onu.omcid_version2 change reregister
 gpon.onu.tm_option change reregister
 gpon.onu.ident_pad change reregister
 gpon.onu.persona change reregister
+gpon.onu.persona_stack change reregister
+gpon.onu.persona_accept change reregister
+gpon.onu.persona_dying_gasp change live
+gpon.onu.persona_quirk change reregister
+gpon.onu.persona_answer change live
+gpon.onu.persona_attr change reregister
+gpon.onu.persona_class change reregister
+gpon.onu.persona_fact change reregister
 gpon.onu.omci_loid change reregister
 gpon.onu.omci_lpwd change reregister
 gpon.onu.omci_log_level change live
@@ -131,12 +138,14 @@ sfp_eeprom.default.a0_vendor_sn change live
 sfp_eeprom.default.a0_date_code change live
 sfp_eeprom.default.a0_br_nominal change live
 sfp_eeprom.default.write_protect change live
+sfp_eeprom.default.a0_source change live
 network.lct.device change reregister
 gpon.onu.nSerial change reregister
 gpon.onu.ploam_password change reregister
 gpon.onu.ploam_password_fmt change reregister
 gpon.onu.uvlan change live
 gpon.onu.tvlan change live
+gpon.onu.mc_vlan change live
 cap reregister
 """
 
@@ -685,7 +694,7 @@ CASES = [
          a2=a2_image(), omcid=True, spawns=[RELOAD]),
     # TASKS #486 P5 item 3 (DECISIONS D14/D17 amendment): the image's library writes the software version into ME 7
     # answers; omcid re-registers for it (D34, #620 — its plan); no program patch (the drop-in keeps it: co_test / the sandbox)
-    dict(name="omcid_version_live", verb="reload", gpon=dict(DEFAULT, mod_omcid="1", omcid_version="V1R2C3"),
+    dict(name="omcid_version_live", verb="reload", gpon=dict(DEFAULT, omcid_version="V1R2C3"),
          orig=DEFAULT, a2=a2_image(), omcid=True, spawns=[RELOAD]),
     # ---- W908 (#658, one way, user 2026-10-25): `omcid_restart` (= `ubus call omcid reregister`, which LuCI's Re-register Now
     #      calls itself) and `omcid_restart_later` (detached, no caller since #620 / #622) are gone: a usage error, nothing run

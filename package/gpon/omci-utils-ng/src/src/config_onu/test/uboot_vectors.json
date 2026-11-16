@@ -1,6 +1,6 @@
 {
  "format": 1,
- "note": "TASKS #497: SHARED by omci-utils-ng config_onu (test/uboot_test.c via uboot_vec.py) and luci-app-gpon tools/gpon_uboot.js (port_scoping/scripts/luci_uboot_check.py). SYNTHETIC values only (D12). Findings are 'level code[:arg]' sorted; diff maps name -> new value, null = delete. The expand strings and line_long entries were computed by an independent Python interpreter of the same U-Boot subset. W735 (2026-10-08): the kernelN_from_sf template (W729's, kept), kernelN_from_sf_std (absent or the stock text; allow class 3 = set or delete) and the boot_imageN retry half (finding sf_fallback / sf_fallback_now); both base hashes re-pinned by Python zlib over the 21 names; the C-only 'sf' section = config_onu uboot_sf's composer. W729's spi_hz_value, sf_differ and 'clock' section are gone with the Clocks page.",
+ "note": "TASKS #497: SHARED by omci-utils-ng config_onu (test/uboot_test.c via uboot_vec.py) and luci-app-gpon tools/gpon_uboot.js (port_scoping/scripts/luci_uboot_check.py). SYNTHETIC values only (D12). Findings are 'level code[:arg]' sorted; diff maps name -> new value, null = delete. The expand strings and line_long entries were computed by an independent Python interpreter of the same U-Boot subset. W735 (2026-10-08): the kernelN_from_sf template (W729's, kept), kernelN_from_sf_std (absent or the stock text; allow class 3 = set or delete) and the boot_imageN retry half (finding sf_fallback / sf_fallback_now); both base hashes re-pinned by Python zlib over the 21 names; the C-only 'sf' section = config_onu uboot_sf's composer. W729's spi_hz_value, sf_differ and 'clock' section are gone with the Clocks page. W1186 (2026-11-09): max_kernel_size and ram_addr are read the way U-Boot reads them (co_uboot.h cu_uboot_hex): an optional lowercase 0x before a hex digit, hex digits, nothing else, at most 0xFFFFFFFF; the 'uboot_hex' section pins that parser in both implementations. sf case s_live_fast_mks_0x: a tester's env holds max_kernel_size=0x400000; the bring-up's uboot_sf fast must compose the same writes. W1189 (2026-11-10, spec \u00a72 G5): the U-Boot variables mib_file and omci_iop_mask are no longer read by this firmware \u2014 finding info unused_variable:NAME for each one set (the old override_mib / override_iop and the UCI facts 'luci' they compared with are gone); both stay delete-only names so the page can remove them.",
  "known_good_len": 301,
  "envs": {
   "spare": {
@@ -88,11 +88,7 @@
      "kind": "stock"
     }
    ],
-   "identical": true,
-   "luci": {
-    "mib_file": null,
-    "omci_iop_mask": null
-   }
+   "identical": true
   },
   "live": {
    "slots": [
@@ -111,11 +107,7 @@
      "kind": "empty"
     }
    ],
-   "identical": true,
-   "luci": {
-    "mib_file": null,
-    "omci_iop_mask": null
-   }
+   "identical": true
   }
  },
  "cases": [
@@ -270,17 +262,17 @@
   },
   {
    "name": "mks_0x_slow",
-   "why": "0X330000 is read as the number: past the slow bound 0x320000 (mks_slow_quarter)",
+   "why": "0x330000 is read as the number: past the slow bound 0x320000 (mks_slow_quarter)",
    "env": "spare",
    "facts": "spare",
    "draft": {
     "set": {
-     "max_kernel_size": "0X330000"
+     "max_kernel_size": "0x330000"
     }
    },
    "expect": {
     "diff": {
-     "max_kernel_size": "0X330000"
+     "max_kernel_size": "0x330000"
     },
     "findings": [
      "caution committed_stock",
@@ -311,23 +303,107 @@
    }
   },
   {
-   "name": "mks_format_long",
-   "why": "",
-   "env": "spare",
-   "facts": "spare",
+   "name": "mks_0x_unchanged_live",
+   "why": "W1186: the env already holds U-Boot's 0x form (a tester's unit: 0x400000) and the change is elsewhere \u2014 no mks_format (it refused the whole change before); 0x400000 > (kernel + 1/4) up to 64 KiB = mks_slow",
+   "env": "live",
+   "env_set": {
+    "max_kernel_size": "0x400000"
+   },
+   "facts": "live",
    "draft": {
     "set": {
-     "max_kernel_size": "123456789"
+     "bootdelay": "4"
     }
    },
    "expect": {
     "diff": {
-     "max_kernel_size": "123456789"
+     "bootdelay": "4"
+    },
+    "findings": [
+     "info mks_slow"
+    ]
+   }
+  },
+  {
+   "name": "mks_format_0X",
+   "why": "W1186: U-Boot 2011.12-lantiq-gpon-1.2.24 reads max_kernel_size as `sf read`'s size: simple_strtoul(arg, &end, 16), refused unless the whole word is read (vendor source common/cmd_sf.c:205-207, lib/vsprintf.c:40-65; the units' U-Boot binary): the prefix test is cp[1] == 'x' only, so in 0X300000 the X ends the number and `sf read` refuses the command \u2014 the slot would not boot",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "0X300000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "0X300000"
     },
     "findings": [
      "caution committed_stock",
      "caution console_unused",
      "error mks_format"
+    ]
+   }
+  },
+  {
+   "name": "mks_format_0x_no_digits",
+   "why": "W1186: 0x with no hex digit after it \u2014 U-Boot skips the prefix only before a digit (isxdigit(cp[1])), so the x ends the number and `sf read` refuses",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "0x"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "0x"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error mks_format"
+    ]
+   }
+  },
+  {
+   "name": "mks_format_x_only",
+   "why": "W1186: x300000 \u2014 no leading 0, so U-Boot reads no prefix and stops at the x",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "x300000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "x300000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused",
+     "error mks_format"
+    ]
+   }
+  },
+  {
+   "name": "mks_leading_zeros",
+   "why": "W1186: 000300000 is nine characters but U-Boot reads leading zeros as zeros: 0x300000, the value itself \u2014 no error",
+   "env": "spare",
+   "facts": "spare",
+   "draft": {
+    "set": {
+     "max_kernel_size": "000300000"
+    }
+   },
+   "expect": {
+    "diff": {
+     "max_kernel_size": "000300000"
+    },
+    "findings": [
+     "caution committed_stock",
+     "caution console_unused"
     ]
    }
   },
@@ -1292,19 +1368,13 @@
    }
   },
   {
-   "name": "override_mib_remove",
-   "why": "the env's mib_file removed; omci_iop_mask equals LuCI's",
+   "name": "unused_mib_remove",
+   "why": "W1189 (spec \u00a72 G5): the env's mib_file is no longer read by this firmware \u2014 removing it leaves only omci_iop_mask named as unused",
    "env": "spare",
    "facts": "spare",
    "env_set": {
     "mib_file": "data_1v_8q.ini",
     "omci_iop_mask": "16"
-   },
-   "facts_set": {
-    "luci": {
-     "mib_file": null,
-     "omci_iop_mask": "16"
-    }
    },
    "draft": {
     "delete": [
@@ -1317,24 +1387,19 @@
     },
     "findings": [
      "caution committed_stock",
-     "caution console_unused"
+     "caution console_unused",
+     "info unused_variable:omci_iop_mask"
     ]
    }
   },
   {
-   "name": "override_kept",
-   "why": "",
+   "name": "unused_kept",
+   "why": "W1189 (spec \u00a72 G5): both variables set and left: each named as unused (an info finding, never a refusal); what the configuration holds no longer matters",
    "env": "spare",
    "facts": "spare",
    "env_set": {
     "mib_file": "data_1v_8q.ini",
     "omci_iop_mask": "16"
-   },
-   "facts_set": {
-    "luci": {
-     "mib_file": "auto.ini",
-     "omci_iop_mask": "0"
-    }
    },
    "draft": {},
    "expect": {
@@ -1342,8 +1407,8 @@
     "findings": [
      "caution committed_stock",
      "caution console_unused",
-     "caution override_iop",
-     "caution override_mib"
+     "info unused_variable:mib_file",
+     "info unused_variable:omci_iop_mask"
     ]
    }
   },
@@ -1944,6 +2009,24 @@
     }
    },
    {
+    "name": "s_live_fast_mks_0x",
+    "env": "live",
+    "facts": "live",
+    "mode": "fast",
+    "ok": true,
+    "diff": {
+     "kernel0_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf": "sf probe 0 104000000;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "kernel0_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}",
+     "kernel1_from_sf_std": "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}",
+     "boot_image0": "run kernel0_from_sf flashargs addip addmtdparts0 addmisc && bootm ${ram_addr};run kernel0_from_sf_std flashargs addip addmtdparts0 addmisc && bootm ${ram_addr}",
+     "boot_image1": "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr};run kernel1_from_sf_std flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}"
+    },
+    "env_set": {
+     "max_kernel_size": "0x400000"
+    }
+   },
+   {
     "name": "s_spare_fast_only",
     "env": "spare",
     "facts": "spare",
@@ -2168,5 +2251,102 @@
     }
    }
   ]
- }
+ },
+ "uboot_hex": [
+  {
+   "s": "300000",
+   "v": 3145728,
+   "why": "the stock form: bare hex, base 16 (the spare)"
+  },
+  {
+   "s": "180000",
+   "v": 1572864,
+   "why": "the G-010S-A's and the live unit's original value (W1175)"
+  },
+  {
+   "s": "0x400000",
+   "v": 4194304,
+   "why": "a tester's unit: a lowercase 0x before a hex digit is skipped"
+  },
+  {
+   "s": "0x3000aB",
+   "v": 3145899,
+   "why": "digits of either case (isxdigit, toupper)"
+  },
+  {
+   "s": "ffffffff",
+   "v": 4294967295,
+   "why": "the largest value U-Boot's 32-bit unsigned long holds"
+  },
+  {
+   "s": "0x00000000ffffffff",
+   "v": 4294967295,
+   "why": "leading zeros after the prefix are zeros"
+  },
+  {
+   "s": "000300000",
+   "v": 3145728,
+   "why": "leading zeros: nine characters, the value 0x300000"
+  },
+  {
+   "s": "0",
+   "v": 0,
+   "why": "a lone 0: U-Boot skips it as a possible prefix and reads 0"
+  },
+  {
+   "s": "0X400000",
+   "v": null,
+   "why": "uppercase X: U-Boot compares cp[1] with 'x' only; the X ends the number, `sf read` refuses"
+  },
+  {
+   "s": "0x",
+   "v": null,
+   "why": "0x with no digit: the prefix is skipped only before a hex digit, so the x ends the number"
+  },
+  {
+   "s": "0xg",
+   "v": null,
+   "why": "0x before a non-hex character: the same"
+  },
+  {
+   "s": "x400000",
+   "v": null,
+   "why": "no leading 0: no prefix, the x ends the number at once"
+  },
+  {
+   "s": "00x1",
+   "v": null,
+   "why": "the prefix is tested at the first two characters only"
+  },
+  {
+   "s": "0x0x1",
+   "v": null,
+   "why": "one prefix only"
+  },
+  {
+   "s": "",
+   "v": null,
+   "why": "empty: `sf read` refuses an empty argument (*argv[3] == 0); unset expands to no argument at all"
+  },
+  {
+   "s": "-300000",
+   "v": null,
+   "why": "no sign: simple_strtoul takes none (base 16)"
+  },
+  {
+   "s": "100000000",
+   "v": null,
+   "why": "9 significant digits: U-Boot's 32-bit result wraps to 0 \u2014 it reads another number"
+  },
+  {
+   "s": "123456789",
+   "v": null,
+   "why": "9 significant digits: U-Boot reads 0x23456789"
+  },
+  {
+   "s": "3OOOOO",
+   "v": null,
+   "why": "a letter O is not a digit"
+  }
+ ]
 }

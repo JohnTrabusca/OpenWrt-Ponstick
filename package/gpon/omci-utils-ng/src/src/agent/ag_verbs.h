@@ -25,6 +25,13 @@ static const struct ag_opt AGO_trace[] = {
 	{ "--since", AGO_U32, 0, 0 },
 	{ "--last", AGO_U32, 1, 0 },
 	{ "--from-ms", AGO_STR, 0, 0 },
+	{ "--to-ms", AGO_STR, 0, 0 },
+	{ "--seq", AGO_STR, 0, 0 },
+	{ "--class", AGO_STR, 0, 0 },
+	{ "--action", AGO_STR, 0, 0 },
+	{ "--dir", AGO_STR, 0, 0 },
+	{ "--raw", AGO_FLAG, 0, 0 },
+	{ "--summary", AGO_FLAG, 0, 0 },
 	{ "--wait", AGO_U32, 0, 25 },
 };
 static const struct ag_opt AGO_live[] = {
@@ -35,7 +42,6 @@ static const struct ag_opt AGO_live[] = {
 };
 static const struct ag_opt AGO_get[] = {
 	{ "--read-clears", AGO_FLAG, 0, 0 },
-	{ "--reveal", AGO_FLAG, 0, 0 },
 };
 static const struct ag_opt AGO_history[] = {
 	{ "--last", AGO_U32, 1, 1000 },
@@ -52,6 +58,10 @@ static const struct ag_opt AGO_issue[] = {
 };
 static const struct ag_opt AGO_inspect[] = {
 	{ "--timeout", AGO_U32, 1, 25 },
+};
+static const struct ag_opt AGO_wait[] = {
+	{ "--until", AGO_STR, 0, 0 },
+	{ "--timeout", AGO_U32, 0, 3600 },
 };
 
 /* the inspect verb's programs (agent_ref.in @read): only these words run (help inspect) */
@@ -110,6 +120,9 @@ static const struct ag_rd_opt AGR_logread[] = {
 	{ "-e", AGR_WORD, NULL },
 	{ "-l", AGR_U32, NULL },
 };
+static const struct ag_rd_opt AGR_profile[] = {
+	{ "--json", AGR_FLAG, NULL },
+};
 static const struct ag_read AG_READS[] = {
 	{ "omci_assist", "/usr/bin/omci_assist", NULL, AGR_omci_assist, ARRAY_LEN(AGR_omci_assist) },
 	{ "omci_mib", "/usr/bin/omci_mib", NULL, AGR_omci_mib, ARRAY_LEN(AGR_omci_mib) },
@@ -125,6 +138,8 @@ static const struct ag_read AG_READS[] = {
 	{ "stick_id", "omng", NULL, AGR_stick_id, ARRAY_LEN(AGR_stick_id) },
 	{ "flash_map", "omng", "e:show|status", AGR_flash_map, ARRAY_LEN(AGR_flash_map) },
 	{ "logread", "/sbin/logread", NULL, AGR_logread, ARRAY_LEN(AGR_logread) },
+	{ "profile", "omng", "e:export|list", AGR_profile, ARRAY_LEN(AGR_profile) },
+	{ "apk", "/usr/bin/apk", "e:info", NULL, 0 },
 };
 
 /* the status documents (status_schema_v1.json tools + _doc.json src; TASKS #702 item 1): get doc:NAME takes the help doc.NAME
@@ -156,6 +171,8 @@ static const struct ag_doc AG_DOCS[] = {
 	{ "omcid", "omcid", "/var/run/omci-ng/omcid.json" },
 	{ "omci_stats", "omci_stats", "/var/run/omci-ng/omci_stats.json" },
 	{ "olt_requests", "olt_requests", "/var/run/omci-ng/olt_requests.json" },
+	{ "olt_asked", "olt_asked", "/var/run/omci-ng/olt_asked.json" },
+	{ "library", "library", "/var/run/omci-ng/library.json" },
 	{ "unit_env", NULL, "omng unit_env plan --json" },
 	{ "unit_env_vars", NULL, "omng unit_env plan --json" },
 	{ "unit_env_reset", "unit_env_reset", "/var/run/omci-ng/unit_env_reset.json" },
@@ -173,13 +190,16 @@ static const struct ag_verb VERBS[] = {
 	{ "status", "[--json]", false, false, false, NULL, 0 },
 	{ "state", "[--full] [--json]", false, false, false, AGO_state, ARRAY_LEN(AGO_state) },
 	{ "events", "[--since C] [--wait S] [--kinds K,...] [--max N] [--json]", false, false, false, AGO_events, ARRAY_LEN(AGO_events) },
-	{ "trace", "[--since C] [--last N] [--from-ms MS] [--wait S] [--json]", false, false, false, AGO_trace, ARRAY_LEN(AGO_trace) },
+	{ "trace", "[--since C] [--last N] [--from-ms MS] [--to-ms TEXT] [--seq TEXT] [--class TEXT] [--action TEXT] [--dir up|down] [--raw] [--summary] [--wait S] [--json]", false, false, false, AGO_trace, ARRAY_LEN(AGO_trace) },
 	{ "live", "[--since C] [--last N] [--from-ms MS] [--metrics LIST] [--json]", false, false, false, AGO_live, ARRAY_LEN(AGO_live) },
-	{ "get", "TARGET... [--read-clears] [--reveal] [--json]", false, false, false, AGO_get, ARRAY_LEN(AGO_get) },
+	{ "get", "TARGET... [--read-clears] [--json]", false, false, false, AGO_get, ARRAY_LEN(AGO_get) },
 	{ "history", "[--last N] [--id EID] [--json]", false, false, false, AGO_history, ARRAY_LEN(AGO_history) },
 	{ "report", "[--wait S] [--json]", false, false, false, AGO_report, ARRAY_LEN(AGO_report) },
 	{ "issue", "--symptom TEXT [--kind bug|feature] [--last N] [--wait S] [--json]", false, false, false, AGO_issue, ARRAY_LEN(AGO_issue) },
 	{ "inspect", "-- PROGRAM ARGS... [--timeout S] [--json]", false, false, false, AGO_inspect, ARRAY_LEN(AGO_inspect) },
+	{ "wait", "--until TEXT [--timeout S] [--json]", false, false, false, AGO_wait, ARRAY_LEN(AGO_wait) },
+	{ "telemetry", "[--json]", false, false, false, NULL, 0 },
+	{ "monitor_key", "[status|on|off|rotate|token] [--json]", false, false, false, NULL, 0 },
 	{ "try", "CHANGE... [--dry-run] [--revert-after S] [--permanent] [--keep-if-held] [--across-reboot] [--heartbeat S] [--join EID] [--note TEXT] [--i-understand] [--accept-one-way=DOOR] [--json]", true, false, true, NULL, 0 },
 	{ "confirm", "[EID] [--json]", true, false, true, NULL, 0 },
 	{ "revert", "[EID] [--force] [--why TEXT] [--i-understand] [--json]", true, false, true, NULL, 0 },

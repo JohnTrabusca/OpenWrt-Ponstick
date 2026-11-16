@@ -13,6 +13,8 @@
 
 #include <errno.h>
 #include "io/io.h"
+#include "mono/mono.h"
+#include <stdio.h>
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -99,6 +101,21 @@ int sio_handover(const char *fields, int wait_ms)
 }
 
 void sio_reap(void) {}   /* no process is started here */
+
+/* W1244: the real wait, then one line in fakedev's log (O_APPEND, one write: fakedev writes whole lines the same way and has
+ * flushed its buffer when the ioctl that came before returned) — "pid=<pid> tid=<tid> SLEEP ms=<ms>", fakedev's line prefix */
+int sio_sleep_ms(u32 ms)
+{
+	int r = mono_sleep_ms(ms);
+	char l[64];
+	int n = snprintf(l, sizeof l, "pid=%d tid=%d SLEEP ms=%u\n", (int)getpid(), (int)getpid(), ms);   /* the probe runs on the main thread: tid = pid */
+	int fd = open("/cfg/w472/ioctl.log", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		if (n > 0 && (size_t)n < sizeof l) io_write_all(fd, l, (size_t)n);
+		close(fd);
+	}
+	return r;
+}
 
 /* the stats view of the device model: a file a scenario writes (W652's sbx_diff rows), absent by default */
 long sio_read_vpe1_stats(char *buf, u32 cap) { return io_read_file("/cfg/w472/state/vpe1_stats", buf, cap); }

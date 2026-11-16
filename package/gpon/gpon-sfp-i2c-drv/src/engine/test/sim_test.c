@@ -30,8 +30,33 @@
  *      latency, masks the pin, and unmasks it when it reads hdr.state == IDLE; every clause above must still hold, the host
  *      must take far fewer interrupts than the bus has SDA falls; and a host that masks WITHOUT the IDLE check (the
  *      negative control) must make B fail — the check is load-bearing
+ *   K  stray wakes (SFP-TC-OWN, TASKS #761 / W1239): every clause above again with WAIT also returning for the shared VPE's
+ *      OTHER interrupts (CPU1's timer and IPIs on the SMP image, W707 §3: 250/s here, each pending ~2.4 us, not phase-locked to
+ *      the master) — except L, whose premise (the first look comes 26 us late) a stray wake breaks by looking earlier
+ *   F  a clock without our START (a host whose cages share SCL, one SDA each: another cage's transfer clocks our SCL while our
+ *      SDA rests), stray wakes on, the SMP host on: sessions of [foreign clocks, a gap, the host reads us] at 100 kHz, 31 kHz
+ *      bit-banged and 400 kHz — every read served, nothing refused, no timeout, the longest serve the read's own length, and
+ *      `clock_only` counts the foreign clock (the engine before W1239 served 0 of 20: W1237 E2, the report's own counters)
+ *   B7 a first look in bit 7's HIGH phase (a fall pending, both lines high) — 100 kHz at 10 us, 400 kHz minimum timing at 2.0 us,
+ *      400 kHz 50 % duty at 2.7 / 3.2 us: every read served, each counted in `bit7_joins`; later still (400 kHz minimum at 3.0 /
+ *      4.0 us) every address NAKed, never a wrong ACK (the engine before W1239 took "both high" for an idle bus: W1237 E1)
+ *   D  SDA leading the falling SCL by up to one read (a master with no hold time, SDA faster than SCL at our pins): writes ACKed
+ *      at 100 / 400 kHz and the cursor set, also when joined in bit 7's high phase (SFP-TC-CONFIRM: the firmware's second read,
+ *      in rx_bits and in join_address; one read decided before W1239: W1237 E3)
+ *   R  a START landing while the engine finishes the previous transaction — TC2 held 2.5-3 us right after the STOP (CPU1's
+ *      exception entry, measured: W1239 step 0), Linux having masked the pin meanwhile, the next read after the minimum t_BUF
+ *      at 400 kHz: every read served (the capture latches nothing while the pin is masked, so the engine arms it again as
+ *      soon as a transaction ends — SFP-TC-OWN)
+ *   E  a START whose SDA fall lands between the idle step's capture read and its next step, and TC2 then held 1.0-2.0 us (CPU1's
+ *      exception entry: the START's own fall raises CPU1's interrupt, W1239 §4.3), so the engine's look comes after the START's
+ *      hold time: every read served — the idle step acks only a capture it READ, so a fall that latched after the read keeps
+ *      the line asserted and WAIT returns at once (W1243; the engine of W1239 acked unconditionally and slept through it)
+ * The gate (2jn) also rebuilds this test with each change mutated away (gate_sfp_tc.py MUTANTS), and each build must fail
+ * its clause.
  * The WAIT model: park() returns `wake_ns` after the pin is captured AND armed (a TC is unblocked within cycles of its VPE's
- * interrupt; the host's handler cannot run within HOST_MIN_NS of it, so it can mask only after the unblock).
+ * interrupt; the host's handler cannot run within HOST_MIN_NS of it, so it can mask only after the unblock) — or at once while
+ * a stray interrupt is pending (K, F). The capture latches only while the pin is armed: measured on the spare (W1239 step 0,
+ * 20 of 20 real falling edges with IRNEN clear left IRNCR clear; 20 of 20 latched with it set).
  */
 #include <setjmp.h>
 #include <stdio.h>
@@ -43,6 +68,12 @@ static unsigned long long T;			/* ns */
 static int m_scl = 1, m_sda = 1;		/* master drives (1 = released) */
 static int s_low;				/* engine drives SDA low */
 static int line_prev = 1, latch, armed;
+static unsigned long long stall_from, stall_to;	/* R: TC2 held (its VPE's other TC in an exception: EXL) */
+static unsigned long long r_hold;		/* R: hold TC2 this long from its first bus read after a BUSY ack */
+static int r_armed;
+static int e_fire;				/* E: land the next START right after the idle step's capture read */
+static unsigned long long e_hold;		/* E: then hold TC2 this long */
+static unsigned long e_fired;
 static int gpio34 = 1;
 static unsigned long long wake_ns = 400;
 
@@ -53,7 +84,11 @@ static unsigned long long host_lat_max = 3000, host_due = ~0ULL;
 static unsigned long host_irqs, host_rearms, sda_falls;
 static void host_poll(unsigned long long t);
 
+#ifndef GIN_NS
+#define GIN_NS 30				/* ns per engine GPIO read (TC2 alone: ~29 ns, W706); -DGIN_NS= for a shared pipeline */
+#endif
 unsigned int gin(void);
+unsigned int gcap(void);
 void gw(unsigned int off, unsigned int v);
 unsigned int now(void);
 void park(void);
@@ -255,15 +290,50 @@ static void master_to(unsigned long long t)
 	host_poll(t);
 }
 
+/* R: an engine access inside a stall window waits for its end */
+static void stall(void)
+{
+	if (T >= stall_from && T < stall_to)
+		T = stall_to;
+}
+
 unsigned int gin(void)
 {
-	T += 30;
+	if (r_armed) {				/* R: CPU1's interrupt entry lands right here */
+		r_armed = 0;
+		stall_from = T;
+		stall_to = T + r_hold;
+	}
+	stall();
+	T += GIN_NS;
 	master_to(T);
 	return (m_scl ? (1u << 8) : 0) | (sda_line() ? (1u << 7) : 0) | 0x1E6D;	/* other bank-1 pins: any steady value */
 }
 
+/* GPIO1 IRNCR read: the pin's capture (SFP-TC-OWN) */
+unsigned int gcap(void)
+{
+	unsigned int v;
+
+	stall();
+	T += GIN_NS;
+	master_to(T);
+	v = latch ? (1u << 7) : 0;
+	/* E: this is the idle step's read (state IDLE), it found nothing, and the master's next op is a START's SDA fall: make the
+	 * fall due 1 ns from now — inside the engine's very next access — and hold TC2 from then on */
+	if (e_fire && hdr.state == SFP_TC_ST_IDLE && !v && qi < qn && Q[qi].k == OP_SDA && !Q[qi].v) {
+		e_fire = 0;
+		e_fired++;
+		q_due = T + 1;
+		stall_from = T + 1;
+		stall_to = T + 1 + e_hold;
+	}
+	return v;
+}
+
 void gw(unsigned int off, unsigned int v)
 {
+	stall();
 	T += 10;
 	master_to(T);
 	if (v & (1u << 7)) {
@@ -274,8 +344,11 @@ void gw(unsigned int off, unsigned int v)
 		}
 		if (off == G_DIRCLR)
 			s_low = 0;
-		if (off == G_IRNCR)
+		if (off == G_IRNCR) {
 			latch = 0;
+			if (r_hold && hdr.state == SFP_TC_ST_BUSY)
+				r_armed = 1;		/* R: the end of a transaction */
+		}
 		if (off == G_IRNENSET)
 			armed = 1;
 		line_update();
@@ -290,20 +363,46 @@ void gw(unsigned int off, unsigned int v)
 
 unsigned int now(void) { return (unsigned int)(T / 5); }
 
+/* K / F: the shared VPE's other interrupts — every stray_period (+ jitter: a timer is not phase-locked to the host's clock) one
+ * is pending for STRAY_LEN ns, and WAIT returns at once while it is (W707 §3) */
+#define STRAY_PERIOD	4000000ULL		/* 250/s */
+#define STRAY_LEN	2400ULL
+static unsigned long long stray_period, stray_next = ~0ULL;
+static unsigned long stray_wakes;
+
 static jmp_buf done_jb;
 void park(void)
 {
-	while (!irq_line()) {
+	for (;;) {
+		unsigned long long next;
+
+		if (irq_line()) {
+			T += wake_ns;
+			master_to(T);
+			return;
+		}
+		if (stray_period) {
+			if (stray_next == ~0ULL)
+				stray_next = T + (unsigned long long)rand() % stray_period;
+			while (T >= stray_next + STRAY_LEN)
+				stray_next += stray_period + (unsigned long long)rand() % 9973;
+			if (T >= stray_next) {
+				stray_wakes++;
+				T += 100;
+				master_to(T);
+				return;
+			}
+		}
 		if (qi >= qn)
 			longjmp(done_jb, 1);
-		if (host_on && host_due != ~0ULL && host_due < q_due)
-			T = host_due > T ? host_due : T;	/* the host's handler runs while the engine sleeps */
-		else
-			T = q_due > T ? q_due : T;
+		next = q_due;
+		if (host_on && host_due != ~0ULL && host_due < next)
+			next = host_due;		/* the host's handler runs while the engine sleeps */
+		if (stray_period && stray_next < next)
+			next = stray_next;
+		T = next > T ? next : T;
 		master_to(T);
 	}
-	T += wake_ns;
-	master_to(T);
 }
 
 /* ------------------------------------------------------------------------------------------------ building transactions */
@@ -994,19 +1093,28 @@ static int scenarios(const struct tm *speed, unsigned long long wake, const char
 	return fails - f0;
 }
 
-int main(void)
+/* the stock clauses, one pass; K runs them again with stray wakes (`pass` prefixes every name) */
+static void stock_clauses(const char *pass)
 {
+	char tag0[96];
 	int f;
 
-	f = scenarios(&SM, 400, "100k wake 0.4us");
-	printf("100 kHz, TC2 wake 0.4 us: %s\n", f ? "FAIL" : "ok");
-	f = scenarios(&FM, 400, "400k wake 0.4us");
-	printf("400 kHz, TC2 wake 0.4 us: %s\n", f ? "FAIL" : "ok");
-	f = scenarios(&SM, 6000, "100k wake 6us (bit-7 join)");
-	printf("100 kHz, wake 6 us (late: joined at bit 7): %s · joined_late %u\n", f ? "FAIL" : "ok", hdr.joined_late);
+	chip_runs = chip_bad = 0;
+	snprintf(tag0, sizeof tag0, "%s100k wake 0.4us", pass);
+	f = scenarios(&SM, 400, tag0);
+	printf("%s100 kHz, TC2 wake 0.4 us: %s\n", pass, f ? "FAIL" : "ok");
+	snprintf(tag0, sizeof tag0, "%s400k wake 0.4us", pass);
+	f = scenarios(&FM, 400, tag0);
+	printf("%s400 kHz, TC2 wake 0.4 us: %s\n", pass, f ? "FAIL" : "ok");
+	snprintf(tag0, sizeof tag0, "%s100k wake 6us (bit-7 join)", pass);
+	f = scenarios(&SM, 6000, tag0);
+	printf("%s100 kHz, wake 6 us (late: joined at bit 7): %s · joined_late %u\n", pass, f ? "FAIL" : "ok", hdr.joined_late);
 
-	/* L: far too late (bit 5): every transaction must be refused, never ACKed wrongly */
-	{
+	/* L: far too late (bit 5): every transaction must be refused, never ACKed wrongly. Not under K: a stray wake looks
+	 * earlier than 26 us, and the engine then serves the transaction (correctly — the other clauses check that) */
+	if (stray_period)
+		printf("%s100 kHz, wake 26 us: not run (a stray wake looks earlier)\n", pass);
+	else {
 		int f0 = fails, b[] = { 0x10, 0x5A };
 		unsigned refused0 = hdr.refused;
 
@@ -1137,11 +1245,304 @@ int main(void)
 		host_on = 0;
 		gap_max = 0;
 	}
-	printf("physical EEPROM at 0x50 (A0h off, A2h served): %u of %u runs %s\n", chip_runs - chip_bad, chip_runs,
+	printf("%sphysical EEPROM at 0x50 (A0h off, A2h served): %u of %u runs %s\n", pass, chip_runs - chip_bad, chip_runs,
 	       chip_bad ? "FAIL" : "ok — the engine never drove SDA in the chip's transactions");
+}
+
+/* ------------------------------------------------------------------------------------------------ K F B7 D (W1239) */
+static const struct tm SYM100 = { 5000, 5000, 5000, 5000, 5000, 5000, 300 };		/* 100 kHz, 50 % duty */
+static const struct tm SYM400 = { 1250, 1250, 1250, 1250, 1250, 1300, 100 };		/* 400 kHz, 50 % duty */
+static const struct tm BB31 = { 16000, 16000, 16000, 16000, 16000, 16000, 2000 };	/* ~31 kHz, bit-banged */
+
+/* run the queued ops without the expectation bookkeeping of run(): the engine starts parked, the first op `lead` ns away */
+static void raw_run(unsigned long long lead)
+{
+	qi = 0; q_due = T + lead; sn = 0; nak_seen = 0;
+	host_due = ~0ULL;
+	if (!setjmp(done_jb)) {
+		for (;;)
+			engine_step();
+	}
+	qn = 0;
+	xn = 0;
+}
+
+/* START addr+W off Sr addr+R nb… STOP, a compliant master (a NAK jumps to its STOP) */
+static void own_read(int addr, int off, int nb)
+{
+	start();
+	tx_byte(addr << 1);
+	tx_byte(off);
+	rstart();
+	tx_byte(addr << 1 | 1);
+	for (int i = 0; i < nb; i++)
+		rx_byte(i == nb - 1);
+	stop();
+}
+
+/* another cage's transfer on a SHARED SCL: the clock toggles, our SDA rests released (that cage's START and STOP are on its
+ * own SDA) */
+static void foreign_clocks(int n)
+{
+	w(tm->hdsta);
+	for (int i = 0; i < n; i++) {
+		q(OP_SCL, 0, 0); w(tm->low); q(OP_SCL, 1, 0); w(tm->high);
+	}
+	w(tm->susto + tm->buf);
+}
+
+struct ctr { unsigned starts, nomatch, rd, timeouts, late, refused, strays, clock_only, bit7; };
+static struct ctr snap(void)
+{
+	struct ctr c = { hdr.starts, hdr.nomatch, hdr.rd_bytes, hdr.timeouts, hdr.joined_late, hdr.refused, hdr.strays,
+			 hdr.clock_only, hdr.bit7_joins };
+	return c;
+}
+
+/* F: sessions of [another cage's transfer on the shared SCL, a gap, the host reads us] */
+static void clause_f(const char *name, const struct tm *speed, int clocks, unsigned long long gap_ns)
+{
+	struct ctr a, b;
+	int served = 0, sessions = 20, f0 = fails;
+	unsigned long sw0;
+	double busy_ms;
+
+	tm = speed;
+	wake_ns = 400;
+	stray_period = STRAY_PERIOD;
+	stray_next = ~0ULL;
+	host_on = 1; host_check = 1; host_lat_max = 3000;
+	load(43);
+	hdr.busy_max = 0;
+	sw0 = stray_wakes;
+	a = snap();
+	for (int k = 0; k < sessions; k++) {
+		unsigned rd0 = hdr.rd_bytes;
+
+		foreign_clocks(clocks);
+		w(gap_ns);
+		own_read(0x51, 0x60, 4);
+		raw_run(20000000ULL + (unsigned long long)rand() % 4000000ULL);	/* ~20 ms idle before each session */
+		if (hdr.rd_bytes - rd0 == 4)
+			served++;
+	}
+	b = snap();
+	busy_ms = hdr.busy_max / 200000.0;
+	if (served != sessions)
+		FAIL("F %s: %d of %d reads served after another cage's transfer", name, served, sessions);
+	if (b.refused != a.refused || b.timeouts != a.timeouts)
+		FAIL("F %s: refused +%u timeouts +%u (the engine followed someone else's clock)", name, b.refused - a.refused,
+		     b.timeouts - a.timeouts);
+	if (busy_ms > 4.0)
+		FAIL("F %s: the longest serve %.2f ms — longer than our own read (captured by the foreign clock)", name, busy_ms);
+	if (b.clock_only == a.clock_only)
+		FAIL("F %s: clock_only did not count the foreign clock (strays +%u)", name, b.strays - a.strays);
+	if (b.strays - a.strays > stray_wakes - sw0)
+		FAIL("F %s: %u strays counted for %lu stray wakes (the engine does not sleep through someone else's clock)", name,
+		     b.strays - a.strays, stray_wakes - sw0);
+	printf("F %-32s %s · served %d/%d starts +%u refused +%u timeouts +%u strays +%u clock_only +%u busy_max %.2f ms\n", name,
+	       fails > f0 ? "FAIL" : "ok", served, sessions, b.starts - a.starts, b.refused - a.refused, b.timeouts - a.timeouts,
+	       b.strays - a.strays, b.clock_only - a.clock_only, busy_ms);
+	host_on = 0;
+	stray_period = 0;
+}
+
+/* B7: 40 reads with the first look `wake` ns after the START; want = 1: every read served, each a bit-7 join; 0: every
+ * address NAKed (never a wrong ACK) */
+static void clause_b7(const char *name, const struct tm *speed, unsigned long long wake, int want)
+{
+	struct ctr a, b;
+	int served = 0, n = 40, f0 = fails;
+
+	tm = speed;
+	wake_ns = wake;
+	stray_period = 0;
+	host_on = 0;
+	load(47);
+	a = snap();
+	for (int k = 0; k < n; k++) {
+		unsigned rd0 = hdr.rd_bytes;
+
+		nak_seen = 0;
+		own_read(0x51, 0x60, 4);
+		raw_run(50000 + (unsigned long long)rand() % 100000);
+		if (hdr.rd_bytes - rd0 == 4)
+			served++;
+		else if (hdr.rd_bytes != rd0 || !nak_seen)
+			FAIL("B7 %s: read %d neither served nor NAKed (rd +%u, NAK %d)", name, k, hdr.rd_bytes - rd0, nak_seen);
+	}
+	b = snap();
+	if (want && served != n)
+		FAIL("B7 %s: %d of %d reads served with the first look in bit 7's high phase", name, served, n);
+	if (want && b.bit7 - a.bit7 != (unsigned)served)
+		FAIL("B7 %s: bit7_joins +%u for %d reads served", name, b.bit7 - a.bit7, served);
+	if (!want && served)
+		FAIL("B7 %s: %d reads served past the bit-7 window (a late alignment ACKed)", name, served);
+	printf("B7 %-31s %s · served %d/%d joined_late +%u bit7_joins +%u refused +%u nomatch +%u\n", name,
+	       fails > f0 ? "FAIL" : "ok", served, n, b.late - a.late, b.bit7 - a.bit7, b.refused - a.refused, b.nomatch - a.nomatch);
+	wake_ns = 400;
+}
+
+/* D: a master whose SDA change LEADS the falling SCL by `lead` ns at our pins (every bit, and its release for the ACK) */
+static void tx_byte_lead(int v, unsigned long long lead)
+{
+	w(tm->hddat);
+	q(OP_SDA, (v >> 7) & 1, 0);
+	w(tm->low - tm->hddat);
+	for (int i = 7; i >= 0; i--) {
+		int next = i ? (v >> (i - 1)) & 1 : 1;
+
+		q(OP_SCL, 1, 0);
+		w(tm->high - lead);
+		q(OP_SDA, next, 0);
+		w(lead);
+		q(OP_SCL, 0, 0);
+		w(tm->low);
+	}
+	q(OP_SCL, 1, 0);
+	q(OP_SAMPLE, 0, 0);
+	w(tm->high);
+	q(OP_SCL, 0, 0);
+	q(OP_CHKACK, 0, 0);
+}
+static void clause_d(const char *name, const struct tm *speed, unsigned long long lead, unsigned long long wake)
+{
+	int acked = 0, n = 40, f0 = fails;
+
+	tm = speed;
+	wake_ns = wake;
+	stray_period = 0;
+	host_on = 0;
+	load(53);
+	for (int k = 0; k < n; k++) {
+		unsigned t0 = hdr.txn;
+		int off = 0x20 + k;
+
+		if (wake > 400)
+			wake_ns = wake + (unsigned long long)rand() % 1500;	/* anywhere in the first 1.5 us of the window */
+		start();
+		tx_byte_lead(0x51 << 1, lead);
+		tx_byte_lead(off, lead);
+		stop();
+		nak_seen = 0;
+		raw_run(50000 + (unsigned long long)rand() % 100000);
+		if (hdr.txn - t0 == 1 && !nak_seen && E(1)->cursor == off)
+			acked++;
+	}
+	if (acked != n)
+		FAIL("D %s: %d of %d offset writes ACKed and stored with SDA leading the falling SCL", name, acked, n);
+	printf("D  %-31s %s · %d/%d ACKed with the cursor set\n", name, fails > f0 ? "FAIL" : "ok", acked, n);
+	wake_ns = 400;
+}
+
+/* R: a START landing while the engine finishes the previous transaction. CPU1's interrupt entry holds TC2 (EXL: measured,
+ * W1239 step 0 — the first store after a trigger came 0.8-3 us late) for `hold` ns from the engine's first bus read after it
+ * acked the transaction's edges, Linux masked the pin while the engine was BUSY, and the host starts the next read after the
+ * minimum t_BUF: the capture latches nothing while the pin is masked, so the engine must arm the pin again as soon as its
+ * transaction ends (SFP-TC-OWN) */
+static void clause_r(const char *name, const struct tm *speed, unsigned long long hold)
+{
+	int served = 0, n = 40, f0 = fails;
+
+	tm = speed;
+	wake_ns = 400;
+	stray_period = 0;
+	host_on = 1; host_check = 1; host_lat_max = 3000;
+	load(59);
+	r_hold = hold;
+	for (int k = 0; k < n / 2; k++) {
+		unsigned rd0 = hdr.rd_bytes;
+
+		own_read(0x51, 0x60, 4);		/* stop() waits the minimum t_BUF */
+		own_read(0x51, 0x70, 4);
+		raw_run(50000 + (unsigned long long)rand() % 100000);
+		served += (hdr.rd_bytes - rd0) / 4;
+		r_armed = 0;
+	}
+	r_hold = 0;
+	stall_from = stall_to = 0;
+	host_on = 0;
+	if (served != n)
+		FAIL("R %s: %d of %d reads served (the second START of each pair landed while TC2 was held)", name, served, n);
+	printf("R  %-31s %s · %d/%d served\n", name, fails > f0 ? "FAIL" : "ok", served, n);
+}
+
+/* E: n reads, each START landing between the idle step's capture read and its next access, TC2 held `hold` ns from that fall —
+ * every read served; one that is not must at least be NAKed (never a wrong ACK) */
+static void clause_e(const char *name, const struct tm *speed, unsigned long long hold)
+{
+	int served = 0, n = 40, f0 = fails;
+	unsigned long fired0 = e_fired;
+
+	tm = speed;
+	wake_ns = 400;
+	stray_period = 0;
+	host_on = 0;
+	load(61);
+	e_hold = hold;
+	for (int k = 0; k < n; k++) {
+		unsigned rd0 = hdr.rd_bytes;
+
+		e_fire = 1;
+		own_read(0x51, 0x60, 4);
+		raw_run(50000 + (unsigned long long)rand() % 100000);
+		if (hdr.rd_bytes - rd0 == 4)
+			served++;
+		else if (hdr.rd_bytes != rd0 || !nak_seen)
+			FAIL("E %s: read %d neither served nor NAKed (rd +%u, NAK %d)", name, k, hdr.rd_bytes - rd0, nak_seen);
+		e_fire = 0;
+	}
+	stall_from = stall_to = 0;
+	if (e_fired - fired0 != (unsigned long)n)
+		FAIL("E %s: BROKEN PROBE — the START landed in the window %lu of %d times", name, e_fired - fired0, n);
+	if (served != n)
+		FAIL("E %s: %d of %d reads served (a START between the capture read and its ack)", name, served, n);
+	printf("E  %-31s %s · %d/%d served (window hit %lu/%d)\n", name, fails > f0 ? "FAIL" : "ok", served, n,
+	       e_fired - fired0, n);
+}
+
+int main(void)
+{
+	stock_clauses("");
+	stray_period = STRAY_PERIOD;		/* K */
+	stray_next = ~0ULL;
+	stray_wakes = 0;
+	stock_clauses("K ");
+	printf("K stray wakes: %lu (strays counted %u, clock_only %u)\n", stray_wakes, hdr.strays, hdr.clock_only);
+	stray_period = 0;
+
+	clause_f("100k, 1000 clocks, gap 0.5 ms", &SYM100, 1000, 500000);
+	clause_f("100k, 8000 clocks, gap 0.5 ms", &SYM100, 8000, 500000);
+	clause_f("100k, 100 clocks, gap 20 us", &SYM100, 100, 20000);
+	clause_f("100k, 8000 clocks, gap 10 ms", &SYM100, 8000, 10000000);
+	clause_f("31k bit-banged, 2500 clocks", &BB31, 2500, 500000);
+	clause_f("400k, 8000 clocks, gap 0.2 ms", &SYM400, 8000, 200000);
+
+	clause_b7("100k minimum, look at 10 us", &SM, 10000, 1);
+	clause_b7("400k minimum, look at 2.0 us", &FM, 2000, 1);
+	clause_b7("400k 50%, look at 2.7 us", &SYM400, 2700, 1);
+	clause_b7("400k 50%, look at 3.2 us", &SYM400, 3200, 1);
+	clause_b7("400k minimum, look at 3.0 us", &FM, 3000, 0);
+	clause_b7("400k minimum, look at 4.0 us", &FM, 4000, 0);
+
+	clause_d("100k, SDA leads by 10 ns", &SYM100, 10, 400);
+	clause_d("100k, SDA leads by 20 ns", &SYM100, 20, 400);
+	clause_d("400k, SDA leads by 10 ns", &SYM400, 10, 400);
+	clause_d("400k, SDA leads by 20 ns", &SYM400, 20, 400);
+	clause_d("100k, leads 20 ns, look at 10-11.5 us", &SM, 20, 10000);	/* joined in bit 7's high phase: join_address confirms */
+
+	clause_r("400k minimum, TC2 held 2.5 us", &FM, 2500);
+	clause_r("400k 50%, TC2 held 3.0 us", &SYM400, 3000);
+
+	clause_e("400k minimum, TC2 held 1.0 us", &FM, 1000);
+	clause_e("400k minimum, TC2 held 1.5 us", &FM, 1500);
+	clause_e("400k 50%, TC2 held 1.6 us", &SYM400, 1600);
+	clause_e("400k 50%, TC2 held 2.0 us", &SYM400, 2000);
+
 	printf("engine counters: wakes %u starts %u txn %u nomatch %u rd %u wr %u timeouts %u joined_late %u refused %u "
-	       "wp_refused %u\n", hdr.wakes, hdr.starts, hdr.txn, hdr.nomatch, hdr.rd_bytes, hdr.wr_bytes, hdr.timeouts,
-	       hdr.joined_late, hdr.refused, hdr.wp_refused);
+	       "wp_refused %u strays %u clock_only %u bit7_joins %u\n", hdr.wakes, hdr.starts, hdr.txn, hdr.nomatch, hdr.rd_bytes,
+	       hdr.wr_bytes, hdr.timeouts, hdr.joined_late, hdr.refused, hdr.wp_refused, hdr.strays, hdr.clock_only,
+	       hdr.bit7_joins);
 	printf("%s\n", fails ? "SIM TEST FAILED" : "SIM TEST PASSED");
 	return fails ? 1 : 0;
 }

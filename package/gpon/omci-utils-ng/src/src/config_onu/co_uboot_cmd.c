@@ -4,8 +4,9 @@
  * co_env_set — no other writer exists here).
  *
  *   config_onu uboot_state          one JSON line on stdout: the env copies (CRC, flag, which one U-Boot boots, identical?,
- *                                   bytes used), the base hash, the two slots as config_onu's checker sees them, UCI's
- *                                   mib_file / omci_iop_mask, the undo file's names. rc 0 · 1 the env is unreadable
+ *                                   bytes used), the base hash, the two slots as config_onu's checker sees them, the undo
+ *                                   file's names (W1189 §2 G5: UCI's mib_file / omci_iop_mask left with the findings that
+ *                                   compared them with the env). rc 0 · 1 the env is unreadable
  *   config_onu uboot_set FILE BASE  FILE = lines NAME=VALUE / NAME (delete). Refused WHOLE (rc 2, "refused: <why>" and one
  *                                   "finding error <code>[:arg]" line per validation error) when: a name is outside the
  *                                   write allow-list, a delete-only name is set, a set-only name is deleted, BASE is not
@@ -52,8 +53,6 @@
 static const char *peek(const void *ctx, const char *n) { (void)ctx; return co_env_peek(n); }
 static const struct cu_env g_cur = { peek, NULL };
 
-static char g_uci_mib[CO_V], g_uci_iop[CO_V];
-
 static long mtd_read(void *ctx, u32 off, void *buf, u32 n)
 {
 	return io_pread_full(*(int *)ctx, buf, n, off);
@@ -93,8 +92,6 @@ static void facts_load(struct cu_facts *f, int idx[2])
 	}
 	struct co_env_health h;
 	if (!co_env_health(&h) && h.redundant) f->identical = h.identical;
-	f->luci_mib = co_uci_get("gpon.onu.mib_file", g_uci_mib, sizeof g_uci_mib) == 0 && g_uci_mib[0] ? g_uci_mib : NULL;
-	f->luci_iop = co_uci_get("gpon.onu.omci_iop_mask", g_uci_iop, sizeof g_uci_iop) == 0 && g_uci_iop[0] ? g_uci_iop : NULL;
 }
 
 /* ---------------------------------------------------------------------------------------------------- JSON */
@@ -152,11 +149,7 @@ int co_uboot_state(void)
 		}
 		sb_putc(&sb, '}');
 	}
-	sb_puts(&sb, "],\"luci\":{\"mib_file\":");
-	if (f.luci_mib) jstr(&sb, f.luci_mib); else sb_puts(&sb, "null");
-	sb_puts(&sb, ",\"omci_iop_mask\":");
-	if (f.luci_iop) jstr(&sb, f.luci_iop); else sb_puts(&sb, "null");
-	sb_puts(&sb, "},\"undo\":{\"present\":");
+	sb_puts(&sb, "],\"undo\":{\"present\":");
 	long un = read_small(UNDO_FILE, undo, sizeof undo);
 	struct cu_diff ud;
 	const char *why;

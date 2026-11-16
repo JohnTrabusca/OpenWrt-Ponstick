@@ -15,7 +15,14 @@
  * joined at bit 7 (join.h) — the firmware is never late, a cold TC2 might be; no CP0 write (the VPE may be shared with Linux);
  * SFP-TC-WP (TASKS #624): the host's writes honour wp[] (mod_sfp_i2c's write-protect array, +0x281) — see wp_keep below;
  * SFP-A0-CHIP (TASKS #640, W842): A0h starts OFF (0xFF) and is switched on at 0x50 by the boot's `sfp_i2c -d yes` only when no
- * physical EEPROM answers there — see data_init.
+ * physical EEPROM answers there — see data_init;
+ * SFP-TC-OWN (TASKS #761, W1239): a wake engages the engine only for its OWN bus — an SDA fall of its line (the pin's capture,
+ * IRNCR) or a START phase on it — as the firmware's idle loop (0x8ec-0x950) engages only on SDA low with SCL high: sharing
+ * VPE1 with CPU1, every interrupt of that CPU wakes this thread, and a clock moving without our SDA is someone else's traffic
+ * (cages sharing SCL) — see engine_serve; with a fall pending, "both lines high" is joined as bit 7's high phase (join.h);
+ * SFP-TC-CONFIRM (W1239): an SDA change seen while SCL reads high is a START / STOP only if a second read still shows SCL high
+ * — the firmware's own confirm (0x1fc-0x214); a master whose SDA reaches the pin a little before its falling SCL is not a
+ * condition — see rx_bits and join_address.
  */
 #include "io.h"
 #include "../sfp_i2c_tc.h"
@@ -64,6 +71,10 @@ static u32 sda, scl;
 
 enum { R_TMO = -1, R_START = -2, R_STOP = -3 };
 
+/* SDA low with SCL high: a START under way · both high: idle (always inlined: -Os would call them on the wake path) */
+static inline __attribute__((always_inline)) int start_phase(u32 x) { return !(x & sda) && (x & scl); }
+static inline __attribute__((always_inline)) int bus_idle(u32 x) { return (x & sda) && (x & scl); }
+
 static void bump(void) { hdr.seq++; }
 
 static inline void sda_low(void) { gw(G_OUTCLR, sda); gw(G_DIRSET, sda); }
@@ -81,7 +92,9 @@ static int wait_scl(int level)
 	return 0;
 }
 
-/* n bits from the master, MSB first, appended to v; SDA changing while SCL is high is a START (falls) or a STOP (rises) */
+/* n bits from the master, MSB first, appended to v; SDA changing while SCL is high is a START (falls) or a STOP (rises) —
+ * SFP-TC-CONFIRM: only if a second read still shows SCL high (the firmware's 0x20c / 0x214); SCL low on that read = SDA
+ * changed at the falling edge: the next bit's data, this bit is `b` */
 static int rx_bits(int n, int v)
 {
 	int i;
@@ -94,8 +107,13 @@ static int rx_bits(int n, int v)
 		b = gin() & sda;
 		t0 = now();
 		while ((x = gin()) & scl) {
-			if ((x & sda) != b)
-				return (x & sda) ? R_STOP : R_START;
+			if ((x & sda) != b) {
+				x = gin();
+				if (!(x & scl))
+					break;
+				if ((x & sda) != b)
+					return (x & sda) ? R_STOP : R_START;
+			}
 			if (now() - t0 > EDGE_US * COUNT_PER_US) {
 				hdr.timeouts++;
 				return R_TMO;
@@ -259,12 +277,14 @@ static struct inst *bank_of(int a7)
 	return 0;
 }
 
-/* entered inside a high phase or a low phase of the address byte; returns it with SCL low before its ACK clock, or < 0 */
+/* entered inside a high phase or a low phase of the address byte; returns it with SCL low before its ACK clock, or < 0.
+ * A high phase with SDA high is bit 7's (SFP-TC-OWN: entered so only with a fall of ours pending) — or an idle bus, which
+ * JOIN_US ends */
 static int join_address(void)
 {
 	u32 t0 = now(), x;
 	struct join j;
-	int r, sym, on_time = 0;
+	int r, sym, on_time = 0, bit7 = 0;
 
 	x = gin();
 	if (x & scl) {
@@ -272,6 +292,11 @@ static int join_address(void)
 		on_time = !sym;
 		while ((x = gin()) & scl) {
 			if (!!(x & sda) != sym) {
+				x = gin();		/* SFP-TC-CONFIRM */
+				if (!(x & scl))
+					break;		/* SCL fell with it: the high phase ended on `sym` */
+				if (!!(x & sda) == sym)
+					continue;
 				if (x & sda)
 					return R_STOP;	/* SDA rose with SCL high */
 				sym = 0;		/* SDA fell with SCL high: a START, on time */
@@ -281,6 +306,7 @@ static int join_address(void)
 			if (now() - t0 > (sym ? JOIN_US : EDGE_US) * COUNT_PER_US)
 				return R_TMO;		/* an idle bus: the edge was a stray one */
 		}
+		bit7 = sym;
 		join_init(&j, 1, sym);
 	} else {
 		join_init(&j, 0, 0);
@@ -297,8 +323,11 @@ static int join_address(void)
 			hdr.refused++;	/* joined too late to tell: the host saw a NAK */
 		return r;
 	}
-	if (j.n != 9)
+	if (j.n != 9) {
 		hdr.joined_late++;
+		if (bit7)
+			hdr.bit7_joins++;	/* SFP-TC-OWN: entered in bit 7's high phase */
+	}
 	return r;
 }
 
@@ -407,31 +436,50 @@ static void data_init(void)
 	}
 }
 
-/* one wake: follow every transaction that is under way, then go back to sleep */
-void engine_serve(void)
+/* one wake: follow every transaction of OUR bus that is under way, then go back to sleep. `pend`: an SDA fall of our line
+ * latched (the pin's capture) and not answered yet; `woke`: WAIT returned, and the capture is read here, AFTER the first
+ * look — nothing comes between a wake and that look but the BUSY store (W1239 step 0: the first look already lands ~2 us
+ * after a START, behind the shared CPU's exception entry).
+ * SFP-TC-OWN (TASKS #761, W1239; DEVIATIONS §G): the firmware's gate (0x8ec-0x950) — SDA low with SCL high is a START, nothing
+ * else engages it. Sharing VPE1 with CPU1 this thread wakes for every interrupt of that CPU (~2,000/s), and a wake that took
+ * any busy bus for a late START followed a clock that moved without our SDA (another cage's transfer on a shared SCL) for
+ * up to its whole length — deaf to our host's real START meanwhile (a host that read nothing, TASKS #761). So a wake with no
+ * fall of ours and no START phase is counted and ignored. With a fall pending, the address byte may be under way: entered
+ * in a low phase, or — both lines high — in bit 7's high phase; join_address decides (an idle bus ends it in JOIN_US). */
+void engine_serve(int woke, u32 pend)
 {
 	u32 t0 = now(), x, dt;
 
 	hdr.wakes++;
 	x = gin();
+	if (woke && !start_phase(x))
+		pend = gcap() & sda;
+	if (!pend && !start_phase(x)) {
+		hdr.strays++;
+		if (!bus_idle(x))
+			hdr.clock_only++;
+		goto out;
+	}
 	if (!R->processing_enable)
 		goto out;
-	/* the firmware's gate: SDA low with SCL high is a START; a late TC may find the address byte under way instead */
-	while (!((x & sda) && (x & scl))) {
-		int a;
+	for (;;) {
+		int a = join_address();
 
-		a = join_address();
-		if (a < 0) {
-			if (a == JOIN_NOMATCH || a == JOIN_AMBIG)
-				wait_stop();	/* let someone else's transaction (or our refused one) run to its STOP */
+		if (a >= 0) {
+			hdr.starts++;
+			transaction(a);
+		} else if (a == JOIN_NOMATCH || a == JOIN_AMBIG) {
+			wait_stop();	/* let someone else's transaction (or our refused one) run to its STOP */
+		} else {
 			break;
 		}
-		hdr.starts++;
-		transaction(a);
-		gw(G_IRNCR, sda);	/* drop the edges this transaction latched; loop only for a START already under way */
+		/* drop the edges latched meanwhile and arm the pin NOW, so the next START latches while this thread finishes: the
+		 * capture latches nothing while the pin is masked (W1239 step 0), and Linux masks it while this thread is BUSY */
+		gw(G_IRNCR, sda);
+		gw(G_IRNENSET, sda);
 		x = gin();
-		if ((x & sda) || !(x & scl))
-			break;
+		if (!start_phase(x))
+			break;		/* loop only for a START already under way */
 	}
 out:
 	dt = now() - t0;
@@ -441,31 +489,43 @@ out:
 	bump();
 }
 
-/* one idle step: drop the latched edges, re-arm, then sleep — unless a START is already under way. The firmware acks and parks
- * (its 0x950 delay slot, then WAIT), so a START landing between its last transaction and that ack is slept through until
- * a later edge; looking at the bus once after the ack closes that window (an edge after the look is latched).
+/* one idle step: ack the fall it read, re-arm, then sleep — unless a fall of ours is pending or a START is already under way
+ * (SFP-TC-OWN: the capture is read before the ack, and after WAIT returns right behind engine_serve's first look; a busy bus
+ * without either is not ours). The
+ * firmware acks and parks (its 0x950 delay slot, then WAIT), so a START landing between its last transaction and that ack is
+ * slept through until a later edge; reading the capture and looking at the bus once after the ack closes that window (an
+ * edge after the look is latched).
+ * SFP-TC-OWN: the ack clears only a fall this step READ (W1243). With none read, an unconditional ack could only drop a fall
+ * that latched after the read — a START whose hold time then ends before the look (TC2 held behind CPU1's exception entry,
+ * which that START's own fall raises: W1239 §4.3) was slept through, one NAK. Left unacked, the capture keeps the line
+ * asserted: WAIT returns at once and engine_serve reads it.
  * THE SMP HANDSHAKE (W707 §3) — when this thread shares its VPE with a Linux CPU, that CPU takes the same interrupt; its
  * handler masks the pin (IRNENCLR), syncs, reads hdr.state and unmasks it again (IRNENSET) when it reads IDLE. Ordering
  * makes the pin armed whenever this thread is in WAIT: IDLE is published (sync) BEFORE the re-arm, so a handler whose mask
  * lands after the re-arm reads IDLE and unmasks; one whose mask lands before is overridden by the re-arm. BUSY is published
  * right after WAIT returns, before any other work: from then on a masking handler only saves Linux the per-edge interrupts
- * of the transaction — the pin stays masked until this thread re-arms it. The edge capture (IRNCR) is acked only here
- * (the host's cascade leaves this pin's to its owner), so the line stays asserted until this thread has seen it. */
+ * of the transaction — the pin stays masked until this thread re-arms it. The edge capture (IRNCR) is acked only by this
+ * thread (the host's cascade leaves this pin's to its owner): here only a fall it read, in engine_serve the edges of a
+ * transaction it followed — so the line stays asserted until this thread has seen it. */
 void engine_step(void)
 {
-	u32 x;
+	u32 x, pend;
+	int woke;
 
 	hdr.state = SFP_TC_ST_IDLE;
 	sync_mem();
-	gw(G_IRNCR, sda);
+	pend = gcap() & sda;
+	if (pend)
+		gw(G_IRNCR, sda);	/* SFP-TC-OWN: only the fall read here */
 	gw(G_IRNENSET, sda);
 	sync_mem();
 	x = gin();
-	if ((x & sda) && (x & scl))
+	woke = !pend && !start_phase(x);
+	if (woke)
 		park();
 	hdr.state = SFP_TC_ST_BUSY;
 	sync_mem();
-	engine_serve();
+	engine_serve(woke, pend);
 }
 
 void engine_main(void)

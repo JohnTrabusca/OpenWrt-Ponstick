@@ -33,6 +33,22 @@ for _d in (os.path.join(HERE, "..", "..", "common"), os.path.join(os.getcwd(), "
         break
 import status_check as SC  # noqa: E402
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
+
 CANARIES = ["GOICANARY77", "PWCANARY42"]
 FAILS, PASSES = [], []
 
@@ -312,7 +328,7 @@ def cases_prep(block_src, full_src, work):
 def cases_exec(a, script):
     """run_cases' second third: the ONE ucode process (no output of ours: safe in a worker thread)"""
     ucode = os.path.join(a.root, "usr/bin/ucode")
-    return subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root, ucode, "-L",
+    return subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root] + qemu_target.args(a.root) + [ucode, "-L",
                            os.path.join(a.root, "usr/lib/ucode"), script], capture_output=True, text=True, timeout=300)
 
 

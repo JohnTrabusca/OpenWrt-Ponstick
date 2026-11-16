@@ -108,10 +108,12 @@ MUTANTS = [
     ("anchors_no_clear", CO, "\t} else if (r == CO_ID_BLANK && may_clear && cred_removed(\"gpon.onu.ploam_password\")",
      "\t} else if (0 && r == CO_ID_BLANK && may_clear && cred_removed(\"gpon.onu.ploam_password\")", "cred",
      ["w922_reload_set_then_remove"]),
-    # W1036: config_onu's raw LOID read is trimmed by the ONE rule (src/common/omng_loid.h) — moved here from omcid's
-    # cli_mutants.py (loid_untrimmed), where omcid's own uget already trims and the mutant is equivalent
-    ("loid_untrimmed", "src/common/omng_loid.h", "\tco_trim(raw);\n\tif (!raw[0])\n\t\treturn OMNG_LOID_ENV;",
-     "\tif (!raw[0])\n\t\treturn OMNG_LOID_ENV;", "cred", ["w1036_loid_blanks_trimmed"]),
+    # W1036: config_onu reads the LOID pair TRIMMED (gpon_keys.h BLANKS: co_uci_get drops the blanks at either end — W1165,
+    # TASKS #747: the trim moved there from omng_loid_config, where it was a second one on omcid's path) — the anchors' read
+    # taken RAW again
+    ("loid_untrimmed", CO, "\t\tif (co_uci_get(OMNG_LOID_KEY(i), raw, sizeof raw) == 0) src = omng_loid_config(",
+     "\t\tif (co_uci_get_raw(OMNG_LOID_KEY(i), raw, sizeof raw) == 0) src = omng_loid_config(", "cred",
+     ["w1036_loid_blanks_trimmed"]),
     # W1036 (W1042 4a): factoryreset / a removed serial's clear write the factory serial in THE env form (co_sn_config's
     # 4 characters + 8 hex digits), never -g's 16-hex notation
     ("factory_serial_raw_form", CO, "\tif (fac[0] && co_sn_config(fac, out) != CO_ID_SET) out[0] = 0;",

@@ -277,9 +277,13 @@ static int line_image(struct omci_ctx *ctx, struct mib *m, struct tok_state *st,
 		 * class's me_attr offset */
 		const struct me_attr *at = class_attr(cls, (u8)attr);
 		const struct omcid_model_attr *ma = omcid_model_attr(mc, (u8)attr);
+		/* TASKS #748 (W1189, the GR241): an attribute the stock ONT in force has at an OMCC version where stock2's record
+		 * leaves it out (its class fact `present`) is loaded from the template, as the MIB upload sends it (omcid_mib.c
+		 * me_copy honours the same fact) */
+		const struct omcid_lib_class *oem = omcid_persona_class_fact((u16)cls_id);
 		u32 omask = ma ? ma->omcc_mask : (at ? 0xffffu : 0u);
 		u32 fmt, dlen = 0;
-		if (!(omask & omcid_omcc_mask(m->ctx))) {
+		if (!(omask & omcid_omcc_mask(m->ctx)) && !(oem && attr <= 16 && (oem->present & omci_attr_bit((u8)attr)))) {
 			say(res, "[omcid] Attribute #%u:  version mask (0x%x) not supported %u@%u (line %d)",
 			    attr, omask, cls_id, inst, (int)line);
 			break;

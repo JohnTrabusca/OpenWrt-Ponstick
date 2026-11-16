@@ -25,8 +25,8 @@ CLAUSES (each prints one line; rc 1 if any fails):
             tests and the generated recipe header excluded) and, with --luci, luci-app-gpon's htdocs/ and root/ hold no place
             where two or more KB vendor ids (as 'HWTC' / "HWTC" / HWTC: keys, or their 8-hex form) sit within three lines —
             the shape of a vendor table (an id in a help text or a rule condition is not: unquoted, no key). Unit tests
-            (*_test.c / *test.c) are fixtures, not tables. presets.json is not a vendor table (identity presets of
-            provider boxes, D17) and is not scanned.
+            (*_test.c / *test.c) are fixtures, not tables. The persona library (src/presets/*.json: the identity texts
+            of provider boxes, W1189) is not a vendor table (D17) and is not scanned (JSON is no scanned source).
 """
 import argparse, json, os, re, shutil, subprocess, sys, tempfile
 

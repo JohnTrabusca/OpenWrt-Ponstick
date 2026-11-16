@@ -12,7 +12,12 @@ carries one (the vlan_hw documents of its slow ticks): a runner that cannot repr
     corpus_run.py inventory [--corpus DIR] [--household DIR] [--json OUT]   every session, its inputs, image, read-back
     corpus_run.py run      --trees DIR --out DIR [SESSION…] [--jobs N] [--image LABEL] [--recipe auto|recorded|live|off]
                            [--mutant NAME] [--config recorded|unit|identity] [--keep KEY]… [--set KEY=VALUE]…
-                                                                             end states (OUT/<session>.json + work dirs)
+                           [--unset KEY]… [--library FILE] [--local-profile FILE]…
+                                                                             end states (OUT/<session>.json + work dirs);
+                                                                             --unset / --library / --local-profile (W1203): an
+                                                                             option gone from the base file too, another
+                                                                             persona library, an owner's local profile pair —
+                                                                             the replay of an imported profile (T1, T2)
     corpus_run.py calibrate --out DIR [SESSION…] [--json OUT]               end state vs the unit's vlan_hw read-back
     corpus_run.py check    --out DIR --goldens DIR [SESSION…]               end states vs the stored goldens
     corpus_run.py selftest --trees DIR [--session S]                        a mutant must make calibration FAIL (no-serial
@@ -41,9 +46,14 @@ THE PIPELINE (each step re-derived from the code, W961 §1):
      Create prints its body runs without one (W1128). An attribute NAME the report's scrub masked as `<credential>` (a
      credential that is a common word, kytech 2026-11-05: "Default") is restored when exactly one name of omci_trace's decoder
      fits (W1127, restore_masked_name; the worker log counts them); a masked VALUE stays masked.
-  3. the configuration: the report's `uci show` gpon.onu.* (credentials blanked by the scrub are left out) and omci_rules.*,
+  3. the configuration: the report's `uci show` gpon.onu.* (credentials blanked by the scrub are left out; W1203: the owner's
+     base choice gpon.onu.persona, which a no-consent `uci show` drops, comes back from omcid.json's persona option — `restored`
+     in OUT; a tree whose omcid reads no mod_omcid replays the options the upgrade's migration leaves — `config.migrated`) and
+     omci_rules.*,
      the image's shipped rule files + omci_rules.config; OUR omcid started with NO argv (it configures itself from UCI + the
-     env since #619, as on the unit); the OMCC GEM port (PLOAM-assigned) from the report's read-back when it has one.
+     env since #619, as on the unit); the OMCC GEM port (PLOAM-assigned) from the report's read-back when it has one. The
+     harness lays out the template omcid.json's mib.template names when it is a FILE name; a library device's own template
+     (`persona:fgw6`, r679) is not a file of etc/mibs — omcid takes it from the library the box installs (harness_template).
      --config (W1080, TASKS #685): `recorded` (default) sets those options over stock2's /etc/config/gpon, whose onu section
      supplies what the report lacks (stock2's identity trio, the retired iopmask / igmp_version); `unit` makes the onu section
      the report's options alone (what the unit ran); `identity` makes it the IMAGE's shipped one (IMAGE_GPON_CONFIG) + only the
@@ -157,7 +167,9 @@ MUTANTS = tuple(MUTANT_WHY)
 # version texts, the switch that presents a typed software version, the padding of all of them) and the credentials (its "A ·
 # PLOAM credentials" rows and the LOID pair). DATA: the credentials never reach a replay in ANY mode — the reports' scrub blanks
 # them and SKIP_UCI drops the keys — so both sides of an identity-vs-unit comparison run without them alike.
-IDENTITY_KEYS = ("vendor_id", "equipment_id", "ont_version", "mod_omcid", "omcid_version", "omcid_version2", "ident_pad",
+# W1189 (§2 G4): the switch mod_omcid is gone from the registry; an older report's switch is consumed by migrate_onu() BEFORE a
+# mode filters the options (the unit an upgrade leaves), so it needs no place here
+IDENTITY_KEYS = ("vendor_id", "equipment_id", "ont_version", "omcid_version", "omcid_version2", "ident_pad",
                  "nSerial", "ploam_password", "ploam_password_fmt", "omci_loid", "omci_lpwd")
 CONFIG_MODES = ("recorded", "unit", "identity")
 # the image's shipped /etc/config/gpon (the OpenWrt package of the main checkout: big_of(repo))
@@ -190,12 +202,13 @@ def omcid_reads(tree):
     return keys
 
 
-def config_of(info, mode, keep=(), sets=(), image_onu=None, reads=None):
-    """-> (the onu options the replay sets, the rules options, the record of what was kept / reset). `sets` are KEY=VALUE.
-    The record names every option and never an identity value."""
-    rec = {"mode": mode, "kept": [], "reset": [], "set": [], "base": "stock2" if mode == "recorded" else
+def config_of(info, mode, keep=(), sets=(), image_onu=None, reads=None, unsets=()):
+    """-> (the onu options the replay sets, the rules options, the record of what was kept / reset). `sets` are KEY=VALUE,
+    `unsets` KEY (W1203: removed from the onu section — the base file's option too, in the worker's prep; T1's replay of an
+    imported profile). The record names every option and never an identity value."""
+    rec = {"mode": mode, "kept": [], "reset": [], "set": [], "unset": [], "base": "stock2" if mode == "recorded" else
            ("unit" if mode == "unit" else "image")}
-    uci = dict(info["uci"])
+    uci = migrate_onu(dict(info["uci"]), reads, rec)
     rules = info.get("rules_uci") or {}
     if mode == "identity":
         base = dict(image_onu or {})
@@ -208,6 +221,9 @@ def config_of(info, mode, keep=(), sets=(), image_onu=None, reads=None):
                 rec["reset"].append({"key": k, "value": uci[k], "omcid_reads": (k in reads) if reads is not None else None})
         rec["rules_dropped"] = sorted(rules)
         uci, rules = base, {}
+    for k in unsets:
+        uci.pop(k, None)
+        rec["unset"].append(k)
     for kv in sets:
         k, _, v = kv.partition("=")
         uci[k] = v
@@ -215,8 +231,44 @@ def config_of(info, mode, keep=(), sets=(), image_onu=None, reads=None):
     return uci, rules, rec
 
 
-def check_config_args(mode, keep, sets):
+def migrate_onu(uci, reads, rec):
+    """W1189 (§2 G4; C2's hand-over): a tree whose omcid no longer reads the switch of the software versions runs on a unit
+    that has been through the upgrade's migration (src/config_onu/files/gpon_config_migrate): the switch is gone and, where it
+    was set and not '1', the versions it held off went with it (they were never sent to the OLT). rec['migrated'] names what
+    was dropped. Applied to the REPORT's options before any mode filters them (W1203: the identity mode then keeps the
+    migrated versions, as the switch's old place in IDENTITY_KEYS did). reads None (no tree to ask) = nothing migrated."""
+    if reads is not None and "mod_omcid" not in reads and "mod_omcid" in uci:
+        rec["migrated"] = ["mod_omcid"]
+        if uci["mod_omcid"] != "1":
+            rec["migrated"] += [k for k in ("omcid_version", "omcid_version2") if k in uci]
+            uci.pop("omcid_version", None)
+            uci.pop("omcid_version2", None)
+        del uci["mod_omcid"]
+    return uci
+
+
+def persona_record(pe):
+    """what omcid.json's `persona` says omcid made of the configuration — the run record's `persona` (corpus_gate.py's serial
+    control reads maker_code; corpus_identity.py name / stack). W1189: version 2 (persona.v 2): base.by, stack.name / by,
+    stack.serial_maker_code, the profile's model_key (diagnostic: no label value in it); version 1 (an older tree's omcid):
+    rule, stack.name, serial.maker_code. Never the key (it covers the label values: D12 personal) nor a label value."""
+    if not isinstance(pe, dict):
+        return None
+    st = pe.get("stack") if isinstance(pe.get("stack"), dict) else {}
+    if pe.get("v") == 2:
+        base = pe.get("base") if isinstance(pe.get("base"), dict) else {}
+        return {"v": 2, "name": pe.get("name"), "accept": pe.get("accept"), "by": base.get("by"), "local": base.get("local"),
+                "stack": st.get("name"), "stack_by": st.get("by"), "maker_code": st.get("serial_maker_code"),
+                "model_key": pe.get("model_key"), "changes_n": pe.get("changes_n")}
+    return {"v": 1, "name": pe.get("name"), "accept": pe.get("accept"), "by": pe.get("rule"), "stack": st.get("name"),
+            "maker_code": (pe.get("serial") or {}).get("maker_code")}
+
+
+def check_config_args(mode, keep, sets, unsets=()):
     """a usage problem (str) or None"""
+    for k in unsets:
+        if not re.match(r"^[A-Za-z0-9_]+$", k):
+            return "--unset wants KEY (a gpon.onu option), not %r" % k
     if keep and mode != "identity":
         return "--keep needs --config identity (the other modes keep every recorded option)"
     for kv in sets:
@@ -510,10 +562,48 @@ def session_info(d, name):
             t = ((doc.get("omcid") or {}).get("mib") or {}).get("template")
             if t:
                 info["template"] = t
+            # W1189: the base the owner chose (gpon.onu.persona) — omcid.json names it (version 1: persona.option, version 2:
+            # persona.base.option; a diagnostic member the scrub keeps) where a no-consent report's `uci show` drops the option
+            # with the label values (notjones r679: persona fgw6 in the document, no persona line in BUILD)
+            pe = (doc.get("omcid") or {}).get("persona")
+            if isinstance(pe, dict):
+                o = (pe.get("base") or {}).get("option") if isinstance(pe.get("base"), dict) else pe.get("option")
+                if isinstance(o, dict) and isinstance(o.get("value"), str) and o["value"] and not o.get("rejected"):
+                    info["persona_option"] = o["value"]
         for _ln, doc in docs_in(f, "ngd_rules"):
             fl = (((doc.get("ngd_rules") or {}).get("load")) or {}).get("files") or []
             info["user_rules"] = [x for x in fl if x.get("origin") == "user"]
+    restore_persona(info)
     return info
+
+
+# W1189: a value that is a TEMPLATE FILE NAME (stock2's etc/mibs, or an owner's mib_file) is what the harness lays out in the box.
+# Any other omcid.json mib.template — `persona:fgw6` (a device's own template from the persona library, r679), or however a later
+# omcid names a library template — is chosen by OUR omcid itself from the library the box installs, never a file the harness
+# copies (notjones r679: `--mib persona:fgw6` -> "MIB template …/etc/mibs/persona:fgw6 missing", a BROKEN PROBE)
+TEMPLATE_FILE = re.compile(r"^[\w.-]+\.ini$")
+HARNESS_DEFAULT_MIB = "data_1g_8q_us1280_ds512.ini"
+
+
+def harness_template(info):
+    """(the template the harness lays out, why) — the report's when it names a template file, else the harness's default"""
+    t = info.get("template")
+    if t and TEMPLATE_FILE.match(t):
+        return t, "the report's omcid.json mib.template"
+    if t:
+        return HARNESS_DEFAULT_MIB, ("the harness's default: the report's template %r is no file of etc/mibs (our omcid takes a "
+                                     "library device's template from the library itself)" % t)
+    return HARNESS_DEFAULT_MIB, "the harness's default (the report names no template)"
+
+
+def restore_persona(info):
+    """W1189: put the owner's base choice back when the report's `uci show` lacks gpon.onu.persona and omcid's own document
+    names it, not rejected — the configuration the unit ran; info['restored'] names it (the option, never a value of a
+    credential or a label)"""
+    o = info.pop("persona_option", None)
+    if o and "persona" not in info["uci"] and re.match(r"^[a-z0-9_]{1,40}$", o):
+        info["uci"]["persona"] = o
+        info.setdefault("restored", []).append("persona")
 
 
 def inventory(corpus, household):
@@ -1081,7 +1171,7 @@ def worker(a):
     if spec.get("frame_quiet") is not None:
         av += ["--frame-quiet", str(spec["frame_quiet"])]
     xa = harness_args(m, av)
-    xa.mib = info.get("template") or "data_1g_8q_us1280_ds512.ini"
+    xa.mib, mib_why = harness_template(info)
     m.TT = m.TraceTable(xa.trace_dec)
     if hasattr(m, "ME_MODEL"):
         m.ME_MODEL = xa.model
@@ -1206,6 +1296,15 @@ def worker(a):
                 m.uci_set(root.p("etc/config/gpon"), "onu", k, "")
         for k, v in sorted(uci.items()):
             m.uci_set(root.p("etc/config/gpon"), "onu", k, v)
+        for k in spec.get("unset") or []:      # W1203: gone from the base file too (stock2's identity trio, …)
+            m.uci_set(root.p("etc/config/gpon"), "onu", k, "")
+        # W1203 (W1189 §5 T1): another persona library in place of the tree's, and local profiles (an import's pair: the
+        # device file and the template its `mib` names beside it) where the applet installs them
+        if spec.get("library"):
+            shutil.copyfile(spec["library"], root.p("usr/share/omci-ng/personas.json"))
+        for lp in spec.get("local_profiles") or []:
+            os.makedirs(root.p("etc/omci-ng/profiles"), exist_ok=True)
+            shutil.copyfile(lp, root.p("etc/omci-ng/profiles/" + os.path.basename(lp)))
         # the chroot's /etc/config/network is stock2's (`option ifname 'lct0'`); our images say `device` — and omcid reads only
         # `device` since d75ab74f (W906): without this a HEAD run has no LCT (W961 §4: every r660 session's
         # GPE_LAN_EXCEPTION_CFG_SET missing from HEAD's api until then)
@@ -1285,9 +1384,8 @@ def worker(a):
     except ValueError:
         pj = None
     pe = ((pj or {}).get("omcid") or {}).get("persona") if isinstance(pj, dict) else None
-    result["persona"] = None if not isinstance(pe, dict) else {
-        "name": pe.get("name"), "accept": pe.get("accept"), "rule": pe.get("rule"),
-        "stack": (pe.get("stack") or {}).get("name"), "maker_code": (pe.get("serial") or {}).get("maker_code")}
+    result["persona"] = persona_record(pe)
+    result["harness_template"] = {"name": xa.mib, "why": mib_why}
     result["prior_filled_creates"] = prior
     result["uncalibrated"] = uncal
     result["trimmed_tail"] = trimmed
@@ -1549,13 +1647,17 @@ def run(a):
         lab = a.image or info["image"]
         # W1080: the configuration the replay runs under (recorded = as before; the record lists what each mode left out)
         uci, rules, cfg = config_of(info, a.config, a.keep, a.set, image_onu,
-                                    omcid_reads(os.path.join(a.trees, lab)) if lab and a.trees else None)
+                                    omcid_reads(os.path.join(a.trees, lab)) if lab and a.trees else None, a.unset)
         info = dict(info, uci=uci, rules_uci=rules)
         p = plan(info, (START_OF.get(lab) or {}).get("recipe", a.recipe) if a.recipe == "auto" else a.recipe)
         res = {"session": n, "image": lab, "image_why": info["image_why"], "plan": p, "volatile": VOLATILE,
                "inputs": {k: info[k] for k in ("recording", "mib", "template", "omcc_gem", "user_rules", "uci", "rules_uci")}}
-        if a.config != "recorded":
+        if a.config != "recorded" or a.set or a.unset:
             res["config"] = cfg
+        if info.get("restored"):
+            res["restored"] = info["restored"]
+        if a.library or a.local_profile:
+            res["profile_inputs"] = {"library": a.library or None, "local_profiles": [os.path.basename(x) for x in a.local_profile]}
         if not lab or not p["feed"]:
             res["verdict"] = "NOT RUN: %s" % (info["image_why"] if not lab else p["why"])
             json.dump(res, open(os.path.join(a.out, safe(n) + ".json"), "w"), indent=1, default=str)
@@ -1570,7 +1672,8 @@ def run(a):
         spec = {"info": info, "plan": p, "tree": tree, "work": work, "trim_tail": not a.no_trim,
                 "harness_tree": os.path.join(a.trees, HARNESS_OF[lab]) if lab in HARNESS_OF else None,
                 "start": START_OF.get(lab), "mutant": a.mutant, "frame_quiet": a.frame_quiet,
-                "olt_vendor": (lab_row or {}).get("olt_vendor"), "onu_replace": a.config != "recorded"}
+                "olt_vendor": (lab_row or {}).get("olt_vendor"), "onu_replace": a.config != "recorded",
+                "unset": list(a.unset), "library": a.library or None, "local_profiles": list(a.local_profile)}
         sp = os.path.join(a.out, "work", safe(n) + ".spec.json")
         os.makedirs(os.path.dirname(sp), exist_ok=True)
         json.dump(spec, open(sp, "w"), indent=1, default=str)
@@ -1608,7 +1711,7 @@ def run(a):
                 res["run"] = {k: w.get(k) for k in ("frames", "popped", "answered", "stopped", "skipped", "cli", "recipe",
                                                     "trimmed_tail", "recipe_check", "prior_filled_creates",
                                                     "unset_creates", "olt_vendor_patched", "result_mismatch",
-                                                    "create_bodies", "serial")}
+                                                    "create_bodies", "serial", "harness_template")}
                 res["persona"] = w.get("persona")
                 res["vlan_hw"] = strip_volatile(vh)
                 res["canon"] = canon(vh)
@@ -1810,6 +1913,12 @@ def main(argv=None):
     ap.add_argument("--keep", action="append", default=[], help="--config identity: put this recorded option back (repeatable)")
     ap.add_argument("--set", action="append", default=[], help="KEY=VALUE: set this gpon.onu option over the mode's "
                     "configuration (repeatable; a selftest mutant)")
+    ap.add_argument("--unset", action="append", default=[], help="KEY: remove this gpon.onu option, from the mode's base "
+                    "file too (W1203: T1's replay of an imported profile; repeatable)")
+    ap.add_argument("--library", default="", help="a persona library file installed in place of the tree's "
+                    "build/personas.json (W1203, T1: the shipped library without the device under test)")
+    ap.add_argument("--local-profile", action="append", default=[], help="a local profile file installed under "
+                    "/etc/omci-ng/profiles (its template, named by the file's `mib`, given as another --local-profile)")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--frame-quiet", type=float, default=0.1, help="the harness's --frame-quiet (0.1: MEO's end state identical to 0.3, W961 §4)")
     ap.add_argument("--show", type=int, default=12)
@@ -1830,12 +1939,17 @@ def main(argv=None):
     a.repo = os.path.abspath(a.repo)
     a.corpus = a.corpus or os.path.join(a.repo, "port_scoping", "tester_logs")
     a.jobs = max(1, min(a.jobs, 4))
-    bad = check_config_args(a.config, a.keep, a.set)
+    bad = check_config_args(a.config, a.keep, a.set, a.unset)
     if bad:
         ap.error(bad)
     for k in ("trees", "out", "goldens"):
         if getattr(a, k):
             setattr(a, k, os.path.abspath(getattr(a, k)))
+    a.library = os.path.abspath(a.library) if a.library else ""
+    a.local_profile = [os.path.abspath(x) for x in a.local_profile]
+    for f in ([a.library] if a.library else []) + a.local_profile:
+        if not os.path.isfile(f):
+            ap.error("no such file: %s" % f)
     if a.cmd == "_worker":
         try:
             return worker(a)

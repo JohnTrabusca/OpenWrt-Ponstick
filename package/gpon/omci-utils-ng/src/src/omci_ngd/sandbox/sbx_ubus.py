@@ -30,6 +30,22 @@ faults (W1144: the daemon in D at folio_wait_bit_common under a page-cache-thras
 """
 import json, os, signal, subprocess, sys, time
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -126,7 +142,8 @@ class Ubusd:
         os.makedirs(os.path.dirname(self.sock()), exist_ok=True)
         if os.path.exists(self.sock()):
             os.unlink(self.sock())
-        env = {"QEMU_LD_PREFIX": IMAGE_ROOT, "QEMU_CPU": os.environ.get("QEMU_CPU", "34Kf"), "PATH": "/usr/bin:/bin"}
+        env = {"QEMU_LD_PREFIX": IMAGE_ROOT, "QEMU_CPU": os.environ.get("QEMU_CPU", "34Kf"), "PATH": "/usr/bin:/bin",
+               **qemu_target.env(IMAGE_ROOT)}
         import sbx_reap
         self.proc = sbx_reap.popen([os.path.join(IMAGE_ROOT, "sbin/ubusd"), "-s", "./" + SOCK], cwd=self.root, env=env,
                                    stdin=subprocess.DEVNULL, stdout=open(self.log, "ab"), stderr=subprocess.STDOUT)

@@ -74,7 +74,7 @@ static void t_iphost_filter(void)
 	int a1, a2, k;
 
 	setup(&ctx, &mib, &cap);
-	g_mac_val = "<UNIT-MAC>";
+	g_mac_val = "e8:68:19:67:5f:0b";
 	g_add_reply = 5;
 	omcid_bridge_iphost_list_set(0xffffffffu);   /* stock2 .data @0x4a27a0 at load */
 	mbpcd_content(c, 1, 4, 1, 0);                /* bridge 1, TP type 4 (IP host), tp ptr 1 */
@@ -151,7 +151,7 @@ static void t_iphost_mac_read(void)
 
 	/* a value as long as the command (28 chars): its newline is all that follows the sixth octet (the command's
 	 * leftover bytes end exactly there), so it parses only because popen's output carries the newline */
-	g_mac_val = "00000000000<UNIT-MAC>";
+	g_mac_val = "00000000000e8:68:19:67:5f:0b";
 	cap.n = cap.total = 0;
 	(void)xfer(&ctx, &mib, 0x213, OMCI_ACT_CREATE, 47, 0x0213, c, 14, rsp, &r);
 	a = find(&cap, OMCID_IOC_GPE_MAC_FILTER_ADD, 0);
@@ -161,7 +161,7 @@ static void t_iphost_mac_read(void)
 		       "iphost: a 28-char value parses: the output's newline ends the sixth octet");
 	}
 
-	g_mac_val = "<UNIT-MAC>";
+	g_mac_val = "e8:68:19:67:5f:0b";
 	mbpcd_content(c, 1, 5, 5, 0);   /* TP type 5: no filter leg */
 	cap.n = cap.total = 0;
 	(void)xfer(&ctx, &mib, 0x212, OMCI_ACT_CREATE, 47, 0x0212, c, 14, rsp, &r);

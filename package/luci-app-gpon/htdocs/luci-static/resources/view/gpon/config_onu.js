@@ -6,6 +6,8 @@
 'require fs';
 'require network';
 'require tools.gpon as gpon';
+'require tools.gpon_svg as gsvg';
+'require tools.pp_models as ppm';
 
 /*
  * GPON ONU configuration — the stock2 donor's page (www/luci-static/resources/view/gpon/config_onu.js),
@@ -34,13 +36,31 @@
  *    (#531, user 2026-10-03 — the two-tool-set notes, the stock-monitor comparisons and the older-backend branches are gone),
  *    and the options only the stock helpers read went with them (hook_debug, the stock lib_hook.so's hex log). los_restore,
  *    los_restore_window, cop_reboot and sfp_eeprom.default.allow_host_boot_env are omci-utils-ng's (W501);
- *  · the software version and the OMCC version are plain fields (#531): an empty field sends omcid's own. The software
- *    version keeps the backend's contract (omcid's OMCI engine writes omcid_version while mod_omcid = 1): the field writes both.
+ *  · the software version and the OMCC version are plain fields (#531): an empty field sends omcid's own. A typed software
+ *    version always applies (W1189: the old switch beside it is gone; the upgrade's migration removed it).
  *    "Restore Original OMCID" is gone — it undid a binary patch only older firmware made;
- *  · ONT identity (OURS, user decision D17 2026-09-25, TASKS #462): the vendor ID, equipment ID and ONT version ARE what
- *    the OLT receives — stock2's "Custom ONT Identity" checkbox is gone (switched off, its page showed HWTC / MA5671A-G1 /
- *    CC4.A while omcid sent SPGA / SPGMAC / CC4.A); defaults SPGA / SPGMAC / CC4.A (/etc/config/gpon); each field shows what
- *    omcid presents now (luci.gpon identity) and says so when that is not the saved value;
+ *  · WHAT THE OLT SEES (W1206, the orchestrator's design of the r681 identity pages; W1189 §1.3 / §1.5 / §1.8): the tab "What the
+ *    OLT sees" (was "Identity") holds every value the OLT reads from the module, ONE home each: a summary card (luci.gpon
+ *    profile_get = omcid.json persona, version 2: the base's label, how it was chosen, its evidence and lines; an open trial of
+ *    an imported profile from omci.agent page's open experiment), "The operator's ONT model" (gpon.onu.persona: a picker
+ *    button opening THE model chooser, tools/pp_models.js — W1229, W1225 §2: search, a maker filter, Suggested first, a row per
+ *    model with its versions; the library, profile_library = omcid's library.json + the knowledge base's `makers`, is fetched
+ *    when the chooser opens, not at page load; a change of model offers to remove the changes stored for the old one — staged in
+ *    LuCI's uci, sent by the form's Save), the label fields (vendor_id, equipment_id, ont_version, omcid_version, omcid_version2:
+ *    each empty field's placeholder says the base's own value and where it comes from — R3: an empty label option presents the
+ *    base's sample; picking a model changes only those placeholders, never a stored value) and in Simple mode the one shape
+ *    question (uni_type: a fibre box with a separate router / a router with the fibre box built in; a read-only line when the
+ *    base decides the shape: the Connection type tab is gone). W1234 (W1228 decision 6): the changes to the profile — the model
+ *    values, the port options, the answer rule, quirks and row lists, Dying Gasp, the compatibility switches — and Share
+ *    (export, import as a trial, keep, the local profiles) are on GPON › ONT Profile (view/gpon/profile.js), the ONE editor of
+ *    them; the summary card lists every one of them that is stored, in both modes (Expert: with a link to that page). A shape
+ *    value equal to the base's is never stored (rmempty with the base's value as the default: a stored pptp would override a
+ *    VEIP device). The vendor
+ *    ID, equipment ID and ONT version are exactly what the OLT receives (D17, TASKS #462: there is no "Custom ONT Identity"
+ *    switch); since #621 Step 3 (D37) omcid reads them from UCI itself; config_onu still keeps the vendor / equipment ID in the
+ *    emulated EEPROM, the flash-surviving anchor (#559). Under each label field: what omcid presents NOW (luci.gpon identity).
+ *  · the VLAN tab is "Delivery": what the ROUTER receives (uvlan, tvlan, mgmt_vlan, their status rows, the TV line); uni_type and
+ *    veip_layout moved to What the OLT sees.
  *  · what Save & Apply does, per option (TASKS #465, W519, user decisions Q1-Q7 2026-09-25): the backend DECLARES it
  *    (`config_onu apply_rules` through luci.gpon apply_caps; the interface is REBOOT_ON_CONFIG_REPORT.md §6), each text
  *    says it (at once / the ONU re-registers — omcid's in-process re-registration since TASKS #620, the process keeps
@@ -56,23 +76,25 @@
  *    reboots except "Reboot Once"; GPON SN / PLOAM password say the user reboots; "Reboot Once" says it needs a delay;
  *    the two "reboot loop" warnings say what really happens (no service; a reboot only through an Automatic
  *    Maintenance option).
- *  · the hidden settings (TASKS #486 P6; ISP_COMPAT_REPORT.md K11, K27, K48, K51): pon_slot ("Ethernet Port Slot"),
- *    omci_iop_mask as six switches, one per bit, each saying honestly how much of its effect is known (ISPC6 C6-42a-f),
- *    failsafe_delay and omci_record (the OMCI recording). Each text says what Save & Apply does, from the declaration:
- *    config_onu declares pon_slot / omci_iop_mask reregister, failsafe_delay next_boot, omci_record live (TASKS #620).
- *  · veip_layout (OURS, TASKS #517): next to uni_type, shown for VEIP only — stock (VEIP 0x0101) or the PRX126 / 8311 shape
- *    (VEIP 0x0e01); declared reregister.
- *  · ip_hosts (OURS, W866 — TASKS #633 MT1): next to pon_slot (Advanced, Expert only), the IP hosts (ME 134) omcid's MIB offers
- *    in all, 1-10, empty = 1; declared reregister. The Connection page's me.ip_hosts finding offers it.
+ *  · the hidden settings (TASKS #486 P6; ISP_COMPAT_REPORT.md K11, K27, K48, K51): failsafe_delay and omci_record (the OMCI
+ *    recording) on Advanced — config_onu declares failsafe_delay next_boot, omci_record live (TASKS #620); pon_slot, ip_hosts
+ *    (W866), veip_layout (TASKS #517) and omci_iop_mask (six switches, W1231 C1) are GPON › ONT Profile's (W1234).
  *  · Simple / Expert mode (OURS, TASKS #518, user decision 2026-10-01; port_scoping/LUCI_SIMPLE_EXPERT_SPEC_2026-10-01.md): the
  *    switch at the top (gpon.ui.expert, written at once by luci.gpon ui_mode_set — no Save & Apply, no omcid restart; the page
- *    reloads). Expert = this page exactly as before. Simple = four tabs: Authentication, Identity, Connection type and "Set on
- *    this unit", which holds every other option whose stored value is not its default (ONU_MODE below, the ONE table of
- *    placements and defaults). ⚠ The data model does not change with the mode: EVERY option is still created and rendered,
+ *    reloads). Expert = every tab (and the ONT Profile page in the menu). Simple = three tabs: Authentication, What the OLT sees
+ *    (W1206: the shape question replaced the Connection type tab) and "Set on this unit", which holds every other option of this
+ *    page whose stored value is not its default
+ *    (ONU_MODE below, the ONE table of placements and defaults). ⚠ The data model does not change with the mode: EVERY option is still created and rendered,
  *    with its depends, validation and write — the hidden ones in a pane that is taken out of the tab group and not displayed
  *    (simpleHide). An option that is not rendered at all would be "inactive" to LuCI's form, and Save would DELETE it
  *    (form.js AbstractValue.parse: inactive and not retain → remove); one that is not created would break the depends of the
  *    options shown (isDependencySatisfied reads a missing option as unset). So Save & Apply writes the same thing in both modes.
+ *  · THE ROUTE STRIP (W1227, W1229) above the tab menu: the operator, the fibre, Authentication, the nameplate the module carries
+ *    (What the OLT sees), the services on the cable (Delivery), the router; each stage's state from the documents the page
+ *    reads (omcid_state's PLOAM state, profile_get, services) and a click opening its tab (Simple mode's Delivery: the
+ *    Connection page). When the line is not complete at load (registering, or registered with no service — the page reloads
+ *    right after a Save & Apply that registers again) it reads those three again at +3, +6, +12, +24 and +48 s and stops at the
+ *    first complete answer (gpon.followUntil); otherwise no timer at all. Not a form option: Save sees nothing of it.
  * Save & Apply: /etc/config/gpon changes reach `config_onu reload` (config_onu's procd trigger — ONE transaction: persist, the
  * driver knobs incl. o1_watchdog / lan_watchdog / the pins, omcid's reload, the VLAN recipe request; TASKS #621 Step 4), and the
  * HUP of omci_ngd and the monitor. The boot-only options are read by `config_onu boot` (/etc/init.d/gpon, TASKS #657 step B).
@@ -81,16 +103,19 @@
 function T(o, text) { return gpon.tip(o, text); }
 
 
-/* ONU-MODE BEGIN — TASKS #518: the ONE table of this page's options for Simple mode (luci_local_render.py and the uci-defaults
- * migration test read this block as JSON; /etc/uci-defaults/97_luci-gpon-ui-mode carries the same EXPERT defaults, checked equal).
+/* ONU-MODE BEGIN — TASKS #518: the ONE table of this page's options for Simple mode (luci_local_render.py, luci_ui_mode_check.py
+ * and gpon_keys_check.py read this block as JSON).
  * Every option the page creates has a row (a missing row is a check failure, and the page shows such an option under "Set on
- * this unit"). simple: the Simple-mode tab (basic = Authentication, ident = Identity, conn = Connection type); without it the
+ * this unit"). simple: the Simple-mode tab (basic = Authentication, ident = What the OLT sees); without it the
  * option is EXPERT: in Simple mode it is shown under "Set on this unit" exactly when its stored value is not a default.
  * def: the stored values that are the default, null = absent (an empty string counts as absent). The default is the value the
  * package's /etc/config/gpon ships, or absent when it ships none — plus the stored forms the reader treats the same (a flag
  * stored '0'; omci_log_level '3', omcid's level; failsafe_delay '0', no wait; fifo_overflow_action 'restart', the monitor's own).
  * NOT absent for disable_rx_los_status (shipped '1'): absent lets RX_LOS through, so it is shown.
- * Not '0' for disable_sigstatus / enable_txstatus: both monitors read ANY value as on. Without def: absent only.
+ * Not '0' for disable_sigstatus / enable_txstatus: both monitors read ANY value as on. Without def: absent only. A LIST option is at
+ * its default exactly when it holds no item. (W1234: the model's values, the owner's rows and the compatibility switches left this
+ * page for GPON › ONT Profile; in both modes the summary card lists every one of them that is stored — absent is the only
+ * "unchanged", W1231 C4 — so none is invisible in Simple mode.)
  * uci: where the option lives when it is not gpon.onu. Buttons and notes (names starting with "_") have a row only when Simple
  * shows them; the others are hidden in Simple mode. */
 const ONU_MODE = {
@@ -100,32 +125,22 @@ const ONU_MODE = {
 	"ploam_password_fmt": { "simple": "basic" },
 	"ploam_password": { "simple": "basic" },
 	"_persona_now": { "simple": "ident" },
-	"persona": {},
-	"_ident_note": { "simple": "ident" },
+	"persona": { "simple": "ident" },
 	"vendor_id": { "simple": "ident" },
 	"equipment_id": { "simple": "ident" },
 	"ont_version": { "simple": "ident" },
 	"omcid_version": { "simple": "ident" },
-	"omcid_version2": {},
-	"uni_type": { "simple": "conn" },
-	"veip_layout": { "def": [ null, "stock" ] },
+	"omcid_version2": { "simple": "ident" },
+	"uni_type": { "simple": "ident" },
 	"uvlan": {},
 	"_uvlan_status": {},
 	"tvlan": {},
 	"_tvlan_status": {},
 	"mgmt_vlan": {},
 	"_mgmt_status": {},
-	"mib_file": {},
 	"vlandebug": { "def": [ null, "0" ] },
-	"omcc_version": {},
-	"tm_option": {},
-	"ident_pad": { "def": [ null, "nul" ] },
-	"cp_hw_ver_sync": { "def": [ null, "0" ] },
 	"olt_fw_download": { "def": [ null, "pretend" ] },
 	"olt_fw_guard": { "def": [ null, "1" ] },
-	"pon_slot": {},
-	"ip_hosts": { "def": [ null, "1" ] },
-	"omci_iop_mask": { "def": [ null, "0" ] },
 	"disable_rx_los_status": { "def": [ "1" ] },
 	"ignore_rx_loss": { "def": [ null, "0" ] },
 	"sn_power_cycling": { "def": [ null, "0" ] },
@@ -145,6 +160,7 @@ const ONU_MODE = {
 	"a0_date_code": { "uci": "sfp_eeprom.default" },
 	"a0_br_nominal": { "uci": "sfp_eeprom.default" },
 	"write_protect": { "uci": "sfp_eeprom.default", "def": [ null, "0" ] },
+	"a0_source": { "uci": "sfp_eeprom.default", "def": [ null, "auto" ] },
 	"omci_log_to_console": { "def": [ null, "0" ] },
 	"omci_log_level": { "def": [ null, "3" ] },
 	"failsafe_delay": { "def": [ null, "0" ] },
@@ -171,8 +187,8 @@ const ONU_MODE = {
 };
 /* ONU-MODE END */
 
-/* is the stored value of option `name` one of its defaults (ONU_MODE[name].def; absent / '' = null)? false for a list value
- * or an option without a row */
+/* is the stored value of option `name` one of its defaults (ONU_MODE[name].def; absent / '' = null)? A list value is a default
+ * only while it is empty; false for an option without a row */
 function onuDefault(name) {
 	const r = ONU_MODE[name];
 	if (!r)
@@ -180,7 +196,7 @@ function onuDefault(name) {
 	const at = (r.uci || 'gpon.onu').split('.');
 	const v = uci.get(at[0], at[1], name);
 	if (Array.isArray(v))
-		return false;
+		return v.length === 0;
 	return (r.def || [ null ]).indexOf((v == null || v === '') ? null : String(v)) >= 0;
 }
 
@@ -226,14 +242,14 @@ function simpleHide(mapEl) {
 
 return view.extend({
 	load: function() {
+		const sfpJson = L.resolveDefault(fs.read('/var/run/omci-ng/sfp_i2c.json').then(JSON.parse), null);
 		return Promise.all([
 			uci.load('gpon'),
 			L.resolveDefault(gpon.callIdentity(), {}),
 			L.resolveDefault(gpon.callApplyCaps(), {}),
-			L.resolveDefault(fs.read('/var/run/omci-ng/sfp_i2c.json').then(JSON.parse), null),   /* IO4: what the router reads */
+			sfpJson,                                                    /* IO4: what the router reads */
 			L.resolveDefault(network.getNetwork('mgmt'), null),   /* #604: the managed mgmt interface, to show its live address */
 			L.resolveDefault(gpon.callServices(), null),               /* W1010: whether each local VLAN setting is in force */
-			L.resolveDefault(gpon.callMibTemplates(), null),            /* W1010: the Expert-mode MIB template selector */
 			gpon.loadKeyForms(),                                        /* W1025: the registry's forms every field validates by */
 			L.resolveDefault(gpon.callOmcidState(), null),              /* TASKS #699 (W1100 W5/W6): the persona omcid answers as */
 			gpon.stickId(),
@@ -251,21 +267,45 @@ return view.extend({
 		   Shown as the GPON SN field placeholder so the blank-by-design input reads "currently this, leave empty to keep", not
 		   "unset". null when the module derives one from its MAC at boot (the onu step's last resort). */
 		const effSerial = (data[3] && data[3].identity && data[3].identity.gpon_sn) || null;
-		/* TASKS #699 (W1100 W5 / W6): under a DEVICE persona (omcid.json persona via omcid_state) an empty ONT Version / OMCC version /
-		 * tm option presents that device's value; under a TEMPLATE device its own MIB and ports apply, so UNI Type, VEIP Layout,
-		 * Ethernet Port Slot and IP Hosts are not used (omcid_config.c: persona.ignored[]) — said, and those fields read-only */
-		const pers = (data[8] && data[8].persona) || null;
-		const persName = (pers && pers.name) ? String(pers.label || pers.oem || pers.name) : null;
-		const tmplName = (pers && pers.template && persName) ? persName : null;
-		const notUsed = function(o) {
-			if (!tmplName) return;
+		/* W1189 (§1.4 R3 / R4, §1.5), W1206: what the OLT sees — luci.gpon profile_get (omcid.json persona, version 2; null while
+		 * omcid does not run: then no value says where it comes from), the journal's open experiment (an imported profile on
+		 * trial). W1229: the library itself is not read here (the chooser fetches it when it opens) — what the tab needs at load
+		 * is omcid's document: the base's label, its samples (presented[].base), identity_match, its own template (shape) */
+		const pers = (data[7] && data[7].persona) || null;
+		const persStack = (pers && pers.stack) || {};
+		const persBase = (pers && pers.base) || {};
+		const shape = (pers && pers.shape) || {};
+		/* the base's label (else its name); the family (the stack) in owner-facing words */
+		const persName = (pers && pers.name) ? String(pers.label || pers.name) : null;
+		/* the devices the chooser handed back on this page (a model picked and not saved yet: its samples are the placeholders) */
+		const picked = {};
+		const presented = function(id) {
+			return ((pers && Array.isArray(pers.presented)) ? pers.presented : []).filter(function(r) { return r && r.id === id; })[0] || null;
+		};
+		const unusedOpt = {};
+		(Array.isArray(shape.unused) ? shape.unused : []).forEach(function(u) { if (u && u.uci) unusedOpt[u.uci] = true; });
+		/* the shape question under a MIB template that sets the port type (omcid's shape.unused[]): read-only, and said why (under the
+		 * base's own template the question is a read-only line naming the model, below) */
+		const notUsed = function(o, opt) {
+			if (!unusedOpt['gpon.onu.' + opt]) return;
 			o.readonly = true;
-			o.description = (o.description ? o.description + ' ' : '') + _('Not used now: the module presents %s, with that device\'s own ports.').format(tmplName);
+			o.description = (o.description ? o.description + ' ' : '') + _('Not used now: the MIB template in force sets it.');
 		};
-		const persValue = function(o) {
-			if (persName)
-				o.description = (o.description ? o.description + ' ' : '') + _('Empty = the value of %s, the device the module answers as.').format(persName);
+		/* the options of the model, the family and the owner's changes (PROFILE_FIELDS' homes but the base: agent.uc PROFILE_RESET) —
+		 * edited on GPON › ONT Profile (W1234); the card lists the stored ones, the chooser's "Remove the N changes" unsets them */
+		const CHANGE_OPTS = [ 'omcc_version', 'tm_option', 'ident_pad', 'cp_hw_ver_sync', 'omci_iop_mask', 'mib_file', 'uni_type', 'veip_layout',
+			'pon_slot', 'ip_hosts', 'persona_accept', 'persona_quirk', 'persona_class', 'persona_attr', 'persona_answer', 'persona_dying_gasp',
+			'persona_stack', 'persona_fact' ];
+		const storedOf = function(opt) {
+			const v = uci.get('gpon', 'onu', opt);
+			return Array.isArray(v) ? v.filter(function(x) { return x != null && x !== ''; }).map(String) : (v != null && v !== '') ? [ String(v) ] : [];
 		};
+		/* the chooser's removal: the stored change options. Simple mode's shape question stays (it is this tab's own field there) */
+		const removable = function() { return CHANGE_OPTS.filter(function(k) { return !(k === 'uni_type' && !expert) && storedOf(k).length; }); };
+		/* W1242 (W1241 S4): "Remove the N changes" is a pending intent of the model field, carried out by ITS parse (the form's Save,
+		 * Save & Apply and the apply notice's dry run) — never written into LuCI's uci at the click, so Reset, which re-renders the
+		 * field and clears the intent, discards it with the pick */
+		let dropChanges = false;
 		let m, s, o;
 
 		/* W1010: what the Service Map says about each local VLAN setting — in force or not, and whether an operator service carries
@@ -321,6 +361,9 @@ return view.extend({
 		   fields change (the W519 pre-save dialog is gone; LuCI's own footer and apply path save the page) */
 		const effects = E('div', { 'class': 'gpon-apply-notice', 'aria-live': 'polite' });
 		let redraw = null;
+		/* W1227: the route strip — created once, put back after each re-render (as the notice); its stages open LuCI's own tabs */
+		let mapEl = null, tabbed = false;
+		const strip = gpon.route({ simple: !expert, onStage: function(id) { if (mapEl) gpon.openTab(mapEl, id); } });
 		m.renderContents = function() {
 			return rc.apply(this, arguments).then(function(el) {
 				if (!expert)
@@ -328,7 +371,17 @@ return view.extend({
 				const descr = el.querySelector(':scope > .cbi-map-descr');
 				const sw = gpon.modeSwitch(expert, function() { return !!el.querySelector('[data-changed="true"]'); });
 				el.insertBefore(sw, descr ? descr.nextSibling : el.firstChild);
-				el.insertBefore(effects, sw.nextSibling);
+				el.insertBefore(strip.node, sw.nextSibling);
+				el.insertBefore(effects, strip.node.nextSibling);
+				mapEl = el;
+				if (!tabbed) {
+					tabbed = true;
+					strip.current(gpon.onTab(el, function(name) { strip.current(name); }));
+				}
+				else {
+					const li = el.querySelector('.cbi-tabmenu > li.cbi-tab[data-tab]');
+					strip.current(li ? li.getAttribute('data-tab') : null);
+				}
 				if (redraw)
 					redraw();
 				else
@@ -341,10 +394,20 @@ return view.extend({
 		s.anonymous = true;
 		s.addremove = false;
 
+		/* W1206 §1: "What the OLT sees" (was "Identity") — every value the OLT reads, in both modes; its description is the tab's one
+		 * line. (No "Connection type" tab any more: Simple mode's shape question is on this tab.) */
+		const identDescr = _('What the OLT reads from this module. It decides which services the OLT sets up.');
 		if (expert) {
 			s.tab('basic', _('Authentication'));
-			s.tab('ident', _('Identity', 'ONU Configuration tab'));   /* the persona's inputs, as in Simple mode (the user, 2026-11-07) */
-			s.tab('vlan', _('VLAN'));
+			s.tab('ident', _('What the OLT sees'), identDescr);
+			/* W1206 §2: "Delivery" (was "VLAN") — what the ROUTER receives. TASKS #740: the TV delivery choice is made on the Connection
+			 * page (gpon.onu.mc_vlan); while one is set the tab's text says so, read only, so it never hides that TV reaches the router
+			 * another way than its fields say (a tab text, not an option; its own line, .gpon-tv-line) */
+			const mcv = String(uci.get('gpon', 'onu', 'mc_vlan') || '').trim();
+			const mcWhat = (mcv === 'u') ? _('untagged (no VLAN)') : /^[0-9]+$/.test(mcv) ? _('VLAN %d').format(+mcv) : null;
+			s.tab('vlan', _('Delivery'), E('span', {}, [ _('What the router receives. The OLT does not see these settings.'),
+				mcWhat ? E('span', { 'class': 'gpon-tv-line', 'style': 'display:block; margin-top:.3em' }, [ _('TV reaches the router %s.').format(mcWhat) + ' ',
+					E('a', { 'href': L.url('admin/gpon/connection') }, _('Change it on the Connection page')) ]) : '' ]));
 			s.tab('advanced', _('Advanced'));
 			s.tab('sfp', _('Module EEPROM'));
 			s.tab('maint', _('Automatic Maintenance'));
@@ -352,10 +415,7 @@ return view.extend({
 		else {
 			/* Simple: every taboption() below lands in the tab simpleTab() picks; the calls themselves are unchanged */
 			s.tab('basic', _('Authentication'));
-			/* a context of its own: LuCI's base catalogue has "Identity" too (ru: "Идентификация EAP", zh_Hans: "鉴权"), and the
-			   browser's catalogue shows either by readdir order (po_work.py check --langs ru,zh_Hans) */
-			s.tab('ident', _('Identity', 'ONU Configuration tab'));
-			s.tab('conn', _('Connection type'));
+			s.tab('ident', _('What the OLT sees'), identDescr);
 			s.tab('set', _('Set on this unit'), _('Settings that differ from their defaults. Expert mode shows each one on its own tab.'));
 			s.tab('_hidden', '-');
 			const taboption = s.taboption;
@@ -456,34 +516,408 @@ return view.extend({
 			/* #526 IO7 (#597): the conventions for "no password" */
 			_('No password from the operator: leave the field empty, and the ONU sends 10 bytes of 0x00. Some OLTs expect ten "0" characters instead (0x30, this module\'s factory value) or ten spaces (0x20): if registration fails with an empty password, try those.'));
 
-		/* ---------------------------------------------------------------- VLAN */
-		o = s.taboption('vlan', form.ListValue, 'uni_type', _('UNI Type'), _('How the Ethernet port is presented to the OLT.'));
-		notUsed(o);
-		o.value('pptp', _('PPTP Ethernet UNI (bridge, default)'));
-		o.value('veip', _('VEIP (virtual Ethernet interface)'));
-		o.default = 'pptp';
-		o.rmempty = false;
-		T(o, _('The OMCI model of this ONU\'s Ethernet port.\nPPTP: a physical Ethernet UNI (ME 11) — the classic bridged SFU model most OLTs expect.\nVEIP: a virtual Ethernet interface point (ME 329) — the router/HGU model some OLTs require.\nPick the type the operator\'s original ONT used. Each type has one MIB template that omcid loads when it starts.\nOther shipped templates (some operators\' variants number the Ethernet port in another slot or use another set of upstream schedulers) are chosen with "MIB Template" (Expert mode, Advanced tab). The MIB page shows which template is in use.') + '\n' +
+		/* ---------------------------------------------------------------- What the OLT sees (W1206 §1; W1189 §1.5 / §1.8)
+		 * ONE home per value the OLT reads. The summary card says what the module answers as and why; the model picker writes
+		 * gpon.onu.persona and nothing else; the label fields keep their storage (D17, TASKS #462: they ARE what the OLT receives, and
+		 * an empty one presents the base's own sample — R3); Expert mode adds the changes to the profile and its sharing. Under each
+		 * label field: what omcid presents NOW (luci.gpon identity, from omcid.json). No o.default on a label field: an absent value
+		 * is shown empty (it means the base's or omcid's own), never as a value that is not stored. */
+		const idr = data[1] || {};
+		const idOmcid = idr.omcid || {};
+		const idLib = idr.library || {};
+		const ID_DEFAULT = { vendor_id: 'SPGA', equipment_id: 'SPGMAC' };   /* omcid's own over an empty EEPROM field */
+		const ID_LEN = { vendor_id: 4, equipment_id: 20, ont_version: 14 };
+		const idNow = function(key) {
+			if (!idOmcid.running)
+				return '<br />' + _('The module\'s GPON service is not running: nothing is sent to the OLT now.');
+			let hex = (key === 'ont_version') ? idOmcid.version : idOmcid[key];
+			let how = null;
+			if (key === 'ont_version') {
+				if (idLib.loaded && idLib.ont_version && /[1-9a-f]/.test(idLib.ont_version)) {
+					hex = idLib.ont_version;
+					/* W1189 (R3): with the field empty, the base device's own version (luci.gpon identity ont_version_from) */
+					how = (idLib.ont_version_from === 'device') ? _('the value of the device the module answers as') : _('the saved value');
+				}
+				else {
+					how = idLib.loaded ? _('this module\'s default') : _('this module\'s default: the saved settings are not loaded yet');
+				}
+			}
+			if (hex == null)
+				return '<br />' + _('What the OLT receives now is unknown: the GPON service did not answer.');
+			const now = gpon.hexBytes(hex, ID_LEN[key]);
+			let want = gpon.identDecode(uci.get('gpon', 'onu', key) || '', ID_LEN[key]).bytes;
+			/* W1206 (W1189 R3): an empty vendor / equipment ID presents the base device's sample (its presented row's `base`, the
+			   field's placeholder), else the module's own */
+			const prow = (key !== 'ont_version') ? presented(key) : null;
+			const devSample = !!(prow && prow.from === 'device' && prow.base != null && prow.base !== '');
+			if (!want.some(function(b) { return b; })) {
+				want = (key === 'ont_version') ? gpon.hexBytes(idOmcid.version || '', ID_LEN[key])
+					: devSample ? gpon.identDecode(String(prow.base), ID_LEN[key]).bytes
+					: gpon.identDecode(ID_DEFAULT[key], ID_LEN[key]).bytes;
+				if (devSample)
+					how = _('the value of the device the module answers as');
+			}
+			const same = now.every(function(b, i) { return b === want[i]; });
+			const shown = gpon.identRender(now);
+			return '<br />' + _('The OLT receives now: %s').format('<code>%h</code>'.format(shown !== '' ? shown : _('(empty)'))) +
+				(how ? ' (' + how + ')' : '') +
+				(same ? '' : '<br /><strong>' + _('This is not the saved value yet: Save & Apply sends it (and makes the ONU register with the OLT again). If it stays different, the system log (config_onu) says why.') + '</strong>');
+		};
+
+		/* 1. the summary card (W1206 §1.1): line 1 what the module answers as, line 2 how it was chosen (an imported profile on
+		 * trial: until when — omci.agent page's open experiment, its note "import x_…" or a change of gpon.onu.persona), the evidence
+		 * badges (persona.evidence: match = model | maker | provisional, lines; a local profile), and in Expert mode the number of
+		 * changes (persona.changes_n) as a link to them; a model's evidence names its sources (persona.evidence.from, W1208:
+		 * firmware and / or a recording — one badge each) */
+		const trial = gpon.trialOf(data[9]);
+		const hhmm = function(d) { return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+		/* W1227: the route strip's three stages from what the page read (omcid_state, services, profile_get), and — only while the
+		 * line is not complete — the same three read again at +3, +6, +12, +24 and +48 s, stopping at the first complete answer */
+		const lineOf = function(st, svc, pg) {
+			return gpon.lineStages({ ploam: st ? st.ploam_state : null, running: pg ? !!pg.running : !!(st && st.running), persona: pg ? pg.persona : null,
+				brief: gsvg.laneBrief(svc), expert: expert, trial: !!trial,
+				creds: { password: !!uci.get('gpon', 'onu', 'ploam_password'), loid: !!uci.get('gpon', 'onu', 'omci_loid') } });
+		};
+		const line0 = lineOf(data[8], data[5], data[7]);
+		strip.update(line0);
+		if (line0.follow) {
+			strip.watching(true);
+			gpon.followUntil(function() {
+				return Promise.all([ L.resolveDefault(gpon.callOmcidState(), null), L.resolveDefault(gpon.callServices(), null),
+					L.resolveDefault(gpon.callProfileGet(), null) ]).then(function(r) {
+					const ln = lineOf(r[0], r[1], r[2]);
+					strip.update(ln);
+					return ln;
+				});
+			}, function(ln) { return !ln.follow; }, { node: strip.node, onEnd: function() { strip.watching(false); } });
+		}
+		/* every value stored on this module that is part of what the OLT sees (the user, 2026-11-11: a bare "4 changes" said nothing),
+		 * in BOTH modes (W1228 decision 6: a set value is never invisible; W1231 C4: only an absent option is "unchanged"): the label
+		 * values typed here (a link to the field) and the options of GPON › ONT Profile (Expert: a link to it), each with what it
+		 * replaces where the base presents a value of its own, and its state when it is not in force (persona.changes[]) */
+		const chOf = function(opt, val) {
+			return ((pers && Array.isArray(pers.changes)) ? pers.changes : []).filter(function(c) {
+				return c && c.uci === 'gpon.onu.' + opt && (val == null || String(c.value) === val); })[0] || null;
+		};
+		const stateNote = function(c) {
+			if (!c || c.state === 'applied') return '';
+			return ' ' + ((c.state === 'same') ? _('(same as the model: no effect)') : (c.state === 'refused') ? _('(refused: %s)').format(String(c.why || ''))
+				: (c.state === 'unused') ? _('(not used now: %s)').format(String(c.why || '')) : '');
+		};
+		const storedList = function() {
+			const items = [], kids = [];
+			[ 'vendor_id', 'equipment_id', 'ont_version', 'omcid_version', 'omcid_version2' ].concat(CHANGE_OPTS).forEach(function(opt) {
+				const vals = storedOf(opt);
+				if (!vals.length)
+					return;
+				const onPage = CHANGE_OPTS.indexOf(opt) < 0;
+				const name = gpon.optionName(opt) || opt;      /* the pages' one table (the apply notice reads it too) */
+				const link = onPage ? E('a', { 'href': '#cbi-gpon-onu-' + opt, 'click': function(ev2) {
+					ev2.preventDefault();
+					const t = document.getElementById('cbi-gpon-onu-' + opt);
+					if (t) t.scrollIntoView({ block: 'center' });
+				} }, [ name ]) : expert ? E('a', { 'href': L.url('admin/gpon/profile') + '#opt=' + opt }, [ name ]) : name;
+				const c = (vals.length === 1) ? chOf(opt, vals[0]) : null;
+				const r = c ? presented(String(c.field || '')) : null;
+				const base = (persName && r && r.base != null && r.base !== '' && String(r.base) !== vals[0]) ? String(r.base) : null;
+				items.push(E('li', {}, [ link, ' ', (vals.length === 1) ? E('code', {}, [ vals[0] ]) : N_(vals.length, '%d row', '%d rows').format(vals.length),
+					base ? E('span', { 'class': 'gpon-src' }, [ ' ' + _('(the model\'s: %s)').format(base) ]) : '', E('span', { 'class': 'gpon-src' }, [ stateNote(c) ]) ]));
+			});
+			if (items.length)
+				kids.push(E('div', { 'class': 'gpon-set-here', 'style': 'margin-top:.6em' }, [ E('strong', {}, [ _('Set on this module:') ]),
+					E('ul', { 'style': 'margin:.2em 0 0 1.2em; padding:0' }, items) ]));
+			if (expert)
+				kids.push(E('p', { 'class': 'gpon-builder-link', 'style': 'margin:.6em 0 0' }, [ E('a', { 'href': L.url('admin/gpon/profile') }, [
+					_('Change the model\'s values and answers on the ONT Profile page ›') ]) ]));
+			return kids;
+		};
+		const cardBody = function() {
+			if (!pers)
+				return gpon.notice('wait', [ E('p', {}, [ _('The module\'s GPON service is not running: nothing is sent to the OLT now.') ]) ].concat(storedList()));
+			const who = persName ? persName : persStack.maker ? _('a generic %s ONT').format(String(persStack.maker)) : _('a generic ONT');
+			const optv = String((persBase.option && persBase.option.value) || uci.get('gpon', 'onu', 'persona') || '');
+			const how = trial ? (trial.until ? _('On trial until %s.').format(hhmm(trial.until)) : _('On trial — it is kept if the line stays up, else undone.'))
+				: (persBase.by === 'owner' || optv === 'generic') ? _('Chosen on this page.')
+				: (persBase.by === 'identity') ? _('Chosen from the Vendor ID and Equipment ID.')
+				: (persStack.by === 'serial') ? _('No model matches the Vendor ID and Equipment ID; the maker comes from the serial number.')
+				: null;
+			const kids = [];
+			if (how)
+				kids.push(E('p', { 'class': 'gpon-persona-how' }, [ how ]));
+			/* (a saved name the library lacks: said under the model's button, W1229) evidence.from (W1208): the sources the model was
+			 * confirmed from — its firmware, a recording, or both; one chip helper for the card and the chooser (gpon.evidenceChips) */
+			const ev = pers.evidence || {};
+			const chips = persName ? gpon.evidenceChips({ match: ev.match, from: ev.from, lines: ev.lines, local: persBase.local }) : [];
+			if (chips.length)
+				kids.push(E('div', { 'class': 'gpon-badges', 'style': 'display:flex; flex-wrap:wrap; gap:.4em; margin-top:.5em' }, chips));
+			return gpon.notice('info', kids.concat(storedList()), { title: _('The module answers the OLT as %s.').format(who), icon: 'plate' });
+		};
+		o = s.taboption('ident', form.DummyValue, '_persona_now');
+		o.renderWidget = function(section_id) {
+			return E('div', { 'id': this.cbid(section_id), 'class': 'gpon-persona-card', 'style': 'flex:1 1 auto; min-width:0' }, [ cardBody() ]);
+		};
+
+		/* 2. the operator's ONT model (gpon.onu.persona; W1153, W1206 §1.2; W1229 = W1225 §2): a button in the theme's field look
+		 * that shows the SAVED choice and opens THE model chooser (tools/pp_models.js: search, a maker filter, Suggested first, a row
+		 * per model with its versions in the detail pane, "Use this model"); the value lives in a hidden input LuCI's form reads
+		 * (ui.Hiddenfield), so the dirty state, Save, Save & Apply and Reset are LuCI's own (D39). A pick changes only the
+		 * placeholders of the empty label fields below (§3) unless the owner ticks "Clear the typed …", and — ticked by default
+		 * when there are any — unsets the changes stored for the old model (CHANGE_OPTS above; GPON › ONT Profile edits them, W1234)
+		 * when the form is saved: this option's parse carries it out (dropChanges), so Reset discards it. The mismatch warning: at load omcid's base.identity_match; after a pick, a device the identity
+		 * would choose (library.json `auto`) whose vendor / equipment ID differ from the typed ones (an empty field presents the
+		 * device's own: no mismatch). Without library.json the chooser offers Automatic, the generic ONT and the names of the
+		 * option's key form */
+		const keyNames = String((data[6] && data[6]['gpon.onu.persona']) || '').replace(/^enum:/, '').split('|')
+			.filter(function(n) { return n && n !== 'auto' && n !== 'generic'; });
+		const genText = persStack.maker ? _('A generic %s ONT', 'the serial number\'s maker').format(String(persStack.maker))
+			: _('A generic ONT of the serial number\'s maker');
+		const this_vid = function(sid) { const v = s.formvalue(sid, 'vendor_id'); return v != null ? v : (uci.get('gpon', sid, 'vendor_id') || ''); };
+		const this_eid = function(sid) { const v = s.formvalue(sid, 'equipment_id'); return v != null ? v : (uci.get('gpon', sid, 'equipment_id') || ''); };
+		const this_val = function(sid, k) { const v = s.formvalue(sid, k); return v != null ? String(v) : String(uci.get('gpon', sid, k) || ''); };
+		const persMismatch = function(sid, dev) {
+			const d = picked[dev];
+			const lv = d ? d.label_values : null;
+			if (!d || d.auto !== true || !lv || (!lv.vendor_id && !lv.equipment_id))
+				return false;
+			const vid = String(this_vid(sid)), eid = String(this_eid(sid));
+			return !((!lv.vendor_id || vid === '' || lv.vendor_id === vid) && (!lv.equipment_id || eid === '' || eid.indexOf(lv.equipment_id) === 0));
+		};
+		const persWarn = E('div', { 'class': 'alert-message warning', 'style': 'display:none' },
+			_('The Vendor ID and Equipment ID below are not those of the chosen device: the OLT may refuse the module.'));
+		const persWarnShow = function(sid, val) {
+			const saved = String(uci.get('gpon', sid, 'persona') || '');
+			const bad = (val && val !== 'auto' && val !== 'generic') &&
+				((val === saved && !picked[val]) ? persBase.identity_match === false : persMismatch(sid, val));
+			persWarn.style.display = bad ? '' : 'none';
+		};
+		/* the closed state: the saved choice's name, and one quiet line — its evidence, a trial, or a name the library lacks */
+		const persText = function(v) {
+			if (!v)
+				return _('Automatic (recommended)');
+			if (v === 'generic')
+				return genText;
+			if (picked[v])
+				return String(picked[v].label || v);
+			return (pers && pers.name === v && persName) ? persName : String(v);
+		};
+		const persSub = function(v) {
+			if (!v || v === 'generic')
+				return null;
+			if (persBase.option && persBase.option.rejected && String(persBase.option.value || '') === v)
+				return _('Not a model this firmware has: the module chooses from the identity.');
+			const inForce = !picked[v] && pers && pers.name === v;
+			if (inForce && trial)
+				return trial.until ? _('On trial until %s.').format(hhmm(trial.until)) : _('On trial — it is kept if the line stays up, else undone.');
+			const e = inForce ? { match: (pers.evidence || {}).match, from: (pers.evidence || {}).from, local: persBase.local }
+				: picked[v] ? { match: picked[v].evidence, from: picked[v].evidence_from, local: picked[v].local === true } : null;
+			if (!e)
+				return null;
+			if (e.local)
+				return _('Made on this module');
+			if (e.match === 'model')
+				return (Array.isArray(e.from) && e.from.indexOf('firmware') < 0 && e.from.indexOf('recording') >= 0)
+					? _('Confirmed from a recording') : _('Confirmed from its firmware');
+			return (e.match === 'maker') ? _('From the maker\'s firmware') : (e.match === 'provisional') ? _('Not yet confirmed on a line') : null;
+		};
+		/* the chooser's "Clear the typed …": a label field emptied through its own widget (its placeholder then says the model's) */
+		const clearField = function(sid, k) {
+			const opt = s.children.filter(function(c) { return c.option === k; })[0];
+			const w = opt ? opt.getUIElement(sid) : null;
+			if (!w || w.getValue() === '')
+				return;
+			w.setValue('');
+			if (w.node) {
+				w.node.setAttribute('data-changed', 'true');
+				w.node.dispatchEvent(new CustomEvent('widget-change', { bubbles: true }));
+			}
+		};
+		const presentedValue = function(id) { const r = presented(id); return (r && r.value != null) ? String(r.value) : ''; };
+		o = s.taboption('ident', form.Value, 'persona', _('The operator\'s ONT model'),
+			_('Automatic picks the model from the Vendor ID and Equipment ID below.'));
+		o.rmempty = true;
+		o.validate = gpon.vKey('gpon.onu.persona');
+		o.parse = function(sid) {
+			return form.Value.prototype.parse.apply(this, arguments).then(function() {
+				if (dropChanges)
+					removable().forEach(function(k) { uci.unset('gpon', sid, k); });
+			});
+		};
+		o.renderWidget = function(sid, option_index, cfgvalue) {
+			dropChanges = false;             /* a render (load, Reset, the re-render after Save) starts with no removal pending */
+			const hf = new ui.Hiddenfield((cfgvalue == null) ? '' : String(cfgvalue), { id: this.cbid(sid) });
+			const input = hf.render();
+			let pb = null;
+			const draw = function() { pb.set(persText(input.value), persSub(input.value)); };
+			pb = gpon.pickButton({ label: _('The operator\'s ONT model'), onOpen: function(button) {
+				const saved = String(input.value || '');
+				const n = removable().reduce(function(a, k) { return a + storedOf(k).length; }, 0);
+				ppm.open({ mode: 'choose', value: saved, persona: pers, names: keyNames, opener: button,
+					ctx: { vid: String(this_vid(sid)) || presentedValue('vendor_id'), eid: String(this_eid(sid)) || presentedValue('equipment_id'),
+						stack: (persStack.by === 'serial') ? persStack.name : null },
+					typed: { vendor_id: String(this_vid(sid)), equipment_id: String(this_eid(sid)), ont_version: this_val(sid, 'ont_version'),
+						sw_version: this_val(sid, 'omcid_version'), sw_version2: this_val(sid, 'omcid_version2') },
+					changes: { n: n, from: saved ? persText(saved) : (persName || genText) },
+					onUse: function(r) {
+						if (r.device)
+							picked[r.value] = r.device;
+						/* the choice made with this pick (offered only when the model changes; a pick of the same model keeps it) */
+						if (r.value != null && String(r.value) !== String(input.value))
+							dropChanges = !!r.remove;
+						if (r.clear)
+							[ 'vendor_id', 'equipment_id', 'ont_version', 'omcid_version', 'omcid_version2' ].forEach(function(k) { clearField(sid, k); });
+						if (r.value != null && String(r.value) !== String(input.value)) {
+							input.value = String(r.value);
+							input.setAttribute('data-changed', 'true');
+							input.dispatchEvent(new CustomEvent('widget-change', { bubbles: true }));
+						}
+						draw();
+					} });
+			} });
+			pb.node.setAttribute('data-pick', 'gpon.onu.persona');
+			pb.node.appendChild(input);
+			/* the warning goes after the widget inside the field, never around it (a wrapper broke openwrt-2020's width rule) */
+			pb.node.appendChild(persWarn);
+			draw();
+			persWarnShow(sid, input.value);
+			return pb.node;
+		};
+		T(o, _('The engine chooses the device from the identity, and the OLT gets that device\'s answers. Choose another one only if the operator refuses the module with the automatic choice.\nA device whose Vendor ID and Equipment ID are not the ones on this tab may make the OLT refuse the module.') + '\n' +
+			gpon.applyText(caps, 'gpon.onu.persona'));
+
+		/* 3. the label fields (W1206 §1.3): unchanged storage; an empty field's placeholder is the base's own value — for the base in force its presented row's `base` (persona.presented[], the field's notation), for a model
+		 * picked above and not saved yet its library.json label_values; with no base value the field's own placeholder */
+		const LABEL_OF = { vendor_id: [ 'vendor_id', 'vendor_id' ], equipment_id: [ 'equipment_id', 'equipment_id' ],
+			ont_version: [ 'ont_version', 'ont_version' ], omcid_version: [ 'sw_version_0', 'sw_version' ],
+			omcid_version2: [ 'sw_version_1', 'sw_version2' ] };
+		const swOwn = (idOmcid.sw_version != null) ? gpon.identRender(gpon.hexBytes(idOmcid.sw_version, 14)) : '';
+		const OWN_PH = { vendor_id: _('empty: SPGA, the module\'s default'), equipment_id: _('empty: SPGMAC, the module\'s default'),
+			ont_version: _('empty: the module\'s own version'),
+			omcid_version: (swOwn !== '') ? _('empty: the module\'s own (%s)').format(swOwn) : _('empty: the module\'s own version'),
+			omcid_version2: _('empty: the same as Software Version') };
+		const labelPh = function(opt, dev) {
+			const ids = LABEL_OF[opt];
+			const name = (dev === 'generic') ? null : (dev == null || dev === '' || dev === 'auto')
+				? ((pers && persBase.by === 'identity') ? pers.name : null) : dev;
+			let v = null;
+			if (name && pers && name === pers.name) {
+				const r = presented(ids[0]);
+				v = (r && r.base != null && r.base !== '') ? String(r.base) : null;
+			}
+			else if (name && picked[name]) {
+				const lv = picked[name].label_values;
+				v = (lv && lv[ids[1]] != null && lv[ids[1]] !== '') ? String(lv[ids[1]]) : null;
+			}
+			/* the value alone: the field is narrow, and the line under it names the device the value comes from. A value the
+			 * device presents as BYTES (an escape left once its zero padding is cut, e.g. the FGW6's image 0) is not text to
+			 * show: "the model's own" */
+			if (v == null)
+				return OWN_PH[opt];
+			return /\\(x[0-9a-fA-F]{2}|0)/.test(v.replace(/(\\0)+$/, '')) ? _('empty: the model\'s own') : _('empty: %s').format(v);
+		};
+		const persSaved = uci.get('gpon', 'onu', 'persona') || '';
+		o.onchange = function(ev, sid, val) {
+			persWarnShow(sid, val);
+			Object.keys(LABEL_OF).forEach(function(k) {
+				const i = document.getElementById('widget.cbid.gpon.' + sid + '.' + k);
+				if (i)
+					i.placeholder = labelPh(k, val);
+			});
+		};
+
+		o = s.taboption('ident', form.Value, 'vendor_id', _('Vendor ID'), _('The 4-character maker code sent to the OLT, e.g. HWTC.') + idNow('vendor_id'));
+		o.placeholder = labelPh('vendor_id', persSaved);
+		o.validate = gpon.vKey('gpon.onu.vendor_id');
+		T(o, _('The vendor code the OLT reads from this ONU (OMCI ME 256 ONU-G, 4 bytes), e.g. HWTC for Huawei, ALCL for Nokia/Alcatel, ZTEG for ZTE. Default SPGA: what omcid sends when none is set, and what an empty field sends.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again.\n"\\0" is a zero byte (padding at the end), "\\xHH" any byte.'));
+
+		o = s.taboption('ident', form.Value, 'equipment_id', _('Equipment ID'), _('The model name sent to the OLT (up to 20 characters).') + idNow('equipment_id'));
+		o.placeholder = labelPh('equipment_id', persSaved);
+		o.validate = gpon.vKey('gpon.onu.equipment_id');
+		T(o, _('The equipment ID (model) the OLT reads from this ONU (OMCI ME 257 ONU2-G), e.g. the model of the operator\'s original ONT; a model the module knows also decides how it answers the OLT. Up to 20 bytes, padded with zero bytes. Default SPGMAC: what omcid sends when none is set, and what an empty field sends.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again.\n"\\0" is a zero byte (only as padding at the end), "\\xHH" any byte.'));
+
+		o = s.taboption('ident', form.Value, 'ont_version', _('ONT Version'), _('The hardware version sent to the OLT (up to 14 characters).') + idNow('ont_version'));
+		o.placeholder = labelPh('ont_version', persSaved);
+		o.validate = gpon.vKey('gpon.onu.ont_version');
+		T(o, _('The hardware version the OLT reads from this ONU (OMCI ME 256 ONU-G), copied from the original ONT. Up to 14 bytes, padded with zero bytes. Default CC4.A: the version in omcid\'s MIB file. An empty field sends omcid\'s own version from its MIB file.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again so that the OLT reads it.\n"\\0" is a zero byte (padding at the end), "\\xHH" any byte.'));
+
+		/* #531 (user, 2026-10-03): the software version is a plain field like the three above — no switch ("whatever we send
+		 * is not what the OLT will be expecting" is true of every field here) and no "Restore Original OMCID" (it undid a binary
+		 * patch only older firmware made). W1189 (§1.4 R3 note, §2 G4): omcid presents a typed gpon.onu.omcid_version in ME 7
+		 * whenever its first byte is not 0 — the old switch beside it is gone (the upgrade's migration removed it, and a version
+		 * stored while it was off), so the field is LuCI's plain one: load, write and remove its own option. */
+		const swNow = function() {
+			if (!idOmcid.running)
+				return '<br />' + _('The module\'s GPON service is not running: nothing is sent to the OLT now.');
+			const want = uci.get('gpon', 'onu', 'omcid_version') || '';
+			if (want !== '' && idLib.loaded)
+				return '<br />' + _('The OLT receives now: %s').format('<code>%h</code>'.format(gpon.identRender(gpon.identDecode(want, 14).bytes))) +
+					' (' + _('the saved value') + ')';
+			const own = (swOwn !== '') ? _('The OLT receives now: %s').format('<code>%h</code>'.format(swOwn)) + ' (' + _('the module\'s own') + ')'
+				: _('What the OLT receives now is unknown: the GPON service did not answer.');
+			return '<br />' + own + ((want !== '') ? '<br /><strong>' + _('The GPON service has not read the saved settings yet, so the saved version is not sent.') + '</strong>' : '');
+		};
+		o = s.taboption('ident', form.Value, 'omcid_version', _('Software Version'), _('The software version sent to the OLT (up to 14 characters).') + swNow());
+		o.placeholder = labelPh('omcid_version', persSaved);
+		o.validate = gpon.vKey('gpon.onu.omcid_version');
+		/* (W1189: image 1's version below is its own option — an empty image 0 field no longer takes it along) */
+		T(o, _('The software version the OLT reads from this ONU (OMCI ME 7, software image), copied from the original ONT, for OLTs that accept only the versions of their own ONTs. Up to 14 bytes. An empty field sends omcid\'s own version.\nomcid sends the saved value.\n"\\0" is a zero byte (padding at the end), "\\xHH" any byte.') + '\n' + gpon.applyText(caps, 'gpon.onu.omcid_version'));
+
+		/* 2026-10-17 (a tester's provider wants image 0 = the current version and image 1 = the previous one — Realtek's
+		 * OMCI_SW_VER1 / OMCI_SW_VER2): image 1's own version. omcid presents it in ME 7 instance 1 (W1189: a plain option, no
+		 * switch; empty = image 0's version above, else omcid's own). W1206 §1.3: a label field of both modes */
+		o = s.taboption('ident', form.Value, 'omcid_version2', _('Software Version (Image 1)'), _('Sent to the OLT as the version of the second software image (OMCI ME 7 instance 1, 14 bytes).'));
+		o.placeholder = labelPh('omcid_version2', persSaved);
+		o.validate = gpon.vKey('gpon.onu.omcid_version2');
+		T(o, _('Some operators check both images: the running one (image 0) and the one before it (image 1). Set this to the second version the original ONT reported. An empty field sends the Software Version above in both images, or omcid\'s own versions when that is empty too.\n"\\0" is a zero byte (padding at the end), "\\xHH" any byte.') + '\n' + gpon.applyText(caps, 'gpon.onu.omcid_version2'));
+
+		/* 5. the shape question (W1206 §1.4) — SIMPLE mode's: Expert mode edits the port type on GPON › ONT Profile (W1234: one editor in
+		 * each mode), so there this option is created but neither drawn nor parsed (an option that is not drawn is "inactive" to LuCI's
+		 * form, whose Save would DELETE it). When the base decides the shape (persona.shape.from 'device') a read-only line instead,
+		 * which never changes the stored value. NEVER stored when equal to the base's value — rmempty, and the default is the value in
+		 * force without this option (the module's pptp, or a device's own uni_type; the owner's stored value's base from
+		 * persona.changes[]: 'same' = it, 'applied' = the other one) — so a stored pptp never overrides a VEIP device */
+		const uniChange = ((pers && Array.isArray(pers.changes)) ? pers.changes : []).filter(function(c) { return c && c.uci === 'gpon.onu.uni_type'; })[0] || null;
+		const uniStored = uci.get('gpon', 'onu', 'uni_type');
+		const uniBase = (uniStored !== 'pptp' && uniStored !== 'veip') ? ((shape.uni_type === 'veip') ? 'veip' : 'pptp')
+			: (uniChange && uniChange.state === 'same') ? uniStored
+			: (uniChange && uniChange.state === 'applied') ? ((uniStored === 'veip') ? 'pptp' : 'veip') : 'pptp';
+		o = s.taboption('ident', form.ListValue, 'uni_type', _('The operator\'s ONT is:'));
+		o.widget = 'radio';
+		o.orientation = 'vertical';
+		o.value('pptp', _('a fibre box with a separate router'));
+		o.value('veip', _('a router with the fibre box built in'));
+		o.default = uniBase;
+		o.rmempty = true;
+		if (expert) {
+			o.render = function() { return E('div', { 'hidden': '', 'data-name': 'uni_type' }); };
+			o.parse = function() { return Promise.resolve(); };
+		}
+		else if (shape.from === 'device' && persName) {
+			o.renderWidget = function(section_id) {
+				return E('div', { 'id': this.cbid(section_id) }, [ _('The port type comes from %s.').format(persName) ]);
+			};
+			o.parse = function() { return Promise.resolve(); };
+		}
+		else
+			notUsed(o, 'uni_type');
+		T(o, _('The OMCI model of this ONU\'s Ethernet port.\nPPTP: a physical Ethernet UNI (ME 11) — the classic bridged SFU model most OLTs expect.\nVEIP: a virtual Ethernet interface point (ME 329) — the router/HGU model some OLTs require.\nPick the type the operator\'s original ONT used. Each type has one MIB template that omcid loads when it starts.\nOther shipped templates (some operators\' variants number the Ethernet port in another slot or use another set of upstream schedulers) are chosen with "MIB Template" on the ONT Profile page (Expert mode). The MIB page shows which template is in use.') + '\n' +
 			/* TASKS #696 (W1089): the router point follows the OLT's plan — the type is what the OLT sees, not where services go */
 			_('It changes only what the OLT sees: the module delivers the OLT\'s services to the router on either type.') + '\n' +
 			gpon.applyText(caps, 'gpon.onu.uni_type'));
 
-		/* gpon.onu.veip_layout (OURS, TASKS #517; port_scoping/VEIP_RESEARCH_2026-10-01.md §4 A): read by omcid.sh when omcid
-		 * starts, for the VEIP MIB it auto-selects (uni_type veip, no mib_file): absent / stock = data_1v_8q.ini as shipped
-		 * (VEIP 0x0101); prx126 = the 8311 WAS-110 shape (VEIP + its hidden PPTP 0x0e01, VEIP cardholder / circuit pack
-		 * 0x010e, the downstream queues related to 0x0e01, TCP/UDP pointer 0xffff). Stock is the default and is stored as
-		 * the option's absence (rmempty). retain: switching uni_type to PPTP keeps the choice. config_onu declares it
-		 * reregister (TASKS #620). */
-		o = s.taboption('vlan', form.ListValue, 'veip_layout', _('VEIP Layout'), _('How the VEIP is numbered for the OLT; the services reach the router either way. Use the numbering of the operator\'s own device.'));
-		notUsed(o);
-		o.value('stock', _('Stock (slot 1, 0x0101)'));
-		o.value('prx126', _('PRX126 / 8311 (slot 14, 0x0e01)'));
-		o.default = 'stock';
-		o.retain = true;
-		o.depends('uni_type', 'veip');
-		T(o, _('How the VEIP is numbered in the OMCI MIB file omcid loads.\nStock: the VEIP and the hidden Ethernet port behind it are instance 0x0101 (slot 1, port 1), as in the stock firmware.\nPRX126 / 8311: the numbering of the WAS-110 module with the 8311 firmware (MaxLinear PRX126): the VEIP and its hidden Ethernet port are 0x0e01 (slot 14), its cardholder and circuit pack 0x010e, and the VEIP has no TCP/UDP configuration (0xffff). Traffic still goes to the router on the same Ethernet port; only what the OLT sees changes.\nIgnored when a MIB file is chosen explicitly. If "Ethernet Port Slot" (Advanced tab) is set, it gives the slot instead of 14.') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.veip_layout'));
+		/* form.js renders only a STRING description, so a line with a link is added after the option renders */
+		const below = function(o, make) {
+			const prev = o.render;
+			o.render = function() {
+				return Promise.resolve(prev.apply(this, arguments)).then(function(el) {
+					const f = (el && el.querySelector) ? (el.querySelector('.cbi-value-field') || el) : null;
+					if (f)
+						f.appendChild(make());
+					return el;
+				});
+			};
+		};
 
+		/* ---------------------------------------------------------------- Delivery (was VLAN; W1206 §2) */
 		o = s.taboption('vlan', form.Value, 'uvlan', _('PVID'), _('VLAN tag added to untagged frames from the router (0-4094, or "u").'));
 		o.validate = gpon.vKey('gpon.onu.uvlan');
 		/* TASKS #692 (W1090): with the field empty the module decides — the OLT's rule when it reaches a service, else R9 */
@@ -498,6 +932,11 @@ return view.extend({
 		};
 
 		o = s.taboption('vlan', form.Value, 'tvlan', _('VLAN Translation'), _('Map router-side VLANs to operator VLANs, e.g. 2:41,3:43,4:u,5:44@5'));
+		/* the same setting per service on the Connection page (the user, 2026-11-11): said, with the link */
+		below(o, function() {
+			return E('div', { 'class': 'cbi-value-description gpon-also' }, [ _('Also set per service on GPON › Connection, from the ✎ at each service\'s router end.') + ' ',
+				E('a', { 'href': L.url('admin/gpon/connection') }, [ _('Open the Connection page') ]) ]);
+		});
 		o.placeholder = '2:41,3:43,4:u,5:44@5';
 		o.validate = gpon.vKey('gpon.onu.tvlan');
 		T(o, _('Maps VLANs on the router side to VLANs on the operator side, as comma-separated pairs "router:operator".\nExample 2:41,3:43,4:u,5:44@5 — router VLAN 2 goes out as operator VLAN 41, 3 as 43, 4 untagged, and 5 as 44 with 802.1p priority 5.\nVLAN 0-4094, "u" = untagged, "@0-7" = priority, "@8" = the router\'s priority. At most 16 pairs.\nUntagged frames from the router pass unchanged unless a PVID is set.') +
@@ -561,236 +1000,6 @@ return view.extend({
 		};
 
 		/* ---------------------------------------------------------------- advanced */
-		/* ---------------------------------------------------------------- ONT identity (D17, TASKS #462, W510)
-		 * User decision D17 (2026-09-25): "the user configures something and the system sends something else and the user
-		 * doesn't even know". The three values ARE what the OLT receives — there is no "Custom ONT Identity" switch any
-		 * more (stock2's page had one: switched off, the fields were shown while omcid sent SPGA / SPGMAC / CC4.A). The
-		 * defaults (/etc/config/gpon) are what omcid has always sent. Since #621 Step 3 (D37) omcid itself reads the saved values
-		 * from UCI and sets every identity attribute (no EEPROM read, no answer rule, no omci_ngd); a change re-registers (#620).
-		 * config_onu still keeps the vendor / equipment ID in the emulated EEPROM, for the host's view and as the flash-surviving
-		 * anchor (#559), not as omcid's source. Under each field: what omcid presents NOW (luci.gpon identity, from omcid.json). No o.default: an absent value is shown empty (it means omcid's own), never as a value
-		 * that is not stored. */
-		const idr = data[1] || {};
-		const idOmcid = idr.omcid || {};
-		const idLib = idr.library || {};
-		const ID_DEFAULT = { vendor_id: 'SPGA', equipment_id: 'SPGMAC' };   /* omcid's own over an empty EEPROM field */
-		const ID_LEN = { vendor_id: 4, equipment_id: 20, ont_version: 14 };
-		const idNow = function(key) {
-			if (!idOmcid.running)
-				return '<br />' + _('The module\'s GPON service is not running: nothing is sent to the OLT now.');
-			let hex = (key === 'ont_version') ? idOmcid.version : idOmcid[key];
-			let how = null;
-			if (key === 'ont_version') {
-				if (idLib.loaded && idLib.ont_version && /[1-9a-f]/.test(idLib.ont_version)) {
-					hex = idLib.ont_version;
-					how = _('the saved value');
-				}
-				else {
-					how = idLib.loaded ? _('this module\'s default') : _('this module\'s default: the saved settings are not loaded yet');
-				}
-			}
-			if (hex == null)
-				return '<br />' + _('What the OLT receives now is unknown: the GPON service did not answer.');
-			const now = gpon.hexBytes(hex, ID_LEN[key]);
-			let want = gpon.identDecode(uci.get('gpon', 'onu', key) || '', ID_LEN[key]).bytes;
-			if (!want.some(function(b) { return b; }))
-				want = (key === 'ont_version') ? gpon.hexBytes(idOmcid.version || '', ID_LEN[key])
-					: gpon.identDecode(ID_DEFAULT[key], ID_LEN[key]).bytes;
-			const same = now.every(function(b, i) { return b === want[i]; });
-			const shown = gpon.identRender(now);
-			return '<br />' + _('The OLT receives now: %s').format('<code>%h</code>'.format(shown !== '' ? shown : _('(empty)'))) +
-				(how ? ' (' + how + ')' : '') +
-				(same ? '' : '<br /><strong>' + _('This is not the saved value yet: Save & Apply sends it (and makes the ONU register with the OLT again). If it stays different, the system log (config_onu) says why.') + '</strong>');
-		};
-
-		/* the persona (the user, 2026-11-07: "the crown jewel"): which ONT the module answers the OLT as, from omcid_state — first on the
-		 * tab, above the values that choose it */
-		o = s.taboption('ident', form.DummyValue, '_persona_now');
-		o.rawhtml = true;
-		o.default = !pers ? '' : '<div class="alert-message info">' + ((pers.name && persName)
-			? ((pers.chosen_by === 'owner') ? _('The module answers the OLT as %s, the device chosen on this page.')
-				: _('The module answers the OLT as %s, the device profile that matches the Vendor ID and Equipment ID below.')).format('<strong>%h</strong>'.format(persName))
-			: pers.maker ? _('The module answers the OLT as an ONT made by %s, the maker in its serial number: no device profile matches the Vendor ID and Equipment ID below.').format('<strong>%h</strong>'.format(String(pers.maker)))
-			: _('The module answers the OLT with its own answers.')) +
-			((pers.option && pers.option.rejected) ? ' ' + _('The device saved below is not one the module knows: it chooses the device from the identity.') : '') +
-			'</div>';
-
-		/* the owner's override (W1153, the user 2026-11-07): gpon.onu.persona = empty (Automatic) · 'generic' · a device of the
-		 * installed library (omcid_state persona.devices; without omcid, the names of its key form). Expert only (ONU_MODE: no
-		 * Simple tab). A device whose identity is not the one below gets a warning, live as the choice changes */
-		const persDevs = (pers && Array.isArray(pers.devices) && pers.devices.length) ? pers.devices :
-			String((data[7] && data[7]['gpon.onu.persona']) || '').replace(/^enum:/, '').split('|')
-				.filter(function(n) { return n && n !== 'auto' && n !== 'generic'; })
-				.map(function(n) { return { name: n, label: n, match: [] }; });
-		const this_vid = function(sid) { const v = s.formvalue(sid, 'vendor_id'); return v != null ? v : (uci.get('gpon', sid, 'vendor_id') || ''); };
-		const this_eid = function(sid) { const v = s.formvalue(sid, 'equipment_id'); return v != null ? v : (uci.get('gpon', sid, 'equipment_id') || ''); };
-		const persMismatch = function(sid, dev) {
-			const d = persDevs.filter(function(x) { return x.name === dev; })[0];
-			if (!d || !d.match.length) return false;
-			const vid = String(this_vid(sid)), eid = String(this_eid(sid));
-			return !d.match.some(function(mt) {
-				return (!mt.vendor_id || mt.vendor_id === vid) &&
-					(!mt.equipment_id_prefix || eid.indexOf(mt.equipment_id_prefix) === 0);
-			});
-		};
-		const persWarn = E('div', { 'class': 'alert-message warning', 'style': 'display:none' },
-			_('The Vendor ID and Equipment ID below are not those of the chosen device: the OLT may refuse the module.'));
-		const persWarnShow = function(sid, val) {
-			persWarn.style.display = (val && val !== 'auto' && val !== 'generic' && persMismatch(sid, val)) ? '' : 'none';
-		};
-		o = s.taboption('ident', form.ListValue, 'persona', _('Answer the OLT as'),
-			_('Which ONT the module answers the OLT as. Automatic (recommended): the device that matches the Vendor ID and Equipment ID below, else the generic ONT of the serial number\'s maker.'));
-		o.value('', _('Automatic (recommended)'));
-		persDevs.forEach(function(d) { o.value(d.name, String(d.label || d.name)); });
-		o.value('generic', (pers && pers.maker) ? _('A generic %s ONT', 'the serial number\'s maker').format(String(pers.maker))
-			: _('A generic ONT of the serial number\'s maker'));
-		o.rmempty = true;
-		o.validate = gpon.vKey('gpon.onu.persona');
-		/* the warning goes AFTER the widget inside the field, never around it: a wrapper breaks the themes' width rule for a select
-		   (openwrt-2020 at phone width: the select ran off the page) */
-		const persRender = o.render;
-		o.render = function(sid) {
-			return Promise.resolve(persRender.apply(this, arguments)).then(function(el) {
-				const f = (el && el.querySelector) ? (el.querySelector('.cbi-value-field') || el) : null;
-				if (f) {
-					f.appendChild(persWarn);
-					persWarnShow(sid, uci.get('gpon', sid, 'persona'));
-				}
-				return el;
-			});
-		};
-		o.onchange = function(ev, sid, val) { persWarnShow(sid, val); };
-		T(o, _('The engine chooses the device from the identity, and the OLT gets that device\'s answers. Choose another one only if the operator refuses the module with the automatic choice.\nA device whose Vendor ID and Equipment ID are not the ones on this tab may make the OLT refuse the module.') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.persona'));
-
-		o = s.taboption('ident', form.DummyValue, '_ident_note');
-		o.rawhtml = true;
-		o.default = '<div class="alert-message notice">' +
-			_('The vendor ID, equipment ID and ONT version below are exactly what this ONU sends to the OLT. Their defaults, SPGA, SPGMAC and CC4.A, are what this module has always sent. Saving a changed value makes the ONU register with the OLT again so that the OLT reads it; the module keeps running, and the internet stops until the OLT has set it up again. Wrong values can make the OLT reject the ONU.') +
-			'</div>';
-
-		o = s.taboption('ident', form.Value, 'vendor_id', _('Vendor ID'), _('The 4-character maker code sent to the OLT, e.g. HWTC.') + idNow('vendor_id'));
-		o.placeholder = _('empty: SPGA, the module\'s default');
-		o.validate = gpon.vKey('gpon.onu.vendor_id');
-		T(o, _('The vendor code the OLT reads from this ONU (OMCI ME 256 ONU-G, 4 bytes), e.g. HWTC for Huawei, ALCL for Nokia/Alcatel, ZTEG for ZTE. Default SPGA: what omcid sends when none is set, and what an empty field sends.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again.\n"\\0" is a zero byte (padding at the end), "\\xHH" any byte.'));
-
-		o = s.taboption('ident', form.Value, 'equipment_id', _('Equipment ID'), _('The model name sent to the OLT (up to 20 characters).') + idNow('equipment_id'));
-		o.placeholder = _('empty: SPGMAC, the module\'s default');
-		o.validate = gpon.vKey('gpon.onu.equipment_id');
-		T(o, _('The equipment ID (model) the OLT reads from this ONU (OMCI ME 257 ONU2-G), e.g. the model of the operator\'s original ONT; a model the module knows also decides how it answers the OLT. Up to 20 bytes, padded with zero bytes. Default SPGMAC: what omcid sends when none is set, and what an empty field sends.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again.\n"\\0" is a zero byte (only as padding at the end), "\\xHH" any byte.'));
-
-		o = s.taboption('ident', form.Value, 'ont_version', _('ONT Version'), _('The hardware version sent to the OLT (up to 14 characters).') + idNow('ont_version'));
-		persValue(o);
-		o.placeholder = _('empty: the module\'s own version');
-		o.validate = gpon.vKey('gpon.onu.ont_version');
-		T(o, _('The hardware version the OLT reads from this ONU (OMCI ME 256 ONU-G), copied from the original ONT. Up to 14 bytes, padded with zero bytes. Default CC4.A: the version in omcid\'s MIB file. An empty field sends omcid\'s own version from its MIB file.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again so that the OLT reads it.\n"\\0" is a zero byte (padding at the end), "\\xHH" any byte.'));
-
-		/* #531 (user, 2026-10-03): the software version is a plain field like the three above — no switch ("whatever we send
-		 * is not what the OLT will be expecting" is true of every field here) and no "Restore Original OMCID" (it undid a binary
-		 * patch only older firmware made). The backend's contract stays: omcid presents gpon.onu.omcid_version in ME 7 while
-		 * gpon.onu.mod_omcid = 1 (omcid's identity resolver since #621 Step 3), so the field writes both and removes both. A version
-		 * stored while mod_omcid was off was never sent, so it is not shown either. */
-		const swOn = uci.get('gpon', 'onu', 'mod_omcid') === '1';
-		const swOwn = (idOmcid.sw_version != null) ? gpon.identRender(gpon.hexBytes(idOmcid.sw_version, 14)) : '';
-		const swNow = function() {
-			if (!idOmcid.running)
-				return '<br />' + _('The module\'s GPON service is not running: nothing is sent to the OLT now.');
-			const want = swOn ? (uci.get('gpon', 'onu', 'omcid_version') || '') : '';
-			if (want !== '' && idLib.loaded)
-				return '<br />' + _('The OLT receives now: %s').format('<code>%h</code>'.format(gpon.identRender(gpon.identDecode(want, 14).bytes))) +
-					' (' + _('the saved value') + ')';
-			const own = (swOwn !== '') ? _('The OLT receives now: %s').format('<code>%h</code>'.format(swOwn)) + ' (' + _('the module\'s own') + ')'
-				: _('What the OLT receives now is unknown: the GPON service did not answer.');
-			return '<br />' + own + ((want !== '') ? '<br /><strong>' + _('The GPON service has not read the saved settings yet, so the saved version is not sent.') + '</strong>' : '');
-		};
-		o = s.taboption('ident', form.Value, 'omcid_version', _('Software Version'), _('The software version sent to the OLT (up to 14 characters).') + swNow());
-		o.placeholder = (swOwn !== '') ? _('empty: the module\'s own (%s)').format(swOwn) : _('empty: the module\'s own version');
-		o.validate = gpon.vKey('gpon.onu.omcid_version');
-		o.load = function(section_id) { return swOn ? uci.get('gpon', section_id, 'omcid_version') : null; };
-		o.write = function(section_id, value) {
-			uci.set('gpon', section_id, 'omcid_version', value);
-			uci.set('gpon', section_id, 'mod_omcid', '1');
-		};
-		/* LuCI calls remove() for every EMPTY field on Save, changed or not: only a version that was in force is removed, so an
-		   inactive leftover (mod_omcid off) is not touched by an unrelated Save (W640). TASKS #620 (LUCI_OPTIONS_AUDIT R85, FIX):
-		   image 1's version (omcid_version2: the Software Version (Image 1) field below, the Connection assistant's presets and the
-		   provider profiles) is removed WITH it — omcid presents it only while mod_omcid is 1 too (#621 Step 3),
-		   so it would otherwise stay stored and silently stop being sent */
-		o.remove = function(section_id) {
-			if (uci.get('gpon', section_id, 'mod_omcid') !== '1')
-				return;
-			uci.unset('gpon', section_id, 'omcid_version');
-			uci.unset('gpon', section_id, 'omcid_version2');
-			uci.unset('gpon', section_id, 'mod_omcid');
-		};
-		T(o, _('The software version the OLT reads from this ONU (OMCI ME 7, software image), copied from the original ONT, for OLTs that accept only the versions of their own ONTs. Up to 14 bytes. An empty field sends omcid\'s own version.\nomcid sends the saved value.\n"\\0" is a zero byte (padding at the end), "\\xHH" any byte.') + '\n' + gpon.applyText(caps, 'gpon.onu.omcid_version'));
-
-		/* 2026-10-17 (a tester's provider wants image 0 = the current version and image 1 = the previous one — Realtek's
-		 * OMCI_SW_VER1 / OMCI_SW_VER2): image 1's own version, until now settable only by the Connection assistant's presets
-		 * and the provider profiles. omcid presents it in ME 7 instance 1 (needs mod_omcid 1, set here too; #621 Step 3).
-		 * LuCI writes the fields in order, so the Software Version field above removing mod_omcid (empty) and this one
-		 * setting it back gives the right end state when only image 1 has a version. */
-		o = s.taboption('ident', form.Value, 'omcid_version2', _('Software Version (Image 1)'), _('Sent to the OLT as the version of the second software image (OMCI ME 7 instance 1, 14 bytes).'));
-		o.placeholder = _('empty: the same as Software Version');
-		o.validate = gpon.vKey('gpon.onu.omcid_version2');
-		o.load = function(section_id) { return swOn ? uci.get('gpon', section_id, 'omcid_version2') : null; };
-		o.write = function(section_id, value) {
-			uci.set('gpon', section_id, 'omcid_version2', value);
-			uci.set('gpon', section_id, 'mod_omcid', '1');
-		};
-		o.remove = function(section_id) { uci.unset('gpon', section_id, 'omcid_version2'); };
-		T(o, _('Some operators check both images: the running one (image 0) and the one before it (image 1). Set this to the second version the original ONT reported. An empty field sends the Software Version above in both images, or omcid\'s own versions when that is empty too.\n"\\0" is a zero byte (padding at the end), "\\xHH" any byte.') + '\n' + gpon.applyText(caps, 'gpon.onu.omcid_version2'));
-
-		/* #531: a plain field; omcid.sh passes it as `-o` (empty = 160) — the old switch only hid it. TASKS #707: with the field
-		 * empty (or refused), ONU2-G presents the device's or the serial number maker's version where one applies (omcid_state
-		 * persona.omcc / omcc_by: the Huawei stack's 133 for an HWTC serial) — the description and the placeholder say which */
-		const omccBy = (pers && (pers.omcc_by === 'device' || pers.omcc_by === 'stack') && typeof pers.omcc === 'number') ? pers.omcc_by : null;
-		o = s.taboption('ident', form.Value, 'omcc_version', _('OMCC Version'),
-			!omccBy ? _('The OMCI channel version omcid reports to the OLT. Empty = 160 (0xA0).')
-			: (omccBy === 'stack') ? _('The OMCI channel version omcid reports to the OLT. Empty = %d (0x%02X), what %s devices report.').format(pers.omcc, pers.omcc, String(pers.maker || pers.stack || ''))
-			: _('The OMCI channel version omcid reports to the OLT. Empty = %d (0x%02X), what %s reports.').format(pers.omcc, pers.omcc, persName || ''));
-		o.placeholder = omccBy ? String(pers.omcc) : '160';
-		o.validate = gpon.vKey('gpon.onu.omcc_version');   /* 2026-10-17: only the versions omcid knows (any other built an EMPTY MIB) */
-		T(o, _('The OMCC version as a decimal number. 160 (0xA0) is the G.988 baseline, sent when the field is empty unless the device or the serial number\'s maker has its own (Huawei: 133, 0x85). 161-164 (0xA1-0xA4) are later G.988 versions; 176-180 (0xB0-0xB4) also announce the extended message set. 128-134 and 150 are G.984.4 versions: omcid then behaves like a G.984.4 ONU (fewer attributes, the older VLAN filter table). Leave it empty unless the operator\'s own ONT reports another value.') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.omcc_version'));
-
-		/* W681 (#526 RA3): ONU-G (ME 256) attribute 4, set by omcid from this option (#621 Step 3; until r657 the shipped answer
-		 * rules onu-g-tm-option-0/-1/-2 wrote it); absent = the MIB file's value, unchanged (2 in all 36 shipped
-		 * MIB files). An OLT reads it in the MIB upload, so config_onu declares it reregister (user, 2026-10-04; #620). No o.default:
-		 * '' must stay absent on Save (form.js parse removes an empty value), or every Save of the page would write '2' and
-		 * restart omcid for an answer that does not change. */
-		o = s.taboption('advanced', form.ListValue, 'tm_option', _('Traffic Management Option'), _('How this module tells the OLT its upload queues are managed. Default 2. Change it only if the OLT needs another value.'));
-		persValue(o);
-		o.value('', _('As in the MIB file: 2 (default)'));
-		o.value('0', _('0: by priority'));
-		o.value('1', _('1: by rate'));
-		o.value('2', _('2: by priority and rate'));
-		T(o, _('The OLT reads this number to decide how to set up the module\'s upload queues.\n0: each queue in priority order. 1: each queue gets a fixed share of the upload speed. 2: both. By default this module reports 2.\nA wrong value can leave uploads slow or not working. Change it only if the operator names a value, or if uploads fail while everything else works.\nSeen in the wild: T&W\'s firmware sends 2 to Huawei equipment and 0 to other equipment; Vivo and Movistar lines use 1.') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.tm_option'));
-
-		/* W681 (#526 IO2): how omcid pads an identity text shorter than its field (#621 Step 3; until r657 the identity rules' pad());
-		 * 'nul' (or absent) = zero bytes, byte for byte r657's answers (the identity matrix). Spaces apply only to identity values
-		 * set here. config_onu: reregister, like tm_option. */
-		o = s.taboption('ident', form.ListValue, 'ident_pad', _('Identity Padding'), _('What fills the rest of an identity text that is shorter than its field. Default: zero bytes.'));
-		o.value('nul', _('Zero bytes (default)'));
-		o.value('space', _('Spaces'));
-		o.default = 'nul';
-		T(o, _('The equipment ID, ONT version and software versions have a fixed length. A shorter text typed on this page is filled with zero bytes. Some operators\' ONTs fill it with spaces, and equipment that compares the whole field then expects spaces.\nUse Spaces only if the operator refuses the module although the identity values are right.') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.ident_pad'));
-
-		/* #526 IO10 (#597); config_onu declares gpon.onu.cp_hw_ver_sync reregister. omcid reads three values (W1010): '1' = EVERY
-		 * circuit pack's version (ME 6 attribute 4) := the ONT Version; 'all' = that and their vendor / equipment ID (attributes
-		 * 5 / 9) := the ONT's when all three are set; anything else = off. Every ME 6 of the MIB (W1135: circuit_pack_init runs
-		 * per circuit pack — the PON card, the Ethernet card, a voice MIB's POTS card; the texts said "the Ethernet port's card") */
-		o = s.taboption('ident', form.ListValue, 'cp_hw_ver_sync', _('Card Identity'), _('What every card of the module reports: the PON card, the Ethernet card and any other. Off by default.'));
-		o.value('0', _('As in the MIB file (off)'));
-		o.value('1', _('Version = ONT Version'));
-		o.value('all', _('Version, vendor and equipment ID = the ONT\'s'));
-		o.default = '0';
-		o.rmempty = true;
-		T(o, _('The OLT reads a hardware version for the whole ONU (the ONT Version above) and again for every card in it (OMCI ME 6, circuit pack: the PON card, the Ethernet card and any other), where the MIB file has its own values. Some OLTs compare them and refuse the module when the ONT Version was copied from the operator\'s ONT.\n"Version = ONT Version" copies the ONT Version to every card. The third choice also copies the vendor and equipment ID, when all three are set above.\nUse it only if the operator refuses the module after you set the ONT identity. It does nothing while the ONT Version is empty.') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.cp_hw_ver_sync'));
-
 		/* D35 (TASKS #622, user 2026-10-15): ME 158 "ONU remote debug" is always in omcid's MIB, answered, never run and logged
 		 * (Connection page) — no option. D36: what omcid does with a firmware the OLT pushes (ME 7 software download); omcid
 		 * reads gpon.onu.olt_fw_download at its start and reload; config_onu declares it reregister. Nothing is ever installed. */
@@ -815,110 +1024,8 @@ return view.extend({
 			_('On: no program on the module can write firmware to its flash or choose which firmware starts.') + '\n' +
 			_('Off: only the safety net is off. This firmware still never installs the operator\'s firmware.'));
 
-		/* ---------------------------------------------------------------- hidden omcid.sh settings (TASKS #486 P6; ISP_COMPAT_REPORT K11, K27)
-		 * Read by omcid itself (#619) at its start and reload; config_onu declares both reregister (#620).
-		 * pon_slot: omcid.sh mib_slot_patch (TASKS #517, G.988 ids): the UNI's cardholder / circuit pack (ME 5/6) 0x01SS, its
-		 * PPTP / UNI-G / VEIP (ME 11, 264, 329; ALU 65297/65301/65305/65306) 0xSSPP, the downstream queues' related port (ME 277)
-		 * 0xSSPPqqqq — SS = printf '%02x' (0-255).
-		 * omci_iop_mask: omcid -i <mask>; the U-Boot env omci_iop_mask wins over it (omcid.sh Phase 5). The bits, decoded from stock2's
-		 * omcid (W679 §3 table; ISPC6 C6-42a-f the call sites): 0x01 multicast — unauthorized records forwarded, VLAN-unaware multicast
-		 * (automatic on an ALCL OLT) · 0x02 an Alloc-ID 0xFF/0xFFFF T-CONT write keeps the allocation · 0x04 (not HWTC / ALCL): a row with a
-		 * non-default upstream action makes the downstream default rules discard · 0x08 downstream rules stop matching on the 802.1p
-		 * priority (omcid_me_vlan.c, W1010) · 0x10 ME 280
-		 * CIR/PIR × 125 (the OLT's numbers read as kbit/s) · 0x20 common IP ext-VLAN handling + L2-only metering. (#526 FX1) */
-		o = s.taboption('advanced', form.Value, 'pon_slot', _('Ethernet Port Slot'), _('The slot number the OLT expects for this module\'s Ethernet port. Empty = slot 1.'));
-		notUsed(o);
-		o.placeholder = '1';
-		o.validate = gpon.vKey('gpon.onu.pon_slot');
-		T(o, _('The OLT finds the module\'s Ethernet port by an address: the slot it sits in and the port on that slot — slot 1, port 1 here. Operators whose own ONTs number the port differently (slot 10 is common) look for it there. The services reach the router either way: only what the OLT sees changes.\nLeave it empty unless the Connection page says the OLT requested another slot; it then names the number to enter.\nThe number is written into the MIB file omcid loads (the Ethernet port, its card and its downstream queues).') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.pon_slot'));
-
-		/* gpon.onu.mib_file (W1010): the OMCI MIB template omcid loads. '' = automatic (the one fixed template of the UNI type). The
-		 * U-Boot env's mib_file, when that file exists, wins over this setting (omcid_config.c); the list offers only shipped files
-		 * (a missing name would leave omcid with no MIB). */
-		const mt = data[6];
-		o = s.taboption('advanced', form.ListValue, 'mib_file', _('MIB Template'), _('The OMCI MIB file omcid loads. Automatic = the one for the UNI type.'));
-		o.value('', _('Automatic (by UNI type)'));
-		const tpls = (mt && Array.isArray(mt.templates)) ? mt.templates : [];
-		tpls.forEach(function(t) {
-			const port = t.veip ? 'VEIP' : t.pptp_uni ? (t.pptp_uni > 1 ? _('%d Ethernet ports').format(t.pptp_uni) : _('1 Ethernet port')) : '—';
-			const bits = [ port, t.pots ? _('%d phone ports').format(t.pots) : null, (t.tconts != null) ? _('%d T-CONTs').format(t.tconts) : null,
-				(t.vendor_id) ? t.vendor_id : null ].filter(function(x) { return x; });
-			o.value(t.file, t.file + ' (' + bits.join(', ') + ')' + (t.auto ? ' — ' + _('automatic for %s').format(t.auto.toUpperCase()) : ''));
-		});
-		if (mt && mt.uci && !tpls.some(function(t) { return t.file === mt.uci; }))
-			o.value(mt.uci, mt.uci + ' — ' + _('not in /etc/mibs'));
-		o.rmempty = true;
-		const inUse = (mt && mt.in_use) ? mt.in_use : null;
-		T(o, _('Each UNI type has one template that is used automatically. The other shipped templates are variants of other operators\' ONTs: another Ethernet port slot, other upstream schedulers, phone ports. Choose one only when a guide for the operator names it; the MIB page shows the template in use.') +
-			(inUse && inUse.template ? '\n' + _('In use now: %s.').format(inUse.template) : '') +
-			(inUse && inUse.source === 'env' ? '\n' + _('The U-Boot environment\'s mib_file (%s) is used instead of this setting.').format(inUse.env || inUse.template) : '') +
-			'\n' + gpon.applyText(caps, 'gpon.onu.mib_file'));
-
-		/* gpon.onu.ip_hosts (OURS, W866 — TASKS #633 MT1; port_scoping/a4_specs/W866_me134_instances.md): omcid adds IP host
-		 * config data (ME 134) instances 1 .. N-1 beside the MIB file's instance 0, bound to no interface (answered, never used);
-		 * 1-10, empty or 1 = the file's one (stored absent: no o.default, so an untouched page writes nothing). config_onu
-		 * declares it reregister. */
-		o = s.taboption('advanced', form.Value, 'ip_hosts', _('IP Hosts'), _('How many IP hosts the module offers the operator. Empty = 1.'));
-		notUsed(o);
-		o.placeholder = '1';
-		o.validate = gpon.vKey('gpon.onu.ip_hosts');
-		T(o, _('Some OLTs (ZTE) provision several internet connections on the ONT, one per IP host. This module offers one; it answers for the extra ones as the device it presents would, and the Connection page offers the number when it matters.\nThe extra IP hosts only answer the operator: the module runs no connection on them, the router does.') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.ip_hosts'));
-
-		const IOP_BITS = [
-			{ bit: 1, label: _('Multicast: accept joins the OLT did not authorize, and multicast without a VLAN (automatic on an Alcatel-Lucent OLT)') },
-			{ bit: 2, label: _('Keep upstream bandwidth when the OLT resets a T-CONT') },
-			{ bit: 4, label: _('Extended VLAN: when a rule changes upstream frames, drop downstream frames no rule matches (not on Huawei or Alcatel-Lucent OLTs)') },
-			{ bit: 8, label: _('Downstream VLAN rules ignore the 802.1p priority when matching') },
-			{ bit: 16, label: _('Rate limits sent in kbit/s: multiply the OLT\'s rates by 125') },
-			{ bit: 32, label: _('Common IP handling for extended VLAN, Layer 2 metering only') }
-		];
-		/* the stored mask as a number: decimal (what this page writes), or 0x… hex; null when it is neither */
-		const iopParse = function(v) {
-			const t = String(v == null ? '' : v).trim();
-			if (t === '') return 0;
-			if (/^[0-9]+$/.test(t)) return parseInt(t, 10);
-			if (/^0x[0-9a-f]+$/i.test(t)) return parseInt(t, 16);
-			return null;
-		};
-		o = s.taboption('advanced', form.Value, 'omci_iop_mask', _('omcid Compatibility Switches'), _('Workarounds built into omcid for particular OLTs. All off by default: switch one on only when a guide for the operator names it.'));
-		o.renderWidget = function(section_id, option_index, cfgvalue) {
-			const v = iopParse(cfgvalue);
-			const id = this.cbid(section_id);
-			/* each switch in LuCI's own checkbox markup (div.cbi-checkbox > input + empty label[for]: the theme draws it — a
-			 * toggle in footstrap), its words in a second label; footstrap sets the value field in its monospace font, so the
-			 * words take the theme's sans font where it has one */
-			const kids = IOP_BITS.map(function(b) {
-				const bid = id + '.' + b.bit;
-				const box = E('input', { 'type': 'checkbox', 'id': bid, 'data-bit': String(b.bit) });
-				box.checked = v != null && (v & b.bit) !== 0;
-				return E('div', { 'style': 'display:flex; gap:.6em; align-items:center; margin:.25em 0' }, [
-					E('div', { 'class': 'cbi-checkbox' }, [ box, E('label', { 'for': bid }) ]),
-					E('label', { 'for': bid, 'style': 'font-family:var(--fs-font-sans, inherit); cursor:pointer' }, [
-						b.label, ' ', E('code', {}, [ '0x' + ('0' + b.bit.toString(16)).slice(-2) ]) ]) ]);
-			});
-			if (v == null)
-				kids.push(E('div', { 'class': 'cbi-value-description' }, [ _('The stored value "%s" is not a number; saving replaces it.').format(cfgvalue) ]));
-			else if (v & ~63)
-				kids.push(E('div', { 'class': 'cbi-value-description' }, [ _('The stored value also sets bits no switch here stands for (%s); saving keeps them.').format('0x' + (v & ~63).toString(16)) ]));
-			/* the rows sit in ONE inner column: openwrt-2020's phone rule `.cbi-value > .cbi-value-field > div[id]
-			 * { display:flex; flex-direction:row }` lays the widget root's children side by side (#498: six switches in a row,
-			 * 691 px on a 390 px screen), so the root has a single child: a plain BLOCK, so the rows' margins collapse exactly as
-			 * they did as the root's own children (a flex column adds them up: +19 px on bootstrap) */
-			return E('div', { 'id': id }, [ E('div', { 'style': 'flex:1 1 auto; min-width:0' }, kids) ]);
-		};
-		o.formvalue = function(section_id) {
-			const root = document.getElementById(this.cbid(section_id));
-			const was = this.cfgvalue(section_id), v = iopParse(was);
-			if (!root)
-				return was;
-			let m = (v != null) ? (v & ~63) : 0;
-			root.querySelectorAll('input[data-bit]').forEach(function(i) { if (i.checked) m |= +i.getAttribute('data-bit'); });
-			return (v === m) ? was : String(m);      /* unchanged: the stored text as it is (no restart for "0" vs "") */
-		};
-		T(o, _('The interoperability (IOP) mask omcid gets when it starts, one switch per bit. What each bit does was read from the omcid program:\n0x01 — omcid forwards multicast (IPTV) joins the OLT has not authorized and handles multicast without a VLAN (the Alcatel-Lucent behaviour).\n0x02 — when the OLT sets a T-CONT\'s allocation ID to 0xFF or 0xFFFF, omcid keeps the upstream allocation instead of ending it (omcid logs "IOP option to skip Alloc-IDs termination upon T-CONT deactivation").\n0x04 — the extended VLAN rule programming re-reads each rule the OLT sends; the exact effect is not fully decoded.\n0x08 — the downstream extended-VLAN treatment, next to the message "Can\'t set IOP DS ExtVLAN action": two fields are cleared, not fully decoded.\n0x10 — when the OLT sets a traffic descriptor, omcid multiplies its rates (CIR/PIR) by 125, so the OLT\'s numbers are read as kbit/s.\n0x20 — enables common-IP handling for extended VLAN rules, with Layer 2 metering only.\nA value stored in the U-Boot environment (omci_iop_mask) takes precedence over this setting.') + '\n' +
-			gpon.applyText(caps, 'gpon.onu.omci_iop_mask'));
+		/* (W1234, W1231 C1: the compatibility switches — gpon.onu.omci_iop_mask — are on GPON › ONT Profile, the one editor of what
+		 * the OLT sees beyond the label values; failsafe_delay and omci_record, the other hidden settings of TASKS #486 P6, stay below) */
 
 		o = s.taboption('advanced', form.Flag, 'disable_rx_los_status', _('LAN Always Enabled'), _('Keep the LAN link up whatever the fibre state. Applied immediately, no reboot.'));
 		T(o, _('Checked (default): the module never reports RX_LOS (loss of optical signal) to the host, so the LAN link stays up and this web page stays reachable even without fibre.\nUnchecked: stock 7.5.1 behaviour — RX_LOS follows the fibre, and many hosts (e.g. some switches) drop the port while the fibre is down.\nApplied immediately on Save & Apply.'));
@@ -1011,6 +1118,8 @@ return view.extend({
 			: _('This module\'s sfp_i2c does not apply these fields.');
 		const a0Keep = _('Empty keeps what the module presents now. Clearing a field does not bring back the original: type the original value to go back.');
 		const a0Desc = function(key) {
+			if (a0ByChip)
+				return null;
 			if (!a0Now)
 				return _('What the router reads now is unknown: the sfp_i2c daemon has not read the module yet.');
 			const now = a0Now[key];
@@ -1028,8 +1137,9 @@ return view.extend({
 			f.ucisection = 'default';
 			f.rmempty = true;
 			/* empty keeps the module's value: show that value greyed (what an empty field means), else say so */
-			f.placeholder = (cur != null && cur !== '') ? cur : _('empty: keep what the module presents');
+			f.placeholder = a0ByChip ? '' : (cur != null && cur !== '') ? cur : _('empty: keep what the module presents');
 			f.validate = gpon.vKey('sfp_eeprom.default.' + f.option);
+			f.readonly = a0ByChip;
 			T(f, tip + '\n' + a0Keep + '\n' + a0Apply);
 			if (isPhysical) {
 				f.readonly = true;
@@ -1069,7 +1179,7 @@ return view.extend({
 		/* TASKS #623 (user 2026-10-15): A0h byte 12, the nominal bit rate the host reads (units of 100 MBd). Empty = follow the lane
 		 * (sgmii_mode: 25 for every 2.5G / auto arm, the stored byte for a 1G-only lane), 'factory' = the stored byte, 1..255 = that
 		 * value; live (the daemon rewrites the EEPROM, never flash). sfp_i2c.json br_nominal = what the router reads now. */
-		const brNow = sfpDoc.br_nominal || null;
+		const brNow = a0ByChip ? null : (sfpDoc.br_nominal || null);
 		const brWords = function(v) { return _('%s Gbit/s (%d)').format((v / 10).toFixed(1), v); };
 		let brDesc = _('The link speed the module tells the router.');
 		if (brNow && brNow.value != null) {
@@ -1086,6 +1196,7 @@ return view.extend({
 		o.value('25', brWords(25));
 		o.value('12', brWords(12));
 		o.validate = gpon.vKey('sfp_eeprom.default.a0_br_nominal');
+		o.readonly = a0ByChip;
 		T(o, _('The bit rate the module tells the router (EEPROM page A0h, in units of 100 Mbit/s). This module was made saying 1.2 Gbit/s although it runs at 2.5 Gbit/s, so a router that trusts that value links at 1 Gbit/s.\nAutomatic (empty, the default): 2.5 Gbit/s, unless the U-Boot setting sgmii_mode makes the link 1 Gbit/s.\nFactory: what the module was made with.\nIf the router does not link after a change, choose Factory.') + '\n' + a0Apply);
 		if (isPhysical) {
 			o.readonly = true;
@@ -1115,6 +1226,25 @@ return view.extend({
 			o.disabled = true;
 			o.cfgvalue = function() { return '0'; };
 		}
+
+		/* W1244 (SFP-A0-SRC; DEVIATIONS §G): sfp_eeprom.default.a0_source — who answers the router at A0h: auto (absent, the
+		 * default: the module's EEPROM check at start), chip (the emulated A0h off: a G-010S-P / G-010S-A whose chip the check
+		 * misses; sfp_i2c ignores it on a module stick_id knows has no chip) or emulated (ignored on a board known to carry one).
+		 * Applied at once: the EEPROM monitor's reload moves the A0h address on Save & Apply (config_onu declares it live; an
+		 * older backend without the declaration gets applyText's words). Expert only (ONU_MODE: no simple tab) */
+		const srcApply = (eff('sfp_eeprom.default.a0_source') === 'live')
+			? _('Applied at once on Save & Apply; the router reads the identity from the new source the next time it reads the module (unplug and re-insert it, or restart the router\'s SFP port).')
+			: gpon.applyText(caps, 'sfp_eeprom.default.a0_source');
+		o = s.taboption('sfp', form.ListValue, 'a0_source', _('Identity Source'), _('Who gives the router the module\'s identity (EEPROM page A0h).'));
+		o.uciconfig = 'sfp_eeprom';
+		o.ucisection = 'default';
+		o.value('auto', _('Automatic'));
+		o.value('chip', _('The module\'s own EEPROM chip'));
+		o.value('emulated', _('Emulated'));
+		o.default = 'auto';
+		o.retain = true;
+		o.validate = gpon.vKey('sfp_eeprom.default.a0_source');
+		T(o, _('Automatic (the default): when it starts, the module looks for an EEPROM chip of its own. When one answers, the router reads the identity from that chip; otherwise from the emulated EEPROM.\nThe module\'s own EEPROM chip: for a module whose chip the check does not find. The emulated identity is switched off, and the fields above no longer reach the router. A module known to have no chip ignores this choice.\nEmulated: the router always reads the emulated identity. A module known to have its own chip ignores this choice.') + '\n' + srcApply);
 
 		/* TASKS #620: omcid applies both at once on its reload (omci_log_level = omcid_dbg_level_set, the pipe's `dls`; the log
 		 * target reopened) — config_onu declares them live. The switch "Custom OMCI Log Level" (mod_omci_log_level) is gone: omcid

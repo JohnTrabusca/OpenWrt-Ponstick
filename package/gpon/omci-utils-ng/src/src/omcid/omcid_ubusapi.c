@@ -17,14 +17,17 @@
 #include "omcid_hook.h"    /* omio_inproc_tap*: the omcid.omci events the hook's record points call */
 #include "omcid_svc.h"     /* TASKS #672: the `services` method's document */
 #include "omcid_tv.h"      /* W1150: the `tv` method's document */
+#include "omcid_asked.h"   /* W1158: the `olt_asked` method's document */
 #include "omci_cred.h"    /* the recorder's credential rule (omio_tr_whole) — ONE rule for the ring, the dump, the events */
 #include "../common/omci_cli.h"   /* W914: the `cli` method's contract */
+#include "../common/omng_draft.h"   /* W1230: the draft's bound (the glue's copy is OMCID_API_SET_MAX) */
 #include "str/str.h"
 #include <string.h>
 #include <stdio.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
 
+_Static_assert(OMCID_API_SET_MAX == OMNG_DRAFT_TEXT_MAX, "the glue's draft bound is the draft reader's");
 static const struct omcid_api_env *g_env;
 static const struct omcid_ev_sink *g_sink;
 static u32 g_ev[OMCID_EV_OBJ_N];                  /* "ev": +1 per notification this object meant to send */
@@ -100,13 +103,13 @@ void omcid_api_reset_state(void)
 static u64 now_ms(void) { return g_env && g_env->now_ms ? g_env->now_ms() : 0; }
 
 static const char *const g_origin_name[OMCID_RESET_BY_N] = {
-	"onu", "template", "olt", "cli", "api", "simulate", "policy", "start", "reregister",
+	"onu", "template", "olt", "cli", "policy", "start", "reregister",
 };
 const char *omcid_origin_name(u8 o) { return o < OMCID_ORIGIN_N ? g_origin_name[o] : "onu"; }
 const char *omcid_reset_by_name(u8 by) { return by < OMCID_RESET_BY_N ? g_origin_name[by] : "onu"; }
 
 static const char *const g_kind_name[OMCID_API__N] = {
-	"", "status", "mib.state", "mib.dump", "me.get", "cli", "services", "tv",
+	"", "status", "mib.state", "mib.dump", "me.get", "cli", "services", "tv", "olt_asked", "profile_export", "profile_resolve",
 };
 
 u8 omcid_mib_origin(struct mib *m, u8 origin)
@@ -252,9 +255,6 @@ void omcid_api_facts_render(const struct omcid_rb_ops *rb, const struct mib *mib
 	rb->table_open(rb->u, "resets");
 	rb->u32(rb->u, "olt", g_facts.resets[OMCID_ORIGIN_OLT]);
 	rb->u32(rb->u, "cli", g_facts.resets[OMCID_ORIGIN_CLI]);
-	rb->u32(rb->u, "api", g_facts.resets[OMCID_ORIGIN_API]);
-	rb->u32(rb->u, "simulate", g_facts.resets[OMCID_ORIGIN_SIMULATE]);
-	rb->u32(rb->u, "policy", g_facts.resets[OMCID_ORIGIN_POLICY]);
 	rb->u32(rb->u, "reregister", g_facts.resets[OMCID_RESET_BY_REREGISTER]);
 	rb->table_close(rb->u);
 	rb->table_open(rb->u, "last_reset");
@@ -939,6 +939,25 @@ void omcid_api_run(struct omci_ctx *ctx, struct mib *mib, const struct omcid_api
 	case OMCID_API_CLI:          m_cli(ctx, mib, r, rb); break;   /* W914: stock2's command line */
 	case OMCID_API_SERVICES:     omcid_svc_ubus(rb); break;       /* TASKS #672 (W970 §2.2): the Service Map document */
 	case OMCID_API_TV:           omcid_tv_ubus(rb); break;        /* W1150: the TV / multicast overview (tv.json's members) */
+	case OMCID_API_OLT_ASKED:    omcid_asked_ubus(rb); break;     /* W1158: olt_asked.json's section, from memory */
+	case OMCID_API_PROFILE_EXPORT: {                              /* W1189: the applied profile as an export */
+		char why[200] = "";
+		if (!g_env || !g_env->profile_export)
+			fail(rb, "error", 0, "the profile export is not wired in this build");
+		else if (!g_env->profile_export(rb, why, sizeof why))
+			fail(rb, "refused", 0, why);
+		break;
+	}
+	case OMCID_API_PROFILE_RESOLVE: {                             /* W1230: what the OLT would see with a draft */
+		char why[200] = "";
+		if (!g_env || !g_env->profile_resolve)
+			fail(rb, "error", 0, "the profile preview is not wired in this build");
+		else if (!(r->have & OMCID_AH_SET) || !r->ptext)
+			fail(rb, "invalid", 0, "profile_resolve takes set: the options of the draft and their values");
+		else if (!g_env->profile_resolve(rb, r->ptext, r->ptext_len, why, sizeof why))
+			fail(rb, "refused", 0, why);
+		break;
+	}
 	default:
 		fail(rb, "invalid", 0, "unknown method");
 		break;

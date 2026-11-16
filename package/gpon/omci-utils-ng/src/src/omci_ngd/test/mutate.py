@@ -327,6 +327,24 @@ MUTANTS = [
     ("tcg_absent_keeps_old", "ngd_live_sys.c", "tcg_have = tcg_len > 0 && ngd_tcg_parse(tcg_txt, (u32)tcg_len, &tcg_res);",
      "tcg_have = (tcg_len > 0 && ngd_tcg_parse(tcg_txt, (u32)tcg_len, &tcg_res)) || tcg_have;", "live", "lv_tcg",
      ["live.tcg_absent_null"]),
+    # W1179 (TASKS #626): the driver's SStart / SStop range per Alloc-ID (patch 999zzzzzzzzzzzzz4) — parsed, all-or-nothing,
+    # carried into the object; and the read buffer holds the driver's widest file
+    ("tcg_range_dropped", "ngd_live.c", "\t\t\tr->have_range = have >> TCR_N != 0;", "\t\t\tr->have_range = false;", "liveunit", None,
+     ["live: tcg: the range tokens parsed; a record without them (an older driver, or hits 0) has no range",
+      "live: tcg: the range in the object; null where the driver printed none"]),
+    ("tcg_range_not_rendered", "ngd_live.c", "\t\tif (r->have_range)                            /* W1179:",
+     "\t\tif (0 && r->have_range)                            /* W1179:", "liveunit", None,
+     ["live: tcg: the range in the object; null where the driver printed none"]),
+    ("tcg_range_partial_accepted", "ngd_live.c", "(have >> TCR_N != 0xfu || !x[TCR_HITS] ||", "(!x[TCR_HITS] ||", "liveunit", None,
+     ["live: tcg: a partial range, a range on hits 0, min > max, a stop beyond the frame: all null; the whole range up to 19439 parses"]),
+    ("tcg_range_on_hits0", "ngd_live.c", " || !x[TCR_HITS] || x[TCR_SS0]", " || x[TCR_SS0]", "liveunit", None,
+     ["live: tcg: a partial range, a range on hits 0, min > max, a stop beyond the frame: all null; the whole range up to 19439 parses"]),
+    ("tcg_range_min_above_max","ngd_live.c", " || x[TCR_SS0] > x[TCR_SS1] || x[TCR_SP0] > x[TCR_SP1]))", "))", "liveunit", None,
+     ["live: tcg: a partial range, a range on hits 0, min > max, a stop beyond the frame: all null; the whole range up to 19439 parses"]),
+    ("tcg_range_keys_unknown", "ngd_live.c", "\t\t\t\tk = tcg_kv(p, e, tcg_rec, TCR_ALL, &v);", "\t\t\t\tk = tcg_kv(p, e, tcg_rec, TCR_N, &v);",
+     "liveunit", None, ["live: tcg: the range tokens parsed; a record without them (an older driver, or hits 0) has no range"]),
+    ("tcg_read_buffer_4k", "ngd_live_sys.c", "static char tcg_txt[NGD_TCG_FILE];", "static char tcg_txt[4096];", "live", "lv_tcg",
+     ["live.tcg_wide_file"]),
     # W650 (TASKS #546): the upload shapers' state — ngd_shaper.c (kind "liveunit": t_shaper's fake GPE) and its wiring (kind "live":
     # live_sbx.py lv_shaper). No mutant for the yield every 8 commands: the sandbox's scan takes ~6 ms, below anything a drain
     # latency check can tell apart (W650 §tests)
@@ -443,7 +461,9 @@ MUTANTS = [
     ("reset_not_counted", "ngd_pure.c", "\t\ts->resets++;\n", "", "sbx", "main", ["reset.counted"]),
     ("omcid_doc_foreign_taken", "ngd_pure.c", "!find_n(doc, len, \"\\\"tool\\\":\\\"omcid\\\"\") || ", "", "ngdunit", None,
      ["omcid.json: another tool's document is refused"]),
-    ("v1_olt_remote_dropped", "ngd_pure.c", "\tsb_puts(sb, \",\\\"olt_remote\\\":null\");\n", "", "sbx", "json",
+    # W1224: a member written as a constant coming back (the deleted engine's object) is caught
+    ("constant_member_back", "ngd_pure.c", "\tomng_json_bool(sb, in->trace_enabled != 0);\n\tsb_putc(sb, '}');\n",
+     "\tomng_json_bool(sb, in->trace_enabled != 0);\n\tsb_putc(sb, '}');\n\tsb_puts(sb, \",\\\"engine\\\":{}\");\n", "sbx", "json",
      ["json.at_start"]),
     ("ub_events_dropped", "ngd_ubus.c", "\tC.events[e.kind]++;\n\tif (g_fn)\n\t\tg_fn(&e);", "\tC.events[e.kind]++;",
      "sbx", "main", ["olt.counted", "reset.counted"]),
@@ -503,6 +523,22 @@ MUTANTS = [
      ["drops.floor_holds_the_document_then_publishes"]),
     ("drop_store_not_kept", "omci_ngd.c", "\t\t\tif (ngd_drop_attach(&drop, p, &evm, now)) {", "\t\t\tif (0) {", "events",
      "ev_drops", ["drops.restart_keeps_the_record"]),
+    # W1184 (TASKS #739 item 7): the GTC error counters as totals since boot (the monitoring call's errors{})
+    ("gtot_not_fed", "ngd_live_sys.c", "!strcmp(c->verb, \"gtctcg\")) gtot_feed();", "!strcmp(c->verb, \"gtctcgX\")) gtot_feed();",
+     "live", "lv_restart", ["live.gtot_counts"]),
+    ("gtot_not_restored", "ngd_live_sys.c", "\tif (n > 0 && ngd_gtot_restore(&G, gb, (u32)n, boot_id) && log)",
+     "\tif (0 && n > 0 && ngd_gtot_restore(&G, gb, (u32)n, boot_id) && log)", "live", "lv_restart", ["live.gtot_carried_over"]),
+    ("gtot_wrap_is_reset", "ngd_live.c", "if (v[i] < g->last[i] && (w >= 64u || d > (m >> 1))) {", "if (v[i] < g->last[i]) {",
+     "liveunit", None, ["gtot: a 24-bit and a 32-bit wrap are counted on, not resets"]),
+    ("gtot_reset_lost", "ngd_live.c", "\t\t\t\td = v[i];\n\t\t\t\treset = true;", "\t\t\t\td = 0;\n\t\t\t\treset = true;",
+     "liveunit", None, ["gtot: a reset of the driver's counters counts the new values from 0: a total never goes down"]),
+    ("gtot_width_ignored", "ngd_live.c", "\t\tv[i] = (u64)x & gtot_mask(ngd_gtot_fields[i].width);", "\t\tv[i] = (u64)x;",
+     "liveunit", None, ["gtot: a field is read at its width (24 bits)"]),
+    ("gtot_other_boot", "ngd_live.c", "\tif (!(boot_id[0] ? strlen(boot_id) == bl && !memcmp(b, boot_id, bl) : bl == 1u && *b == '-')) return false;",
+     "\tif (0 && !(boot_id[0] ? strlen(boot_id) == bl && !memcmp(b, boot_id, bl) : bl == 1u && *b == '-')) return false;",
+     "liveunit", None, ["gtot: another boot's line is refused"]),
+    ("gtot_not_in_slow", "ngd_live.c", "\t\tif (L->slow_gtot) L->slow_gtot(o, L->slow_gtot_arg);", "\t\tif (0) L->slow_gtot(o, L->slow_gtot_arg);",
+     "live", "lv_restart", ["live.gtot_counts"]),
 ]
 
 

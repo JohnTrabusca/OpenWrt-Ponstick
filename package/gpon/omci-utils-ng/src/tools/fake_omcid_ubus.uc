@@ -10,6 +10,8 @@
 //                                                       "mib_state": {…} (else derived from dump; quiet_ms default 600000),
 //                                                       "reregister": {…}, "busy": {method: n}, "fail": {method: ubus status},
 //                                                       "services": the Service Map (TASKS #672; default {ok false}),
+//                                                       "profile_resolve": the draft preview's answer (W1230; default: the
+//                                                       empty draft's — same, nothing to plan),
 //                                                       "sleep_ms": {method: ms}, "page_max": bytes (a page's size when the
 //                                                       caller names none; default 262144), "seq_bump_after_pages": n (the MIB
 //                                                       moves once, after the n-th page), "seq_bump_every_page": true (it moves
@@ -38,6 +40,7 @@ const ARGS = {
 	'me.get': { class: 0, inst: 0, attrs: [], interval: 0 },
 	'reregister': { by: '', reason: '' },
 	'reload': { by: '', dry_run: true, credentials: true },
+	'profile_resolve': { set: {} },   // W1230
 };
 
 uloop.init();

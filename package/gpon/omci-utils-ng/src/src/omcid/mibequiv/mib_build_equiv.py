@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
 r"""mib_build_equiv.py --dump <omcid_mibdump> [--ref FILE] [--work DIR] [--only NAME] [--jobs N] [-v]
    mib_build_equiv.py ... --mutants --host-cc "<cc + flags>" --pure "<sources>"
+   mib_build_equiv.py --check-declared   (no build: every EXPECTED declaration names a case; the bless pre-flight's ng.mbe_declared)
 — TASKS #619 (DESIGN_NATIVE_CONFIG §5 Step 1 proof (a)): does OUR omcid, configuring itself from UCI and building its MIB in
 code (omcid_config.c + omcid_mibfile.c's transform stage), give the SAME MIB the r653 init script gave it — for every case
 port_scoping/scripts/mib_slot_check.py enumerates (37 templates x pon_slot -/0/1/2/14 x the layout and identity cases), every
 omcid.sh case of vendor_init_equiv.py (uci deltas, env overrides, lists, quoting, the LCT device shapes, no config) and its own
 EXTRA_CASES (the shapes a surviving mutant showed missing: lct1-3, every log level shape, the IOP forms, env mib_file edge
-cases, cp_hw_ver_sync with the stock version, pon_slot in hex / octal / 255, …) — 396 cases on 2026-10-15?
+cases, cp_hw_ver_sync with the stock version, pon_slot in hex / octal / 255, …) — 396 cases on 2026-10-15? (Since W1189 the
+boot loader's mib_file / omci_iop_mask overrides are NOT read: the eight cases that carry one are declared in EXPECTED, 388
+equal — 2026-11-10.)
 
 HOW: the REFERENCE is the r653 omcid.sh, pinned byte for byte at src/omcid/mibequiv/omcid.sh.r653 (md5 ddb39c49, the script
 the image ran before #619), with its Phase 7b.5 switched off — DECISIONS D35 keeps ME 158 in the MIB always, so the baseline on
@@ -76,14 +79,14 @@ MUTANTS = [
     ("prx126: TCP/UDP pointer 0x0000", "omcid_mibfile.c", "nullp[2] = { 0xff, 0xff }", "nullp[2] = { 0x00, 0x00 }"),
     # (TASKS #621: the identity mutants moved to src/omcid/identequiv/ident_matrix.py — the identity bytes are masked here)
     ("config: uci auto.ini not auto", "omcid_config.c", '!str_eq(c->mib_uci, "auto.ini")', "1"),
-    ("config: the env mib_file loses to uci", "omcid_config.c", "		if (c->mib_env_file) {", "		if (0) {"),
-    ("config: prx126 without veip", "omcid_config.c", 'prx = eq_nocase(c->veip_layout, "prx126");', "prx = false;"),
+    ("config: prx126 without veip", "omcid_config.c", 'prx = veip && eq_nocase(vl, "prx126");', "prx = false;"),
     ("config: slot 14 not the prx126 default", "omcid_config.c", "c->xf.slot = 14;", "c->xf.slot = 1;"),
     ("config: lct1 -> -g1", "omcid_config.c", '{ "lct1", "-g2" }', '{ "lct1", "-g1" }'),
     ("config: the log level 0 refused", "omcid_config.c", "*s >= '0' && *s <= '0' + OMCID_LOG_LEVEL_MAX", "*s >= '1' && *s <= '0' + OMCID_LOG_LEVEL_MAX"),
-    # (W1036: the reader is the registry's number grammar now — gk_num — so the needle is that line)
-    ("config: the env iop mask loses to uci", "omcid_config.c", "		if (c->iop_env[0] && gk_num(c->iop_env, &m)) {",
-     "		if (0) {"),
+    # (W1189, package C2: the two mutants of the boot loader's overrides — "the env mib_file loses to uci", "the env iop mask
+    # loses to uci" — went with the readers they mutated: OMCID-FIX(uboot overrides gone), EXPECTED below)
+    ("config: the uci iop mask not read", "omcid_config.c", "			pr->from[OMCID_PV_IOP] = OMCID_BY_OWNER;\n		} else {",
+     "			m = 0;\n		} else {"),
 ]
 
 
@@ -91,10 +94,23 @@ MUTANTS = [
 # NOT differ is a failure too: the declaration must stay true). W1036 (OMCID-FIX(option readers refuse what the registry refuses),
 # DEVIATIONS §G "The option readers share THE validator's rules"): omcid reads omcc_version / omci_iop_mask through the option
 # registry, where r653's omcid.sh handed the text to -o (%u) / -i (%i)
+UB_ = ("W1189, OMCID-FIX(uboot overrides gone): the boot loader's %s not read — the settings' value, else the default, is used "
+       "(r653: the variable overrode the settings)")
+UB_MIB, UB_IOP, UB_BOTH = UB_ % "mib_file is", UB_ % "omci_iop_mask is", UB_ % "mib_file and omci_iop_mask are"
 EXPECTED = {
     "vie:squote": "W1036: omcc_version '16 0' is no OMCC version — refused, 160 (r653: `-o 16 0` read 16, told the OLT 0x82)",
     "x:iop_uci_octal": "W1036: omci_iop_mask '010' is 10, a leading 0 being decimal (r653: -i's %i read OCTAL 8)",
     "x:omcc_hex": "W1036: omcc_version '0xA0' is no decimal OMCC version — refused, 160 (r653: -o's %u read 0, told the OLT 0x82)",
+    # W1189 (package C2; DEVIATIONS §G "OUR omcid configures itself"): one store per value, the settings' — the cases whose
+    # U-Boot environment carries mib_file= (naming a shipped template) or omci_iop_mask=
+    "msc:env_mib_ignored_prx126": UB_MIB,
+    "msc:env_mib_ignored_slot3": UB_MIB,
+    "msc:rd_off_env_ignored_slot3": UB_MIB,
+    "msc:id_env_mib_ignored": UB_MIB,
+    "vie:env_mib_iop": UB_BOTH,
+    "vie:ident_env_mib": UB_MIB,
+    "x:iop_env_hex": UB_IOP,
+    "x:mib_env_second_eq": UB_MIB,
 }
 NET = vie.NETWORK
 # the shapes neither source list holds (each found missing by a mutant that survived, 2026-10-15): the LCT devices lct1-lct3 and
@@ -148,6 +164,28 @@ def fwd_rd_on(spec):
         own = [o for o in own if not o.startswith("option olt_remote_debug")] + ["option olt_remote_debug '1'"]
         return ("__GPON__", own, tuple(drop) + ("option olt_remote_debug",)) + tuple(spec[3:])
     return spec
+
+
+def declared_gone(cl):
+    """the EXPECTED keys that name no case — r681: mib_slot_check's env cases were renamed and their declarations silently
+    stopped applying, so the four cases read as differences late in the bless"""
+    names = {c[0] for c in cl}
+    return sorted(k for k in EXPECTED if k not in names)
+
+
+def check_declared():
+    """--check-declared (bless pre-flight, no build, no qemu): every EXPECTED key names a case. rc 0 · 1 a key names no case ·
+    2 no staging rootfs (the case texts need its etc/config/gpon)"""
+    rfs = os.path.join(vie.RFS, "etc/config/gpon")
+    if not os.path.isfile(rfs):
+        print("mib_build_equiv --check-declared: no staging rootfs %s (VIE_ROOTFS): not checked" % vie.RFS)
+        return 2
+    gone = declared_gone(cases(open(rfs).read(), ""))
+    for k in gone:
+        print("mib_build_equiv: EXPECTED names %s, which is no case" % k)
+    print("mib_build_equiv --check-declared: %s — %d declaration(s), %d naming no case" % ("FAIL" if gone else "PASS", len(EXPECTED),
+                                                                                            len(gone)))
+    return 1 if gone else 0
 
 
 def cases(pristine, only):
@@ -419,6 +457,8 @@ def build_dump(cc, pure, srcs, out):
 
 
 def main():
+    if sys.argv[1:2] == ["--check-declared"]:
+        sys.exit(check_declared())
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("--dump", required=True)
     ap.add_argument("--ref", default=REF)
@@ -463,6 +503,10 @@ def main():
     cl = cases(pristine, a.only)
     if not cl:
         broken("zero cases")
+    if not a.only:
+        undeclared = declared_gone(cl)
+        if undeclared:
+            broken("EXPECTED declares a difference for case(s) that do not exist (renamed or removed): " + ", ".join(undeclared))
     work = a.work or tempfile.mkdtemp(prefix="mib_build_equiv_")
     os.makedirs(work, exist_ok=True)
     tmpl_dir = os.path.join(work, "mibs")

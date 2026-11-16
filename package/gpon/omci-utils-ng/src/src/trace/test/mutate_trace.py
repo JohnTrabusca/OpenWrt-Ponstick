@@ -31,6 +31,7 @@ P = "src/omci_ngd/ngd_pure.c"
 L = "src/common/omci_log.h"
 S = "src/omcid/omcid_sys_log.c"
 R = "src/trace/rec_parse.c"
+K = "src/common/omci_keep.h"          # TASKS #737 (W1157): the kept logs
 # (name, [(file, needle, replacement)], kind, the assertion text that must appear among the failures)
 MUTANTS = [
     # the credential rule (DESIGN §2.2; omio.h omio_trace_secret_map — the export reader's, D38: the writer marks nothing)
@@ -157,7 +158,7 @@ MUTANTS = [
      "unit", "FAIL L5 log: snapshot after the laps"),
     ("log_no_pad", [(L, "\t\t\tr->seq = 0;\n\t\t\tr->size = (u16)(pad > 0xfffcu ? 0xfffcu : pad);", "\t\t\t(void)r;")],
      "unit", "FAIL L5 log: after laps"),
-    ("log_enabled_ignored", [(L, "if (!__atomic_load_n(&h->enabled, __ATOMIC_RELAXED) || !m)", "if (!m)")],
+    ("log_enabled_ignored", [(L, "if (!__atomic_load_n(&h->enabled, __ATOMIC_RELAXED) || !m || !seq)", "if (!m || !seq)")],
      "unit", "FAIL L4 log: enabled 0 writes nothing"),
     ("log_before_lost", [(L, "\tif (blen) memcpy(data + off + OLOG_REC_HDR + len, b, blen);\n", "")],
      "unit", "FAIL L2/L3 log:"),
@@ -226,6 +227,46 @@ MUTANTS = [
      "unit", "FAIL create: ME 148"),
     ("create_not_parsed", [(R, "\t\tt->values = t->create; t->mask = sm;", "\t\tt->values = false; t->mask = sm;")],
      "unit", "FAIL: text Create class"),
+    # TASKS #737 (W1157): the KEPT logs omcid writes beside its log (src/common/omci_keep.h) — each rule load-bearing
+    ("keep_no_preroll", [(K, "\t\t\t\tokeep_preroll(k, main, seq, sec);\n", "")],
+     "unit", "FAIL K2 keep"),
+    ("keep_preroll_unbounded_time", [(K, " || (u32)(sec - r->sec) > OLOG_KEEP_QUIET_S)", ")")],
+     "unit", "FAIL K2 keep"),
+    ("keep_reset_inside_new_pin", [(K, "\t\tif (k->open && ((const struct olog_hdr *)k->map[k->open - 1u])->not_kept) okeep_end(k, OLOG_END_FULL);",
+                                    "\t\tokeep_end(k, OLOG_END_FULL);")],
+     "unit", "FAIL K3+K4 keep"),
+    ("keep_quiet_never", [(K, "if ((u32)(sec - k->last_down_s) >= OLOG_KEEP_QUIET_S) okeep_end(k, OLOG_END_QUIET);",
+                           "if (0) okeep_end(k, OLOG_END_QUIET);")],
+     "unit", "FAIL K5 keep"),
+    ("keep_latest_replaces_first", [(K, "u32 which = k->map[OKEEP_FIRST] ? OKEEP_LATEST : OKEEP_FIRST;", "u32 which = OKEEP_FIRST;")],
+     "unit", "FAIL K6 keep"),
+    ("keep_refused_not_distinct", [(K, "\tif (okeep_seen(h, okeep_msg(r), r->len, !a, res)) return;", "\t(void)okeep_seen; (void)res;")],
+     "unit", "FAIL K7 keep"),
+    ("keep_refused_answer_lost", [(K, "\tif (a)\n\t\t(void)olog_put(h, OMIO_DIR_UP,", "\tif (0)\n\t\t(void)olog_put(h, OMIO_DIR_UP,")],
+     "unit", "FAIL K7 keep"),
+    ("keep_success_refused", [(K, "\t\tif (res > 0) okeep_refused(", "\t\tif (res >= 0) okeep_refused(")],
+     "unit", "FAIL K8 keep"),
+    ("keep_unanswered_never", [(K, "if (q->seq && (q->tci == tci || k->ages + 1u - q->age >= OKEEP_PEND))", "if (0)")],
+     "unit", "FAIL K9+K10 keep"),
+    ("keep_internal_matched", [(K, "dir == OMIO_DIR_UP && !(flags & OLOG_F_INTERNAL) &&", "dir == OMIO_DIR_UP &&")],
+     "unit", "FAIL K11 keep"),
+    ("keep_cap_never", [(K, "else if ((u32)(sec - h->opened_s) >= OLOG_KEEP_CAP_S) okeep_end(k, OLOG_END_CAP);", "")],
+     "unit", "FAIL K12 keep"),
+    ("keep_full_wraps", [(K, "\tif (h->not_kept || !olog_room(h, len)) {", "\tif (0) {")],
+     "unit", "FAIL K13 keep"),
+    ("keep_attach_closed", [(K, "\tk->open = lo ? OKEEP_LATEST + 1u : fo ? OKEEP_FIRST + 1u : 0u;", "\tk->open = 0;")],
+     "unit", "FAIL K14 keep"),
+    ("keep_gap_ignored", [(K, "\t\telse if (h->head && seq != h->head + 1u) okeep_end(k, OLOG_END_GAP);", ""),
+                          (K, "\tif (h->head && seq != h->head + 1u) { okeep_end(k, OLOG_END_GAP); return; }", "")],
+     "unit", "FAIL K15 keep"),
+    ("keep_fresh_writes_all", [(L, "\tmemset(map, 0, OLOG_HDR_BYTES);\n\th->magic = OLOG_MAGIC;", "\tmemset(map, 0, bytes);\n\th->magic = OLOG_MAGIC;")],
+     "unit", "FAIL K16 keep"),
+    ("keep_kind_unread", [(D, "\t\tinf->kind = __atomic_load_n(&h->kind, __ATOMIC_ACQUIRE);", "\t\tinf->kind = 0;")],
+     "unit", "FAIL K17 reader: a kept log"),
+    ("keep_hex_line_lost", [(C, "\t\t\tif (hex) trc_hex(&sb, &rec);\n", "")],
+     "cli", "FAIL keep.refused_hex_has_test_select"),
+    ("keep_noanswer_unsaid", [(D, "\tif (r->flags & OLOG_F_NOANSWER) sb_puts(sb, \" [no answer: omcid did not answer it]\");", "")],
+     "cli", "FAIL keep.refused_noanswer"),
 ]
 
 # mutants retired, each with its verdict (never dropped silently)

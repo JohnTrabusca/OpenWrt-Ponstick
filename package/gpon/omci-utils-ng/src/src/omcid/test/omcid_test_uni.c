@@ -967,6 +967,17 @@ static void t_uni_ip6host(void)
 	expect(me->data[1] == 0xe8 && me->data[32] == 0xfe && me->data[47] == 0x0b && me->data[168] == 0 &&
 	       me->data[169] == 3 && me->data[171] == 1 && me->data[172] == 0xe8 && me->data[177] == 0x0b,
 	       "347 Get: MAC, link-local, DUID-LL 00 03 00 01 + MAC");
+	/* TASKS #736 (OMCID-FIX(ipv6 host relay options)): G.988's attribute 15, Relay agent options (2 bytes, R/W) — stored and
+	 * read back, nothing handed to netifd (the FGW6 uploads it; stock2's class ends at 14) */
+	g_hr.n = 0;
+	set_be16(c, 0x0002);
+	c[2] = 0x12; c[3] = 0x34;
+	expect(xfer(&ctx, &mib, 7, OMCI_ACT_SET, 347, 1, c, 4, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK && g_hr.n == 0 &&
+	       me->data[236] == 0x12 && me->data[237] == 0x34, "347 Set attr 15 (relay agent options) -> 0, stored, nothing driven");
+	set_be16(c, 0x0002);
+	expect(xfer(&ctx, &mib, 8, OMCI_ACT_GET, 347, 1, c, 2, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK &&
+	       get_be16(r.content + 1) == 0x0002 && r.content[3] == 0x12 && r.content[4] == 0x34,
+	       "347 Get attr 15 reads 0x1234 back");
 	/* host up again: the stored IPv6 addressing handed over again; the teardown removes it */
 	g_hr.n = 0;
 	(void)omcid_ifevent(&ctx, &mib, "host", true);   /* -11: no ME 134 here to refresh — the hand-over runs first */

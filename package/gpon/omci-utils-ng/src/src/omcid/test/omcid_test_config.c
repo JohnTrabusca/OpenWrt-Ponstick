@@ -104,15 +104,21 @@ static void t_cfg_phases(void)
 	static const char *const files1[] = { "/etc/mibs/data_2g_8q.ini", NULL };
 	static const char *const files0[] = { NULL };
 	static const struct kv noenv[] = { { NULL, NULL } };
+	/* W1189 (TASKS #734): the U-Boot variables mib_file and omci_iop_mask are no longer read — the options alone are the
+	 * owner's home of the template and the mask (until r680 the variables won, omcid.sh's rule) */
 	resolve(&c, 0, uci1, env1, files1);
-	expect(str_eq(words(&c), "-d 0 -p /etc/mibs/data_2g_8q.ini -o 176 -i 16 -g3 -l /dev/console"),
-	       "cfg: env mib_file (cut at a second '=') beats uci when it is a file; env iop 0x10 -> -i 16; lct2 -> -g3; level 0; "
-	       "console '0'");
-	expect(c.tmpl_src == OMCID_SRC_ENV && c.iop_src == OMCID_SRC_ENV && c.lct_src == OMCID_SRC_UCI &&
+	expect(str_eq(words(&c), "-d 0 -p /etc/mibs/voice_1g_4q.ini -o 176 -i 7 -g3 -l /dev/console"),
+	       "cfg: the U-Boot variables mib_file and omci_iop_mask are NOT read (the options alone: uci's template, -i 7); lct2 -> "
+	       "-g3; level 0; console '0'");
+	expect(c.tmpl_src == OMCID_SRC_UCI && c.iop_src == OMCID_SRC_UCI && c.lct_src == OMCID_SRC_UCI &&
 	       c.dbg_src == OMCID_SRC_UCI && c.log_src == OMCID_SRC_UCI && c.omcc_src == OMCID_SRC_UCI, "cfg: the sources");
+	resolve(&c, 0, noenv, env1, files1);
+	expect(strstr(words(&c), "-p /etc/mibs/data_1g_8q_us1280_ds512.ini -o 160 -i 0 ") && c.tmpl_src == OMCID_SRC_AUTO &&
+	       c.iop_src == OMCID_SRC_DEFAULT,
+	       "cfg: with no option the two U-Boot variables change nothing (the automatic template, -i 0)");
 	resolve(&c, 0, uci1, env1, files0);
 	expect(str_eq(c.tmpl, "/etc/mibs/voice_1g_4q.ini") && c.tmpl_src == OMCID_SRC_UCI,
-	       "cfg: an env mib_file that is not a file loses to uci (no test on uci's)");
+	       "cfg: uci's mib_file is taken with no test that the file exists");
 	resolve(&c, OMCID_OPT_I | OMCID_OPT_D | OMCID_OPT_G, uci1, noenv, files0);
 	expect(str_eq(words(&c), "-p /etc/mibs/voice_1g_4q.ini -o 176 -l /dev/console") && c.iop_src == OMCID_SRC_ARGV,
 	       "cfg: a key given on the command line is not resolved (it overrides)");
@@ -232,11 +238,10 @@ static void t_cfg_identity(void)
 					 { "gpon.onu.ont_version", "3FE5" }, { "gpon.onu.equipment_id", "G-010S-P" }, { NULL, NULL } };
 	static const struct kv allpart[] = { { "gpon.onu.cp_hw_ver_sync", "all" }, { "gpon.onu.ont_version", "3FE5" },
 					     { NULL, NULL } };
-	static const struct kv sw[] = { { "gpon.onu.mod_omcid", "1" }, { "gpon.onu.omcid_version", "V5R019" }, { NULL, NULL } };
-	static const struct kv sw2[] = { { "gpon.onu.mod_omcid", "1" }, { "gpon.onu.omcid_version2", "W2" },
-					 { "gpon.onu.ident_pad", "space" }, { NULL, NULL } };
-	static const struct kv swoff[] = { { "gpon.onu.mod_omcid", "0" }, { "gpon.onu.omcid_version", "V5R019" },
-					   { NULL, NULL } };
+	/* W1189 (R3): a typed software version applies (the on / off option that gated it is gone) */
+	static const struct kv sw[] = { { "gpon.onu.omcid_version", "V5R019" }, { NULL, NULL } };
+	static const struct kv sw2[] = { { "gpon.onu.omcid_version2", "W2" }, { "gpon.onu.ident_pad", "space" }, { NULL, NULL } };
+	static const struct kv swoff[] = { { "gpon.onu.omcid_version", "\\0V5R019" }, { NULL, NULL } };
 	resolve(&c, 0, u, noenv, NULL);
 	expect(c.id.on && c.id.vendor_src == OMCID_ID_REFUSED, "ident: a vendor id decoding past 4 bytes is not written (the "
 	       "EEPROM's, as config_onu refused it)");
@@ -291,7 +296,8 @@ static void t_cfg_identity(void)
 	expect(!c.id.sw_set[0] && c.id.sw_set[1] && !memcmp(c.id.sw[1], "W2            ", 14),
 	       "ident: omcid_version2 alone -> image 1, space-padded");
 	resolve(&c, 0, swoff, noenv, NULL);
-	expect(!c.id.sw_set[0] && !c.id.sw_set[1], "ident: mod_omcid not exactly 1: the env's versions");
+	expect(!c.id.sw_set[0] && !c.id.sw_set[1] && c.prof.label_bad[OMCID_PV_SW0],
+	       "ident: a software version decoding to a first byte 0 is not one: refused, the env's versions");
 	resolve(&c, OMCID_OPT_P, u, noenv, NULL);
 	expect(!c.id.on && !c.xf.ident, "ident: the argv start (-p): nothing of it (stock2's sources)");
 }
@@ -517,7 +523,8 @@ static void t_cfg_registry(void)
 	uo[0].v = " 176 ";
 	resolve(&c, 0, uo, noenv, files0);
 	expect(strstr(words(&c), "-o 176 ") && !c.omcc_bad && c.omcc_src == OMCID_SRC_UCI, "registry: ' 176 ' is 176 (blanks dropped)");
-	/* the IOP mask: one grammar for the option and the U-Boot variable; the word is the number in decimal */
+	/* the IOP mask: one grammar; the word is the number in decimal. W1189: the U-Boot variable omci_iop_mask is no longer
+	 * read (rows 10-12: whatever it holds, the option alone decides) */
 	static const struct { const char *env, *uci, *want; bool be, bu; u8 src; } iop[] = {
 		{ NULL, "010", "-i 10 ", false, false, OMCID_SRC_UCI },         /* %i read it as 8 (octal) */
 		{ NULL, "08", "-i 8 ", false, false, OMCID_SRC_UCI },           /* %i read it as 0 */
@@ -529,9 +536,9 @@ static void t_cfg_registry(void)
 		{ NULL, "-1", "-i 0 ", false, true, OMCID_SRC_DEFAULT },
 		{ NULL, "0x", "-i 0 ", false, true, OMCID_SRC_DEFAULT },
 		{ NULL, "7 8", "-i 0 ", false, true, OMCID_SRC_DEFAULT },
-		{ "zz", "5", "-i 5 ", true, false, OMCID_SRC_UCI },             /* a bad env is passed over to the option */
-		{ "010", "5", "-i 10 ", false, false, OMCID_SRC_ENV },
-		{ "zz", "yy", "-i 0 ", true, true, OMCID_SRC_DEFAULT },
+		{ "zz", "5", "-i 5 ", false, false, OMCID_SRC_UCI },
+		{ "010", "5", "-i 5 ", false, false, OMCID_SRC_UCI },
+		{ "16", "yy", "-i 0 ", false, true, OMCID_SRC_DEFAULT },
 	};
 	for (u32 i = 0; i < ARRAY_LEN(iop); i++) {
 		static struct kv u[] = { { "gpon.onu.omci_iop_mask", NULL }, { NULL, NULL } }, e[] = { { "omci_iop_mask", NULL },
@@ -539,20 +546,20 @@ static void t_cfg_registry(void)
 		u[0].v = iop[i].uci;
 		e[0].v = iop[i].env;
 		resolve(&c, 0, u, iop[i].env ? e : noenv, files0);
-		expect(strstr(words(&c), iop[i].want) && c.iop_bad_env == iop[i].be && c.iop_bad_uci == iop[i].bu &&
+		expect(strstr(words(&c), iop[i].want) && !iop[i].be && c.iop_bad_uci == iop[i].bu &&
 		       c.iop_src == iop[i].src, "registry: the IOP mask's one grammar (W1036)");
 		if (i == 12) {
 			sb_init(&sb, msg, sizeof msg);
 			omcid_cfg_log(&c, msg_say, &sb);
-			expect(strstr(msg, "omci_iop_mask 'zz'") && strstr(msg, "gpon.onu.omci_iop_mask 'yy'") &&
-			       strstr(msg, "mask 0"), "registry: one line names both refused inputs and the mask used");
+			expect(!strstr(msg, "U-Boot") && strstr(msg, "gpon.onu.omci_iop_mask 'yy'") &&
+			       strstr(msg, "mask 0"), "registry: one line names the refused option and the mask used");
 			argv[0] = (char *)"omcid";
 			for (int k = 0; k < c.argc; k++)
 				argv[k + 1] = (char *)c.argv[k];
 			(void)omcid_opts_parse(&o, c.argc + 1, argv, NULL);
 			sb_init(&sb, buf, sizeof buf);
 			render(&sb, &c, &o, &st);
-			expect(strstr(buf, "\"rejected\":\"env,uci\"") != NULL, "registry: iop_mask.rejected in the document");
+			expect(strstr(buf, "\"rejected\":\"uci\"") != NULL, "registry: iop_mask.rejected in the document");
 		}
 	}
 	/* the PON slot reads with the same grammar (GKF_NUM 0..255) */
@@ -578,9 +585,13 @@ static void t_cfg_registry(void)
 	(void)omcid_opts_parse(&o, c.argc + 1, argv, NULL);
 	sb_init(&sb, buf, sizeof buf);
 	render(&sb, &c, &o, &st);
-	expect(strstr(buf, "\"omcc_version\":{\"value\":160,\"source\":\"default\",\"rejected\":\"abc\",\"presented\":160,"
-			  "\"presented_by\":null}") != NULL,
-	       "registry: omcc_version.rejected in the document; presented = the one omcid runs (no persona, no stack: TASKS #707)");
+	expect(strstr(buf, "\"omcc_version\":{\"value\":160,\"source\":\"default\",\"rejected\":\"abc\"}") != NULL &&
+	       strstr(buf, "\"id\":\"omcc\",\"class\":\"diagnostic\",\"pclass\":\"model\",\"me\":\"257.2\",\"value\":\"160\","
+			   "\"hex\":\"a0\",\"from\":\"module\"") != NULL &&
+	       strstr(buf, "\"uci\":\"gpon.onu.omcc_version\",\"class\":\"diagnostic\",\"value\":\"abc\",\"field\":\"omcc\","
+			   "\"state\":\"refused\"") != NULL,
+	       "registry: omcc_version.rejected in the document; presented = the one omcid runs (no persona, no stack: TASKS #707), "
+	       "the refused text a refused change");
 }
 OMCID_UTEST(t_cfg_registry);
 
@@ -593,7 +604,9 @@ static void t_cfg_fallback(void)
 	static struct omcid_opts o;
 	static char buf[8192];
 	static const struct kv none[] = { { NULL, NULL } };
-	static const struct kv env[] = { { "mib_file", "data_2g_8q.ini" }, { "omci_iop_mask", "0x10" }, { NULL, NULL } };
+	/* (W1189: the boot loader's variables omcid still reads are the serial's — its maker code selects the stack; a made-up
+	 * serial of Huawei's code) */
+	static const struct kv env[] = { { "nSerial", "HWTC0000B002" }, { NULL, NULL } };
 	static const struct kv u[] = { { "gpon.onu.mib_file", "voice_1g_4q.ini" }, { "gpon.onu.omcc_version", "128" },
 				       { "gpon.onu.omci_iop_mask", "7" }, { "gpon.onu.uni_type", "veip" },
 				       { "gpon.onu.pon_slot", "3" }, { "gpon.onu.vendor_id", "ABCD" }, { "gpon.onu.ip_hosts", "3" },
@@ -613,8 +626,12 @@ static void t_cfg_fallback(void)
 	expect(str_eq(words(&c), "-d 1 -p /etc/mibs/data_1g_8q_us1280_ds512.ini -o 160 -i 0 -g1 -l /dev/console"),
 	       "mib build fallback: the shipped defaults (auto PPTP template, -o 160, -i 0) with the LCT port and the log kept");
 	expect(c.from_uci && c.tmpl_src == OMCID_SRC_AUTO && !c.xf.active && !c.xf.ident && c.xf.slot == -1 && !c.xf.ip_hosts &&
-	       c.id.vendor_src != OMCID_ID_CONFIG && !c.mib_env[0] && !c.iop_env[0] && c.lct_src == OMCID_SRC_UCI,
-	       "mib build fallback: no transform, no identity of the configuration's, no U-Boot override");
+	       c.id.vendor_src != OMCID_ID_CONFIG && !c.prof.base && !c.prof.nanswer && c.lct_src == OMCID_SRC_UCI,
+	       "mib build fallback: no transform, no identity of the configuration's, no base, no owner's row");
+	expect(!c.prof.stack && c.prof.stack_by == OMCID_STK_NONE && !c.serial_prefix[0] && c.id.omcc < 0 &&
+	       c.prof.accept == OMCID_PA_DEFAULT,
+	       "mib build fallback: no boot loader variable is read — the serial's maker code selects no stack (the default "
+	       "answers, no OMCC version of a stack's presented)");
 	expect(str_eq(words(&d), "-d 3 -p /etc/mibs/data_1g_8q_us1280_ds512.ini -o 160 -i 0 -l /tmp/log/omcid_debug") &&
 	       str_eq(d.tmpl, c.tmpl), "mib build fallback: the same MIB inputs as an empty configuration");
 	{
@@ -630,6 +647,8 @@ static void t_cfg_fallback(void)
 		t.uci = u;
 	}
 	resolve(&c, 0, u, env, files);
+	expect(c.prof.stack && str_eq(c.prof.stack->name, "huawei") && c.prof.stack_by == OMCID_STK_SERIAL,
+	       "mib build fallback: (the control) the same variables through the start's own resolve select the Huawei stack");
 	sb_init(&sb, buf, sizeof buf);
 	memset(&o, 0, sizeof o);
 	render(&sb, &c, &o, &st);
@@ -741,14 +760,15 @@ static void t_cfg_ip_hosts(void)
 	memset(&o, 0, sizeof o);
 	sb_init(&sb, buf, sizeof buf);
 	render(&sb, &c, &o, &st);
-	expect(!sb.overflow && strstr(buf, "\"transforms\":[\"ip_hosts\"]") && strstr(buf, "\"ip_hosts\":3,\"ip_hosts_ignored\":false") &&
+	expect(!sb.overflow && strstr(buf, "\"transforms\":[\"ip_hosts\"]") && strstr(buf, "\"pon_slot\":null,\"ip_hosts\":3,") &&
 	       strstr(buf, "\"added\":[{\"class\":134,\"instance\":1},{\"class\":134,\"instance\":2}]"),
-	       "ip_hosts: the document (transforms, mib.ip_hosts, mib.edits.added)");
+	       "ip_hosts: the document (transforms, persona.shape.ip_hosts, mib.edits.added)");
 	u[0].v = "12";
 	resolve(&c, 0, u, noenv, NULL);
 	sb_init(&sb, buf, sizeof buf);
 	render(&sb, &c, &o, &st);
-	expect(!sb.overflow && strstr(buf, "\"transforms\":[]") && strstr(buf, "\"ip_hosts\":null,\"ip_hosts_ignored\":true") &&
-	       strstr(buf, "\"added\":[]"), "ip_hosts: an ignored value in the document");
+	expect(!sb.overflow && strstr(buf, "\"transforms\":[]") && strstr(buf, "\"pon_slot\":null,\"ip_hosts\":1,") &&
+	       strstr(buf, "\"value\":\"12\",\"field\":\"shape.ip_hosts\",\"state\":\"refused\"") &&
+	       strstr(buf, "\"added\":[]"), "ip_hosts: an ignored value in the document (a refused change, the template's one host)");
 }
 OMCID_UTEST(t_cfg_ip_hosts);

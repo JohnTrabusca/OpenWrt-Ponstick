@@ -48,6 +48,8 @@ static const char P_now[] = ROOT NGD_DIR "/live_now.json";          /* the newes
 static const char P_bin[] = ROOT NGD_DIR "/live_slow.bin";
 static const char P_peak[] = ROOT NGD_DIR "/live_peak.bin";      /* W629: the boot's peaks across a daemon restart */
 static const char P_inv[] = ROOT NGD_DIR "/live_inv.json";
+static const char P_gtot[] = ROOT NGD_DIR "/live_gtc.state";    /* W1184: this boot's GTC error totals across a daemon restart */
+static const char P_bootid[] = ROOT "/proc/sys/kernel/random/boot_id";
 /* W900 (TASKS #657 C1, W886 S1): the readers' files the `live` method replaced — no longer written; a copy an older daemon left
  * in this tmpfs (a package upgrade without a reboot) is removed at start, so no reader finds a frozen one */
 static const char *const P_retired[] = { ROOT NGD_DIR "/live_tail.json", ROOT NGD_DIR "/live_fast.json",
@@ -169,6 +171,8 @@ static bool typed(int d, u32 req, void *buf, u32 len)
 	return r == 0;
 }
 
+static void gtot_feed(void);
+
 /* one CLI command into clibuf: its length, or < 0 */
 static long cli_call(const struct ngd_live_cli *c)
 {
@@ -179,6 +183,8 @@ static long cli_call(const struct ngd_live_cli *c)
 	if ((fd = dev_fd(d)) < 0) return -ENODEV;
 	r = ngd_drv_cli(d == NGD_LIVE_DEV_OPTIC ? NGD_DEV_OPTIC : NGD_DEV_ONU, fd, cmd, clibuf, sizeof clibuf);
 	if (r < 0 && r != -EIO) dev_fail(d, (int)r); /* EIO = the driver's own error: the handle is fine */
+	/* W1184: every gtctcg reply the sampler gets (its own reads: no call is added for it) counts into the since-boot totals */
+	if (r >= 0 && d == NGD_LIVE_DEV_ONU && !c->nargs && !strcmp(c->verb, "gtctcg")) gtot_feed();
 	return r;
 }
 
@@ -192,7 +198,7 @@ static long cli_call(const struct ngd_live_cli *c)
  * main thread. It owns tcg_txt / tcg_len / tcg_t0 / tcg_t1 from a request byte until its
  * done byte; the main thread touches them only after reading that byte (the pipe's syscalls order the memory accesses).
  * No thread (clone refused) = tcont_grant null; the loop NEVER falls back to reading the file itself. */
-static char tcg_txt[4096];
+static char tcg_txt[NGD_TCG_FILE];               /* W1179: the driver's worst case 4,384 bytes no longer fits 4 KiB */
 static volatile long tcg_len;
 static volatile u64 tcg_t0, tcg_t1;
 static int tcg_req[2] = { -1, -1 }, tcg_done[2] = { -1, -1 };
@@ -672,6 +678,52 @@ static void peak_persist(void)
 	if (L.peak_changed) write_file(P_peak, render_peak, NULL, OMNG_STATUS_MODE);
 }
 
+/* ---- W1184 (TASKS #739 item 7): the GTC error counters since boot (ngd_live.h "the GTC error totals"). Fed by cli_call from
+ * the gtctcg replies the sampler reads anyway; rendered into the SLOW documents at the call; a moved total is persisted at once
+ * (one ~150-byte line on tmpfs — never on a line without errors after the first read) so a daemon restart of this boot goes on
+ * from it ---- */
+static struct ngd_gtot G;
+static char boot_id[48];
+
+static void render_gtot_state(struct ngd_live_out *o, const void *arg)
+{
+	char line[400];
+	u32 n = ngd_gtot_save(line, sizeof line, &G, boot_id);
+	(void)arg;
+	ngd_live_room(o, n + 1u);
+	sb_putn(&o->sb, line, n);
+}
+
+static void gtot_feed(void)
+{
+	if (ngd_gtot_feed(&G, clibuf, mono_ms()) && G.changed) write_file(P_gtot, render_gtot_state, NULL, OMNG_STATUS_MODE);
+}
+
+static void gtot_body_hook(struct ngd_live_out *o, const void *arg)
+{
+	(void)arg;
+	ngd_gtot_body(o, &G);
+}
+
+/* this boot's id (the restart memory's key): "" when unreadable */
+static void gtot_begin(ngd_live_logf log)
+{
+	static char gb[512];
+	long n = read_into(P_bootid, boot_id, sizeof boot_id);
+	u32 k = n > 0 ? (u32)n : 0u;
+	while (k && (boot_id[k - 1] == '\n' || boot_id[k - 1] == ' ')) k--;
+	boot_id[k] = 0;
+	for (u32 i = 0; i < k; i++)
+		if (!((boot_id[i] >= '0' && boot_id[i] <= '9') || (boot_id[i] >= 'a' && boot_id[i] <= 'f') || boot_id[i] == '-')) {
+			boot_id[0] = 0;                        /* not a boot id: unreadable */
+			break;
+		}
+	n = read_into(P_gtot, gb, sizeof gb);
+	if (n > 0 && ngd_gtot_restore(&G, gb, (u32)n, boot_id) && log)
+		log(LOG_INFO, "live: this boot's GTC error totals carried over (%u reads)", G.reads);
+	L.slow_gtot = gtot_body_hook;
+}
+
 /* live_now.json: the newest FAST sample (rpcd's status() reads its columns while a page polls, W890; the logger collects it).
  * W900 (TASKS #657 C1): the ONLY FAST file — the tail, the FAST ring, the SLOW JSONs and their index are the `live` method's */
 static void pub_now(void)
@@ -1058,6 +1110,7 @@ void ngd_live_begin(u64 now_ms, s32 pid, ngd_live_logf log)
 	L.slow_extra_arg = &SH;
 	L.slow_tcg = tcg_body_hook;
 	tcg_start();
+	gtot_begin(log);                                  /* W1184: before the baseline read below, which is the first count */
 	inv.start_uptime_s = (u32)(now_ms / 1000u);
 	rs = bin_open(now_ms);
 	if (rs > 0 && log) log(LOG_INFO, "live: SLOW history restored (%u samples, seq %u)", L.slow.n, L.slow.seq);

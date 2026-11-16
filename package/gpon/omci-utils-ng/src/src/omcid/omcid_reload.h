@@ -4,10 +4,11 @@
  * §4.1, §5 Step 2). PURE tier (host + mips): every driver call through omci_api_issue_fd, every other effect through a hook.
  *
  * THE PLAN (omcid_rl_plan): the configuration omcid APPLIED (its last resolve) is compared with a fresh resolve (UCI + the
- * U-Boot env through omcid_config.c), key by key, by EFFECT where omcid computes one (the template path and its transforms,
+ * U-Boot env through omcid_config.c), key by key, by EFFECT where omcid computes one (the template path — a base's own template by
+ * its text, W1230 — and its transforms,
  * the -o / -i / -g values, the log level and target, ME 7's download mode) and by value where omcid only re-registers for
  * the key (DESIGN §3.1 REREGISTER (c)/(d)). Three outcomes per key:
- *   LIVE        applied at once, nothing the OLT sees: uvlan / tvlan / mgmt_vlan (the local intent, TASKS #672), omci_log_level (omcid_dbg_level_set = the pipe's `dls`, 0..4; a
+ *   LIVE        applied at once, nothing the OLT sees: uvlan / tvlan / mgmt_vlan / mc_vlan (the local intent, TASKS #672, #740), omci_log_level (omcid_dbg_level_set = the pipe's `dls`, 0..4; a
  *               stored text that is not a level 0..4 — W855, omcid_log_level_parse — is answered REFUSED with its reason and
  *               the default level 3 is what runs, as at a start) and omci_log_to_console (the log target is reopened);
  *   REREGISTER  one in-process re-registration (below) for any number of them, its reasons named by key (never by value);

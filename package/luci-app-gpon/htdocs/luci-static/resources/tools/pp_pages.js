@@ -15,7 +15,18 @@
  *   chipBar(items, o)           -> { node, select(id) } a sticky row of section chips [{ id, label, icon }] that scrolls sideways on a phone;
  *                                                      a click scrolls to section #ppg-<id>; the chip of the section in view is marked
  *                                                      (aria-current) and scrolled into the bar's view
- *   section(o)                  -> node   a card: { id, icon, title, lead, rt: [ids] ("Open in Realtime"), body: [nodes] }
+ *   section(o)                  -> node   a card: { id, icon, title, lead, rt: [ids] ("Open in Realtime"), actions: [nodes] (at the
+ *                                                      header's right: "+ Add"), body: [nodes] }
+ *   split(main, aside, o)       -> node   two columns (aside sticky) while the container is at least 60em wide, else one column with
+ *                                                      the aside after main's child o.asideAfter (W1234; the ONT Profile page)
+ *   kvDiff(rows)                -> node   kv's table comparing two states: [ label, now, then, tip? ] — "now → then" + the word "changes"
+ *   itemCard(o) · itemList(o)   a removable card (header button opening its editor in place, labelled parts, a state chip, ×) and
+ *                                                      the list that owns "+ Add", focus on add / remove, the undo line, announcements
+ *                                                      (W1234, W1225 §3.3 / §3.11: the ONT Profile page's blocks)
+ *   folds(key, bar, sections)   -> { isFolded(id), onChange(fn) }   every section card gets a fold button in its header: a folded
+ *                                                      card shows its header only (and how many readings in it are out of range),
+ *                                                      its chip is dimmed (a click unfolds it), "Show all" ends the bar while one
+ *                                                      is folded; the set is remembered per browser (store(key))
  *   kv(rows)                    -> node   a static details table: [ label, value (text | node | null = '—'), tip? ]
  *   barList({ live, rows: [{ id, label, sub? }], empty? }) -> { node, update() }   live horizontal bars, widths relative to the largest
  *   dbmWindow({ live, id })     -> { node, update() }   a dBm reading on the ITU-T class B+ window (−28 … −8 dBm) with its zones
@@ -67,6 +78,20 @@ function injectStyle() {
 		'.ppg-sec-h h3 { display:flex; align-items:center; gap:.5em; margin:0; padding:0; font-size:1.25em; font-weight:650; line-height:1.3; flex:1 1 12em; ' +
 			'border:0; background:none }',
 		'.ppg-sec-h h3 .gpa-icon { color:var(--primary-color-high, #1976d2); flex:none }',
+		/* folds(): the button, the folded card, the out-of-range count, the dimmed chip, "Show all" */
+		'.ppg-fold { flex:none; display:inline-flex; align-items:center; justify-content:center; width:2em; height:2em; margin:0; padding:0; ' +
+		'border:1px solid var(--border-color-medium, rgba(0,0,0,.2)); border-radius:50%; background:transparent; color:inherit; cursor:pointer }',
+		'.ppg-fold::before { content:""; width:.45em; height:.45em; border-right:2px solid currentColor; border-bottom:2px solid currentColor; ' +
+		'transform:translateY(-.12em) rotate(45deg); transition:transform .15s }',
+		'.ppg-folded .ppg-fold::before { transform:translateX(-.1em) rotate(-45deg) }',
+		'.ppg-fold:focus-visible { outline:2px solid var(--primary-color-high, #1976d2); outline-offset:2px }',
+		'.ppg-sec.ppg-folded { padding-bottom:.7em }',
+		'.ppg-sec.ppg-folded > :not(.ppg-sec-h) { display:none !important }',
+		'.ppg-sec.ppg-folded > .ppg-sec-h { margin:0 }',
+		'.ppg-fold-alert { flex:none; font-size:13px; font-weight:600; padding:.15em .6em; border-radius:999px; ' +
+		'color:var(--pp-warn-text, var(--warn-color-high, #b45309)); border:1px solid currentColor }',
+		'.ppg-chip.ppg-chip-folded { opacity:.55; text-decoration:line-through; text-decoration-thickness:1px }',
+		'.ppg-chip.ppg-chip-all { font-weight:600 }',
 		'.ppg-rt { display:inline-flex; align-items:center; gap:.35em; font-size:12.5px; font-weight:600; text-decoration:none; white-space:nowrap; ' +
 			'padding:.3em .7em; border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); color:inherit }',
 		'.ppg-rt:hover { border-color:var(--primary-color-high, #1976d2) } .ppg-rt .gpa-icon { width:14px; height:14px }',
@@ -104,6 +129,47 @@ function injectStyle() {
 		'.ppg-tag.ok { color:var(--pp-ok-fg, var(--success-color-high, #2e7d32)); border-color:currentColor }',
 		'.ppg-tag.warn { color:var(--pp-warn-fg, #b45309); border-color:currentColor }',
 		'.ppg-tag.err { color:var(--pp-err-fg, var(--error-color-high, #c62828)); border-color:currentColor }',
+		/* W1234: a section header's actions, split(), kvDiff(), itemCard() / itemList() */
+		'.ppg-sec-acts { display:flex; flex-wrap:wrap; gap:.4em; align-items:center; margin-left:auto }',
+		'.ppg-split { container-type:inline-size; container-name:ppg-split }',
+		'.ppg-split-in { display:flex; flex-direction:column }',
+		'.ppg-split-main { display:contents } .ppg-split-main > [data-ppg-late] { order:2 } .ppg-split-aside { order:1; min-width:0 }',
+		'@container ppg-split (min-width: 60em) { .ppg-split-in { display:grid; grid-template-columns:minmax(0, 1fr) minmax(17em, 23em); ' +
+			'column-gap:1.4em; align-items:start } .ppg-split-main { display:block; min-width:0 } ' +
+			'.ppg-split-aside { position:sticky; top:4.2em; max-height:calc(100vh - 5em); overflow-y:auto; order:0 } }',
+		/* (footstrap's top-bar layout scrolls the document under its own sticky bar, as the section bar's rule above says) */
+		'@container ppg-split (min-width: 60em) { :root[data-layout="top"] .ppg-split-aside, :root[data-narrow] .ppg-split-aside { ' +
+			'top:calc(var(--fs-bar-live, var(--fs-bar-h, 0px)) + 4.2em); max-height:calc(100vh - var(--fs-bar-live, var(--fs-bar-h, 0px)) - 5em) } }',
+		'.ppg-kvd .ppg-was { text-decoration:line-through; text-decoration-thickness:1px }',
+		'.ppg-kvd .ppg-tag { margin-left:.2em }',
+		'.ppg-its { list-style:none; margin:.4em 0 0; padding:0; display:flex; flex-direction:column; gap:.55em }',
+		/* color: bootstrap gives every li its medium text colour (cascade.css `li`): a card is not list text */
+		'.ppg-its > li { margin:0; list-style:none; color:inherit }',
+		'.ppg-its-empty[hidden] { display:none }',
+		'.ppg-it { border:1px solid var(--border-color-medium, rgba(127,127,127,.3)); border-radius:12px; padding:.45em .6em .55em; min-width:0 }',
+		'.ppg-it-h { display:flex; align-items:center; gap:.4em .6em; flex-wrap:wrap }',
+		'.ppg-it-h > .ppg-it-head { flex:1 1 14em; display:flex; align-items:center; gap:.55em; min-width:0; min-height:2.75em; height:auto; ' +
+			'margin:0; padding:.25em .2em; text-align:left; cursor:pointer; color:inherit; font:inherit; line-height:1.3; ' +
+			'background:transparent; background-image:none; border:0; border-radius:8px; box-shadow:none; text-transform:none; letter-spacing:normal }',
+		'.ppg-it-h > .ppg-it-head[aria-disabled="true"] { cursor:default }',
+		'.ppg-it-h > .ppg-it-head:focus-visible, .ppg-it-h > .ppg-it-rm:focus-visible { outline:2px solid var(--primary-color-high, #1976d2); outline-offset:2px }',
+		'.ppg-it-head > .gpa-icon { color:var(--primary-color-high, #1976d2) }',
+		'.ppg-it-tt { display:flex; flex-direction:column; min-width:0 }',
+		'.ppg-it-title { font-weight:600; overflow-wrap:anywhere }',
+		'.ppg-it-tt > .ppg-it-code { font-size:90%; overflow-wrap:anywhere; background:none; padding:0; color:inherit }',
+		'.ppg-it-h > .ppg-it-rm { flex:none; display:inline-flex; align-items:center; justify-content:center; width:2.75em; height:2.75em; ' +
+			'margin:0; padding:0; border-radius:50%; cursor:pointer; color:inherit; background:transparent; background-image:none; box-shadow:none; ' +
+			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)) }',
+		'.ppg-it-parts { display:flex; flex-wrap:wrap; gap:.15em 1.2em; margin:.15em 0 0 .25em; font-size:92% }',
+		'.ppg-it-parts > div { display:flex; gap:.35em; min-width:0 } .ppg-it-parts dt { color:var(--pp-muted-fg, #5f6b7a); font-weight:normal }',
+		'.ppg-it-parts dd { margin:0; overflow-wrap:anywhere }',
+		'.ppg-it-ed { margin-top:.55em; padding-top:.6em; border-top:1px solid var(--border-color-low, rgba(127,127,127,.2)) }',
+		'.ppg-it-ed[hidden] { display:none }',
+		'.ppg-its-menu { display:flex; flex-wrap:wrap; gap:.45em; align-items:center; margin:.2em 0 .5em } .ppg-its-menu[hidden] { display:none }',
+		'.ppg-its-menu-l { font-weight:600 }',
+		'@keyframes ppg-it-in { from { opacity:0; transform:translateY(-4px) } to { opacity:1; transform:none } }',
+		'.ppg-it-in { animation:ppg-it-in .15s ease-out }',
+		'@media (prefers-reduced-motion: reduce) { .ppg-it-in { animation:none } }',
 		'@media (prefers-reduced-motion: reduce) { .ppg-pill.live i { animation:none } .ppg-bl-f, .ppg-dw-m, .ppg-stack span { transition:none } }',
 		'@media (max-width: 600px) { .ppg-sec { padding:.9em .8em .8em; border-radius:calc(var(--fs-radius-base, 12px) * 14 / 12) } .ppg-bl-r { grid-template-columns:minmax(0, 7em) minmax(0, 1fr) auto } ' +
 			'.ppg-kv td:first-child { width:46% } }'
@@ -265,7 +331,7 @@ function chipBar(items, o) {
 			best = clicked;                                 /* a chip clicked near the end: keep the one the reader asked for */
 		if (best) mark(best);
 	}
-	window.addEventListener('scroll', function() { if (!raf) raf = window.requestAnimationFrame(spy); }, { passive: true });
+	ppt.on(window, 'scroll', function() { if (!raf) raf = window.requestAnimationFrame(spy); }, { passive: true, node: bar });
 	window.setTimeout(spy, 0);
 	return { node: bar, select: function(id) { mark(id); }, current: function() { return current; }, spy: spy, chips: chips };
 }
@@ -276,10 +342,286 @@ function section(o) {
 	return E('section', { 'class': 'ppg-sec', 'id': 'ppg-' + o.id, 'aria-labelledby': 'ppg-' + o.id + '-h' }, [
 		E('div', { 'class': 'ppg-sec-h' }, [
 			E('h3', { 'id': 'ppg-' + o.id + '-h' }, [ o.icon ? gpon.icon(o.icon, 22) : '', o.title ]),
-			(o.rt && o.rt.length) ? realtimeLink(o.rt) : ''
+			(o.rt && o.rt.length) ? realtimeLink(o.rt) : '',
+			(o.actions && o.actions.length) ? E('div', { 'class': 'ppg-sec-acts' }, o.actions) : ''
 		]),
 		o.lead ? E('p', { 'class': 'ppg-lead' }, [ o.lead ]) : ''
 	].concat(o.body || []));
+}
+
+/* ---------------------------------------------------------------- two columns, a details table that compares (W1234)
+ * split(main, aside, { asideAfter }): main = [nodes], aside = node. Two columns with the aside sticky while the CONTAINER is at
+ * least 60em wide (a container query: footstrap's side menu changes the room, so the window's width is not the measure — and a
+ * container query takes no variable, so the width is this one); one column under it, the aside placed after main's child
+ * `asideAfter` (a node of main; default: after the first) */
+function split(main, aside, o) {
+	injectStyle();
+	o = o || {};
+	const kids = (main || []).filter(function(x) { return x; });
+	const at = (o.asideAfter && kids.indexOf(o.asideAfter) >= 0) ? kids.indexOf(o.asideAfter) : 0;
+	kids.forEach(function(k, i) { if (i > at && k.setAttribute) k.setAttribute('data-ppg-late', ''); });
+	return E('div', { 'class': 'ppg-split' }, [ E('div', { 'class': 'ppg-split-in' }, [
+		E('div', { 'class': 'ppg-split-main' }, kids), E('div', { 'class': 'ppg-split-aside' }, [ aside ]) ]) ]);
+}
+
+/* kvDiff(rows): kv's table with a value that changes — rows [ label, now, then, tip ]: equal (or no `then`) = the value; else
+ * "now → then" and a mark that is a word ("changes"), never colour alone */
+function kvDiff(rows) {
+	injectStyle();
+	const txt = function(v) { return (v == null || v === '') ? '—' : v; };
+	return E('table', { 'class': 'ppg-kv ppg-kvd' }, rows.filter(function(r) { return r; }).map(function(r) {
+		const now = r[1], then = (r.length > 2) ? r[2] : r[1];
+		const same = (then === undefined) || String(now == null ? '' : (now.textContent != null ? now.textContent : now)) ===
+			String(then == null ? '' : (then.textContent != null ? then.textContent : then));
+		return E('tr', { 'data-changed': same ? null : 'true' }, [
+			E('td', {}, [ r[0], r[3] ? ' ' : '', r[3] ? gpon.tipBadge(r[3]) : '' ]),
+			E('td', {}, same ? [ txt(now) ] : [ E('span', { 'class': 'ppg-was' }, [ txt(now) ]), ' → ', E('strong', {}, [ txt(then) ]), ' ',
+				E('span', { 'class': 'ppg-tag warn' }, [ _('changes') ]) ])
+		]);
+	}));
+}
+
+/* ---------------------------------------------------------------- removable cards and their list (W1234, W1225 §3.3 / §3.11)
+ * itemCard({ kind, icon, title, parts, code, state, locked, onRemove, editor, open }) -> { node, setState(state), setFace(o), open(),
+ *   close(), focus() }: one item — a header button (title, the code line; aria-expanded) that opens its editor in place, labelled
+ *   parts [[label, value]], a state chip ({ st: ok|warn|err|info|wait, text } — a word with an icon) and × (named "Remove: title
+ *   code"). editor(card) -> node, built when first opened; locked: no editor and a lock icon (× stays: taking a value away is
+ *   always possible); noRemove: no ×
+ * itemList({ label, add: { label, kinds: [{ id, label }] | () => [...], onAdd(id) }, empty }) -> { node, addButton, add(card, focus,
+ *   before), remove(card, text, onUndo, stay), cards(), clear(), menu(on) }: the list of a group — "+ Add" (addButton: the section's
+ *   header slot) opens the group's kinds as buttons (one kind: that card at once; a kind that exists once is the caller's to leave
+ *   out); add() puts the card before `before` (else last) and, with focus, opens it and puts focus on its first field; remove()
+ *   takes the card out at once, leaves gpon.undoLine(text) where it stood for 8 s and puts focus on the next card, else on "+ Add"
+ *   (stay: the focus stays where it is — another control removed it); both are announced (gpon.announce). A 150 ms opacity
+ *   transition on add, none under prefers-reduced-motion
+ * ⚠ LIMITATIONS: the list does not sort — its caller adds cards where they belong (the ONT Profile page sorts by the data);
+ *   an undo line outlives a re-render of the list only if the caller keeps the list. */
+let itemSeq = 0;
+
+function itemCard(o) {
+	injectStyle();
+	o = o || {};
+	const uid = 'ppg-it' + (++itemSeq);
+	const title = E('span', { 'class': 'ppg-it-title' });
+	const code = E('code', { 'class': 'ppg-it-code' });
+	const chip = E('span', { 'class': 'ppg-it-state' });
+	const parts = E('dl', { 'class': 'ppg-it-parts' });
+	const body = E('div', { 'class': 'ppg-it-ed', 'id': uid + '-ed', 'hidden': '' });
+	let built = false, face = {};
+	const head = E('button', { 'type': 'button', 'class': 'ppg-it-head', 'aria-expanded': 'false', 'aria-controls': uid + '-ed' },
+		[ o.icon ? gpon.icon(o.locked ? 'lock' : o.icon, 18) : '', E('span', { 'class': 'ppg-it-tt' }, [ title, code ]) ]);
+	const rm = E('button', { 'type': 'button', 'class': 'ppg-it-rm' }, [ gpon.icon('cross', 16) ]);
+	const node = E('li', { 'class': 'ppg-it' + (o.locked ? ' ppg-it-locked' : ''), 'data-kind': o.kind || null },
+		[ E('div', { 'class': 'ppg-it-h' }, [ head, chip, o.noRemove ? '' : rm ]), parts, body ]);
+	const card = { node: node, head: head };
+	const setState = function(st) {
+		L.dom.content(chip, (st && st.text) ? [ gpon.chip(st.st || 'info', st.icon || null, st.text) ] : []);
+	};
+	const setFace = function(f) {
+		face = Object.assign(face, f || {});
+		title.textContent = face.title == null ? '' : String(face.title);
+		code.textContent = face.code == null ? '' : String(face.code);
+		code.style.display = (face.code == null || face.code === '') ? 'none' : '';
+		L.dom.content(parts, (face.parts || []).filter(function(p) { return p && p[1] != null && p[1] !== ''; }).map(function(p) {
+			return E('div', {}, [ E('dt', {}, [ p[0] ]), E('dd', {}, [ p[1] ]) ]);
+		}));
+		rm.setAttribute('aria-label', _('Remove: %s').format([ face.title, face.code ].filter(function(x) { return x; }).join(' ')));
+		rm.setAttribute('title', rm.getAttribute('aria-label'));
+	};
+	const open = function() {
+		if (o.locked || !o.editor)
+			return;
+		if (!built) {
+			built = true;
+			L.dom.content(body, [ o.editor(card) ]);
+		}
+		body.hidden = false;
+		head.setAttribute('aria-expanded', 'true');
+	};
+	const close = function() {
+		body.hidden = true;
+		head.setAttribute('aria-expanded', 'false');
+	};
+	head.addEventListener('click', function() { if (body.hidden) open(); else close(); });
+	if (o.locked || !o.editor)
+		head.setAttribute('aria-disabled', 'true');
+	rm.addEventListener('click', function() { if (o.onRemove) o.onRemove(card); });
+	card.setState = setState;
+	card.setFace = setFace;
+	card.open = open;
+	card.close = close;
+	card.focus = function() {
+		const f = body.hidden ? null : body.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea');
+		(f || head).focus();
+	};
+	setFace({ title: o.title, code: o.code, parts: o.parts });
+	setState(o.state);
+	if (o.open)
+		open();
+	return card;
+}
+
+function itemList(o) {
+	injectStyle();
+	o = o || {};
+	const list = E('ul', { 'class': 'ppg-its', 'aria-label': o.label || '' });
+	const empty = o.empty ? E('p', { 'class': 'ppg-empty ppg-its-empty' }, [ o.empty ]) : null;
+	const menu = E('div', { 'class': 'ppg-its-menu', 'hidden': '' });
+	const node = E('div', { 'class': 'ppg-itl' }, [ menu, list, empty || '' ]);
+	const cards = [];
+	const motion = function(el, on) {
+		if (ppt.reducedMotion())
+			return;
+		el.classList.add(on ? 'ppg-it-in' : 'ppg-it-out');
+		window.setTimeout(function() { el.classList.remove('ppg-it-in'); }, 170);
+	};
+	const sync = function() { if (empty) empty.hidden = cards.length > 0; };
+	let addButton = null;
+	const showMenu = function(on) {
+		const kinds = (o.add && typeof o.add.kinds === 'function') ? o.add.kinds() : ((o.add && o.add.kinds) || []);
+		if (on && kinds.length === 1 && o.add.onAdd) {    /* one kind: no menu, the card itself */
+			menu.hidden = true;
+			o.add.onAdd(kinds[0].id);
+			return;
+		}
+		L.dom.content(menu, on ? [ E('span', { 'class': 'ppg-its-menu-l' }, [ _('Add:') ]) ].concat(kinds.map(function(k) {
+			return E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral ppg-its-kind', 'click': function() {
+				showMenu(false);
+				if (o.add.onAdd) o.add.onAdd(k.id);
+			} }, [ gpon.icon('plus', 16), k.label ]);
+		})).concat([ E('button', { 'type': 'button', 'class': 'btn cbi-button ppg-its-kind', 'click': function() { showMenu(false); if (addButton) addButton.focus(); } },
+			[ _('Cancel') ]) ]) : []);
+		menu.hidden = !on;
+		if (addButton)
+			addButton.setAttribute('aria-expanded', on ? 'true' : 'false');
+		if (on) {
+			const b = menu.querySelector('button');
+			if (b) b.focus();
+		}
+	};
+	if (o.add) {
+		addButton = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-add gpa-btn ppg-its-add', 'aria-expanded': 'false',
+			'click': function() { showMenu(menu.hidden); } }, [ gpon.icon('plus', 16), o.add.label || _('Add') ]);
+	}
+	const api = {
+		node: node, addButton: addButton, menu: showMenu,
+		cards: function() { return cards.slice(); },
+		add: function(card, focus, before) {
+			const i = before ? cards.indexOf(before) : -1;
+			if (i >= 0) {
+				list.insertBefore(card.node, before.node);
+				cards.splice(i, 0, card);
+			}
+			else {
+				list.appendChild(card.node);
+				cards.push(card);
+			}
+			sync();
+			if (focus) {
+				motion(card.node, true);
+				card.open();
+				card.focus();
+				gpon.announce(_('Added: %s').format(card.node.querySelector('.ppg-it-tt').textContent));
+			}
+			return card;
+		},
+		remove: function(card, text, onUndo, stay) {
+			const i = cards.indexOf(card);
+			if (i < 0)
+				return;
+			const next = cards[i + 1] || null;
+			cards.splice(i, 1);
+			let li = null;
+			const u = gpon.undoLine(_('Removed: %s').format(text || ''), function() {
+				if (li) li.remove();
+				if (onUndo) onUndo();
+			});
+			li = E('li', { 'class': 'ppg-it-undo' }, [ u.node ]);
+			list.insertBefore(li, card.node);
+			card.node.remove();
+			window.setTimeout(function() { if (li && !li.firstChild) li.remove(); }, 8100);
+			sync();
+			if (!stay)                         /* (stay: the removal came from another control, which keeps the focus) */
+				(next ? next.head : (addButton || u.button)).focus();
+			gpon.announce(_('Removed: %s').format(text || '') + ' ' + _('Undo is available for a few seconds.'));
+			return u;
+		},
+		clear: function() {
+			cards.splice(0, cards.length);
+			L.dom.content(list, []);
+			sync();
+		}
+	};
+	sync();
+	return api;
+}
+
+/* folds(key, bar, sections): the reader hides the sections he does not follow (the user, 2026-11-11). Each card's header gets
+ * a fold button; the folded set is store(key) — a per-browser convenience, so it starts empty wherever storage is refused. A
+ * folded card keeps its header and says how many readings in it are out of range (its tiles' ppw-warn / ppw-err: health is
+ * never hidden by a fold). bar = chipBar()'s result or null. */
+function folds(key, bar, sections) {
+	injectStyle();
+	const byId = {}, listeners = [];
+	let folded = {};
+	(store(key) || []).forEach(function(id) { if (typeof id === 'string') folded[id] = true; });
+	const all = bar ? E('button', { 'type': 'button', 'class': 'ppg-chip ppg-chip-all', 'hidden': '' }, [ _('Show all') ]) : null;
+	function save() { store(key, Object.keys(folded).filter(function(k) { return folded[k]; })); }
+	function alerts(sec) {
+		if (!folded[sec.id]) { sec.alert.hidden = true; return; }
+		const n = sec.node.querySelectorAll('.ppw-warn, .ppw-err').length;
+		sec.alert.hidden = !n;
+		sec.alert.textContent = n ? _('Out of range: %d').format(n) : '';
+	}
+	function apply(id) {
+		const sec = byId[id], f = !!folded[id];
+		if (!sec) return;
+		sec.node.classList.toggle('ppg-folded', f);
+		sec.btn.setAttribute('aria-expanded', f ? 'false' : 'true');
+		sec.btn.setAttribute('title', f ? _('Show this section') : _('Hide this section'));
+		sec.btn.setAttribute('aria-label', (f ? _('Show this section') : _('Hide this section')) + ': ' + sec.title);
+		if (bar && bar.chips && bar.chips[id])
+			bar.chips[id].classList.toggle('ppg-chip-folded', f);
+		alerts(sec);
+	}
+	function set(id, f) {
+		if (!!folded[id] === f) return;
+		folded[id] = f;
+		apply(id);
+		save();
+		if (all) all.hidden = !Object.keys(folded).some(function(k) { return folded[k]; });
+		listeners.forEach(function(fn) { fn(id, f); });
+	}
+	sections.forEach(function(node) {
+		const id = (node.id || '').replace(/^ppg-/, ''), h = node.querySelector('.ppg-sec-h');
+		if (!id || !h) return;
+		const t = node.querySelector('.ppg-sec-h h3');
+		const btn = E('button', { 'type': 'button', 'class': 'ppg-fold', 'aria-controls': node.id });
+		const alert = E('span', { 'class': 'ppg-fold-alert', 'hidden': '' });
+		h.appendChild(alert);
+		h.appendChild(btn);
+		byId[id] = { id: id, node: node, btn: btn, alert: alert, title: t ? t.textContent : id };
+		btn.addEventListener('click', function() { set(id, !folded[id]); });
+		apply(id);
+	});
+	if (bar && bar.chips)
+		Object.keys(bar.chips).forEach(function(id) {
+			bar.chips[id].addEventListener('click', function() { if (folded[id]) set(id, false); });
+		});
+	if (all) {
+		all.hidden = !Object.keys(folded).some(function(k) { return folded[k] && byId[k]; });
+		all.addEventListener('click', function() { Object.keys(byId).forEach(function(id) { set(id, false); }); });
+		bar.node.appendChild(all);
+	}
+	/* the out-of-range count follows the tiles while a card is folded (the tiles keep painting: one request per tick either way) */
+	const tick = window.setInterval(function() {
+		if (sections.length && !sections[0].isConnected) { window.clearInterval(tick); return; }   /* the page was left (an SPA theme) */
+		Object.keys(byId).forEach(function(id) { if (folded[id]) alerts(byId[id]); });
+	}, 2000);
+	return {
+		isFolded: function(id) { return !!folded[id]; },
+		onChange: function(fn) { listeners.push(fn); }
+	};
 }
 
 function kv(rows) {
@@ -390,7 +732,12 @@ return baseclass.extend({
 	livePill: livePill,
 	chipBar: chipBar,
 	section: section,
+	folds: folds,
 	kv: kv,
+	kvDiff: kvDiff,
+	split: split,
+	itemCard: itemCard,
+	itemList: itemList,
 	box: box,
 	barList: barList,
 	dbmWindow: dbmWindow,

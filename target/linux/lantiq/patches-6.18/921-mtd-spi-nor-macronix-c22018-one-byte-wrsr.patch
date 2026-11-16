@@ -26,10 +26,11 @@ status byte, MX25L12836E p. 18; MX25L12835F p. 34, MX25L12833F p. 33, MX25L12872
 MX25L12873F p. 34, MX25L12845G p. 36: "at the 8 bits or 16 bits data
 boundary"). So clear SNOR_F_HAS_16BIT_SR for this entry in a late_init
 fixup: spi_nor_write_sr_and_check() takes spi_nor_write_sr1_and_check(),
-one byte, RDSR 05h to check, no 35h. Nothing else changes: the entry has
-no quad read, so spi_nor_quad_enable() never runs, and the BP write path
-runs only when the protection bits must change (they are 0 from the
-factory, MX25L12845G p. 33). Upstream master reaches the same for the
+one byte, RDSR 05h to check, no 35h. Nothing else changes. The BP write
+path runs only when the protection bits must change (they are 0 from the
+factory, MX25L12845G p. 33); the other status write, the quad enable, runs
+only on a part whose SFDP grants quad reads (patch 922) and is one byte
+by itself (spi_nor_sr1_bit6_quad_enable()). Upstream master reaches the same for the
 F/G parts through SFDP (90a8ed3c63b9 parses it for every part; BFPT QER
 "SR1 bit 6" drops the SR2 opcodes), not for the 05D / E parts, whose
 SFDP (if any) has no QER.

@@ -38,7 +38,8 @@ OMNG_INC     := -Isrc/common -Isrc/pipes -Isrc/config_onu -Isrc/monitor -Isrc/sf
 # disassembly + relocations + every section, because no file here reads a per-applet -D switch: CONFIG_ONU_MTD_WRITE acts
 # in co_sys.h's includers only).
 OMNG_GOI_ENGINE := src/optic/optic_cal.c src/goi_decode/gd_core.c src/goi_decode/gd_fields.c \
-                   src/config_onu/co_goi.c src/config_onu/co_inflate.c src/config_onu/co_pure.c
+                   src/config_onu/co_goi.c src/config_onu/co_inflate.c src/config_onu/co_pure.c \
+                   src/common/omng_board.c src/common/omng_board_sys.c
 # the flash readers (W852, the r660 integration): slot_inspect and slot_verify read a slot through ONE copy of slot_inspect's
 # decoders (uImage, squashfs, EROFS, the package list, xz/LZMA); flash_health, flash_test and slot_verify read the flash part's
 # debugfs door through ONE copy of flash_health's parser; flash_test and slot_verify map the slots through ONE copy of
@@ -60,10 +61,10 @@ OMNG_FLASH_READERS := $(addprefix src/slot_inspect/,si_core.c si_sqfs.c si_erofs
 #  link kept 0 bytes of it)
 # (TASKS #647, W870: omng linked no rules engine since; TASKS #672, W975: the engine, the recipe executor and their front ends
 #  omci_rules / vlan_injector are deleted — rules_parse.c, kept here for vlan_injector's --replace name check, went with them)
-OMNG_SHARED  := src/common/gpon_keys.c src/common/omng_intent.c src/common/omng_status.c src/common/omng_reboot.c src/common/omng_line.c src/common/omng_env.c src/common/omng_unitsnap.c src/common/omng_cmdline.c src/pipes/pipe_client.c src/pipes/pipe_cli.c src/pipes/omci_cli_call.c src/sfp_i2c/sfp_img.c \
+OMNG_SHARED  := src/common/gpon_keys.c src/common/omng_prof_rows.c src/common/omng_draft.c src/common/omng_intent.c src/common/omng_status.c src/common/omng_reboot.c src/common/omng_line.c src/common/omng_env.c src/common/omng_unitsnap.c src/common/omng_cmdline.c src/pipes/pipe_client.c src/pipes/pipe_cli.c src/pipes/omci_cli_call.c src/sfp_i2c/sfp_img.c \
                 src/common/omng_ubus.c src/common/omng_fwzone.c src/common/omng_fwzone_sys.c \
                 src/top/top_core.c \
-                $(OMNG_GOI_ENGINE) $(OMNG_FLASH_READERS) $(OMNG_SEALED_TO_SHARED) $(SFP_OMNG_SHARED)
+                $(OMNG_GOI_ENGINE) $(OMNG_FLASH_READERS) $(OMNG_SEALED_TO_SHARED) $(SFP_OMNG_SHARED) $(SID_OMNG_SHARED)
 # per-file flags of a shared module, OMNG_SH_FL_<basename> (TASKS #663, W938: the sfp_i2c files, src/sfp_i2c/tool.mk) — a switch
 # that is the SAME for every applet linking the file; a switch that differs per applet still means a sealed copy (sealed_check.py)
 
@@ -201,6 +202,13 @@ OMNG_APPLETS              += ngd_guard
 # omng_unitsnap.c (the flash fingerprint) are OMNG_SHARED
 OMNG_APPLETS              += agent
 OMNG_INC                  += -Isrc/agent
+
+# TASKS #734 (W1189 §1.7 / §1.8, W1199): `omng profile`, the owner's ONT profile out of one module and into another — export
+# (omcid's ubus profile_export + the credential scan), import (--plan / --install-only / the trial through agent.uc), list,
+# remove (src/profile/tool.mk: OMNG_SRC_profile). No symlink: rpcd luci.gpon and agent.uc run `/usr/sbin/omng profile …`.
+# gpon_keys.c, omng_prof_rows.c (the row grammar), omng_status.c and omng_ubus.c are OMNG_SHARED
+OMNG_APPLETS              += profile
+OMNG_INC                  += -Isrc/profile
 
 # every applet has its list (W917: a list its tool.mk lost, or one read after this file, would link an EMPTY applet)
 $(foreach a,$(OMNG_APPLETS),$(if $(strip $(OMNG_SRC_$(a))),,$(error src/omng/tool.mk: applet '$(a)' has no OMNG_SRC_$(a) - define it in its own tool.mk)))

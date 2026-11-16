@@ -1,7 +1,7 @@
 From: MA5671A port <pedroteixeira@metric4.io>
 Subject: [PATCH] gpio: falcon: pins whose edge capture their owner acks; a pin's owner may route its bank's interrupt
 
-WHAT. Three changes to our own forward-port (103, 106):
+WHAT. Four changes to our own forward-port (103, 106):
 
  1. falcon_gpio_irq_set_owner_ack(irq, on): for a requested child IRQ, the cascade dispatches the pin WITHOUT acking
     its edge capture (IRNCR); its owner acks it at the source. Cleared when the IRQ is freed.
@@ -10,6 +10,9 @@ WHAT. Three changes to our own forward-port (103, 106):
     ICU of that CPU delivers it); for cpu != 0 the bank is then RESERVED for that pin — another pin's request is refused
     (-EBUSY, logged) because every other GPIO handler on this board belongs to a driver that runs on CPU0 (the GPON
     island) — and freeing the pin routes the cascade back to CPU0.
+ 4. With an owner-acked pin on the bank, a cascade interrupt that finds NO capture pending at all returns IRQ_HANDLED,
+    not IRQ_NONE (TASKS #761, W1239): the owner served and acked its edge between the ICU dispatch and the handler's
+    IRNCR read. Pending foreign pins still return IRQ_NONE.
 
 WHY (TASKS #535, W707). On an SMP kernel the SFP EEPROM engine (a program on thread context 2, mod_sfp_i2c) shares its
 VPE with a Linux CPU, so GPIO1 pin 7's interrupt (an I2C START from the host) both wakes the engine from WAIT and enters
@@ -19,6 +22,11 @@ seen it, and mod_sfp_i2c's handler masks/unmasks the pin by the engine's publish
 The engine is bound to the VPE whose ICU the cascade is enabled on; mod_sfp_i2c routes GPIO1 to CPU1 (the engine shares VPE1
 with CPU1, away from CPU0's GPON interrupts — W707 §3), and moving the cascade from /proc/irq would silently stop its wakes,
 hence NOBALANCING.
+Change 4 (TASKS #761, W1239): the engine acks a capture as soon as it has served the edge, Linux's dispatch reads the ICU
+first and IRNCR later; an ack landing between the two left the handler with nothing pending, and IRQ_NONE counts towards
+the core's spurious detector (kernel/irq/spurious.c: 99,900 unhandled in 100,000 disable the line) — a disabled cascade
+would leave the engine without wakes for good. Measured on the bench spare: 72 such interrupts in 5,000 software-triggered
+edges with CPU1 under an IPI load, 1 in 5,000 idle (engine of W1239, which holds an idle-bus edge 30 us).
 
 --- a/drivers/gpio/gpio-falcon.c
 +++ b/drivers/gpio/gpio-falcon.c
@@ -97,7 +105,27 @@ hence NOBALANCING.
  
  	gpiochip_relres_irq(gc, hwirq);
  }
-@@ -279,13 +310,101 @@
+@@ -270,6 +301,19 @@
+ 	int off;
+ 
+ 	if (!mine) {
++		/*
++		 * Nothing of ours pending. With a pin whose capture its OWNER acks
++		 * (falcon_gpio_irq_set_owner_ack()) that is expected: the owner --
++		 * the SFP EEPROM engine on a hardware thread, GPIO1 pin 7 -- may
++		 * serve and ack its edge between the ICU dispatch that brought us
++		 * here and the IRNCR read above.  That interrupt was handled, by
++		 * its owner; IRQ_NONE would feed the spurious-IRQ detector, which
++		 * disables the line after 99,900 such in 100,000 -- and with it
++		 * every later wake of that thread.  Foreign pins still pending
++		 * keep IRQ_NONE.
++		 */
++		if (!irncr && READ_ONCE(p->irq_owner_ack))
++			return IRQ_HANDLED;
+ 		if (irncr && !p->foreign_warned) {
+ 			p->foreign_warned = true;
+ 			dev_warn(p->gpio_chip.parent,
+@@ -279,13 +323,101 @@
  		return IRQ_NONE;
  	}
  
@@ -200,7 +228,7 @@ hence NOBALANCING.
  static int falcon_gpio_probe(struct platform_device *pdev)
  {
  	struct device *dev = &pdev->dev;
-@@ -354,8 +473,17 @@
+@@ -354,8 +486,17 @@
  	if (virq > 0) {
  		raw_spin_lock_init(&p->irq_lock);
  		p->cascade_irq = virq;

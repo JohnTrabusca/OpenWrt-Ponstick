@@ -17,7 +17,7 @@ What a fibre-less unit can show (the rest needs an OLT — see IMPL_STATUS_HUB.m
   · --inject (OPTIONAL, the orchestrator's call): `onu onudea` puts synthetic elements in EVERY subscribed FIFO — an
     id-15 element (no other consumer known) and three upstream PLOAM Password elements carrying a planted canary.
     ⚠ omcid gets them too if its mask has bit 2 (not measured: omcid's ELF has no section headers). The check: the
-    Password entries are redacted and the canary is in no file under the chroot and in no syslog line.
+    Password entries are marked secret and the canary is in no file under the chroot and in no syslog line.
   · --long: also wait (up to 16 min) for a 15-minute interval_end entry.
 
   events_bench.py --host 192.168.1.10 [--inject] [--long] [--ssh-opt ...]     rc 0 pass · 1 a check failed · 2 broken
@@ -157,7 +157,7 @@ def main():
     if a.inject:
         red = [e for e in s1["ploam"] if e["dir"] == "us" and e["id"] == 2]
         check("injected id 15 counted", s1["onu"]["by_id"][15] >= 1 and "INJECT15_FAILED" not in out, s1["onu"]["by_id"])
-        check("injected Password redacted", red and red[0]["redacted"] and red[0]["onu_id"] is None and
+        check("injected Password marked secret", red and red[0]["secret"] and red[0]["onu_id"] is None and
               red[0]["info"] == "" and "INJECT2_FAILED" not in out, red)
         leak = part("==LEAK==", "==LOG==").split()
         check("canary in no file and no syslog line", leak == ["0"], leak)

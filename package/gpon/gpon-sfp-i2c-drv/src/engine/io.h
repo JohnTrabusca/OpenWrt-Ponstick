@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * io.h — the engine's only contact with hardware, in two builds:
- * ⭐ ONLY GPIO1's ATOMIC registers (IN read; IRNCR / IRNENSET / OUTSET / OUTCLR / DIRSET / DIRCLR are write-one-to-act on a
- *   single bit): Linux owns the bank's other pins and read-modify-writes EXINTCR0 / IRNCFG / the ICU, so a RMW from the engine
+ * ⭐ ONLY GPIO1's ATOMIC registers (IN and IRNCR read; IRNCR / IRNENSET / OUTSET / OUTCLR / DIRSET / DIRCLR are write-one-to-act
+ *   on a single bit): Linux owns the bank's other pins and read-modify-writes EXINTCR0 / IRNCFG / the ICU, so a RMW from the engine
  *   could race it. mod_sfp_i2c sets the edge, the ICU enable and VPE1's Status before it starts the engine.
+ *   IRNCR is READ, never read-modify-written (SFP-TC-OWN, W1239): bit 7 set = an SDA fall latched since the last ack — the
+ *   cascade reads it the same way (kernel patch 106/107). It latches only while the pin is armed (IRNEN set): measured, W1239.
  *   target (default): GPIO1 at KSEG1, the VPE's Count, WAIT — sfp_i2c_tc.bin on TC2
  *   host (-DSFP_TC_HOST): every access goes to test/sim.c's simulated bus and clock (the engine's logic, tested off-target)
  */
@@ -28,6 +30,7 @@ typedef unsigned int u32;
 #define REGION_ADDR	0x9F200200u			/* drv_sfp_i2c.h SFP_I2C_SLAVE_BASE (KSEG0) */
 
 static inline u32 gin(void) { return GPIO1[G_IN / 4]; }
+static inline u32 gcap(void) { return GPIO1[G_IRNCR / 4]; }
 static inline void gw(u32 off, u32 v) { GPIO1[off / 4] = v; }
 static inline u32 now(void)
 {
@@ -40,6 +43,7 @@ static inline void park(void) { __asm__ __volatile__("wait" ::: "memory"); }
 static inline void sync_mem(void) { __asm__ __volatile__("sync" ::: "memory"); }
 #else
 u32 gin(void);
+u32 gcap(void);
 void gw(u32 off, u32 v);
 u32 now(void);
 void park(void);

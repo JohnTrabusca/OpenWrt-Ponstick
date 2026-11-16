@@ -71,6 +71,8 @@ bool sfp_br_unapply(u8 *img);
 /* SFP-WP (TASKS #624): sfp_eeprom.default.write_protect -> 1 / 0 (an invalid value logged, read as 0); the SDK set into one
  * minor's wp[] (0 or the failing ioctl's rc) */
 int sfp_wp_config(bool to_stderr);
+/* W1244 (SFP-A0-SRC): sfp_eeprom.default.a0_source applied at once on the monitor's reload (SIGHUP); the A0h address left, -1 unread */
+int sfp_a0_source_live(void);
 int sfp_wp_apply_sdk(int minor);
 
 /* -t / the daemon's Realtime Values (sfp_dev.c) */

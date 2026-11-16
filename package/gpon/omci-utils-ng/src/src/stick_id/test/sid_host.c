@@ -3,6 +3,12 @@
  *
  *   sid_host --root DIR [--uboot FILE] [--env-text FILE] [--json]     the applet's inputs as stick_id.c reads them under
  *            --root (the env only as text): the same document / summary, cost fields aside
+ *   sid_host ... --uboot-sha HEX                                        W1183: the partition's sha256 AS GIVEN (64 hex) instead
+ *            of the file's — a board whose U-Boot bytes are not in the tree (the G-010S-A's: a tester's private dump), its
+ *            release banner still read from --uboot's bytes. The verdict logic is what is tested; the applet never takes it
+ *   sid_host ... --chipless                                             W1244: sid_chipless_model's answer on the inputs (the
+ *            model, or "-") instead of the document — what sfp_i2c refuses sfp_eeprom.default.a0_source 'chip' on; and on a
+ *            second line sid_chip_model's (what it refuses 'emulated' on)
  *   sid_host --fuzz N --root DIR [--uboot FILE] --env-text FILE         N rounds of byte mutations of every text input
  *            (env, cmdline, record, sfp_i2c.json, model); each round renders both outputs (the sanitizers abort on a memory
  *            error); prints "fuzz ok N"
@@ -32,7 +38,12 @@ static struct ui g_u;
 static struct sid_kv g_kv[SID_MAX_ENV];
 static char g_rel[64];
 
-static void load(struct sid_in *in, const char *root, const char *uboot, const char *envf, char **bufs)
+static int hexval(char c)
+{
+	return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+static void load(struct sid_in *in, const char *root, const char *uboot, const char *envf, char **bufs, const char *sha)
 {
 	memset(in, 0, sizeof *in);
 	u32 n = 0;
@@ -44,6 +55,8 @@ static void load(struct sid_in *in, const char *root, const char *uboot, const c
 		in->uboot_read = true;
 		in->uboot_bytes = n;
 		memcpy(in->uboot_sha256, g_u.d_whole.sha256, 32);
+		for (u32 i = 0; sha && i < 32; i++)
+			in->uboot_sha256[i] = (u8)(hexval(sha[2 * i]) << 4 | hexval(sha[2 * i + 1]));
 		if (g_u.nbanners && g_u.banners[0].release.len && g_u.banners[0].release.len < sizeof g_rel) {
 			memcpy(g_rel, ub + g_u.banners[0].release.off, g_u.banners[0].release.len);
 			g_rel[g_u.banners[0].release.len] = 0;
@@ -89,14 +102,20 @@ static void mutate(char *b, u32 n, unsigned *seed)
 
 int main(int argc, char **argv)
 {
-	const char *root = "", *uboot = "/nonexistent", *envf = NULL;
-	bool json = false;
+	const char *root = "", *uboot = "/nonexistent", *envf = NULL, *sha = NULL;
+	bool json = false, chipless = false;
 	long fuzz = -1;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--root") && i + 1 < argc) root = argv[++i];
 		else if (!strcmp(argv[i], "--uboot") && i + 1 < argc) uboot = argv[++i];
 		else if (!strcmp(argv[i], "--env-text") && i + 1 < argc) envf = argv[++i];
-		else if (!strcmp(argv[i], "--json")) json = true;
+		else if (!strcmp(argv[i], "--uboot-sha") && i + 1 < argc) {
+			sha = argv[++i];
+			bool ok = strlen(sha) == 64;
+			for (u32 k = 0; ok && k < 64; k++) ok = hexval(sha[k]) >= 0;
+			if (!ok) { fprintf(stderr, "sid_host: --uboot-sha needs 64 lowercase hex\n"); return 2; }
+		} else if (!strcmp(argv[i], "--json")) json = true;
+		else if (!strcmp(argv[i], "--chipless")) chipless = true;
 		else if (!strcmp(argv[i], "--fuzz") && i + 1 < argc) fuzz = atol(argv[++i]);
 		else { fprintf(stderr, "sid_host: bad argument %s\n", argv[i]); return 2; }
 	}
@@ -104,10 +123,15 @@ int main(int argc, char **argv)
 	static struct sid_out o;
 	static char out[SID_JSON_CAP];
 	char *bufs[7] = { 0 };
-	load(&in, root, uboot, envf, bufs);
+	load(&in, root, uboot, envf, bufs, sha);
 	struct sid_cost c = { 0, 1, 0, 0 };
 	if (fuzz < 0) {
 		sid_eval(&in, &o);
+		if (chipless) {
+			const char *m = sid_chipless_model(&o), *c = sid_chip_model(&o);
+			printf("%s\n%s\n", m ? m : "-", c ? c : "-");
+			return 0;
+		}
 		strbuf sb;
 		sb_init(&sb, out, sizeof out);
 		if (json) sid_render_json(&in, &o, &c, &sb);

@@ -17,8 +17,9 @@
  *     allow_host_boot_env (TASKS #465: an sfp_eeprom commit — omci_ngd's sfp_reload since W933, /etc/init.d/gpon reload and
  *     sfp_eeprom.sh's before —
  *     sends it on an sfp_eeprom commit, so the D6 switch applies without a restart; the daemon still survives a hangup),
- *     applies the sfp_eeprom a0_* A0h vendor fields (IO4, W680: a0v_live — EEPROM at once, stored through D7) and re-reads
- *     the status identity;
+ *     applies sfp_eeprom.default.a0_source first (W1244: sfp_i2c.c sfp_a0_source_live — the A0h address moved on this
+ *     boot's record), then the sfp_eeprom a0_* A0h vendor fields (IO4, W680: a0v_live — EEPROM at once, stored through D7) and
+ *     re-reads the status identity;
  *   · D7: host-write image saves are coalesced — at most one env write per 30 s, after a 1 s settle, skipped when
  *     the image equals the stored one outside the bytes the unit itself rewrites (sfp_a2_volatile), flushed on stop
  *     (omci_ngd's SIGTERM; every orderly reboot waits for it — omci_ngd.init's K05 stop is synchronous, W1038) and before
@@ -1029,6 +1030,8 @@ static void br_live(void)
 			  (u32)img[SFP_BR_OFF] * 100u);
 		return;
 	}
+	if (got) sfp_cc_fix(st, 0, 0);   /* SFP-CC: the base is the stored image as the boot load SERVED it (correct sums), so
+					   * `factory` never puts a stored wrong CC_BASE back into the EEPROM */
 	memcpy(b.base, got ? st : sfp_default_a0, sizeof b.base);
 	u8 want = sfp_br_want(b.src, ovr, b.lane, b.base), was = img[SFP_BR_OFF];
 	if (sfp_br_put(img, want, b.base)) {
@@ -1104,6 +1107,8 @@ static void on_signal(int sig)
 		D.tail_dirty = true;                                      /* the status "policy" follows at the next pass */
 		slog(LOG_INFO, "SIGHUP: host boot-env writes %s%s (sfp_eeprom.default.allow_host_boot_env re-read)",
 			  D.allow_boot_env ? "ALLOWED" : "refused", was == D.allow_boot_env ? ", unchanged" : "");
+		int a0 = sfp_a0_source_live();                            /* W1244 (SFP-A0-SRC): the A0h source switch, at once */
+		if (a0 >= 0) D.addr[0] = (u8)a0;
 		a0v_live();                                               /* IO4 */
 		br_live();                                                /* SFP-BR-LANE (#623) */
 		wp_sync("SIGHUP");                                        /* SFP-WP (#624) */

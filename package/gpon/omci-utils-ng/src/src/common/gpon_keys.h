@@ -22,7 +22,10 @@
  *   reader   the source that reads it, relative to the outer repo (owrt: = openwrt-build/openwrt/); the gate requires the
  *            option name in it
  *   flags    GK_DECL printed by `apply_rules` (LuCI's declaration) · GK_SECRET a
- *            credential (never in a log, a reply or a status document: D12, R7) · GK_LUCI written by a LuCI page
+ *            credential (never in a log, a reply or a status document: D12, R7) · GK_LUCI written by a LuCI page ·
+ *            GK_OLT part of what the OLT sees (W1189 §1.3, TASKS #734): the home of exactly one row of PROFILE_FIELDS
+ *            (src/common/profile_fields.h) of class label / model / family / change — the owner's value over the device in
+ *            force; never a delivery option, a credential or the hardware's (port_scoping/scripts/profile_fields_check.py K)
  *
  * ⚠ Adding an option: a row here (gpon_keys_check.py fails otherwise), its reader, and — when LuCI shows it — the page's
  *   ONU_MODE row. A GK_DECL row changes what the ONU Configuration page says about the option (luci_apply_check.py T1-T8).
@@ -36,6 +39,7 @@
 #define GK_DECL   1u
 #define GK_SECRET 2u
 #define GK_LUCI   4u
+#define GK_OLT    8u
 
 struct gpon_key {
 	const char *key, *trigger, *effect, *owner, *reader;
@@ -57,35 +61,49 @@ struct gpon_key {
 static const struct gpon_key GPON_KEYS[] = {
 	/* ==== the LuCI declaration (GK_DECL, the order `apply_rules` has printed since TASKS #620) ==== */
 	/* the MIB template and its transforms, the OMCI options omcid reads (TASKS #619: omcid itself; #620: re-read at reload) */
-	{ "gpon.onu.uni_type", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	/* W1010: the Expert-mode MIB file selector writes it (luci.gpon mib_templates lists the files); the U-Boot variable mib_file
-	 * wins over it when /etc/mibs/<that> exists, "auto.ini" or empty = the automatic choice (omcid_config.c Phase 1) */
-	{ "gpon.onu.mib_file", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.omcc_version", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.omci_iop_mask", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.pon_slot", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.cp_hw_ver_sync", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.veip_layout", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },   /* TASKS #517 */
+	{ "gpon.onu.uni_type", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	/* W1010: the Expert-mode MIB file selector writes it (luci.gpon mib_templates lists the files); "auto.ini" or empty = the
+	 * automatic choice (omcid_config.c Phase 1). W1189 (§2 G5): the U-Boot variable mib_file is no longer read — this option is
+	 * the template's one home (the U-Boot page names a variable still set as unused: co_uboot.c unused_variable) */
+	{ "gpon.onu.mib_file", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.omcc_version", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.omci_iop_mask", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.pon_slot", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.cp_hw_ver_sync", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.veip_layout", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },   /* TASKS #517 */
 	/* W866 (TASKS #633 MT1): the IP host config data (ME 134) instances in omcid's MIB — the added ones change the MIB upload */
-	{ "gpon.onu.ip_hosts", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
+	{ "gpon.onu.ip_hosts", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
 	/* TASKS #622 (D36): what omcid does with an OLT-pushed software image; applied inside the re-registration */
 	{ "gpon.onu.olt_fw_download", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	/* identity (D17): omcid reads each from the config ITSELF and sets the attribute (TASKS #621 Step 3, W797: omcid_config.c
 	 * ident_resolve; no EEPROM hand-over, no answer rule); a change re-registers only when what omcid presents moves
 	 * (omcid_reload.c ident_plan). config_onu still writes vendor / equipment id into the EEPROM: the #559 anchor + the host's view */
-	{ "gpon.onu.vendor_id", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.equipment_id", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.ont_version", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.mod_omcid", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.omcid_version", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.omcid_version2", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.tm_option", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
-	{ "gpon.onu.ident_pad", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
+	{ "gpon.onu.vendor_id", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.equipment_id", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.ont_version", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	/* (W1189 §2 G4: the switch of the two software versions is retired — a version typed applies; THE
+	 *  migration table deletes the switch, and a version stored while it was off, from a kept configuration) */
+	{ "gpon.onu.omcid_version", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.omcid_version2", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.tm_option", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.ident_pad", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
 	/* W1153 (the user, 2026-11-07: the persona "must always be visible and overridable in Expert mode"): the stock ONT the module
 	 * answers the OLT as — empty / auto = the identity's device (else the serial maker's stack), generic = no device, a device
-	 * name of the installed persona library = that device. omcid reads it at every load; a change re-registers when the device
-	 * in force moves (omcid_reload.c, by effect), like the identity options it stands beside */
-	{ "gpon.onu.persona", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI },
+	 * name of the installed persona library (shipped, or a local profile x_…) = that device. omcid reads it at every load; a
+	 * change re-registers when the device in force moves (omcid_reload.c, by effect), like the identity options it stands beside */
+	{ "gpon.onu.persona", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	/* W1189 (TASKS #734; port_scoping/a4_specs/W1189_identity_build_spec.md §1.3): the owner's CHANGES over the device in force —
+	 * the stack, the answer policy, Dying Gasp, and five row lists (one item per row; THE grammar is src/common/omng_prof_rows.h,
+	 * which gk_check calls per item). omcid's resolver (omcid_profile.h) reads them at every load; the effect is what the
+	 * resolved profile moves (an answer row and Dying Gasp at once, the rest re-registers) */
+	{ "gpon.onu.persona_stack", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.persona_accept", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.persona_dying_gasp", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.persona_quirk", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.persona_answer", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.persona_attr", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.persona_class", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
+	{ "gpon.onu.persona_fact", "change", "reregister", "omcid", GK_OMC, GK_DECL | GK_LUCI | GK_OLT },
 	/* (TASKS #672, W975 — W970 §1.5: the compatibility engine's switches gpon.onu.engine / engine_auto are retired with its
 	 *  automatic tier, D11; THE migration table's RETIRED rows delete them from a kept configuration — W1133) */
 	/* LOID: config_onu persists (EEPROM + env: the #559 anchor, the host's A2 view); omcid reads the option FIRST (DECISIONS D37,
@@ -125,6 +143,10 @@ static const struct gpon_key GPON_KEYS[] = {
 	{ "sfp_eeprom.default.a0_br_nominal", "change", "live", "sfp_i2c", GK_SFPI2C, GK_DECL | GK_LUCI },
 	/* TASKS #624 (SFP-WP): the SDK's EEPROM write protection, put into (or lifted from) the driver at the same SIGHUP */
 	{ "sfp_eeprom.default.write_protect", "change", "live", "sfp_i2c", GK_SFPI2C, GK_DECL | GK_LUCI },
+	/* W1244 (SFP-A0-SRC): who answers the router at A0h — the EEPROM check (auto), the module's own chip, or the emulation; read by
+	 * the boot's `sfp_i2c -d yes` and, at once, by the same SIGHUP (sfp_i2c.c sfp_a0_source_live: the A0h address moved on the
+	 * running module, an A0h never loaded loaded first) */
+	{ "sfp_eeprom.default.a0_source", "change", "live", "sfp_i2c", GK_SFPI2C, GK_DECL | GK_LUCI },
 	/* the LCT port omcid's LCT ME sits on (-gN from network.lct.device, else .ifname; DESIGN_NATIVE_CONFIG F12) */
 	{ "network.lct.device", "change", "reregister", "omcid", GK_OMC, GK_DECL },
 
@@ -156,6 +178,8 @@ static const struct gpon_key GPON_KEYS[] = {
 	{ "gpon.onu.tvlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	/* the multicast VLAN the router gets (user 2026-11-11: the 19.07 firmware's mvlan / mvlansource — the migration table's row 8
 	 * folds them into it): omcid sets the multicast ext-VLAN of every subscriber port again at once (omcid_me_mcast.c) */
+	/* TASKS #740 (W1160): the TV's delivery at the router's port — omcid's TV arm of R7 (omcid_place.h), live like uvlan / tvlan */
+	{ "gpon.onu.mc_vlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	{ "gpon.onu.mcast_vlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	/* config_onu's own debug lines (stock2's [config_onu cmd] syslogs) and the monitor's (its reader: mon_core.c) */
 	{ "gpon.onu.vlandebug", "change", "live", "config_onu", GK_CO, GK_LUCI },
@@ -260,14 +284,18 @@ static const struct gpon_key GPON_KEYS[] = {
 	{ "pon_watch.main.collect_personal", "change", "live", "pon_watch", "owrt:package/gpon/gpon-pon-watch/src/pon_watch.c",
 	  GK_LUCI },
 	/* N · the agent API (TASKS #669, W947): its switch (read at every call; switching it off reverts an open trial —
-	 * src/agent/files/omci_agent.init) and the trials' default / longest time */
-	{ "omci_agent.main.enabled", "change", "live", "agent", "omci-utils-ng/src/agent/agent.c", 0 },
+	 * src/agent/files/omci_agent.init) and the trials' default / longest time. The PON Logger page writes the switch and the
+	 * monitoring key's (D39: form fields; GK_LUCI — gpon_keys_check.py K10, W1231); the agent itself never writes either */
+	{ "omci_agent.main.enabled", "change", "live", "agent", "omci-utils-ng/src/agent/agent.c", GK_LUCI },
 	{ "omci_agent.main.revert_after", "change", "live", "agent", "omci-utils-ng/src/agent/agent.uc", 0 },
 	{ "omci_agent.main.max_revert_after", "change", "live", "agent", "omci-utils-ng/src/agent/agent.uc", 0 },
 	/* W1007: the switch-off after this many seconds with no agent call (the idle instance re-reads it every tick) and the
 	 * issue page `omng agent issue` points the owner to (read at each call) */
 	{ "omci_agent.main.idle_off", "change", "live", "agent", "omci-utils-ng/src/agent/ag_auth.c", 0 },
 	{ "omci_agent.main.issue_url", "change", "live", "agent", "omci-utils-ng/src/agent/ag_issue.c", 0 },
+	/* TASKS #739 item 7: the read-only monitoring key's switch — the login omci-monitor made / removed by `omng agent auth` at the
+	 * service's reload (the reload trigger on omci_agent) and by the owner's `omng agent monitor_key` */
+	{ "omci_agent.main.monitor", "change", "live", "agent", "omci-utils-ng/src/agent/ag_auth.c", GK_LUCI },
 };
 #define GPON_KEYS_N (sizeof GPON_KEYS / sizeof GPON_KEYS[0])
 
@@ -312,35 +340,42 @@ static const struct gpon_key_also GPON_KEY_ALSO[] = {
  * GKF_PLOAM the PLOAM password (per gpon.onu.ploam_password_fmt) · GKF_OMCC an OMCC version omcid knows · GKF_UVLAN / GKF_TVLAN /
  * GKF_MGMT the local intent's three options · GKF_IPV4 an IPv4 address (lo 1: a /prefix allowed) · GKF_MAC six hex pairs ·
  * GKF_A0 the SFP A0h field lo (sfp_img.h SFP_A0V_*) · GKF_BR the A0h bit rate · GKF_PERSONA auto, generic or a device name of the
- * INSTALLED persona library (the list the program set: gk_persona_devices_set below).
+ * INSTALLED persona library (the list the program set: gk_persona_devices_set below) · GKF_MCVLAN the TV's delivery (TASKS #740:
+ * omng_intent.c omcid_svc_intent_parse_mc, uvlan's grammar — its form for a program is uvlan's, so LuCI's validator needs no kind) ·
+ * GKF_PSTACK (W1189) a stack name of the INSTALLED persona library (gk_persona_stacks_set below) · GKF_PROW (W1189) a LIST of
+ * the owner's rows, arg the row kind ("quirk" "answer" "attr" "class" "fact": src/common/omng_prof_rows.h, THE grammar — gk_check
+ * calls omng_prow_parse per item), hi the most items. A list reaches a C reader as its items joined by one space (no item holds a
+ * blank), so a value here is one item or several separated by ONE space; `config_onu key_check` takes one KEY=ITEM line per
+ * item and counts the items of all its lines for that key.
  * ⚠ A range here that is narrower than the reader's own is a decision with its reason in the meaning (the rogue repeat counts:
  *   7.5.1's gtc_cfg_set refuses anything but 1..3 with -5 and then stores nothing — DATA, its range check at +0x10..0x38,
  *   port_scoping/archive/2026-07_replan/CFG_SET_VALIDATION_SWEEP.md D37 and our drv_onu_gtc.c #FAITHFUL D61; the message ids
  *   land in 8-bit fields of GTC_RST_ROGUE, drv_onu_ll_gtc.c gtc_rogue_set). */
 enum gk_kind { GKF_UINT, GKF_NUM, GKF_ENUM, GKF_WORD, GKF_TEXT, GKF_SAFE, GKF_FILE, GKF_IDENT, GKF_SERIAL, GKF_PLOAM, GKF_OMCC, GKF_UVLAN,
-	       GKF_TVLAN, GKF_MGMT, GKF_MCAST, GKF_IPV4, GKF_MAC, GKF_A0, GKF_BR, GKF_PERSONA };
+	       GKF_TVLAN, GKF_MGMT, GKF_MCAST, GKF_IPV4, GKF_MAC, GKF_A0, GKF_BR, GKF_PERSONA, GKF_MCVLAN, GKF_PSTACK, GKF_PROW };
 struct gpon_key_form {
 	const char *key;
 	enum gk_kind kind;
-	unsigned lo, hi;            /* GKF_UINT / GKF_NUM: the range · GKF_TEXT / SAFE / FILE / IDENT: hi = the most bytes · GKF_A0: lo = the field */
-	const char *arg;            /* GKF_ENUM: the values, '|' separated */
+	unsigned lo, hi;            /* GKF_UINT / GKF_NUM: the range · GKF_TEXT / SAFE / FILE / IDENT: hi = the most bytes · GKF_A0: lo = the field
+				     * · GKF_PROW: hi = the most items */
+	const char *arg;            /* GKF_ENUM: the values, '|' separated · GKF_PROW: the row kind */
 	const char *meaning;        /* plain words: what the option does, its unit, what empty means */
 	const char *def;            /* the bring-up's value when the option is empty or refused (a driver argument: the shipped
 				     * configuration's value — keys_test.c D holds them equal); NULL = none */
 };
 static const struct gpon_key_form GPON_KEY_FORM[] = {
 	{ "gpon.onu.uni_type", GKF_ENUM, 0u, 0u, "pptp|veip",
-	  "How the Ethernet port is presented to the OLT: pptp (a PPTP Ethernet UNI, the default) or veip (a virtual Ethernet interface)", NULL },
+	  "How the Ethernet port is presented to the OLT: pptp (a PPTP Ethernet UNI) or veip (a virtual Ethernet interface); empty = the presented ONT model's, else pptp", NULL },
 	{ "gpon.onu.mib_file", GKF_FILE, 0u, 64u, NULL,
-	  "The OMCI MIB template omcid loads from /etc/mibs (a file name); empty or auto.ini = the template for the UNI type", NULL },
+	  "The OMCI MIB template omcid loads from /etc/mibs (a file name); empty or auto.ini = the presented ONT model's template, else the module's for the UNI type", NULL },
 	{ "gpon.onu.omcc_version", GKF_OMCC, 0u, 0u, NULL,
 	  "The OMCI channel version omcid reports to the OLT (ONU2-G attribute 2); empty = what the presented ONT model or the serial's maker sends (a Huawei serial: 133, 0x85), else 160 (0xA0)", NULL },
 	{ "gpon.onu.omci_iop_mask", GKF_NUM, 0u, 4294967295u, NULL,
-	  "omcid's interoperability switches for particular OLTs, one bit each (0x01 multicast joins, 0x04, 0x08 …), decimal or hex after 0x; 0 = all off; the U-Boot variable omci_iop_mask wins over it", NULL },
+	  "omcid's interoperability switches for particular OLTs, one bit each (0x01 multicast joins, 0x04, 0x08 …), decimal or hex after 0x; 0 = all off; empty = the presented ONT model's, else 0", NULL },
 	{ "gpon.onu.pon_slot", GKF_NUM, 0u, 255u, NULL,
 	  "The slot number of the Ethernet port in the MIB the OLT reads; empty = the template's (slot 1)", NULL },
 	{ "gpon.onu.cp_hw_ver_sync", GKF_ENUM, 0u, 0u, "0|1|all",
-	  "What every card in the MIB reports (OMCI ME 6, circuit pack: the PON card, the Ethernet card and any other): 0 = as in the MIB file, 1 = their version is the ONT version, all = version, vendor and equipment id are the ONT's", NULL },
+	  "What every card in the MIB reports (OMCI ME 6, circuit pack: the PON card, the Ethernet card and any other): 0 = as in the MIB file, 1 = their version is the ONT version, all = version, vendor and equipment id are the ONT's; empty = the presented ONT model's, else 0", NULL },
 	{ "gpon.onu.veip_layout", GKF_ENUM, 0u, 0u, "stock|prx126",
 	  "With uni_type veip and no mib_file: stock (VEIP 0x0101) or prx126 (the 8311 / PRX126 shape, slot 14)", NULL },
 	{ "gpon.onu.ip_hosts", GKF_UINT, 1u, 10u, NULL,
@@ -353,18 +388,32 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	  "The equipment id the OLT reads (ONU2-G, 20 bytes), in the identity grammar (\\0, \\xHH)", NULL },
 	{ "gpon.onu.ont_version", GKF_IDENT, 0u, 14u, NULL,
 	  "The hardware version the OLT reads (ONU-G version, 14 bytes), in the identity grammar (\\0, \\xHH)", NULL },
-	{ "gpon.onu.mod_omcid", GKF_ENUM, 0u, 0u, "0|1",
-	  "1 = the software image version (ME 7) is omcid_version / omcid_version2; 0 or empty = omcid's own", NULL },
 	{ "gpon.onu.omcid_version", GKF_IDENT, 0u, 14u, NULL,
-	  "The software version the OLT reads for image 0 (ME 7, 14 bytes), used when mod_omcid is 1", NULL },
+	  "The software version the OLT reads for image 0 (ME 7, 14 bytes), and for image 1 when omcid_version2 is empty; empty = the presented ONT model's, else omcid's own", NULL },
 	{ "gpon.onu.omcid_version2", GKF_IDENT, 0u, 14u, NULL,
-	  "The software version the OLT reads for image 1 (ME 7, 14 bytes), used when mod_omcid is 1", NULL },
+	  "The software version the OLT reads for image 1 (ME 7, 14 bytes); empty = omcid_version, else the presented ONT model's", NULL },
 	{ "gpon.onu.tm_option", GKF_ENUM, 0u, 0u, "0|1|2",
 	  "The traffic management option the OLT reads (ONU-G): 0 by priority, 1 by rate, 2 by priority and rate; empty = the MIB file's", NULL },
 	{ "gpon.onu.ident_pad", GKF_ENUM, 0u, 0u, "nul|space",
 	  "What fills an identity text shorter than its field: nul (zero bytes, the default) or space", NULL },
 	{ "gpon.onu.persona", GKF_PERSONA, 0u, 0u, NULL,
-	  "The stock ONT the module answers the OLT as: empty or auto = the device the vendor id and equipment id name (none named: the answers of the serial's maker), generic = no device (the serial maker's answers only), or a device of the persona library (fgw6, g010g_r, ma5671a_own, zte_f601 as shipped)", NULL },
+	  "The stock ONT the module answers the OLT as: empty or auto = the device the vendor id and equipment id name (none named: the answers of the serial's maker), generic = no device (the serial maker's answers only), or a device of the persona library (a shipped one, or an imported profile named x_…)", NULL },
+	{ "gpon.onu.persona_stack", GKF_PSTACK, 0u, 0u, NULL,
+	  "The OMCI software family the module answers as (a stack of the persona library: huawei, zte, broadcom, cig, … as shipped); empty = the device's own, else the one the serial's maker code names", NULL },
+	{ "gpon.onu.persona_accept", GKF_ENUM, 0u, 0u, "default|strict|promiscuous",
+	  "How the module answers a request it cannot carry out: default (the answer facts of the device and the family), strict (refused, nothing stored) or promiscuous (answered done, nothing stored); empty = the device's", NULL },
+	{ "gpon.onu.persona_dying_gasp", GKF_ENUM, 0u, 0u, "0|1",
+	  "1 = a reboot of the module is announced to the OLT with a Dying Gasp first, 0 = never; empty = the device's (1 when it states nothing)", NULL },
+	{ "gpon.onu.persona_quirk", GKF_PROW, 0u, 16u, "quirk",
+	  "Answer rules added to the device's (+WORD) or set aside (-WORD), one per item", NULL },
+	{ "gpon.onu.persona_answer", GKF_PROW, 0u, 32u, "answer",
+	  "Fixed answers, one per item: CLASS.ACTION[.INSTANCE][/MASK]=RESULT answers the OLT's matching request (/MASK: that attribute mask only) with RESULT before anything else, nothing carried out (0 = done)", NULL },
+	{ "gpon.onu.persona_attr", GKF_PROW, 0u, 32u, "attr",
+	  "The access of one attribute as the device has it, one per item: CLASS.N=r, rw, absent or present", NULL },
+	{ "gpon.onu.persona_class", GKF_PROW, 0u, 32u, "class",
+	  "Whether the device has a class, one per item: CLASS=absent or CLASS=present", NULL },
+	{ "gpon.onu.persona_fact", GKF_PROW, 0u, 16u, "fact",
+	  "Answer facts switched, one per item: +SCOPE.FACT applies a provisional fact of the device or the family, -SCOPE.FACT sets one aside", NULL },
 	{ "gpon.onu.omci_loid", GKF_SAFE, 0u, 24u, NULL,
 	  "The LOID (logical ONU id) for an OLT that authenticates by LOID: up to 24 letters, digits or . _ @ : + = % , / ^ -", NULL },
 	{ "gpon.onu.omci_lpwd", GKF_SAFE, 0u, 12u, NULL,
@@ -397,6 +446,8 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	  "The bit rate the module tells the router (A0h byte 12, units of 100 Mbit/s): 1-255, factory (the stored value) or empty (follow the host lane)", NULL },
 	{ "sfp_eeprom.default.write_protect", GKF_ENUM, 0u, 0u, "0|1",
 	  "1 = the router cannot change what the module tells it (EEPROM write protection)", NULL },
+	{ "sfp_eeprom.default.a0_source", GKF_ENUM, 0u, 0u, "auto|chip|emulated",
+	  "Who answers the router at EEPROM page A0h (the module's identity): auto (or empty) = the module's own check at start decides, chip = the module's own EEPROM chip (the emulated A0h off; ignored on a module known to have no chip), emulated = the emulated A0h (ignored on a module known to have its own chip); applied at once", NULL },
 	{ "network.lct.device", GKF_ENUM, 0u, 0u, "lct0|lct1|lct2|lct3|lct8",
 	  "The LAN port of the local management interface (LCT); omcid puts the LCT ME on it", NULL },
 	{ "network.lct.ifname", GKF_TEXT, 0u, 64u, NULL,
@@ -411,6 +462,8 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	  "The VLAN the router's untagged frames are sent on to the operator (0-4094), or u (they pass untagged): the service on that VLAN reaches the router untagged, the owner's choice; empty = as the OLT set up the router's port (the module never picks one)", NULL },
 	{ "gpon.onu.tvlan", GKF_TVLAN, 0u, 0u, NULL,
 	  "VLAN translation pairs router:operator, comma separated, e.g. 2:41,3:43,4:u,5:44@5 (VLAN 0-4094, operator side also u, @0-8 a priority; at most 16 pairs); a pair R:V is the owner's choice for the service on operator VLAN V: the router gets it on VLAN R (V:V = tagged as the operator sends it)", NULL },
+	{ "gpon.onu.mc_vlan", GKF_MCVLAN, 0u, 0u, NULL,
+	  "How the router gets the TV (multicast): u = untagged, 0-4094 = on that VLAN (its channel requests go back to the OLT as it expects them); empty = as the OLT set it up", NULL },
 	{ "gpon.onu.mcast_vlan", GKF_MCAST, 0u, 0u, NULL,
 	  "The VLAN the router gets the operator's multicast (TV) on: A = every multicast VLAN as VLAN A, A:M = the same, and the operator's multicast VLAN M admitted (multicast access list row 0, as 19.07's mvlansource) (router side first, as tvlan; VLAN 1-4094); empty = as the OLT set it up", NULL },
 	{ "gpon.onu.vlandebug", GKF_ENUM, 0u, 0u, "0|1",
@@ -573,6 +626,8 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	  "Seconds with no agent call after which the agent API switches itself off; 0 = never", NULL },
 	{ "omci_agent.main.issue_url", GKF_TEXT, 0u, 512u, NULL,
 	  "The https:// address of the issue page omng agent issue points the owner to; empty = none", NULL },
+	{ "omci_agent.main.monitor", GKF_ENUM, 0u, 0u, "0|1",
+	  "1 = the read-only monitoring key is on: an HTTP login that can read the telemetry snapshot and nothing else", NULL },
 };
 #define GPON_KEY_FORM_N (sizeof GPON_KEY_FORM / sizeof GPON_KEY_FORM[0])
 
@@ -588,8 +643,8 @@ int gk_check(const char *key, const char *value, gk_get_fn get, void *u, char *w
 /* the format as plain words ("a number from 1 to 3", "one of: pptp, veip", …), for the reference and the key table */
 void gk_format_text(const struct gpon_key_form *f, char *out, size_t cap);
 /* THE number grammar of GKF_NUM (W1036, R2 #2): "0x"/"0X" and 1-8 hex digits, or decimal digits (a leading 0 is decimal); no
- * sign, no blank; at most 4294967295. omcid reads gpon.onu.omci_iop_mask (and the U-Boot variable omci_iop_mask) and
- * gpon.onu.pon_slot with it — the validator and the reader are this one function. true + *out (may be NULL) = a number. */
+ * sign, no blank; at most 4294967295. omcid reads gpon.onu.omci_iop_mask and gpon.onu.pon_slot with it — the validator and the
+ * reader are this one function. true + *out (may be NULL) = a number. */
 bool gk_num(const char *s, unsigned *out);
 /* THE LCT device rule (W1036 R2 #3, W1035: config_onu's LAN_PORT filter and omcid's -g LCT port read the same): the interface's
  * device as netifd uses it — netifd's own answer (`network.interface.lct status` "device") when it gave one, else netifd's
@@ -603,15 +658,27 @@ void gk_lct_device(char *out, size_t cap, const char *netifd_dev, const char *de
  * file:N · ident:N (bytes) · serial · ploam:N (bytes) · omcc:V,V,… · uvlan:VLO:VHI · tvlan:VLO:VHI:PMAX:PAIRS · mgmt:VLO:VHI · mcast:VLO:VHI ·
  * ipv4 · ipv4:prefix · mac · a0:text:N | a0:oui:N | a0:date:N (the field's bytes) · br:LO:HI. "" without a row. */
 void gk_form_spec(const struct gpon_key_form *f, char *out, size_t cap);
-/* GKF_PERSONA (W1153): the device names of the INSTALLED persona library, '|' separated ("fgw6|ma5671a_own|…"), as the program
- * learned them — omcid from the library it loaded (omcid_library.h), config_onu by asking omcid (`omcid --persona-devices`: THE
- * loader, the shipped file + the owner's overlay). NULL = none known: gk_check then takes only auto and generic, and the form
- * (gk_form_spec) is "enum:auto|generic" — a writer never accepts a name the reader would not find. The copy is kept in a static
- * buffer of GK_PERSONA_LIST_MAX bytes (the library's own cap: 64 devices of at most 24 characters); false = it did not fit or a
- * name is not a device name (a-z first, then a-z 0-9 _, at most 24; never auto or generic): nothing is kept */
-#define GK_PERSONA_LIST_MAX 1664u
+/* the most items of a row list (GKF_PROW: hi), 0 for an option that is no list */
+unsigned gk_list_max(const struct gpon_key_form *f);
+/* the items a value of a row list holds (blank-separated words; "" = 0) */
+unsigned gk_list_items(const char *value);
+/* GKF_PERSONA (W1153) / GKF_PSTACK (W1189): the device / stack names of the INSTALLED persona library, '|' separated
+ * ("fgw6|ma5671a_own|…"), as the program learned them — omcid from the library it loaded (omcid_library.h), config_onu by asking
+ * omcid (`omcid --library-names`: THE loader, the shipped library + the local profiles; gk_library_names_set below). NULL = none
+ * known: gk_check then takes only auto and generic for gpon.onu.persona (the form "enum:auto|generic") and only an empty
+ * gpon.onu.persona_stack (the form "pstack:") — a writer never accepts a name the reader would not find. Each copy is kept in a
+ * static buffer (the library's own caps: 192 devices + the local profiles, 64 stacks, a name of at most 24 characters); false =
+ * it did not fit or a name is not a library name (a-z first, then a-z 0-9 _, at most 24; never auto or generic): nothing is kept */
+#define GK_PERSONA_LIST_MAX 4992u      /* 192 x 26 */
+#define GK_PSTACK_LIST_MAX 1664u       /* 64 x 26 */
 bool gk_persona_devices_set(const char *list);
 const char *gk_persona_devices(void);   /* the list kept (NULL = none known) */
-bool gk_persona_name_ok(const char *s);  /* a device name by the library's rule (omcid_library.c name_ok) */
+bool gk_persona_stacks_set(const char *list);
+const char *gk_persona_stacks(void);    /* the list kept (NULL = none known) */
+bool gk_persona_name_ok(const char *s);  /* a device or stack name by the library's rule (omcid_library.c name_ok) */
+/* the answer of `omcid --library-names` (one line per name: "d DEVICE" / "s STACK", in any order) -> both lists above. NULL, or a
+ * line of another shape, or a name the rule refuses, or a list that does not fit: both lists set to NULL (none known), false */
+#define GK_LIBRARY_NAMES_MAX 8192u     /* the most bytes that answer holds: (2 + 24 + 1) x (196 devices + 64 stacks) = 7020 */
+bool gk_library_names_set(const char *text);
 
 #endif

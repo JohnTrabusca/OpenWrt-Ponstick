@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* mibdump.c — the host half of `make test-mib_build_equiv` (TASKS #619; mib_build_equiv.py drives it).
  *
- *   omcid_mibdump --root DIR [--doc FILE] [-- <omcid options>]
+ *   omcid_mibdump --root DIR [--doc FILE] [--export FILE] [-- <omcid options>]
  *
  * Builds omcid's MIB exactly as the daemon's start does — the SAME option parse (omcid_opts_parse), the SAME configuration
  * resolution (omcid_cfg_resolve: no -p = the UCI start, -p = the argv start), the SAME template loader and transform
@@ -16,6 +16,8 @@
  *   upload <n> <content hex>                             the MIB upload's answer (n = -1) and every upload-next's (baseline)
  * --doc FILE: also write the status document /var/run/omci-ng/omcid.json would hold after this start (STATUS_SCHEMA.md §24:
  * the daemon's own renderer, omcid_cfg_render + omcid_api_doc_append; pid 1, the times 0) — `make test-omcid-json` validates it against the schema.
+ * --export FILE: also write the export of the profile this start resolved (W1189: omcid_profile_export, what `ubus call omcid
+ * profile_export` answers) — the gate profile_fields_check.py reads it (clause E); rc 2 when there is none.
  * DIR stands for the unit's root: etc/config/<pkg> + tmp/.uci/<pkg> (the uci CLI's view: the file + its saved delta),
  * w532/env (fw_printenv's lines, the first "name=" wins — vendor_init_equiv.py's stub), etc/mibs/<name>.ini, and any -p path.
  * The device answers like the unit test's recorder (capability 256 256 1 0 88 2594 4; port map {8, 0 .. 7}; every other
@@ -26,6 +28,7 @@
  */
 #include "omcid.h"
 #include "omcid_config.h"
+#include "omcid_profile.h"   /* W1189: --export */
 #include "omcid_equip.h"
 #include "omcid_ubusapi.h"   /* TASKS #632 N1.1: the facts the document carries (session, mib_state, olt) */
 #include "pol/pol_det.h"     /* TASKS #632 N2.7: ... and the engine's detectors (detect) */
@@ -258,7 +261,7 @@ int main(int argc, char **argv)
 	static struct omci_ctx ctx;
 	static char *cargv[64];
 	static const struct omcid_cfg_io io = { NULL, io_uci_get, io_env_get, io_is_file, NULL };   /* no netifd: the rule over the configuration (W1035) */
-	const char *doc = NULL;
+	const char *doc = NULL, *exp = NULL;
 	int i, n = 0, rc;
 	g_out = stdout;
 	for (i = 1; i < argc; i++) {
@@ -266,10 +269,12 @@ int main(int argc, char **argv)
 			g_root = argv[++i];
 		else if (!strcmp(argv[i], "--doc") && i + 1 < argc)
 			doc = argv[++i];
+		else if (!strcmp(argv[i], "--export") && i + 1 < argc)
+			exp = argv[++i];
 		else if (!strcmp(argv[i], "--"))
 			break;
 		else {
-			fprintf(stderr, "usage: omcid_mibdump --root DIR [--doc FILE] [-- <omcid options>]\n");
+			fprintf(stderr, "usage: omcid_mibdump --root DIR [--doc FILE] [--export FILE] [-- <omcid options>]\n");
 			return 2;
 		}
 	}
@@ -349,6 +354,27 @@ int main(int argc, char **argv)
 		f = fopen(doc, "wb");
 		if (sb.overflow || !f || fwrite(buf, 1, sb.len, f) != sb.len) {
 			fprintf(stderr, "omcid_mibdump: cannot write %s\n", doc);
+			if (f)
+				fclose(f);
+			return 2;
+		}
+		fclose(f);
+	}
+	if (exp) {
+		/* W1189: the export of the profile this start resolved (omcid_profile_export: `ubus call omcid profile_export`) —
+		 * port_scoping/scripts/profile_fields_check.py clause E reads it */
+		static char xbuf[262144];
+		char why[200] = "";
+		strbuf sb;
+		FILE *f;
+		sb_init(&sb, xbuf, sizeof xbuf);
+		if (omcid_profile_export(&g_cfg, &sb, why, sizeof why) != 0) {
+			fprintf(stderr, "omcid_mibdump: no export: %s\n", why);
+			return 2;
+		}
+		f = fopen(exp, "wb");
+		if (!f || fwrite(xbuf, 1, sb.len, f) != sb.len) {
+			fprintf(stderr, "omcid_mibdump: cannot write %s\n", exp);
 			if (f)
 				fclose(f);
 			return 2;

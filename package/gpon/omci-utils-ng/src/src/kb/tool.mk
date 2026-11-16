@@ -36,4 +36,5 @@ test-kb: $(KB_DIST)
 	python3 $(KB_DIR)/gen_kb_ids.py --check
 	python3 $(KB_DIR)/kb_dist.py --check $(KB_DIR)/kb.json $(KB_DIST)
 	python3 $(KB_DIR)/kb_check.py --luci $(KB_LUCI) --dist $(abspath $(KB_DIST)) \
-	        --ucode "$(QEMU) -cpu 34Kf -L $(KB_ROOTFS) $(KB_ROOTFS)/usr/bin/ucode -L $(KB_ROOTFS)/usr/lib/ucode"
+	        --ucode "$(QEMU) -cpu 34Kf -L $(KB_ROOTFS) $$(python3 tools/qemu_target.py --args $(KB_ROOTFS)) \
+	                 $(KB_ROOTFS)/usr/bin/ucode -L $(KB_ROOTFS)/usr/lib/ucode"

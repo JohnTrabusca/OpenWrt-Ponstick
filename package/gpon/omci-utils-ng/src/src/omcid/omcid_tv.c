@@ -197,8 +197,12 @@ static void profile_json(const struct omcid_rb_ops *rb, const struct omcid_pl_sv
 		rb->table_open(rb->u, "down");
 		rb->u32(rb->u, "ctrl", dc);
 		code_json(rb, "action", DS_ACT, 8, dc);
-		/* what omcid realises (omcid_place.c G1b: 5-7 take the profile's TCI as 2-4; a ZTE ME 65282 sets the tags itself) */
-		if (g->zte)
+		/* what omcid realises (omcid_place.c G1b: 5-7 take the profile's TCI as 2-4; a ZTE ME 65282 sets the tags itself;
+		 * TASKS #740: the owner's TV choice in force on this subscriber — `choice` says the rest) */
+		const struct omcid_pl_map *m = omcid_place_map();
+		if (m->tv_placed && g->has_sub && g->sub == m->tv_sub)
+			rb->str(rb->u, "realised", DS_ACT[m->tv_ds_ctrl & 7u]);
+		else if (g->zte)
 			rb->str(rb->u, "realised", "zte_65282");
 		else if (dc >= 5 && dc <= 7)
 			rb->str(rb->u, "realised", DS_ACT[dc - 3u]);
@@ -547,16 +551,112 @@ static void ctr_read(struct omci_ctx *ctx, u32 now_ms)
 }
 
 /* ------------------------------------------------------------------------------------ the router's joins == */
+/* TASKS #750 (Laz and sudo, r678): the core holds EVERY group the router reports — stock2's rule (omcid_mcc.c: no address
+ * class is tested anywhere in its MCC; RFC 4541 §3: MLD is mandated for scope 2 and up, so a snooping switch tracks ff02::2
+ * too). What it holds is not what the router WATCHES: ff02::2 / ff02::16 / ff02::1:ffXX:XXXX (the router's own IPv6), ff05::2
+ * and 239.255.255.250 (SSDP) were listed as "channels" and raised a false TV warning. A held group is a TV CHANNEL unless:
+ *   link_local   IPv4 224.0.0.0/24 (RFC 5771 §3, the Local Network Control Block: never forwarded by a router; RFC 4541
+ *                §2.1.2: flooded, never constrained) · IPv6 scope 0-2 (RFC 4291 §2.7: reserved, interface- and link-local);
+ *   protocol     a group IANA assigns to a protocol: IPv4 224.0.1.0/24 (RFC 5771 §4, the Internetwork Control Block) and
+ *                239.255.255.250 (SSDP / WS-Discovery) · IPv6 permanently assigned (flag T = 0: ff0X::, RFC 4291 §2.7 —
+ *                ff05::2, ff05::1:3, ff0e::101), every other scope;
+ *   outside_list the OLT gave a channel list — an ME 309 / 65531 of a TV service (the subscriber's profile or one its service
+ *                packages name) carries access-control rows, dynamic or static — and no row names the group (the core's own
+ *                row matchers, omci_mcc_acl_covers).
+ * The test is the document's (and the Service Map's `traffic.channels`, omcid_svc.c), never the core's: what the core holds,
+ * forwards and counts toward ME 310 / 311 stays stock2's. */
+#define TV_LIST_MAX (OMCID_TV_SVC_MAX * (1u + OMCID_TV_PKG_MAX))
+struct tv_lists { const struct me *p[TV_LIST_MAX]; u32 n; };
+
+static void list_add(struct tv_lists *L, struct mib *mib, u16 cls, u16 inst)
+{
+	struct me *m = mib_me_find(mib, cls, inst);
+	if (!m && cls == 309)
+		m = mib_me_find(mib, 65531, inst);   /* (a package's profile pointer: 309, else 65531 — the core's omci_profile) */
+	for (u32 i = 0; m && i < L->n; i++)
+		if (L->p[i] == m)
+			return;
+	if (m && L->n < TV_LIST_MAX)
+		L->p[L->n++] = m;
+}
+
+static void tv_lists_get(struct mib *mib, struct tv_lists *L)
+{
+	const struct omcid_pl_map *m = omcid_place_map();
+	L->n = 0;
+	for (u32 i = 0; mib && m->compiled && i < m->nsvc; i++) {
+		const struct omcid_pl_svc *s = &m->svc[i];
+		const struct omci_msc_inst *mi;
+		if (!tv_svc(s))
+			continue;
+		if (s->igmp.has_prof)
+			list_add(L, mib, s->igmp.prof_cls, s->igmp.prof_inst);
+		mi = s->igmp.has_sub && mib_me_find(mib, 310, s->igmp.sub) ? omci_mcast_msc(s->igmp.sub) : NULL;
+		for (u32 k = 0; mi && k < mi->n; k++)
+			list_add(L, mib, 309, (u16)get_be16(mi->pkg[k] + 10));
+	}
+}
+
+static const char *tv_class(const struct tv_lists *L, const u8 da[16])
+{
+	bool rows = false;
+	if (da[0] != 0xff) {
+		if (da[0] == 224 && da[1] == 0 && da[2] == 0)
+			return "link_local";
+		if ((da[0] == 224 && da[1] == 0 && da[2] == 1) || (da[0] == 239 && da[1] == 255 && da[2] == 255 && da[3] == 250))
+			return "protocol";
+	} else {
+		if ((da[1] & 0x0fu) <= 2u)
+			return "link_local";
+		if (!(da[1] & 0x10u))
+			return "protocol";
+	}
+	for (u32 i = 0; i < L->n; i++) {
+		int c = omci_mcc_acl_covers(L->p[i], da);
+		if (c > 0)
+			return NULL;
+		rows |= c == 0;
+	}
+	return rows ? "outside_list" : NULL;
+}
+
+const char *omcid_tv_not_tv(struct mib *mib, const u8 da[16])
+{
+	struct tv_lists L;
+	tv_lists_get(mib, &L);
+	return tv_class(&L, da);
+}
+
+struct tv_count { const struct tv_lists *L; u32 n; };
+static void count_one(const struct omci_mcc_group_info *g, void *user)
+{
+	struct tv_count *c = user;
+	c->n += tv_class(c->L, g->da) == NULL;
+}
+
+u32 omcid_tv_channels(struct mib *mib)
+{
+	struct tv_lists L;
+	struct tv_count c = { &L, 0 };
+	tv_lists_get(mib, &L);
+	(void)omci_mcc_groups_each(count_one, &c);
+	return c.n;
+}
+
 static struct omci_mcc_group_info g_grp[OMCID_TV_CHAN_MAX];
 
-static void watching_json(const struct omcid_rb_ops *rb)
+static void watching_json(const struct omcid_rb_ops *rb, struct mib *mib)
 {
 	u32 n = omci_mcc_groups(g_grp, OMCID_TV_CHAN_MAX);
+	struct tv_lists L;
+	struct tv_count c = { &L, 0 };
+	tv_lists_get(mib, &L);
 	rb->table_open(rb->u, "watching");
 	rb->str(rb->u, "source", "router");
-	rb->array_open(rb->u, "channels");
+	rb->array_open(rb->u, "groups");
 	for (u32 i = 0; i < n && i < OMCID_TV_CHAN_MAX; i++) {
 		const struct omci_mcc_group_info *g = &g_grp[i];
+		const char *why = tv_class(&L, g->da);
 		rb->table_open(rb->u, NULL);
 		rb->u32(rb->u, "port", g->port);
 		if (g->svid)
@@ -564,6 +664,11 @@ static void watching_json(const struct omcid_rb_ops *rb)
 		else
 			rb->null(rb->u, "vid");
 		ip_json(rb, "group", g->da, g->v6);
+		rb->boolean(rb->u, "tv", why == NULL);
+		if (why)
+			rb->str(rb->u, "not_tv", why);
+		else
+			rb->null(rb->u, "not_tv");
 		rb->str(rb->u, "mode", g->exclude ? "exclude" : "include");
 		rb->array_open(rb->u, "sources");
 		for (u32 k = 0; k < g->nsrc && k < OMCI_MCC_INFO_SRC; k++)
@@ -590,6 +695,8 @@ static void watching_json(const struct omcid_rb_ops *rb)
 	}
 	rb->array_close(rb->u);
 	rb->u32(rb->u, "total", n);
+	(void)omci_mcc_groups_each(count_one, &c);   /* (every group the core holds, not only the first OMCID_TV_CHAN_MAX) */
+	rb->u32(rb->u, "channels", c.n);
 	rb->table_close(rb->u);
 }
 
@@ -604,7 +711,100 @@ static void igmp_json(const struct omcid_rb_ops *rb)
 	rb->u32(rb->u, "rate_dropped", st->rate_dropped);
 	rb->u32(rb->u, "refused", st->refused);
 	rb->u32(rb->u, "malformed", st->malformed);
+	/* TASKS #750: what the malformed frames were (omcid_mcc.h enum omci_mcc_bad), and the module's own frames apart */
+	{
+		static const char *const WHY[OMCI_MCC_BAD_N] = { "exception", "tagging", "checksum", "not_igmp", "short", "type",
+								 "direction" };
+		rb->table_open(rb->u, "malformed_why");
+		for (u32 k = 0; k < OMCI_MCC_BAD_N; k++)
+			rb->u32(rb->u, WHY[k], st->why[k]);
+		rb->table_close(rb->u);
+	}
+	if (st->has_last_type)
+		rb->u32(rb->u, "malformed_type", st->last_type);
+	else
+		rb->null(rb->u, "malformed_type");
+	rb->u32(rb->u, "own", st->own);
 	rb->u32(rb->u, "failed", st->failed);
+	/* TASKS #759: where the failed frames stopped (omcid_mcc.h enum omci_mcc_step), and the joins outside ME 281's table */
+	{
+		static const char *const STEP[OMCI_MCC_STEP_N] = { "subscriber", "list", "bridge", "table", "memory", "forward",
+								   "query" };
+		rb->table_open(rb->u, "failed_why");
+		for (u32 k = 0; k < OMCI_MCC_STEP_N; k++)
+			rb->u32(rb->u, STEP[k], st->failed_why[k]);
+		rb->table_close(rb->u);
+	}
+	rb->u32(rb->u, "outside_table", st->outside_table);
+	rb->table_close(rb->u);
+}
+
+/* TASKS #740 (W1160): the owner's TV delivery (gpon.onu.mc_vlan; null while it is not set) — the setting, whether it is in force
+ * (the Service Map's local.tv: the same state), and in force the controls the module realises on the router's port in place
+ * of the profile's (up: the joins, OMCID_MC_US_STRIP = strip_tag, ours; down: the TV frames) */
+static void choice_json(const struct omcid_rb_ops *rb, const struct omcid_pl_map *m)
+{
+	if (!m->compiled || !m->intent.has_mc) {
+		rb->null(rb->u, "choice");
+		return;
+	}
+	rb->table_open(rb->u, "choice");
+	rb->str(rb->u, "source", "owner");
+	if (m->intent.mc_untag)
+		rb->str(rb->u, "router_vid", "untagged");
+	else
+		rb->u32(rb->u, "router_vid", m->intent.mc_vid);
+	rb->boolean(rb->u, "in_force", m->tv_placed);
+	if (m->tv_st.why[0] && m->tv_st.reason)
+		rb->str(rb->u, "reason", m->tv_st.reason);
+	else
+		rb->null(rb->u, "reason");
+	omcid_rb_kstr(rb, "why", m->tv_st.why);
+	if (m->tv_placed) {
+		rb->table_open(rb->u, "up");
+		rb->u32(rb->u, "ctrl", m->tv_us_ctrl);
+		rb->str(rb->u, "action", m->tv_us_ctrl == OMCID_MC_US_STRIP ? "strip_tag" : US_ACT[m->tv_us_ctrl & 3u]);
+		tci_json(rb, m->tv_us_tci, m->tv_us_ctrl >= 1 && m->tv_us_ctrl <= 3);
+		rb->table_close(rb->u);
+		rb->table_open(rb->u, "down");
+		rb->u32(rb->u, "ctrl", m->tv_ds_ctrl);
+		rb->str(rb->u, "action", DS_ACT[m->tv_ds_ctrl & 7u]);
+		tci_json(rb, m->tv_ds_tci, m->tv_ds_ctrl >= 2);
+		rb->table_close(rb->u);
+	} else {
+		rb->null(rb->u, "up");
+		rb->null(rb->u, "down");
+	}
+	rb->table_close(rb->u);
+}
+
+/* TASKS #740 follow-up (W1160): the DRY evaluation of the TV choice at the router's port — ALWAYS present (null before the first
+ * compile): whether a choice could be put in force (`ok`; else `reason`, local.tv's codes, and `why`), and `now`, what the router
+ * gets as the OLT set it (the checks' own R: {untagged, vid}; null when not known). The same checks a choice meets (place_tv) */
+static void choosable_json(const struct omcid_rb_ops *rb, const struct omcid_pl_map *m)
+{
+	if (!m->compiled) {
+		rb->null(rb->u, "choosable");
+		return;
+	}
+	rb->table_open(rb->u, "choosable");
+	rb->boolean(rb->u, "ok", m->tv_can_ok);
+	if (!m->tv_can_ok && m->tv_can.reason)
+		rb->str(rb->u, "reason", m->tv_can.reason);
+	else
+		rb->null(rb->u, "reason");
+	omcid_rb_kstr(rb, "why", m->tv_can.why);
+	if (m->tv_now == OMCID_PL_VID_UNTAGGED || m->tv_now >= 0) {
+		rb->table_open(rb->u, "now");
+		rb->boolean(rb->u, "untagged", m->tv_now == OMCID_PL_VID_UNTAGGED);
+		if (m->tv_now >= 0)
+			rb->u32(rb->u, "vid", (u32)m->tv_now);
+		else
+			rb->null(rb->u, "vid");
+		rb->table_close(rb->u);
+	} else {
+		rb->null(rb->u, "now");
+	}
 	rb->table_close(rb->u);
 }
 
@@ -636,6 +836,8 @@ static void tv_json(const struct omcid_rb_ops *rb)
 		snprintf(why, sizeof why, "the OLT's set-up has not been read yet");
 	}
 	rb->str(rb->u, "why", why);
+	choice_json(rb, m);
+	choosable_json(rb, m);
 	rb->array_open(rb->u, "services");
 	for (u32 i = 0; m->compiled && i < m->nsvc && shown < OMCID_TV_SVC_MAX; i++) {
 		const struct omcid_pl_svc *s = &m->svc[i];
@@ -663,7 +865,7 @@ static void tv_json(const struct omcid_rb_ops *rb)
 	}
 	rb->array_close(rb->u);
 	rb->u32(rb->u, "services_total", nmc);
-	watching_json(rb);
+	watching_json(rb, mib);
 	igmp_json(rb);
 	if (T.updated_s)
 		rb->u32(rb->u, "updated_s", T.updated_s);

@@ -122,10 +122,36 @@ GROUPS
               5 random options' effect class (== gpon_keys.h == the running `get key:`), 5 random documents' field unit (== the
               schema + its units), every member status / state / events / history / get / help reply (== the verb's out line);
               AGENT_REF_SEED picks the sample (default 1004)
+  tracesel    TASKS #739 item 2: trace --class / --action (number or name) / --dir / --seq / --to-ms, --last N = the newest N
+              matches, --raw (header + the decoder's own bytes, never masked), --summary (== the decoded records' counts), refusals
+  wait        TASKS #739 item 3: wait --until O5 | provisioned | delivered[:S]: met at once, rc 9 at the timeout with the reading, the
+              running omcid's Service Map only, WOKEN BY A UBUS EVENT (~1 s, before its 2-s poll), the poll as the fallback, the
+              HTTP door's 25-s bound
+  dryrun      TASKS #739 item 5: the dry run's diff and each change's effect class (== gpon_keys.h's effect, read here), nothing
+              written; values in clear on the API, hidden in history
+  profiletry  W1195 (W1189 §1.7), W1245: try profile:NAME = `omng profile use NAME`'s plan, no change of the agent's own (NAME judged
+              by the option validator: a name the library lacks refused naming its devices); the revert restores every option; the OLT
+              before / after (Micallan's recording: the MIB resets of each window == the decoded records') in the revert's reply,
+              history, agent.json (schema)
+  profile     W1195 (W1189 §1.3, §1.7, §1.8): a row trial (persona_quirk / persona_answer lists) reverts to the EXACT old list;
+              try profile:FILE = omng profile's plan + the file installed (the stand-in omng profile), the revert removes the file
+              and restores every option, a crash mid-apply too (the boot step); the plan's refusal is the error, nothing written;
+              a plan naming another package refused; a name installed already refused; the identity door as a VALUE rule on
+              persona_answer (an ME 2 / 7 / 256 / 257 item added or removed: rc 3 without --accept-one-way=identity, its dry run
+              needs it, a ME 350 row none); get profile: = omcid.json persona verbatim + writer_running; the removed targets
+              (persona: persona= answer:) rc 2 in try and get, and named by no agent source; EVERY `ex` line of help profile
+              dry-run in the sandbox (rc 0, no flag missing)
+  monitor     TASKS #739 item 7 (sandbox): telemetry answers while the API is off with no heartbeat (the documents' values, the
+              newest minute sample); monitor_key on / token / rotate / off (a read-only rpcd login: no write list), refused through
+              the HTTP door; status shows the switch, never the key; the monitor topic
+  monitorlogin TASKS #739 item 7, the image's real rpcd: the monitoring session may call omci.monitor telemetry and NOT ONE other
+              method of any object (every `ubus -v list` method through rpcd's own check), no uci, no file; off = destroyed
 --mutants: each mutant of agent.uc / agent.c / ag_state.c / ag_events.c / ag_timer.c / ag_auth.c / ag_issue.c / ag_json.c / lib/json/json.c (THE JSON reader, W1091) /
 ag_inspect.c / ag_fwlive.c / cb_pure.c / rpcd/omci.agent / rpcd/omci-agent.json / GUIDE.md
 must make a named check fail (C mutants: a copy of the tree built with the mutation; the others: a mutated copy in the sandbox).
 --mutants --only GROUP,…: only the mutants those groups must catch (a targeted run; make test-agent-mutants runs them all).
+The groups run CONCURRENTLY through tools/test_slots.py's machine-wide pool (W1168), their output in GROUPS order;
+OMNG_TEST_SLOTS=1 runs them one by one (the serial reference). The mutants run one by one (each runs its one group).
 rc 0 PASS · 1 a check failed · 2 BROKEN PROBE (no image root, no qemu box, the omng given is not built, a group ran no check, the
 host cannot list a ruleset in a private network namespace — group reach: unshare -rn + nft)
 """
@@ -136,6 +162,7 @@ NG = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 TOP = os.path.dirname(NG)
 sys.path.insert(0, os.path.join(NG, "tools"))
 from image_box import ImageBox, BoxBroken      # noqa: E402
+import test_slots                               # noqa: E402  (W1168: the groups run concurrently, in the machine-wide case pool)
 
 AGENT = os.path.join(NG, "src/agent")
 GUIDE = os.path.join(AGENT, "GUIDE.md")
@@ -161,12 +188,22 @@ PON_WATCH_C = os.path.join(big(), "openwrt-build/openwrt/package/gpon/gpon-pon-w
 
 
 class Checks:
-    def __init__(self, verbose):
+    """the checks of a run; out = a list: every line is kept there instead of printed (W1168: a group running beside others in
+    the pool writes its lines in its own buffer, printed in GROUPS order when every group has ended)"""
+
+    def __init__(self, verbose, out=None):
         self.n = self.bad = 0
         self.fails = []
         self.groups = {}
         self.group = None
         self.v = verbose
+        self.out = out
+
+    def say(self, line):
+        if self.out is None:
+            print(line)
+        else:
+            self.out.append(line)
 
     def __call__(self, ok, name, detail=""):
         self.n += 1
@@ -174,9 +211,9 @@ class Checks:
         if not ok:
             self.bad += 1
             self.fails.append("%s:%s" % (self.group, name))
-            print("  FAIL %s: %s %s" % (self.group, name, detail[:600]))
+            self.say("  FAIL %s: %s %s" % (self.group, name, detail[:600]))
         elif self.v:
-            print("  ok   %s: %s" % (self.group, name))
+            self.say("  ok   %s: %s" % (self.group, name))
         return ok
 
 
@@ -446,6 +483,7 @@ def g_read(a, C):
         rc, out, err, _ = s.ag("state")
         C(rc == 0 and "pon: ploam=5" in out, "state: the human form", out[:300])
         g_state_services(s, C)
+        g_proc(s, C)
         # TASKS #702 item 6 (W1094: state.pon.rx_dbm null while the assistant read -18.5 dBm): ONE source, the assistant's —
         # sfp_i2c's DDM word (0.1 uW) from its running daemon, else the monitor's raw RSSI (mW = raw / 2^17); never live_now.json,
         # whose sample is a page session's last one when no page watches (here 16 h old, 21362 nW: it must not be read)
@@ -590,6 +628,8 @@ def g_read(a, C):
 
 WACKE_MAP = os.path.join(TOP, "port_scoping/tester_logs/2026-11-03_r674_wacke/service_map.scrubbed.json")
 SUDO_MAP = os.path.join(TOP, "port_scoping/tester_logs/2026-11-03_r674_sudo/service_map.scrubbed.json")
+# (TASKS #729: a map of the firmware that writes services[].delivery — r678 on; the r674 maps above have none, so their rows read null)
+NOTJONES_MAP = os.path.join(TOP, "port_scoping/tester_logs/2026-11-09_r679_notjones_ptin/service_map.scrubbed.json")
 
 
 def g_state_services(s, C):
@@ -597,7 +637,7 @@ def g_state_services(s, C):
     is tied to a GEM port through its own row. Wacke's r674 map (scrubbed: the tester log): his agent put tvlan 6<->47 on GEM 4095
     / Alloc-ID 517, the multicast port; the map carries it on bp:0x0101, GEM 261. Expected rows derived here from the map itself.
     And (W1067 item 3) the rule files an older firmware left: listed, not read, never touched."""
-    for path, who in ((WACKE_MAP, "Wacke r674"), (SUDO_MAP, "sudo r674")):
+    for path, who in ((WACKE_MAP, "Wacke r674"), (SUDO_MAP, "sudo r674"), (NOTJONES_MAP, "notjones r679")):
         sm = json.load(open(path))
         sm["pid"] = 555                                   # (the sandbox's running omcid)
         s.put("var/run/omci-ng/service_map.json", json.dumps(sm))
@@ -614,15 +654,36 @@ def g_state_services(s, C):
                         pairs.append([k, set()])
                         m = pairs[-1]
                     m[1].add(d)
-            want.append({"id": v["id"], "role": v["role"], "delivered": v["delivered"],
+            dl = v.get("delivery")
+            want.append({"id": v["id"], "role": v["role"], "purpose": v.get("purpose"), "delivered": v["delivered"],
                          "traffic": (v.get("traffic") or {}).get("state"), "why": v["why"],   # (TASKS #727)
+                         # TASKS #729 (W1210): what the service is for, why it is not delivered, how the router receives it
+                         "reason": v.get("reason"),
+                         "delivery": {k: dl.get(k) for k in ("choice", "by", "olt_vid")} if isinstance(dl, dict) else None,
                          "vlans": [{"router": json.loads(k[0]), "olt": json.loads(k[1]),
                                     "dir": "both" if len(ds) == 2 else ds.copy().pop()} for k, ds in pairs],
                          "gems": [{"gem": g["id"], "alloc_id": (g.get("tcont") or {}).get("alloc_id"), "dir": g["direction"]}
                                   for g in v.get("gem_ports") or []]})
         C(rc == 0 and rows == want and j["services"]["document"] == "current" and j["services"]["cut"] is False,
-          "state: services.list = one row per service of %s's map (VLAN pairs, GEM ports + Alloc-IDs, delivered, why)" % who,
-          json.dumps(rows)[:800] + " | want " + json.dumps(want)[:400])
+          "state: services.list = one row per service of %s's map (VLAN pairs, GEM ports + Alloc-IDs, purpose, delivered, why, "
+          "reason, delivery)" % who, json.dumps(rows)[:800] + " | want " + json.dumps(want)[:400])
+        if who.startswith("notjones"):
+            r0 = (rows or [{}])[0]
+            C(r0.get("delivery") == {"choice": "vlan", "by": "engine", "olt_vid": 800} and r0.get("purpose") == "unknown" and
+              r0.get("reason") is None and all(set(r) == {"id", "role", "purpose", "delivered", "traffic", "why", "reason",
+                                                           "delivery", "vlans", "gems"} for r in rows or [{}]),
+              "state: a row says how the router receives the service (delivery choice vlan, by engine, the operator VLAN 800), "
+              "what it is for and, delivered, no reason — without the whole map", json.dumps(r0)[:400])
+            nd = dict(sm, services=[dict(sm["services"][0], delivered="no", reason="needs_uni", purpose="voice",
+                                         delivery={"choice": "none", "by": "engine", "olt_vid": None, "later": 1})])
+            s.put("var/run/omci-ng/service_map.json", json.dumps(nd))
+            rc2, _, _, j2 = s.ag("state", "--json")
+            r1 = (((j2 or {}).get("services") or {}).get("list") or [{}])[0]
+            C(rc2 == 0 and r1.get("reason") == "needs_uni" and r1.get("purpose") == "voice" and
+              r1.get("delivery") == {"choice": "none", "by": "engine", "olt_vid": None},
+              "state: a service not delivered carries its reason code; delivery = its three members (a member the map gains "
+              "later stays in the map)", json.dumps(r1)[:300])
+            s.put("var/run/omci-ng/service_map.json", json.dumps(sm))
         if who.startswith("Wacke"):
             r6 = [r for r in rows or [] if any(p["router"] == 6 and p["olt"] == 47 for p in r["vlans"])]
             C(len(r6) == 1 and r6[0]["id"] == "bp:0x0101" and [g["gem"] for g in r6[0]["gems"]] == [261] and
@@ -757,7 +818,7 @@ def g_events(a, C):
         # TASKS #702 item 2 (W1094: the drop's Deactivate_ONU-ID was only in events.json): the PLOAM MESSAGES are kind ploam_msg —
         # the ring and the entries it kept near a state change, in time order; ploam stays the O-states
         def pmsg(t, name, mid, onu=7, d="ds"):
-            return {"mono_ms": t, "last_ms": t, "count": 1, "dir": d, "id": mid, "name": name, "onu_id": onu, "redacted": False,
+            return {"mono_ms": t, "last_ms": t, "count": 1, "dir": d, "id": mid, "name": name, "onu_id": onu,
                     "secret": False, "info": "", "ident": None, "credential": None}
         s.put("var/run/omci-ng/events.json", json.dumps({"schema": "omci-ng/1", "tool": "ngd_events", "pid": 1, "ngd_events": {
             "timeline": [{"mono_ms": 107716292, "state": 2, "previous": 5, "source": "event", "elapsed_ms": 1, "driver_ms": 1,
@@ -941,8 +1002,8 @@ def g_trial(a, C):
         C(rc == 0 and c0.get("effect") == "none" and "no program reads this option" in (c0.get("note") or ""),
           "dry-run: an option nothing reads -> effect none with the note (a rail: still rc 0)", out[:400])
         rc, out, err, _ = s.ag("try", "uci:gpon.onu.untag_vlan=10", "--dry-run")
-        C(rc == 0 and "[none]" in out and "[live]" not in out and "no program reads this option" in out,
-          "dry-run (text): [none] and the sentence, never [live]", out[:400])
+        C(rc == 0 and "[none: none]" in out and "[live" not in out and "no program reads this option" in out,
+          "dry-run (text): [none: none] (class: effect) and the sentence, never live", out[:400])
         rc, out, err, _ = s.ag("try", "uci:gpon.onu.mgmt_vlan=100", "--dry-run")
         C(rc == 0 and "also: config_onu creates the network interface mgmt" in out, "dry-run (text): mgmt_vlan's side effect "
           "(network.mgmt)", out[:500])
@@ -1018,7 +1079,7 @@ def g_trial(a, C):
         rc, out, err, j = s.ag("try", "uci:gpon.onu.tvlan-=9:99", "--json")
         C(rc == 6, "try: removing a list item that is not there refused")
         rc, out, err, j = s.ag("try", "rules:50-x.rules=@/w/rules_x.txt", "--json")
-        C(rc == 2 and "uci:, env:, service: or persona:" in j["error"], "try rules: no such target any more (TASKS #672) -> usage",
+        C(rc == 2 and "uci:, env:, service: or profile:" in j["error"], "try rules: no such target any more (TASKS #672) -> usage",
           out[:300])
         rc, out, err, j = s.ag("try", "service:omci_agent=stopped", "--json")
         C(rc == 6, "try: stopping the timer's own service refused")
@@ -1178,6 +1239,18 @@ def g_ask(a, C):
             rc, out, err, j = s.ag("run", "--json", "--", *argv)
             C(rc == 3 and j["code"] == "needs-ack", "run %s: rc 3 needs-ack" % " ".join(argv), out[:300])
             chk(key, j.get("error"), "--accept-one-way=" + key, "run " + " ".join(argv))
+        # W1195: an answer row of the module's own identity entities (gpon.onu.persona_answer, the door's item rule)
+        rc, out, err, j = s.ag("try", "uci:gpon.onu.persona_answer+=256.get=6", "--json")
+        C(rc == 3 and j["code"] == "needs-ack" and s.uci("gpon.onu.persona_answer") is None,
+          "try persona_answer+=256.get=6: rc 3 needs-ack, nothing written", out[:300])
+        chk("identity", j.get("error"), "--accept-one-way=identity", "try persona_answer+=256.get=6")
+        rc, out, err, j = s.ag("try", "uci:gpon.onu.persona_answer+=7.get.0=0", "--dry-run", "--json")
+        C(rc == 0 and j["needs"] == ["--accept-one-way=identity"], "dry run persona_answer+=7.get.0=0: needs the identity door",
+          out[:300])
+        chk("identity", j.get("ask"), "--accept-one-way=identity", "try persona_answer+=7.get.0=0 --dry-run")
+        rc, out, err, j = s.ag("run", "--json", "--", "uci", "add_list", "gpon.onu.persona_answer=257.get=0")
+        C(rc == 3 and j["code"] == "needs-ack", "run naming gpon.onu.persona_answer: rc 3 needs-ack", out[:300])
+        chk("identity", j.get("error"), "--accept-one-way=identity", "run uci add_list … persona_answer")
         # the attempt rule's limits
         ledger_put(s, [arec(5000 + i, "accepted") for i in range(4)])
         rc, out, err, j = s.ag("try", "uci:gpon.onu.omcc_version=161", "--json")
@@ -1199,7 +1272,7 @@ def g_ask(a, C):
         s.ag("try", "uci:gpon.onu.omcc_version=161")
         rc, out, err, j = s.ag("revert", "--json")
         chk("cooldown", j.get("error"), "--i-understand", "revert")
-        C(seen == set(rows) and len(rows) == 7, "ask: every row of the door table's ASK was reached by a refusal (%s)" %
+        C(seen == set(rows) and len(rows) == 8, "ask: every row of the door table's ASK was reached by a refusal (%s)" %
           sorted(set(rows) ^ seen))
     finally:
         s.close()
@@ -2310,8 +2383,11 @@ def g_rpcd(a, C):
         C(p.get("open") and p["open"]["id"] == "E2", "rpcd page: the open experiment", json.dumps(p)[:300])
         acls = json.load(open(os.path.join(AGENT, "rpcd/omci-agent.json")))
         acl, tk = acls["omci-agent"], acls["omci-agent-token"]
-        every = set(["help", "status", "state", "events", "trace", "live", "get", "history", "report", "issue", "inspect", "page", "try",
-                     "confirm", "revert", "extend", "do", "run"])
+        # (the object's methods: the plugin's own READ + WRITE lists and page — TASKS #739 added wait and telemetry)
+        ptxt = open(getattr(a, "rpcd", None) or os.path.join(AGENT, "rpcd/omci.agent")).read()
+        every = set(re.findall(r"'(\w+)'", re.search(r"const READ = \[([^\]]*)\]", ptxt).group(1))) | \
+            set(re.findall(r"'(\w+)'", re.search(r"const WRITE = \[([^\]]*)\]", ptxt).group(1))) | {"page"}
+        C({"wait", "telemetry", "state", "try", "run"} <= every, "rpcd: the object's methods read from the plugin", str(sorted(every)))
         C(set(acl["read"]["ubus"]["omci.agent"]) | set(acl["write"]["ubus"]["omci.agent"]) == every and
           not set(acl["read"]["ubus"]["omci.agent"]) & set(acl["write"]["ubus"]["omci.agent"]),
           "acl: every method in exactly the read or the write group")
@@ -2336,6 +2412,82 @@ def g_plan(a, C):
 
 
 # ============================================================================== ref: a fresh reader of the reference (W1004)
+PROC_STAT = "%d (%s) %s %d 0 0 0 -1 %d 100 0 0 0 %d %d 0 0 20 -5 %d 0 %d 9000000 300 4294967295 1 1 0 0 0 0 0 0 0 0 0 0 17 0\n"
+PF_USER, PF_KTHREAD_WORKER = 0x400100, 0x4208060          # (stat's flags: a user process; a kworker — PF_KTHREAD 0x200000 set)
+
+
+def g_proc(s, C):
+    """TASKS #729 (W1210): `get proc:` — the process list from /proc alone (the sandbox's: every number below is the fixture's).
+    A kernel thread (stat's flags: PF_KTHREAD) is counted, not listed; a process that ended and is not reaped (state Z, no
+    memory map) stays a process with rss_kb 0; a name with blanks and parentheses is read whole (stat's fields start after the
+    LAST ')'); the order is rss_kb, largest first; age_s on the uptime clock (3000 s here); proc:NAME filters; a pid directory
+    without stat (the sandbox's own comm-only omcid) and a cut stat line are no row."""
+    made = []
+
+    def proc(pid, name, st, ppid, utime, stime, threads, start, rss, vsz, cmd, flags=PF_USER):
+        s.put("proc/%d/stat" % pid, PROC_STAT % (pid, name, st, ppid, flags, utime, stime, threads, start))
+        s.put("proc/%d/status" % pid, "Name:\t%s\nState:\t%s\n%sThreads:\t%d\n" % (
+            name, st, "" if vsz is None else "VmSize:\t%8d kB\nVmRSS:\t%8d kB\n" % (vsz, rss), threads))
+        s.put("proc/%d/cmdline" % pid, cmd)
+        made.append(pid)
+    proc(600, "uhttpd", "S", 1, 40, 10, 1, 9000, 2000, 5200, b"/usr/sbin/uhttpd\0-f\0-h\0/www\0")
+    proc(601, "my (odd) name", "R", 600, 1, 2, 2, 299000, 100, 900, b"sh\0-c\0sleep 1\0")
+    proc(602, "omci_assist", "S", 1, 250, 50, 3, 12000, 4800, 9000, b"ucode\0" + b"x" * 400)
+    proc(7, "kworker/0:1", "I", 2, 0, 5, 1, 5, 0, None, b"", PF_KTHREAD_WORKER)
+    proc(603, "sh", "Z", 600, 0, 1, 1, 299500, 0, None, b"")             # ended, not reaped: no Vm lines, no command line
+    s.put("proc/604/stat", "604 (cut) ")                                  # a line cut after the name: no row, no crash
+    made.append(604)
+    try:
+        rc, out, err, j = s.ag("get", "proc:", "--json")
+        v = ((j or {}).get("values") or [{}])[0]
+        val = v.get("value") or {}
+        rows = val.get("list") or []
+        C(rc == 0 and v.get("ok") is True and v.get("exists") is True and val.get("processes") == 4 and
+          val.get("kernel_threads") == 1 and val.get("cut") is False and [r["pid"] for r in rows] == [602, 600, 601, 603],
+          "get proc: every user process, largest rss_kb first; the kernel thread counted, not listed; a pid without stat or "
+          "with a cut one no row", json.dumps(v)[:500])
+        z = next((x for x in rows if x["pid"] == 603), {})
+        C(z.get("state") == "Z" and z.get("rss_kb") == 0 and z.get("vsz_kb") == 0 and z.get("cmd") == "" and z.get("ppid") == 600,
+          "get proc: a process that ended and is not reaped (state Z, no memory map) is a process still, rss_kb 0",
+          json.dumps(z))
+        # (the order is the sort's, not the directory's: with another process the largest, the list turns over)
+        proc(600, "uhttpd", "S", 1, 40, 10, 1, 9000, 9999, 12000, b"/usr/sbin/uhttpd\0-f\0-h\0/www\0")
+        rc2, _, _, j2 = s.ag("get", "proc:", "--json")
+        o2 = [x["pid"] for x in ((((j2 or {}).get("values") or [{}])[0].get("value") or {}).get("list") or [])]
+        C(rc2 == 0 and o2 == [600, 602, 601, 603], "get proc: the order follows rss_kb when it changes", str(o2))
+        proc(600, "uhttpd", "S", 1, 40, 10, 1, 9000, 2000, 5200, b"/usr/sbin/uhttpd\0-f\0-h\0/www\0")
+        r = rows[0] if rows else {}
+        C(r == {"pid": 602, "ppid": 1, "name": "omci_assist", "state": "S", "threads": 3, "rss_kb": 4800, "vsz_kb": 9000,
+                "cpu_ms": 3000, "age_s": 2880, "cmd": "ucode " + "x" * 154},
+          "get proc: a row = pid ppid name state threads rss_kb vsz_kb cpu_ms (user + system) age_s (uptime 3000 s - start "
+          "120 s) cmd (cut at 160 bytes)", json.dumps(r))
+        odd = next((x for x in rows if x["pid"] == 601), {})
+        C(odd.get("name") == "my (odd) name" and odd.get("state") == "R" and odd.get("ppid") == 600 and odd.get("threads") == 2 and
+          odd.get("cmd") == "sh -c sleep 1" and odd.get("age_s") == 10,
+          "get proc: a name with blanks and parentheses read whole, its fields after the last ')'; the command line's words "
+          "joined by blanks", json.dumps(odd))
+        rc, out, err, j = s.ag("get", "proc:uhttpd", "proc:nosuch", "--json")
+        vs = (j or {}).get("values") or [{}, {}]
+        C(rc == 0 and [x["pid"] for x in vs[0]["value"]["list"]] == [600] and vs[0]["value"]["processes"] == 4 and
+          vs[1].get("exists") is False and vs[1]["value"]["list"] == [],
+          "get proc:NAME: only the processes of that name; none = exists false, an empty list", json.dumps(vs)[:400])
+        rc, out, err, j = s.ag("get", "proc:bad/name", "--json")
+        C(rc == 2 and j and j["code"] == "usage" and "process name" in j["values"][0]["error"], "get proc: a malformed name is rc 2",
+          json.dumps(j)[:300])
+        rc, out, err, _ = s.ag("get", "proc:uhttpd")
+        C(rc == 0 and out.startswith('proc:uhttpd: {"processes":4,') and '"cmd":"/usr/sbin/uhttpd -f -h /www"' in out,
+          "get proc (text): the value as JSON on its line", out[:300])
+        # the reference names the target, its members and the symptom row that sends a reader to it
+        T = ref_parse(open(getattr(s.a, "guide", None) or GUIDE).read())
+        tl = next((l for l in T.get("targets", []) if l.startswith("proc:")), "")
+        C(all(m in tl for m in ("processes", "kernel_threads", "cut", "pid", "ppid", "name", "state", "threads", "rss_kb", "vsz_kb",
+                                "cpu_ms", "age_s", "cmd")) and any("get proc:" in l for l in T.get("diagnose", [])),
+          "reference: the targets topic names proc: with every member of its value, and a diagnose row reads it", tl[:200])
+    finally:
+        for pid in made:
+            shutil.rmtree(os.path.join(s.w, "proc/%d" % pid), ignore_errors=True)
+
+
 def ref_parse(text):
     """a reader that knows ONLY the reference's own conventions (each topic "[name] scope", its L: legend, one record per line):
     -> {topic: [lines]}"""
@@ -2352,7 +2504,7 @@ def ref_parse(text):
 def ref_verb_rcs(topics):
     out, v = {}, None
     for line in topics["verbs"]:
-        m = re.match(r"v (\S+) ([rws]) ", line)
+        m = re.match(r"v (\S+) ([rwso]) ", line)
         if m:
             v = m.group(1)
             out[v] = {"kind": m.group(2)}
@@ -2371,17 +2523,30 @@ def ref_key_effect(topics, key):
     return None
 
 
-def ref_doc_unit(topic_lines, path, defs_lines=()):
-    """a field's unit from a doc topic; a row "PREFIX ->NAME" sends the reader to doc.defs' "NAME.REST" rows"""
+def ref_doc_unit(topic_lines, path, defs_lines=(), units=None):
+    """a field's unit from a doc topic, as its legend says to read it (W1210): the row's u=, else — a number row — the unit its
+    name's suffix names in the docs topic's units line (units: that line, parsed); a row "PREFIX ->NAME" sends the reader to
+    doc.defs' "NAME.REST" rows"""
+    def alts(q):                         # (a folded row a.<x|y>.b stands for a.x.b and a.y.b: the legend says so)
+        m = re.search(r"<([^<>]*)>", q)
+        return [q] if not m else [r for a_ in m.group(1).split("|") for r in alts(q[:m.start()] + a_ + q[m.end():])]
     for line in topic_lines:
         p = line.split()
-        if p and p[0] == path:
+        if p and path in alts(p[0]):
             m = re.search(r" u=(\S+)", line)
-            return m.group(1) if m else None
+            if m:
+                return m.group(1)
+            if len(p) >= 2 and p[1].rstrip("?") in ("i", "n", "x"):
+                m_ = re.search(r'(?:\["([^"]+)"\]|([^.\[\]{}"]+))(?:\[\d*\]|\{\})*$', path)
+                last = ((m_.group(1) or m_.group(2)) if m_ else path).rsplit(".", 1)[-1]
+                return next((u for suf, u in (units or {}).items() if last.endswith("_" + suf)), None)
+            return None
     for line in topic_lines:
         p = line.split()
-        if len(p) >= 2 and p[1].startswith("->") and path.startswith(p[0] + "."):
-            return ref_doc_unit(defs_lines, p[1][2:] + "." + path[len(p[0]) + 1:])
+        if len(p) >= 2 and p[1].startswith("->"):
+            for q in alts(p[0]):
+                if path.startswith(q + "."):
+                    return ref_doc_unit(defs_lines, p[1][2:] + "." + path[len(q) + 1:], (), units)
     return "ABSENT"
 
 
@@ -2413,7 +2578,9 @@ def g_ref(a, C):
         ng = os.path.join(TOP, "omci-utils-ng")
         ag = os.path.join(ng, "src/agent")
         cf = {f: arc.c_functions(open(os.path.join(ag, f)).read()) for f in ("agent.c", "ag_state.c", "ag_events.c",
-                                                                                "ag_issue.c", "ag_auth.c", "ag_inspect.c")}
+                                                                                "ag_issue.c", "ag_auth.c", "ag_inspect.c",
+                                                                                "ag_wait.c", "ag_monitor.c")}
+        off_ok = arc.answers_off(cf["agent.c"].get("main", ""))
         ucf = arc.uc_functions(open(os.path.join(ag, "agent.uc")).read())
         rcs = arc.enum_rc(open(os.path.join(ag, "ag.h")).read())
         for v, x in sorted(rv.items()):
@@ -2424,12 +2591,12 @@ def g_ref(a, C):
                 want = set().union(*[arc.c_codes(cf[f][n], rcs)[0] for n in arc.closure(cf[f], fn)]) | arc.COMMON["c"]["rc"]
             else:
                 want = arc.uc_codes(ucf, arc.closure(ucf, "cmd_" + v))[0] | arc.COMMON["u"]["rc"]
-            if v not in ("help", "status"):
+            if v not in off_ok:
                 want.add(5)
             C(x.get("rc") == want and x["rc"] <= exits, "ref: verb %s's exit codes from the text == the code's" % v,
               "text %s code %s" % (sorted(x.get("rc", [])), sorted(want)))
             # the program itself: off -> 5, a bad option -> 2, both answered from the text
-            if v not in ("help", "status"):
+            if v not in off_ok:
                 r5 = off.ag(v, *(["--", "true"] if v == "run" else []))[0]
                 C(r5 == 5 and 5 in x["rc"], "ref: verb %s while off exits 5, and the text says it can" % v, "rc=%s" % r5)
             r2 = s.ag(v, "--zzz-not-an-option")[0]
@@ -2469,9 +2636,12 @@ def g_ref(a, C):
             if not truth:
                 continue
             p = rnd.choice(sorted(truth))
-            rc, tt, err, _ = s.ag("help", d + ",doc.defs")
+            rc, tt, err, _ = s.ag("help", d + ",doc.defs,docs")
             R = ref_parse(tt)
-            ans = ref_doc_unit(R.get(d, []), p, R.get("doc.defs", []))
+            # the units line of the docs topic, as text: "units by name suffix (...): _kbps=kbit/s _pps=packets/s ..."
+            ul = next((l for l in R.get("docs", []) if l.startswith("units by name suffix")), "")
+            utab = dict(re.findall(r" _([a-z0-9]+)=(\S+)", ul))
+            ans = ref_doc_unit(R.get(d, []), p, R.get("doc.defs", []), utab)
             C(rc == 0 and ans == truth[p], "ref: %s field %s's unit from the text (%s) == the schema's (%s)" % (d, p, ans, truth[p]))
             picked += 1
             if picked == 5:
@@ -2918,6 +3088,22 @@ def g_issue(a, C):
         rc_t, out_t, _, _ = s.ag("issue", "--symptom", "No IPTV", "--wait", "0")
         C(rc_t == 0 and ("Attach: /tmp/pon_report.tgz (no personal data; SHA-256 %s)" % sha) in out_t,
           "issue (text): the Attach line carries the SHA-256", out_t[-300:])
+        # W1135 + W1169: stick_id names no ONE model (board.model empty) -> the module line lists the models the EEPROM verdict
+        # fits; with no fits, every model of the board (the fallback W1169's model line made unreachable in the case above)
+        for fits, want in ((["Nokia G-010S-P"], "Nokia G-010S-P"),
+                           ([], "Huawei MA5671A / Nokia G-010S-P / FS GPON-ONU-34-20BI")):
+            s.put("usr/sbin/omng", "#!/bin/sh\n[ \"$1 $2\" = 'stick_id --json' ] || exit 2\ncat <<'EOF'\n%s\nEOF\n" % json.dumps(
+                {"schema": "omci-ng/1", "tool": "stick_id", "stick_id": {"version": 1, "board": {
+                    "verdict": "certain", "id": "sps", "name": "Source Photonics SPS-34-24T-HP-TDFO",
+                    "models": ["Huawei MA5671A", "Nokia G-010S-P", "FS GPON-ONU-34-20BI"], "fits": fits,
+                    "model": "", "model_basis": None},
+                    "built_for": "Huawei MA5671A", "eeprom": {"verdict": "chip"},
+                    "maker": {"verdict": "probably", "vendor": "ALCL", "name": "Nokia", "aka": None}}}), 0o755)
+            rc, out, err, j = s.ag("issue", "--symptom", "x", "--wait", "0", "--json")
+            bf = (j or {}).get("body", "")
+            line = "- module: %s (board Source Photonics SPS-34-24T-HP-TDFO, certain); EEPROM chip; maker probably Nokia\n" % want
+            C(rc == 0 and line in bf, "issue (W1135/W1169): no single model -> %s" %
+              ("the models the EEPROM fits" if fits else "every model of the board"), line + " | " + bf[:700])
         # W1135: stick_id gives no answer -> said so, never the device tree's model as the module
         s.put("usr/sbin/omng", "#!/bin/sh\nexit 1\n", 0o755)
         rc, out, err, j = s.ag("issue", "--symptom", "x", "--wait", "0", "--json")
@@ -3328,7 +3514,8 @@ function env(tool, body) {
 }
 const docs = [ env('live', { seq: 9, ring: 'fast', tier: 'slow', t: [ 1000 ], m: { 'pon.state': [ 5 ] } }) ];
 if (q.slow && n)
-	push(docs, env('live_slow', { seq: first + cnt - 1, ring: 'slow', tier: 'slow', period_ms: 60000, t: slice(R.t, i0, i0 + cnt), m: m }));
+	push(docs, env('live_slow', { seq: first + cnt - 1, ring: 'slow', tier: 'slow', period_ms: 60000, t: slice(R.t, i0, i0 + cnt), m: m,
+		gtc_totals: R.gtc_totals ?? null }));
 printf('%J\n', { ok: true, seq: 9, pid: 303, tier: 'slow', period_ms: 60000, inv_seq: 1, slow_seq: R.seq, docs: docs, more: false,
 	slow_more: first + cnt - 1 < R.seq });
 """
@@ -3403,49 +3590,300 @@ def g_live(a, C):
         s.close()
 
 
-FAKE_OMCID_CHECK = """#!/bin/sh
-# W1091: `omcid --check-persona FILE`'s stand-in (the real one is the daemon's loader, tested by omcid_test t_persona_library):
-# a file holding the word REFUSE is refused with the loader's sentence
+# W1195: omcid's stand-in for the names the option validator (config_onu key_check) reads: `--library-names` (d DEVICE /
+# s STACK lines, W1189 §1.8) — the installed local profiles among the devices; /w/omcid.down = no answer
+FAKE_OMCID_NAMES = """#!/bin/sh
 echo "omcid $*" >> /w/calls.log
-if grep -q REFUSE "$2"; then
-  echo '{"ok":false,"library":"/usr/share/omci-ng/personas.json","loaded":true,"error":null,"devices":4,"stacks":5,"overlay":{"applied":false,"error":"stack huawei: unknown field bogus","sha256":"0123456789abcdef"}}'
-  exit 1
-fi
-echo '{"ok":true,"library":"/usr/share/omci-ng/personas.json","loaded":true,"error":null,"devices":4,"stacks":5,"overlay":{"applied":true,"error":null,"sha256":"fedcba9876543210"}}'
+[ -f /w/omcid.down ] && exit 1
+for f in /w/etc/omci-ng/profiles/x_*.json; do [ -f "$f" ] && { n=${f##*/}; L="$L ${n%.json}"; }; done
+[ "$1" = --library-names ] || exit 2
+for d in fgw6 zte_f601 g010g_r $L; do echo "d $d"; done
+printf 's broadcom\\ns huawei\\n'
+exit 0
+"""
+# `omng profile`'s stand-in (package X builds the applet, W1189 §1.8): import FILE --plan prints the plan (the trial's changes in
+# the agent's syntax), --install-only copies FILE to /etc/omci-ng/profiles/NAME.json, remove NAME deletes it. A file holding
+# SCAN_REFUSE is refused as the credential scan would (rc 4, the field named); BAD_PLAN plans a change outside gpon.onu.
+# W1245: use NAME prints the plan of choosing NAME (the applet's pf_plan; its real behaviour is profile_test.py's): an installed
+# x_NAME keeps the OMCC version and adds the family row it recorded — a plan no list of the agent's own could give; x_NAME not
+# installed: rc 3
+FAKE_PROFILE = """#!/bin/sh
+echo "profile $*" >> /w/calls.log
+D=/w/etc/omci-ng/profiles
+case "$1" in
+import)
+	f=$2
+	grep -q SCAN_REFUSE "$f" && { echo '{"ok":false,"code":"scan","error":"refused by the credential scan: label.equipment_id holds the module serial"}'; exit 4; }
+	n=$(sed -n 's/.*"name": *"\\(x_[a-z0-9_]*\\)".*/\\1/p' "$f" | head -n 1)
+	if [ "$3" = --plan ]; then
+		x=; grep -q BAD_PLAN "$f" && x=',"uci:network.lan.proto=static"'
+		echo '{"ok":true,"name":"'$n'","label":"FGW5 copy","based_on":{"name":"fgw6","key":null,"label":"FGW6"},"grade":"provisional","diff":[],"changes":["uci:gpon.onu.persona='$n'","uci:gpon.onu.omcc_version=","uci:gpon.onu.persona_fact=","uci:gpon.onu.persona_fact+=-stack.refusals","uci:gpon.onu.persona_fact+=-stack.known_classes"'$x'],"router_advice":[],"warnings":[]}'
+		exit 0
+	fi
+	[ "$3" = --install-only ] || exit 2
+	mkdir -p $D && cp "$f" $D/$n.json && echo '{"ok":true,"name":"'$n'"}'; exit 0;;
+remove)
+	rm -f $D/$2.json $D/$2.ini; echo '{"ok":true}'; exit 0;;
+use)
+	case "$2" in
+	x_*)	[ -f $D/$2.json ] || { echo '{"ok":false,"code":"not-installed","error":"'$2' is not installed (omng profile list)"}'; exit 3; }
+		c='"uci:gpon.onu.persona='$2'","uci:gpon.onu.persona_fact+=-stack.refusals"';;
+	zte_f601) c='"uci:gpon.onu.persona=zte_f601","uci:gpon.onu.omcc_version="';;
+	*)	c='"uci:gpon.onu.persona='$2'"';;
+	esac
+	echo '{"ok":true,"code":"plan","name":"'$2'","local":false,"recorded":true,"changes":['$c'],"error":null}'; exit 0;;
+esac
+exit 2
+"""
+PROFILE_FILE = '{"format": 3, "kind": "export", "made_with": "r681", "device": {"name": "x_fgw5", "label": "FGW5 copy"}}\n'
+
+
+def uci_state(s):
+    """gpon's values as uci show prints them, sorted: a list's items in their order, the options' order in the file ignored"""
+    return sorted(s.sh("uci -c /w/etc/config -t /w/tmp/.uci show gpon").stdout.splitlines())
+
+
+def profile_sbx(a):
+    """a sandbox whose omcid (the agent's /w/usr/sbin/omcid and config_onu's /usr/sbin/omcid) is FAKE_OMCID_NAMES, with omng
+    profile's stand-in at /w/usr/sbin/omng_profile: (sandbox, env)"""
+    fake = os.path.join(a.work or tempfile.gettempdir(), "omcid_names_%d.sh" % os.getpid())
+    with open(fake, "w") as f:
+        f.write(FAKE_OMCID_NAMES)
+    os.chmod(fake, 0o755)
+    s = Sbx(a, binds=[(fake, "/usr/sbin/omcid")])
+    s.put("usr/sbin/omcid", FAKE_OMCID_NAMES, 0o755)
+    s.put("usr/sbin/omng_profile", FAKE_PROFILE, 0o755)
+    return s, {"OMNG_AGENT_PROFILE": "/w/usr/sbin/omng_profile"}
+
+
+# W1230: a scripted omcid on the sandbox's ubusd answering profile_resolve (the dry run's preview): it keeps the draft it got
+FAKE_OMCID_RESOLVE = r"""'use strict';
+import * as ubus from 'ubus';
+import * as uloop from 'uloop';
+import { writefile } from 'fs';
+uloop.init();
+let c = ubus.connect('/w/var/run/ubus/ubus.sock');
+let o = c.publish('omcid', { profile_resolve: { args: { set: {} }, call: function(req) {
+	writefile('/w/preview_set.json', sprintf('%J', req.args.set));
+	return { ok: true, same: false, checks: [ { uci: 'gpon.onu.tm_option', ok: true, why: null } ],
+		plan: { reregister: [ 'tm_option' ], live: [], refused: [] },
+		persona: { v: 2, key: 'k', changes: [ { uci: 'gpon.onu.tm_option', state: 'applied' } ],
+			presented: [ { id: 'tm_option', value: '2', from: 'owner', hex: null, base: null } ] },
+		suggest: [ { row: '65530.get.0=0' } ], suggest_more: 0 };
+} } });
+writefile('/w/fake.ready', '1');
+uloop.run();
 """
 
+PERSONA_V2 = {"v": 2, "key": "0123456789abcdef", "model_key": "fedcba9876543210", "name": "fgw6", "label": "Huawei EG8145",
+              "oem": "Huawei", "base": {"by": "identity", "local": False, "key": "00112233aabbccdd",
+                                        "option": {"value": "", "rejected": False}, "matched": None, "identity_match": True},
+              "stack": {"name": "huawei", "label": "Huawei", "maker": "Huawei", "stack": "huawei", "by": "device",
+                        "serial_maker_code": "HWTC", "answers": None},
+              "evidence_v2": {"match": "model", "lines": 1},
+              "presented": [{"id": "omcc", "class": "diagnostic", "pclass": "model", "me": "257.2", "value": "160", "hex": "a0",
+                             "from": "module", "base": None, "uci": "gpon.onu.omcc_version", "runs": None}],
+              "changes": [], "changes_n": 0, "facts": []}
+PERSONA_DOC = {"schema": "omci-ng/1", "tool": "omcid", "pid": 555, "omcid": {"persona": PERSONA_V2}, "uptime_s": 1, "updated_s": 1}
 
-def g_persona(a, C):
-    """W1091 (TASKS #695): try persona:FILE — omcid's loader checks the file first (a refused one writes nothing), the overlay is
-    written and applied by omcid's reload, effect reregister; get persona: reads it; the revert removes it (it was absent)"""
-    s = Sbx(a)
+# W1189 §2 G1, G2: the retired names no agent source may hold (the test file names them to look for them)
+RETIRED = ("persona_overlay", "agent_answers", "check-persona", "check-answers", "persona-devices", "answers_poll",
+           "persona_use", "answer:CLASS", "'persona:'", "'answer:'", "persona=NAME", "IDENTITY_CLASSES")
+
+
+def ref_examples(a):
+    """help profile's `ex` lines (the reference the sandbox installs): [argv after `omng agent`]"""
+    T = ref_parse(open(getattr(a, "guide", None) or GUIDE).read())
+    return [shlex.split(l[3:].split(" | ")[0])[2:] for l in T.get("profile", []) if l.startswith("ex omng agent ")]
+
+
+def g_profile(a, C):
+    """W1195 (W1189 §1.3, §1.7, §1.8): the owner's rows as try uci: list changes (the exact old list back), try profile:FILE through
+    omng profile (install, revert removes; a crash mid-apply too), the identity door as a value rule on persona_answer, get
+    profile:, the removed targets, every example of help profile dry-run"""
+    s, env = profile_sbx(a)
     try:
-        s.put("usr/sbin/omcid_check", FAKE_OMCID_CHECK, 0o755)
-        env = {"OMNG_AGENT_OMCID": "/w/usr/sbin/omcid_check"}
-        ov = '{"format": 2, "overlay": true, "use": {"stack": "huawei"}}\n'
-        s.put("tmp/ov.json", ov)
-        rc, out, err, j = s.ag("try", "persona:/w/tmp/ov.json", "--json", env=env)
-        c0 = (j or {}).get("changes", [{}])[0]
-        C(rc == 0 and j and j.get("code") == "applied" and s.get("etc/omci-ng/persona_overlay.json") == ov and
-          "omcid --check-persona /w/tmp/ov.json" in s.calls(), "try persona:FILE: checked by omcid's loader, written as the "
-          "overlay", out[:500] + err[-300:])
-        C(c0.get("target") == "persona:overlay" and c0.get("effect") == "reregister" and c0.get("olt_visible") is True and
-          c0.get("from") is None and (c0.get("to") or "").endswith("bytes)") and "fedcba9876543210" in (c0.get("note") or ""),
-          "try persona: one change, effect reregister, OLT-visible, its size shown and the loader's sha256 noted", json.dumps(c0))
-        rc, out, err, j = s.ag("get", "persona:", "--json")
-        x = (j or {}).get("values", [{}])[0]
-        C(rc == 0 and x.get("exists") is True and x.get("value") == ov and "library" in x, "get persona: the overlay's text and "
-          "omcid's view of it", out[:400])
+        U = "uci -c /w/etc/config -t /w/tmp/.uci"
+        # (1) a row trial reverts to the EXACT old list (order and items), the other list option untouched
+        s.sh(U + " add_list gpon.onu.persona_quirk=-dyn_pwr_later && " + U + " add_list gpon.onu.persona_quirk=+cp_type_any && " +
+             U + " commit gpon")
+        before = s.get("etc/config/gpon")
+        rc, out, err, j = s.ag("try", "--i-understand", "uci:gpon.onu.persona_quirk+=+unknown_class_4", "--json", env=env)
+        c0 = ((j or {}).get("changes") or [{}])[0]
+        C(rc == 0 and j["code"] == "applied" and c0.get("door") is None and
+          s.sh(U + " -q get gpon.onu.persona_quirk").stdout.split() == ["-dyn_pwr_later", "+cp_type_any", "+unknown_class_4"],
+          "profile: a quirk row added as a trial (no door), the list in order", out[:400])
         rc, out, err, j = s.ag("revert", "--i-understand", "--json", env=env)
-        C(rc == 0 and not s.exists("etc/omci-ng/persona_overlay.json"), "revert: the overlay removed (it was absent before)",
-          out[:400] + err[-300:])
-        s.put("tmp/bad.json", '{"REFUSE": 1}\n')
-        rc, out, err, j = s.ag("try", "persona:/w/tmp/bad.json", "--json", env=env)
-        C(rc == 6 and j and j.get("code") == "refused" and "unknown field" in (j.get("error") or "") and
-          not s.exists("etc/omci-ng/persona_overlay.json"), "try persona: a file the loader refuses writes nothing, its reason "
-          "is the error", out[:400])
-        rc, out, err, j = s.ag("try", "persona:tmp/x.json", "--json", env=env)
-        C(rc == 2, "try persona:RELATIVE: usage (an absolute path)", out[:300])
+        C(rc == 0 and s.get("etc/config/gpon") == before, "profile: the revert restores the exact old list (the file byte for byte)",
+          (s.get("etc/config/gpon") or "")[-300:])
+        s.sh(U + " add_list gpon.onu.persona_answer=350.create=0 && " + U + " commit gpon")
+        before = s.get("etc/config/gpon")
+        rc, out, err, j = s.ag("try", "--i-understand", "uci:gpon.onu.persona_answer-=350.create=0", "--json", env=env)
+        C(rc == 0 and s.uci("gpon.onu.persona_answer") is None and ((j or {}).get("changes") or [{}])[0].get("door") is None,
+          "profile: the last answer row removed (the option gone), a ME 350 row no door", out[:300])
+        s.ag("revert", "--i-understand", env=env)
+        C(s.get("etc/config/gpon") == before, "profile: its revert brings the one-item list back as it was",
+          (s.get("etc/config/gpon") or "")[-300:])
+        # (1b) several changes of ONE option in one call are composed: one change, its old value saved once, every item in order;
+        # the revert brings the exact old list back (found by package X: each change started from the same old value)
+        s.sh(U + " delete gpon.onu.persona_fact; " + U + " add_list gpon.onu.persona_fact=-device.refusals && " + U + " commit gpon")
+        before = s.get("etc/config/gpon")
+        rc, out, err, j = s.ag("try", "--i-understand", "uci:gpon.onu.persona_fact+=-stack.refusals", "uci:gpon.onu.persona_fact+=-stack.known_classes",
+                               "uci:gpon.onu.persona_fact-=-device.refusals", "--json", env=env)
+        pf = [c for c in (j or {}).get("changes", []) if c["target"] == "uci:gpon.onu.persona_fact"]
+        C(rc == 0 and len(pf) == 1 and json.loads(pf[0]["from"]) == ["-device.refusals"] and
+          s.sh(U + " -q get gpon.onu.persona_fact").stdout.split() == ["-stack.refusals", "-stack.known_classes"],
+          "profile: two adds and a removal of one list in one call = ONE change, applied in order", out[:500])
+        rc, out, err, j = s.ag("revert", "--i-understand", "--json", env=env)
+        C(rc == 0 and s.get("etc/config/gpon") == before, "profile: its revert restores the exact old list",
+          (s.get("etc/config/gpon") or "")[-300:])
+        rc, out, err, j = s.ag("try", "--i-understand", "uci:gpon.onu.persona_fact=", "uci:gpon.onu.persona_fact+=+stack.refusals",
+                               "uci:gpon.onu.persona_fact+=+device.known_classes", "--json", env=env)
+        C(rc == 0 and s.sh(U + " -q get gpon.onu.persona_fact").stdout.split() == ["+stack.refusals", "+device.known_classes"],
+          "profile: an unset then two adds in one call = the two items", out[:400])
+        s.ag("revert", "--i-understand", env=env)
+        C(s.get("etc/config/gpon") == before, "profile: its revert restores the exact old list too")
+        rc, out, err, j = s.ag("try", "--i-understand", "uci:gpon.onu.persona_fact-=-stack.refusals", "uci:gpon.onu.persona_fact+=-stack.refusals",
+                               "--json", env=env)
+        C(rc == 6 and "at that point of the call" in (j or {}).get("error", "") and s.get("etc/config/gpon") == before,
+          "profile: removing an item the composed list does not hold yet: refused, nothing written", out[:300])
+        s.sh(U + " delete gpon.onu.persona_fact && " + U + " commit gpon")
+        # (2) the identity door is a VALUE rule: an identity row added or removed needs it, passed once acknowledged
+        rc, out, err, j = s.ag("try", "--i-understand", "uci:gpon.onu.persona_answer+=257.get.0=0", "--json", env=env)
+        C(rc == 3 and j["code"] == "needs-ack" and j["needs"] == ["--accept-one-way=identity"] and
+          "257.get.0=0" not in (s.get("etc/config/gpon") or ""), "profile: an identity answer row without the door: rc 3, nothing "
+          "written", out[:300])
+        rc, out, err, j = s.ag("try", "--i-understand", "uci:gpon.onu.persona_answer+=257.get.0=0", "--accept-one-way=identity", "--json", env=env)
+        C(rc == 0 and j["changes"][0]["door"] == "identity" and "257.get.0=0" in (s.get("etc/config/gpon") or ""),
+          "profile: written once the owner's door is passed", out[:300])
+        s.ag("confirm", env=env)
+        rc, out, err, j = s.ag("try", "--i-understand", "uci:gpon.onu.persona_answer-=257.get.0=0", "--dry-run", "--json", env=env)
+        C(rc == 0 and j["needs"] == ["--accept-one-way=identity"], "profile: removing an identity row needs the door too", out[:300])
+        s.sh(U + " delete gpon.onu.persona_answer && " + U + " commit gpon")
+        # (3) try profile:FILE: the plan, the installation, the revert removes the file and restores every option (compared
+        # as uci show: a deleted option comes back at the section's end — the same values)
+        s.put("tmp/fgw5.ontprofile.json", PROFILE_FILE)
+        before = uci_state(s)
+        rc, out, err, j = s.ag("try", "--i-understand", "profile:/w/tmp/fgw5.ontprofile.json", "--json", env=env)
+        tg = [c["target"] for c in (j or {}).get("changes", [])]
+        C(rc == 0 and j["code"] == "applied" and tg == ["profile:x_fgw5", "uci:gpon.onu.persona", "uci:gpon.onu.omcc_version",
+                                                         "uci:gpon.onu.persona_fact"] and
+          s.exists("etc/omci-ng/profiles/x_fgw5.json") and s.uci("gpon.onu.persona") == "x_fgw5" and
+          s.uci("gpon.onu.omcc_version") is None and s.uci("gpon.onu.persona_fact") == "-stack.refusals -stack.known_classes",
+          "profile: profile:FILE = the installation + the plan's changes, in order (the base it installs passes; the plan's "
+          "persona_fact= and its two stack rows composed into ONE change)",
+          out[:600] + err[-300:])
+        C(j and j["changes"][0]["class"] == "none" and j["changes"][1]["class"] == "re-registration" and
+          "--plan" in s.calls() and "--install-only" in s.calls(), "profile: the file alone changes nothing (class none); the "
+          "base re-registers; omng profile planned it, then installed it", json.dumps((j or {}).get("changes"))[:500])
+        rc, out, err, j = s.ag("revert", "--i-understand", "--json", env=env)
+        C(rc == 0 and j["code"] == "reverted" and not s.exists("etc/omci-ng/profiles/x_fgw5.json") and
+          uci_state(s) == before and "profile remove x_fgw5" in s.calls(),
+          "profile: the revert restores every option and removes the file it installed (omng profile remove)",
+          out[:400] + (s.get("etc/config/gpon") or "")[-200:])
+        # (5) refusals: the scan's (its error, nothing written), a plan outside gpon.onu, a name installed already
+        s.put("tmp/bad.json", PROFILE_FILE.replace("FGW5 copy", "SCAN_REFUSE"))
+        rc, out, err, j = s.ag("try", "--i-understand", "profile:/w/tmp/bad.json", "--json", env=env)
+        C(rc == 6 and j["code"] == "refused" and "label.equipment_id" in j["error"] and uci_state(s) == before and
+          not os.listdir(os.path.join(s.w, "etc/omci-ng/profiles")), "profile: omng profile's refusal is the error, nothing "
+          "written", out[:400])
+        s.put("tmp/bad2.json", PROFILE_FILE.replace("FGW5 copy", "BAD_PLAN"))
+        rc, out, err, j = s.ag("try", "--i-understand", "profile:/w/tmp/bad2.json", "--json", env=env)
+        C(rc == 6 and "outside the gpon.onu options" in (j or {}).get("error", "") and uci_state(s) == before,
+          "profile: a plan naming another package refused, nothing written", out[:400])
+        s.put("etc/omci-ng/profiles/x_fgw5.json", PROFILE_FILE)
+        n0 = s.calls().count("--install-only")
+        rc, out, err, j = s.ag("try", "--i-understand", "profile:/w/tmp/fgw5.ontprofile.json", "--json", env=env)
+        C(rc == 6 and "installed already" in (j or {}).get("error", "") and s.calls().count("--install-only") == n0,
+          "profile: a local profile of that name installed already: refused", out[:400])
+        os.unlink(os.path.join(s.w, "etc/omci-ng/profiles/x_fgw5.json"))
+        # (6) get profile: = omcid.json's persona member verbatim, writer_running; a name refused
+        s.put("var/run/omci-ng/omcid.json", json.dumps(PERSONA_DOC))
+        rc, out, err, j = s.ag("get", "profile:", "--json", env=env)
+        x = ((j or {}).get("values") or [{}])[0]
+        C(rc == 0 and x.get("value") == PERSONA_V2 and x.get("writer_running") is True and x.get("exists") is True,
+          "profile: get profile: = the persona member verbatim, its omcid running", out[:300])
+        s.omcid(False)
+        rc, out, err, j = s.ag("get", "profile:", "--json", env=env)
+        C(rc == 0 and j["values"][0]["writer_running"] is False, "profile: get profile: while omcid is not running says so", out[:300])
+        s.omcid(True)
+        rc, out, err, j = s.ag("get", "profile:fgw6", "--json", env=env)
+        C(rc == 2, "profile: get profile:NAME -> rc 2 (the profile in force is one)", out[:300])
+        # (7) the removed targets: usage in try and get, named by no agent source
+        for t in ("persona=fgw6", "persona:/w/tmp/x.json", "answer:350.create=0"):
+            rc, out, err, j = s.ag("try", "--i-understand", t, "--json", env=env)
+            C(rc == 2 and j and j["code"] == "usage", "profile: try %s -> rc 2 (removed)" % t, out[:300])
+        for t in ("persona:", "answer:"):
+            rc, out, err, j = s.ag("get", t, "--json", env=env)
+            C(rc == 2, "profile: get %s -> rc 2 (removed)" % t, out[:300])
+        hits = []
+        for root, _d, files in os.walk(AGENT):
+            if os.path.relpath(root, AGENT).split(os.sep)[0] == "test":
+                continue
+            for f in files:
+                txt = open(os.path.join(root, f), errors="replace").read()
+                hits += ["%s: %s" % (os.path.relpath(os.path.join(root, f), AGENT), n) for n in RETIRED if n in txt]
+        C(not hits, "profile: no agent source names a removed target or its file (%d names looked for)" % len(RETIRED),
+          "; ".join(hits))
+        # (8) every example of help profile, dry-run in the sandbox: rc 0, nothing missing, nothing written
+        exs = ref_examples(a)
+        before = uci_state(s)
+        for ex in exs:
+            argv = [w.replace("/tmp/x.ontprofile.json", "/w/tmp/fgw5.ontprofile.json") for w in ex]
+            rc, out, err, j = s.ag(*argv, "--dry-run", "--i-understand", "--json", env=env)
+            C(rc == 0 and j and j["code"] == "dry-run" and j["needs"] == [] and uci_state(s) == before and
+              not os.listdir(os.path.join(s.w, "etc/omci-ng/profiles")),
+              "profile: help profile's example `%s` dry-runs (rc 0, no flag missing)" % " ".join(ex), out[:400] + err[-200:])
+        C(len(exs) >= 5 and any("profile:" in " ".join(e) for e in exs) and any("--accept-one-way=identity" in e for e in exs),
+          "profile: help profile carries its examples (%d: a profile: one and the identity door's among them)" % len(exs))
+        # (9) W1230: a dry run's PREVIEW — what the OLT would see with the call's identity options (omcid's profile_resolve).
+        # No ubusd in this sandbox: an identity change says not_running, a call with none says null, a profile:FILE says its
+        # trial installs it
+        rc, out, err, j = s.ag("try", "uci:gpon.onu.tm_option=2", "--dry-run", "--json", env=env)
+        C(rc == 0 and (j.get("preview") or {}).get("error") == "not_running",
+          "profile: a dry run of an identity option with no omcid answering -> preview not_running", out[:300])
+        rc, out, err, j = s.ag("try", "uci:gpon.onu.uvlan=11", "--dry-run", "--json", env=env)
+        C(rc == 0 and "preview" in j and j["preview"] is None, "profile: a dry run with no identity option -> preview null", out[:300])
+        rc, out, err, j = s.ag("try", "profile:/w/tmp/fgw5.ontprofile.json", "--dry-run", "--i-understand", "--json", env=env)
+        C(rc == 0 and (j.get("preview") or {}).get("error") == "not_installed",
+          "profile: a dry run of profile:FILE -> preview not_installed (its trial installs it)", out[:300])
+        # ... and with the image's ubusd and a scripted omcid answering profile_resolve: the call's identity options at the values
+        # the call gives (a list composed, an option unset as ""), the other options left out, omcid's answer trimmed
+        s.put("fake_omcid.uc", FAKE_OMCID_RESOLVE)
+        s.sh(U + " delete gpon.onu.persona_quirk; " + U + " add_list gpon.onu.persona_quirk=+cp_type_any && " + U +
+             " set gpon.onu.ident_pad=space && " + U + " commit gpon")
+        r = s.sh("mkdir -p /w/var/run/ubus; /sbin/ubusd -s /w/var/run/ubus/ubus.sock & u=$!; i=0; "
+                 "while [ ! -S /w/var/run/ubus/ubus.sock ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; "
+                 "/usr/bin/ucode /w/fake_omcid.uc & f=$!; i=0; while [ ! -e /w/fake.ready ] && [ $i -lt 100 ]; do sleep 0.1; "
+                 "i=$((i+1)); done; /usr/sbin/omng agent try uci:gpon.onu.tm_option=2 uci:gpon.onu.uvlan=11 "
+                 "uci:gpon.onu.persona_quirk+=-dyn_pwr_later uci:gpon.onu.ident_pad= --dry-run --json > /w/dry.json; "
+                 "echo RC=$?; kill $f $u", env=env, timeout=180)
+        dj = json.loads(s.get("dry.json") or "{}") if (s.get("dry.json") or "").strip().startswith("{") else {}
+        got = json.loads(s.get("preview_set.json") or "{}") if s.exists("preview_set.json") else None
+        pv = dj.get("preview") or {}
+        C("RC=0" in r.stdout and got == {"gpon.onu.tm_option": "2", "gpon.onu.persona_quirk": ["+cp_type_any", "-dyn_pwr_later"],
+                                          "gpon.onu.ident_pad": ""},
+          "profile: the preview hands omcid the call's identity options as planned (the list composed, the unset as \"\", "
+          "uvlan left out)", (r.stdout[-300:], r.stderr[-300:], got))
+        C(pv.get("same") is False and pv.get("plan", {}).get("reregister") == ["tm_option"] and pv.get("checks") and
+          pv.get("changes") == [{"uci": "gpon.onu.tm_option", "state": "applied"}] and
+          pv.get("presented") == [{"id": "tm_option", "value": "2", "from": "owner"}] and pv.get("suggest") == [{"row": "65530.get.0=0"}]
+          and "persona" not in pv,
+          "profile: the dry run's preview = omcid's answer trimmed (same, plan, checks, changes, presented, suggest)", dj)
+    finally:
+        s.close()
+    # (4) a power cut after the installation (a fresh sandbox: the stopped writer keeps the lock): the boot step removes the file
+    s, env = profile_sbx(a)
+    try:
+        s.put("tmp/fgw5.ontprofile.json", PROFILE_FILE)
+        before = uci_state(s)
+        rc, out, err, _ = s.ag("try", "--i-understand", "profile:/w/tmp/fgw5.ontprofile.json",
+                               env=env | {"OMNG_AGENT_TEST_STOP": "after-change-1"})
+        mid = s.exists("etc/omci-ng/profiles/x_fgw5.json")
+        rb, out, err2, _ = s.ag("boot", env=env)
+        C(rc == 99 and mid and rb == 0 and not s.exists("etc/omci-ng/profiles/x_fgw5.json") and uci_state(s) == before and
+          not s.exists("etc/omci-ng/agent/open.json"), "profile: a power cut after the installation -> the boot step removes "
+          "the file", "rc %d mid %s boot %d %s" % (rc, mid, rb, (err + err2)[-300:]))
     finally:
         s.close()
 
@@ -3473,6 +3911,19 @@ def g_inspect(a, C):
         C(rc == 0 and j["argv"][2:] == ["--slot", "1", "/dev/mtd3"], "inspect -- slot_inspect --slot 1 /dev/mtd3: accepted", out[:300])
         rc, out, err, j = s.ag("inspect", "--json")
         C(rc == 2, "inspect without -- PROGRAM: usage")
+        # W1210 (TASKS #729): the profile in force / the installed profiles and the installed packages are reads too
+        for argv, head in ((["profile", "list", "--json"], ["/usr/sbin/omng", "profile", "list", "--json"]),
+                           (["profile", "export"], ["/usr/sbin/omng", "profile", "export"]),
+                           (["apk", "info"], ["/usr/bin/apk", "info"])):
+            rc, out, err, j = s.ag("inspect", "--json", "--", *argv)
+            C(rc == 0 and j and j["code"] == "inspect" and j["argv"] == head and isinstance(j["exit"], int),
+              "inspect -- %s: a read (its argv, its exit)" % " ".join(argv), (out or err)[:300])
+        for argv, what in ((["profile", "import", "/tmp/x.json"], "import"), (["profile", "remove", "x_a"], "remove"),
+                           (["profile"], "profile"), (["profile", "export", "--out", "/tmp/x"], "--out"),
+                           (["apk", "add", "x.apk"], "add"), (["apk", "del", "luci"], "del"), (["apk"], "apk")):
+            rc, out, err, j = s.ag("inspect", "--json", "--", *argv)
+            C(rc == 2 and j and j["code"] == "usage" and what in j["error"],
+              "inspect -- %s: a write form (or no form) is refused, naming %s" % (" ".join(argv), what), (out or err)[:300])
         T = ref_parse(open(getattr(a, "guide", None) or GUIDE).read())
         http = "\n".join(T.get("http", []))
         C("inspect" in http and "never run for a read" in http and any(l.startswith("5 omng agent inspect -- omci_assist")
@@ -3609,8 +4060,9 @@ def g_effects(a, C):
         tg = {c["target"]: c for c in (j or {}).get("changes", [])}
         C(rc == 0 and j["code"] == "dry-run" and j["needs"] == ["--accept-one-way=goi_config"] and
           tg.get("uci:gpon.goi.overwrite", {}).get("door") == "goi_config" and tg.get("env:goi_config", {}).get("door") == "goi_config"
-          and tg["env:goi_config"]["to"] == "(hidden)", "F3 + W1042 8h: the dry run of uci:gpon.goi.* REPORTS the goi_config door "
-          "(needs[], rc 0 — it refused, rc 3), goi_config shown as the change its owner makes", out[:500])
+          and tg["env:goi_config"]["to"] == newgoi, "F3 + W1042 8h: the dry run of uci:gpon.goi.* REPORTS the goi_config door "
+          "(needs[], rc 0 — it refused, rc 3), goi_config shown as the change its owner makes (in clear on the API: TASKS #739)",
+          json.dumps(tg.get("env:goi_config"))[:500])
         rc, out, err, j = s.ag("try", "uci:gpon.goi.overwrite=1", "uci:gpon.goi.goivalue=" + newgoi, "--json")
         C(rc == 3 and j["code"] == "needs-ack" and j["needs"] == ["--accept-one-way=goi_config"] and
           ("goi_config=%s-old" % CANARY["goi"]) in s.get("env.txt") and s.uci("gpon.goi.overwrite") is None,
@@ -4028,6 +4480,577 @@ def g_costs(a, C):
         s.close()
 
 
+
+# ===================================================================================================================== TASKS #739 (W1162)
+def rec_fixture(a, s, C):
+    """Micallan's r660 recording rebuilt as omcid's log in the sandbox: True when it worked"""
+    if not os.path.exists(MICALLAN):
+        C(False, "the Micallan recording exists", MICALLAN)
+        return False
+    os.makedirs(os.path.join(s.w, "rec"), exist_ok=True)
+    shutil.copy(MICALLAN, os.path.join(s.w, "rec/trace.txt"))
+    mk = os.path.join(os.path.dirname(a.omng), "trace_mkring")
+    r = subprocess.run(["qemu-mips-static", mk, "--v3", os.path.join(s.w, "var/run/omci-ng/omci.log"), "text",
+                        os.path.join(s.w, "rec/trace.txt"), "00"], env=dict(os.environ, QEMU_CPU="34Kf"),
+                       capture_output=True, text=True, timeout=120)
+    return C(r.returncode == 0, "trace_mkring rebuilt the recording", r.stderr)
+
+
+def answer_result(r):
+    """an up answer's result as the decoder gives it (null: none)"""
+    return r.get("result") if r.get("dir") == "up" else None
+
+
+def g_tracesel(a, C):
+    """TASKS #739 item 2: trace's selection — --class / --action (a number or a name) / --dir / --seq / --to-ms, --last N = the
+    newest N matches, --raw (header + bytes, the decoder's own bytes, never masked), --summary (the counts the decoded records
+    give), the usage refusals, the reference's out line"""
+    s = Sbx(a)
+    try:
+        if not rec_fixture(a, s, C):
+            return
+        full, _, _ = trace_all(s)
+        C(len(full) > 100, "tracesel: the recording reads (%d records)" % len(full))
+        by_seq = {r["seq"]: r for r in full}
+        classes = {}
+        for r in full:
+            if r.get("class") is not None:
+                classes[r["class"]] = classes.get(r["class"], 0) + 1
+        cls = max((c for c in classes if c not in (2,)), key=lambda c: classes[c])
+        rc, out, err, j = s.ag("trace", "--class", str(cls), "--raw", "--since", "0", "--json")
+        want = [r["seq"] for r in full if r.get("class") == cls]
+        got = [r["seq"] for r in (j or {}).get("records", [])]
+        C(rc == 0 and got == want and want, "tracesel: --class %d = every record of that class, both directions, oldest first" % cls,
+          "got %d want %d" % (len(got), len(want)))
+        C(all(set(r) <= {"seq", "mono_ms", "wall", "dir", "origin", "len", "sent", "secret", "tci", "action", "class", "inst", "hex",
+                         "before"} and "attrs" not in r for r in j["records"]) and
+          all(r["hex"] == by_seq[r["seq"]]["hex"][:2 * r["len"]] for r in j["records"]),
+          "tracesel: --raw = the header and the recorded bytes only, byte for byte the decoder's hex", json.dumps(j["records"][:1]))
+        rc, out, err, j = s.ag("trace", "--action", "mib_reset", "--dir", "down", "--since", "0", "--json")
+        want = [r["seq"] for r in full if r.get("type") == 15 and r["dir"] == "down"]
+        C(rc == 0 and [r["seq"] for r in j["records"]] == want and len(want) >= 3,
+          "tracesel: --action mib_reset --dir down = the OLT's MIB resets (a name of the decoder)", "%s" % want[:5])
+        rc2, _, _, j2 = s.ag("trace", "--action", "15", "--dir", "down", "--since", "0", "--json")
+        C(rc2 == 0 and [r["seq"] for r in j2["records"]] == [r["seq"] for r in j["records"]],
+          "tracesel: --action 15 = --action mib_reset (a number or a name)")
+        rc, out, err, j = s.ag("trace", "--class", str(cls), "--last", "3", "--json")
+        C(rc == 0 and [r["seq"] for r in j["records"]] == [r["seq"] for r in full if r.get("class") == cls][-3:],
+          "tracesel: --last 3 with a filter = the newest 3 MATCHES", json.dumps([r["seq"] for r in j["records"]]))
+        lo, hi = full[10]["seq"], full[40]["seq"]
+        rc, out, err, j = s.ag("trace", "--seq", "%d-%d" % (lo, hi), "--json")
+        C(rc == 0 and [r["seq"] for r in j["records"]] == [r["seq"] for r in full if lo <= r["seq"] <= hi],
+          "tracesel: --seq A-B = exactly those records (no --last 50 cut)", "%d-%d" % (lo, hi))
+        rc, out, err, j = s.ag("trace", "--seq", str(lo), "--json")
+        C(rc == 0 and [r["seq"] for r in j["records"]] == [lo], "tracesel: --seq N = that record")
+        times = sorted({r["mono_ms"] for r in full})
+        t0, t1 = times[len(times) // 4], times[len(times) // 2]
+        rc, out, err, j = s.ag("trace", "--from-ms", str(t0), "--to-ms", str(t1), "--json")
+        C(rc == 0 and [r["seq"] for r in j["records"]] == [r["seq"] for r in full if t0 <= r["mono_ms"] < t1],
+          "tracesel: --from-ms A --to-ms B = the records of [A, B)", "%d-%d" % (t0, t1))
+        # --summary: the counts the decoded records give
+        rc, out, err, j = s.ag("trace", "--summary", "--json")
+        sm = (j or {}).get("summary") or {}
+        w_res = len([r for r in full if r["dir"] == "down" and r.get("type") == 15 and r.get("ar") and not r.get("ak")])
+        w_up = len([r for r in full if r["dir"] == "down" and r.get("type") == 13 and r.get("ar") and not r.get("ak")])
+        w_wr = len([r for r in full if r["dir"] == "down" and r.get("type") in (4, 6, 8, 29) and r.get("ar") and not r.get("ak")])
+        w_ref = len([r for r in full if answer_result(r) not in (None, 0)])
+        C(rc == 0 and sm.get("records") == len(full) and sm.get("olt_mib_resets") == w_res and sm.get("olt_mib_uploads") == w_up and
+          sm.get("olt_writes") == w_wr and sm.get("refused") == w_ref and "records" not in j,
+          "tracesel: --summary counts = the decoded records' (resets %d, uploads %d, writes %d, refused %d)" % (w_res, w_up, w_wr, w_ref),
+          json.dumps({k: v for k, v in sm.items() if k != "rows"}))
+        rows = sm.get("rows") or []
+        C(sum(x["n"] for x in rows) <= len(full) and rows == sorted(rows, key=lambda x: -x["n"]) and
+          sum(x["n"] for x in rows if x["dir"] == "up" and x["result"] not in (None, 0)) == w_ref,
+          "tracesel: --summary rows: most frequent first, the refused rows add up to refused", json.dumps(rows[:3]))
+        rc, out, err, j = s.ag("trace", "--summary", "--class", str(cls), "--json")
+        C(rc == 0 and j["summary"]["records"] == classes[cls], "tracesel: --summary of a selection counts that selection")
+        # NEVER MASKED: a record the decoder marks secret keeps its bytes in --raw (the recording holds them in clear)
+        sec = [r for r in full if r.get("secret")]
+        if sec:
+            rc, out, err, j = s.ag("trace", "--seq", str(sec[0]["seq"]), "--raw", "--json")
+            C(rc == 0 and j["records"][0]["hex"] == sec[0]["hex"][:2 * sec[0]["len"]] and j["records"][0]["secret"] is True,
+              "tracesel: a credential's record in --raw: its bytes as recorded, marked secret, never blanked")
+        rc, out, err, j = s.ag("trace", "--seq", str(full[0]["seq"]), "--raw")
+        C(rc == 0 and out.startswith("%d " % full[0]["seq"]) and full[0]["hex"][:16] in out, "tracesel: --raw text: one line per record")
+        for args, why in ((["--action", "bogus"], "an unknown action"), (["--seq", "9-3"], "a reversed range"),
+                          (["--raw", "--summary"], "two outputs"), (["--dir", "sideways"], "a direction"),
+                          (["--class", "70000"], "a class over 65535"), (["--from-ms", "900", "--to-ms", "800"], "an empty range")):
+            rc, out, err, j = s.ag("trace", *args, "--json")
+            C(rc == 2 and j and j["code"] == "usage" and err.strip(), "tracesel: %s -> rc 2 usage, said on stderr" % why, out[:200])
+        rv = ref_verb_rcs(ref_parse(open(getattr(a, "guide", None) or GUIDE).read()))
+        rc, out, err, j = s.ag("trace", "--summary", "--json")
+        rc, out2, err, j2 = s.ag("trace", "--raw", "--last", "5", "--json")
+        mem = set(j) | set(j["summary"]) | set(x for r in j2["records"] for x in r)
+        mem -= {"ok", "code", "error", "rc", "clock", "rows"}
+        C(not (mem - rv["trace"]["out"]), "tracesel: every member --summary / --raw reply is in the reference's out line",
+          str(sorted(mem - rv["trace"]["out"])))
+    finally:
+        s.close()
+
+
+def svc_put(s, path=None, pid=555):
+    sm = json.load(open(path or WACKE_MAP))
+    sm["pid"] = pid
+    s.put("var/run/omci-ng/service_map.json", json.dumps(sm))
+    return sm
+
+
+# `ubus -S subscribe OBJECT`: one event line once /w/ev.go exists, then quiet; every other call fails (no ubusd)
+FAKE_UBUS_SUB = r"""#!/bin/sh
+echo "ubus $*" >> /w/calls.log
+[ "$1" = "-S" ] && shift
+[ "$1" = "subscribe" ] || exit 4
+while [ ! -e /w/ev.go ]; do sleep 0.05; done
+echo '{"ploam.state":{"state":5,"prev":2}}'
+while :; do sleep 1; done
+"""
+
+
+def g_wait(a, C):
+    """TASKS #739 item 3: `omng agent wait --until …` — met at once, a timeout = rc 9 with the reading, provisioned / delivered[:S]
+    from the running omcid's Service Map, EVENT-DRIVEN (a ubus subscription wakes it well before its poll) with the poll as the
+    fallback, the HTTP door's 25-s bound, usage refusals, the reference's out line"""
+    s = Sbx(a)
+    try:
+        mon_put(s, 5, False)
+        rc, out, err, j = s.ag("wait", "--until", "O5", "--timeout", "0", "--json")
+        C(rc == 0 and j and j["code"] == "met" and j["until"] == [{"cond": "O5", "holds": True}] and j["line"]["ploam"] == 5,
+          "wait: O5 holds -> met at once (rc 0)", out[:300])
+        mon_put(s, 2, False)
+        rc, out, err, j = s.ag("wait", "--until", "O5", "--timeout", "1", "--json")
+        C(rc == 9 and j and j["code"] == "timeout" and j["ok"] is False and j["line"]["ploam"] == 2 and 900 <= j["waited_ms"] < 3000
+          and err.strip(), "wait: O5 not reached -> rc 9 timeout after --timeout, the last reading, said on stderr", out[:300] + err)
+        rc, out, err, j = s.ag("wait", "--until", "provisioned", "--timeout", "0", "--json")
+        C(rc == 9 and j["line"]["service_map"] is None and j["line"]["provisioned"] is False,
+          "wait: no Service Map -> not provisioned", out[:300])
+        sm = svc_put(s)
+        inet = [v for v in sm["services"] if not v.get("mc") and v.get("role") != "broadcast" and not v.get("absent_uni")]
+        dl = [v for v in inet if v.get("delivered") == "yes"]
+        rc, out, err, j = s.ag("wait", "--until", "provisioned,delivered", "--timeout", "0", "--json")
+        C((rc == 0) == bool(inet and dl) and j["line"]["internet_services"] == len(inet) and j["line"]["delivered"] == len(dl) and
+          j["line"]["service_map"] == "current", "wait: provisioned / delivered = the map's internet services (%d) and those "
+          "delivered (%d)" % (len(inet), len(dl)), out[:400])
+        if dl:
+            rc, out, err, j = s.ag("wait", "--until", "delivered:" + dl[0]["id"], "--timeout", "0", "--json")
+            C(rc == 0, "wait: delivered:ID of a delivered service holds", out[:200])
+        purposes = {v.get("purpose") for v in sm["services"]}
+        miss = next(p for p in ("voice", "management", "tv", "internet") if p not in purposes or
+                    not any(v.get("purpose") == p and v.get("delivered") == "yes" for v in sm["services"]))
+        rc, out, err, j = s.ag("wait", "--until", "delivered:" + miss, "--timeout", "0", "--json")
+        C(rc == 9 and j["until"][0] == {"cond": "delivered:" + miss, "holds": False},
+          "wait: delivered:%s (no delivered service of that purpose) does not hold" % miss, out[:200])
+        svc_put(s, pid=999)
+        rc, out, err, j = s.ag("wait", "--until", "provisioned", "--timeout", "0", "--json")
+        C(rc == 9 and j["line"]["service_map"] is None, "wait: the map of an omcid that is not running is not read", out[:200])
+        svc_put(s)
+        # event-driven: the subscription's event wakes it ~1 s in; without it the poll (every 2 s with a subscription) would
+        mon_put(s, 2, False)
+        s.put("bin/ubus", FAKE_UBUS_SUB, 0o755)
+        later = json.dumps({"schema": "omci-ng/1", "tool": "monitor", "pid": 101, "monitor": {"ploam": {"state": 5, "previous": 2},
+                                                                                               "optic": {"los": False}}})
+        s.put("later.json", later)
+        r = s.sh("( sleep 1; cp /w/later.json /w/var/run/omci-ng/monitor.json; touch /w/ev.go ) & "
+                 "/usr/sbin/omng agent wait --until O5 --timeout 10 --json", timeout=60)
+        j = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+        C(r.returncode == 0 and j.get("source") == "events" and j["wakeups"]["events"] >= 1 and 900 <= j["waited_ms"] < 1700,
+          "wait: woken by the ubus event (~1 s), not by its 2-s poll", r.stdout[:400] + r.stderr[-200:])
+        C("ubus -S subscribe omci_ngd" in s.calls() and "ubus -S subscribe omcid" in s.calls(),
+          "wait: it subscribes to omci_ngd and omcid", s.calls()[-300:])
+        r = s.sh("ps | grep -c '[s]ubscribe'", timeout=30)
+        C(r.stdout.strip() == "0", "wait: no subscriber child left behind", r.stdout)
+        # the fallback: no ubus at all -> polled every second
+        os.unlink(os.path.join(s.w, "bin/ubus"))
+        os.unlink(os.path.join(s.w, "ev.go"))
+        mon_put(s, 2, False)
+        r = s.sh("( sleep 1; cp /w/later.json /w/var/run/omci-ng/monitor.json ) & "
+                 "/usr/sbin/omng agent wait --until O5 --timeout 10 --json", timeout=60)
+        j = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+        C(r.returncode == 0 and j.get("source") == "poll" and j["wakeups"]["events"] == 0 and 900 <= j["waited_ms"] < 2600,
+          "wait: no ubus -> the documents polled (source poll)", r.stdout[:400])
+        # the HTTP door: --timeout at most 25
+        s.put("argv", "wait\0--json\0--until\0O5\0--timeout\00030\0")
+        r = s.sh("/usr/sbin/omng agent --argv-file /w/argv", timeout=60)
+        j = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+        C(r.returncode == 2 and j.get("code") == "usage" and "25" in j.get("error", ""), "wait: over HTTP --timeout > 25 refused (rc 2)",
+          r.stdout[:300])
+        for args, why in ((["--timeout", "1"], "no --until"), (["--until", "O6"], "an unknown condition"),
+                          (["--until", "delivered:a b"], "a service word with a space")):
+            rc, out, err, j = s.ag("wait", *args, "--json")
+            C(rc == 2 and j and j["code"] == "usage", "wait: %s -> rc 2 usage" % why, out[:200])
+        rv = ref_verb_rcs(ref_parse(open(getattr(a, "guide", None) or GUIDE).read()))
+        rc, out, err, j = s.ag("wait", "--until", "O5", "--timeout", "0", "--json")
+        mem = (set(j) | set(j["line"]) | set(j["wakeups"]) | set(x for u in j["until"] for x in u)) - {"ok", "code", "error", "rc", "clock",
+                                                                                                        "services"}
+        C(not (mem - rv["wait"]["out"]), "wait: every member it replies is in the reference's out line",
+          str(sorted(mem - rv["wait"]["out"])))
+    finally:
+        s.close()
+
+
+def keys_effects():
+    """gpon_keys.h's (key -> effect) read here, independently of the program"""
+    src = open(os.path.join(NG, "src/common/gpon_keys.h")).read()
+    return {m.group(1): m.group(2) for m in re.finditer(r'\{ "([a-z_]+\.[a-z_]+\.[a-zA-Z0-9_]+)", "\w+", "(\w+)", ', src)}
+
+
+def g_dryrun(a, C):
+    """TASKS #739 item 5: try --dry-run shows the diff and each change's EFFECT CLASS (live · re-registration · reboot), read from
+    the option registry; nothing written; values in clear on the API (the user, 2026-11-07), still hidden in history"""
+    s = Sbx(a)
+    try:
+        KE = keys_effects()
+        C(KE.get("gpon.onu.omcc_version") == "reregister" and KE.get("gpon.onu.uvlan") == "live" and
+          KE.get("gpon.onu.failsafe_delay") == "next_boot", "dryrun: the registry's effects read (omcc_version, uvlan, failsafe_delay)")
+        cfg0 = s.get("etc/config/gpon")
+        rc, out, err, j = s.ag("try", "uci:gpon.onu.omcc_version=128", "uci:gpon.onu.uvlan=12", "uci:gpon.onu.failsafe_delay=30",
+                               "env:bootdelay=5", "--dry-run", "--json")
+        ch = {c["target"]: c for c in (j or {}).get("changes", [])}
+        C(rc == 0 and j["code"] == "dry-run" and ch["uci:gpon.onu.omcc_version"]["class"] == "re-registration" and
+          ch["uci:gpon.onu.uvlan"]["class"] == "live" and ch["uci:gpon.onu.failsafe_delay"]["class"] == "reboot" and
+          ch["env:bootdelay"]["class"] == "reboot", "dryrun: class per change = the registry's effect (re-registration, live, "
+          "reboot, a U-Boot variable reboot)", json.dumps({k: v.get("class") for k, v in ch.items()}))
+        C(j["diff"] == ["uci:gpon.onu.omcc_version: 160 -> 128 [re-registration]", "uci:gpon.onu.uvlan: 10 -> 12 [live]",
+                        "uci:gpon.onu.failsafe_delay: (absent) -> 30 [reboot]", "env:bootdelay: 3 -> 5 [reboot]"],
+          "dryrun: the diff, one line per change: old -> new [class]", json.dumps(j.get("diff")))
+        C(j["effects"] == {"re-registration": ["uci:gpon.onu.omcc_version"], "live": ["uci:gpon.onu.uvlan"],
+                           "reboot": ["uci:gpon.onu.failsafe_delay", "env:bootdelay"]}, "dryrun: effects = the targets per class",
+          json.dumps(j.get("effects")))
+        C(s.get("etc/config/gpon") == cfg0 and "bootdelay=3" in s.get("env.txt") and not s.exists("etc/omci-ng/agent/open.json"),
+          "dryrun: nothing written (config, env, journal)")
+        rc, out, err, j = s.ag("try", "uci:gpon.onu.zz_invented=1", "--dry-run", "--json")
+        C(rc == 0 and j["changes"][0]["class"] == "none", "dryrun: an option no program reads = class none", out[:300])
+        rc, out, err, j = s.ag("try", "uci:gpon.onu.ploam_password=%s" % CANARY["ploam"], "--dry-run", "--json")
+        c0 = (j or {}).get("changes", [{}])[0]
+        C(rc == 0 and c0.get("to") == CANARY["ploam"] and c0.get("class") == "re-registration",
+          "dryrun: a credential's new value in clear on the API, class re-registration", out[:300])
+        rc, out, err, _ = s.ag("try", "uci:gpon.onu.uvlan=12", "--dry-run")
+        C(rc == 0 and "[live: live]" in out, "dryrun (text): each change shows its class and effect", out[:300])
+        # applied: the reply in clear, history still hidden
+        rc, out, err, j = s.ag("try", "uci:gpon.onu.ploam_password=%s" % CANARY["ploam"], "--i-understand", "--json")
+        C(rc == 0 and j["changes"][0]["to"] == CANARY["ploam"] and j["changes"][0]["class"] == "re-registration",
+          "dryrun: the applied reply in clear too", out[:300])
+        s.ag("revert", "--i-understand")
+        h = s.get("etc/omci-ng/agent/history.jsonl") or ""
+        C(h and CANARY["ploam"] not in h and "(hidden)" in h, "dryrun: history keeps the credential hidden")
+    finally:
+        s.close()
+
+
+def g_profiletry(a, C):
+    """W1195 (W1189 §1.7), W1245: try profile:NAME — `omng profile use NAME`'s plan (the page's), one trial; the trial's
+    report: what the OLT did before vs after it (the recording's counts and the line), in the close's reply and in history +
+    agent.json; a device the library lacks refused by the option validator naming its devices; no library readable: only auto /
+    generic; a bad name rc 2"""
+    s, env = profile_sbx(a)
+    try:
+        s.put("var/run/omci-ng/omcid.json", json.dumps(PERSONA_DOC))
+        if not rec_fixture(a, s, C):
+            return
+        full, _, _ = trace_all(s)
+        resets = [r["mono_ms"] for r in full if r["dir"] == "down" and r.get("type") == 15 and r.get("ar")]
+        mid = resets[len(resets) // 2] + 1
+        s.uptime(mid / 1000.0)
+        before = uci_state(s)
+        rc, out, err, j = s.ag("try", "profile:zte_f601", "--json", env=env)
+        b = (j or {}).get("olt_before") or {}
+        bw = (b.get("from_ms") or 0, b.get("to_ms") or 0)
+        tg = [c["target"] for c in (j or {}).get("changes", [])]
+        C(rc == 0 and j and j["code"] == "applied" and s.uci("gpon.onu.persona") == "zte_f601" and
+          s.uci("gpon.onu.omcc_version") is None and s.uci("gpon.onu.uvlan") == "10" and
+          tg == ["uci:gpon.onu.persona", "uci:gpon.onu.omcc_version"] and "omcid --library-names" in s.calls() and
+          "profile use zte_f601 --json" in s.calls(),
+          "profiletry: profile:NAME = omng profile use NAME's plan (the base NAME, omcc_version unset), the delivery kept; NAME "
+          "judged by the option validator (the library's devices)",
+          out[:400] + err[-300:])
+        C(j and j["changes"][0]["class"] == "re-registration", "profiletry: the base change re-registers",
+          json.dumps((j or {}).get("changes"))[:300])
+        wb = len([t for t in resets if bw[0] <= t < bw[1]])
+        C(abs(bw[1] - mid) <= 10 and bw[1] - bw[0] == 300000 and b.get("mib_resets") == wb and b.get("ploam") is None,
+          "profiletry: before = the trial's length (300 s) ending at the apply: the OLT's MIB resets there (%d)" % wb, json.dumps(b)[:400])
+        end = full[-1]["mono_ms"] + 1
+        s.uptime(end / 1000.0)
+        rc, out, err, j = s.ag("revert", "--i-understand", "--json", env=env)
+        o = (j or {}).get("olt") or {}
+        aw = ((o.get("after") or {}).get("from_ms") or 0, (o.get("after") or {}).get("to_ms") or 0)
+        wa = len([t for t in resets if aw[0] <= t < aw[1]])
+        C(rc == 0 and uci_state(s) == before and aw[0] == bw[1] and abs(aw[1] - end) <= 10 and
+          o.get("after", {}).get("mib_resets") == wa and wa > 0 and
+          o.get("before", {}).get("mib_resets") == wb and ("MIB resets %d -> %d" % (wb, wa)) in (o.get("says") or ""),
+          "profiletry: the revert restores every option and reports the OLT before vs after (resets %d -> %d)" % (wb, wa),
+          out[:600] + err[-300:])
+        hl = [json.loads(l) for l in (s.get("etc/omci-ng/agent/history.jsonl") or "").splitlines() if l.strip()]
+        doc = s.jget("var/run/omci-ng/agent.json") or {}
+        dh = ((doc.get("agent") or {}).get("history") or [{}])[-1]
+        C(hl and hl[-1].get("olt", {}).get("says") == o.get("says") and dh.get("olt", {}).get("after", {}).get("mib_resets") == wa,
+          "profiletry: history and agent.json carry the report", json.dumps(dh.get("olt"))[:300])
+        r = subprocess.run([sys.executable, STATUS_CHECK, "--strip-personal", "--tool", "agent",
+                            os.path.join(s.w, "var/run/omci-ng/agent.json")], capture_output=True, text=True)
+        C(r.returncode == 0, "profiletry: agent.json with the report passes the schema", r.stdout[-400:] + r.stderr[-300:])
+        # W1245: a kept profile — the applet's plan as it is (the OMCC version kept, its family row added), nothing of the
+        # agent's own (the old agent unset omcc_version and persona_fact here)
+        s.put("etc/omci-ng/profiles/x_kept.json", '{"format":3,"device":{"name":"x_kept","label":"Kept"}}\n')
+        before = uci_state(s)
+        rc, out, err, j = s.ag("try", "profile:x_kept", "--i-understand", "--json", env=env)
+        tg = [c["target"] for c in (j or {}).get("changes", [])]
+        C(rc == 0 and j and s.uci("gpon.onu.persona") == "x_kept" and s.uci("gpon.onu.omcc_version") == "160" and
+          s.uci("gpon.onu.persona_fact") == "-stack.refusals" and
+          tg == ["uci:gpon.onu.persona", "uci:gpon.onu.persona_fact"] and "profile use x_kept --json" in s.calls(),
+          "profiletry: profile:x_NAME = the applet's plan as it is (the OMCC version kept, the recorded family row)",
+          out[:500] + err[-300:])
+        rc, out, err, j = s.ag("revert", "--i-understand", "--json", env=env)
+        C(rc == 0 and uci_state(s) == before, "profiletry: its revert restores every option", out[:300])
+        rc, out, err, j = s.ag("try", "profile:x_gone", "--i-understand", "--json", env=env)
+        C(rc == 6 and j and "x_gone is not installed" in j.get("error", "") and uci_state(s) == before,
+          "profiletry: a kept profile not installed: the applet's refusal, nothing written", out[:300])
+        os.unlink(os.path.join(s.w, "etc/omci-ng/profiles/x_kept.json"))
+        rc, out, err, j = s.ag("try", "profile:nokia_x", "--i-understand", "--json", env=env)
+        C(rc == 6 and j["code"] == "refused" and "zte_f601" in j["error"] and uci_state(s) == before,
+          "profiletry: a device the library lacks is refused, naming the library's devices; nothing written", out[:300])
+        rc, out, err, j = s.ag("try", "profile:Bad-Name", "--json", env=env)
+        C(rc == 2, "profiletry: a malformed name -> rc 2", out[:200])
+        s.put("omcid.down", "")
+        rc, out, err, j = s.ag("try", "profile:fgw6", "--i-understand", "--json", env=env)
+        C(rc == 6 and "no persona library could be read" in (j or {}).get("error", "") and uci_state(s) == before,
+          "profiletry: the library's devices unreadable -> only auto / generic: refused, nothing written", out[:300])
+    finally:
+        s.close()
+
+
+SFP_DOC = {"schema": "omci-ng/1", "tool": "sfp_i2c", "pid": 102, "sfp_i2c": {"ddm": {"raw": [0, 0, 0, 0, 100], "temp_c": 41.25,
+                                                                                    "vcc_v": 3.29, "bias_ma": 11.5, "tx_mw": 2.0,
+                                                                                    "rx_mw": 0.01}}, "uptime_s": 1, "updated_s": 1}
+
+
+def g_monitor(a, C):
+    """TASKS #739 item 7 (sandbox): telemetry answers while the agent API is off, touches no heartbeat and reports the documents'
+    values; monitor_key on / rotate / token / off make, replace and revoke the read-only login omci-monitor (rpcd section, its
+    0600 key, the sessions ended), refused through the HTTP door; status shows the switch, never the key; the reference's topic"""
+    s = Sbx(a, enabled=False)
+    try:
+        mon_put(s, 5, False)
+        s.put("proc/102/comm", "sfp_i2c\n")
+        s.put("var/run/omci-ng/sfp_i2c.json", json.dumps(SFP_DOC))
+        # W1184: omcid's document with the serial's vendor code (omcid's own cut) and the OLT's OLT-G attributes
+        od = json.loads(json.dumps(PERSONA_DOC))
+        # (W1195: persona version 2 — stack.serial_maker_code, base.by)
+        od["omcid"]["olt"] = {"known": True, "vendor_id": "HWTC", "equipment_id": "MA5800-X7", "version": "10", "set_mono_ms": 9000}
+        s.put("var/run/omci-ng/omcid.json", json.dumps(od))
+        s.put("etc/peterpon_release", "PETERPON_NAME=Peter-Pon\nPETERPON_REVISION=r680\nPETERPON_BUILD_DATE=2026-11-09\n")
+        sm = svc_put(s)
+        s.put("bin/ubus", FAKE_UBUS_LIVE, 0o755)
+        R = live_ring(30, ["uni.rx_kbps", "uni.tx_kbps", "uni.link", "uni.speed_mbps", "gtc.bip_ps", "optic.laser_c100", "soc.die_c100"])
+        R["m"]["optic.laser_c100"][-1] = 4985                      # 49.85 C -> 49.9 (half away from zero)
+        R["m"]["soc.die_c100"][-1] = 5585
+        GTOT = {"t_ms": 2995000, "since_ms": 20000, "reads": 595, "restored": False, "driver_resets": 0, "bip": 7,
+                "hec_corrected": 3, "hec_uncorrected": 1, "fec_corrected_bytes": 4800000123, "fec_corrected_codewords": 17000001,
+                "fec_uncorrectable_codewords": 2}
+        R["gtc_totals"] = GTOT
+        s.put("live_ring.json", json.dumps(R))
+        rc, out, err, j = s.ag("telemetry", "--json")
+        C(rc == 0 and j and j["code"] == "telemetry", "telemetry: answers while the agent API is off", out[:300] + err)
+        C(not s.exists("var/run/omci-ng/agent.beat"), "telemetry: no heartbeat (it never keeps the agent API on)")
+        C(j["pon"]["state"] == 5 and j["pon"]["state_name"] == "O5" and j["pon"]["o5"] is True and j["pon"]["los"] is False,
+          "telemetry: pon from the monitor", json.dumps(j["pon"]))
+        C(j["optic"]["rx_dbm"] == -20.0 and j["optic"]["rx_source"] == "sfp_i2c" and j["optic"]["tx_dbm"] == 3.0 and
+          j["optic"]["temp_c"] in (41.2, 41.3), "telemetry: the DDM levels (rx -20.0 dBm, tx 3.0 dBm)",
+          json.dumps(j["optic"]))
+        last = {k: v[-1] for k, v in R["m"].items()}
+        C(j["minute"]["t_ms"] == R["t"][-1] and j["minute"]["m"] == last and j["link"] == {"up": bool(last["uni.link"]),
+          "speed_mbps": last["uni.speed_mbps"]}, "telemetry: the newest minute sample, the link from it", json.dumps(j["minute"])[:300])
+        inet = [v for v in sm["services"] if not v.get("mc") and v.get("role") != "broadcast" and not v.get("absent_uni")]
+        C(j["services"]["internet"] == len(inet) and len(j["services"]["list"]) == len(sm["services"]) and
+          j["persona"]["device"] == "fgw6" and j["persona"]["stack"] == "huawei" and j["persona"]["chosen_by"] == "auto",
+          "telemetry: services from the map, the persona (chosen_by auto: base.by identity)",
+          json.dumps(j["services"])[:300])
+        # W1184: what a monitoring tool needs without a root login — versioned shape, the boot, the build, both temperatures, the
+        # error counters as totals since boot (omci_ngd's gtc_totals as they are), the OLT's version and equipment id
+        u = j.get("unit") or {}
+        C(j.get("telemetry_version") == 2 and u.get("revision") == "r680" and u.get("build_date") == "2026-11-09" and
+          u.get("boot") == BOOT1[:8] and u.get("uptime_s") == 3000 and u.get("die_temp_c") == 55.9,
+          "telemetry: telemetry_version 2; unit revision, build date, boot (8 hex), the module's uptime, the die temperature",
+          json.dumps(u))
+        C(j["optic"].get("laser_temp_c") == 49.9, "telemetry: the laser temperature from the minute sample (C, 1 decimal)",
+          json.dumps(j["optic"]))
+        e = j.get("errors") or {}
+        C(e.get("boot") == BOOT1[:8] and e.get("t_ms") == GTOT["t_ms"] and e.get("age_s") == 5 and isinstance(e.get("wall"), (str, type(None)))
+          and all(e.get(k) == GTOT[k] for k in ("bip", "hec_corrected", "hec_uncorrected", "fec_corrected_bytes",
+                                                 "fec_corrected_codewords", "fec_uncorrectable_codewords")),
+          "telemetry: errors = omci_ngd's totals since boot as they are (64-bit values included), with their boot and age",
+          json.dumps(e))
+        C(j["omcid"].get("olt_vendor") == "HWTC" and j["omcid"].get("olt_version") == "10" and
+          j["omcid"].get("olt_equipment_id") == "MA5800-X7", "telemetry: the OLT's vendor, version and equipment id",
+          json.dumps(j["omcid"]))
+        # the serial's vendor code ONLY: never the serial (the env holds HWTC12345678), the PLOAM password, the LOID, a MAC
+        C(u.get("serial_vendor") == "HWTC" and "12345678" not in out and not [v for v in CANARY.values() if v in out],
+          "telemetry: serial_vendor is the 4-letter code; no serial, no credential canary anywhere in the reply", out[:400])
+        rc, out2, err, j2 = s.ag("telemetry")
+        C(rc == 0 and "errors.bip 7" in out2 and "unit.serial_vendor \"HWTC\"" in out2 and "12345678" not in out2,
+          "telemetry (text): the counters and the vendor code, never the serial", out2[:600])
+        rv = ref_verb_rcs(ref_parse(open(getattr(a, "guide", None) or GUIDE).read()))
+        mem = set(j)
+        for k in ("unit", "pon", "optic", "link", "errors", "services", "omcid", "persona"):
+            mem |= set(j[k])
+        mem |= set(j["minute"]) - {"m"}
+        mem -= {"ok", "code", "error", "rc", "clock", "list"}
+        C(not (mem - rv["telemetry"]["out"]), "telemetry: every member is in the reference's out line",
+          str(sorted(mem - rv["telemetry"]["out"])))
+        rc, out, err, _ = s.ag("telemetry")
+        C(rc == 0 and "pon.state 5" in out and "optic.rx_dbm -20.0" in out, "telemetry (text): one line per value", out[:300])
+        # W1184: a vendor-code field that holds more than a vendor code (the full serial) never leaves: null
+        od["omcid"]["persona"]["stack"]["serial_maker_code"] = "HWTC12345678"
+        od["omcid"]["persona"]["base"]["by"] = "owner"
+        s.put("var/run/omci-ng/omcid.json", json.dumps(od))
+        rc, out, err, j = s.ag("telemetry", "--json")
+        C(rc == 0 and j["unit"]["serial_vendor"] is None and "12345678" not in out and j["persona"]["chosen_by"] == "owner",
+          "telemetry: a vendor-code field holding the whole serial gives null (the serial never leaves)", out[:300])
+        # no totals from omci_ngd (an older omci_ngd, or none read yet): the same members, null; no laser / die reading: null
+        del R["gtc_totals"]
+        R["m"]["optic.laser_c100"][-1] = None
+        del R["m"]["soc.die_c100"]
+        s.put("live_ring.json", json.dumps(R))
+        rc, out, err, j = s.ag("telemetry", "--json")
+        e = (j or {}).get("errors") or {}
+        C(rc == 0 and sorted(e) == sorted(["boot", "t_ms", "wall", "age_s", "bip", "hec_corrected", "hec_uncorrected",
+                                           "fec_corrected_bytes", "fec_corrected_codewords", "fec_uncorrectable_codewords"]) and
+          e["boot"] == BOOT1[:8] and all(e[k] is None for k in e if k != "boot") and j["optic"]["laser_temp_c"] is None and
+          j["unit"]["die_temp_c"] is None, "telemetry: without omci_ngd's totals every errors member is null (the shape stays)",
+          json.dumps(e) + json.dumps(j.get("unit")))
+        # omcid not running: its document is not read (no OLT values, no vendor code)
+        s.omcid(False)
+        rc, out, err, j = s.ag("telemetry", "--json")
+        C(rc == 0 and j["unit"]["serial_vendor"] is None and j["omcid"]["olt_version"] is None and
+          j["omcid"]["olt_equipment_id"] is None and j["omcid"]["running"] is False,
+          "telemetry: omcid not running -> no OLT values and no vendor code from a stale document", out[:300])
+        s.omcid(True)
+        # the switch
+        s.put("etc/config/rpcd", RPCD_CONFIG)
+        s.put("bin/ubus", FAKE_UBUS, 0o755)
+        s.put("sessions.jsonl", sessions_line(SID_ROOT, "root") + sessions_line(SID_AGENT, "omci-monitor"))
+        rc, out, err, j = s.ag("monitor_key", "--json")
+        C(rc == 0 and j["code"] == "off" and j["token"] is None and not s.exists("etc/omci_monitor.token"), "monitor_key: off by default")
+        s.put("argv", "monitor_key\0--json\0on\0")
+        r = s.sh("/usr/sbin/omng agent --argv-file /w/argv", timeout=60)
+        C(r.returncode == 6 and '"owner-only"' in r.stdout and s.uci("omci_agent.main.monitor") in (None, "0"),
+          "monitor_key: refused through the HTTP door (owner-only), nothing switched", r.stdout[:300])
+        rc, out, err, j = s.ag("monitor_key", "on", "--json")
+        tf = s.get("etc/omci_monitor.token") or ""
+        tok, hsh = (tf.split("\n") + ["", ""])[:2]
+        mode = os.stat(os.path.join(s.w, "etc/omci_monitor.token")).st_mode & 0o777 if tf else None
+        logins = rpcd_logins(s.get("etc/config/rpcd"))
+        mine = [(n, d) for n, d in logins if d.get("username") == "omci-monitor"]
+        C(rc == 0 and j["code"] == "on" and j["token"] == tok and re.fullmatch(r"[0-9a-f]{32}", tok) and mode == 0o600 and
+          s.uci("omci_agent.main.monitor") == "1", "monitor_key on: the switch 1, a 32-hex key in a 0600 file, printed", out[:300])
+        C(len(mine) == 1 and mine[0][0] == "omci_monitor" and mine[0][1].get("password") == hsh and openssl_crypt(tok, hsh) == hsh and
+          mine[0][1].get("read") == ["omci-monitor-token"] and "write" not in mine[0][1] and
+          not [d for n, d in logins if d.get("username") == "omci-agent"],
+          "monitor_key on: ONE login omci-monitor (its crypt hash, read omci-monitor-token, NO write list); the agent's login "
+          "not made (its switch is off)", s.get("etc/config/rpcd"))
+        rc, out, err, j = s.ag("status", "--json")
+        C(rc == 0 and j["monitor"] == {"enabled": True, "user": "omci-monitor", "ready": True, "object": "omci.monitor"} and
+          tok not in out, "status: the monitoring key on and ready, never the key", out[:400])
+        rc, out, err, j = s.ag("auth", "--json")
+        C(rc == 0 and j["monitor"]["on"] is True and j["monitor"]["changed"] is False and (s.get("etc/omci_monitor.token") or "")
+          .startswith(tok), "auth: the monitoring key kept as it is", out[:300])
+        rc, out, err, j = s.ag("monitor_key", "token", "--json")
+        C(rc == 0 and j["token"] == tok, "monitor_key token: the key")
+        s.put("sessions.jsonl", sessions_line(SID_ROOT, "root") + sessions_line(SID_AGENT, "omci-monitor"))
+        rc, out, err, j = s.ag("monitor_key", "rotate", "--json")
+        tok2 = (s.get("etc/omci_monitor.token") or "").split("\n")[0]
+        C(rc == 0 and j["new_token"] is True and tok2 != tok and j["token"] == tok2 and j["sessions_ended"] == 1 and
+          SID_AGENT not in (s.get("sessions.jsonl") or "") and SID_ROOT in (s.get("sessions.jsonl") or ""),
+          "monitor_key rotate: a new key, the old key's session ended, root's kept", out[:300])
+        s.put("sessions.jsonl", sessions_line(SID_ROOT, "root") + sessions_line(SID_AGENT, "omci-monitor"))
+        rc, out, err, j = s.ag("monitor_key", "off", "--json")
+        C(rc == 0 and j["code"] == "off" and not s.exists("etc/omci_monitor.token") and s.uci("omci_agent.main.monitor") == "0" and
+          not [d for n, d in rpcd_logins(s.get("etc/config/rpcd")) if d.get("username") == "omci-monitor"] and
+          SID_AGENT not in (s.get("sessions.jsonl") or ""), "monitor_key off: revoked — login, key and session gone", out[:300])
+        rc, out, err, j = s.ag("monitor_key", "rotate", "--json")
+        C(rc == 7, "monitor_key rotate while off -> rc 7", out[:200])
+        T = ref_parse(open(getattr(a, "guide", None) or GUIDE).read())
+        tl = "\n".join(T.get("monitor", []))
+        C("omci-monitor" in tl and "omci.monitor" in tl and "curl" in tl and "command_line" in tl,
+          "reference: the monitor topic (login, the call, curl, Home Assistant)")
+    finally:
+        s.close()
+
+
+def g_monitorlogin(a, C):
+    """TASKS #739 item 7 against the IMAGE's real rpcd + ubusd (this tree's ACL + plugin): the monitoring key logs in as
+    omci-monitor; its session may call omci.monitor telemetry and NOT ONE other method of any object the box's rpcd serves (every
+    `ubus -v list` method asked through rpcd's own ACL check), no uci config read or write, no file read / write / exec; a real
+    call of omci.monitor telemetry answers; switched off -> its session destroyed, the key refused. Positive control: the agent's
+    own login reaches omci.agent through the same check"""
+    acl = getattr(a, "acl", None) or os.path.join(AGENT, "rpcd/omci-agent.json")
+    plugin = getattr(a, "rpcd", None) or os.path.join(AGENT, "rpcd/omci.agent")
+    box = ImageBox(a.rootfs, extra_binds=[(a.omng, "/usr/sbin/omng"), (acl, "/usr/share/rpcd/acl.d/omci-agent.json"),
+                                          (plugin, "/usr/share/rpcd/ucode/omci.agent")], work=a.work)
+    try:
+        for rel, text in (("etc/config/rpcd", RPCD_CONFIG),
+                          ("etc/config/omci_agent", "config agent 'main'\n\toption enabled '1'\n\toption monitor '1'\n")):
+            p = box.p(rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "w").write(text)
+        os.makedirs(box.p("var/run/ubus"), exist_ok=True)
+        script = r'''
+/sbin/ubusd -s /var/run/ubus/ubus.sock & i=0; while [ ! -S /var/run/ubus/ubus.sock ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+/sbin/rpcd -s /var/run/ubus/ubus.sock -t 30 & i=0
+while ! ubus -t 1 list omci.monitor >/dev/null 2>&1 && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+/usr/sbin/omng agent auth --json >/dev/null; echo "AUTH=$?"
+MT=$(head -n1 /etc/omci_monitor.token); AT=$(head -n1 /etc/omci_agent.token)
+login() { ubus call session login "{\"username\":\"$1\",\"password\":\"$2\",\"timeout\":3600}" | jsonfilter -e @.ubus_rpc_session; }
+acc() { ubus call session access "{\"ubus_rpc_session\":\"$1\",\"scope\":\"$2\",\"object\":\"$3\",\"function\":\"$4\"}" | jsonfilter -e @.access; }
+# (one session at a time: in the box rpcd's session ids repeat — no kernel randomness there — so the control's session is
+# destroyed before the monitoring login)
+AS=$(login omci-agent "$AT"); echo "AS=$AS"; echo "ACTRL=$(acc $AS ubus omci.agent state)"; echo "ACTRLM=$(acc $AS ubus omci.monitor telemetry)"
+ubus call session destroy "{\"ubus_rpc_session\":\"$AS\"}"
+MS=$(login omci-monitor "$MT"); echo "MS=$MS"; echo "MSELF=$(ubus call session list "{\"ubus_rpc_session\":\"$MS\"}" | jsonfilter -e @.data.username)"
+ubus -v list > /tmp/objs
+obj=
+while IFS= read -r l; do
+  case "$l" in
+  "'"*) obj=$(echo "$l" | sed "s/^'\([^']*\)'.*/\1/");;
+  *'"'*':'*) m=$(echo "$l" | sed 's/^[[:space:]]*"\([^"]*\)".*/\1/'); echo "ACC $obj $m $(acc $MS ubus $obj $m)";;
+  esac
+done < /tmp/objs
+for c in $(ubus call uci configs | jsonfilter -e '@.configs[*]'); do
+  echo "UCI $c read $(acc $MS uci $c read)"; echo "UCI $c write $(acc $MS uci $c write)"; done
+for f in / /etc/config/rpcd /etc/omci_monitor.token /usr/sbin/omng; do
+  for fn in read write exec list; do echo "FILE $f $fn $(acc $MS file $f $fn)"; done; done
+ubus call omci.monitor telemetry > /tmp/tel 2>&1; echo "TEL_RC=$?"; jsonfilter -i /tmp/tel -e @.code
+uci set omci_agent.main.monitor=0; uci commit omci_agent; /usr/sbin/omng agent auth --json >/dev/null; echo "AUTH2=$?"
+echo "LEFT=$(ubus call session list | grep -c omci-monitor)"
+ubus call session login "{\"username\":\"omci-monitor\",\"password\":\"$MT\"}" >/dev/null 2>&1; echo "LOGIN2=$?"
+'''
+        r = box.run(script, timeout=600)
+        o = r.stdout
+        kv = dict(l.split("=", 1) for l in o.splitlines() if re.match(r"^[A-Z_0-9]+=", l))
+        C(kv.get("AUTH") == "0" and re.fullmatch(r"[0-9a-f]{32}", kv.get("MS", "")) and re.fullmatch(r"[0-9a-f]{32}", kv.get("AS", "")),
+          "monitorlogin: the key logs in as omci-monitor (and the agent's token as omci-agent)", o[-1500:] + r.stderr[-600:])
+        acc = [l.split() for l in o.splitlines() if l.startswith("ACC ")]
+        granted = [(x[1], x[2]) for x in acc if len(x) == 4 and x[3] == "true"]
+        objs = {x[1] for x in acc}
+        C(len(acc) >= 30 and {"omci.agent", "omci.monitor", "session", "uci"} <= objs and
+          all(len(x) == 4 and x[3] in ("true", "false") for x in acc),
+          "monitorlogin: every method of every object (%d methods, %d objects) asked through rpcd's check" % (len(acc), len(objs)),
+          o[-800:])
+        C(granted == [("omci.monitor", "telemetry")], "monitorlogin: the monitoring session may call omci.monitor telemetry and "
+          "NOTHING else (no write method, no other read)", str(granted))
+        ucil = [l.split() for l in o.splitlines() if l.startswith("UCI ")]
+        filel = [l.split() for l in o.splitlines() if l.startswith("FILE ")]
+        C(len(ucil) >= 4 and all(x[3] == "false" for x in ucil) and len(filel) == 16 and all(x[3] == "false" for x in filel),
+          "monitorlogin: no uci config readable or writable, no file read / write / exec / list", str([x for x in ucil + filel if
+                                                                                                         x[3] != "false"]))
+        C(kv.get("ACTRL") == "true" and kv.get("ACTRLM") == "false" and kv.get("MSELF") == "omci-monitor",
+          "monitorlogin: positive control — the agent's login passes the same check for omci.agent state (and not for "
+          "omci.monitor); the checked session is omci-monitor's", o[-300:])
+        C(kv.get("TEL_RC") == "0" and "telemetry" in o.split("TEL_RC=0", 1)[-1][:40], "monitorlogin: omci.monitor telemetry answers",
+          o[-400:])
+        C(kv.get("AUTH2") == "0" and kv.get("LEFT") == "0" and kv.get("LOGIN2") not in (None, "0"),
+          "monitorlogin: switched off -> the session destroyed, the key refused", o[-400:])
+    finally:
+        box.close()
+
+
 GROUPS = [("read", g_read), ("events", g_events), ("readclears", g_readclears), ("trial", g_trial), ("attempts", g_attempts),
           ("doors", g_doors), ("crash", g_crash), ("timer", g_timer), ("timerterm", g_timer_term), ("svccheck", g_timer_svc),
           ("agentev", g_agentev),
@@ -4037,8 +5060,8 @@ GROUPS = [("read", g_read), ("events", g_events), ("readclears", g_readclears), 
           ("keystry", g_keystry),
           ("idle", g_idle), ("issue", g_issue), ("tokenleak", g_tokenleak), ("reach", g_reach), ("closer", g_closer),
           ("service", g_service), ("inspect", g_inspect), ("costs", g_costs), ("runsave", g_runsave),
-          # W1091 (TASKS #695): the persona overlay
-          ("persona", g_persona),
+          # W1195 (W1189 package A): the owner's rows, profile:FILE, the identity door's value rule, get profile:, help profile
+          ("profile", g_profile),
           # W1098 (TASKS #702 item 9): the minute history
           ("live", g_live),
           # W1037 (W1032 R3 #1-#13)
@@ -4053,7 +5076,11 @@ GROUPS = [("read", g_read), ("events", g_events), ("readclears", g_readclears), 
           # W1067 (TASKS #683): a trial that sits in O1 for 30 s reverts at once
           ("timero1", g_timer_o1),
           # TASKS #712 (W1113): the verdict counts resets after the change settled, against the rate before it
-          ("timerloop", g_timer_loop)]
+          ("timerloop", g_timer_loop),
+          # TASKS #739 (W1162): trace's selection, wait, the dry run's effect classes, the persona trial + its OLT report, the
+          # monitoring key (sandbox, and every method against the real rpcd)
+          ("tracesel", g_tracesel), ("wait", g_wait), ("dryrun", g_dryrun), ("profiletry", g_profiletry), ("monitor", g_monitor),
+          ("monitorlogin", g_monitorlogin)]
 
 # ===================================================================================================================== mutants
 # (file, needle, replacement, the group that must fail)
@@ -4118,6 +5145,11 @@ MUTANTS = [
     # 6: the index copied into a topic fetch again
     ("agent.c", '\tsb_puts(&sb, ",\\"text\\":");\n\tomng_json_strn(&sb, tx.buf, tx.len);',
      '\tsb_puts(&sb, ",\\"topics\\":[],\\"text\\":");\n\tomng_json_strn(&sb, tx.buf, tx.len);', "c", "read"),
+    # W1210 (TASKS #729): a service row without its delivery; the process list unsorted; a kernel thread listed as a process
+    ("ag_state.c", "\t\t\tput_val_or_null(sb, v, \"olt_vid\");\n\t\t\tsb_putc(sb, '}');",
+     "\t\t\tsb_puts(sb, \"null\");\n\t\t\tsb_putc(sb, '}');", "c", "read"),
+    ("ag_state.c", "\tqsort(rows, n, sizeof rows[0], prow_cmp);", "\t(void)prow_cmp;", "c", "read"),
+    ("ag_state.c", "\tif (f[9] & PROC_PF_KTHREAD) return 0;\n", "", "c", "read"),
     # 7: inspect accepting any word (a write form of a read program)
     ("ag_inspect.c", "static const char *words_ok(const struct ag_read *r, int n, char **w, const char **bad)\n{",
      "static const char *words_ok(const struct ag_read *r, int n, char **w, const char **bad)\n{\n\tif (n >= 0) return NULL;", "c", "inspect"),
@@ -4141,9 +5173,10 @@ MUTANTS = [
     ("agent.uc", "\t[ 'env', 'config_onu factoryreset',", "\t[ 'none', 'config_onu factoryreset',", None, "runsave"),
     ("agent.uc", "\t\t\tok = write_atomic(ROOT + c.path, v, c.mode ?? 0644);", "\t\t\tok = true;", None, "runsave"),
     ("agent.uc", "\t\tif (sv.cancel && x.rc == 0)", "\t\tif (false)", None, "runsave"),
-    ("agent.uc", "\tif (substr('' + target, 0, 5) == 'file:' || substr('' + target, 0, 8) == 'persona:' || length(t) > 120)", "\tif (false)", None, "runsave"),
+    ("agent.uc", "\tif (substr('' + target, 0, 5) == 'file:' || length(t) > 120)", "\tif (false)", None, "runsave"),
     # 12: a reply member its reference lacks (the strict reply check) 
-    ("agent.uc", "\t\trestarted: r.restarted ?? [], error:", "\t\trestarted: r.restarted ?? [], spare: 1, error:", None, "trial"),
+    ("agent.uc", "\t\trestarted: r.restarted ?? [], olt: rep, error:", "\t\trestarted: r.restarted ?? [], olt: rep, spare: 1, error:", None,
+     "trial"),
     # 13: the http topic without its codes
     ("GUIDE.md", "\ncodes JSON-RPC error", "\ncodez JSON-RPC error", "guide", "read"),
     # the journal written AFTER the apply (never before it): a crash mid-apply leaves nothing to revert
@@ -4172,7 +5205,7 @@ MUTANTS = [
      "c", "events"),
     ("ag_events.c", "\t\ts64 n = jv_get_s64(d, R[i].lost, 0);", "\t\ts64 n = 0;", "c", "events"),
     # 4: trace's reply unbounded again; the HTTP door's size refusal gone (an empty success); --from-ms not honoured
-    ("ag_events.c", "\t\tif (sb.len > AG_REPLY_MAX - 8192u) { more = true; break; }", "", "c", "events"),
+    ("ag_events.c", "\t\tif (!f.summary && sb.len > AG_REPLY_MAX - 8192u) { more = true; break; }", "", "c", "events"),
     ("rpcd/omci.agent", "\t\tif (length(out) > REPLY_MAX)", "\t\tif (false)", "rpcd", "rpcd"),
     ("ag_events.c", "\t\t\t\tif (rec_t(&g_rec) >= from_ms) break;", "\t\t\t\tbreak;", "c", "events"),
     # 5: every moment's wall time the reply's now (a wall clock that maps nothing)
@@ -4233,9 +5266,9 @@ MUTANTS = [
     # W1007: the HTTP login — a stale empty-password login of the user kept (rpcd would accept ANY password for it)
     ("ag_auth.c", "if (others && rpcd_drop_others(idx, others, &ch)) {", "if (0) {", "c", "auth"),
     # switching off leaves the user's sessions alive
-    ("ag_auth.c", "\tif (r->changed) r->sessions = sessions_kill();\n\treturn AG_OK;\n}", "\treturn AG_OK;\n}", "c", "auth"),
+    ("ag_auth.c", "\tif (r->changed) r->sessions = sessions_kill(d->user);\n\treturn AG_OK;\n}", "\treturn AG_OK;\n}", "c", "auth"),
     # the ACL group grants page too (the real rpcd must refuse it)
-    ("rpcd/omci-agent.json", '"issue", "inspect" ]', '"issue", "inspect", "page" ]', "acl", "login"),
+    ("rpcd/omci-agent.json", '"inspect", "wait", "telemetry" ]', '"inspect", "wait", "telemetry", "page" ]', "acl", "login"),
     # an agent call does not restart the idle count
     ("ag_auth.c", "\t\t\thave = true;\n\t\t\tlast = now;", "\t\t\thave = true;", "c", "idle"),
     # the page's prompt without the login line / with it while the token is not readable
@@ -4333,7 +5366,7 @@ MUTANTS = [
      "\treturn sprintf('Only if they agree, %s. Ask the owner first. Tell them: %s%s.', how, why, detail ? ' (' + detail + ')' : '');",
      None, "ask"),
     ("agent.uc", "\t\treturn ask_owner([ 'cooldown' ], sprintf(", "\t\treturn ask_owner([ 'accepted' ], sprintf(", None, "ask"),
-    ("agent.uc", "ask: length(asks) ? join(' ', asks) : null, rc: 0 };", "ask: null, rc: 0 };", None, "ask"),
+    ("agent.uc", "ask: length(asks) ? join(' ', asks) : null,\n", "ask: null,\n", None, "ask"),
     ("agent.uc", "\t\t\t\terror: ask_owner(missing, 'the command: '", "\t\t\t\terror: 'needs a door' || ask_owner(missing, 'the command: '",
      None, "ask"),
     ("rpcd/omci.agent", "(it undoes itself unless confirmed).\\n' +",
@@ -4368,6 +5401,78 @@ MUTANTS = [
     ("ag_timer.c", "\tif (t->heartbeat_s && now - t->beat_ms >= (u64)t->heartbeat_s * 1000u) return",
      "\tstruct timespec rt_;\n\tclock_gettime(CLOCK_REALTIME, &rt_);\n\tif (t->heartbeat_s && rt_.tv_sec - t->beat_seen.tv_sec >= (time_t)t->heartbeat_s) return",
      "c", "clock"),
+    # ---- TASKS #739 (W1162)
+    # item 2: the class filter ignored; --last counting record numbers instead of matches; the summary's refusals not counted
+    ("ag_events.c", "\tif (f->ncls) {\n\t\tu32 c = (u32)r->msg[4] << 8 | r->msg[5], i;", "\tif (0) {\n\t\tu32 c = (u32)r->msg[4] << 8 | r->msg[5], i;",
+     "c", "tracesel"),
+    ("ag_events.c", "\tu32 skip = filtered && last && matches > last ? matches - last : 0;", "\tu32 skip = 0;", "c", "tracesel"),
+    ("ag_events.c", "\tif (res >= 0) { t->answers++; if (res) t->refused++; }", "\tif (res >= 0) { t->answers++; }", "c", "tracesel"),
+    # item 3: no subscription (the wait polls only); a multicast service taken for an internet one
+    ("ag_wait.c", "\t\t\tif (subs[i].fd < 0 && now >= subs[i].next_try) sub_start(&subs[i], now);",
+     "\t\t\tif (0 && subs[i].fd < 0 && now >= subs[i].next_try) sub_start(&subs[i], now);", "c", "wait"),
+    ("ag_wait.c", "\t\ts->internet = !mc && !str_eq(s->role, \"broadcast\") && !absent;", "\t\ts->internet = true;", "c", "wait"),
+    # item 5: a reboot-class change reported live; the diff not shown
+    ("agent.uc", "\tif (c.effect == 'next_boot' || c.effect == 'uboot')\n\t\treturn 'reboot';", "", None, "dryrun"),
+    ("agent.uc", "changes: view, diff: diff_of(view), effects: effects_of(view),", "changes: view, diff: [], effects: effects_of(view),",
+     None, "dryrun"),
+    # item 4: the after window from the boot instead of the apply
+    ("agent.uc", "\tconst a = olt_side(e.applied_up_ms, now);", "\tconst a = olt_side(0, now);", None, "profiletry"),
+    # item 7: the monitoring login with a write list; the door refusal gone; telemetry refused while the API is off; the monitor
+    # group granted one more method (the real rpcd must refuse every other one)
+    ("ag_auth.c", "{ AG_MON_SEC, AG_MON_USER, AG_MON_ACL, AG_MON_TOKEN, false }", "{ AG_MON_SEC, AG_MON_USER, AG_MON_ACL, AG_MON_TOKEN, true }",
+     "c", "monitor"),
+    ("ag_monitor.c", "\tif (ag_door())\n\t\treturn ag_fail(AG_REFUSED, json, \"owner-only\",", "\tif (0)\n\t\treturn ag_fail(AG_REFUSED, json, \"owner-only\",",
+     "c", "monitor"),
+    ("agent.c", "\tif (str_eq(v, \"telemetry\")) return ag_telemetry(argc, argv);\n", "", "c", "monitor"),
+    # W1184: the serial's vendor code read raw (a field holding the serial would leave); the totals from another member; the die
+    # temperature from the laser's row; the errors shape not kept without totals; the boot id given whole
+    ("ag_monitor.c", "\tbool ok = d.n && jv_get(d, path, &v) && jv_str(v, c, sizeof c) && strlen(c) == 4u;",
+     "\tbool ok = false;\n\t(void)v;\n\tif (d.n) { put_at(sb, d, path); return; }", "c", "monitor"),
+    ("ag_monitor.c", "jv_get(md, \"live_slow.gtc_totals\", &gt)", "jv_get(md, \"live_slow.gtc_total\", &gt)", "c", "monitor"),
+    ("ag_monitor.c", "\tput_c100(&sb, m, have_min, \"soc.die_c100\", idx);", "\tput_c100(&sb, m, have_min, \"optic.laser_c100\", idx);",
+     "c", "monitor"),
+    ("ag_monitor.c", "\t} else sb_puts(&sb, \"null,\\\"wall\\\":null,\\\"age_s\\\":null\");", "\t} else sb_puts(&sb, \"null\");", "c",
+     "monitor"),
+    ("ag_monitor.c", "\tboot[8] = 0;", "\t(void)0;", "c", "monitor"),
+    ("rpcd/omci-agent.json", '"omci.monitor": [ "telemetry" ]', '"omci.monitor": [ "telemetry" ], "omci.agent": [ "status" ]', "acl",
+     "monitorlogin"),
+    # ---- W1195 (W1189 package A)
+    # the identity door's value rule gone (the item rows ignored); a removed identity row no door (only additions judged)
+    ("agent.uc", "\t\t\tconst ir = item_route(c.cfg + '.' + c.sec + '.' + c.opt, c.old, c.new);",
+     "\t\t\tconst ir = null;", None, "profile"),
+    ("agent.uc", "\tconst moved = [ ...filter(a, (x) => index(b, x) < 0), ...filter(b, (x) => index(a, x) < 0) ];",
+     "\tconst moved = [ ...filter(b, (x) => index(a, x) < 0) ];", None, "profile"),
+    # the door's run row gone (a command naming persona_answer passes)
+    ("agent.uc", "\t\t\t[ 'persona_answer', 'a command naming gpon.onu.persona_answer' ]", "\t\t\t[ 'NEVERMATCHES', 'x' ]", None, "ask"),
+    # profile:FILE's revert leaves the file; the installation not judged by its read-back
+    ("agent.uc", "\t\tconst r = (v == null) ? profile_cmd([ 'remove', c.name ]) : profile_cmd([ 'import', c.src, '--install-only' ]);",
+     "\t\tconst r = (v == null) ? { rc: 0, d: null } : profile_cmd([ 'import', c.src, '--install-only' ]);", None, "profile"),
+    # the base a profile:FILE installs judged by the option validator before it is installed (refused: not in the library yet)
+    ("agent.uc", "\t\tif (c.kind == 'uci' && c.planned && !(c.profile != null && c.target == 'uci:gpon.onu.persona' && c.new == c.profile &&",
+     "\t\tif (c.kind == 'uci' && c.planned && !(false &&", None, "profile"),
+    # a plan's change outside gpon.onu taken
+    ("agent.uc", "!match(w, /^uci:gpon\\.onu\\.[a-z0-9_]+[+-]?=[^\\n]*$/)", "!match(w, /^uci:/)", None, "profile"),
+    # the changes of one option not composed (each from the same old value: only the last lands)
+    ("agent.uc", "\t\tconst cx = compose(px.changes);", "\t\tconst cx = { changes: px.changes };", None, "profile"),
+    # profile:NAME not checked against the library; the applet's plan not asked (W1245), or only its base taken
+    ("agent.uc", "c.new == c.profile &&\n", "true ||\n", None, "profiletry"),
+    ("agent.uc", "[ 'use', c.name ]", "[ 'list' ]", None, "profiletry"),
+    ("agent.uc", "\tfor (let w in r.d.changes) {", "\tfor (let w in ((c.src != null) ? r.d.changes : slice(r.d.changes, 0, 1))) {",
+     None, "profiletry"),
+    # a uci list restored as one joined value (the exact old list lost)
+    ("agent.uc", "\t\telse\n\t\t\tok = cu.c.set(c.cfg, c.sec, c.opt, v);",
+     "\t\telse\n\t\t\tok = cu.c.set(c.cfg, c.sec, c.opt, (type(v) == 'array') ? join(' ', v) : v);", None, "profile"),
+    # get profile: the member of another path; writer_running always true
+    ("ag_state.c", "\tif (!jv_get(d, \"omcid.persona\", &p)) {", "\tif (!jv_get(d, \"omcid.persona.stack\", &p)) {", "c", "profile"),
+    ("ag_state.c", "\tsb_puts(sb, pid > 0 ? (ag_pid_alive(pid) ? \"true\" : \"false\") : \"null\");\n\tsb_puts(sb, \",\\\"value\\\":\");\n\tjv_put(sb, p);",
+     "\tsb_puts(sb, pid > 0 ? \"true\" : \"null\");\n\tsb_puts(sb, \",\\\"value\\\":\");\n\tjv_put(sb, p);", "c", "profile"),
+    # the telemetry persona on version 1's members again
+    ("ag_monitor.c", "put_vendor_code(&sb, od, \"omcid.persona.stack.serial_maker_code\");", "put_vendor_code(&sb, od, \"omcid.persona.serial.maker_code\");",
+     "c", "monitor"),
+    ("ag_monitor.c", "str_eq(by, \"owner\") ? \"owner\" : \"auto\"", "\"auto\"", "c", "monitor"),
+    # help profile's examples: one that try refuses (an unknown option)
+    ("GUIDE.md", "ex omng agent try uci:gpon.onu.persona_fact+=-stack.refusals |", "ex omng agent try uci:gpon.onu.persona_fact+=-stack.refusals --bogus |",
+     "guide", "profile"),
 ]
 
 
@@ -4378,26 +5483,45 @@ def stop_hooks_check(C):
         C(("test_stop('%s')" % p) in src or "test_stop('after-change-' + " in src, "stop point %s exists" % p)
 
 
-def run_groups(a, only):
-    C = Checks(a.verbose)
-    for name, fn in GROUPS:
-        if only and name not in only:
-            continue
-        C.group = name
-        t0 = time.time()
-        try:
-            fn(a, C)
-        except BoxBroken as e:
-            print("BROKEN PROBE: %s" % e)
-            sys.exit(2)
-        except (IndexError, KeyError, TypeError, ValueError, AttributeError, FileNotFoundError) as e:
-            # a reply / a file missing what the check reads: that check FAILED (a mutant's broken journal does this)
-            if a.verbose:
-                import traceback
-                traceback.print_exc()
-            C(False, "the group's checks ran to the end", "%s: %s" % (type(e).__name__, e))
+def run_group(a, name, fn):
+    """one group in its own Checks (its lines buffered): (Checks, the BoxBroken text or None)"""
+    C = Checks(a.verbose, out=[])
+    C.group = name
+    t0 = time.time()
+    try:
+        fn(a, C)
+    except BoxBroken as e:
+        return C, str(e)
+    except (IndexError, KeyError, TypeError, ValueError, AttributeError, FileNotFoundError) as e:
+        # a reply / a file missing what the check reads: that check FAILED (a mutant's broken journal does this)
         if a.verbose:
-            print("# %s: %.1f s" % (name, time.time() - t0))
+            import traceback
+            traceback.print_exc()
+        C(False, "the group's checks ran to the end", "%s: %s" % (type(e).__name__, e))
+    if a.verbose:
+        C.say("# %s: %.1f s" % (name, time.time() - t0))
+    return C, None
+
+
+def run_groups(a, only):
+    """every group selected, CONCURRENTLY through the machine-wide test pool (W1168: the groups are independent — each its own
+    image box, work dir and sandbox root; serially the run was ~18 min, mostly the timer groups' real-time waits). Their lines and
+    counts are merged in GROUPS order, so the output is the serial run's whatever order they end in; a BoxBroken or a group that
+    ran no check is reported at its place in that order (rc 2), as the serial loop stopped there. OMNG_TEST_SLOTS=1 = the serial
+    reference."""
+    sel = [(name, fn) for name, fn in GROUPS if not only or name in only]
+    res = test_slots.pmap(lambda g: run_group(a, g[0], g[1]), sel, rss_mb=200, label="agent")
+    C = Checks(a.verbose)
+    for (name, _), (G, broken) in zip(sel, res):
+        for line in G.out:
+            print(line)
+        C.n += G.n
+        C.bad += G.bad
+        C.fails += G.fails
+        C.groups.update(G.groups)
+        if broken is not None:
+            print("BROKEN PROBE: %s" % broken)
+            sys.exit(2)
         if not C.groups.get(name):
             print("BROKEN PROBE: group %s ran no check" % name)
             sys.exit(2)

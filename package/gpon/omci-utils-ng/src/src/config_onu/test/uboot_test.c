@@ -8,7 +8,8 @@
  * Plus: the batch-file parser and the allow-list, the base hash (pinned by an independent Python zlib.crc32), and the slot
  * checker on synthetic partition images (one per rejection reason, in luci.gpon check_image's order). W735: the sf section —
  * cu_sf_compose per case (refused with its reason, or the exact diff, which must then add no validation error, and which
- * composed AGAIN on its own result must change nothing: a second application is a no-op).
+ * composed AGAIN on its own result must change nothing: a second application is a no-op). W1186: the "uboot_hex" section —
+ * cu_uboot_hex, U-Boot's own reading of max_kernel_size / ram_addr, on every row (the browser's parseHex runs the same rows).
  * usage: uboot_test <cases.txt from uboot_vec.py>          rc 0 all pass · 1 a failure · 2 unreadable input
  */
 #include "co_uboot.h"
@@ -127,7 +128,6 @@ struct kase {
 	u32 nxe; int xe_slot[2]; const char *xe[2];
 };
 static struct kase K;
-static char g_mib[256], g_iop[256];
 
 static int fcmp(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 static void sort_strs(const char **v, u32 n)
@@ -336,7 +336,7 @@ int main(int argc, char **argv
 	long n = slurp(argv[1], g_text, sizeof g_text - 1);
 	if (n <= 0) { OUT("uboot_test: cannot read %s\n", argv[1]); return 2; }
 	g_text[n] = 0;
-	u32 ncase = 0, nbatch = 0, nallow = 0, nbase = 0, nimg = 0, knowngood = 0, nsf = 0;
+	u32 ncase = 0, nbatch = 0, nallow = 0, nbase = 0, nimg = 0, knowngood = 0, nsf = 0, nhex = 0;
 	enum { NONE, CASE, BATCH, BASE, SF } st = NONE;
 	static struct flat cenv;
 	static struct cu_facts cf;
@@ -380,14 +380,6 @@ int main(int argc, char **argv
 			sf->kind = *p == '-' ? 0 : *p;
 		} else if (st == CASE && str_startswith(line, "fact identical ")) {
 			K.f.identical = line[15] == '-' ? -1 : line[15] - '0';
-		} else if (st == CASE && str_startswith(line, "fact mib ")) {
-			strlcpy(g_mib, line + 9, sizeof g_mib);
-			unesc(g_mib);
-			K.f.luci_mib = str_eq(line + 9, "-") ? NULL : g_mib;
-		} else if (st == CASE && str_startswith(line, "fact iop ")) {
-			strlcpy(g_iop, line + 9, sizeof g_iop);
-			unesc(g_iop);
-			K.f.luci_iop = str_eq(line + 9, "-") ? NULL : g_iop;
 		} else if (st == CASE && (str_eq(line, "dflash") || str_startswith(line, "dflash "))) {
 			K.d.has_flash = true;
 			toks(line + 6, &K.d.flash);
@@ -541,6 +533,19 @@ int main(int argc, char **argv
 			run_sf(&cenv, &cf, cmode, cok, cwhy, ncx, cxn, cxv);
 			nsf++;
 			st = NONE;
+		} else if (str_startswith(line, "hex ")) {
+			char *sp = strchr(line + 4, ' ');
+			if (!sp) { g_case = "hex"; CHECK(false, "hex line malformed"); line = next; continue; }
+			*sp = 0;
+			unesc(sp + 1);
+			bool want = !str_eq(line + 4, "-");
+			u64 wv = 0;
+			for (const char *q = line + 4; want && *q; q++) wv = wv * 10 + (u64)(*q - '0');
+			u32 v = 0xdeadbeefu;
+			int r = cu_uboot_hex(sp + 1, &v);
+			g_case = "uboot_hex";
+			CHECK(want ? r == 0 && v == wv : r != 0, "cu_uboot_hex(\"%s\") = %d/0x%x, expected %s", sp + 1, r, v, line + 4);
+			nhex++;
 		} else if (str_startswith(line, "slotimg ")) {
 			slotimg(line + 8);
 			nimg++;
@@ -552,14 +557,15 @@ int main(int argc, char **argv
 	test_proc_mtd();
 	/* an empty or truncated input must not read as a pass */
 	g_case = "input";
-	CHECK(ncase >= 40 && nbatch >= 5 && nallow >= 20 && nbase == 2 && nimg >= 10 && nsf >= 10,
-	      "too few records: %u cases %u batches %u allow %u base %u images %u sf (BROKEN INPUT)", ncase, nbatch, nallow, nbase, nimg, nsf);
-	OUT("uboot_test (%s): %u cases, %u batches, %u allow, %u base, %u slot images, %u sf cases: %d pass / %d fail\n",
+	CHECK(ncase >= 40 && nbatch >= 5 && nallow >= 20 && nbase == 2 && nimg >= 10 && nsf >= 10 && nhex >= 10,
+	      "too few records: %u cases %u batches %u allow %u base %u images %u sf %u hex (BROKEN INPUT)", ncase, nbatch, nallow, nbase,
+	      nimg, nsf, nhex);
+	OUT("uboot_test (%s): %u cases, %u batches, %u allow, %u base, %u slot images, %u sf cases, %u hex: %d pass / %d fail\n",
 #ifdef HOST_TEST
 	    "host x86_64",
 #else
 	    "MIPS o32 BE",
 #endif
-	    ncase, nbatch, nallow, nbase, nimg, nsf, g_pass, g_fail);
+	    ncase, nbatch, nallow, nbase, nimg, nsf, nhex, g_pass, g_fail);
 	return g_fail ? 1 : 0;
 }

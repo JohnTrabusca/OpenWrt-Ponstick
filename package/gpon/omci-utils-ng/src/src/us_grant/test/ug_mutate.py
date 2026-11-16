@@ -119,14 +119,20 @@ def build(a, src, out):
 
 
 def run_side(a, side, host, sbx, real, work):
-    """(rc, [failed check names], [rows the host starved — "BRKN <name>", W858])"""
+    """(rc, [failed check names], [rows the host starved — "BRKN <name>", W858], the lines that say why: FAIL / BRKN / BROKEN)"""
     if side == "unit":
         p = subprocess.run([host], capture_output=True, text=True, timeout=300)
-        return p.returncode, re.findall(r"^FAIL (\S+)", p.stderr, re.M), []
+        return p.returncode, re.findall(r"^FAIL (\S+)", p.stderr, re.M), [], why(p.stderr)
     cmd = [sys.executable, os.path.join(a.top, "src/us_grant/test/ug_sbx.py"), "--sbx", sbx, "--mips", real, "--qemu", a.qemu,
            "--work", work, "--only", side]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
-    return p.returncode, re.findall(r"^FAIL (\S+)", p.stdout, re.M), re.findall(r"^BRKN (\S+)", p.stdout, re.M)
+    return (p.returncode, re.findall(r"^FAIL (\S+)", p.stdout, re.M), re.findall(r"^BRKN (\S+)", p.stdout, re.M),
+            why(p.stdout + p.stderr))
+
+
+def why(text):
+    """the lines of a run that say why it failed (W1257: the control's BROKEN PROBE named the checks, never their numbers)"""
+    return [(l if l.startswith("HANG") else l[:400]) for l in text.splitlines() if re.match(r"(FAIL|BRKN|BROKEN|HANG|Traceback|\w*Error)\b", l)][:12]
 
 
 def one(a, m):
@@ -144,7 +150,7 @@ def one(a, m):
         host, sbx, real = build(a, src, os.path.join(d, "bin"))
     except RuntimeError as e:
         return (name, "nobuild", str(e))
-    rc, fails, brkn = run_side(a, side, host, sbx, real, os.path.join(d, "t"))
+    rc, fails, brkn, _ = run_side(a, side, host, sbx, real, os.path.join(d, "t"))
     # W858: a timed row the host starved measured nothing — the mutant is neither caught nor survived ("starved", rc 75)
     verdict = "caught" if want in fails else ("starved" if want in brkn else "survived")
     return (name, verdict, "rc %d fails %s%s" % (rc, fails[:6], " starved %s" % brkn if brkn else ""))
@@ -187,12 +193,14 @@ def main():
         wanted.setdefault(m[4], set()).add(m[5])
     ctl_starved = []
     for side in sorted(wanted):
-        rc, fails, brkn = run_side(a, side, *bins, os.path.join(ctl, "t." + side))
+        rc, fails, brkn, lines = run_side(a, side, *bins, os.path.join(ctl, "t." + side))
         if rc == 75 and not fails:
             ctl_starved += brkn                       # W858: the control's timed row unmeasured (host starved)
             continue
         if rc != 0 or fails:
             print("ug_mutate: BROKEN PROBE: the unmutated control fails side %s: rc %d %s" % (side, rc, fails))
+            for l in lines:
+                print("ug_mutate:   " + l)
             return 2
     res = test_slots.pmap(lambda m: one(a, m), muts, rss_mb=300, label="ug_mut")
     bad = broken = starved = 0

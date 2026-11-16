@@ -61,8 +61,9 @@ static void lock_drop(struct omng_uenv *x)
 /* TASKS #732 (W1147): who holds the lock on the file fd is open on — /proc/locks (fs/locks.c lock_get_status: "N: FLOCK  ADVISORY
  * WRITE <pid> <major>:<minor>:<inode> 0 EOF", major / minor in hex; a WAITER's line "N: -> FLOCK ..." has one field more, so its
  * pid field reads "WRITE" and the pattern does not match it) matched by the file's device and inode, the name from
- * /proc/<pid>/comm: "pid 1234 (fw_printenv)", else "another process" (the holder gone, or not visible from here). Read in
- * pieces, so a long /proc/locks is never cut. */
+ * /proc/<pid>/comm: "pid 1234 (fw_printenv)", else "another process" (the holder gone, or not visible from here, or a
+ * filesystem whose stat() device is not the superblock's that /proc/locks prints — btrfs subvolumes, W1248; the unit's
+ * /var/lock is tmpfs). Read in pieces, so a long /proc/locks is never cut. */
 static void lock_holder(int fd, char *out, u32 cap)
 {
 	struct stat st;

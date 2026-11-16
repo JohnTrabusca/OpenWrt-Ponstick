@@ -67,6 +67,11 @@ struct optic_cal_lines {
 	 * file around this call); the loader's lines still name /etc/config/goi_defaults, as they did through the bind */
 	const char *def_text;
 	u32 def_len;
+	/* W1178: the board whose goi_defaults values and legacy-rewrite switch apply (src/common/omng_board.h); NULL = this
+	 * unit's (omng_board_get). With def_text NULL the file is read and the board's values appended (omng_board_goi_text);
+	 * a caller handing def_text hands it with them already (config_onu's step O: before the P0/P1 normaliser, so the
+	 * calibration's own power targets still win). */
+	const struct omng_board_row *board;
 };
 int optic_cal_apply_ex(int fd, const struct optic_cal_lines *l);
 

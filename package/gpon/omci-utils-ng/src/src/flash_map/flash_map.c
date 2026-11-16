@@ -430,12 +430,8 @@ static int mtd_fd(int ri, bool write)
 		char want[32];
 		snprintf(want, sizeof want, "/dev/mtdblock%u ", r->idx);
 		if (io_read_file("/proc/mounts", mounts_buf, sizeof mounts_buf) < 0 || strstr(mounts_buf, want)) return -EBUSY;
-		char exe[160];
-		bool del;
-		long xl = readlink("/proc/self/exe", exe, sizeof exe - 1);
-		if (!FLASH_MAP_MTD_WRITE || xl < 0) return -EPERM;
-		exe[xl] = 0;
-		if (!omng_exe_is(exe, OMNG_PROGRAM_PATH, false, &del)) return -EPERM;
+		/* the write switch, "am I the installed program" (/proc/self/exe) and the partition's name: the guard's (W1218: the
+		 * same switch / readlink / omng_exe_is pair stood here by hand before it, W1215 D2) */
 		if (omng_mtd_guard_named(p, true, FLASH_MAP_MTD_WRITE, false, NULL, r->name) != OMNG_MTD_OK) return -EPERM;
 	}
 	int fd = open(p, (write ? O_RDWR : O_RDONLY) | O_CLOEXEC | O_LARGEFILE);
@@ -587,6 +583,26 @@ static void ival(strbuf *sb, s32 v)
 	else sb_printf(sb, "%d", (int)v);
 }
 
+/* A part of the flash the map draws and the backup reads. mtd: the kernel's index when the row came from the kernel's table,
+ * else -1 (map_json matches it by offset and size). */
+struct bpart { const char *name, *file; u32 off, size; s32 mtd; };
+/* W1238: a layout this tool does not know (FM_L_UNSUPPORTED: a hand-edited boot command, another firmware's variables) — the
+ * kernel's own slot partitions, by offset: "linux" (the booted one, whatever U-Boot named it) and image0 / image1, from
+ * FM_SLOT0_OFF up; the one AT FM_SLOT0_OFF is image0, any other image1. The map lists them (from_kernel) and the backup reads
+ * them: ONE rule, so the Flash page never drops a part the backup holds. p[n..max) receives them; returns the new count. */
+static u32 kernel_slots(struct bpart *p, u32 n, u32 max)
+{
+	for (u32 i = 0; i < F.nm && n < max; i++) {
+		const struct mtd_row *r = &F.m[i];
+		if (r->offset < (s64)FM_SLOT0_OFF) continue;
+		if (!str_eq(r->name, "linux") && !str_eq(r->name, "image0") && !str_eq(r->name, "image1")) continue;
+		bool s0 = r->offset == FM_SLOT0_OFF;
+		p[n++] = (struct bpart){ s0 ? "image0" : "image1", s0 ? "image0.bin" : "image1.bin", (u32)r->offset, r->size,
+					 (s32)r->idx };
+	}
+	return n;
+}
+
 static void map_json(strbuf *sb)
 {
 	sb_puts(sb, "{\"flash_size\":");
@@ -616,10 +632,12 @@ static void map_json(strbuf *sb)
 	if (F.marker) omng_json_str(sb, F.marker_v);
 	else sb_puts(sb, "null");
 	sb_puts(sb, "},\"partitions\":[");
-	/* U-Boot, its settings, then each slot as the env layout declares it (the kernel's mtd beside it) */
-	struct { const char *name; u32 off, size; s32 slot; } P[4] = {
-		{ "uboot", 0, FM_UBOOT_SIZE, -1 }, { "uboot_env", FM_ENV_OFF, FM_ENV_SIZE, -1 }, { "image0", 0, 0, 0 }, { "image1", 0, 0, 1 } };
+	/* U-Boot, its settings, then each slot as the env layout declares it (the kernel's mtd beside it); a layout this tool does
+	 * not know: the slots as the kernel's table has them (kernel_slots, from_kernel true — the backup reads the same parts) */
+	struct bpart P[4] = { { "uboot", 0, 0, FM_UBOOT_SIZE, -1 }, { "uboot_env", 0, FM_ENV_OFF, FM_ENV_SIZE, -1 },
+			      { "image0", 0, 0, 0, -1 }, { "image1", 0, 0, 0, -1 } };
 	u32 np = 2;
+	bool from_kernel = !F.lay.kind;
 	if (F.lay.kind) {
 		P[2].off = FM_SLOT0_OFF, P[2].size = fm_slot_size(&F.lay, 0), np = 3;
 		if (F.lay.kind == FM_L_TWO) P[3].off = F.lay.b, P[3].size = fm_slot_size(&F.lay, 1), np = 4;
@@ -641,13 +659,15 @@ static void map_json(strbuf *sb)
 		sb_puts(sb, "{\"name\":");
 		omng_json_str(sb, P[i].name);
 		sb_printf(sb, ",\"offset\":%u,\"size\":%u,\"mtd\":", P[i].off, P[i].size);
-		int mi = -1;
-		for (u32 k = 0; k < F.nm; k++)
+		int mi = P[i].mtd;
+		for (u32 k = 0; P[i].mtd < 0 && k < F.nm; k++)
 			if (F.m[k].offset == (s64)P[i].off && F.m[k].size == P[i].size &&
 			    (i < 2 || str_eq(F.m[k].name, "linux") || str_eq(F.m[k].name, P[i].name))) mi = (int)F.m[k].idx;
 		ival(sb, mi);
-		if (P[i].slot >= 0) {
-			s32 s = P[i].slot;
+		if (i >= 2) {
+			s32 s = P[i].off == FM_SLOT0_OFF ? 0 : 1;
+			sb_puts(sb, ",\"from_kernel\":");
+			omng_json_bool(sb, from_kernel);
 			sb_puts(sb, ",\"running\":");
 			omng_json_bool(sb, F.running == s);
 			sb_puts(sb, ",\"valid\":");
@@ -1356,26 +1376,17 @@ static int cmd_preinit(void)
 }
 
 /* ============================================================================================== backup */
-struct bpart { const char *name, *file; u32 off, size; };
 static u32 backup_parts(struct bpart *p)
 {
 	u32 n = 0;
-	p[n++] = (struct bpart){ "uboot_env", "uboot_env.bin", FM_ENV_OFF, FM_ENV_SIZE };
-	p[n++] = (struct bpart){ "uboot", "uboot.bin", 0, FM_UBOOT_SIZE };
+	p[n++] = (struct bpart){ "uboot_env", "uboot_env.bin", FM_ENV_OFF, FM_ENV_SIZE, -1 };
+	p[n++] = (struct bpart){ "uboot", "uboot.bin", 0, FM_UBOOT_SIZE, -1 };
 	if (F.lay.kind != FM_L_UNSUPPORTED) {
-		p[n++] = (struct bpart){ "image0", "image0.bin", FM_SLOT0_OFF, fm_slot_size(&F.lay, 0) };
-		if (F.lay.kind == FM_L_TWO) p[n++] = (struct bpart){ "image1", "image1.bin", F.lay.b, fm_slot_size(&F.lay, 1) };
+		p[n++] = (struct bpart){ "image0", "image0.bin", FM_SLOT0_OFF, fm_slot_size(&F.lay, 0), -1 };
+		if (F.lay.kind == FM_L_TWO) p[n++] = (struct bpart){ "image1", "image1.bin", F.lay.b, fm_slot_size(&F.lay, 1), -1 };
 		return n;
 	}
-	/* a layout this tool does not know: the kernel's own slot partitions, by offset */
-	for (u32 i = 0; i < F.nm && n < 4; i++) {
-		const struct mtd_row *r = &F.m[i];
-		if (r->offset < (s64)FM_SLOT0_OFF) continue;
-		if (!str_eq(r->name, "linux") && !str_eq(r->name, "image0") && !str_eq(r->name, "image1")) continue;
-		bool s0 = r->offset == FM_SLOT0_OFF;
-		p[n++] = (struct bpart){ s0 ? "image0" : "image1", s0 ? "image0.bin" : "image1.bin", (u32)r->offset, r->size };
-	}
-	return n;
+	return kernel_slots(p, n, 4);                               /* a layout this tool does not know */
 }
 
 static int put(const void *d, u32 n)
@@ -1538,6 +1549,13 @@ static int cmd_show(void)
 		if (F.lay.kind == FM_L_TWO) n += snprintf(b + n, sizeof b - (size_t)n, ", image0 %u KiB, image1 %u KiB",
 							  fm_slot_size(&F.lay, 0) / 1024u, fm_slot_size(&F.lay, 1) / 1024u);
 		if (F.lay.why) n += snprintf(b + n, sizeof b - (size_t)n, " (%s is not in the known form)", F.lay.why);
+		if (!F.lay.kind) {                              /* W1238: the slots as the kernel's table has them */
+			struct bpart k[2];
+			u32 nk = kernel_slots(k, 0, 2);
+			for (u32 i = 0; i < nk; i++)
+				n += snprintf(b + n, sizeof b - (size_t)n, "%s %s %u KiB", i ? "," : "; from the kernel's partitions:",
+					      k[i].name, k[i].size / 1024u);
+		}
 		n += snprintf(b + n, sizeof b - (size_t)n, "\nrunning: %s\n", F.running == 0 ? "image0" : F.running == 1 ? "image1" : "unknown");
 		io_write_all(1, b, (size_t)n);
 		return 0;

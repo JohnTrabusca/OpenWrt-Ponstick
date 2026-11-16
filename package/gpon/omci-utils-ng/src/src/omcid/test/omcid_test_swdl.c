@@ -1323,7 +1323,7 @@ OMCID_UTEST(t_swdl_record);
 OMCID_UTEST(t_swdl_document);
 
 /* ================================================================================ TASKS #621: the configured version
- * (omcid_config.h "the identity", gpon.onu.mod_omcid + omcid_version / omcid_version2) is what a Get, the MIB upload and the
+ * (omcid_config.h "the identity", gpon.onu.omcid_version / omcid_version2, else the base's samples) is what a Get, the MIB upload and the
  * pipe's reads PRESENT as attr 1 — laid over a copy, so the RAM version a Start invalidates and a store sets is unchanged —
  * except on an instance whose RAM holds an OLT-pushed version (the rules' olt_image hold, software-version-image*). */
 static const u8 *presented7(u16 inst)

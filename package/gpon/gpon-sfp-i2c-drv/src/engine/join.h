@@ -10,7 +10,10 @@
  *
  * POLICY (join_test.c enumerates every address byte x every entry point x every policy): own alignments
  *   s = 0  entry in a high phase with SDA low  — taken as the START phase
- *   s = 1  entry in a high phase with SDA high (bit 7 of 1 0 1 0 ...), or in a low phase (before bit 7's rising edge)
+ *   s = 1  entry in a high phase with SDA high (bit 7 of 1 0 1 0 ...), or in a low phase (before bit 7's rising edge).
+ *          The high-phase form is reached only with an SDA fall of our line pending (sfp_i2c_tc.c SFP-TC-OWN, W1239): without
+ *          one, both lines high is an idle bus; before W1239 a wake always read it so and slept, so the late join ended half a
+ *          bit earlier than this policy allows (W1237 §2.3 B)
  * An alignment is accepted only when it is the one own candidate left AND no LATER alignment t = 2..8 still fits — a late
  * entry into an address byte nobody acknowledges reads 1 in its ACK slot and is followed by a STOP, so a late alignment that
  * predicts more symbols than were seen is out. Wider policies (s up to 3) recover later entries but answer probes of more

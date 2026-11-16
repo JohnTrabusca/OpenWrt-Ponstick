@@ -5,8 +5,12 @@
  *
  * WHY A HARDWARE THREAD: the engine bit-bangs the host's I2C (GPIO 39/40) and must see a START within the master's
  * tHD;STA (~4.5 us at 100 kHz). A Linux interrupt arrives too late ~3% of the time (W705 §5); a thread context parked in
- * WAIT wakes 0.3-0.7 us after the edge (measured, tc2poll, 2026-10-07). The 34Kc has 4 TCs and 2 VPEs; SMP Linux needs one
- * TC per VPE, so the engine runs on TC2 — the vendor ran on VPE1's own TC, which SMP Linux needs for CPU1.
+ * WAIT wakes 0.3-0.7 us after the edge WITH ITS VPE TO ITSELF (measured, tc2poll, 2026-10-07). The 34Kc has 4 TCs and 2 VPEs;
+ * SMP Linux needs one TC per VPE, so the engine runs on TC2 — the vendor ran on VPE1's own TC, which SMP Linux needs for CPU1.
+ * SHARING VPE1 WITH CPU1 the first look is later: CPU1 takes the same interrupt and its exception entry holds the VPE's other
+ * thread contexts — measured on the spare (W1239 step 0, software trigger, 5,000-10,000 per load): median 0.8-2.0 us with
+ * CPU1 idle, 1.9-3.2 us with CPU1 busy, 99th percentile up to 4.4 us. A late first look is joined at bit 7 (join.h), in its low
+ * or (since W1239) its high phase.
  *
  * THE IMAGE: linked at SFP_TC_LINK (vpe1_load_addr, KSEG0: no TLB), entered at offset 0, this header at SFP_TC_HDR_OFF.
  * The engine never takes an exception by construction (KSEG0/KSEG1 only, no CP0 write — the blob gate checks the disassembly), so
@@ -58,7 +62,11 @@ struct sfp_tc_hdr {
 	u32 busy_max;		/* the longest one */
 	u32 isa0write;		/* the A0 write level (the firmware's load+0xFDC, the host copy's .bss.isa0write) */
 	u32 wp_refused;		/* SFP-TC-WP (TASKS #624): host data bytes whose change wp[] blocked, in whole or in part */
-	u32 spare[3];
+	/* SFP-TC-OWN (TASKS #761, W1239): the engine engages only on its own bus — an SDA fall of its line or a START phase on it */
+	u32 strays;		/* wakes with no SDA fall of ours pending and no START phase: another interrupt of the shared VPE */
+	u32 clock_only;		/* of those, wakes that found the bus busy: a clock moving without our START (someone else's traffic,
+				 * ignored) — non-zero on a host whose cages share SCL */
+	u32 bit7_joins;		/* of joined_late, the joins entered in bit 7's HIGH phase (a first look after t_HD;STA + t_LOW) */
 };
 
 #endif

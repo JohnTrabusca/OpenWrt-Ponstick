@@ -106,6 +106,12 @@ int omci_api_ext_vlan_filter2action(struct omci_ctx *ctx, u8 ds_mode, const u32 
 /* stock2 omci_api_ext_vlan_action_add @0x43a130: pack one action into rule/treatment `entry` of the (key, dir) ext-VLAN */
 int omci_api_ext_vlan_action_add(struct omci_ctx *ctx, u32 key, u8 ds, u32 entry, const u8 a[EVA_SIZE]);
 int omci_api_ext_vlan_find_rule(const u32 f[EVF_NUM]);   /* @0x4394f4: rule index, -1 none, -2 several */
+/* TASKS #730 (2) (W1160, ours): k rule slots opened at / closed from the HEAD of (key, dir)'s entry (omcid_api_vlan.c) */
+int omci_api_ext_vlan_rules_open(struct omci_ctx *ctx, u32 key, u8 ds, u32 k, u32 *idx);
+int omci_api_ext_vlan_rules_close(struct omci_ctx *ctx, u32 key, u8 ds, u32 k);
+/* TASKS #730 (2): the owner's rows merged into ME 78 inst's own table (omcid_me_vlan.c vtocd_update): true = a merge is in force,
+ * *rows the owner's rows it holds, *rc the last merge's result (0 = written) */
+bool omcid_me78_merged(u16 inst, u32 *rows, int *rc);
 /* LAN-port / GEM-port ext-VLAN fields (stock2 @0x446334 / @0x445734 / @0x445878) */
 int omci_api_lan_port_ext_vlan_set(struct omci_ctx *ctx, u32 lan, u8 egress_en, u8 egress_idx, u8 ingress_en,
 				   u8 ingress_idx, u8 incremental);

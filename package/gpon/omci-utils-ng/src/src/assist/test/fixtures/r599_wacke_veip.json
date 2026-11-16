@@ -186,23 +186,6 @@
    "uploads": 1
   }
  },
- "ngd_state": {
-  "bad": 0,
-  "fallback": "olt-identified",
-  "fallback_needs": [
-   "tvlan"
-  ],
-  "fired": true,
-  "instances": 1,
-  "last_pid": 1105,
-  "last_reset_s": 44,
-  "last_seq": 2,
-  "olts": 1,
-  "resets": 1,
-  "spawn_fail": 0,
-  "spawns": 1,
-  "write_fail": 0
- },
  "source": [
   "port_scoping/tester_logs/2026-10-01_r599_wacke_veip/0264.scrubbed.txt",
   "port_scoping/tester_logs/2026-10-01_r599_wacke_veip/run-omci_trace.scrubbed.txt"

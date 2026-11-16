@@ -581,7 +581,7 @@ static void sanitize(struct ctx *c)
 		msg(&c->sanit, "removed_zero", nonzero[i], "0", NULL);
 		tab_del(t, nonzero[i]);
 	}
-	if (!gd_find(t, "measurement.V0K_Tref")) {
+	if (!c->in->no_legacy_tref && !gd_find(t, "measurement.V0K_Tref")) {    /* W1178: not on a board without it */
 		tab_set(t, "measurement.V0K_Tref", "1255", GD_SRC_BUILTIN);
 		msg(&c->sanit, "builtin_value", "measurement.V0K_Tref", "1255", NULL);
 		struct gd_kv *kv = gd_find(t, "measurement.Tscal_ref");

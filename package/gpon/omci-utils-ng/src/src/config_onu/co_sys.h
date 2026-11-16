@@ -82,6 +82,11 @@ int co_env_get(const char *name, char *out, size_t cap);
 bool co_env_readable(void);
 /* The raw value in the cached snapshot (valid until the next write or spawn), NULL if missing. */
 const char *co_env_peek(const char *name);
+/* W1178: this unit's board row (src/common/omng_board.h: the U-Boot partition's bytes, else the env's `ver`; the default row
+ * when nothing matches — the MA5671A / G-010S-P / FS board's behaviour). Reads `ver` through co_env_get first, where stock2's
+ * is_nokia_device() read it (its debug line stays). */
+struct omng_board_row;
+const struct omng_board_row *co_board(void);
 /* fw_setenv for n variables in ONE locked read-modify-write; "" deletes. Writes only if a value really changes;
  * verifies every other variable is untouched before writing and re-reads the env afterwards. 0, or < 0 (logged). */
 int co_env_set(const char *const *names, const char *const *values, u32 n);

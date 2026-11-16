@@ -169,7 +169,6 @@ int uenv_set(u8 *data, u32 len, const char *name, const char *value, bool *chang
 		/* append position after deletion: fw_env writes at the second NUL of the terminator, or at 0 if empty */
 		long after = used - (long)elen;
 		long pos = after > 0 ? after : 0;
-		if (after <= 0 && used - (long)elen <= 0) pos = 0;
 		if ((long)(nl + vl + 3) > (long)len - pos) return -ENOSPC;
 	}
 	if (entry) {

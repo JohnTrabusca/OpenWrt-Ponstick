@@ -373,67 +373,6 @@ bool co_gpio_driven_low(const char *direction, const char *value, const char *ac
 	return (v ^ al) == 0;
 }
 
-/* uci show quoting (libuci cli.c uci_print_value): each value is 'x' with every ' written as '\'' (close,
- * escaped quote, reopen); list items are separated by one space. */
-static bool unquote_show(const char *v, size_t n, char *out, size_t cap)
-{
-	size_t i = 0, j = 0;
-	for (;;) {
-		if (i >= n || v[i] != '\'') return false;     /* every piece starts with a quote */
-		i++;
-		while (i < n && v[i] != '\'') {
-			if (j + 1 >= cap) return false;
-			out[j++] = v[i++];
-		}
-		if (i >= n) return false;                       /* unterminated piece */
-		i++;
-		if (i == n) break;
-		if (v[i] == '\\' && i + 1 < n && v[i + 1] == '\'') {
-			if (j + 1 >= cap) return false;
-			out[j++] = '\'';
-			i += 2;
-			if (i == n) break;
-			continue;                               /* the reopening quote follows */
-		}
-		if (v[i] != ' ') return false;
-		if (j + 1 >= cap) return false;
-		out[j++] = ' ';                                 /* next list item */
-		i++;
-	}
-	out[j] = 0;
-	return true;
-}
-
-bool co_uci_show_lookup(const char *text, size_t len, const char *key, char *out, size_t cap)
-{
-	size_t kl = strlen(key), l;
-	if (!cap) return false;
-	out[0] = 0;
-	for (const char *p = co_next_line(text, len, NULL, &l); p; p = co_next_line(text, len, p, &l)) {
-		size_t a = 0;                                   /* shell_trim() of the line */
-		while (a < l && is_ws4(p[a])) a++;
-		while (l > a && is_ws4(p[l - 1])) l--;
-		const char *s = p + a;
-		size_t sl = l - a;
-		if (sl < kl + 1 || memcmp(s, key, kl) || s[kl] != '=') continue;
-		const char *v = s + kl + 1;
-		size_t vn = sl - kl - 1;
-		if (vn && v[0] == '\'') {
-			if (unquote_show(v, vn, out, cap)) return true;
-			/* stock's rule: drop the first quote, cut at the LAST quote */
-			v++, vn--;
-			size_t e = vn;
-			while (e && v[e - 1] != '\'') e--;
-			if (e) vn = e - 1;
-		}
-		if (vn >= cap) vn = cap - 1;
-		memcpy(out, v, vn);
-		out[vn] = 0;
-		return true;
-	}
-	return false;
-}
-
 bool co_lct_ip4(const char *s, size_t len, u32 lim, char *out, size_t cap)
 {
 	u32 f[4], nf = 0, v = 0, nd = 0;

@@ -58,6 +58,12 @@ int omci_mcc_port_agl_get(struct omci_ctx *ctx, u16 me_id, u32 row, u8 *buf, u32
 /* ME 309/65531's lost groups (stock mcc_policy_lgl_get @0x42b6d4): 22-B rows {vlan 2, source 4, destination 16} */
 int omci_mcc_policy_lgl_get(struct omci_ctx *ctx, u16 class_id, u16 me_id, u8 *buf, u32 cap, u32 *num);
 
+/* TASKS #740 (W1160, ours — OMCID-FIX(tv choice)): the owner's TV choice changes the tag the router sends its joins with; the
+ * service package rows of ME 310 (attribute 6, VID UNI) name the tag the OLT's design expects there. While on, a join on
+ * LAN port `port` whose client VID (the exception header's, 4096 = untagged) is `from` is matched as `to` — the router's tag
+ * in the OLT's design. Set by the placement's compile (omcid_place.h R7's TV arm); off = every client VID as received */
+void omci_mcc_tv_cvid_set(bool on, u8 port, u16 from, u16 to);
+
 /* ======================================================================================= the daemon side ======== */
 struct omci_mcc_io {
 	void *user;
@@ -82,8 +88,6 @@ int  omci_mcc_rx(struct omci_ctx *ctx, const u8 *frame, u32 len);
 void omci_mcc_tick(struct omci_ctx *ctx);
 s64  omci_mcc_next_due_ms(void);                 /* the earliest due time (io->now_ms clock), -1 = nothing pending */
 u64  omci_mcc_now_ms(void);                      /* io->now_ms, 0 without one (the ME group's 1-s timers use it too) */
-/* the groups the MCC holds on a port (tests / diagnostics) */
-u32  omci_mcc_port_groups(u8 port);
 
 /* W1150 (OURS, OUTPUT ONLY — the TV overview, omcid_tv.h): what the core holds and did, for a reader; no decision of the core
  * reads any of it. omci_mcc_groups: every group, port by port and flow by flow in the core's list order, into out (cap
@@ -110,18 +114,63 @@ struct omci_mcc_group_info {
 	u64 joined_ms, report_ms, age_due_ms;
 };
 u32 omci_mcc_groups(struct omci_mcc_group_info *out, u32 cap);
+/* TASKS #750 (output only): every group the core holds, in omci_mcc_groups' order, handed to fn one at a time (the info is
+ * the caller's only for the call) — the count returned. A reader that must look at EVERY group (not the first `cap`) */
+u32 omci_mcc_groups_each(void (*fn)(const struct omci_mcc_group_info *g, void *user), void *user);
 u32 omci_mcc_change(void);
+/* TASKS #750 (output only, the TV overview's channel test): does profile prof (an ME 309 or 65531) carry access-control rows,
+ * and does one of them — dynamic or static — name group da (the core's address form: IPv4 in da[0..3], IPv6 whole)? The
+ * core's own row matchers (omci_policy_wlist's), the source ignored. -1 = the profile has no row at all (no list), 0 = rows,
+ * none names it, 1 = a row names it. */
+int omci_mcc_acl_covers(const struct me *prof, const u8 da[16]);
+/* why the core did not take an exception frame (TASKS #750: igmp.malformed said nothing of it — sudo, r678). The order is the
+ * parse's (omcid_mcc.c pkt_parse) */
+enum omci_mcc_bad {
+	OMCI_MCC_BAD_EXCEPTION = 0,   /* no IGMP / MLD exception header (exception index other than 23) */
+	OMCI_MCC_BAD_TAGGING,         /* a tag layout the core does not read, or PPPoE carrying other than IP */
+	OMCI_MCC_BAD_CHECKSUM,        /* an IPv4 header checksum error */
+	OMCI_MCC_BAD_NOT_IGMP,        /* not IGMP / MLD: an IP version other than 4 / 6, an IPv4 protocol other than IGMP, an IPv6
+				       * packet without an MLD message (another next header, an extension header the walk ends on) */
+	OMCI_MCC_BAD_SHORT,           /* a header runs past the frame */
+	OMCI_MCC_BAD_TYPE,            /* an IGMP / ICMPv6 message type the core does not take (stats.last_type) */
+	OMCI_MCC_BAD_DIRECTION,       /* the wrong way: a query from the router's side, a report or leave from the OLT's, an IGMPv1
+				       * report (blocked everywhere) */
+	OMCI_MCC_BAD_N
+};
+
+/* TASKS #759 (ours, OUTPUT ONLY): the step a report or query stopped at when its processing failed (stats.failed_why) */
+enum omci_mcc_step {
+	OMCI_MCC_STEP_SUBSCRIBER = 0, /* the port's ME 310 or its ME 309 profile (rate limit, port lookup) */
+	OMCI_MCC_STEP_LIST,           /* the profile's access control lists and the restrictions they set */
+	OMCI_MCC_STEP_BRIDGE,         /* the port's bridge and its forwarding id */
+	OMCI_MCC_STEP_TABLE,          /* the multicast bridge ports' chain to ME 281 and ME 268 (the address table) */
+	OMCI_MCC_STEP_MEMORY,         /* no room for a flow, group, client or rate limiter */
+	OMCI_MCC_STEP_FORWARD,        /* writing the group's forwarding entries */
+	OMCI_MCC_STEP_QUERY,          /* a query from the OLT's side */
+	OMCI_MCC_STEP_N
+};
 struct omci_mcc_stats {
 	u32 reports;        /* membership reports taken (IGMPv2/v3, MLDv1/v2 reports and leaves) */
 	u32 leaves;         /* report RECORDS that leave a group: INCLUDE {} (IGMPv2 Leave, MLDv1 Done, a v3 TO_IN {}) */
 	u32 queries;        /* queries taken (from the OLT's side) */
 	u32 rate_dropped;   /* reports dropped by ME 309's upstream rate limit */
 	u32 refused;        /* reports dropped because no record was allowed (the access control list, unauthorised joins) */
-	u32 malformed;      /* frames the core could not take (not IGMP / MLD, a bad checksum or tagging, a message cut short) */
-	u32 failed;         /* frames whose processing failed (a driver error, no memory) */
+	u32 malformed;      /* frames the core could not take: the sum of why[] */
+	u32 why[OMCI_MCC_BAD_N];   /* ... each by its reason */
+	bool has_last_type;
+	u8 last_type;       /* the message type of the last frame refused for its type (OMCI_MCC_BAD_TYPE) */
+	u32 own;            /* the module's OWN frames sent on the exception interface (the socket sees every frame there, its
+			     * own kernel's included — omci_mcc_own_frame); never parsed, never counted as malformed */
+	u32 failed;         /* frames whose processing failed (a driver error, no memory): the sum of failed_why[] */
+	u32 failed_why[OMCI_MCC_STEP_N];   /* ... each by the step it stopped at (TASKS #759) */
+	u32 outside_table;  /* report records for a group outside ME 281's address table: passed on to the OLT, the group never
+			     * opened towards the router (stock2's "no MC table match", which ends the record without an error) */
 };
 const struct omci_mcc_stats *omci_mcc_stats(void);
 void omci_mcc_stats_reset(void);   /* tests */
+/* TASKS #750: the daemon's socket saw a frame the module itself SENT on the exception interface (PACKET_OUTGOING: another
+ * sender's — the kernel's own IPv6 — never the core's re-injection, which the socket does not see): counted, nothing else */
+void omci_mcc_own_frame(void);
 
 #if defined(__mips__)
 /* omcid_sys_mcc.c (the daemon's half): open the "exc" AF_PACKET socket (stock2 mcc_dev_net_init @0x431288) and run

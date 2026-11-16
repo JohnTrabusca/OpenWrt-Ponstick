@@ -1,26 +1,34 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* ag_auth.c — the HTTP door's own login (TASKS #669, W1007; the user's decision 2026-10-30) and the switch's idle timer.
+/* ag_auth.c — the HTTP door's own logins (TASKS #669, W1007; the user's decision 2026-10-30; the monitoring key TASKS #739 item 7,
+ * W1162) and the agent switch's idle timer.
  *
  * WHY. Over HTTP an agent logged in as root with the module's root password: the owner pasted the password of the whole module
  * into a third-party AI. Now switching the API ON creates a SINGLE-PURPOSE rpcd login whose ACL grants only the omci.agent
  * object; its password is a random token the LuCI page's copy-paste prompt carries (rpcd omci.agent `page`). Switching OFF
  * removes it and ends every live session of that user. ssh stays as it is (the owner's own login, optional).
+ * THE MONITORING KEY (the user, 2026-11-07: "a very good way of getting telemetry out"): a SECOND login, for Home Assistant /
+ * Prometheus, made the same way and independent of the agent switch (omci_agent.main.monitor, off by default): user
+ * omci-monitor, ACL group omci-monitor-token = READ of the object omci.monitor (its one method, telemetry) and nothing else —
+ * no write section at all, no other object, no uci, no file. Not taken (the user): an unauthenticated endpoint.
  *
- *   omng agent auth [--json]   (system: /etc/init.d/omci_agent at start and at every reload, and the idle timer) make the login
- *                              match the switch:
- *     ON   the token file AG_TOKEN (0600: the token, then its crypt hash) exists, else a new token is made (16 bytes of the
- *          kernel CRNG, 32 hex digits = 128 bits); /etc/config/rpcd holds `config login 'omci_agent'` with username omci-agent,
- *          password = the hash, list read / list write = the ACL group omci-agent-token (rpcd/omci-agent.json: the omci.agent
- *          methods, nothing else); any other login section naming the user is deleted (rpcd tries every section of a username
- *          and an EMPTY password accepts any password — session.c rpc_login_test_password); a new token ends the old one's
- *          sessions.
+ *   omng agent auth [--json]   (system: /etc/init.d/omci_agent at start and at every reload, and the idle timer) make BOTH logins
+ *                              match their switches:
+ *     ON   the login's token file (0600: the token, then its crypt hash) exists, else a new token is made (16 bytes of the
+ *          kernel CRNG, 32 hex digits = 128 bits); /etc/config/rpcd holds the login's named section (`config login 'omci_agent'`
+ *          / 'omci_monitor') with its username, password = the hash, its ACL lists (the agent: list read / list write
+ *          omci-agent-token; the monitor: list read omci-monitor-token, no write list); any other login section naming the user
+ *          is deleted (rpcd tries every section of a username and an EMPTY password accepts any password — session.c
+ *          rpc_login_test_password); a new token ends the old one's sessions.
  *     OFF  the section(s) deleted, the token file deleted, the user's sessions destroyed (`ubus call session destroy`).
+ *   omng agent monitor on|off|rotate (ag_monitor.c, the OWNER's verb: never through the HTTP door) sets the monitor's switch and
+ *                              runs the same sync; rotate = a new token (the old one's sessions end).
  *   omng agent idle            (system: procd instance omci_agent/idle while the API is on and main.idle_off > 0) switches
  *                              the API off after main.idle_off seconds (default AG_IDLE_OFF_DEF) with no agent call — the
- *                              heartbeat file every verb but help / status touches (agent.beat): it needs no ubus, network,
- *                              omcid or LuCI. Counted on the monotonic clock from the latest of: its start (a boot, a switch-
- *                              on, a reload), an agent call. Off = omci_agent.main.enabled 0 committed, `auth` (the login
+ *                              heartbeat file every verb but help / status / telemetry touches (agent.beat): it needs no ubus,
+ *                              network, omcid or LuCI. Counted on the monotonic clock from the latest of: its start (a boot, a
+ *                              switch-on, a reload), an agent call. Off = omci_agent.main.enabled 0 committed, `auth` (the login
  *                              revoked), then /etc/init.d/omci_agent reload (it reverts an open trial, as a person's switch-off).
+ *                              The monitoring key is not touched by it (a monitoring tool polls for months).
  *
  * HOW RPCD STORES IT (rpcd 2026.10.04 session.c rpc_login_test_password, read 2026-10-30): a login's `password` is "$p$<user>"
  * (that SYSTEM account's shadow entry: it would need a shell account), else a crypt(3) hash compared with crypt(password, hash),
@@ -28,9 +36,10 @@
  * clear text in /etc/config/rpcd (which backups carry). rpcd has NO failed-login delay or counter (rpc_handle_login answers
  * PERMISSION_DENIED at once): the token's 128 bits are what makes guessing hopeless; the root login has no such bound.
  *
- * WHERE THE TOKEN LIVES — never where a report, a log or a status document reads: AG_TOKEN is outside /var/run/omci-ng (every
- * document the logger collects), outside /etc/omci-ng (kept by sysupgrade and in every configuration backup: keep.d omci-ng),
- * never logged (this file names the user and the section, never the token or the hash), never in a reply but `page`'s prompt.
+ * WHERE A TOKEN LIVES — never where a report, a log or a status document reads: AG_TOKEN / AG_MON_TOKEN are outside
+ * /var/run/omci-ng (every document the logger collects), outside /etc/omci-ng (kept by sysupgrade and in every configuration
+ * backup: keep.d omci-ng), never logged (this file names the users and the sections, never a token or a hash), never in a reply
+ * but `page`'s (the LuCI page: the prompt, the monitor's key) and `monitor on|rotate|token` (the owner's own shell).
  * A sysupgrade or a restored backup lacks the file: the next `auth` makes a new token (the old hash no longer matches). */
 #define _GNU_SOURCE
 #include "ag.h"
@@ -53,6 +62,11 @@
 
 #define TOKEN_HEX 32u
 
+/* one login of the HTTP door: its rpcd section, user, ACL group, token file; rw = its ACL lists go in read AND write */
+struct login_def { const char *sec, *user, *acl, *token; bool rw; };
+static const struct login_def L_AGENT = { AG_LOGIN_SEC, AG_LOGIN_USER, AG_LOGIN_ACL, AG_TOKEN, true };
+static const struct login_def L_MON = { AG_MON_SEC, AG_MON_USER, AG_MON_ACL, AG_MON_TOKEN, false };
+
 static bool is_token(const char *s)
 {
 	u32 n = 0;
@@ -61,12 +75,12 @@ static bool is_token(const char *s)
 	return n == TOKEN_HEX;
 }
 
-/* the token file: line 1 the token, line 2 its crypt hash. false when absent or not that shape */
-bool ag_token_read(char *tok, u32 tcap, char *hash, u32 hcap)
+/* a token file: line 1 the token, line 2 its crypt hash. false when absent or not that shape */
+static bool token_read_at(const char *rel, char *tok, u32 tcap, char *hash, u32 hcap)
 {
 	char b[512];
 	tok[0] = hash[0] = 0;
-	if (io_read_file(ag_p(AG_TOKEN), b, sizeof b) <= 0) return false;
+	if (io_read_file(ag_p(rel), b, sizeof b) <= 0) return false;
 	char *nl = strchr(b, '\n');
 	if (!nl) return false;
 	*nl = 0;
@@ -78,7 +92,20 @@ bool ag_token_read(char *tok, u32 tcap, char *hash, u32 hcap)
 	return true;
 }
 
-static int token_make(char *tok, u32 tcap, char *hash, u32 hcap)
+bool ag_token_read(char *tok, u32 tcap, char *hash, u32 hcap)
+{
+	return token_read_at(AG_TOKEN, tok, tcap, hash, hcap);
+}
+
+bool ag_mon_token_read(char *tok, u32 tcap)
+{
+	char hash[160];
+	bool ok = token_read_at(AG_MON_TOKEN, tok, tcap, hash, sizeof hash);
+	explicit_bzero(hash, sizeof hash);
+	return ok;
+}
+
+static int token_make(const char *rel, char *tok, u32 tcap, char *hash, u32 hcap)
 {
 	static const char SALT[] = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 	u8 r[16 + 16];
@@ -98,7 +125,7 @@ static int token_make(char *tok, u32 tcap, char *hash, u32 hcap)
 	strlcpy(tok, t, tcap);
 	strlcpy(hash, h, hcap);
 	explicit_bzero(t, sizeof t);
-	int w = io_replace_file(ag_p(AG_TOKEN), file, (size_t)n, 0600);
+	int w = io_replace_file(ag_p(rel), file, (size_t)n, 0600);
 	explicit_bzero(file, sizeof file);
 	return w;
 }
@@ -126,28 +153,29 @@ static bool list_is(const ucf_sec *s, const char *opt, const char *v)
 	return o && o->is_list && o->vals && str_eq(o->vals->v, v) && !o->vals->next;
 }
 
-/* the state of /etc/config/rpcd for our user: *ours = the section AG_LOGIN_SEC is a login of our user with this hash (hash NULL:
- * any) and our ACL lists; *others = how many OTHER login sections name our user (their @login[N] indexes in idx[]) */
-static int rpcd_scan(const char *hash, bool *ours, bool *present, u32 *idx, u32 cap, u32 *others)
+/* the state of /etc/config/rpcd for a login: *ours = its named section is a login of its user with this hash (hash NULL: any)
+ * and exactly its ACL lists (a read-only login: no write option at all); *others = how many OTHER login sections name its user
+ * (their @login[N] indexes in idx[]) */
+static int rpcd_scan(const struct login_def *d, const char *hash, bool *ours, bool *present, u32 *idx, u32 cap, u32 *others)
 {
 	char cd[300], sd[300];
-	struct ucf_dirs d = rpcd_dirs(cd, sd, sizeof cd);
+	struct ucf_dirs dirs = rpcd_dirs(cd, sd, sizeof cd);
 	struct arena a;
 	ucf_pkg p;
 	*ours = *present = false;
 	*others = 0;
 	arena_init(&a, g_ra, sizeof g_ra);
-	int r = ucf_load(&p, &a, "rpcd", &d, g_rf, sizeof g_rf);
+	int r = ucf_load(&p, &a, "rpcd", &dirs, g_rf, sizeof g_rf);
 	if (r) return r;
 	u32 k = 0;
 	for (const ucf_sec *s = p.secs; s; s = s->next) {
 		if (!str_eq(s->type, "login")) continue;
-		bool named = !s->anonymous && str_eq(s->name, AG_LOGIN_SEC);
+		bool named = !s->anonymous && str_eq(s->name, d->sec);
 		if (named) {
 			*present = true;
-			*ours = opt_is(s, "username", AG_LOGIN_USER) && (!hash || opt_is(s, "password", hash)) &&
-				list_is(s, "read", AG_LOGIN_ACL) && list_is(s, "write", AG_LOGIN_ACL);
-		} else if (opt_is(s, "username", AG_LOGIN_USER) && *others < cap) idx[(*others)++] = k;
+			*ours = opt_is(s, "username", d->user) && (!hash || opt_is(s, "password", hash)) && list_is(s, "read", d->acl) &&
+				(d->rw ? list_is(s, "write", d->acl) : !ucf_find_opt(s, "write"));
+		} else if (opt_is(s, "username", d->user) && *others < cap) idx[(*others)++] = k;
 		k++;
 	}
 	return 0;
@@ -176,21 +204,32 @@ static int rpcd_drop_others(const u32 *idx, u32 n, bool *changed)
 	return k ? rpcd_commit(ops, k, changed) : 0;
 }
 
-bool ag_login_ready(void)
+static bool login_ready(const struct login_def *d)
 {
 	char tok[48], hash[160];
 	bool ours, present;
 	u32 idx[8], others;
-	bool ok = ag_token_read(tok, sizeof tok, hash, sizeof hash) &&
-		  rpcd_scan(hash, &ours, &present, idx, ARRAY_LEN(idx), &others) == 0 && ours && !others;
+	bool ok = token_read_at(d->token, tok, sizeof tok, hash, sizeof hash) &&
+		  rpcd_scan(d, hash, &ours, &present, idx, ARRAY_LEN(idx), &others) == 0 && ours && !others;
 	explicit_bzero(tok, sizeof tok);
+	explicit_bzero(hash, sizeof hash);
 	return ok;
 }
 
+bool ag_login_ready(void)
+{
+	return login_ready(&L_AGENT);
+}
+
+bool ag_mon_login_ready(void)
+{
+	return login_ready(&L_MON);
+}
+
 /* ------------------------------------------------------------------------------------------- the sessions */
-/* destroy every rpcd session of our user: the count, or -1 when the session list could not be read (no ubusd: nothing is
+/* destroy every rpcd session of a user: the count, or -1 when the session list could not be read (no ubusd: nothing is
  * logged in, or rpcd will not answer for a session either) */
-static int sessions_kill(void)
+static int sessions_kill(const char *who)
 {
 	static char out[256 * 1024];
 	const char *ub = ag_p(AG_UBUS);
@@ -208,7 +247,7 @@ static int sessions_kill(void)
 		p = o.p + o.n;
 		char sid[80], user[64];
 		if (!jv_get_str(o, "ubus_rpc_session", sid, sizeof sid) || !jv_get_str(o, "data.username", user, sizeof user)) continue;
-		if (!str_eq(user, AG_LOGIN_USER)) continue;
+		if (!str_eq(user, who)) continue;
 		bool hex = strlen(sid) == 32;
 		for (u32 i = 0; hex && sid[i]; i++)
 			hex = (sid[i] >= '0' && sid[i] <= '9') || (sid[i] >= 'a' && sid[i] <= 'f') || (sid[i] >= 'A' && sid[i] <= 'F');
@@ -225,25 +264,22 @@ static int sessions_kill(void)
 }
 
 /* ------------------------------------------------------------------------------------------- auth: the sync */
-struct auth_res { bool on, changed, rotated; int sessions; const char *error; };
-
-static int auth_sync(struct auth_res *r)
+/* one login made to match its switch `on`; rotate (on only) = a new token whatever the file holds */
+static int login_sync(const struct login_def *d, bool on, bool rotate, struct auth_res *r)
 {
 	memset(r, 0, sizeof *r);
-	r->sessions = 0;
-	ag_conf_reload();
-	r->on = ag_enabled();
+	r->on = on;
 	bool ours, present, ch = false;
 	u32 idx[8], others;
-	if (r->on) {
+	if (on) {
 		char tok[48], hash[160];
-		if (!ag_token_read(tok, sizeof tok, hash, sizeof hash)) {
-			int e = token_make(tok, sizeof tok, hash, sizeof hash);
+		if (rotate || !token_read_at(d->token, tok, sizeof tok, hash, sizeof hash)) {
+			int e = token_make(d->token, tok, sizeof tok, hash, sizeof hash);
 			if (e) { r->error = "the login's token could not be made"; return AG_REFUSED; }
 			r->rotated = true;
 		}
 		explicit_bzero(tok, sizeof tok);
-		if (rpcd_scan(hash, &ours, &present, idx, ARRAY_LEN(idx), &others)) {
+		if (rpcd_scan(d, hash, &ours, &present, idx, ARRAY_LEN(idx), &others)) {
 			r->error = "/etc/config/rpcd cannot be read";
 			return AG_REFUSED;
 		}
@@ -251,15 +287,17 @@ static int auth_sync(struct auth_res *r)
 		r->changed |= ch;
 		if (!ours) {
 			struct ucf_op ops[] = {
-				{ UCF_DELETE, AG_LOGIN_SEC, NULL, NULL },
-				{ UCF_SET, AG_LOGIN_SEC, NULL, "login" },
-				{ UCF_SET, AG_LOGIN_SEC, "username", AG_LOGIN_USER },
-				{ UCF_SET, AG_LOGIN_SEC, "password", hash },
-				{ UCF_ADD_LIST, AG_LOGIN_SEC, "read", AG_LOGIN_ACL },
-				{ UCF_ADD_LIST, AG_LOGIN_SEC, "write", AG_LOGIN_ACL },
+				{ UCF_DELETE, d->sec, NULL, NULL },
+				{ UCF_SET, d->sec, NULL, "login" },
+				{ UCF_SET, d->sec, "username", d->user },
+				{ UCF_SET, d->sec, "password", hash },
+				{ UCF_ADD_LIST, d->sec, "read", d->acl },
+				{ UCF_ADD_LIST, d->sec, "write", d->acl },
 			};
-			/* (the delete first: a stale section of that name keeps no option of its own, e.g. a long `timeout`) */
-			if (rpcd_commit(present ? ops : ops + 1, present ? ARRAY_LEN(ops) : ARRAY_LEN(ops) - 1, &ch)) {
+			/* (the delete first: a stale section of that name keeps no option of its own, e.g. a long `timeout`; a read-only
+			 * login gets no write list) */
+			u32 n = ARRAY_LEN(ops) - (d->rw ? 0u : 1u);
+			if (rpcd_commit(present ? ops : ops + 1, present ? n : n - 1, &ch)) {
 				r->error = "/etc/config/rpcd cannot be written";
 				return AG_REFUSED;
 			}
@@ -267,26 +305,39 @@ static int auth_sync(struct auth_res *r)
 		}
 		explicit_bzero(hash, sizeof hash);
 		/* a new token: whoever logged in with the old one is logged out */
-		if (r->rotated) r->sessions = sessions_kill();
+		if (r->rotated) r->sessions = sessions_kill(d->user);
 		return AG_OK;
 	}
-	if (rpcd_scan(NULL, &ours, &present, idx, ARRAY_LEN(idx), &others) == 0) {
+	if (rpcd_scan(d, NULL, &ours, &present, idx, ARRAY_LEN(idx), &others) == 0) {
 		if (others && rpcd_drop_others(idx, others, &ch) == 0) r->changed |= ch;
 		if (present) {
-			struct ucf_op op = { UCF_DELETE, AG_LOGIN_SEC, NULL, NULL };
+			struct ucf_op op = { UCF_DELETE, d->sec, NULL, NULL };
 			if (rpcd_commit(&op, 1, &ch)) { r->error = "/etc/config/rpcd cannot be written"; return AG_REFUSED; }
 			r->changed = true;
 		}
 	}
 	struct stat st;
-	if (stat(ag_p(AG_TOKEN), &st) == 0) {
-		(void)unlink(ag_p(AG_TOKEN));
+	if (stat(ag_p(d->token), &st) == 0) {
+		(void)unlink(ag_p(d->token));
 		r->changed = true;
 	}
-	(void)unlink(ag_p(AG_IDLE));
-	/* the user's sessions end with its login; with nothing removed (every boot of a module whose API is off) no ubus call is made */
-	if (r->changed) r->sessions = sessions_kill();
+	/* the user's sessions end with its login; with nothing removed (every boot of a module whose switch is off) no ubus call is
+	 * made */
+	if (r->changed) r->sessions = sessions_kill(d->user);
 	return AG_OK;
+}
+
+static int auth_sync(struct auth_res *r)
+{
+	ag_conf_reload();
+	int rc = login_sync(&L_AGENT, ag_enabled(), false, r);
+	if (!r->on) (void)unlink(ag_p(AG_IDLE));
+	return rc;
+}
+
+int ag_mon_sync(bool on, bool rotate, struct auth_res *r)
+{
+	return login_sync(&L_MON, on, rotate, r);
 }
 
 int ag_auth(int argc, char **argv)
@@ -296,7 +347,7 @@ int ag_auth(int argc, char **argv)
 	if (pr) return pr;
 	if (a.npos) return ag_fail(AG_USAGE, a.json, "usage", "auth: unknown argument %s", a.pos[0]);
 	slog_open("omng agent", 0, LOG_DAEMON);
-	struct auth_res r;
+	struct auth_res r, m;
 	int rc = auth_sync(&r);
 	if (rc) {
 		slog(LOG_ERR, "agent: the HTTP login of user %s could not be %s: %s", AG_LOGIN_USER, r.on ? "set up" : "removed", r.error);
@@ -306,7 +357,17 @@ int ag_auth(int argc, char **argv)
 		slog(LOG_NOTICE, "agent: HTTP login of user %s %s%s", AG_LOGIN_USER,
 		     r.on ? (r.rotated ? "set up with a new token" : "set up") : "removed",
 		     r.sessions > 0 ? "; its open sessions were ended" : "");
-	static char ob[512];
+	/* the monitoring key follows its own switch (omci_agent.main.monitor), whatever the agent's */
+	int mrc = ag_mon_sync(ag_monitor_enabled(), false, &m);
+	if (mrc) {
+		slog(LOG_ERR, "agent: the monitoring login of user %s could not be %s: %s", AG_MON_USER, m.on ? "set up" : "removed", m.error);
+		return ag_fail(mrc, a.json, "failed", "the monitoring login: %s", m.error);
+	}
+	if (m.changed || m.sessions > 0)
+		slog(LOG_NOTICE, "agent: monitoring login of user %s %s%s", AG_MON_USER,
+		     m.on ? (m.rotated ? "set up with a new key" : "set up") : "removed",
+		     m.sessions > 0 ? "; its open sessions were ended" : "");
+	static char ob[768];
 	strbuf sb;
 	sb_init(&sb, ob, sizeof ob);
 	if (a.json) {
@@ -316,11 +377,17 @@ int ag_auth(int argc, char **argv)
 		sb_printf(&sb, ",\"changed\":%s,\"new_token\":%s,\"sessions_ended\":", r.changed ? "true" : "false",
 			  r.rotated ? "true" : "false");
 		if (r.sessions >= 0) sb_printf(&sb, "%d", r.sessions); else sb_puts(&sb, "null");
-		sb_puts(&sb, "}\n");
+		sb_printf(&sb, ",\"monitor\":{\"on\":%s,\"user\":\"%s\",\"changed\":%s,\"new_token\":%s,\"sessions_ended\":",
+			  m.on ? "true" : "false", AG_MON_USER, m.changed ? "true" : "false", m.rotated ? "true" : "false");
+		if (m.sessions >= 0) sb_printf(&sb, "%d", m.sessions); else sb_puts(&sb, "null");
+		sb_puts(&sb, "}}\n");
 	} else {
 		sb_printf(&sb, "HTTP login %s: %s%s\n", AG_LOGIN_USER, r.on ? (r.rotated ? "set up, new token" : "set up") : "removed",
 			  r.changed ? "" : " (nothing to change)");
 		if (r.sessions > 0) sb_printf(&sb, "sessions ended: %d\n", r.sessions);
+		sb_printf(&sb, "monitoring login %s: %s%s\n", AG_MON_USER, m.on ? (m.rotated ? "set up, new key" : "set up") : "removed",
+			  m.changed ? "" : " (nothing to change)");
+		if (m.sessions > 0) sb_printf(&sb, "monitoring sessions ended: %d\n", m.sessions);
 	}
 	return ag_out(&sb);
 }

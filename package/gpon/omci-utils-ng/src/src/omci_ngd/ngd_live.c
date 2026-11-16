@@ -689,6 +689,10 @@ void ngd_live_body_win(struct ngd_live_out *o, const struct ngd_live *L, int rin
 		sb_puts(&o->sb, ",\"tcont_grant\":");      /* W659 §6: the grant per Alloc-ID, read just before the SLOW tick */
 		if (L->slow_tcg) L->slow_tcg(o, L->slow_tcg_arg);
 		else sb_puts(&o->sb, "null");
+		ngd_live_room(o, 24);
+		sb_puts(&o->sb, ",\"gtc_totals\":");       /* W1184: the GTC error counters since boot, as of the newest read */
+		if (L->slow_gtot) L->slow_gtot(o, L->slow_gtot_arg);
+		else sb_puts(&o->sb, "null");
 		ngd_live_room(o, 4);
 	}
 	sb_putc(&o->sb, '}');
@@ -1454,9 +1458,13 @@ enum { TCG_SAMPLES, TCG_WINDOW, TCG_NONZERO, TCG_TORN, TCG_INVALID, TCG_REPEAT, 
        TCG_NHDR };
 static const char *const tcg_hdr[TCG_NHDR] = { "samples", "window_ns", "entries_nonzero", "entries_torn", "entries_invalid",
 					      "entries_repeat", "ids_dropped", "tcont_used", "tcont_changed", "ids" };
-enum { TCR_ALLOC, TCR_SLOT, TCR_OMCC, TCR_HITS, TCR_BYTES, TCR_BPS, TCR_IDX, TCR_FLAGS, TCR_N };
-static const char *const tcg_rec[TCR_N] = { "alloc", "slot", "omcc", "hits", "bytes", "bytes_per_s", "idx_mask", "flags_or" };
-static const u64 tcg_rec_max[TCR_N] = { 4095u, 32u, 1u, 0xffffffffu, ~0ull, ~0ull, 0xffffffffu, 0xfffu };
+/* TCR_N required keys, then the optional SStart / SStop range (W1179: all four or none) */
+enum { TCR_ALLOC, TCR_SLOT, TCR_OMCC, TCR_HITS, TCR_BYTES, TCR_BPS, TCR_IDX, TCR_FLAGS, TCR_N,
+       TCR_SS0 = TCR_N, TCR_SS1, TCR_SP0, TCR_SP1, TCR_ALL };
+static const char *const tcg_rec[TCR_ALL] = { "alloc", "slot", "omcc", "hits", "bytes", "bytes_per_s", "idx_mask", "flags_or",
+					     "sstart_min", "sstart_max", "sstop_min", "sstop_max" };
+static const u64 tcg_rec_max[TCR_ALL] = { 4095u, 32u, 1u, 0xffffffffu, ~0ull, ~0ull, 0xffffffffu, 0xfffu,
+					  NGD_TCG_SS_MAX, NGD_TCG_SS_MAX, NGD_TCG_SS_MAX, NGD_TCG_SS_MAX };
 
 /* one `key=value` token [p, e): its key index in names (or -1), its value */
 static int tcg_kv(const char *p, const char *e, const char *const *names, u32 nn, u64 *v)
@@ -1490,18 +1498,20 @@ bool ngd_tcg_parse(const char *s, u32 n, struct ngd_tcg *g)
 		if (len >= 6 && !memcmp(line, "alloc=", 6)) {
 			struct ngd_tcg_rec *r;
 			u32 have = 0;
-			u64 x[TCR_N] = { 0 };
+			u64 x[TCR_ALL] = { 0 };
 			if (hdr != (1u << TCG_NHDR) - 1u || g->n >= NGD_TCG_MAX) return false;
 			for (const char *p = line, *e; *p; p = *e ? e + 1 : e) {
 				for (e = p; *e && *e != ' '; e++) {}
-				k = tcg_kv(p, e, tcg_rec, TCR_N, &v);
+				k = tcg_kv(p, e, tcg_rec, TCR_ALL, &v);
 				if (k == -2) return false;
 				if (k < 0) continue;
 				if (v > tcg_rec_max[k] || (have >> k & 1u)) return false;
 				x[k] = v;
 				have |= 1u << k;
 			}
-			if (have != (1u << TCR_N) - 1u) return false;
+			if ((have & ((1u << TCR_N) - 1u)) != (1u << TCR_N) - 1u) return false;
+			if (have >> TCR_N && (have >> TCR_N != 0xfu || !x[TCR_HITS] || x[TCR_SS0] > x[TCR_SS1] || x[TCR_SP0] > x[TCR_SP1]))
+				return false;                      /* the range: all four keys of a record with hits, min <= max */
 			r = &g->r[g->n++];
 			r->alloc = (u32)x[TCR_ALLOC];
 			r->slot = (u32)x[TCR_SLOT];
@@ -1511,6 +1521,11 @@ bool ngd_tcg_parse(const char *s, u32 n, struct ngd_tcg *g)
 			r->bytes_per_s = x[TCR_BPS];
 			r->idx_mask = (u32)x[TCR_IDX];
 			r->flags_or = (u32)x[TCR_FLAGS];
+			r->have_range = have >> TCR_N != 0;
+			r->sstart_min = (u32)x[TCR_SS0];
+			r->sstart_max = (u32)x[TCR_SS1];
+			r->sstop_min = (u32)x[TCR_SP0];
+			r->sstop_max = (u32)x[TCR_SP1];
 			continue;
 		}
 		if (g->n) return false;                        /* a header line after a record */
@@ -1554,15 +1569,20 @@ void ngd_tcg_body(struct ngd_live_out *o, const struct ngd_tcg *g, u64 t_ms, u32
 		const struct ngd_tcg_rec *r = &g->r[i];
 		u64 kb = tcg_kbps(r->bytes_per_s);
 		sum += kb;
-		ngd_live_room(o, 320);
+		ngd_live_room(o, 400);
 		sb_printf(&o->sb, "%s{\"alloc\":%u,\"slot\":", i ? "," : "", r->alloc);
 		if (r->slot < 32u) sb_printf(&o->sb, "%u", r->slot);
 		else sb_puts(&o->sb, "null");
 		sb_printf(&o->sb, ",\"omcc\":%s,\"hits\":%u,\"share_pm\":%llu,\"kbps\":%llu,\"bytes\":%llu,\"idx_mask\":%u,"
-			     "\"flags_or\":%u}", r->omcc ? "true" : "false", r->hits,
+			     "\"flags_or\":%u", r->omcc ? "true" : "false", r->hits,
 			     (unsigned long long)(g->samples ? ((u64)r->hits * 1000u + g->samples / 2u) / g->samples : 0u),
 			     (unsigned long long)kb,
 			     (unsigned long long)r->bytes, r->idx_mask, r->flags_or);
+		if (r->have_range)                            /* W1179: the driver's SStart / SStop range over the hits */
+			sb_printf(&o->sb, ",\"sstart_min\":%u,\"sstart_max\":%u,\"sstop_min\":%u,\"sstop_max\":%u}", r->sstart_min,
+				  r->sstart_max, r->sstop_min, r->sstop_max);
+		else
+			sb_puts(&o->sb, ",\"sstart_min\":null,\"sstart_max\":null,\"sstop_min\":null,\"sstop_max\":null}");
 	}
 	ngd_live_room(o, 48);
 	sb_printf(&o->sb, "],\"sum_kbps\":%llu}", (unsigned long long)sum);
@@ -1744,4 +1764,135 @@ void ngd_live_inv_body(strbuf *sb, const struct ngd_live_inv *inv, u32 inv_seq)
 	for (u32 i = 0, n = 0; i < NGD_LIVE_GEMS; i++)
 		if ((inv->gem_in_use >> i) & 1u) sb_printf(sb, n++ ? ",%u" : "%u", i);
 	sb_puts(sb, "]}");
+}
+
+/* ============================================================================================ the GTC error totals (W1184)
+ * ngd_live.h has the contract. Field widths: drv_onu_reg_gtc.h masks (GEM_HERR_1/2 and GTC_FRCBCNT 32 bits, GTC_FCERRCNT /
+ * GTC_FUERRCNT 24); the register each gtctcg field reads: 7.5.1 gtc_cnt_get @0x57180 (0x80 HERR_1, 0x84 HERR_2, 0xa4 FRCBCNT,
+ * 0x98 FCERRCNT, 0x9c FUERRCNT) and gtc_total_counter_get @0x3da0c (bip = the 64-bit software total at buf+0). */
+const struct ngd_gtot_field ngd_gtot_fields[NGD_GTOT_N] = {
+	{ "bip", "bip", 64 },                                         /* BIP-8 errors in the downstream frames */
+	{ "hec_corrected", "hec_error_corr", 32 },                    /* GEM headers whose HEC error was corrected */
+	{ "hec_uncorrected", "hec_error_uncorr", 32 },                /* GEM frames dropped: an uncorrectable header (or PTI) */
+	{ "fec_corrected_bytes", "fec_error_corr", 32 },              /* bytes the downstream FEC corrected */
+	{ "fec_corrected_codewords", "fec_words_corr", 24 },          /* FEC codewords with errors, corrected */
+	{ "fec_uncorrectable_codewords", "fec_words_uncorr", 24 },    /* FEC codewords with errors it could not correct */
+};
+
+static u64 gtot_mask(u8 width)
+{
+	return width >= 64u ? ~0ull : (1ull << width) - 1u;
+}
+
+bool ngd_gtot_feed(struct ngd_gtot *g, const char *reply, u64 t_ms)
+{
+	s64 e, x;
+	u64 v[NGD_GTOT_N];
+	if (!reply || !ngd_live_cli_field(reply, "errorcode", &e) || e != 0) return false;
+	for (u32 i = 0; i < NGD_GTOT_N; i++) {
+		if (!ngd_live_cli_field(reply, ngd_gtot_fields[i].field, &x)) return false;
+		v[i] = (u64)x & gtot_mask(ngd_gtot_fields[i].width);
+	}
+	g->changed = !g->have;
+	if (!g->have) {                                    /* this boot's first read: the registers count from the SoC reset */
+		for (u32 i = 0; i < NGD_GTOT_N; i++) g->total[i] = v[i];
+		g->since_ms = t_ms;
+		g->have = true;
+	} else {
+		bool reset = false;
+		for (u32 i = 0; i < NGD_GTOT_N; i++) {
+			u8 w = ngd_gtot_fields[i].width;
+			u64 m = gtot_mask(w), d = (v[i] - g->last[i]) & m;
+			if (v[i] < g->last[i] && (w >= 64u || d > (m >> 1))) {   /* not a wrap: the driver's counters were reset */
+				d = v[i];
+				reset = true;
+			}
+			if (d) g->changed = true;
+			g->total[i] += d;
+		}
+		if (reset) {
+			g->driver_resets++;
+			g->changed = true;
+		}
+	}
+	for (u32 i = 0; i < NGD_GTOT_N; i++) g->last[i] = v[i];
+	g->reads++;
+	g->t_ms = t_ms;
+	return true;
+}
+
+void ngd_gtot_body(struct ngd_live_out *o, const struct ngd_gtot *g)
+{
+	ngd_live_room(o, 480);
+	if (!g || !g->have) {
+		sb_puts(&o->sb, "null");
+		return;
+	}
+	sb_printf(&o->sb, "{\"t_ms\":%llu,\"since_ms\":%llu,\"reads\":%u,\"restored\":%s,\"driver_resets\":%u",
+		  (unsigned long long)g->t_ms, (unsigned long long)g->since_ms, g->reads, g->restored ? "true" : "false",
+		  g->driver_resets);
+	for (u32 i = 0; i < NGD_GTOT_N; i++)
+		sb_printf(&o->sb, ",\"%s\":%llu", ngd_gtot_fields[i].name, (unsigned long long)g->total[i]);
+	sb_putc(&o->sb, '}');
+}
+
+u32 ngd_gtot_save(char *buf, u32 cap, const struct ngd_gtot *g, const char *boot_id)
+{
+	strbuf sb;
+	sb_init(&sb, buf, cap);
+	sb_printf(&sb, "gtc_totals 1 %s %llu %llu %u %u", boot_id[0] ? boot_id : "-", (unsigned long long)g->since_ms,
+		  (unsigned long long)g->t_ms, g->reads, g->driver_resets);
+	for (u32 i = 0; i < NGD_GTOT_N; i++) sb_printf(&sb, " %llu", (unsigned long long)g->last[i]);
+	for (u32 i = 0; i < NGD_GTOT_N; i++) sb_printf(&sb, " %llu", (unsigned long long)g->total[i]);
+	sb_putc(&sb, '\n');
+	return sb_ok(&sb) ? sb.len : 0u;
+}
+
+/* one decimal u64 token at *p, followed by one space or the line's '\n' (not consumed), advancing *p past the space */
+static bool gtot_tok(const char **p, const char *end, u64 *v)
+{
+	const char *s = *p;
+	u64 r = 0;
+	if (s >= end || *s < '0' || *s > '9') return false;
+	for (; s < end && *s >= '0' && *s <= '9'; s++) {
+		if (r > (~0ull - 9u) / 10u) return false;
+		r = r * 10u + (u64)(*s - '0');
+	}
+	if (s >= end || (*s != ' ' && *s != '\n')) return false;
+	*p = *s == ' ' ? s + 1 : s;
+	*v = r;
+	return true;
+}
+
+bool ngd_gtot_restore(struct ngd_gtot *g, const char *buf, u32 n, const char *boot_id)
+{
+	static const char head[] = "gtc_totals 1 ";
+	const char *p = buf, *end = buf + n, *b;
+	struct ngd_gtot t;
+	u64 x;
+	u32 bl;
+	if (n <= sizeof head - 1u || memcmp(p, head, sizeof head - 1u)) return false;
+	p += sizeof head - 1u;
+	for (b = p; p < end && *p != ' ' && *p != '\n'; p++)
+		;
+	bl = (u32)(p - b);
+	if (p >= end || *p != ' ') return false;
+	if (!(boot_id[0] ? strlen(boot_id) == bl && !memcmp(b, boot_id, bl) : bl == 1u && *b == '-')) return false;
+	p++;
+	memset(&t, 0, sizeof t);
+	if (!gtot_tok(&p, end, &t.since_ms) || !gtot_tok(&p, end, &t.t_ms) || t.t_ms < t.since_ms || !gtot_tok(&p, end, &x) ||
+	    x > 0xffffffffull)
+		return false;
+	t.reads = (u32)x;
+	if (!gtot_tok(&p, end, &x) || x > 0xffffffffull) return false;
+	t.driver_resets = (u32)x;
+	for (u32 i = 0; i < NGD_GTOT_N; i++)
+		if (!gtot_tok(&p, end, &t.last[i]) || t.last[i] > gtot_mask(ngd_gtot_fields[i].width)) return false;
+	for (u32 i = 0; i < NGD_GTOT_N; i++)                 /* (a total never falls below its register: total - last only grows) */
+		if (!gtot_tok(&p, end, &t.total[i]) || t.total[i] < t.last[i]) return false;
+	if (p >= end || *p != '\n' || p + 1 != end) return false;
+	t.have = true;
+	t.restored = true;
+	*g = t;
+	return true;
 }

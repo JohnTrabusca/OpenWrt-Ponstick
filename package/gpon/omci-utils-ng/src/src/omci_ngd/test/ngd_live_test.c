@@ -944,6 +944,7 @@ static void t_peak(void)
 #if !defined(__mips__)
 static void sh_golden(void);   /* below t_shaper: its fake GPE */
 static void tcg_golden(void);  /* below t_tcg: W653 §6.1's example */
+static void gtot_golden(void); /* below t_gtot: W1184's totals after two reads */
 
 static int emit(const char *dir)
 {
@@ -968,6 +969,7 @@ static int emit(const char *dir)
 		}
 	sh_golden();                                  /* W650: the SLOW document carries a shaper_state with every case */
 	tcg_golden();                                 /* W659 §6: and a tcont_grant (W653 §6.1's example) */
+	gtot_golden();                                /* W1184: and the GTC error totals */
 	for (u32 i = 0; i < 3; i++) {
 		sb_init(&o.sb, doc, sizeof doc);
 		o.flush = NULL;
@@ -1348,7 +1350,7 @@ static void t_tcg(void)
 				 "\"tcont_changed\":false,\"allocs\":[") == b,
 	       "live: tcg: the object's header fields (window in us, tcont_used as a number)");
 	expect(strstr(b, "{\"alloc\":1024,\"slot\":0,\"omcc\":false,\"hits\":64,\"share_pm\":1000,\"kbps\":61440,\"bytes\":61440,"
-			    "\"idx_mask\":1,\"flags_or\":64}") != NULL &&
+			    "\"idx_mask\":1,\"flags_or\":64,\"sstart_min\":null,\"sstart_max\":null,\"sstop_min\":null,\"sstop_max\":null}") != NULL &&
 	       strstr(b, "{\"alloc\":12,\"slot\":31,\"omcc\":true,\"hits\":64,\"share_pm\":1000,\"kbps\":1280,") != NULL &&
 	       strstr(b, "],\"sum_kbps\":69120}") != NULL && b[n - 1] == '}',
 	       "live: tcg: per Alloc-ID: slot, omcc, share 1000 per mille, kbit/s = bytes_per_s x 8 / 1000; the sum 61440+6400+1280");
@@ -1432,6 +1434,62 @@ static void t_tcg(void)
 			strlcat(t, tail, sizeof t);
 		}
 		expect(tcg_ok_text(t), "live: tcg: an unknown header or record key is ignored");
+	}
+	{	/* W1179 (TASKS #626): the SStart / SStop range a record with hits carries; an older driver's line has none */
+		static const char rng[] = "samples=64\nwindow_ns=96215040\nentries_nonzero=128\nentries_torn=0\nentries_invalid=0\n"
+					  "entries_repeat=3\nids_dropped=0\ntcont_used=0x80000001\ntcont_changed=0\nids=3\n"
+					  "alloc=1024 slot=0 omcc=0 hits=64 bytes=61440 bytes_per_s=7680000 idx_mask=0x00000001 flags_or=0x040"
+					  " sstart_min=16 sstart_max=300 sstop_min=975 sstop_max=19439\n"
+					  "alloc=12 slot=31 omcc=1 hits=64 bytes=1280 bytes_per_s=160000 idx_mask=0x80000000 flags_or=0x400\n"
+					  "alloc=255 slot=32 omcc=0 hits=0 bytes=0 bytes_per_s=0 idx_mask=0x00000000 flags_or=0x000\n";
+		bool a = ngd_tcg_parse(rng, sizeof rng - 1, &G) && G.n == 3;
+		expect(a && G.r[0].have_range && G.r[0].sstart_min == 16 && G.r[0].sstart_max == 300 && G.r[0].sstop_min == 975 &&
+		       G.r[0].sstop_max == 19439 && !G.r[1].have_range && !G.r[2].have_range && G.r[1].hits == 64,
+		       "live: tcg: the range tokens parsed; a record without them (an older driver, or hits 0) has no range");
+		n = tcg_render(&G, b, sizeof b);
+		expect(a && n && strstr(b, "\"idx_mask\":1,\"flags_or\":64,\"sstart_min\":16,\"sstart_max\":300,\"sstop_min\":975,"
+					   "\"sstop_max\":19439}") != NULL &&
+		       strstr(b, "\"flags_or\":1024,\"sstart_min\":null,\"sstart_max\":null,\"sstop_min\":null,\"sstop_max\":null}") != NULL,
+		       "live: tcg: the range in the object; null where the driver printed none");
+		expect(ngd_tcg_parse(tcg_fibre, sizeof tcg_fibre - 1, &G) && G.n == 3 && !G.r[0].have_range && !G.r[1].have_range &&
+		       !G.r[2].have_range, "live: tcg: an older driver's file (no range tokens) still parses");
+	}
+	{	/* the range all-or-nothing: some of its keys, on hits 0, a min above its max, beyond the frame: null */
+		u32 bad = 0;
+		const char *const h = "samples=64\nwindow_ns=1\nentries_nonzero=1\nentries_torn=0\nentries_invalid=0\nentries_repeat=0\n"
+				      "ids_dropped=0\ntcont_used=0x1\ntcont_changed=0\nids=1\n"
+				      "alloc=1024 slot=0 omcc=0 hits=1 bytes=10 bytes_per_s=1250 idx_mask=0x1 flags_or=0x0";
+		static const char *const tails[] = {
+			" sstart_min=16 sstart_max=16 sstop_min=25\n",                      /* three of four */
+			" sstart_min=16\n",                                               /* one of four */
+			" sstart_max=16 sstop_max=25\n",                                  /* the two maxima: no min > max to catch it */
+			" sstart_min=17 sstart_max=16 sstop_min=25 sstop_max=25\n",         /* sstart min > max */
+			" sstart_min=16 sstart_max=16 sstop_min=26 sstop_max=25\n",         /* sstop min > max */
+			" sstart_min=16 sstart_max=16 sstop_min=25 sstop_max=19440\n",      /* beyond the frame */
+		};
+		for (u32 i = 0; i < sizeof tails / sizeof tails[0]; i++) {
+			snprintf(t, sizeof t, "%s%s", h, tails[i]);
+			bad += tcg_ok_text(t);
+		}
+		bad += tcg_ok_text("samples=64\nwindow_ns=1\nentries_nonzero=0\nentries_torn=0\nentries_invalid=0\nentries_repeat=0\n"
+				   "ids_dropped=0\ntcont_used=0x1\ntcont_changed=0\nids=1\nalloc=1024 slot=0 omcc=0 hits=0 bytes=0 "
+				   "bytes_per_s=0 idx_mask=0x0 flags_or=0x0 sstart_min=0 sstart_max=0 sstop_min=0 sstop_max=0\n");  /* hits 0 */
+		snprintf(t, sizeof t, "%s%s", h, " sstart_min=16 sstart_max=16 sstop_min=25 sstop_max=19439\n");
+		expect(bad == 0 && tcg_ok_text(t), "live: tcg: a partial range, a range on hits 0, min > max, a stop beyond the frame: "
+		       "all null; the whole range up to 19439 parses");
+	}
+	{	/* the driver's worst case (24 records, every field at its widest): 4,384 bytes, each line < NGD_TCG_LINE, parsed */
+		static char big_[NGD_TCG_FILE];
+		strbuf sb;
+		sb_init(&sb, big_, sizeof big_);
+		sb_puts(&sb, "samples=64\nwindow_ns=18446744073709551615\nentries_nonzero=2048\nentries_torn=2048\nentries_invalid=2048\n"
+			   "entries_repeat=2048\nids_dropped=2048\ntcont_used=0xffffffff\ntcont_changed=1\nids=24\n");
+		for (u32 i = 0; i < 24; i++)
+			sb_printf(&sb, "alloc=%u slot=32 omcc=1 hits=2048 bytes=39813120 bytes_per_s=4976640000 idx_mask=0xffffffff "
+				  "flags_or=0xfff sstart_min=19439 sstart_max=19439 sstop_min=19439 sstop_max=19439\n", 4072u + i);
+		expect(sb_ok(&sb) && sb.len == 4384u && sb.len < NGD_TCG_FILE && ngd_tcg_parse(big_, sb.len, &G) && G.n == 24 &&
+		       G.r[23].alloc == 4095 && G.r[23].have_range,
+		       "live: tcg: the driver's worst case (4,384 bytes) fits the read buffer and parses");
 	}
 }
 
@@ -1747,20 +1805,148 @@ static void t_shaper(void)
 		u32 m = render(big + 600000, 600000, NGD_LIVE_RING_FAST, 0, false, 60000, 0);
 		big[n] = 0;
 		big[600000 + m] = 0;
-		expect(n && strstr(big, "]},\"shaper_state\":{\"t_ms\":1000,") && strstr(big, "]},\"tcont_grant\":null}") &&
-		       big[n - 1] == '}' && !strstr(big + 600000, "shaper_state") && !strstr(big + 600000, "tcont_grant"),
-		       "live: shaper: the SLOW body carries shaper_state then tcont_grant, the FAST body neither");
+		expect(n && strstr(big, "]},\"shaper_state\":{\"t_ms\":1000,") && strstr(big, "]},\"tcont_grant\":null,\"gtc_totals\":null}") &&
+		       big[n - 1] == '}' && !strstr(big + 600000, "shaper_state") && !strstr(big + 600000, "tcont_grant") &&
+		       !strstr(big + 600000, "gtc_totals"),
+		       "live: shaper: the SLOW body carries shaper_state, tcont_grant then gtc_totals (W1184), the FAST body none");
 	}
 	L.slow_extra = NULL;
 	{
 		u32 n = render(big, sizeof big, NGD_LIVE_RING_SLOW, 0, false, 60000, 0);
 		big[n] = 0;
-		expect(n && strstr(big, ",\"shaper_state\":null,\"tcont_grant\":null}") != NULL,
-		       "live: shaper: no sampler hooked = null (and no tcont_grant reader = null)");
+		expect(n && strstr(big, ",\"shaper_state\":null,\"tcont_grant\":null,\"gtc_totals\":null}") != NULL,
+		       "live: shaper: no sampler hooked = null (and no tcont_grant reader, no GTC totals = null)");
 	}
 }
 
+/* ---------------------------------------------------------------------------------------------- W1184: the GTC error totals */
+/* a gtctcg reply as the driver prints it (drv_onu_cli.c gtc_total_counter_get's format), the six counted fields set */
+static const char *gtot_reply(char *b, u32 cap, int err, u64 bip, u64 hc, u64 hu, u64 fb, u64 fc, u64 fu)
+{
+	snprintf(b, cap, "errorcode=%d bip=%llu hec_error_corr=%llu hec_error_uncorr=%llu bwmap_error_corr=0 bwmap_error_uncorr=0 "
+		 "fec_error_corr=%llu fec_words_corr=%llu fec_words_uncorr=%llu fec_words_total=9999 fec_seconds=0 "
+		 "tx_gem_frames_total=0 tx_gem_bytes_total=0 tx_gem_idle_frames_total=0 rx_gem_frames_total=0 rx_gem_bytes_total=0 "
+		 "rx_gem_frames_dropped=0 omci_drop=0 drop=0 rx_oversized_frames=0 allocations_total=0 allocations_lost=0 \r\n", err,
+		 (unsigned long long)bip, (unsigned long long)hc, (unsigned long long)hu, (unsigned long long)fb,
+		 (unsigned long long)fc, (unsigned long long)fu);
+	return b;
+}
+
+static u32 gtot_render(const struct ngd_gtot *g, char *buf, u32 cap)
+{
+	struct ngd_live_out o;
+	sb_init(&o.sb, buf, cap);
+	o.flush = NULL;
+	o.ctx = NULL;
+	o.err = 0;
+	ngd_gtot_body(&o, g);
+	buf[o.sb.len < cap ? o.sb.len : cap - 1] = 0;
+	return sb_ok(&o.sb) ? o.sb.len : 0;
+}
+
+static void t_gtot(void)
+{
+	static struct ngd_gtot GT, R;
+	char b[1024], j[1024], s[512];
+	u64 t;
+	memset(&GT, 0, sizeof GT);
+	gtot_render(&GT, j, sizeof j);
+	expect(str_eq(j, "null"), "gtot: null before the first read");
+	expect(!ngd_gtot_feed(&GT, gtot_reply(b, sizeof b, -1, 1, 1, 1, 1, 1, 1), 1000) && !GT.have,
+	       "gtot: a reply with errorcode != 0 counts nothing");
+	expect(!ngd_gtot_feed(&GT, "errorcode=0 bip=5 hec_error_corr=1 \r\n", 1000) && !GT.have,
+	       "gtot: a reply without every field counts nothing");
+	/* the first read: the registers' values ARE the since-boot counts */
+	expect(ngd_gtot_feed(&GT, gtot_reply(b, sizeof b, 0, 7, 3, 2, 100, 0xfffff0, 4), 5000) && GT.have && GT.changed &&
+	       GT.total[0] == 7 && GT.total[1] == 3 && GT.total[2] == 2 && GT.total[3] == 100 && GT.total[4] == 0xfffff0 && GT.total[5] == 4 &&
+	       GT.since_ms == 5000 && GT.t_ms == 5000 && GT.reads == 1, "gtot: the first read is the since-boot count");
+	/* a read with nothing new: not changed (no rewrite of the state file on a clean line) */
+	expect(ngd_gtot_feed(&GT, gtot_reply(b, sizeof b, 0, 7, 3, 2, 100, 0xfffff0, 4), 10000) && !GT.changed && GT.reads == 2 &&
+	       GT.t_ms == 10000, "gtot: an unchanged read changes nothing");
+	/* the 24-bit codeword counter wraps (0xfffff0 -> 0x10: +0x20), the 32-bit HEC wraps from 0xffffffff, bip grows */
+	GT.last[1] = 0xffffffffull;
+	t = GT.total[1];
+	expect(ngd_gtot_feed(&GT, gtot_reply(b, sizeof b, 0, 9, 4, 2, 100, 0x10, 4), 15000) && GT.changed && GT.total[4] == 0xfffff0 + 0x20 &&
+	       GT.total[1] == t + 5 && GT.total[0] == 9 && GT.driver_resets == 0, "gtot: a 24-bit and a 32-bit wrap are counted on, not resets");
+	/* a 24-bit value above 2^24 from the driver is masked to its width: on a later read and on the first (the seed) */
+	{
+		struct ngd_gtot F;
+		memset(&F, 0, sizeof F);
+		expect(ngd_gtot_feed(&GT, gtot_reply(b, sizeof b, 0, 9, 4, 2, 100, 0x1000011, 4), 20000) && GT.total[4] == 0xfffff0 + 0x21 &&
+		       GT.last[4] == 0x11 && ngd_gtot_feed(&F, gtot_reply(b, sizeof b, 0, 1, 1, 1, 1, 0x1000005, 1), 1000) &&
+		       F.total[4] == 5 && F.last[4] == 5, "gtot: a field is read at its width (24 bits)");
+	}
+	/* the driver's counters reset by hand (onu gtctcr): bip falls (64-bit), the others fall by more than half their range */
+	t = GT.total[0];
+	{
+		u64 hc = GT.total[1], fb = GT.total[3];
+		expect(ngd_gtot_feed(&GT, gtot_reply(b, sizeof b, 0, 2, 1, 0, 5, 3, 0), 25000) && GT.driver_resets == 1 &&
+		       GT.total[0] == t + 2 && GT.total[1] == hc + 1 && GT.total[3] == fb + 5,
+		       "gtot: a reset of the driver's counters counts the new values from 0: a total never goes down");
+	}
+	/* the rendering: every name, the bookkeeping */
+	gtot_render(&GT, j, sizeof j);
+	snprintf(s, sizeof s, "\"bip\":%llu,", (unsigned long long)GT.total[0]);
+	expect(strstr(j, "\"t_ms\":25000,\"since_ms\":5000,\"reads\":5,\"restored\":false,\"driver_resets\":1") && strstr(j, s) &&
+	       strstr(j, "\"hec_corrected\":") && strstr(j, "\"hec_uncorrected\":") && strstr(j, "\"fec_corrected_bytes\":") &&
+	       strstr(j, "\"fec_corrected_codewords\":") && strstr(j, "\"fec_uncorrectable_codewords\":") && j[strlen(j) - 1] == '}',
+	       "gtot: the object carries every total and its bookkeeping");
+	/* the restart memory: this boot's line restores exactly; another boot's, a damaged one, a total below its register: not */
+	u32 n = ngd_gtot_save(s, sizeof s, &GT, "abcdef12-3456-7890-abcd-ef1234567890");
+	memset(&R, 0, sizeof R);
+	expect(n > 0 && s[n - 1] == '\n' && ngd_gtot_restore(&R, s, n, "abcdef12-3456-7890-abcd-ef1234567890") && R.restored &&
+	       R.have && !memcmp(R.total, GT.total, sizeof R.total) && !memcmp(R.last, GT.last, sizeof R.last) && R.reads == GT.reads &&
+	       R.since_ms == GT.since_ms && R.t_ms == GT.t_ms && R.driver_resets == GT.driver_resets, "gtot: save + restore round trip");
+	memset(&R, 0, sizeof R);
+	expect(!ngd_gtot_restore(&R, s, n, "00000000-3456-7890-abcd-ef1234567890") && !R.have, "gtot: another boot's line is refused");
+	expect(!ngd_gtot_restore(&R, s, n - 1, "abcdef12-3456-7890-abcd-ef1234567890") && !R.have, "gtot: a line without its end is refused");
+	expect(!ngd_gtot_restore(&R, s, n, "") && !R.have, "gtot: an unreadable boot id does not take a boot's line");
+	{
+		struct ngd_gtot D = GT;
+		char d[512];
+		D.total[0] = D.last[0] - 1u;            /* bip's total below its register: damaged */
+		u32 dn = ngd_gtot_save(d, sizeof d, &D, "abcdef12-3456-7890-abcd-ef1234567890");
+		expect(dn > 0 && !ngd_gtot_restore(&R, d, dn, "abcdef12-3456-7890-abcd-ef1234567890") && !R.have,
+		       "gtot: a total below its register is refused (damaged)");
+	}
+	{
+		struct ngd_gtot Z;
+		memset(&Z, 0, sizeof Z);
+		Z.have = true;
+		n = ngd_gtot_save(s, sizeof s, &Z, "");
+		memset(&R, 0, sizeof R);
+		expect(n > 0 && !strncmp(s, "gtc_totals 1 - ", 15) && ngd_gtot_restore(&R, s, n, "") && R.have,
+		       "gtot: without a boot id the line says '-' and only an unreadable id takes it");
+	}
+	/* a restored state goes on from its registers (a daemon restart in the same boot) */
+	R = GT;
+	R.restored = true;
+	t = R.total[5];
+	expect(ngd_gtot_feed(&R, gtot_reply(b, sizeof b, 0, 2, 1, 0, 5, 3, 10), 30000) && R.total[5] == t + 10 && R.restored,
+	       "gtot: a restored state counts on from its last read");
+	/* the field table: the widths and the driver names the totals are fed from */
+	expect(ngd_gtot_fields[0].width == 64 && ngd_gtot_fields[4].width == 24 && ngd_gtot_fields[5].width == 24 &&
+	       ngd_gtot_fields[1].width == 32 && str_eq(ngd_gtot_fields[3].field, "fec_error_corr") &&
+	       str_eq(ngd_gtot_fields[5].field, "fec_words_uncorr"), "gtot: the field table (widths, driver names)");
+}
+
 #if !defined(__mips__)
+static struct ngd_gtot gtot_g;
+static void gtot_golden_hook(struct ngd_live_out *o, const void *arg)
+{
+	ngd_gtot_body(o, arg);
+}
+
+static void gtot_golden(void)
+{
+	char b[1024];
+	memset(&gtot_g, 0, sizeof gtot_g);
+	ngd_gtot_feed(&gtot_g, gtot_reply(b, sizeof b, 0, 12, 3, 1, 400, 20, 2), 61000);
+	ngd_gtot_feed(&gtot_g, gtot_reply(b, sizeof b, 0, 15, 3, 1, 480, 24, 2), 66000);
+	L.slow_gtot = gtot_golden_hook;
+	L.slow_gtot_arg = &gtot_g;
+}
+
 static struct ngd_tcg tcg_g;
 static void tcg_golden_hook(struct ngd_live_out *o, const void *arg)
 {
@@ -1825,6 +2011,7 @@ int main(int argc, char **argv)
 	t_w659();
 	t_tcg();
 	t_shaper();
+	t_gtot();
 	SAY("ngd_live_test: %d checks, %d failures\n", checks, fails);
 	return fails ? 1 : 0;
 }

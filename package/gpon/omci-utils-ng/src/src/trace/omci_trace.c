@@ -10,6 +10,10 @@
  * per-record ucode. --since SEQ keeps records whose seq is greater than SEQ (pass the last seq you saw); --last N the newest N.
  * --file reads another file: omcid's log, or lib_hook's version-2 ring (/var/run/omci-ng/trace on an image before N2.6, a
  * stall capture's copy of one) — both render the same way (trace_dec.h "TWO FORMATS, ONE OUTPUT" lists what format 3 adds).
+ * TASKS #737 (W1157): --file also reads the logs omcid KEEPS for the whole boot (src/common/omci_keep.h: omci_first.log,
+ * omci_latest.log, omci_refused.log — format 3, never wrapped); their first line (and --json's "kept") says which one, how a
+ * pin ended and what did not fit. --hex (text) puts each message's bytes on a "      [hex: …]" line under it: the refused log's
+ * reader (the logger) takes them so — a byte the decoder does not show (a Test request's test select) is in the report.
  * Credentials (TASKS #521; DECISIONS D38): the recording keeps them; text / JSON / raw / pcap print them (text / JSON / raw
  * MARKED, trace_dec.h "THE MARKERS"), so the user sees everything on the unit. --mask blanks every byte of the CREDENTIAL tier
  * (the export: the logger's report, a download "for sharing"), in the message and in the before-image of a changed one.
@@ -21,6 +25,7 @@
  * Never writes the recording; never maps it writable. Memory: one copy of the recording's data (a consistent snapshot) and one
  * record. Notes: port_scoping/isp_compat/IMPL_P1_RECORDER.md. */
 #include "trace_dec.h"
+#include "omci_keep.h"
 #include "str/str.h"
 #include "parse/parse.h"
 #include "io/io.h"
@@ -37,7 +42,7 @@ static char obuf[65536];      /* (a format-3 record of a 2 KB message renders to
 
 #define USAGE_TEXT \
 	"usage: omci_trace [--json | --assist | --pcap FILE | --raw] [--mask | --no-mask] [--since SEQ] [--last N]\n" \
-	"                  [--file PATH]\n" \
+	"                  [--hex] [--file PATH]\n" \
 	"  the OMCI messages omcid exchanged with the OLT (both directions, as sent), oldest first. Credentials are KEPT and\n" \
 	"  MARKED: a text/raw line holding one ends with \"[secret]\", a JSON record or attribute holding one has\n" \
 	"  \"secret\": true (the record's \"secret_mask\" marks its hex)\n" \
@@ -49,7 +54,11 @@ static char obuf[65536];      /* (a format-3 record of a 2 KB message renders to
 	"                (OLT 02:00:00:4f:4c:54, ONU 02:00:00:4f:4e:55). Wireshark needs an OMCI plugin for 0x88B5.\n" \
 	"  --raw         seq clock_s dir len flags hex, one line per record\n" \
 	"  --since SEQ   only records with seq > SEQ;  --last N  only the newest N\n" \
-	"  --file PATH   read PATH instead of " OLOG_PATH " (an older image's recording is read too)\n" \
+	"  --hex         (text) each message's bytes on a line under it: \"      [hex: …]\" (with --mask, masked bytes read 00)\n" \
+	"  --file PATH   read PATH instead of " OLOG_PATH " (an older image's recording is read too), or one of the\n" \
+	"                logs omcid keeps for the whole boot: " OKEEP_FIRST_PATH " (the first provisioning),\n" \
+	"                " OKEEP_LATEST_PATH " (the latest one), " OKEEP_REFUSED_PATH "\n" \
+	"                (every distinct OLT request omcid refused or did not answer, with its answer)\n" \
 	"  exit 0 ok, 2 a usage error or no recording to read, 3 the output could not be written\n"
 
 /* W855: --help on stdout (rc 0); a usage error names what was wrong and exits 2 (it reprinted the usage, rc 1) */
@@ -97,7 +106,7 @@ static void get(const struct trc_src *src, u32 i, bool mask)
 int main(int argc, char **argv, char **envp)
 {
 	const char *path = OLOG_PATH, *pcap = NULL;
-	bool json = false, raw = false, assist = false, since_set = false, mask = false, no_mask = false;
+	bool json = false, raw = false, assist = false, since_set = false, mask = false, no_mask = false, hex = false;
 	u32 since = 0, last = 0, i, wb;
 	int fd, out = 1, r;
 	struct stat st;
@@ -112,6 +121,7 @@ int main(int argc, char **argv, char **envp)
 		if (str_eq(a, "--json")) json = true;
 		else if (str_eq(a, "--assist")) assist = true;
 		else if (str_eq(a, "--raw")) raw = true;
+		else if (str_eq(a, "--hex")) hex = true;
 		else if (str_eq(a, "--mask")) mask = true;
 		else if (str_eq(a, "--no-mask")) no_mask = true;
 		else if (str_eq(a, "--pcap") && v) { pcap = v; k++; }
@@ -135,6 +145,7 @@ int main(int argc, char **argv, char **envp)
 	if ((json ? 1 : 0) + (raw ? 1 : 0) + (assist ? 1 : 0) + (pcap ? 1 : 0) > 1)
 		return usage_bad("give only one of --json, --assist, --pcap, --raw", NULL);
 	if (mask && no_mask) return usage_bad("give --mask or --no-mask, not both", NULL);
+	if (hex && (json || raw || assist || pcap)) return usage_bad("--hex is for the text output (--json and --raw carry the bytes)", NULL);
 	(void)no_mask;                                       /* D38 (W815): a pcap is no longer masked by default */
 
 	fd = open(path, O_RDONLY | O_CLOEXEC, 0);
@@ -227,6 +238,16 @@ int main(int argc, char **argv, char **envp)
 			     "\"enabled\":%s", TRC_VERSION, inf.head, inf.slots, inf.created_s, inf.enabled ? "true" : "false");
 		if (inf.fmt == 3)                              /* TASKS #632 N2.6: omcid's log (slots = the records it holds) */
 			sb_printf(&sb, ",\"format\":3,\"bytes\":%u", inf.bytes);
+		if (inf.fmt == 3 && inf.kind) {                /* TASKS #737: a kept log (omci_keep.h) */
+			const char *k = olog_kind_name(inf.kind), *e = olog_end_name(inf.state);
+			sb_puts(&sb, ",\"kept\":{\"kind\":");
+			if (k) omng_json_str(&sb, k);
+			else sb_puts(&sb, "null");
+			sb_printf(&sb, ",\"open\":%s,\"ended\":", inf.kind != OLOG_KIND_REFUSED && !inf.state ? "true" : "false");
+			if (e) omng_json_str(&sb, e);
+			else sb_puts(&sb, "null");
+			sb_printf(&sb, ",\"opened_s\":%u,\"not_kept\":%u}", inf.opened_s, inf.not_kept);
+		}
 		sb_printf(&sb, "},\"masked\":%s,\"skipped\":%u,\"records\":[", mask ? "true" : "false", src.skipped);
 		for (i = src.lo; i < src.hi; i++) {
 			get(&src, i, mask);
@@ -237,7 +258,22 @@ int main(int argc, char **argv, char **envp)
 		}
 		sb_puts(&sb, "\n]}\n");
 	} else {
-		if (!raw)
+		static const char *const ended[OLOG_END_N] = { "still open", "ended: 60 s without an OLT message",
+			"ended: 600 s after its MIB reset, the OLT still talking", "ended: it was full, and the OLT's next MIB reset began the next one",
+			"ended: omci.log was made anew" };
+		_Static_assert(OLOG_KEEP_QUIET_S == 60u && OLOG_KEEP_CAP_S == 600u, "the header line names the rule's numbers");
+		if (!raw && inf.fmt == 3 && (inf.kind == OLOG_KIND_FIRST || inf.kind == OLOG_KIND_LATEST))
+			sb_printf(&sb, "# omci_trace: %u record(s) shown; the %s, kept by omcid apart from the ring: from %u s before the "
+				     "OLT's MIB reset at t=%us; %s; %u record(s) not kept (it was full); credentials %s\n", src.hi - src.lo,
+				     inf.kind == OLOG_KIND_FIRST ? "first provisioning since the boot" : "latest re-provisioning",
+				     OLOG_KEEP_QUIET_S, inf.opened_s, inf.state < OLOG_END_N ? ended[inf.state] : "ended",
+				     inf.not_kept, mask ? "MASKED" : "SHOWN (a line holding one is tagged [secret] at its end)");
+		else if (!raw && inf.fmt == 3 && inf.kind == OLOG_KIND_REFUSED)
+			sb_printf(&sb, "# omci_trace: %u record(s) shown; every distinct OLT request omcid refused or did not answer since the "
+				     "boot, the first time it came, each followed by omcid's answer (numbered by this log; t= is the "
+				     "recording's clock); %u request(s) not kept (it was full); credentials %s\n", src.hi - src.lo,
+				     inf.not_kept, mask ? "MASKED" : "SHOWN (a line holding one is tagged [secret] at its end)");
+		else if (!raw)
 			sb_printf(&sb, "# omci_trace: %u record(s) shown, %u written since the ring was created (it holds the "
 				     "last %u), %u skipped (being written or overwritten); recording %s; credentials %s\n", src.hi - src.lo,
 				     inf.head, inf.slots, src.skipped, inf.enabled ? "ON" : "OFF (gpon.onu.omci_record = 0)",
@@ -246,6 +282,7 @@ int main(int argc, char **argv, char **envp)
 			get(&src, i, mask);
 			if (raw) trc_raw(&sb, &rec);
 			else trc_text(&sb, &rec);
+			if (hex) trc_hex(&sb, &rec);
 			if (flush(1, &sb, false)) return 3;
 		}
 	}

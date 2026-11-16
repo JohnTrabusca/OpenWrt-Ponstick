@@ -371,14 +371,17 @@ static int mc_rules_set(bool ds, u8 ctrl, u16 tci, struct mc_ev_buf *b)
 		b->num_valid_rules = 0;
 		return 0;
 	}
-	if (ds ? ctrl >= 8 : ctrl >= 4)
+	if (ds ? ctrl >= 8 : (ctrl >= 4 && ctrl != OMCID_MC_US_STRIP))
 		return OMCI_API_ERROR;
 	for (u32 r = 0; r < 3; r++) {
 		b->rule[r][0] = b->rule[r][1] = 0;
 		evb_set(b->rule[r], 3, rule_b3[r]);
 		evb_set(b->rule[r], 4, 0xa0);
 	}
-	mc_treatments(tci, ds ? mc_ds_tpl[ctrl - 1u] : mc_us_tpl[ctrl - 1u], b);
+	/* OMCID-FIX(tv choice) (TASKS #740, ours): upstream OMCID_MC_US_STRIP takes the DOWNSTREAM control 1 template (G.988 "strip
+	 * the outer tag", stock2's own bytes) into the upstream set — the three rules are the same, only the set differs. Reached
+	 * only from the owner's TV choice (omcid_place_mc_tags): an OLT's control 4 is refused by the profile's validate (max 3) */
+	mc_treatments(tci, ds ? mc_ds_tpl[ctrl - 1u] : ctrl == OMCID_MC_US_STRIP ? mc_ds_tpl[0] : mc_us_tpl[ctrl - 1u], b);
 	b->num_valid_rules = 3;
 	return 0;
 }

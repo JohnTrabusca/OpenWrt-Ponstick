@@ -54,17 +54,13 @@
 #include "../common/omng_paths.h"
 #include "../common/omng_fwzone.h"
 #include "../sfp_i2c/sfp_img.h"
+#include "../common/omng_board.h"   /* W1178: the board fact (was stock2's is_nokia_device: `ver` ∋ "2015.04") */
 
 #define GOI_STAMP "/etc/optic/.goi_recovered"
 #define GOI_BACKUP_PREV "/etc/optic/goi_config.env.prev"
 #define GOI_BACKUP_ORIG "/etc/optic/goi_config.env.orig"
 #define OMCID_BIN OMNG_BIN_OMCID
 
-static bool is_nokia_device(void)
-{
-	char v[CO_V];
-	return co_env_get("ver", v, sizeof v) == 0 && strstr(v, "2015.04");
-}
 
 static void get_device_info(char *sn, size_t sncap, char *vendor, size_t vcap)
 {
@@ -736,7 +732,7 @@ static int cmd_switch_image(void)
 	char ci[2] = { c, 0 }, valid[20];
 	snprintf(valid, sizeof valid, "image%c_is_valid", c);
 	const char *names[3] = { "committed_image", valid, "next_active" }, *vals[3] = { ci, "1", ci };
-	co_env_set(names, vals, is_nokia_device() ? 3 : 2);      /* FIX F4: one write for the batch */
+	co_env_set(names, vals, co_board()->env_next_active ? 3 : 2);      /* FIX F4: one write for the batch */
 	close(fds[0]), close(fds[1]);
 	return 0;
 }
@@ -752,7 +748,7 @@ static void cmd_switch_asc(void)
 	}
 	if (str_eq(ae, "0") && !str_eq(asc, "1")) {
 		co_log("Disabling TTL console, reboot required ...");
-		set_env1("asc0", is_nokia_device() ? "3" : "1");
+		set_env1("asc0", co_board()->asc0_off);
 	}
 }
 
@@ -1044,7 +1040,7 @@ static void anchors_persist(bool may_clear)
 	/* the LOID pair: omcid's own reading of the options (omng_loid.h) */
 	for (int i = 0; i < 2; i++) {
 		u8 src = OMNG_LOID_ENV;
-		if (co_uci_get_raw(OMNG_LOID_KEY(i), raw, sizeof raw) == 0) src = omng_loid_config(raw, OMNG_LOID_LEN(i), lo[i]);
+		if (co_uci_get(OMNG_LOID_KEY(i), raw, sizeof raw) == 0) src = omng_loid_config(raw, OMNG_LOID_LEN(i), lo[i]);
 		if (src == OMNG_LOID_CONFIG)
 			anchor_add(n, v, &k, OMNG_LOID_ENVNAME(i), lo[i]);
 		else if (src == OMNG_LOID_ENV && may_clear && cred_removed(OMNG_LOID_KEY(i)) &&
@@ -1389,9 +1385,11 @@ static void id_sync_ver_env(bool ont_ch, bool omcid_ch)
  *                              its format in words and its meaning (W1023).
  *   `config_onu key_check`     THE validator (src/common/gpon_keys.c gk_check) for a writer that is not C (W1023: LuCI's rpcd,
  *                              a shell script): KEY=VALUE lines on stdin (a credential never on argv), each checked with the
- *                              others as the related values (ploam_password's format), else the stored configuration's;
- *                              one TSV line per value that is not accepted ("refused" or "unknown", the key, the plain
- *                              reason — a credential's value never in it); rc 0 every value accepted (or unknown), 1 one
+ *                              others as the related values (ploam_password's format), else the stored configuration's; a
+ *                              row list (W1189: gpon.onu.persona_quirk …) takes one KEY=ITEM line per item, its items
+ *                              counted over all its lines; one TSV line per value that is not accepted ("refused" or
+ *                              "unknown", the key, the plain reason — a credential's value never in it); rc 0 every value
+ *                              accepted (or unknown), 1 one
  *                              refused, 2 nothing checked: a line that is not KEY=VALUE, more than 1024 lines or 128 KiB,
  *                              a NUL byte, unreadable input (W1036: a batch is checked whole or not at all).
  *   `config_onu omcid_restart_process [by]` a PROCESS restart (`/etc/init.d/omcid.sh restart`) — the monitor's, for an omcid
@@ -1504,17 +1502,20 @@ static int cmd_apply_rules(void)
 		if (GPON_KEYS[i].flags & GK_DECL)
 			sb_printf(&sb, "%s %s %s\n", GPON_KEYS[i].key, GPON_KEYS[i].trigger, GPON_KEYS[i].effect);
 	sb_puts(&sb, "cap reregister\n");
+	if (!sb_ok(&sb))
+		return 1;   /* never a declaration cut short (a page would read the missing rows as undeclared) */
 	return io_write_all(1, out, sb.len) == (long)sb.len ? 0 : 1;
 }
 
-/* W1153: gpon.onu.persona's device names (gpon_keys.h GKF_PERSONA) — THE loader's: `omcid --persona-devices`, the library a
- * start of omcid would load now (the shipped file + the owner's overlay), asked once per run and only when a value needs it. No
- * omcid, no library, an answer too long or not names: none known — the validator then takes only auto and generic */
-static void persona_devices_load(void)
+/* W1153 / W1189 (§2 G9): the names gpon.onu.persona and gpon.onu.persona_stack may take (gpon_keys.h GKF_PERSONA, GKF_PSTACK) —
+ * THE loader's: `omcid --library-names` ("d DEVICE" / "s STACK" lines), the library a start of omcid would load now (the shipped
+ * library + the local profiles), asked once per run and only when a value needs it. No omcid, no library, an answer too long or
+ * not names: none known — the validator then takes only auto / generic for the device and only an empty stack */
+static void library_names_load(void)
 {
 	static bool done;
-	static char out[GK_PERSONA_LIST_MAX + 1];
-	const char *argv[] = { OMCID_BIN, "--persona-devices", NULL };
+	static char out[GK_LIBRARY_NAMES_MAX + 1];
+	const char *argv[] = { OMCID_BIN, "--library-names", NULL };
 	size_t n;
 	if (done)
 		return;
@@ -1523,32 +1524,28 @@ static void persona_devices_load(void)
 		return;
 	while (n && out[n - 1] == '\n')
 		out[--n] = 0;
-	for (char *q = out; *q; q++)
-		if (*q == '\n')
-			*q = '|';
-	if (!gk_persona_devices_set(out))
-		(void)gk_persona_devices_set(NULL);
+	(void)gk_library_names_set(out);
 }
 
 /* `keys` (TASKS #621 Step 4): the whole key table, one row per line, tab-separated — key, trigger, effect, owner, reader,
- * flags (decl / secret / luci joined by ',', or '-'). For port_scoping/scripts/gpon_keys_check.py and a human. Static —
- * except gpon.onu.persona's form, which names the installed library's devices (W1153: persona_devices_load) */
+ * flags (decl / secret / luci / olt joined by ',', or '-'). For port_scoping/scripts/gpon_keys_check.py and a human. Static —
+ * except the forms of gpon.onu.persona and gpon.onu.persona_stack, which name the installed library's devices and stacks
+ * (W1153, W1189: library_names_load) */
 static int cmd_keys(void)
 {
-	static char out[65536];
+	static char out[128 * 1024], fm[2 * GK_PERSONA_LIST_MAX + 256], sp[GK_PERSONA_LIST_MAX + 64];
 	strbuf sb;
-	persona_devices_load();
+	library_names_load();
 	sb_init(&sb, out, sizeof out);
 	sb_puts(&sb, "omng-keys 3\n");
 	for (u32 i = 0; i < GPON_KEYS_N; i++) {
 		const struct gpon_key *k = &GPON_KEYS[i];
-		char fl[32];
-		snprintf(fl, sizeof fl, "%s%s%s", k->flags & GK_DECL ? "decl," : "", k->flags & GK_SECRET ? "secret," : "",
-			    k->flags & GK_LUCI ? "luci," : "");
+		char fl[40];
+		snprintf(fl, sizeof fl, "%s%s%s%s", k->flags & GK_DECL ? "decl," : "", k->flags & GK_SECRET ? "secret," : "",
+			    k->flags & GK_LUCI ? "luci," : "", k->flags & GK_OLT ? "olt," : "");
 		size_t fn = strlen(fl);
 		if (fn) fl[fn - 1] = 0;
 		const struct gpon_key_form *f = gk_form(k->key);
-		char fm[GK_PERSONA_LIST_MAX + 160], sp[GK_PERSONA_LIST_MAX + 32];
 		gk_format_text(f, fm, sizeof fm);
 		gk_form_spec(f, sp, sizeof sp);
 		sb_printf(&sb, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", k->key, k->trigger, k->effect, k->owner, k->reader,
@@ -1621,16 +1618,36 @@ static int cmd_key_check(void)
 		if (!nl) break;
 		l = nl + 1;
 	}
-	for (u32 i = 0; i < g_kcn; i++)   /* W1153: a device name is checked against the installed library's */
-		if (str_eq(g_kc[i].k, "gpon.onu.persona") && g_kc[i].v[0] && !str_eq(g_kc[i].v, "auto") &&
-		    !str_eq(g_kc[i].v, "generic"))
-			persona_devices_load();
+	for (u32 i = 0; i < g_kcn; i++)   /* W1153 / W1189: a device or stack name is checked against the installed library's */
+		if ((str_eq(g_kc[i].k, "gpon.onu.persona") && g_kc[i].v[0] && !str_eq(g_kc[i].v, "auto") &&
+		     !str_eq(g_kc[i].v, "generic")) || (str_eq(g_kc[i].k, "gpon.onu.persona_stack") && g_kc[i].v[0]))
+			library_names_load();
+	static bool refused[KC_MAX];
 	for (u32 i = 0; i < g_kcn; i++) {
 		char why[320];
 		int r = gk_check(g_kc[i].k, g_kc[i].v, kc_get, NULL, why, sizeof why);
+		refused[i] = r == GK_REFUSED;
 		if (r == GK_OK) continue;
 		dprintf(1, "%s\t%s\t%s\n", r == GK_REFUSED ? "refused" : "unknown", g_kc[i].k, why);
 		if (r == GK_REFUSED) rc = 1;
+	}
+	/* W1189: a row list (gpon_keys.h GKF_PROW) may come as one line per item — its items are counted over every line of its key
+	 * (the first of them reports), unless a line of that key was refused already */
+	for (u32 i = 0; i < g_kcn; i++) {
+		unsigned max = gk_list_max(gk_form(g_kc[i].k)), items = 0;
+		bool first = true, bad = false;
+		if (!max)
+			continue;
+		for (u32 j = 0; j < g_kcn; j++)
+			if (str_eq(g_kc[j].k, g_kc[i].k)) {
+				first = first && j >= i;
+				bad = bad || refused[j];
+				items += gk_list_items(g_kc[j].v);
+			}
+		if (!first || bad || items <= max)
+			continue;
+		dprintf(1, "refused\t%s\t%s: %u rows, at most %u\n", g_kc[i].k, g_kc[i].k, items, max);
+		rc = 1;
 	}
 	explicit_bzero(in, sizeof in);
 	explicit_bzero(g_kc_cfg, sizeof g_kc_cfg);
@@ -1898,8 +1915,10 @@ static void omcc_coherence(void)
  * /etc/config/gpon — the CANONICAL store — as it was, so the next stop (K15: `config_onu init`) or boot wrote every value back
  * from the configuration before the reboot. What it changes now, in this order:
  *   /etc/config/gpon      gpon.onu.{nSerial, ploam_password, ploam_password_fmt, omci_loid, omci_lpwd, vendor_id, equipment_id,
- *                         ont_version, omcid_version, omcid_version2, mod_omcid} deleted (omcid's own identity; the factory
- *                         serial is read back from the env anchor at the next init, id_anchor)
+ *                         ont_version, omcid_version, omcid_version2, persona} deleted (omcid's own identity; the factory
+ *                         serial is read back from the env anchor at the next init, id_anchor). gpon.onu.persona since W1189
+ *                         (§1.4 R3): a device named there presents ITS identity texts while those options are empty, so the
+ *                         module's own identity needs the automatic choice back
  *   /etc/config/network   network.lct.ipaddr := 192.168.1.1, netmask := 255.255.255.0, gateway deleted (src/common/omng_lct.h;
  *                         the LCT address's ONE source — apply_lct_net copies it into the env at every apply and boot)
  *   the EEPROM (A2)       fields 6-11 cleared — equipment id, vendor id, GPON serial, LOID, LOID password, PLOAM password
@@ -1912,7 +1931,7 @@ static void omcc_coherence(void)
  * that cannot be saved stops the verb before the EEPROM and the env (exit 1): the stores never disagree. */
 static const char *const FR_GPON[] = { "gpon.onu.nSerial", "gpon.onu.ploam_password", "gpon.onu.ploam_password_fmt",
 				       "gpon.onu.omci_loid", "gpon.onu.omci_lpwd", "gpon.onu.vendor_id", "gpon.onu.equipment_id",
-				       "gpon.onu.ont_version", "gpon.onu.omcid_version", "gpon.onu.omcid_version2", "gpon.onu.mod_omcid" };
+				       "gpon.onu.ont_version", "gpon.onu.omcid_version", "gpon.onu.omcid_version2", "gpon.onu.persona" };
 static void cmd_factory_reset(void)
 {
 	co_log("Factory Resetting ...");
@@ -2096,7 +2115,7 @@ static int host_field(u32 b, const u8 *img, char *v, size_t cap)
 	} else if (b == SFP_ID_LOID || b == SFP_ID_LPWD) {
 		int i = b == SFP_ID_LPWD;
 		if (img[232] == 1 && cstr_field(img + (i ? 215 : 191), OMNG_LOID_LEN(i), v)) {
-			bool have = co_uci_get_raw(OMNG_LOID_KEY(i), raw, sizeof raw) == 0;
+			bool have = co_uci_get(OMNG_LOID_KEY(i), raw, sizeof raw) == 0;
 			u8 src = have ? omng_loid_config(raw, OMNG_LOID_LEN(i), lo) : OMNG_LOID_ENV;
 			bool same = src == OMNG_LOID_CONFIG ? str_eq(lo, v) : src == OMNG_LOID_ENV && !v[0];
 			r = same ? 0 : 1;
@@ -2271,12 +2290,13 @@ static const char co_usage[] =
 	"                      environment into /etc/config/gpon\n"
 	"  keys                the option table: every gpon / network / sfp option, what a change does, which\n"
 	"                      source file reads it, the values it takes and what it means (tab-separated)\n"
-	"  key_check           check option values before they are stored: KEY=VALUE lines on standard input;\n"
+	"  key_check           check option values before they are stored: KEY=VALUE lines on standard input,\n"
+	"                      one line per item of a list option;\n"
 	"                      prints one line per value the module would refuse (exit 1), nothing when all pass;\n"
 	"                      exit 2 = nothing checked (a line that is not KEY=VALUE, over 1024 lines or 128 KiB)\n"
 	"  switch              boot the other flash slot at the next reboot\n"
 	"  factoryreset        clear the GPON identity (serial number, PLOAM password, LOID, LOID password,\n"
-	"                      vendor id, equipment id, versions) from /etc/config/gpon, the EEPROM and the\n"
+	"                      vendor id, equipment id, versions, the ONT model) from /etc/config/gpon, the EEPROM and the\n"
 	"                      U-Boot environment, and put the LCT address back to 192.168.1.1, no gateway, in\n"
 	"                      /etc/config/network and the U-Boot environment; no reboot (the module registers\n"
 	"                      with its own identity at the next start)\n"

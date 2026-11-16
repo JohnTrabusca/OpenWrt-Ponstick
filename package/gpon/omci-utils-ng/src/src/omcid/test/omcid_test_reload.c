@@ -117,14 +117,13 @@ static void t_rl_plan(void)
 					    { "gpon.onu.vendor_id", "ALCL" }, { "gpon.onu.equipment_id", "G-010S-P" }, { NULL, NULL } };
 	static const struct kv vendsp[] = { { "gpon.onu.vendor_id", " TEST " }, { NULL, NULL } };
 	static const struct kv oldf[] = { { "gpon.onu.vendor_id", "TEST" }, { "gpon.onu.mib_customized", "1" }, { NULL, NULL } };
-	static const struct kv sw1[] = { { "gpon.onu.mod_omcid", "1" }, { "gpon.onu.omcid_version", "V1" }, { NULL, NULL } };
-	static const struct kv sw2[] = { { "gpon.onu.mod_omcid", "1" }, { "gpon.onu.omcid_version", "V2" }, { NULL, NULL } };
-	static const struct kv swoff1[] = { { "gpon.onu.omcid_version", "V1" }, { NULL, NULL } };
-	static const struct kv swoff2[] = { { "gpon.onu.omcid_version", "V2" }, { NULL, NULL } };
-	static const struct kv sw2a[] = { { "gpon.onu.mod_omcid", "1" }, { "gpon.onu.omcid_version", "V1" },
-					  { "gpon.onu.omcid_version2", "W1" }, { NULL, NULL } };
-	static const struct kv sw2b[] = { { "gpon.onu.mod_omcid", "1" }, { "gpon.onu.omcid_version", "V1" },
-					  { "gpon.onu.omcid_version2", "W2" }, { NULL, NULL } };
+	/* W1189 (R3): a typed software version applies — the on / off option that gated it is gone */
+	static const struct kv sw1[] = { { "gpon.onu.omcid_version", "V1" }, { NULL, NULL } };
+	static const struct kv sw2[] = { { "gpon.onu.omcid_version", "V2" }, { NULL, NULL } };
+	static const struct kv swnul1[] = { { "gpon.onu.omcid_version", "\\0V1" }, { NULL, NULL } };
+	static const struct kv swnul2[] = { { "gpon.onu.omcid_version", "\\0V2" }, { NULL, NULL } };
+	static const struct kv sw2a[] = { { "gpon.onu.omcid_version", "V1" }, { "gpon.onu.omcid_version2", "W1" }, { NULL, NULL } };
+	static const struct kv sw2b[] = { { "gpon.onu.omcid_version", "V1" }, { "gpon.onu.omcid_version2", "W2" }, { NULL, NULL } };
 	static const struct kv iopm1[] = { { "gpon.onu.iopmask", "1" }, { NULL, NULL } };
 	static const struct kv iopm0[] = { { "gpon.onu.iopmask", "0" }, { NULL, NULL } };
 	static const struct kv refuse[] = { { "gpon.onu.olt_fw_download", "refuse" }, { NULL, NULL } };
@@ -152,7 +151,8 @@ static void t_rl_plan(void)
 	expect(str_eq(plan(ver, none, ver0, none), "-"), "rl: CC4.A vs CC4.A\\0\\0 decode to the same bytes");
 	expect(str_eq(plan(none, none, omcc, none), "omcc_version"), "rl: omcc_version");
 	expect(str_eq(plan(none, none, iop, none), "omci_iop_mask"), "rl: omci_iop_mask (uci)");
-	expect(str_eq(plan(none, none, none, iopenv), "omci_iop_mask (U-Boot)"), "rl: omci_iop_mask (env, beats uci)");
+	expect(str_eq(plan(none, none, none, iopenv), "-") && str_eq(plan(iop, none, iop, iopenv), "-"),
+	       "rl: the U-Boot variable omci_iop_mask is not read (W1189): nothing moves");
 	expect(str_eq(plan(lct0, none, lct1, none), "network.lct.device"), "rl: the LCT port");
 	expect(str_eq(plan(none, none, lvl1, none), "-") && P.nlive == 1 && str_eq(P.live[0], "omci_log_level") &&
 	       P.dbg_level == 1, "rl: omci_log_level 3 -> 1 is LIVE");
@@ -197,9 +197,10 @@ static void t_rl_plan(void)
 	expect(str_eq(plan(vend, none, vendsp, none), "-"), "rl: ' TEST ' is TEST once trimmed (config_onu's read)");
 	expect(str_eq(plan(vend, none, oldf, none), "-"),
 	       "rl: mib_customized moves nothing (#658 D2: no old format, the vendor id stays the configured one)");
-	expect(str_eq(plan(sw1, none, sw2, none), "omcid_version"), "rl: omcid_version (mod_omcid 1)");
-	expect(str_eq(plan(swoff1, none, swoff2, none), "-"), "rl: omcid_version while mod_omcid is off is not sent");
-	expect(str_eq(plan(sw1, none, none, none), "mod_omcid, omcid_version"), "rl: the software version switched off");
+	expect(str_eq(plan(sw1, none, sw2, none), "omcid_version") && str_eq(plan(none, none, sw1, none), "omcid_version"),
+	       "rl: omcid_version (a typed version applies)");
+	expect(str_eq(plan(swnul1, none, swnul2, none), "-"), "rl: an omcid_version that decodes to nothing is not sent");
+	expect(str_eq(plan(sw1, none, none, none), "omcid_version"), "rl: the software version removed");
 	expect(str_eq(plan(sw2a, none, sw2b, none), "omcid_version2"), "rl: omcid_version2 (D34)");
 	/* TASKS #672 (W975): gpon.onu.iopmask (the VLAN recipes' switch) is retired with the recipes — omcid reads it no more */
 	expect(str_eq(plan(iopm1, none, iopm0, none), "-") && !P.nlive, "rl: iopmask 1 -> 0 moves nothing (retired with the recipes)");
@@ -228,35 +229,66 @@ static void t_rl_plan(void)
 }
 OMCID_UTEST(t_rl_plan);
 
-/* W1091 (TASKS #695): a changed persona library (the overlay a trial writes) re-registers — the reload key `persona` — and the
- * same library (files unchanged) does not */
+/* W1091 (TASKS #695): a changed persona library (W1189: a local profile installed) re-registers — the reload key `persona` —
+ * and the same library (files unchanged) does not */
+static long rl_local_read(void *user, const char *path, char *buf, u32 cap)
+{
+	static const char prof[] = "{\"format\": 3, \"device\": {\"name\": \"x_rl\", \"label\": \"a local profile\"}}";
+	if (!str_eq(path, "RL/x_rl.json"))
+		return omcid_test_lib_read(user, path, buf, cap);
+	if (sizeof prof > cap)
+		return -1;
+	memcpy(buf, prof, sizeof prof);
+	return (long)sizeof prof - 1;
+}
+static long rl_local_list(void *user, const char *dir, char *names, u32 cap)
+{
+	static const char one[] = "x_rl.json";
+	(void)user;
+	if (!str_eq(dir, "RL/") || sizeof one > cap)
+		return -1;
+	memcpy(names, one, sizeof one);
+	return (long)sizeof one;
+}
+
 static void t_rl_plan_persona(void)
 {
 	static const struct kv none[] = { { NULL, NULL } };
-	static const char ov[] = "{\"format\": 2, \"overlay\": true, \"use\": {\"stack\": \"huawei\"}}";
-	static char ship[OMCID_LIB_TEXT_MAX], tmpl[256], path[256];
-	const struct omcid_library *base = omcid_test_library(), *l;
-	long n;
-	snprintf(path, sizeof path, "%s/personas.json", omcid_test_lib_dir());
-	snprintf(tmpl, sizeof tmpl, "%s/persona/", omcid_test_lib_dir());
-	n = omcid_test_lib_read(NULL, path, ship, sizeof ship);
+	static const struct kv named[] = { { "gpon.onu.persona", "x_rl" }, { NULL, NULL } };
+	const struct omcid_library *base = omcid_test_library(), *l, *again[2];
+	char r[256];
 	expect(strstr(plan(none, NULL, none, NULL), "persona") == NULL, "rl: the same persona library -> no persona key");
-	l = n > 0 ? omcid_library_parse(ship, (u32)n, ov, (u32)strlen(ov), tmpl, omcid_test_lib_read, NULL) : NULL;
-	expect(l && l->ov_applied, "rl: the overlay library loads");
-	if (!l || !l->ov_applied)
+	l = omcid_test_lib_load(NULL, "RL/", rl_local_read, rl_local_list);   /* (THE loader: current until the next load) */
+	omcid_test_lib_base();
+	expect(l && l->loaded && l->ndev == base->ndev + 1, "rl: the library with a local profile loads");
+	if (!l || !l->loaded) {
+		omcid_test_lib_sweep();
 		return;
-	conf(&A, &AO, none, NULL);
-	omcid_library_use(l);
-	conf(&B, &BO, none, NULL);
-	omcid_library_use(base);
-	omcid_rl_plan(&P, &A, &AO, &B, &BO);
-	{
-		char r[256];
-		omcid_rl_reasons(&P, r, sizeof r);
-		expect(strstr(r, "persona") != NULL && B.stack && str_eq(B.stack->name, "huawei"),
-		       "rl: a changed persona library (an overlay) -> persona (a re-registration), its use applied");
 	}
-	omcid_library_free(l);   /* (never made current again: the configurations above are the test's) */
+	/* W1189: the plan compares the RESOLVED profile, not the library — a local profile installed (or removed) that is not
+	 * the base in force changes nothing the OLT sees: no re-registration (until C2 any library change re-registered) */
+	conf(&A, &AO, none, NULL);
+	again[0] = omcid_test_lib_load(NULL, "RL/", rl_local_read, rl_local_list);   /* the same files: the same library, current */
+	conf(&B, &BO, none, NULL);
+	omcid_test_lib_base();
+	omcid_rl_plan(&P, &A, &AO, &B, &BO);
+	omcid_rl_reasons(&P, r, sizeof r);
+	expect(str_eq(r, "-") && A.lib == base && B.lib == l && again[0] == l && !P.nlive,
+	       "rl: a local profile installed that is not in force -> nothing re-registers (the resolved profile is the same)");
+	omcid_rl_plan(&P, &B, &BO, &A, &AO);
+	omcid_rl_reasons(&P, r, sizeof r);
+	expect(str_eq(r, "-"), "rl: ... and removed again: nothing either");
+	/* ... the profile the owner names coming into the library: the base moves (it was refused, the identity chose) */
+	conf(&A, &AO, named, NULL);
+	again[1] = omcid_test_lib_load(NULL, "RL/", rl_local_read, rl_local_list);
+	conf(&B, &BO, named, NULL);
+	omcid_test_lib_base();
+	omcid_rl_plan(&P, &A, &AO, &B, &BO);
+	omcid_rl_reasons(&P, r, sizeof r);
+	expect(A.prof.base_bad && !A.prof.base && B.prof.base && str_eq(B.prof.base->name, "x_rl") && str_eq(r, "-") &&
+	       again[1] == l, "rl: the named local profile installed — one with no fact and no value of its own — resolves to the "
+	       "same profile: nothing re-registers");
+	omcid_test_lib_sweep();   /* (the configurations above are the test's) */
 }
 OMCID_UTEST(t_rl_plan_persona);
 
@@ -292,6 +324,115 @@ static void t_rl_plan_persona_owner(void)
 	expect(P.nref == 0, "rl: persona owner, the same refused name is not refused again");
 }
 OMCID_UTEST(t_rl_plan_persona_owner);
+
+/* W1189 (package C2): the options of the profile, by the RESOLVED profile's keys — the stack, the answer rule, a quirk, an
+ * attribute, a class or a fact row that moves what the OLT reads re-registers and is named; the same row over a base that
+ * already says so moves nothing; the owner's answer rows and the Dying Gasp rule are live; a text the profile refuses is
+ * answered as refused and costs no other value */
+static bool live_is(const char *key)
+{
+	return P.nlive == 1 && str_eq(P.live[0], key);
+}
+static bool ref_is(const char *key, const char *part)
+{
+	return P.nref == 1 && str_eq(P.ref[0].key, key) && strstr(P.ref[0].why, part) != NULL;
+}
+static void t_rl_plan_profile(void)
+{
+#define PT { "gpon.onu.vendor_id", "PTIN" }, { "gpon.onu.equipment_id", "GR141IG" }
+#define ZT { "gpon.onu.vendor_id", "ZTEG" }, { "gpon.onu.equipment_id", "F601" }
+#define ENDKV { NULL, NULL }
+	static const struct kv pt[] = { PT, ENDKV };
+	static const struct kv zt[] = { ZT, ENDKV };
+	static const struct kv zt_stk[] = { ZT, { "gpon.onu.persona_stack", "huawei" }, ENDKV };
+	static const struct kv zt_stk_same[] = { ZT, { "gpon.onu.persona_stack", "zte" }, ENDKV };
+	static const struct kv zt_cls[] = { ZT, { "gpon.onu.persona_class", "336=absent" }, ENDKV };
+	static const struct kv zt_cls_same[] = { ZT, { "gpon.onu.persona_class", "336=present" }, ENDKV };
+	static const struct kv stk[] = { PT, { "gpon.onu.persona_stack", "huawei" }, ENDKV };
+	static const struct kv stk_bad[] = { PT, { "gpon.onu.persona_stack", "nostack" }, ENDKV };
+	static const struct kv acc[] = { PT, { "gpon.onu.persona_accept", "strict" }, ENDKV };
+	static const struct kv acc_same[] = { PT, { "gpon.onu.persona_accept", "promiscuous" }, ENDKV };
+	static const struct kv acc_bad[] = { PT, { "gpon.onu.persona_accept", "lenient" }, ENDKV };
+	static const struct kv qrk[] = { PT, { "gpon.onu.persona_quirk", "+unknown_class_4" }, ENDKV };
+	static const struct kv qrk_same[] = { PT, { "gpon.onu.persona_quirk", "+cp_type_any" }, ENDKV };
+	static const struct kv qrk_off[] = { PT, { "gpon.onu.persona_quirk", "-cp_type_any" }, ENDKV };
+	static const struct kv qrk_bad[] = { PT, { "gpon.onu.persona_quirk", "+no_such_quirk" }, ENDKV };
+	static const struct kv qrk_mix[] = { PT, { "gpon.onu.persona_quirk", "+no_such_quirk +unknown_class_4" }, ENDKV };
+	static const struct kv att[] = { PT, { "gpon.onu.persona_attr", "256.2=absent" }, ENDKV };
+	static const struct kv att_unk[] = { PT, { "gpon.onu.persona_attr", "64999.2=absent" }, ENDKV };
+	static const struct kv cls[] = { PT, { "gpon.onu.persona_class", "336=absent" }, ENDKV };
+	static const struct kv fct[] = { PT, { "gpon.onu.persona_fact", "-device.quirks" }, ENDKV };
+	static const struct kv ans[] = { PT, { "gpon.onu.persona_answer", "257.get=6" }, ENDKV };
+	static const struct kv ans2[] = { PT, { "gpon.onu.persona_answer", "257.get=6 65300.set.3=0" }, ENDKV };
+	static const struct kv ans_bad[] = { PT, { "gpon.onu.persona_answer", "257.poke=6" }, ENDKV };
+	static const struct kv dg[] = { PT, { "gpon.onu.persona_dying_gasp", "0" }, ENDKV };
+	static const struct kv dg_same[] = { PT, { "gpon.onu.persona_dying_gasp", "1" }, ENDKV };
+	static const struct kv dg_bad[] = { PT, { "gpon.onu.persona_dying_gasp", "yes" }, ENDKV };
+	static const struct kv two[] = { PT, { "gpon.onu.persona_stack", "huawei" }, { "gpon.onu.persona_quirk", "+unknown_class_4" },
+					 { "gpon.onu.persona_answer", "257.get=6" }, ENDKV };
+	/* the stack: under a device that answers by the default policy the stack's facts are in force ... */
+	expect(str_eq(plan(zt, NULL, zt_stk, NULL), "persona_stack") && !P.nlive && !P.nref && B.prof.stack_by == OMCID_STK_OWNER &&
+	       A.prof.stack_by == OMCID_STK_DEVICE && str_eq(plan(zt_stk, NULL, zt, NULL), "persona_stack"),
+	       "rl: profile, the owner's stack over the device's (and back) re-registers, named persona_stack");
+	expect(str_eq(plan(zt, NULL, zt_stk_same, NULL), "-") && !P.nlive && !P.nref && B.prof.stack_by == OMCID_STK_OWNER,
+	       "rl: profile, naming the stack the device already has re-registers nothing (by effect)");
+	/* ... and under one that answers by its own rule (the FGW6: promiscuous) another stack changes no answer */
+	expect(str_eq(plan(pt, NULL, stk, NULL), "-") && !P.nlive && !P.nref && B.prof.stack_by == OMCID_STK_OWNER &&
+	       B.prof.stack && str_eq(B.prof.stack->name, "huawei"),
+	       "rl: profile, another stack under a device that answers by its own rule moves no answer: nothing re-registers");
+	expect(str_eq(plan(pt, NULL, stk_bad, NULL), "-") && ref_is("persona_stack", "nostack") && B.prof.stack_bad &&
+	       (plan(stk_bad, NULL, stk_bad, NULL), P.nref == 0),
+	       "rl: profile, a stack the library lacks is refused (named), nothing re-registers; the same text is not refused again");
+	/* the answer rule */
+	expect(str_eq(plan(pt, NULL, acc, NULL), "persona_accept") && !P.nref && str_eq(plan(acc, NULL, pt, NULL), "persona_accept"),
+	       "rl: profile, the owner's answer rule over the device's (and back) re-registers, named persona_accept");
+	expect(str_eq(plan(pt, NULL, acc_same, NULL), "-") && !P.nref,
+	       "rl: profile, the answer rule the device already has re-registers nothing");
+	expect(str_eq(plan(pt, NULL, acc_bad, NULL), "-") && ref_is("persona_accept", "lenient"),
+	       "rl: profile, an answer rule that is no rule is refused (named), nothing re-registers");
+	/* the rows the OLT must re-read */
+	expect(str_eq(plan(pt, NULL, qrk, NULL), "persona_quirk") && !P.nlive && !P.nref &&
+	       str_eq(plan(pt, NULL, qrk_off, NULL), "persona_quirk"),
+	       "rl: profile, a quirk row that adds or sets aside an answer rule re-registers, named persona_quirk");
+	expect(str_eq(plan(pt, NULL, qrk_same, NULL), "-") && !P.nref,
+	       "rl: profile, a quirk row the device already states re-registers nothing");
+	expect(str_eq(plan(pt, NULL, qrk_bad, NULL), "-") && ref_is("persona_quirk", "1 of its rows is refused") &&
+	       str_eq(plan(pt, NULL, qrk_mix, NULL), "persona_quirk") && ref_is("persona_quirk", "1 of its rows is refused"),
+	       "rl: profile, a quirk row that is no row is refused and moves nothing; beside a good row the good one applies");
+	expect(str_eq(plan(pt, NULL, att, NULL), "persona_attr") && !P.nref,
+	       "rl: profile, an attribute row re-registers, named persona_attr");
+	expect(str_eq(plan(pt, NULL, att_unk, NULL), "-") && ref_is("persona_attr", "1 of its rows is refused"),
+	       "rl: profile, an attribute row of a class omcid does not model is refused, nothing re-registers");
+	expect(str_eq(plan(zt, NULL, zt_cls, NULL), "persona_class") && !P.nref && str_eq(plan(zt_cls, NULL, zt, NULL), "persona_class"),
+	       "rl: profile, a class row (the stock ONT lacks the class) re-registers, named persona_class");
+	expect(str_eq(plan(zt, NULL, zt_cls_same, NULL), "-") && !P.nref,
+	       "rl: profile, a class row that says what is already so re-registers nothing");
+	expect(str_eq(plan(pt, NULL, cls, NULL), "-") && !P.nref,
+	       "rl: profile, a class row under a device that reads no class set (its own rule) moves no answer: nothing "
+	       "re-registers");
+	expect(str_eq(plan(pt, NULL, fct, NULL), "persona_fact") && !P.nref,
+	       "rl: profile, a fact row that sets the device's answer rules aside re-registers, named persona_fact");
+	/* live: the fixed answers and the Dying Gasp rule */
+	expect(str_eq(plan(pt, NULL, ans, NULL), "-") && live_is("persona_answer") && !P.nref &&
+	       str_eq(plan(ans, NULL, ans2, NULL), "-") && live_is("persona_answer") &&
+	       str_eq(plan(ans2, NULL, ans2, NULL), "-") && !P.nlive,
+	       "rl: profile, the owner's answer rows are live (the next request is answered so): no re-registration");
+	expect(str_eq(plan(pt, NULL, ans_bad, NULL), "-") && !P.nlive && ref_is("persona_answer", "1 of its rows is refused"),
+	       "rl: profile, an answer row that is no row is refused and changes nothing");
+	expect(str_eq(plan(pt, NULL, dg, NULL), "-") && live_is("persona_dying_gasp") && !P.nref &&
+	       str_eq(plan(pt, NULL, dg_same, NULL), "-") && !P.nlive,
+	       "rl: profile, the Dying Gasp rule is live; the rule the device already has changes nothing");
+	expect(str_eq(plan(pt, NULL, dg_bad, NULL), "-") && !P.nlive && ref_is("persona_dying_gasp", "yes"),
+	       "rl: profile, a Dying Gasp rule that is neither 0 nor 1 is refused (named)");
+	/* several at once: each changed option named, in the table's order; the live one beside them */
+	expect(str_eq(plan(pt, NULL, two, NULL), "persona_stack, persona_quirk") && live_is("persona_answer") && !P.nref,
+	       "rl: profile, two options that move the profile are both named, the live answer row beside them");
+	expect(str_eq(plan(two, NULL, two, NULL), "-") && !P.nlive && !P.nref, "rl: profile, the same profile -> nothing");
+#undef PT
+#undef ZT
+#undef ENDKV
+}
+OMCID_UTEST(t_rl_plan_profile);
 
 /* ---------------------------------------------------------------------------------------------- the driver model */
 static struct omci_ctx C;
@@ -489,10 +630,10 @@ static void t_rereg_seq(void)
 	for (u32 i = 0; i < ARRAY_LEN(who); i++) {
 		const struct omcid_persona *p = who[i] ? omcid_persona_find(who[i]) : NULL;
 		char what[224];
-		omcid_persona_set(p);
+		omcid_test_persona_set(p);
 		dreset(1);
 		omcid_rereg_run(&C, NULL, &ops, &r);
-		omcid_persona_set(NULL);
+		omcid_test_persona_set(NULL);
 		snprintf(what, sizeof what, "rereg: %s, in O5 -> no Dying_Gasp, no PLOAM read: the teardown (line on), line off, read back, "
 			 "drain, 200 ms, line on, read back, THEN the build", who[i] ? who[i] : "no persona");
 		expect((!who[i] || p) && str_eq(seq(), "leg teardown lpcs les 0 leg drain sleep 200 les 1 leg build lpe") &&

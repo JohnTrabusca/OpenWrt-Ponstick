@@ -7,7 +7,7 @@
  * (events.json, the overflow guard), the live sampler and the shaper rescan are its own. Since N2.3 / N2.6 / W832 the rules, the
  * recipe triggers, the OMCI recording and the OMCI counters are omcid's: no cfg page, no event socket, no stats page.
  * OUR omcid's code that still lives in ngd_pure.c (TASKS #658 F3, port_scoping/a4_specs/W907_policy_rules_cleanup.md): the OMCI
- * counters' renderer and reader (ngd_omci_json — shared with ngd.json's neutral `omci` section —, ngd_omci_parse, ngd_ring_read,
+ * counters' renderer and reader (ngd_omci_json, ngd_omci_parse, ngd_ring_read,
  * ngd_tally_*: omcid_sys_stats.c; its home is src/common, B's) and the gpon text readers of the Wake era (ngd_uci_*, ngd_env_*:
  * omci_ngd's cfg parse). TASKS #672 deleted the recipe executor, the policy stage and the compatibility engine; ngd_olt_override
  * (gpon.onu.olt_vendor, a retired option) went with them.
@@ -64,11 +64,10 @@
 #define NGD_EV_OVF_COOLDOWN_MS 60000u
 #define NGD_EV_RETRY_MS 30000u      /* a device not there (or refusing) is retried this often, silently */
 #endif
-#define NGD_JSON_CAP   12288u       /* the largest ngd.json body (ngd_test prints it: "maximal ngd.json"): every counter at
-                                       * 2^32-1, a full error ring, every OLT-G byte escaped (W484), the trace section
-                                       * (TASKS #486 P1), the engine object (neutral since TASKS #672) and a
-                                       * full refusal tally (#592: NGD_TALLY_N items at their longest); olt_remote went to omcid's
-                                       * olt_requests.json at TASKS #632 N2.3 */
+#define NGD_JSON_CAP   12288u       /* the largest body of ngd.json and of omcid's omci_stats.json, which shares this cap (ngd_test
+                                       * prints both: "maximal ngd.json"): every counter at 2^32-1, a full error ring and a full
+                                       * refusal tally (#592: NGD_TALLY_N items at their longest) in omci_stats.json; every OLT-G
+                                       * byte escaped (W484) and the trace section (TASKS #486 P1) in ngd.json */
 
 /* Wake's per-field byte limits (DATA: lib_hook.so get_uci_val a3 arguments, IMPL_OMCI_NGD.md E5). */
 #define NGD_LIM_FLAG   16u
@@ -78,7 +77,7 @@
  * omio_cfg), which this daemon parsed /etc/config/gpon into for ngd.json's `cfg` section — is gone with its parse (ngd_cfg_parse,
  * ngd_cfg_identity_clear) and its differential against Wake's parse (test/parse_diff.py). Its two live words were
  * gpon.onu.iopmask and mock_mibs, both retired with the recipe executor and the rules (W970 §1.5); every other word was already
- * constant (the identity cleared, hook_debug unread), so `cfg` reads its neutral value (STATUS_SCHEMA §2 rule 4: the keys stay).
+ * constant (the identity cleared, hook_debug unread); ngd.json's `cfg` section went with them (W1224).
  * The daemon still reads gpon.onu.omci_record (ngd_trace_enabled) from the same 2-s look. */
 
 /* Find the FIRST "option KEY '" in content[0..len) (content ends at the first NUL, as strstr did), take the bytes
@@ -191,17 +190,16 @@ void ngd_tally_init(struct ngd_tally *t);
 void ngd_tally_baseline(struct ngd_tally *t, const struct omio_stats *pg);
 /* read the ring up to now: a MIB reset since the last look ends the cycle first (see above). page = the LIVE page */
 void ngd_tally_sync(struct ngd_tally *t, const struct omio_stats *page);
-/* ngd.json omci.refused (STATUS_SCHEMA §ngd): the object, or null for t NULL */
+/* omci_stats.json refused (STATUS_SCHEMA §27): the object, or null for t NULL */
 void ngd_tally_json(strbuf *sb, const struct ngd_tally *t);
-/* the `omci` object (STATUS_SCHEMA §7 omci.*; §27 omci_stats): page = a snapshot of the stats page (clock_s not published) or NULL
- * (every counter 0, last_errors [], refused null — ngd.json since TASKS #632 N2.7), errs = its ring newest first, tally #592's.
- * ONE renderer: ngd.json `omci` and OUR omcid's omci_stats.json (TASKS #632 N2.7, W828) */
-void ngd_omci_json(strbuf *sb, const struct omio_stats *page, const struct ngd_err *errs, u32 nerr, const struct ngd_tally *tally);
+/* the `omci_stats` object (STATUS_SCHEMA §27): pg = a snapshot of omcid's counters (clock_s not published; never NULL), errs =
+ * its ring newest first, tally #592's (NULL: refused null). OUR omcid's omci_stats.json (TASKS #632 N2.7, W828) */
+void ngd_omci_json(strbuf *sb, const struct omio_stats *pg, const struct ngd_err *errs, u32 nerr, const struct ngd_tally *tally);
 /* TASKS #632 W832: the inverse of ngd_omci_json for omcid's start — doc[0..len) a whole omci_stats.json; *out = the counters it
  * shows (the error ring rebuilt from last_errors, err_head = their number; created_s, attaches and the *_last_s as written;
  * a direction's AR + AK split as arak[2] / arak[1] — the renderer shows only those sums). 0 only when ngd_omci_json renders
  * *out back to the section's own bytes up to `"refused":` (scratch: scap >= NGD_JSON_CAP bytes for that rendering); -1 for
- * any other document (no section, not omcid's shape, page.present false, an escape, a number over 2^32 - 1) */
+ * any other document (no section, not omcid's shape, an escape, a number over 2^32 - 1) */
 int ngd_omci_parse(const char *doc, u32 len, struct omio_stats *out, char *scratch, u32 scap);
 
 
@@ -256,12 +254,11 @@ u32 ngd_omcid_event(struct ngd_state *s, const struct ngd_ub_ev *ev, u32 now_s);
 /* ---- ngd.json (STATUS_SCHEMA.md §ngd) ---- */
 /* TASKS #632 N2.7: the ubus connection as ngd.json `ubus` shows it (ngd_ubus.h struct ngd_ub_counts, copied by omci_ngd.c; the
  * events counted per type in NGD_UB_* order from mib.reset on) */
-#define NGD_UB_EVENTS 7u
+#define NGD_UB_EVENTS 2u
 struct ngd_ub_view {
 	bool up, subscribed;
 	u32 connects, lost, sync_timeouts, objects, removed, bad;
-	u32 events[NGD_UB_EVENTS];   /* mib_reset, olt_identity, provisioned, refused, stall, recipe_run, policy_loaded (the last
-	                              * five 0 since TASKS #672: no longer subscribed; the keys stay, STATUS_SCHEMA §2 rule 4) */
+	u32 events[NGD_UB_EVENTS];   /* mib_reset, olt_identity (W1224: the five TASKS #672 unsubscribed are removed) */
 };
 
 struct ngd_json_in {
@@ -274,14 +271,11 @@ struct ngd_json_in {
 };
 /* The document BODY: the envelope head and the "omci_ngd" section — everything but omng_env_close's tail.
  * ⛔ Publishes counters, flags and the OLT-G identity the OLT set (vendor id, equipment id, OLT version: decoded attributes, not
- * secrets): never the cfg's identity strings, never any frame bytes.
- * TASKS #632 N2.7 (W828): every omci-ng/1 key stays (STATUS_SCHEMA §2 rule 4); what moved to OUR omcid reads its NEUTRAL value —
- * `omci` as with no stats page (ngd_omci_json(NULL): the counters are omcid's omci_stats.json now), the recipe cycle's mirror
- * (state.fired / spawns / spawn_fail / fallback / fallback_needs: omcid.json recipe_cycle), the datagram keys 0, cfg.seq 0,
- * olt_remote null; TASKS #672: olt.override_* (the retired gpon.onu.olt_vendor) null / false and `engine` the neutral object of
- * an engine that is off (the engine is deleted). What this daemon still observes stays real: state.last_pid / instances / resets /
- * olts / last_reset_s, olt.* (from omcid's events), trace; W1023: `cfg` neutral (seq 0, every flag false, mock_classes 0 — the
- * options it showed are retired). */
+ * secrets): never any frame bytes.
+ * What this daemon observes: state.last_pid / instances / resets / olts / last_reset_s, olt.* (from omcid's events), trace, ubus.
+ * W1224 (user, 2026-11-11; STATUS_SCHEMA §2 rule 4): the members it wrote as constants after their data moved to OUR omcid or
+ * went with TASKS #672 — the counters `omci` (omci_stats.json), the recipe cycle's and the datagrams' state keys, olt.override_*,
+ * `cfg`, `olt_remote` (olt_requests.json remote_control), `engine` — are removed. */
 void ngd_json_body(strbuf *sb, const struct ngd_json_in *in);
 
 #endif

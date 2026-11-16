@@ -128,11 +128,13 @@ TOOL_TESTS += test-frame-walk
 test-frame-walk:
 	python3 tools/frame_walk/fw_selftest.py
 # TASKS #672 (W974): the corpus gate's mutation selftest (host python, no qemu, < 1 s; reads tools/corpus/goldens, the MEO report's
-# read-back tick and its frame-walk label)
+# read-back tick and its frame-walk label) + W1187 (TASKS #717): the owner-delivery guard's judge mutants (delivery_check.py, < 1 s;
+# its corpus run is a measurement: host_guard.sh -- delivery_check.py run --trees T --out DIR)
 TOOL_TESTS += test-corpus-gate
 .PHONY: test-corpus-gate
 test-corpus-gate:
 	python3 tools/corpus/corpus_gate.py selftest
+	python3 tools/corpus/delivery_check.py selftest
 # W1080 (TASKS #685): the identity-only replay's selftest (host python, no qemu, ~2 s; reads tools/corpus/identity_fixtures/ — one
 # tester session's unit / identity-only / identity + one setting end states, pinned by `selftest --live --write-fixtures`): a
 # mutant SETTING must change the count, and every scorer mutant must move the score
@@ -173,7 +175,7 @@ $(BM)/lib_test: tests/lib_test.c $(BM)/libng.a $(HDRS)
 # #512 (2026-10-01): the suite in TWO halves —
 #   test-behaviour  every test of the code itself (gate 2iz: every bless needs it; bless.sh runs it when its inputs changed)
 #   test-mutants    the MUTATION runs, which test the TESTS (each mutant must be caught): ~72 % of the suite's CPU; the tester
-#                   release needs them (make_overlay_zip.sh runs them when no stamp matches), a bless only reports them.
+#                   release needs them — bless.sh runs them since W1172 (suite omci-utils-ng-mutants) and 2iz requires them.
 # `make test` = both. STAMPS (W912, 2026-10-25): tools/suite_stamp.py runs each GOAL of these two lists under strace and stamps it
 # for the inputs it read (its make closure's files + its traced reads), so `suite_stamp.py --suite omci-utils-ng run` re-runs only
 # the goals whose inputs changed; a plain `make test` runs everything and stamps nothing. EVERY test target is in one of the two
@@ -186,7 +188,7 @@ ORPHAN_MUTANT_TESTS := test-common-envguard-mutate test-config_onu-mutate test-c
                    test-sfp_i2c-handover-mutate test-sfp_i2c-stopflush-mutate test-sfp_i2c-authmode-mutate test-sfp_i2c-spawn-mutate \
                    test-proc-host-mutate \
                    test-sfp_i2c-procenable-mutate test-sfp_i2c-rdmap-mutate test-sfp_i2c-thrjson-mutate test-sfp_i2c-thrrestore-mutate \
-                   test-sfp_i2c-wp-mutate
+                   test-sfp_i2c-wp-mutate test-ident-matrix-mutants
 MUTANT_TESTS    := test-assist-mutants test-status-mutants test-config_onu-uboot-mutate \
                    test-slot_inspect-mutants test-omci_ngd-mutants test-qos_hw-mutants test-mib-mutants \
                    test-uboot_inspect-mutants test-vlan_hw-mutants test-qos_prov-mutants test-slog-mutants \
@@ -194,11 +196,17 @@ MUTANT_TESTS    := test-assist-mutants test-status-mutants test-config_onu-uboot
                    test-monitor-sbx-mutants test-pol-det-mutants test-trace-mutants \
                    test-unit_env-mutants test-agent-mutants \
                    test-flash_test-mutants test-slot_verify-mutants test-omcid-fallback-mutants test-omcid-record-mutants test-omcid-envopen-mutants test-flash_map-mutants \
-                   test-config_onu-keys-mutants test-omcid-persona-mutants test-omcid-accept-mutants test-omcid-mode-mutants \
+                   test-config_onu-keys-mutants test-omcid-persona-mutants test-omcid-accept-mutants test-omcid-mode-mutants test-omcid-asked-mutants \
+                   test-config_onu-credchange-mutants test-config_onu-migrate-mutants test-config_onu-boot-mutants \
+                   test-config_onu-boot-estop-mutants test-mgmt_probe-mutants test-profile-mutants \
                    $(ORPHAN_MUTANT_TESTS)
 # W912: behaviour checks that ran in no suite — the omcid encoder's proof (2 s), omci_trace --assist == diagnose.uc (~40 s), the
 # identity matrix against r657 (~45 s), the vendor-CLI exec diff (#589's onu / otop / gtop applets vs the vendor ELFs, ~6 min)
-ORPHAN_BEHAVIOUR_TESTS := test-omcid-xdiff-encode test-trace-assist test-ident-matrix test-vendor-exec-diff
+# W1168: the vendor-CLI exec diff as one goal per TOOL (test-vendor-exec-diff-<tool>; test-vendor-exec-diff is their aggregate) so
+# make runs the tools side by side: one goal ran them one after another (~11 min, the suite's third-longest row)
+VEXD_TOOLS  := $(sort $(basename $(notdir $(filter-out tools/vendor_exec_diff/cases/_%,$(wildcard tools/vendor_exec_diff/cases/*.py)))))
+VEXD_SHARDS := $(addprefix test-vendor-exec-diff-,$(VEXD_TOOLS))
+ORPHAN_BEHAVIOUR_TESTS := test-omcid-xdiff-encode test-trace-assist test-ident-matrix $(VEXD_SHARDS)
 BEHAVIOUR_TESTS := $(filter-out $(MUTANT_TESTS) test-omci_ngd test-qos_hw test-vlan_hw,check test-host test-mips test-lib-regress \
                    $(TOOL_TESTS)) $(NGD_BEHAVIOUR_TESTS) $(QH_BEHAVIOUR_TESTS) $(VH_BEHAVIOUR_TESTS) $(ORPHAN_BEHAVIOUR_TESTS)
 .PHONY: test-behaviour test-mutants
@@ -319,10 +327,18 @@ test-slog-mutants: $(BM)/libng.a | $(SCRATCH)
 #      The harness itself is now the CORE + per-tool cases/ modules (tools/vendor_exec_diff/cases/*.py); the prerequisite
 #      binaries and the --our-* flags are NOT listed here — each src/<tool>/tool.mk appends them to VEXD_BINS / VEXD_ARGS
 #      (so a new tool's binaries build without a central edit here), exactly as each cases/<tool>.py declares its OUR_BINS.
-.PHONY: test-vendor-exec-diff
-test-vendor-exec-diff: $(VEXD_BINS)
-	python3 tools/vendor_exec_diff/vendor_exec_diff.py --stock2 $(BIG)/unpacked/stock2/rootfs --cc $(CC) --readelf $(READELF) \
-	        $(VEXD_ARGS)
+#      W1168: one goal per tool (VEXD_TOOLS = every cases/*.py not starting with `_`, the harness's own discovery rule), each
+#      the scoped run test-vexd-only makes (its tool's binaries, VEXD_ONLY_LOAD + --only): a new cases/<tool>.py gets its goal
+#      with no edit here. test-vendor-exec-diff is their aggregate (no recipe; the full harness run in one process is
+#      `python3 tools/vendor_exec_diff/vendor_exec_diff.py … $(VEXD_ARGS)` by hand).
+.PHONY: test-vendor-exec-diff $(VEXD_SHARDS)
+test-vendor-exec-diff: $(VEXD_SHARDS)
+define VEXD_SHARD_RULE
+test-vendor-exec-diff-$(1): $$(filter $(BM)/$(1)%,$(VEXD_BINS))
+	VEXD_ONLY_LOAD=$(1) python3 tools/vendor_exec_diff/vendor_exec_diff.py \
+	        --stock2 $(BIG)/unpacked/stock2/rootfs --cc $(CC) --readelf $(READELF) --only $(1) $(VEXD_ARGS)
+endef
+$(foreach t,$(VEXD_TOOLS),$(eval $(call VEXD_SHARD_RULE,$(t))))
 
 # ---- #589 PARALLEL/ISOLATED per-tool run (cases/README.md "Parallel/isolated runs"). A port agent working on ONE tool
 #      in a shared tree runs `make test-vexd-only TOOL=<onu|otop|gtop|...>`: the prerequisite is filtered to JUST that
@@ -344,6 +360,9 @@ check: check-gen check-test-payloads check-syscall-lint check-spdx check-test-ta
 .PHONY: check-test-targets
 check-test-targets:
 	python3 tools/suite_stamp.py targets
+	@# W1166: a mutation run is a test of a test — it gates the tester release (MUTANT_TESTS, the zip), never the bless's behaviour
+	@# suite: five such rows had drifted into TOOL_TESTS and were 60 % of the behaviour suite's CPU (2026-11-08)
+	@m='$(filter %-mutants %-mutate,$(BEHAVIOUR_TESTS))'; [ -z "$$m" ] || { echo "check-test-targets: mutation rows in the behaviour suite (add them to MUTANT_TESTS): $$m" >&2; exit 1; }
 
 # no test input may be a command that hurts the HOST if a mutant hands it to a shell (2026-10-14: fh_rpc's "all; reboot"
 # rebooted the laptop through qemu's host-path fallback) — tools/test_payload_check.py

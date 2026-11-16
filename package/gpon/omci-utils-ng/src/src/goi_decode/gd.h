@@ -98,6 +98,9 @@ struct gd_in {
 	s32 rx_err;
 	bool normaliser;                            /* this rootfs's bring-up (gpon / an older optic.sh) runs `omng goi_normalise --bind` before
 	                                               config_apply (TASKS #544, W645): the document models its copy */
+	bool no_legacy_tref;                        /* W1178: the board's optic CLI has no legacy V0K_Tref 1255 + Tscal_ref rewrite (the
+	                                               G-010S-A, src/common/omng_board.h goi_legacy_tref false): a calibration
+	                                               without measurement.V0K_Tref keeps goi_defaults' value and its own Tscal_ref */
 };
 
 /* ---- the P0/P1 normaliser (`omng goi_normalise`, TASKS #544; port_scoping/a4_specs/W645_goi_p0p1_normalise.md) ----

@@ -185,10 +185,6 @@ struct ngd_ev_daemon {
 	u64 wake_max_at_ms;                /* CLOCK_MONOTONIC ms the longest one began */
 	const char *wake_max_phase;        /* its longest part (a static name; NULL before any wake-up) */
 	u32 wake_max_phase_ms;
-	/* the children's starts: none since TASKS #672 (the engine tick was the last child; the v1 keys stay at 0 / false) */
-	u32 spawns, spawn_last_ms, spawn_max_ms;
-	bool spawn_worker;                 /* they run on the spawn worker thread (false: inline, the loop blocked) */
-	u32 child_nice;                    /* r626 (W713 P4): the nice value the last child started with (10; 0 = it could not be set) */
 };
 
 struct ngd_ev {

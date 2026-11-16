@@ -8,7 +8,8 @@
  * 1-s rule decided every recorded session); after a MIB rebuild the same way (the OLT provisions again); at once on intent_set
  * (the start, every reload). Never on a timer of its own: the tick only looks at three counters and the clock. In process,
  * no driver read — with ONE exception, TASKS #727 (W1136): every SVC_MC_READ_MS the tick reads each multicast service's
- * bridge-port totals (one ioctl per such service; nothing is cleared) for `services[].traffic`, below.
+ * bridge-port totals (one ioctl per such service; nothing is cleared) for `services[].traffic`, below — and (W1180, TASKS #754)
+ * each placed-nowhere service's GEM-port totals (one ioctl per GEM port) for the same member.
  * The intent's grammar is vi_core.c's (the recipe's uvlan_set / vt_group / vt_row / ip_host_port), as its parse below.
  */
 #include "omcid_svc.h"
@@ -20,6 +21,7 @@
 #include "omcid_untag.h"
 #include "omcid_pm.h"      /* TASKS #727: the bridge-port totals */
 #include "omcid_mcc.h"     /* TASKS #727: the channels the multicast core holds */
+#include "omcid_tv.h"      /* TASKS #750: the TV channels among its groups (omcid_tv_channels) */
 #include "omcid_mcast.h"   /* the owner multicast VLAN (omci_mcast_owner_vlan_set) */
 #include "../common/omng_status.h"
 #include "sysglue/omcid_rb.h"
@@ -59,6 +61,26 @@ static struct svc_mc_ev g_mc[SVC_MC_MAX];
 static bool g_mc_has_gen, g_mc_read;
 static u32 g_mc_gen, g_mc_last_read, g_mc_last_write;
 static u32 g_mc_wchan;   /* the channels the last written document showed */
+/* W1180 (TASKS #754): the evidence for a UNICAST service the module could NOT place — `absent_uni` (its bridge serves only UNIs
+ * this module does not have) and `delivered` no. anime4000's r679 ISP line (tester_logs/2026-11-08_r679_anime4000_isp, tick 600):
+ * the OLT built a VEIP set (bp 0xe102 / 0xe103 / 0xe104, VLANs 500 / 400 / 209 on GEMs 264 / 283 / 285) AND an Ethernet-UNI-1
+ * set (bp 0x1102 / 0x1103, VLANs 500 / 209 on GEMs 263 / 284); the module runs the VEIP one, and over 51 min GEMs 263 and 284
+ * carried 0 frames both ways (gpegtcg) while GEM 264 carried 17.7 M down / 29.5 M up. Whether such a service costs anything is
+ * the assistant's call (diagnose.uc absent_dup: its VLANs carried by a delivered service AND no frame on its GEM ports); this
+ * counts the frames: `traffic` = the frames its GEM ports received (`arrived`, from the OLT) and sent (`sent`), summed, since
+ * the first read of this MIB generation (the totals outlive a MIB reset, and an index may have served another GEM port before);
+ * SEEN on the first frame either way, latched for the generation — a real loss is never hidden. A GEM port with no driver index
+ * or a refused read leaves the service UNKNOWN (never "nothing seen"). */
+struct svc_un_ev {
+	bool used, based, ok, seen;
+	u16 me47;
+	u64 base_rx, base_tx, rx, tx;
+	u64 wrx, wtx;            /* what the last written document showed */
+	u32 since_s, checked_s;
+};
+static struct svc_un_ev g_un[SVC_MC_MAX];
+static bool g_un_has_gen, g_un_read;
+static u32 g_un_gen, g_un_last_read, g_un_last_write;
 
 static struct omcid_intent g_intent;   /* the intent in force (the last omcid_svc_intent_set) */
 static u32 g_frames, g_seen;            /* the OLT's frames msg_handle counted / the count the tick last saw */
@@ -322,13 +344,14 @@ static void igmp_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *
 	rb->table_close(rb->u);
 }
 
-/* TASKS #727 (W1136): the router's channels the multicast core holds now (joined, not aged out), over its LAN ports */
+/* TASKS #727 (W1136): the router's channels the multicast core holds now (joined, not aged out), over its LAN ports.
+ * TASKS #750 (Laz, sudo — r678): only its TV CHANNELS (omcid_tv_not_tv: not link-local, not a protocol's group, inside the
+ * OLT's channel list when it gave one) — the router's own ff02::2 / ff02::16 / SSDP joins were counted, and mc.tv warned "the
+ * module holds 6 channels for the router, yet none passes" before any channel was asked for */
+static struct mib *g_mc_mib;   /* the MIB the last init / tick saw (the document is written from a tick or a ubus call) */
 static u32 mc_channels(void)
 {
-	u32 n = 0;
-	for (u8 p = 0; p < OMCID_MCC_PORTS; p++)
-		n += omci_mcc_port_groups(p);
-	return n;
+	return omcid_tv_channels(g_mc_mib);
 }
 
 static struct svc_mc_ev *mc_ev_find(u16 me47)
@@ -345,11 +368,57 @@ static bool mc_counted(const struct omcid_pl_svc *s)
 	return s->mc && !s->unbridged && !s->video;
 }
 
-/* `traffic` (STATUS_SCHEMA §39): multicast only, null otherwise */
+/* W1180: a service `traffic` counts on its GEM ports — unicast, placed nowhere (absent_uni, not delivered), with GEM ports */
+static bool un_counted(const struct omcid_pl_svc *s)
+{
+	return !s->mc && !s->video && !s->unbridged && s->absent_uni && s->ngem > 0 && s->role && !strcmp(s->role, "unicast") &&
+	       s->delivered && !strcmp(s->delivered, "no");
+}
+
+static struct svc_un_ev *un_ev_find(u16 me47)
+{
+	for (u32 i = 0; i < SVC_MC_MAX; i++)
+		if (g_un[i].used && g_un[i].me47 == me47)
+			return &g_un[i];
+	return NULL;
+}
+
+/* W1180: `traffic` of a service placed nowhere — the frames on its GEM ports (forwarded / channels: null, a multicast count) */
+static void un_traffic_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *s)
+{
+	const struct svc_un_ev *e = (g_un_has_gen && g_un_gen == omcid_place_map()->mib_gen) ? un_ev_find(s->me47) : NULL;
+	rb->table_open(rb->u, "traffic");
+	rb->str(rb->u, "state", (e && e->seen) ? "seen" : (e && e->ok) ? "not_seen" : "unknown");
+	if (e && e->ok)
+		rb->null(rb->u, "reason");
+	else
+		rb->str(rb->u, "reason", e ? "read_failed" : "not_read");
+	rb->null(rb->u, "forwarded");
+	if (e && e->based) {
+		rb->u64(rb->u, "arrived", e->rx);
+		rb->u64(rb->u, "sent", e->tx);
+		rb->u32(rb->u, "since_s", e->since_s);
+		rb->u32(rb->u, "checked_s", e->checked_s);
+	} else {
+		rb->null(rb->u, "arrived");
+		rb->null(rb->u, "sent");
+		rb->null(rb->u, "since_s");
+		rb->null(rb->u, "checked_s");
+	}
+	rb->null(rb->u, "channels");
+	rb->table_close(rb->u);
+}
+
+/* `traffic` (STATUS_SCHEMA §39): a multicast service's frames toward the router (TASKS #727) and a unicast service's placed
+ * nowhere, on its GEM ports (W1180); null otherwise */
 static void traffic_json(const struct omcid_rb_ops *rb, const struct omcid_pl_svc *s)
 {
 	const struct svc_mc_ev *e = (mc_counted(s) && g_mc_has_gen && g_mc_gen == omcid_place_map()->mib_gen) ? mc_ev_find(s->me47)
 										     : NULL;   /* (an older generation's: not this map's) */
+	if (un_counted(s)) {
+		un_traffic_json(rb, s);
+		return;
+	}
 	if (!s->mc) {
 		rb->null(rb->u, "traffic");
 		return;
@@ -363,11 +432,15 @@ static void traffic_json(const struct omcid_rb_ops *rb, const struct omcid_pl_sv
 	if (e && e->based) {
 		rb->u64(rb->u, "forwarded", e->fwd);
 		rb->u64(rb->u, "arrived", e->arr);
-		rb->u32(rb->u, "since_s", e->since_s);
-		rb->u32(rb->u, "checked_s", e->checked_s);
 	} else {
 		rb->null(rb->u, "forwarded");
 		rb->null(rb->u, "arrived");
+	}
+	rb->null(rb->u, "sent");   /* W1180: one shape with the placed-nowhere kind (a bridge-port count has no upstream side) */
+	if (e && e->based) {
+		rb->u32(rb->u, "since_s", e->since_s);
+		rb->u32(rb->u, "checked_s", e->checked_s);
+	} else {
 		rb->null(rb->u, "since_s");
 		rb->null(rb->u, "checked_s");
 	}
@@ -679,7 +752,23 @@ static void map_json(const struct omcid_rb_ops *rb)
 		rb->null(rb->u, "mgmt_why");
 		rb->null(rb->u, "mgmt_reason");
 	}
-	/* W1010: what of the three option texts was not used (a refused text, a 17th translation pair) */
+	/* TASKS #740 (W1160): the owner's TV delivery (gpon.onu.mc_vlan) — ONLY while the option is set (absent otherwise: an unset
+	 * choice leaves every earlier document as it was) */
+	if (m->compiled && m->intent.has_mc) {
+		rb->table_open(rb->u, "tv");
+		if (m->intent.mc_untag)
+			rb->str(rb->u, "router_vid", "untagged");
+		else
+			rb->u32(rb->u, "router_vid", m->intent.mc_vid);
+		rb->boolean(rb->u, "placed", m->tv_placed);
+		if (m->tv_placed)
+			vid_json(rb, "join_vid", m->tv_join);
+		else
+			rb->null(rb->u, "join_vid");
+		local_st_json(rb, &m->tv_st);
+		rb->table_close(rb->u);
+	}
+	/* W1010: what of the option texts was not used (a refused text, a 17th translation pair) */
 	rb->array_open(rb->u, "refused");
 	for (u32 i = 0; m->compiled && i < m->intent.n_ref && i < OMCID_INTENT_REF_MAX; i++) {
 		rb->table_open(rb->u, NULL);
@@ -896,11 +985,97 @@ static bool mc_poll(struct omci_ctx *ctx, u32 now_ms)
 	return true;
 }
 
+/* W1180 (TASKS #754): read each placed-nowhere service's GEM-port totals (every SVC_MC_READ_MS; the first read of a MIB
+ * generation at once, so the baseline is the compile's) -> true when the document must be written again: a state at once, the
+ * counts at most once a minute. A new generation starts every service over; a service no longer counted is forgotten; a total
+ * that went DOWN (a GEM port made again) is a new baseline, SEEN stays. Every GEM port must read: one that fails leaves the
+ * service UNKNOWN (read_failed), never a partial sum */
+static bool un_poll(struct omci_ctx *ctx, u32 now_ms)
+{
+	const struct omcid_pl_map *m = omcid_place_map();
+	bool state_moved = false, shown_moved = false;
+	if (!m->compiled)
+		return false;
+	if (!g_un_has_gen || g_un_gen != m->mib_gen) {
+		memset(g_un, 0, sizeof g_un);
+		g_un_has_gen = true;
+		g_un_gen = m->mib_gen;
+		g_un_read = false;
+	}
+	if (g_un_read && (u32)(now_ms - g_un_last_read) < SVC_MC_READ_MS)
+		return false;
+	for (u32 i = 0; i < SVC_MC_MAX; i++) {   /* forget a service the map no longer counts */
+		bool in = false;
+		for (u32 k = 0; g_un[i].used && k < m->nsvc && !in; k++)
+			in = un_counted(&m->svc[k]) && m->svc[k].me47 == g_un[i].me47;
+		if (g_un[i].used && !in)
+			memset(&g_un[i], 0, sizeof g_un[i]);
+	}
+	g_un_read = true;
+	g_un_last_read = now_ms;
+	for (u32 k = 0; k < m->nsvc; k++) {
+		const struct omcid_pl_svc *s = &m->svc[k];
+		struct svc_un_ev *e;
+		u64 rx = 0, tx = 0;
+		bool ok = true, was_ok, was_seen;
+		if (!un_counted(s))
+			continue;
+		e = un_ev_find(s->me47);
+		for (u32 i = 0; !e && i < SVC_MC_MAX; i++)
+			if (!g_un[i].used) {
+				e = &g_un[i];
+				e->used = true;
+				e->me47 = s->me47;
+				state_moved = true;   /* (not_read -> what the first read found, a refusal included) */
+			}
+		if (!e)
+			continue;   /* (more services than the map holds: cannot happen, SVC_MC_MAX = OMCID_PL_SVC_MAX) */
+		for (u8 g = 0; ok && g < s->ngem; g++) {
+			u32 gpix = 0;
+			u64 r = 0, t = 0;
+			ok = omci_pm_gemctp_gpix(ctx, s->gem[g].ctp, &gpix) == 0 && omci_api_gem_frames_total_get(ctx, gpix, &r, &t) == 0;
+			rx += r;
+			tx += t;
+		}
+		was_ok = e->ok;
+		was_seen = e->seen;
+		e->ok = ok;
+		if (ok) {
+			if (!e->based || rx < e->base_rx || tx < e->base_tx) {
+				e->base_rx = rx;
+				e->base_tx = tx;
+				if (!e->based)
+					e->since_s = omcid_oltreq_mono();
+				e->based = true;
+			}
+			e->rx = rx - e->base_rx;
+			e->tx = tx - e->base_tx;
+			e->checked_s = omcid_oltreq_mono();
+			if (e->rx || e->tx)
+				e->seen = true;
+		}
+		state_moved |= was_ok != e->ok || was_seen != e->seen;
+	}
+	for (u32 i = 0; i < SVC_MC_MAX; i++)
+		shown_moved |= g_un[i].used && (g_un[i].rx != g_un[i].wrx || g_un[i].tx != g_un[i].wtx);
+	if (!state_moved && (!shown_moved || (u32)(now_ms - g_un_last_write) < SVC_MC_WRITE_MS))
+		return false;
+	for (u32 i = 0; i < SVC_MC_MAX; i++) {
+		g_un[i].wrx = g_un[i].rx;
+		g_un[i].wtx = g_un[i].tx;
+	}
+	g_un_last_write = now_ms;
+	return true;
+}
+
 void omcid_svc_init(struct omci_ctx *ctx)
 {
 	memset(g_mc, 0, sizeof g_mc);
 	g_mc_has_gen = g_mc_read = false;
 	g_mc_gen = g_mc_last_read = g_mc_last_write = g_mc_wchan = 0;
+	memset(g_un, 0, sizeof g_un);
+	g_un_has_gen = g_un_read = false;
+	g_un_gen = g_un_last_read = g_un_last_write = 0;
 	memset(&g_intent, 0, sizeof g_intent);
 	g_started = false;
 	g_check_since_s = 0;
@@ -913,6 +1088,7 @@ void omcid_svc_init(struct omci_ctx *ctx)
 	g_dirty = false;
 	g_has_gen = ctx && ctx->mib;
 	g_gen = g_has_gen ? ctx->mib->gen : 0;
+	g_mc_mib = ctx ? ctx->mib : NULL;
 }
 
 void omcid_svc_olt_frame(u16 cls, u8 action)
@@ -930,6 +1106,7 @@ void omcid_svc_tick(struct omci_ctx *ctx, u32 now_ms)
 {
 	if (!ctx || !ctx->mib)
 		return;
+	g_mc_mib = ctx->mib;
 	if (!g_has_gen || ctx->mib->gen != g_gen) {   /* the MIB was rebuilt: nothing of the overlay is left; compile again */
 		g_has_gen = true;
 		g_gen = ctx->mib->gen;
@@ -950,8 +1127,9 @@ void omcid_svc_tick(struct omci_ctx *ctx, u32 now_ms)
 	/* W1090: the router-frame observer's timers (omcid_untag.h): its published state moved -> the document again */
 	if ((omcid_ut_tick(ctx, now_ms) & 2u) && !g_dirty)
 		doc_write();
-	/* TASKS #727 (W1136): the multicast services' frames (not while a compile is due: the map is about to change) */
-	if (!g_dirty && mc_poll(ctx, now_ms))
+	/* TASKS #727 (W1136): the multicast services' frames (not while a compile is due: the map is about to change); W1180: and
+	 * the frames on the GEM ports of the services placed nowhere (both polls run: `|`, not `||`) */
+	if (!g_dirty && (mc_poll(ctx, now_ms) | un_poll(ctx, now_ms)))
 		doc_write();
 	if (!g_dirty || ((u32)(now_ms - g_quiet_since) < SVC_QUIET_MS && (u32)(now_ms - g_write_since) < SVC_READS_MS))
 		return;

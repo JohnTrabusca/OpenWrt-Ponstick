@@ -26,6 +26,13 @@ one of the uci-checked configurations byte-identical; /etc/omci-ng/rules.d gone 
 check — the script's RENAMES block is exactly EXPECTED_RENAMES (each new name cited to mod_onu's CLI help) and lists no goi key,
 no U-Boot env name and not gpon.onu.nSerial; its RETIRED block (W1133) is exactly EXPECTED_RETIRED, with no env name, no goi key,
 no renamed name and no credential among them.
+W1189 (the identity redesign, the user 2026-11-10): t_mod_omcid_* — the retired switch gpon.onu.mod_omcid (a version stored
+while it was set and not '1' deleted with it, one line each; a version with the switch on, or with no switch, kept);
+t_agent_files — /etc/omci-ng/persona_overlay.json and agent_answers.json removed, one line each; t_uni_* — row 8, ONCE per unit:
+a stored gpon.onu.uni_type 'pptp' deleted and the row recorded in /etc/omci-ng/gpon_config_migrate.once (ONCE below), never
+again once recorded (the owner's later 'pptp' is kept), 'veip' kept. Every table case: F expects the once file as the one new
+file, holding exactly the rows that ran; L also checks that no credential value of the case's configuration (the GPON serial,
+the PLOAM password, the LOID pair) is in the log.
 LEFTOVERS (W1133): t_leftovers* — an /etc tree holding everything an image from r600 to r677 (or stock2 / another firmware a
 tester kept) left that this image does not read: every RETIRED option, the sfp_pins tx_fault / mod_def sections, /etc/config/
 omci_rules and omci, /etc/omci-ng/rules.d (README + rule files, the assistant's 60-assistant-*.rules among them),
@@ -43,14 +50,15 @@ src/common/test/say_test.py; these prove THIS script reaches the helper's rule) 
 not re-run for them).
 Exit: 0 pass · 1 a check failed · 2 BROKEN PROBE (no rootfs / uci / busybox, no image box, the box did not run, a mutant needle
 not exactly once, an empty corpus) · 3 usage.
+Every case (and every mutant's case) runs in tools/test_slots.py's machine-wide pool (W1168); OMNG_TEST_SLOTS=1 = the serial reference.
 LIMITATIONS: emulation — logger and fw_printenv are stubs (the real fw_printenv reads the U-Boot env through /etc/fw_env.config;
 the stub models only its `-n NAME` answer and exit code); the boot readers' constant (config_onu co_pure.h
 CO_PW_VENDOR_DEFAULT_WORDS) is proven by their own tests (cb_box_test cfg_bad, omcid_test, cc_test), not here. Synthetic values only.
 """
 import argparse, os, re, shutil, stat, subprocess, sys, tempfile
-from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools"))
 import image_box  # noqa: E402  (W929: THE image box)
+import test_slots  # noqa: E402  (W1168: every case — the mutants' too — in the machine-wide case pool)
 
 DEFAULT = "0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30"
 OTHER = "0x51 0x58 0x43 0x41 0x4e 0x41 0x52 0x59 0x37 0x37"           # "QXCANARY77": a canary, never in a log
@@ -141,8 +149,9 @@ def build_box(rootfs, d, say_text):
             else:
                 shutil.copy2(p, os.path.join(d, "lib", f))
     shutil.copy2(os.path.join(rootfs, "bin/busybox"), os.path.join(d, "bin/busybox"))
-    # chmod: row 6's root-only mode (W1038; the image has /bin/chmod); rmdir: row 7's emptied rules.d (W1133; /bin/rmdir)
-    for a in ("sh", "grep", "tr", "cat", "echo", "rm", "chmod", "rmdir"):
+    # chmod: row 6's root-only mode (W1038; the image has /bin/chmod); rmdir: row 7's emptied rules.d (W1133; /bin/rmdir);
+    # mkdir: row 8's record directory (W1189; /bin/mkdir)
+    for a in ("sh", "grep", "tr", "cat", "echo", "rm", "chmod", "rmdir", "mkdir"):
         os.symlink("busybox", os.path.join(d, "bin", a))
     shutil.copy2(os.path.join(rootfs, "sbin/uci"), os.path.join(d, "sbin/uci"))
     with open(os.path.join(d, "usr/bin/logger"), "w") as f:
@@ -293,7 +302,7 @@ RETIRED_GPON = ["gtc.nDyingGaspEnable", "gtc.nDyingGaspHyst", "gtc.nDyingGaspMsg
                 "onu.mib_customized", "onu.override_commit", "onu.omcidrestart", "onu.totalomcidtry", "onu.mod_omcc",
                 "onu.iopmask", "onu.igmp_version", "onu.mtvlan", "onu.forceuvlan",
                 "onu.forceme309", "onu.forcemerule", "onu.ds_split", "onu.lan_mode", "onu.mock_mibs", "onu.olt_vendor",
-                "onu.engine", "onu.engine_auto"]
+                "onu.engine", "onu.engine_auto", "onu.mod_omcid"]
 RETIRED_EEPROM = ["vendor_name", "vendor_partno", "vendor_rev", "vendor_oui", "serial_no", "datecode", "addr_eeprom_0",
                   "addr_eeprom_1"]
 RETIRED_PONWATCH = ["slow_off_applied"]
@@ -317,6 +326,13 @@ LOG_MCAST_SET = "Removed the settings gpon.onu.mvlan / mvlansource of an older f
 LOG_MCAST_NONE = ("Removed the settings gpon.onu.mvlan / mvlansource of an older firmware: they held no multicast VLAN this "
                   "firmware can use.")
 LOG_OLTDBG = "olt_remote_debug '1' removed: an OLT's remote-debug command (ME 158) is never run now"
+# W1189: row 1's versions held off by the switch, row 8's default port type, the record of the rows that run once
+LOG_VERSION = "Removed the setting gpon.onu.%s: it was stored while its switch was off, so the OLT never received it"
+LOG_PPTP = "Removed the setting gpon.onu.uni_type 'pptp': it is the default, the same as no setting."
+ONCE = "omci-ng/gpon_config_migrate.once"
+ONCE_ROWS = ("uni_type_default",)
+# the credential options whose values never reach a log line (D12)
+CRED_OPTS = ("nSerial", "ploam_password", "omci_loid", "omci_lpwd", "nPassword")
 SHOW_SH = "".join("echo '@@ %s'; uci -q show %s; " % (c, c) for c in CONFIGS)
 
 
@@ -414,16 +430,18 @@ def show_box(d):
     return parse_show(p.stdout)
 
 
-def T(name, configs, edits=None, logs=(), absent_logs=(), noop=False, env=None, logd=True, etc=None, gone=()):
+def T(name, configs, edits=None, logs=(), absent_logs=(), noop=False, env=None, logd=True, etc=None, gone=(), once=None):
     """a table case: configs {name: file text}; edits = the EXPECTED change of the uci view, by hand — {key: raw value} sets
     (None deletes), plus "@ren": [(config, section, old, new)] moves (the value under the new name), plus "@pins": the names of
     the sfp_pins sections EXPECTED gone (the view re-numbered). logd False (W1023): no /dev/log socket — the uci-defaults run at
     S10, before logd (S12): the log lines must reach the KERNEL log instead.
     etc (W1133): {path under /etc: bytes} — more files of the box's /etc; gone: the paths under /etc (files, or a directory with a
     trailing /) the run must REMOVE — every other path stays, and every file that is not a uci-checked configuration (CONFIGS)
-    stays byte-identical (F)"""
+    stays byte-identical (F)
+    once (W1189): the rows of ONCE_ROWS the case expects the record to hold after the run (default: all of them — every case
+    starts without a record unless etc holds one)"""
     return dict(kind="table", name=name, configs=configs, edits=edits or {}, logs=logs, absent_logs=absent_logs, noop=noop,
-                env=env, logd=logd, etc=etc or {}, gone=tuple(gone))
+                env=env, logd=logd, etc=etc or {}, gone=tuple(gone), once=ONCE_ROWS if once is None else tuple(once))
 
 
 def apply_edits(view, edits):
@@ -607,6 +625,68 @@ def table_cases():
                absent_logs=("omci_iop_mask",), gone=("config/omci_rules",)))
     L += mcast_cases()
     L += leftover_cases()
+    L += identity_cases()
+    return L
+
+
+# ---------------------------------------------------------------- W1189: the identity redesign's rows (the user, 2026-11-10)
+# a configuration carrying every credential (canaries: none of them may reach a log line) beside the rows under test
+CANARY_ONU = ("\toption nSerial 'QXCA00C0FFEE'\n\toption ploam_password 'QXCANARY99'\n\toption omci_loid 'qxloid-canary'\n"
+              "\toption omci_lpwd 'qxlpwd-can'\n")
+
+
+def onu_with(text):
+    """today's configuration (post_d3) with these onu option lines and the canaries"""
+    return post_d3(PRE_GPON).replace("config gpon 'onu'\n", "config gpon 'onu'\n" + CANARY_ONU + text)
+
+
+def identity_cases():
+    L = []
+    sw = LOG_REMOVED % "gpon.onu.mod_omcid"
+    v1, v2 = LOG_VERSION % "omcid_version", LOG_VERSION % "omcid_version2"
+    # row 1: the switch off ('0') -> both versions were never sent: deleted with it, one line each
+    L.append(T("t_mod_omcid_off", {"gpon": onu_with("\toption mod_omcid '0'\n\toption omcid_version 'V5R019C10S125'\n"
+                                                     "\toption omcid_version2 'V5R019C10S100'\n")},
+               {"gpon.onu.mod_omcid": None, "gpon.onu.omcid_version": None, "gpon.onu.omcid_version2": None},
+               logs=(sw, v1, v2), absent_logs=("V5R019",)))
+    # the switch on: the versions were sent and stay; the switch goes
+    L.append(T("t_mod_omcid_on", {"gpon": onu_with("\toption mod_omcid '1'\n\toption omcid_version 'V5R019C10S125'\n"
+                                                    "\toption omcid_version2 'V5R019C10S100'\n")},
+               {"gpon.onu.mod_omcid": None}, logs=(sw,), absent_logs=(v1, v2)))
+    # any other stored value of the switch is "not 1": its versions go (the old page tested == '1')
+    L.append(T("t_mod_omcid_other", {"gpon": onu_with("\toption mod_omcid 'yes'\n\toption omcid_version2 'W2'\n")},
+               {"gpon.onu.mod_omcid": None, "gpon.onu.omcid_version2": None}, logs=(sw, v2), absent_logs=(v1,)))
+    # no switch stored: a version is this image's own (or the boot's anchor of one typed with the switch on) -> kept, no line
+    L.append(T("t_mod_omcid_absent", {"gpon": onu_with("\toption omcid_version 'V5R019C10S125'\n")}, noop=True,
+               absent_logs=("Removed the",)))
+    # the switch alone
+    L.append(T("t_mod_omcid_off_alone", {"gpon": onu_with("\toption mod_omcid '0'\n")}, {"gpon.onu.mod_omcid": None},
+               logs=(sw,), absent_logs=(v1, v2)))
+    # row 7: what an agent's trials left (the format changed: removed, never converted), one line each; another file stays
+    files = {"omci-ng/persona_overlay.json": b'{"format": 2, "overlay": true, "use": {"device": "fgw6"}}\n',
+             "omci-ng/agent_answers.json": b'{"answers": [{"class": 257, "action": "get", "result": 0}]}\n'}
+    L.append(T("t_agent_files", {"gpon": onu_with("")}, logs=tuple(LOG_FILE % ("/etc/" + k) for k in files),
+               etc=dict(KEEP_ETC, **files), gone=tuple(files)))
+    # row 8, once per unit: the old page's stored default port type goes, the row is recorded
+    L.append(T("t_uni_pptp", {"gpon": onu_with("\toption uni_type 'pptp'\n")}, {"gpon.onu.uni_type": None},
+               logs=(LOG_PPTP,)))
+    L.append(T("t_uni_veip", {"gpon": onu_with("\toption uni_type 'veip'\n")}, noop=True, absent_logs=(LOG_PPTP,)))
+    # recorded already (a later upgrade, or a restore on a unit that ran it): the owner's 'pptp' stays, the record unchanged
+    L.append(T("t_uni_pptp_once_done", {"gpon": onu_with("\toption uni_type 'pptp'\n")}, noop=True, absent_logs=(LOG_PPTP,),
+               etc={ONCE: b"uni_type_default\n"}))
+    # the record holding another word (a row of a later image): this row still runs once, its word appended
+    L.append(T("t_uni_pptp_once_other", {"gpon": onu_with("\toption uni_type 'pptp'\n")}, {"gpon.onu.uni_type": None},
+               logs=(LOG_PPTP,), etc={ONCE: b"zz_later_row\n"}, once=("zz_later_row", "uni_type_default")))
+    # every row of this image's redesign on one old configuration (r680's shape), credentials beside them
+    old = ("\toption uni_type 'pptp'\n\toption mod_omcid '0'\n\toption omcid_version 'V5R1'\n\toption persona 'fgw6'\n"
+           "\toption vendor_id 'PTIN'\n")
+    L.append(T("t_r680_identity", {"gpon": onu_with(old)},
+               {"gpon.onu.uni_type": None, "gpon.onu.mod_omcid": None, "gpon.onu.omcid_version": None},
+               logs=(LOG_PPTP, sw, v1) + tuple(LOG_FILE % ("/etc/" + k) for k in files),
+               etc=dict(KEEP_ETC, **files), gone=tuple(files)))
+    # before logd (S10): the same lines in the kernel log
+    L.append(T("t_uni_pptp_before_logd", {"gpon": onu_with("\toption uni_type 'pptp'\n")}, {"gpon.onu.uni_type": None},
+               logs=(LOG_PPTP,), logd=False))
     return L
 
 
@@ -787,7 +867,12 @@ def one_table(a, case, script_text, tag="", say_text=None):
             extra_gone = sorted(k for k in gone if k in after1_t)
             never_there = sorted(k for k in gone if k not in before_t)
             changed_ = sorted(k for k in before_t if k in after1_t and k not in uci_checked and after1_t[k] != before_t[k])
-            new = sorted(k for k in after1_t if k not in before_t)
+            # W1189: row 8's record — the one file the table may add; it holds exactly the rows the case expects to have run
+            want_once = "".join(w + "\n" for w in case["once"]).encode()
+            changed_ = [k for k in changed_ if k != ONCE]
+            new = sorted(k for k in after1_t if k not in before_t and k not in (ONCE, "omci-ng/"))
+            check(out, "%s F the once record" % n, after1_t.get(ONCE, b"") == want_once,
+                  "%s holds %r, want %r" % (ONCE, after1_t.get(ONCE), want_once))
             check(out, "%s F removed exactly" % n, not (missing or extra_gone or never_there or changed_ or new),
                   "removed but kept-expected %s / expected removed, still there %s / expected but never there %s / "
                   "changed %s / new %s" % (missing, extra_gone, never_there, changed_, new))
@@ -795,6 +880,9 @@ def one_table(a, case, script_text, tag="", say_text=None):
                 check(out, "%s L log %r" % (n, phrase[:40]), phrase in log1, log1[-300:])
             for phrase in case["absent_logs"]:
                 check(out, "%s L no %r" % (n, phrase[:40]), phrase not in log1, log1[-300:])
+            creds = [uq(v) for c in before.values() for k, v in c.items() if k.rsplit(".", 1)[-1] in CRED_OPTS]
+            leaked = [v for v in creds if v and len(v) >= 4 and v.lower() in log1.lower()]
+            check(out, "%s L no credential" % n, not leaked, "the log holds a credential value")
         else:
             for f in corpus_props(before, after):
                 check(out, "%s P %s" % (n, f), False)
@@ -823,6 +911,13 @@ def corpus_props(before, after):
     g.pop("gpon.onu.mod_omci_log_level", None)
     if lvl in ("5", "6", "7"):
         g["gpon.onu.omci_log_level"] = "'0'"
+    # (W1189) a version stored while the software-version switch was set and not '1' goes with it
+    if "gpon.onu.mod_omcid" in g and uq(g["gpon.onu.mod_omcid"]) != "1":
+        g.pop("gpon.onu.omcid_version", None)
+        g.pop("gpon.onu.omcid_version2", None)
+    # step 8 (W1189, once: a corpus box holds no record): the old page's stored default port type
+    if uq(g.get("gpon.onu.uni_type")) == "pptp":
+        g.pop("gpon.onu.uni_type")
     for c, s, o in EXPECTED_RETIRED:
         exp.get(c, {}).pop("%s.%s.%s" % (c, s, o), None)
     # step 7 (W1133): the sfp_pins sections no reader takes
@@ -977,6 +1072,39 @@ MUTANTS += [
     ("W927 no onu section made for the move", "uci -q get gpon.onu >/dev/null || uci -q set gpon.onu=gpon", ":"),
     ("W1025 the helper not sourced (every log line lost)", ". /lib/functions/omng_say.sh\n", "omng_say() { :; }\n"),
 ]
+# W1189: the identity redesign's rows — each must make at least one table case fail
+MUTANTS += [
+    ("W1189 a version kept while its switch was off", 'if has gpon.onu.mod_omcid && [ "$sw" != "1" ]; then', "if false; then"),
+    ("W1189 versions deleted with the switch on", 'if has gpon.onu.mod_omcid && [ "$sw" != "1" ]; then',
+     "if has gpon.onu.mod_omcid; then"),
+    ("W1189 versions deleted with no switch stored", 'if has gpon.onu.mod_omcid && [ "$sw" != "1" ]; then',
+     'if [ "$sw" != "1" ]; then'),
+    ("W1189 a version deleted silently", '\t\t\tomng_say config_onu "Removed the setting gpon.onu.$o: it was stored',
+     '\t\t\t: "Removed the setting gpon.onu.$o: it was stored'),
+    # (EQUIVALENT, not a mutant: the version step's own `changed gpon` — a version is deleted only where the switch is stored,
+    #  and the switch's RETIRED row deletes it in the same run and marks gpon, so the commit happens either way; the line stays
+    #  because every step marks what it changes, the table's rule. Measured: the mutant survived every case, 2026-11-10)
+    ("W1189 the software-version switch kept",
+     "gpon onu mod_omcid the switch of the software version fields; gpon.onu.omcid_version applies without it\n", ""),
+    ("W1189 the persona overlay kept",
+     "/etc/omci-ng/persona_overlay.json the ONT model changes an agent tried, a removed format; such changes are settings of "
+     "the ONU Configuration page now\n", ""),
+    ("W1189 the agent's answer table kept",
+     "/etc/omci-ng/agent_answers.json the fixed answers an agent tried, a removed format; gpon.onu.persona_answer holds such "
+     "answers now\n", ""),
+    ("W1189 a stored pptp kept", 'if [ "$(uci -q get gpon.onu.uni_type)" = "pptp" ]; then', "if false; then"),
+    ("W1189 veip deleted too", 'if [ "$(uci -q get gpon.onu.uni_type)" = "pptp" ]; then',
+     'if [ -n "$(uci -q get gpon.onu.uni_type)" ]; then'),
+    ("W1189 pptp deleted again after the record", "\tonce_done uni_type_default && return 0\n", ""),
+    ("W1189 the record never written", '\techo "$w" >> "$ONCE_FILE"\n', "\t:\n"),
+    ("W1189 the record written at every run", '\tonce_done uni_type_default && return 0\n',
+     '\tonce_done uni_type_default && { ONCE_NEW="$ONCE_NEW uni_type_default"; return 0; }\n'),
+    ("W1189 the row not run", "leftovers\nuni_default\n", "leftovers\n"),
+    ("W1189 a deleted pptp not logged", "\t\tomng_say config_onu \"Removed the setting gpon.onu.uni_type 'pptp'",
+     "\t\t: \"Removed the setting gpon.onu.uni_type 'pptp'"),
+    ("W1189 a credential in the log line", "so the OLT never received it; enter it again to send it.\"",
+     "so the OLT never received it; enter it again to send it. $(uci -q get gpon.onu.ploam_password)\""),
+]
 # W1023 / W1025: the log helper's rule as THIS script meets it (needles of src/common/files/omng_say.sh)
 SAY_MUTANTS = [
     ("W1023 logger before logd (the line lost at S10)", '\tif [ -S "$IPKG_INSTROOT/dev/log" ]; then', "\tif true; then"),
@@ -996,7 +1124,7 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")
-    ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4))
+    ap.add_argument("--jobs", type=int, default=None, help="at most this many cases at once (default: the machine-wide pool's size)")
     ap.add_argument("--corpus-testers", help="W927: tester reports (their BUILD*.scrubbed.txt `uci show`)")
     ap.add_argument("--corpus-configs", action="append", default=[], help="W927: trees holding etc/config/gpon (repeatable)")
     a = ap.parse_args()
@@ -1043,10 +1171,12 @@ def main():
             raise Broken("migrate_test: BROKEN PROBE: the box did not answer (rc %d, %r %r)" %
                          (p.returncode, p.stdout[-200:], p.stderr[-200:]))
 
+        def one_any(c, script_text, tag="", say_text=None):
+            return (one_table if c.get("kind") else one)(a, c, script_text, tag, say_text)
+
         def run_all(script_text, tag="", which=None, say_text=None):
-            with ThreadPoolExecutor(max_workers=a.jobs) as ex:
-                return list(ex.map(lambda c: (one_table if c.get("kind") else one)(a, c, script_text, tag, say_text),
-                                   cs if which is None else which))
+            return test_slots.pmap(lambda c: one_any(c, script_text, tag, say_text), cs if which is None else which,
+                                   jobs=a.jobs, rss_mb=100, label="migrate")
         res = [check_table_static(text)] + run_all(text)
         nfail = 0
         for lines in res:
@@ -1069,12 +1199,20 @@ def main():
         rc = 1 if nfail else 0
         if a.mutants and rc == 0:
             survived = []
-            for label, needle, repl, where in [m + ("script",) for m in MUTANTS] + [m + ("say",) for m in SAY_MUTANTS]:
+            muts = [m + ("script",) for m in MUTANTS] + [m + ("say",) for m in SAY_MUTANTS]
+            for label, needle, repl, where in muts:              # every needle first: a broken one runs nothing
                 src = text if where == "script" else a.say_text
                 if src.count(needle) != 1:
                     raise Broken("migrate_test: BROKEN PROBE: mutant %r: the needle matches %d times" % (label, src.count(needle)))
-                runs = (run_all(text.replace(needle, repl), " [%s]" % label) if where == "script" else
-                        run_all(text, " [%s]" % label, say_text=a.say_text.replace(needle, repl)))
+            # W1168: every (mutant, case) pair in ONE pool run — mutant after mutant, each waiting for its slowest case, held the
+            # row at ~20 min; the verdicts are counted per mutant from the results, in the mutants' order, as before
+            texts = [(" [%s]" % label,) + ((text.replace(needle, repl), None) if where == "script" else
+                                            (text, a.say_text.replace(needle, repl))) for label, needle, repl, where in muts]
+            pairs = [(t, c) for t in texts for c in cs]       # (one mutated text per mutant, shared by its cases)
+            flat = test_slots.pmap(lambda p: one_any(p[1], p[0][1], p[0][0], p[0][2]), pairs, jobs=a.jobs, rss_mb=100,
+                                   label="migrate-mut")
+            for k, (label, _, _, _) in enumerate(muts):
+                runs = flat[k * len(cs):(k + 1) * len(cs)]
                 caught = sum(l.startswith("FAIL ") for lines in runs for l in lines)
                 print("  mutant %-34s %s" % (label, "caught (%d checks)" % caught if caught else "SURVIVED"))
                 if not caught:

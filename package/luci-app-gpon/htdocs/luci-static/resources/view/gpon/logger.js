@@ -40,13 +40,11 @@
  * buttons: actions, not settings.
  */
 
-/* the agent card's backend (TASKS #669): `page` answers even while the API is off; confirm / revert are actions */
+/* the agent card's backend (TASKS #669): omci.agent `page` (gpon.callAgentPage) answers even while the API is off; confirm / revert
+ * are actions — the open trial is gpon.trialBar's (W1234: one drawing of the journal's open experiment) */
 /* TASKS #710: the OMCI recording's downloads (moved from the Connection page: everything that leaves the module is downloaded here) */
 const callTrace = rpc.declare({ object: 'luci.gpon', method: 'trace_get', params: [ 'format', 'last', 'mask' ] });
 const callPcap = rpc.declare({ object: 'luci.gpon', method: 'trace_pcap' });
-const callAgentPage = rpc.declare({ object: 'omci.agent', method: 'page', params: [ 'address', 'last' ] });
-const callAgentConfirm = rpc.declare({ object: 'omci.agent', method: 'confirm', params: [ 'args' ] });
-const callAgentRevert = rpc.declare({ object: 'omci.agent', method: 'revert', params: [ 'args' ] });
 
 /* a rendered LuCI form's checkboxes drawn as the page's switches (gpon.switchCtl's look); the input stays LuCI's, so the footer
  * saves it as before (D39) */
@@ -66,6 +64,17 @@ function selectText(node) {
 	sel.addRange(rg);
 }
 
+/* a Copy button for `text`: the clipboard where the browser allows it (a secure context), else `node`'s text selected */
+function copyButton(text, node, label) {
+	return E('button', { 'class': 'btn gpa-btn cbi-button-action', 'click': function() {
+		const done = function() { gpon.notify(true, _('Copied')); };
+		if (navigator.clipboard && window.isSecureContext)
+			return navigator.clipboard.writeText(text).then(done, function() { selectText(node); });
+		selectText(node);
+		try { if (document.execCommand('copy')) done(); } catch (e) {}
+	} }, [ gpon.icon('copy', 18), label || _('Copy') ]);
+}
+
 /* the page's own layout: the two cards side by side on a wide screen, stacked on a phone; theme colours from the gpa- tokens */
 let loggerStyled = false;
 function injectLoggerStyle() {
@@ -74,7 +83,11 @@ function injectLoggerStyle() {
 	loggerStyled = true;
 	document.head.appendChild(E('style', {}, [ [
 		'.gpl .gpl-steps { margin:1em 0 }',
-		'.gpl .gpl-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(19em, 1fr)); gap:1em; margin:1em 0 }',
+		/* the cards share each row; the Monitoring card with its key and examples takes a row of its own, last (TASKS #765: in the
+		 * four-card row its Home Assistant example scrolled sideways in about 300 px), and the other cards fill the row above */
+		'.gpl .gpl-cards { display:flex; flex-wrap:wrap; gap:1em; margin:1em 0 }',
+		'.gpl .gpl-cards > .gpl-card { flex:1 1 19em; min-width:0 }',
+		'.gpl .gpl-cards > .gpl-card:has(.gpl-mon) { flex-basis:100%; order:1 }',
 		'.gpl .gpl-card .cbi-section, .gpl .gpl-card .cbi-map { margin:0; padding:0; border:0; box-shadow:none; background:none }',
 		'.gpl .gpl-dl { display:flex; flex-wrap:wrap; gap:.5em; margin-top:.6em }',
 		/* a LuCI form field (the consent, the agent switch) laid out like the page's own switches: the control, then its label */
@@ -92,7 +105,11 @@ function injectLoggerStyle() {
 		'.gpl .gpl-prompt { white-space:pre-wrap; word-break:break-word; font-size:.86em; line-height:1.45; padding:.7em .85em; margin:.4em 0 .8em; border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); background:var(--background-color-low, rgba(127,127,127,.08)); max-height:24em; overflow:auto }',
 		'.gpl .gpl-list { margin:.3em 0 .3em 1.2em; padding:0 } .gpl .gpl-list li { margin:.2em 0 }',
 		'.gpl .gpl-privacy { display:flex; align-items:center; gap:.35em; flex-wrap:wrap; margin:.3em 0 .9em }',
-		'.gpl .gpa-details { margin:.8em 0 }'
+		'.gpl .gpa-details { margin:.8em 0 }',
+		/* the monitoring card: label over value (a narrow card), the key broken anywhere rather than past the card's edge */
+		'.gpl .gpl-kv { margin:.45em 0 } .gpl .gpl-kv-l { font-size:.85em; opacity:.75 }',
+		'.gpl .gpl-kv-v { display:flex; flex-wrap:wrap; align-items:center; gap:.5em } .gpl .gpl-kv-v code { word-break:break-all }',
+		'.gpl .gpl-prompt.gpl-nowrap { white-space:pre; word-break:normal; overflow-x:auto }'
 	].join('\n') ]));
 }
 
@@ -155,7 +172,7 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			L.resolveDefault(gpon.callLoggerStatus(), {}),
-			L.resolveDefault(callAgentPage(window.location.hostname, 5), null)
+			L.resolveDefault(gpon.callAgentPage(window.location.hostname, 5), null)
 		]);
 	},
 
@@ -320,13 +337,20 @@ return view.extend({
 	},
 
 	/* ---------------------------------------------------------------- actions */
-	refresh: function() {
+	/* agentNow: ask omci.agent `page` on this call (after an action on the agent card). Otherwise the card is asked every sixth
+	 * call (30 s on the 5 s poll) — each `page` starts three processes on the module — and on every call while a trial is open,
+	 * whose countdown the card shows */
+	refresh: function(agentNow) {
+		this.agentTick = ((this.agentTick || 0) + 1) % 6;
+		const askAgent = agentNow === true || this.agentOpen || this.agentTick === 0;
 		return Promise.all([
 			L.resolveDefault(gpon.callLoggerStatus(), {}),
-			L.resolveDefault(callAgentPage(window.location.hostname, 5), null)
+			askAgent ? L.resolveDefault(gpon.callAgentPage(window.location.hostname, 5), null) : null
 		]).then(L.bind(function(res) {
 			const r = res[0], a = res[1];
 			this.data = r;
+			if (a)
+				this.agentOpen = !!(a.open && a.open.id);
 			dom.content(this.statusNode, gpon.kvTable(this.statusRows(r)));
 			/* never swap the buttons under an action in flight: its spinner would vanish and it could be clicked twice */
 			if (!this.busy) {
@@ -341,6 +365,12 @@ return view.extend({
 			}
 			if (a && !this.busy)
 				dom.content(this.agentNode, this.agentBody(a));
+			/* the monitoring card only when its state or key changed: a poll must not close its examples or drop a selection */
+			const ms = (a && a.monitor) ? [ a.monitor.enabled, a.monitor.ready, a.monitor.token, a.monitor.url ].join() : '';
+			if (a && ms !== this.monSig) {
+				this.monSig = ms;
+				dom.content(this.monitorNode, this.monitorBody(a));
+			}
 		}, this));
 	},
 
@@ -403,7 +433,7 @@ return view.extend({
 			return Promise.resolve();
 		}
 		this.busy = true;
-		ui.showModal(_('Preparing the report'), [ E('p', { 'class': 'spinning' }, [ fresh ? _('Packing the current log…') : _('Reading the archive…') ]) ]);
+		const wait = gpon.dialog({ title: _('Preparing the report'), body: E('p', { 'class': 'spinning' }, [ fresh ? _('Packing the current log…') : _('Reading the archive…') ]) });
 
 		const started = Date.now();
 		let p = Promise.resolve(r0);
@@ -429,9 +459,9 @@ return view.extend({
 				window.setTimeout(function() { URL.revokeObjectURL(url); }, 10000);
 			});
 		}).then(function() {
-			ui.hideModal();
+			wait.close();
 		}).catch(function(err) {
-			ui.hideModal();
+			wait.close();
 			gpon.notify(false, _('The report could not be downloaded: %s').format(err.message || err));
 		}).then(L.bind(function() {
 			this.busy = false;
@@ -554,16 +584,10 @@ return view.extend({
 		   20 s, so the page saw it still running and offered Stop again. While it stops, the button says so and waits */
 		return E('button', { 'class': 'btn gpa-btn cbi-button-negative', 'click': ui.createHandlerFn(this, function() {
 			return new Promise(function(resolve) {
-				ui.showModal(_('Stop the logger?'), [
-					E('p', {}, [ _('It packs the report one last time; no more snapshots are taken until it is started again.') ]),
-					E('div', { 'class': 'right' }, [
-						E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); resolve(); } }, [ _('Cancel') ]), ' ',
-						E('button', { 'class': 'btn cbi-button-negative important', 'click': function() {
-							ui.hideModal();
-							resolve(self.control('stop'));
-						} }, [ _('Stop now') ])
-					])
-				]);
+				gpon.dialog({ title: _('Stop the logger?'), onClose: function() { resolve(); },
+					body: E('p', {}, [ _('It packs the report one last time; no more snapshots are taken until it is started again.') ]),
+					actions: [ { label: _('Cancel'), cancel: true },
+						{ label: _('Stop now'), cls: 'cbi-button-negative important', fn: function(d) { resolve(self.control('stop')); d.close(); } } ] });
 			});
 		}) }, [ gpon.icon('stop', 18), _('Stop now') ]);
 	},
@@ -631,14 +655,7 @@ return view.extend({
 			return E('div', {}, kids);
 		}
 		const pre = E('pre', { 'class': 'gpl-prompt' }, [ a.prompt || '' ]);
-		const copy = E('button', { 'class': 'btn gpa-btn cbi-button-action', 'click': function() {
-			const done = function() { gpon.notify(true, _('Copied')); };
-			if (navigator.clipboard && window.isSecureContext)
-				return navigator.clipboard.writeText(a.prompt || '').then(done, function() { selectText(pre); });
-			selectText(pre);
-			try { if (document.execCommand('copy')) done(); } catch (e) {}
-		} }, [ gpon.icon('copy', 18), _('Copy') ]);
-		kids.push(E('div', { 'class': 'gpl-row gpl-row-top' }, [ E('span', {}, [ _('Paste this into the AI agent:') ]), copy ]), pre);
+		kids.push(E('div', { 'class': 'gpl-row gpl-row-top' }, [ E('span', {}, [ _('Paste this into the AI agent:') ]), copyButton(a.prompt || '', pre) ]), pre);
 		/* W1007: the prompt carries the agent's own login (it reaches only this API); access switches itself off after idle_off_s
 		 * without an agent call — off_in_s is what is left of it now */
 		const lg = a.login || {};
@@ -653,17 +670,9 @@ return view.extend({
 					/* an option no program reads (the module's option registry): the trial changes nothing */
 					(c.effect === 'none') ? ' — ' + _('no program reads this option') : '' ]);
 			});
-			const left = (op.revert_in_s != null) ? _('Undoes itself in %s unless kept.').format(fmtDur(+op.revert_in_s)) : '';
-			kids.push(gpon.notice('warn', [
-				E('p', {}, [ E('strong', {}, [ _('Change on trial') + ' ' + op.id ]), ' ', left ]),
-				ch.length ? E('ul', { 'class': 'gpl-list' }, ch) : '',
-				E('div', { 'class': 'gpl-row' }, [
-					E('button', { 'class': 'btn gpa-btn cbi-button-positive', 'click': ui.createHandlerFn(this, 'agentAct', 'confirm', op.id) },
-						[ gpon.icon('check', 18), _('Keep') ]),
-					E('button', { 'class': 'btn gpa-btn cbi-button-negative', 'click': ui.createHandlerFn(this, 'agentAct', 'revert', op.id) },
-						[ gpon.icon('undo', 18), _('Undo now') ])
-				])
-			], { icon: 'flask' }));
+			/* W1234: the journal's open experiment drawn by THE trial bar (gpon.trialBar: until when, Keep now / Undo now) */
+			kids.push(gpon.trialBar(gpon.trialOf(op, function() { return true; }), { title: _('Change on trial') + ' ' + op.id, list: ch,
+				onDone: L.bind(function() { return this.refresh(true); }, this) }));
 		}
 		const hist = (a.history || []).slice(-5).reverse();
 		if (hist.length)
@@ -684,12 +693,100 @@ return view.extend({
 		return E('div', {}, kids);
 	},
 
-	agentAct: function(verb, id) {
-		return L.resolveDefault((verb === 'confirm' ? callAgentConfirm : callAgentRevert)([ id ]), null).then(L.bind(function(r) {
-			if (!r || r.rc !== 0)
-				gpon.notify(false, _('The agent action failed: %s').format((r && (r.error || r.code)) || _('unknown error')));
-			return this.refresh();
-		}, this));
+	/* ---------------------------------------------------------------- the monitoring key (TASKS #739 item 7, W1162; user 2026-11-07)
+	 * A read-only login for Home Assistant, Prometheus or a script: ONE method, omci.monitor telemetry, and nothing it can change.
+	 * Its switch is a SETTING (omci_agent.main.monitor, D39: saved by the footer; the agent's init makes or removes the login), apart
+	 * from the agent's; the key, the address and the examples come from omci.agent `page` while it is on and its login is ready.
+	 * A new key: off, then on (the old one stops at once). */
+	monitorSettings: function() {
+		const m = new form.Map('omci_agent', null, null);
+		const s = m.section(form.NamedSection, 'main', 'omci_agent');
+		s.anonymous = true;
+		s.addremove = false;
+		const o = s.option(form.Flag, 'monitor', _('Allow read-only monitoring'));
+		o.default = '0';
+		o.rmempty = false;
+		gpon.tip(o, _('For Home Assistant, Prometheus or a script on a computer in this network: a key that can only read the module\'s status (the PON state, the optical levels, the router link, the services). It cannot change anything.'));
+		this.monMap = m;
+		return m.render().then(asSwitches);
+	},
+
+	monitorBody: function(a) {
+		const mo = a && a.monitor;
+		if (!mo || mo.enabled == null)
+			return E('p', { 'class': 'gpl-muted' }, [ _('This module\'s agent API has no monitoring key.') ]);
+		if (!mo.enabled)
+			return E('p', { 'class': 'gpl-muted' }, [ _('Off. Switch it on and press Save & Apply: the key then appears here.') ]);
+		if (!mo.ready || !mo.token)
+			return E('p', { 'class': 'gpl-muted' }, [ _('The key is being made: it appears here in a few seconds.') ]);
+		/* the two calls of `omng agent help monitor` with this module's values: log in (the key), then read */
+		const url = String(mo.url || ''), user = String(mo.user || ''), key = String(mo.token);
+		/* a space after the JSON's commas (an unescaped '","' is always between two members): the Home Assistant example can fold there */
+		const login = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call',
+			params: [ '00000000000000000000000000000000', 'session', 'login', { username: user, password: key } ] }).split('","').join('", "');
+		const call = '{"jsonrpc":"2.0", "id":2, "method":"call", "params":["\'"$S"\'", "' + String(mo.object || 'omci.monitor') + '", "' +
+			String(mo.method || 'telemetry') + '", {}]}';
+		const curl = 'S=$(curl -s ' + url + ' -d \'' + login + '\' | sed -n \'s/.*"ubus_rpc_session": *"\\([0-9a-f]*\\)".*/\\1/p\'); ' +
+			'curl -s ' + url + ' -d \'' + call + '\'';
+		/* W1184: the error counters (errors: totals since the module booted — total_increasing takes the restart at a reboot) and
+		 * the laser temperature as template sensors over the one reading's attributes: still one login and one call a minute */
+		const attr = function(sec, key) {
+			return '(state_attr(\'sensor.gpon_receive_power\', \'' + sec + '\') or {}).get(\'' + key + '\')';
+		};
+		const tsensor = function(name, sec, key, extra) {
+			return [ '      - name: "' + name + '"', '        state: "{{ ' + attr(sec, key) + ' }}"',
+				'        availability: "{{ ' + attr(sec, key) + ' is number }}"' ].concat(extra);
+		};
+		const counter = [ '        state_class: total_increasing' ];
+		/* the command folded at lone spaces (YAML's >- joins its lines with one space again): no line to scroll sideways (#765) */
+		const fold = function(s, ind, w) {
+			const out = [];
+			let from = 0, cut = -1;                 /* the line starts at `from`; `cut` = the last lone space seen */
+			const at = function(i) {                /* the line has grown past w at i: end it at the space before, if it has one */
+				if (i - from > w && cut > from) {
+					out.push(ind + s.slice(from, cut));
+					from = cut + 1;
+				}
+			};
+			for (let i = s.indexOf(' '); i >= 0; i = s.indexOf(' ', i + 1)) {
+				if (s[i - 1] === ' ' || s[i + 1] === ' ')
+					continue;
+				at(i);
+				cut = i;
+			}
+			at(s.length);
+			return out.concat([ ind + s.slice(from) ]);
+		};
+		const yaml = [ 'command_line:', '  - sensor:', '      name: "GPON receive power"', '      command: >-' ].concat(fold(curl, '        ', 100), [
+			'      scan_interval: 60', '      unit_of_measurement: "dBm"', '      value_template: "{{ value_json.result[1].optic.rx_dbm }}"',
+			'      json_attributes_path: "$.result[1]"',
+			'      json_attributes: [unit, pon, optic, link, errors, services, omcid, persona]',
+			'template:', '  - sensor:',
+			'      # downstream errors since the module started: they only go up, and start again from 0 after a reboot' ].concat(
+			tsensor('GPON BIP errors', 'errors', 'bip', counter),
+			tsensor('GPON FEC corrected codewords', 'errors', 'fec_corrected_codewords', counter),
+			tsensor('GPON FEC uncorrectable codewords', 'errors', 'fec_uncorrectable_codewords', counter),
+			tsensor('GPON HEC uncorrected frames', 'errors', 'hec_uncorrected', counter),
+			tsensor('GPON laser temperature', 'optic', 'laser_temp_c', [ '        unit_of_measurement: "°C"',
+				'        device_class: temperature', '        state_class: measurement' ]))).join('\n');
+		const keyNode = E('code', { 'class': 'gpl-key' }, [ key ]);
+		const curlPre = E('pre', { 'class': 'gpl-prompt' }, [ curl ]);
+		const yamlPre = E('pre', { 'class': 'gpl-prompt gpl-nowrap' }, [ yaml ]);   /* YAML's indentation is its meaning: never wrapped */
+		const row = function(label, value, extra) {
+			return E('div', { 'class': 'gpl-kv' }, [ E('div', { 'class': 'gpl-kv-l' }, [ label ]), E('div', { 'class': 'gpl-kv-v' }, [ value, extra || '' ]) ]);
+		};
+		return E('div', { 'class': 'gpl-mon' }, [   /* (the card then spans the row: its examples need the width, #765) */
+			row(_('Address'), E('code', {}, [ url ])),
+			row(_('User'), E('code', {}, [ user ])),
+			row(_('Key'), keyNode, copyButton(key, keyNode)),
+			gpon.details(_('Examples'), [
+				E('div', { 'class': 'gpl-row gpl-row-top' }, [ E('span', {}, [ _('One reading, from a shell:') ]), copyButton(curl, curlPre) ]), curlPre,
+				E('div', { 'class': 'gpl-row gpl-row-top' }, [ E('strong', {}, [ _('Home Assistant') ]), copyButton(yaml, yamlPre) ]),
+				E('p', { 'class': 'gpl-muted' }, [ _('A command-line sensor in configuration.yaml: the receive power, with the rest of the reading as its attributes.') ]),
+				yamlPre
+			]),
+			E('p', { 'class': 'gpl-muted' }, [ _('Once a minute is often enough. For a new key, switch it off, press Save & Apply, then switch it on again.') ])
+		]);
 	},
 
 	/* ---------------------------------------------------------------- page */
@@ -699,10 +796,13 @@ return view.extend({
 		injectLoggerStyle();
 		const r = data[0] || {}, a = data[1] || {};
 		this.data = r;
+		this.agentOpen = !!(a.open && a.open.id);
 		this.heroBox = E('div', {}, [ this.heroNode(r) ]);
 		this.stepBox = E('div', { 'class': 'gpl-steps' }, [ this.stepNode(r) ]);
 		this.controlNode = E('div', {}, this.controls(r));
 		this.agentNode = E('div', {}, [ this.agentBody(a) ]);
+		this.monitorNode = E('div', {}, [ this.monitorBody(a) ]);
+		this.monSig = (a && a.monitor) ? [ a.monitor.enabled, a.monitor.ready, a.monitor.token, a.monitor.url ].join() : '';
 		this.statusNode = E('div', {}, gpon.kvTable(this.statusRows(r)));
 		poll.add(L.bind(this.refresh, this), 5);
 
@@ -713,7 +813,8 @@ return view.extend({
 			this.handleSave = this.handleSaveApply = this.handleReset = null;
 		return Promise.all([
 			(r && r.installed) ? this.settings() : Promise.resolve(''),
-			(a && a.enabled != null) ? this.agentSettings() : Promise.resolve('')
+			(a && a.enabled != null) ? this.agentSettings() : Promise.resolve(''),
+			(a && a.monitor && a.monitor.enabled != null) ? this.monitorSettings() : Promise.resolve('')
 		]).then(L.bind(function(maps) {
 			return E('div', { 'class': 'cbi-map gpl' }, [
 				E('h2', {}, [ _('PON Logger') ]),
@@ -736,6 +837,11 @@ return view.extend({
 						maps[1],
 						this.agentNode
 					]),
+					(a && a.enabled != null) ? E('section', { 'class': 'gpa-card gpa-s-info gpl-card' }, [
+						E('div', { 'class': 'gpa-card-head' }, [ gpon.icon('graph', 22), E('h3', { 'class': 'gpa-card-title' }, [ _('Monitoring') ]) ]),
+						maps[2],
+						this.monitorNode
+					]) : '',
 					this.recordingCard()
 				]),
 				gpon.details(_('All readings'), this.statusNode),

@@ -21,6 +21,7 @@
 #include "../common/omng_cmdline.h"
 #include "../common/omng_paths.h"
 #include "../common/gpon_keys.h"   /* W1035: gk_lct_device, the LCT device rule omcid shares */
+#include "../common/omng_board.h"  /* W1178: the board's own pins (sticks.json bringup) */
 
 #define ONU_BIN OMNG_BIN_ONU
 #define RX_LOS_PARAM "/sys/module/mod_optic/parameters/rx_los_host_disable"
@@ -117,24 +118,27 @@ static bool onu_sh(const char *args)
 	return true;
 }
 
-static bool is_nokia_device(void)
-{
-	char v[CO_V];
-	return co_env_get("ver", v, sizeof v) == 0 && strstr(v, "2015.04");
-}
-
 /* ------------------------------------------------------------------------------------------------- sfp_pins, BY NAME */
 /* pin_cfg.sh's load_sfp_pins over `config_foreach … pin`: per section, `name` and `pin`; a section whose `restriction` is in
  * the list for the console's pin mode (get_restrictions: U-Boot asc0 0..3, falcon_asc0_pin_mode) is skipped; a later section
  * of the same name wins (the eval). F9: stock2's config_onu read the LOS pin POSITIONALLY (@pin[2]) — the same pin only while
- * `los` is the third section. found: the name has a section (its pin may be ""). */
-struct pins { char tx[32], los[32]; bool tx_found, los_found; };
+ * `los` is the third section. found: the name has a section (its pin may be ""). W1178: on a board whose row names more pins
+ * (omng_board.h: the G-010S-A's tx_fault and mod_def), those names are read too — the row's own pin, an sfp_pins section of
+ * the same name over it — and the ROW's restriction always holds (an sfp_pins section cannot give a console pad to the SFP
+ * while the console has it); on every other board only tx_disable and los, as before. */
+struct pins {
+	char tx[32], los[32], fault[32], moddef[32];
+	bool tx_found, los_found, fault_found, moddef_found;
+	const struct omng_board_row *board;
+	u32 asc0_mode;                                  /* falcon_asc0_pin_mode: env asc0 0..3, else 0 */
+};
 
-static void restriction_list(char *out, size_t cap)
+static void restriction_list(char *out, size_t cap, u32 *mode)
 {
 	char m[CO_V];
 	env_f2("asc0", m, sizeof m);
 	const char *r = str_eq(m, "3") ? "" : str_eq(m, "2") ? "ASC_TX" : str_eq(m, "1") ? "ASC_RX" : "ASC_RX ASC_TX";
+	*mode = str_eq(m, "3") ? 3 : str_eq(m, "2") ? 2 : str_eq(m, "1") ? 1 : 0;
 	strlcpy(out, r, cap);
 }
 
@@ -151,13 +155,33 @@ static bool restricted(const char *list, const char *r)
 	return false;
 }
 
-static void read_pins(struct pins *P)
+/* the board row's pin `name` (NULL: the row has none) */
+static const struct omng_board_pin *board_pin(const struct omng_board_row *b, const char *name)
+{
+	for (u32 i = 0; b && i < b->npins; i++)
+		if (str_eq(b->pins[i].name, name)) return &b->pins[i];
+	return NULL;
+}
+
+static void read_pins(struct pins *P, const struct omng_board_row *board)
 {
 	char list[64], key[64], t[CO_V], name[CO_V], pin[CO_V], rs[CO_V];
 	strlcpy(P->tx, "255", sizeof P->tx);           /* pin_cfg.sh start(): all pins disabled by default */
 	strlcpy(P->los, "-1", sizeof P->los);
-	P->tx_found = P->los_found = false;
-	restriction_list(list, sizeof list);
+	strlcpy(P->fault, "255", sizeof P->fault);
+	P->moddef[0] = 0;
+	P->tx_found = P->los_found = P->fault_found = P->moddef_found = false;
+	P->board = board;
+	restriction_list(list, sizeof list, &P->asc0_mode);
+	const struct omng_board_pin *bf = board_pin(board, "tx_fault"), *bm = board_pin(board, "mod_def");
+	if (bf && !restricted(list, bf->restriction ? bf->restriction : "")) {
+		strlcpy(P->fault, bf->pin, sizeof P->fault);
+		P->fault_found = true;
+	}
+	if (bm && !restricted(list, bm->restriction ? bm->restriction : "")) {
+		strlcpy(P->moddef, bm->pin, sizeof P->moddef);
+		P->moddef_found = true;
+	}
 	for (u32 i = 0; i < 64; i++) {
 		snprintf(key, sizeof key, "sfp_pins.@pin[%u]", i);
 		if (co_uci_get(key, t, sizeof t) != 0) break;
@@ -174,8 +198,17 @@ static void read_pins(struct pins *P)
 		} else if (str_eq(name, "los")) {
 			strlcpy(P->los, pin, sizeof P->los);
 			P->los_found = true;
+		} else if (bf && str_eq(name, "tx_fault")) {
+			strlcpy(P->fault, pin, sizeof P->fault);
+			P->fault_found = true;
+		} else if (bm && str_eq(name, "mod_def")) {
+			strlcpy(P->moddef, pin, sizeof P->moddef);
+			P->moddef_found = true;
 		}
 	}
+	/* the board's restriction is the board's wiring (the pad IS the console's): it holds whatever an sfp_pins section says */
+	if (bf && restricted(list, bf->restriction ? bf->restriction : "")) P->fault_found = false;
+	if (bm && restricted(list, bm->restriction ? bm->restriction : "")) P->moddef_found = false;
 }
 
 /* ------------------------------------------------------------------------------------------------- GPIO 3: lan_link_mode */
@@ -215,14 +248,58 @@ static void pins_tx(const struct pins *P)
 	if (g_reconcile && co_digits(P->tx) && strlen(P->tx) <= 9) {
 		/* the driver's own pair (opticpcg: "tx_disable_pin=%u tx_fault_pin=%u", 7.5.1's order) already the wanted one:
 		 * optic_pin_cfg_set would change nothing (oracle @0x12db8: an equal pair calls nothing) */
-		u32 d, f, w;
+		u32 d, f, w, wf = 255;
+		if (P->fault_found && co_digits(P->fault) && strlen(P->fault) <= 9 && parse_u32_full(P->fault, 10, &wf) != 0) wf = 255;
 		if (co_optic_cli("optic_pin_cfg_get ", g_kr, sizeof g_kr) == 0 && reply_u32(g_kr, "tx_disable_pin=", &d) &&
-		    reply_u32(g_kr, "tx_fault_pin=", &f) && parse_u32_full(P->tx, 10, &w) == 0 && d == w && f == 255u)
+		    reply_u32(g_kr, "tx_fault_pin=", &f) && parse_u32_full(P->tx, 10, &w) == 0 && d == w && f == wf)
 			return;
 	}
-	if (P->tx[0]) snprintf(cmd, sizeof cmd, "optic_pin_cfg_set %s 255 ", P->tx);
-	else strlcpy(cmd, "optic_pin_cfg_set 255 ", sizeof cmd);     /* the shell's unquoted empty $tx_disable_pin: no word */
+	/* W1178: a board whose row names tx_fault (the G-010S-A, Nokia's pin_cfg.sh: `optic_pin_cfg_set $tx_disable_pin
+	 * $tx_fault_pin`) hands its pin; every other board the vendor's literal 255 */
+	const char *fault = P->fault_found && co_digits(P->fault) && strlen(P->fault) <= 9 ? P->fault : "255";
+	if (P->tx[0]) snprintf(cmd, sizeof cmd, "optic_pin_cfg_set %s %s ", P->tx, fault);
+	else snprintf(cmd, sizeof cmd, "optic_pin_cfg_set %s ", fault);   /* the shell's unquoted empty $tx_disable_pin: no word */
 	(void)co_optic_cli(cmd, g_kr, sizeof g_kr);
+}
+
+/* W1178 — the G-010S-A's ASC0 pads (omng_board.h asc0_pin_mode; Nokia's pin_cfg.sh first line, `onu onu_asc0_pin_cfg_set
+ * $((1 + asc0))`): mod_onu selects its DT pad state 1 + asc0 (1 "asc0": both pads the serial console · 2 func1 · 3 func2 ·
+ * 4 func3: io32 a GPIO output low, io33 a GPIO input — falcon_huawei_ma5671a.dts). On this board io32 is the SFP's
+ * module-present line and io33 its TX_DISABLE (Nokia's sfp_pins: mod_def 32 ASC_TX, tx_disable 33 ASC_RX; bin/serial "enable
+ * serial and disable present pin"): with the console on (asc0 0) the router sees no module while the UART idles high, and the
+ * router's TX_DISABLE reaches the console's input. Said once per boot. */
+static void pins_asc0(const struct pins *P)
+{
+	char args[48];
+	if (!P->board->asc0_pin_mode) return;
+	snprintf(args, sizeof args, "onu_asc0_pin_cfg_set %u", 1u + P->asc0_mode);
+	(void)onu_sh(args);
+	if (P->asc0_mode == 0 && !g_reconcile)
+		co_logt("[pin_cfg]", "The serial console is on (U-Boot asc0=0). On this module it uses the SFP's module-present and "
+			"TX_DISABLE pins (GPIO 32 and 33): the router may not see the module while it is on. Turn the TTL console off "
+			"to give the pins back (takes effect after a reboot).");
+}
+
+/* forward: the sysfs helpers of the LOS half below */
+static void gpio_sysfs_num(const char *pin, char *out, size_t cap);
+static void gpio_set_low(const char *pin, const char *gnum);
+static bool gpio_driven_low(const char *gnum, char *dir, size_t dcap, char *val, size_t vcap);
+
+/* W1178 — the module-present pin of a board whose row names mod_def (Nokia's pin_cfg.sh last line: `gpio_setup $mod_def_pin
+ * low`, "module availability indication"); skipped by its restriction while the console holds the pad (asc0 0 / 2) */
+static void pins_moddef(const struct pins *P)
+{
+	char gnum[16], dir[16], val[16];
+	if (!P->moddef_found || !P->moddef[0]) return;
+	if (!co_digits(P->moddef) || strlen(P->moddef) > 9) {
+		co_logt("[pin_cfg]", "the sfp_pins mod_def pin is not a GPIO number (1 to 9 digits); nothing changed.");
+		return;
+	}
+	gpio_sysfs_num(P->moddef, gnum, sizeof gnum);
+	gpio_set_low(P->moddef, gnum);
+	if (!gpio_driven_low(gnum, dir, sizeof dir, val, sizeof val))
+		co_logt("[pin_cfg]", "module-present pin GPIO %s is not driven low (direction=%s value=%s): the router may not see "
+			"the module", P->moddef, dir[0] ? dir : "-", val[0] ? val : "-");
 }
 
 /* ------------------------------------------------------------------------------------------------- GPIO 5: the LOS pin */
@@ -316,7 +393,9 @@ static void gpio_set_low(const char *pin, const char *gnum)
 static void pins_los(const struct pins *P, const char *tag)
 {
 	char rx[CO_V], dbg[160], cmd[64], gnum[16];
-	if (is_nokia_device()) return;
+	/* #CLONE-DELTA(los on every board) (W1178): stock2's config_onu returned here on a 2015.04 U-Boot (the G-010S-A); its
+	 * pin_cfg.sh ran this same logic at every boot on every board, and Nokia's own G-010S-A firmware sets the LOS pin at every
+	 * boot (`onu onu_los_pin_cfg_set $los_pin`). Since F9 this is the one copy, so the skip left that board's LOS pin unset. */
 	const char *pin = P->los;
 	co_uci_get("gpon.onu.disable_rx_los_status", rx, sizeof rx);
 	if (!P->los_found || !pin[0] || str_eq(pin, "-1")) return;
@@ -383,9 +462,13 @@ void co_pins(unsigned what, const char *log_tag)
 {
 	struct pins P;
 	if (what & (CO_PINS_TX | CO_PINS_LOS)) {
-		read_pins(&P);
-		if (what & CO_PINS_TX) pins_tx(&P);
+		read_pins(&P, co_board());
+		if (what & CO_PINS_TX) {
+			pins_asc0(&P);                      /* W1178: Nokia's pin_cfg.sh order — pads, TX pins, LOS, module-present */
+			pins_tx(&P);
+		}
 		if (what & CO_PINS_LOS) pins_los(&P, log_tag);
+		if (what & CO_PINS_TX) pins_moddef(&P);
 	}
 	if (what & CO_PINS_HOST) pins_host();     /* last: the replaced Save & Apply's order (co_knobs.h) */
 }

@@ -26,6 +26,7 @@
 #include "omcid_equip.h"   /* omcid_omcc_supports, omcid_olt_vendor_id */
 #include "omcid_kb_ids.h"   /* the OLT vendor ids, generated from src/kb/kb.json */
 #include "omcid_pool.h"     /* W874: the instances past the static part */
+#include "omcid_place.h"    /* TASKS #740: the owner's TV tags (omcid_place_mc_tags) */
 #include "base/base.h"
 #include <stddef.h>
 #include <stdio.h>
@@ -1154,8 +1155,8 @@ static int msc_pkg_set(struct omci_msc_inst *in, const u8 *row_in)
  * The ZTE leg (DATA @0x41ef36-0x41efaa): the ME 65282 found at @0x41eea2 (the same lookup that zeroed the DS control) is read
  * whole through its getters under its lock (me_data_read 0x40ab28, 26 B @0x41ef52; an error returned as is — 65282 has no
  * getter, so the stored bytes), then 0x4438f0(me_id, LAN, control mode = byte 0, n = byte 1, the rows = bytes 2..25); an
- * error -> -13 "DS ExtVLAN update failed" (@0x41ef94-0x41efa8).
- * #CLONE-DELTA(owner multicast VLAN) (user 2026-11-11: the 19.07 firmware's mvlan / mvlansource, as its vlan.sh
+ * error -> -13 "DS ExtVLAN update failed" (@0x41ef94-0x41efa8). */
+/* #CLONE-DELTA(owner multicast VLAN) (user 2026-11-11: the 19.07 firmware's mvlan / mvlansource, as its vlan.sh
  * funWithmVlan did them): with gpon.onu.mcast_vlan set (omci_mcast_owner_vlan_set) the DS leg is the owner's — A (mvlan): DS
  * control 4 (replace the VID, G.988 9.3.27 attribute 16) with VID A, in place of the profile's control AND of a ZTE ME 65282's
  * rows; M (mvlansource) besides: the profile's dynamic ACL row 0 as vlan.sh wrote it (mop_owner_dacl). The US leg (the joins)
@@ -1205,6 +1206,7 @@ static int msc_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, cons
 	prof = mib_me_find(mib, 309, prof_id);
 	if (!prof)
 		prof = mib_me_find(mib, 65531, prof_id);
+	in->tags = in->owner = false;   /* (TASKS #740: set again below when the LAN port's multicast ext-VLAN is programmed) */
 	if (!prof)
 		return 0;
 	profile_sacl_apply(ctx, mib, in, true, prof_id);
@@ -1221,11 +1223,23 @@ static int msc_update(struct omci_ctx *ctx, struct mib *mib, struct me *me, cons
 		ds_ctrl = t[0];
 		ds_tci = get_be16(t + 1);
 	}
+	/* OMCID-FIX(tv choice) — TASKS #740 (W1160), ours: the owner's TV delivery (gpon.onu.mc_vlan) is realised HERE, on the
+	 * LAN port's multicast ext-VLAN the profile's controls would program — the placement's last compile names the controls for
+	 * this subscriber (omcid_place.h R7's TV arm); the profile, and every OLT read of it, keep the OLT's values. Not under a
+	 * ZTE ME 65282 (its own downstream tags: the choice is refused there) */
+	in->owner = !zte && omcid_place_mc_tags(mib, me->instance, &us_ctrl, &us_tci, &ds_ctrl, &ds_tci);
+	in->tags = true;
+	in->us_ctrl = us_ctrl;
+	in->us_tci = us_tci;
+	in->ds_ctrl = ds_ctrl;
+	in->ds_tci = ds_tci;
 	if (mc_own_router) {
-		ds_ctrl = 4;
-		ds_tci = mc_own_router;
+		in->owner = true;
+		in->ds_ctrl = ds_ctrl = 4;
+		in->ds_tci = ds_tci = mc_own_router;
 	}
-	if (omci_api_mcast_ext_vlan_set(ctx, me->instance, (u16)in->lan, us_ctrl, us_tci, ds_ctrl, ds_tci) != 0)
+	in->rc = omci_api_mcast_ext_vlan_set(ctx, me->instance, (u16)in->lan, us_ctrl, us_tci, ds_ctrl, ds_tci);
+	if (in->rc != 0)
 		return OMCID_MCAST_ERR_DRV;
 	if (mc_own_olt && !ext)
 		mop_owner_dacl(ctx, mib, prof_id);
@@ -1254,6 +1268,14 @@ void omci_mcast_owner_vlan_set(struct omci_ctx *ctx, struct mib *mib, u16 router
 	 * brings it back) */
 	for (struct me *m = mib_me_next(mib, 310, NULL); m; m = mib_me_next(mib, 310, m))
 		(void)msc_update(ctx, mib, m, m->data, 0);
+}
+
+int omci_mcast_msc_retag(struct omci_ctx *ctx, struct mib *mib, u16 inst)
+{
+	struct me *m = mib ? mib_me_find(mib, 310, inst) : NULL;
+	if (!m)
+		return -11;
+	return msc_update(ctx, mib, m, m->data, 0);
 }
 
 /* 310 tbl_copy (DATA: stock2 @0x41e8f8): attribute 6 = rows x 20 B, bytes 0..11 as stored, 12..19 zero; another -> -7.

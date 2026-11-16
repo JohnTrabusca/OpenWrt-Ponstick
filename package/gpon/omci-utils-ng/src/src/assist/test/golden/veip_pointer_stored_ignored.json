@@ -3,6 +3,52 @@
  "findings": [
   {
    "applied": false,
+   "code": "me.unknown_instance",
+   "detail": "Its configuration names port slot 14. The model's own layout decides this; choose another model to change it.",
+   "evidence": [
+    {
+     "code": "ev.veip_pointer_stored",
+     "facts": {
+      "slot": 14,
+      "stored": 1
+     },
+     "text": "The module kept, without applying, VLAN settings for a virtual port in slot 14 (no such port here)."
+    },
+    {
+     "code": "ev.services_lost",
+     "facts": {
+      "lost": [
+       "bp:0x1102"
+      ]
+     },
+     "text": "1 service the OLT set up there does not reach the router."
+    }
+   ],
+   "facts": {
+    "answers": 1,
+    "current": null,
+    "decided_by": "model",
+    "lost": [
+     "bp:0x1102"
+    ],
+    "slot": 14,
+    "stored": 1
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "me.unknown_instance_slot14",
+   "severity": "warn",
+   "stage": "omci",
+   "text": "The OLT expects the Ethernet port in a different place on this module."
+  },
+  {
+   "applied": false,
    "code": "omcid.accepted",
    "detail": "It answered the OLT that it was done. A setting that keeps a service from the router is named in its own warning. Items: 171.",
    "evidence": [],

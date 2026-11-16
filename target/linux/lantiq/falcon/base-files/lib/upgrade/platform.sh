@@ -61,7 +61,8 @@
 #     slot it wrote (above); the revert is committed_image (and next_active) back.
 #   * ${max_kernel_size}. U-Boot reads only that many bytes of the slot into RAM
 #     (kernel0_from_sf = "sf probe 0;sf read ${ram_addr} ${kernel0_offs}
-#     ${max_kernel_size}") before bootm. The units' env holds 180000 (the live
+#     ${max_kernel_size}") before bootm, read as U-Boot's simple_strtoul reads it (hex, an optional
+#     lowercase 0x: both forms are in the field, W1186). The units' env holds 180000 (the live
 #     unit: 1572864, below our uImage), 200000 or 300000 (the spare), and a
 #     kernel longer than the value fails bootm's data CRC; every byte above the
 #     kernel is read for nothing at every boot (~0.5 s per MiB, BOOT_BASELINE
@@ -88,7 +89,8 @@ RAMFS_COPY_BIN='fw_printenv fw_setenv'
 RAMFS_COPY_DATA='/etc/fw_env.config /var/lock/fw_printenv.lock'
 # Where check 0 leaves the proven booted slot for platform_do_upgrade (stage2 cannot re-derive it; see there).
 FALCON_SLOT_MARK=/tmp/.falcon_booted_slot
-# Where check 6 leaves the max_kernel_size platform_do_upgrade must write first (hex, no 0x), when the env's is too small.
+# Where check 6 leaves the max_kernel_size platform_do_upgrade must write first (hex, in the env's own form: 0x when its value
+# has it — W1186), when the env's is outside the bounds.
 FALCON_KSIZE_MARK=/tmp/.falcon_max_kernel_size
 # The Nokia G-010S-A's boot scripts as the user's 19.07 firmware writes them on every upgrade (its lib/upgrade/common.sh,
 # the same in 17 of the unpacked Nokia images): select_image starts ${next_active} unless it is -1, a next_active other
@@ -259,9 +261,70 @@ falcon_activate() {
 	rm -f "$s"
 }
 
+# ---- check 6 of platform_check_image: U-Boot must be willing to copy the whole kernel, and no more than it needs ----
+# $1 = this image's uImage span (64 + ih_size). ADVISORY IF UNREADABLE; outside [kernel, (kernel + kernel/4) up to 64 KiB] = the
+# upgrade sets (kernel + kernel/10) up to 64 KiB (see the header): the value goes to $FALCON_KSIZE_MARK for platform_do_upgrade.
+# Refused (1, forceable) only when the value is too SMALL and fw_setenv cannot write it; too large without fw_setenv is only
+# reported. W1186: the value is read as U-Boot 2011.12 reads `sf read`'s size — simple_strtoul(arg, &end, 16) over the whole word:
+# an optional "0x" (lowercase x, before a hex digit), then hex digits; anything else makes `sf read` refuse (0X…, 0x, a space),
+# and more than 8 significant digits wrap to another number (co_uboot.h cu_uboot_hex). Such a value covers nothing (the slot
+# would not boot), so it is replaced like a too-small one. The value written keeps the env's form: 0x when its value has it.
+falcon_kernel_read_check() {
+	local kernel_span="$1" need other want slow max_kernel_size mks_text mks_pfx="" mks_bad=""
+	rm -f "$FALCON_KSIZE_MARK"
+	need=$kernel_span
+	other="$(falcon_other_kernel_span)"
+	[ -n "$other" ] && [ "$other" -gt "$need" ] && need=$other
+	want=$(( (need + need / 10 + 0xffff) / 0x10000 * 0x10000 ))
+	slow=$(( (need + need / 4 + 0xffff) / 0x10000 * 0x10000 ))
+	mks_text="$(falcon_uboot_env_get max_kernel_size)"
+	if [ -z "$mks_text" ]; then
+		v "WARNING: could not read U-Boot \${max_kernel_size} -- CHECK 6 DID NOT RUN."
+		v "U-Boot copies only that many bytes of the slot before bootm; if it is smaller"
+		v "than $kernel_span, the flashed image will fail bootm's data CRC and will not boot."
+		return 0
+	fi
+	max_kernel_size="$mks_text"
+	case "$max_kernel_size" in 0x[0-9a-fA-F]*) max_kernel_size="${max_kernel_size#0x}"; mks_pfx=0x ;; esac
+	while [ "${#max_kernel_size}" -gt 1 ] && [ "${max_kernel_size#0}" != "$max_kernel_size" ]; do max_kernel_size="${max_kernel_size#0}"; done
+	case "$max_kernel_size" in
+	*[!0-9a-fA-F]*|"") mks_bad=1 ;;
+	*) if [ "${#max_kernel_size}" -gt 8 ]; then mks_bad=1; else max_kernel_size=$((0x$max_kernel_size)); fi ;;
+	esac
+	if [ -n "$mks_bad" ]; then
+		max_kernel_size=0
+		mks_pfx=""
+		v "U-Boot cannot read \${max_kernel_size} = \"$mks_text\" as a size (hex digits, optionally after a lowercase 0x): it covers no kernel."
+	fi
+	# ram_addr 0x80F00000 + want stays far below VPE1's 0x83F00000 for any kernel that fits a slot (7424k)
+	if [ "$need" -gt "$max_kernel_size" ]; then
+		if [ ! -x /usr/sbin/fw_setenv ] || [ ! -r /etc/fw_env.config ]; then
+			v "U-Boot would not load this kernel: \${max_kernel_size} = $max_kernel_size but the largest uImage is $need bytes,"
+			v "and this system cannot write the U-Boot environment (no fw_setenv / fw_env.config) to raise it."
+			v "Fix it first, e.g. from U-Boot:  setenv max_kernel_size $(printf %x "$want") ; saveenv  -- then re-run."
+			notify_firmware_test_result uboot_max_kernel_size 0
+			return 1
+		fi
+		printf '%s%x\n' "$mks_pfx" "$want" > "$FALCON_KSIZE_MARK"
+		v "U-Boot's \${max_kernel_size} = $max_kernel_size is smaller than the largest kernel ($need bytes): the upgrade sets it to"
+		v "$mks_pfx$(printf %x "$want") (hex, = $want, kernel + 10 %) in the U-Boot environment before writing the slot, so the new firmware can boot."
+	elif [ "$max_kernel_size" -gt "$slow" ]; then
+		if [ ! -x /usr/sbin/fw_setenv ] || [ ! -r /etc/fw_env.config ]; then
+			v "U-Boot's \${max_kernel_size} = $max_kernel_size reads $((max_kernel_size - need)) bytes past the largest kernel at every boot;"
+			v "this system cannot write the U-Boot environment to lower it to $(printf %x "$want") (hex)."
+		else
+			printf '%s%x\n' "$mks_pfx" "$want" > "$FALCON_KSIZE_MARK"
+			v "U-Boot's \${max_kernel_size} = $max_kernel_size reads $((max_kernel_size - need)) bytes past the largest kernel ($need) at every"
+			v "boot: the upgrade sets it to $mks_pfx$(printf %x "$want") (hex, = $want, kernel + 10 %) before writing the slot."
+		fi
+	fi
+	notify_firmware_test_result uboot_max_kernel_size 1
+	return 0
+}
+
 platform_check_image() {
 	local part_size file_size magic ih_size rootfs_off rootfs_magic erofs_magic
-	local kernel_span max_kernel_size
+	local kernel_span
 
 	[ "$#" -gt 1 ] && return 1
 

@@ -199,7 +199,27 @@ def broken(msg):
 
 
 
-def box_of(R, netns=False):
+_QPIN = []
+
+
+def strace_qemu():
+    """W1248: the qemu-mips-static of a QEMU_STRACE daemon run — port_scoping/scripts/qemu_strace_pin.sh's pinned 8.2.2. Arch's
+    qemu 11.1.2 crashes inside its own syscall tracer on a traced sendto ("QEMU internal SIGSEGV {code=ACCERR, addr=0x40000000}" in
+    rl_old.stderr: our omcid's first syslog line) and the session left no driver state (r682's bless, test-omcid-envopen); the
+    same crash the sfp_i2c sandbox's traced rows met (sbx_diff.qstrace_qemu). Missing or unverified = BROKEN PROBE, never the
+    host's qemu in its place."""
+    if not _QPIN:
+        top = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+        r = subprocess.run([os.path.join(top, "port_scoping", "scripts", "qemu_strace_pin.sh"), "--path"], capture_output=True,
+                           text=True)
+        if r.returncode != 0 or not os.access(r.stdout.strip(), os.X_OK):
+            broken("a traced (--strace / --env-opens) session needs the pinned qemu — run port_scoping/scripts/qemu_strace_pin.sh "
+                   "(%s)" % r.stderr.strip()[:200])
+        _QPIN.append(r.stdout.strip())
+    return _QPIN[0]
+
+
+def box_of(R, netns=False, qemu=None):
     """THE image box (tools/image_box.py; W929, TASKS #658 F-BOX) on a session root R: bare (R has no busybox — /bin/sh is the
     omsh stub — so a program + its arguments are chroot'ed directly, with exactly the caller's environment); no PID namespace
     (the program keeps the started pid: the pid the harness samples and signals, SIGTERM by its default action); no /proc
@@ -208,7 +228,7 @@ def box_of(R, netns=False):
     PR_SET_PDEATHSIG, so a harness killed by any signal leaves no daemon behind."""
     try:
         return image_box.ImageBox(R, root=R, binds=(), bare=True, pidns=False, proc=False, host_devs=(), fixed_urandom=False,
-                                  passwd=False, netns=netns)
+                                  passwd=False, netns=netns, qemu=qemu)
     except image_box.BoxBroken as e:
         broken("the image box: %s" % e)
 
@@ -960,11 +980,23 @@ class Root:
                 broken("OUR omcid's runtime libraries: %s" % e)
             self.omcid_md5 = __import__("hashlib").md5(open(ours, "rb").read()).hexdigest()
             # W1091 (TASKS #694): the persona library our omcid reads at every configuration load — THIS tree's, installed
-            # where the package installs it (/usr/share/omci-ng/personas.json + persona/<template>); an older tree has none
-            lib = os.path.join(HERE, "..", "..", "src", "presets")
-            if os.path.isfile(os.path.join(lib, "personas.json")):
+            # where the package installs it (/usr/share/omci-ng/personas.json + persona/<template>). W1189 (library format
+            # 3): the installed file is the BUILT one (build/personas.json, `make library`: the fragments of src/presets
+            # merged); a tree that has the fragments and not the built file is refused — without the library every session
+            # would run with no persona, silently. An older tree (one hand-edited src/presets/personas.json) installs that
+            # file; a tree with neither has no library
+            top = os.path.join(HERE, "..", "..")
+            lib = os.path.join(top, "src", "presets")
+            built = os.path.join(top, "build", "personas.json")
+            if os.path.isfile(os.path.join(lib, "lib_dist.py")):
+                if not os.path.isfile(built):
+                    broken("OUR omcid's persona library: %s is missing (make -C omci-utils-ng library)" % os.path.normpath(built))
+                src = built
+            else:
+                src = os.path.join(lib, "personas.json")
+            if os.path.isfile(src):
                 os.makedirs(self.p("usr/share/omci-ng/persona"), exist_ok=True)
-                shutil.copyfile(os.path.join(lib, "personas.json"), self.p("usr/share/omci-ng/personas.json"))
+                shutil.copyfile(src, self.p("usr/share/omci-ng/personas.json"))
                 for t in sorted(os.listdir(os.path.join(lib, "persona"))):
                     shutil.copyfile(os.path.join(lib, "persona", t), self.p("usr/share/omci-ng/persona/" + t))
         if sabotage == "no-onu-dev":             # rc-2 self-test: the daemon cannot open /dev/onu0
@@ -1404,8 +1436,9 @@ def session(a, build, work, frames, tag, fixtures=None, ours=None, sabotage=None
     # MACs: stock2's /etc/config/network (host ac:9a:96:00:02:00, lct ac:9a:96:00:04:00); exc a fixed local address.
     links = [("exc", "02:00:00:00:00:01"), ("host", "ac:9a:96:00:02:00"), ("lct0", "ac:9a:96:00:04:00")]
     setup = "; ".join("%s link add %s address %s type dummy && %s link set %s up" % (IP, n, m, IP, n) for n, m in links)
-    pr = box_of(root.R, netns=True).popen(argv, pre="%s; %s link set lo up" % (setup, IP), stdin=subprocess.DEVNULL,
-                                          stdout=sfd, stderr=se, env=env)
+    # W1248: a traced daemon runs on the pinned qemu (strace_qemu: the host's 11.1.2 crashes in its own tracer)
+    pr = box_of(root.R, netns=True, qemu=strace_qemu() if a.strace else None).popen(
+        argv, pre="%s; %s link set lo up" % (setup, IP), stdin=subprocess.DEVNULL, stdout=sfd, stderr=se, env=env)
     os.close(sfd)
 
     def pump():
@@ -4167,8 +4200,9 @@ def phase_reload(a, build, work, frames, abi, result):
 
 # ------------------------------------------------------------------ TASKS #666: the MIB build fallback
 FB_BAD = "fallback_bad.ini"
+# (W1203: the switch mod_omcid is retired — W1189 §2 G4 — and no longer listed)
 FB_ONU = ("iopmask", "igmp_version", "mib_customized", "vendor_id", "ont_version", "equipment_id", "omcc_version", "mib_file",
-          "uni_type", "veip_layout", "pon_slot", "ip_hosts", "tm_option", "cp_hw_ver_sync", "ident_pad", "mod_omcid")
+          "uni_type", "veip_layout", "pon_slot", "ip_hosts", "tm_option", "cp_hw_ver_sync", "ident_pad")
 
 
 def fb_bad_template(text):

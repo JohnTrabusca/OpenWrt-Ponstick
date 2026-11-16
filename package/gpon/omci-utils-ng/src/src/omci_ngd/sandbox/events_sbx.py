@@ -574,7 +574,7 @@ def scen_basic(top, binary, keep):
     # TASKS #521: the credentials are KEPT, marked secret, in the credential object only (class secret)
     red = [e for e in pl if e["name"] in ("Password", "Encryption_Key") and e["dir"] == "us"]
     cr = {e["name"]: e.get("credential") or {} for e in red}
-    check("events.credentials_kept_marked", len(red) == 2 and all(e["secret"] and e["redacted"] is False and
+    check("events.credentials_kept_marked", len(red) == 2 and all(e["secret"] and "redacted" not in e and
                                                                  e["onu_id"] is not None and e["ident"] is None and
                                                                  (e.get("credential") or {}).get("secret") is True for e in red) and
           cr.get("Password", {}).get("hex") == PW.hex() and cr.get("Password", {}).get("kind") == "password" and

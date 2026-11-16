@@ -20,6 +20,9 @@ stock2's). One daemon per session; the checks run between frames (the session's 
                       {mask_secret: true} changes nothing (ignored);
                       (ii) meadg C I A for every A in 1..16 == me.get {attrs: [1..16]} (value bytes, errorcodes); one reply
                       also through the image's `ubus` CLI == the wire client's — at the session's end and after a MIB reset;
+                      W1230 `profile_resolve` (profile_resolve_doc): an empty draft = the profile in force, one option's
+                      draft re-registers for it, a refusal names the option, the ubus CLI == the wire client (the session's
+                      argv start: its refusal; the UCI half runs in identmatrix's sessions);
                       W914 `cli` itself (cli_method_equiv): md through the wire client == through the image's ubus CLI == through OUR
                       omci_pipe in the chroot; a three-page reply (md repeated) paged across the two clients == its text; a
                       ticket nobody holds -> gone; no argument -> invalid
@@ -132,6 +135,14 @@ METHOD_CASES = {
                                       # ubus CLI (cli_cross)
     "tv": "tv_doc",                   # W1150: the TV document is valid for the status schema's tool `tv`, its set-up the Service
                                       # Map's; == through the image's ubus CLI (cli_cross)
+    "olt_asked": "olt_asked_doc",     # W1158: the ledger of what the OLT asked is valid for the status schema's tool `olt_asked`,
+                                      # counts every fed OLT request; the file omcid wrote is valid too; == through the ubus CLI
+    "profile_resolve": "profile_resolve_doc",  # W1230: the draft's preview — an empty draft is the profile in force (same, the
+                                      # status document's persona key, nothing to plan); a draft of one option changes it (plan,
+                                      # its change listed); a refused draft / no set answered with the reason; == the ubus CLI
+    "profile_export": "profile_export_doc",   # W1189 (package C2): the profile in force as ONE device entry — exactly its four
+                                      # members, the base the status document names, every change a row of its form; twice the
+                                      # same; == through the image's ubus CLI (cli_cross)
     "reload": "check_session",        # the events check's reregister; omcid_exec_diff.py --reload (TASKS #620)
     "reregister": "check_session",
 }
@@ -651,7 +662,7 @@ def cli_cross(lv, where):
     fields (mono_ms / quiet_ms) excluded"""
     out = []
     for method, data in (("mib.state", {}), ("me.get", {"class": 256, "inst": 0}), ("mib.dump", {"classes": [2, 256]}),
-                         ("services", {}), ("tv", {})):
+                         ("services", {}), ("tv", {}), ("olt_asked", {}), ("profile_export", {})):
         rc, js, err = lv.ubus_cli(method, data)
         w = lv.call(method, data)
         strip = lambda d: json.loads(re.sub(r'"(quiet_ms|mono_ms|last_mono_ms)": \d+', '"\\1": 0', json.dumps(d)))
@@ -857,6 +868,119 @@ def tv_doc(lv, where):
         if a.get("present") is not (len(want) > 0) or got != want[:4]:
             out.append("%s: tv: present %r / services %r, the Service Map's multicast services %r" % (where, a.get("present"), got,
                                                                                                     want))
+    return out
+
+
+def olt_asked_doc(lv, where):
+    """W1158 (TASKS #738): `olt_asked` answers the section of a document valid for the status schema's tool `olt_asked` (the method's
+    members wrapped in the envelope), twice the same with no frame between, its totals summing to `requests`, and at least one OLT
+    request recorded (the session fed them); /var/run/omci-ng/olt_asked.json, when written, is valid too"""
+    a, b = lv.call("olt_asked"), lv.call("olt_asked")
+    if not isinstance(a, dict):
+        return ["%s: olt_asked answered %r" % (where, a)]
+    env = {"schema": "omci-ng/1", "tool": "olt_asked", "version": "omci-utils-ng omcid 1", "pid": 1, "olt_asked": a,
+           "uptime_s": 0, "updated_s": 0}
+    out = ["%s: olt_asked: %s" % (where, p) for p in status_check.validate_doc(env, "olt_asked")]
+    if a != b:
+        out.append("%s: olt_asked answered two different records back to back" % where)
+    tot = a.get("totals") if isinstance(a.get("totals"), dict) else {}
+    if not a.get("requests") or sum(v for v in tot.values() if isinstance(v, int)) != a.get("requests"):
+        out.append("%s: olt_asked: requests %r, totals %r" % (where, a.get("requests"), tot))
+    f = os.path.join(lv.root.R, "var/run/omci-ng/olt_asked.json")
+    if os.path.isfile(f):
+        out += ["%s: olt_asked.json: %s" % (where, p) for p in status_check.validate_text(open(f).read(), "olt_asked", [])]
+    return out
+
+
+def profile_export_doc(lv, where, refused=None):
+    """W1189 (package C2): `profile_export` answers the profile in force folded into ONE device entry the library's loader takes
+    back — an object of exactly device, based_on, changes, stack_rows: the device named x_<…> and provisional, `based_on` the base
+    the status document names (`persona.name`, `persona.base.key`), every change {field, from, to} or {field, row} — a scalar's
+    `to` the value the status document presents for that field —, every stack row +/-SCOPE.FACT; twice the same with nothing
+    between. A start from the command line has no configuration to export: {ok: false, error: "refused", detail}. refused =
+    what the caller's session must give (False: a UCI start — a refusal there is a failure; None: whichever the status document
+    says). (That the entry round-trips to the key it was made from is the unit test's: omcid_test_resolve.c
+    t_persona_resolve_export.)"""
+    a, b = lv.call("profile_export"), lv.call("profile_export")
+    if not isinstance(a, dict) or "_status" in a:
+        return ["%s: profile_export answered %r" % (where, a)]
+    out = []
+    if a != b:
+        out.append("%s: profile_export answered two different documents back to back" % where)
+    st = lv.call("status")
+    st = st if isinstance(st, dict) else {}
+    if st.get("config") == "argv":
+        if a.get("ok") is not False or a.get("error") != "refused" or not isinstance(a.get("detail"), str) or not a["detail"]:
+            out.append("%s: profile_export of a command-line start is not refused with its reason: %r" % (where, a))
+        if refused is False:
+            out.append("%s: profile_export: the session is a command-line start (status.config argv), not the UCI start "
+                       "the check needs" % where)
+        return out
+    if sorted(a) != ["based_on", "changes", "device", "stack_rows"]:
+        return out + ["%s: profile_export is not one object of device, based_on, changes, stack_rows: %s" % (where, sorted(a))]
+    dev, bo, pe = a["device"], a["based_on"], st.get("persona") if isinstance(st.get("persona"), dict) else {}
+    if not isinstance(dev, dict) or not str(dev.get("name", "")).startswith("x_") or dev.get("evidence") != "provisional":
+        out.append("%s: profile_export: the device is not a provisional entry named x_<…>: %r" % (
+            where, {k: dev.get(k) for k in ("name", "evidence")} if isinstance(dev, dict) else dev))
+    if not isinstance(bo, dict) or sorted(bo) != ["key", "label", "name"] or bo.get("name") != pe.get("name") or \
+            bo.get("key") != (pe.get("base") or {}).get("key"):
+        out.append("%s: profile_export: based_on %r is not the base the status document names (%r, key %r)" % (
+            where, bo, pe.get("name"), (pe.get("base") or {}).get("key")))
+    shown = {r.get("id"): r.get("value") for r in pe.get("presented") or [] if isinstance(r, dict)}
+    for c in a["changes"] if isinstance(a["changes"], list) else [None]:
+        if not isinstance(c, dict) or sorted(c) not in (["field", "from", "to"], ["field", "row"]):
+            out.append("%s: profile_export: a change is neither {field, from, to} nor {field, row}: %r" % (where, c))
+        elif "to" in c and c["field"] in shown and c["to"] != shown[c["field"]]:
+            out.append("%s: profile_export: the change of %s goes to %r, the status document presents %r" % (
+                where, c["field"], c["to"], shown[c["field"]]))
+    for x in a["stack_rows"] if isinstance(a["stack_rows"], list) else [None]:
+        if not isinstance(x, str) or not re.fullmatch(r"[+-](device|stack)\.[a-z_]+", x):
+            out.append("%s: profile_export: a stack row is no +/-SCOPE.FACT row: %r" % (where, x))
+    return out
+
+
+def profile_resolve_doc(lv, where):
+    """W1230 (the profile builder's preview): `profile_resolve {set}` on the REAL daemon, after the session — (i) an EMPTY draft is
+    the profile in force: ok, same true, its persona's key == the status document's, nothing to re-register or apply; (ii) a draft
+    of one option (gpon.onu.tm_option 2) laid over the saved configuration: same false, the plan re-registers for tm_option, the
+    option's change in persona.changes[], its check ok; (iii) an option outside the identity -> {ok false, error refused, detail
+    naming it}; no `set` -> the method's INVALID_ARGUMENT; (iv) the empty draft through the image's ubus CLI == the wire client's.
+    A command-line start reads no configuration: refused with its reason"""
+    out = []
+    st = lv.call("status")
+    st = st if isinstance(st, dict) else {}
+    a = lv.call("profile_resolve", {"set": {}})
+    if not isinstance(a, dict) or "_status" in a:
+        return ["%s: profile_resolve answered %r" % (where, a)]
+    if st.get("config") == "argv":
+        if a.get("ok") is not False or a.get("error") != "refused" or not a.get("detail"):
+            out.append("%s: profile_resolve of a command-line start is not refused with its reason: %r" % (where, a))
+        return out
+    pe = st.get("persona") if isinstance(st.get("persona"), dict) else {}
+    if a.get("ok") is not True or a.get("same") is not True or (a.get("persona") or {}).get("key") != pe.get("key") or \
+            a.get("plan") != {"reregister": [], "live": [], "refused": []}:
+        out.append("%s: profile_resolve of an empty draft is not the profile in force (same, key %r vs %r, plan %r)" % (
+            where, (a.get("persona") or {}).get("key"), pe.get("key"), a.get("plan")))
+    b = lv.call("profile_resolve", {"set": {"gpon.onu.tm_option": "2"}})
+    if not isinstance(b, dict) or b.get("ok") is not True:
+        out.append("%s: profile_resolve of one option answered %r" % (where, b))
+    else:
+        chg = [c for c in (b.get("persona") or {}).get("changes", []) if isinstance(c, dict) and c.get("uci") == "gpon.onu.tm_option"]
+        if b.get("same") is not False or "tm_option" not in (b.get("plan") or {}).get("reregister", []) or len(chg) != 1 or \
+                b.get("checks") != [{"uci": "gpon.onu.tm_option", "ok": True, "why": None}]:
+            out.append("%s: profile_resolve of gpon.onu.tm_option 2: same %r, plan %r, change %r, checks %r" % (
+                where, b.get("same"), b.get("plan"), chg, b.get("checks")))
+    c = lv.call("profile_resolve", {"set": {"gpon.onu.nSerial": "X"}})
+    if not isinstance(c, dict) or c.get("ok") is not False or c.get("error") != "refused" or \
+            "gpon.onu.nSerial" not in (c.get("detail") or ""):
+        out.append("%s: profile_resolve of an option outside the identity is not refused naming it: %r" % (where, c))
+    d = lv.call("profile_resolve", {})
+    if not (isinstance(d, dict) and d.get("_status") == 2):
+        out.append("%s: profile_resolve without set is not INVALID_ARGUMENT: %r" % (where, d))
+    rc, js, err = lv.ubus_cli("profile_resolve", {"set": {}})
+    if rc != 0 or js != a:
+        out.append("%s: profile_resolve through the image's ubus CLI (rc %s, %s) differs from the wire client's" % (where, rc,
+                                                                                                             err.strip()[:200]))
     return out
 
 
@@ -1325,7 +1449,10 @@ def ident_matrix_run(x, sess, work, build):
         got = {}
 
         def at_end(lv):
-            got["r"] = ident_pair(lv)
+            ident, d = ident_pair(lv)
+            # W1189: a UCI start has a configuration to export — the method's document, not its refusal (profile_export_doc);
+            # W1230: and a configuration a draft is laid over (profile_resolve_doc's UCI half: the equiv check's starts are argv)
+            got["r"] = (ident, d + profile_export_doc(lv, "end", refused=False) + profile_resolve_doc(lv, "end"))
         # (the harness's gpon config is stock2's, with `mib_customized '0'`: no identity input since #658 D2, W906)
         IDENT_UCI.update(on=True, mib=a.mib, opts=dict(cases[n][1]))
         try:
@@ -1484,8 +1611,8 @@ def det_check(lv, sub_from, evs, head0_complete):
         # last downstream message came well after omcid's start)
         sec = doc.get("omci_stats") or {}
         dn = sec.get("down") or {}
-        if not sec.get("page", {}).get("present") or sec.get("page", {}).get("attaches") != 1:
-            diffs.append("omci_stats.json: page %s (want present, attaches 1)" % sec.get("page"))
+        if sec.get("page", {}).get("attaches") != 1:
+            diffs.append("omci_stats.json: page %s (want attaches 1)" % sec.get("page"))
         if not dn.get("messages") or not dn.get("last_s", 0) > sec.get("page", {}).get("created_s", 0):
             diffs.append("omci_stats.json: down %s messages, last_s %s not after created_s %s (the loop clock does not move?)" % (
                 dn.get("messages"), dn.get("last_s"), sec.get("page", {}).get("created_s")))
@@ -1971,8 +2098,9 @@ MUTANTS = [
      "\t\tif (0)\n\t\t\tomcid_mib_touch(mib, OMCID_CHG_CREATE, cls, inst, 0);   /* B3c", "scenario"),
     ("B3d_delete", "src/omcid/omcid_cli.c", "\t\tomcid_mib_touch(mib, OMCID_CHG_DELETE, cls, inst, 0);",
      "\t\t(void)0;", "scenario"),
-    ("B4_attr_write", "src/omcid/omcid_alarm.c", "\tif (ctx && ctx->mib)\n\t\tomcid_mib_touch(ctx->mib, OMCID_CHG_SET",
-     "\tif (0)\n\t\tomcid_mib_touch(ctx->mib, OMCID_CHG_SET", "scenario"),
+    # B4 (an internal write, the ARC switched off by an alarm) has no bump of its own any more: omcid_attr_write bumps an ACTIVE
+    # ME through omcid_me_update (B5's site, whose mutant the scenario catches) and only emits the
+    # mib.change event itself, which no check here reads; its inactive arm is not driven by the scenario (2026-11-08)
     ("B5_update", "src/omcid/omcid_mib.c", "\tif (r == OMCI_MR_OK && mib)\n\t\tomcid_mib_touch(",
      "\tif (0)\n\t\tomcid_mib_touch(", "scenario"),
     ("B6_swiu", "src/omcid/omcid_cli.c", "\tomcid_mib_touch(c->mib, OMCID_CHG_OTHER, OMCID_SWIMAGE_CLASS, image, 0);",
@@ -1997,7 +2125,7 @@ MUTANTS = [
      " rb->hex(rb->u, \"hex\", z, k); }", "events"),
     # TASKS #632 N2.7 (W828): the engine's detectors — det_check must name each (the refusal events, the rule, the fresh flag)
     ("det_refused_not_sent", "src/omcid/omcid_sys_detect.c",
-     "\tomcid_api_ev_refused(r.cls, r.inst, r.action, r.result, r.fresh, W_on, W_ms);", "\t(void)W_ms;", "events"),
+     "\tomcid_api_ev_refused(r.cls, r.inst, r.action, r.result, r.fresh);", "\t(void)r;", "events"),
     # W897: the other direction — a HELD answer (an rmr injection's: DROPPED | INTERNAL, never transmitted) fed to the detector
     # as if sent: an omci.refused for an answer the OLT never got. The events check's own held refusal (an rmr of a Get of ME
     # 65500 under an injection TCI) must name it
@@ -2114,8 +2242,11 @@ def check_session(x, sess, checks, work, build, abi):
             d4 = cli_method_equiv(lv, "end")              # W914: the method `cli` and its front end
             d5 = services_doc(lv, "end")                  # TASKS #672: the Service Map document
             d6 = tv_doc(lv, "end")                        # W1150: the TV document
+            d7 = olt_asked_doc(lv, "end")                 # W1158: what the OLT asked
+            d8 = profile_export_doc(lv, "end")            # W1189: the export of the profile in force
+            d9 = profile_resolve_doc(lv, "end")           # W1230: the draft's preview
             out.setdefault("equiv", []).append({"at": "end (after the then-reset MIB reset)", "mes": n, "attrs": n2,
-                                                "diffs": d + d2 + d3 + d4 + d5 + d6})
+                                                "diffs": d + d2 + d3 + d4 + d5 + d6 + d7 + d8 + d9})
         if "property" in checks:
             for _ in range(3):                    # back to back at idle: what moves with no frame
                 _p, m1, _m = dump_all(lv)

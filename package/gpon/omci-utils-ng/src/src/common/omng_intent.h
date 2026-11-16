@@ -23,16 +23,22 @@ struct omcid_vid_map { u16 from_vid, to_vid; s8 from_pcp, to_pcp; };
 #define OMCID_INTENT_REF_MAX 4u
 struct omcid_intent_ref { char opt[12], text[28], why[72]; };
 /* the local intent: gpon.onu.uvlan (one untagged <-> N row), gpon.onu.tvlan (a[@p]:b[@q],… — one row each), gpon.onu.mgmt_vlan
- * (the management VID, 0 = off), gpon.onu.mcast_vlan (the VID the router gets the operator's multicast on, 0 = as the OLT set
- * it up; mc_olt_vid the operator's multicast VID it applies to, 0 = every one) */
+ * (the management VID, 0 = off), gpon.onu.mc_vlan (has_mc: mc_untag = untagged, else VID mc_vid), gpon.onu.mcast_vlan
+ * (the VID the router gets the operator's multicast on, 0 = as the OLT set it up; mc_olt_vid the operator's multicast VID it
+ * applies to, 0 = every one) */
 struct omcid_intent { u8 has_untag; struct omcid_vid_map untag; u8 n_tr; struct omcid_vid_map tr[OMCID_INTENT_TR_MAX];
-		      u16 mgmt_vid; u16 mc_router_vid, mc_olt_vid; u8 n_ref; struct omcid_intent_ref ref[OMCID_INTENT_REF_MAX]; };
+		      u16 mgmt_vid; u8 has_mc, mc_untag; u16 mc_vid; u16 mc_router_vid, mc_olt_vid;
+		      u8 n_ref; struct omcid_intent_ref ref[OMCID_INTENT_REF_MAX]; };
 
 /* the three option texts as read (NULL or "" = unset) -> *out (always written). The grammar is vi_core.c's (the recipe's
  * user-vlan / vlan-translation / ip-host-port steps): uvlan "u" | 0..4094; tvlan "a[@p]:b[@q],…" with a 0..4094, b 0..4094 |
  * "u", p / q 0..8 (8 = any / copy), at most OMCID_INTENT_TR_MAX groups; mgmt_vlan 1..4094. 0 = parsed; < 0 = a text it
  * refuses (*out holds what parsed: a refused tvlan group is left out, the others kept). */
 int  omcid_svc_intent_parse(const char *uvlan, const char *tvlan, const char *mgmt_vlan, struct omcid_intent *out);
+/* TASKS #740 (W1160): gpon.onu.mc_vlan into an intent omcid_svc_intent_parse filled — only has_mc / mc_untag / mc_vid and, for a
+ * refused text, one ref[] entry are written. "u" = untagged, 0..4094 = that VLAN: uvlan's grammar, so the option registry hands
+ * LuCI's validator the same form. NULL, "" or blanks = unset (as the OLT set it up). 0 = parsed; < 0 = refused (left unset) */
+int  omcid_svc_intent_parse_mc(const char *mc_vlan, struct omcid_intent *out);
 
 /* gpon.onu.mcast_vlan (user 2026-11-11: the 19.07 firmware's mvlan / mvlansource, written as a tvlan pair) into *out, after
  * omcid_svc_intent_parse (it writes mc_* only and adds to out->ref): "A" = the router gets every multicast VLAN of the

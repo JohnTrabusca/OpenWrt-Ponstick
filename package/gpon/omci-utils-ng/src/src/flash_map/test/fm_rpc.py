@@ -33,6 +33,22 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "flash_test", "test"))
 from ft_rpc import plugin_text, write_plugin  # noqa: E402
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
+
 MARK = ("// FLASH-MAP-BEGIN", "// FLASH-MAP-END")
 PATHS = ("// FLASH-MAP-PATHS BEGIN", "// FLASH-MAP-PATHS END")
 FAILS, QUIET, INJECTED = [], [False], set()
@@ -166,7 +182,7 @@ def run(a, full, work, block=None):
     open(script, "w").write("'use strict';\nconst CASES = %s;\n%s" % (json.dumps(specs), UC))
     ucode = os.path.join(a.root, "usr/bin/ucode")
     env = dict(os.environ, QEMU_CPU=os.environ.get("QEMU_CPU", "34Kf"))
-    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root, ucode, "-L", os.path.join(a.root, "usr/lib/ucode"),
+    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root] + qemu_target.args(a.root) + [ucode, "-L", os.path.join(a.root, "usr/lib/ucode"),
                         script], capture_output=True, text=True, timeout=900, env=env)
     try:
         res = json.loads(p.stdout)
@@ -244,7 +260,7 @@ def slot_names_check(a, full, work):
     prog += "print(sprintf('%J\\n', RES));\n"
     sp = os.path.join(work, "slots.uc")
     open(sp, "w").write(prog)
-    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root, os.path.join(a.root, "usr/bin/ucode"), "-L",
+    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root] + qemu_target.args(a.root) + [os.path.join(a.root, "usr/bin/ucode"), "-L",
                         os.path.join(a.root, "usr/lib/ucode"), sp],
                        capture_output=True, text=True, timeout=120)
     try:
@@ -267,7 +283,8 @@ SW_CASES = [  # (name, args, config_onu switch's rc, the answer's ok, a word of 
 def slot_switch_check(a, full, work, plug_override=None):
     """luci.gpon slot_switch (W1039, W1034 F5 / F6): the confirm word "switch" before anything runs; config_onu switch's rc 1 (a
     flash job holds the slots) answered as such, not as "committed_image is still …". The method's own text, run in the target
-    ucode with slot_state / exec_argv / run stubbed (the other slot bootable; fw_printenv reads the commit config_onu made)"""
+    ucode with slot_state / exec_argv stubbed (the other slot bootable; fw_printenv, through exec_argv since W1220, reads the commit
+    config_onu made)"""
     plug = plug_override if plug_override is not None else full.split("\n// @@ luci.gpon TOOLS module @@\n")[0]
     m = re.search(r"^\tslot_switch: \{\n.*?^\t\},\n", plug, re.M | re.S)
     e = re.search(r"^function envmap\(text\) \{\n.*?^\}\n", plug, re.M | re.S)
@@ -276,8 +293,11 @@ def slot_switch_check(a, full, work, plug_override=None):
     os.makedirs(work, exist_ok=True)
     prog = "'use strict';\nconst BIN_CONFIG_ONU = '/usr/sbin/config_onu';\nlet RC = 0, RAN = false;\n" + e.group(0) + r"""
 function slot_state() { return { flash: true, single: false, other_ok: true, current: 'image0', other: 'image1' }; }
-function exec_argv(bin, args, o) { RAN = (bin == BIN_CONFIG_ONU && args[0] == 'switch'); return { rc: RC, out: '', err: '', timed_out: false }; }
-function run(cmd) { return 'committed_image=' + ((RAN && RC == 0) ? '1' : '0') + '\n'; }
+function exec_argv(bin, args, o) {
+	if (bin == '/usr/sbin/fw_printenv')   // W1220: the method reads the commit through exec_argv (fw_printenv committed_image)
+		return { rc: 0, out: 'committed_image=' + ((RAN && RC == 0) ? '1' : '0') + '\n', err: '', timed_out: false };
+	RAN = (bin == BIN_CONFIG_ONU && args[0] == 'switch'); return { rc: RC, out: '', err: '', timed_out: false };
+}
 const M = {
 """ + m.group(0) + "};\nconst RES = {};\n"
     for name, args, rc, _ok, _w, _ran in SW_CASES:
@@ -285,7 +305,7 @@ const M = {
     prog += "print(sprintf('%J\\n', RES));\n"
     sp = os.path.join(work, "switch.uc")
     open(sp, "w").write(prog)
-    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root, os.path.join(a.root, "usr/bin/ucode"), "-L",
+    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root] + qemu_target.args(a.root) + [os.path.join(a.root, "usr/bin/ucode"), "-L",
                         os.path.join(a.root, "usr/lib/ucode"), sp], capture_output=True, text=True, timeout=120)
     try:
         res = json.loads(p.stdout)

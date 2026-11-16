@@ -72,6 +72,10 @@ enum {
 	OMCID_API_STATUS = 1, OMCID_API_MIB_STATE, OMCID_API_MIB_DUMP, OMCID_API_ME_GET, OMCID_API_CLI,
 	OMCID_API_SERVICES,                  /* TASKS #672 (W970 §2.1): the Service Map document (omcid_svc.h) */
 	OMCID_API_TV,                        /* W1150: the TV / multicast overview (omcid_tv.h) */
+	OMCID_API_OLT_ASKED,                 /* W1158 (TASKS #738): what the OLT asked and how it was answered (omcid_asked.h) */
+	OMCID_API_PROFILE_EXPORT,            /* W1189 (TASKS #734): the applied profile as an export (omcid_profile.h) */
+	OMCID_API_PROFILE_RESOLVE,           /* W1230: what the OLT would see with a DRAFT of the owner's identity options (ptext:
+					      * the draft as JSON, src/common/omng_draft.h) — omcid_profile.h omcid_profile_draft_render */
 	/* (TASKS #672, W975: policy.list / policy.test / policy.load and recipe.run / recipe.request went with the rules engine
 	 *  and the recipe executor) */
 	OMCID_API__N
@@ -82,6 +86,8 @@ enum {
 #define OMCID_API_PAGE_MIN    4096u
 #define OMCID_API_PAGE_MAX    786432u   /* under ubus's 1 MiB message with room for its framing (§2.7) */
 #define OMCID_API_PAGE_DEF    262144u
+#define OMCID_API_SET_MAX     16384u    /* W1230: profile_resolve's draft as JSON text, at most (= omng_draft.h OMNG_DRAFT_TEXT_MAX:
+					 * omcid_ubusapi.c asserts it) */
 
 struct omcid_api_req {
 	int      kind;                       /* OMCID_API_* */
@@ -97,7 +103,8 @@ struct omcid_api_req {
 	bool     values, meta;               /* mib.dump (D38, W815: mask_secret is gone — the API shows every value) */
 	char     cursor[OMCID_API_CURSOR_MAX + 1];
 	/* W914: cli {line} — the request in ptext / ptext_len (deferred: the glue keeps a copy) — or cli {more: T}, the next page
-	 * of the long reply omcid keeps under ticket T */
+	 * of the long reply omcid keeps under ticket T. W1230: profile_resolve {set} — the draft object as JSON text in ptext (the
+	 * glue formats the blobmsg table, at most OMNG_DRAFT_TEXT_MAX bytes) */
 	const char *ptext;
 	uint32_t ptext_len;
 	uint32_t more;
@@ -108,7 +115,7 @@ struct omcid_api_req {
 enum {
 	OMCID_AH_CLS = 0x1, OMCID_AH_INST = 0x2,
 	OMCID_AH_ATTRS = 0x20, OMCID_AH_INTERVAL = 0x40, OMCID_AH_CLASSES = 0x80, OMCID_AH_CURSOR = 0x100,
-	OMCID_AH_LINE = 0x10000, OMCID_AH_MORE = 0x20000,
+	OMCID_AH_LINE = 0x10000, OMCID_AH_MORE = 0x20000, OMCID_AH_SET = 0x40000,
 };
 
 /* the rt side's answer to a full queue ({"ok": false, "error": "busy"}; omcid_ubusapi.c) — called by the glue */

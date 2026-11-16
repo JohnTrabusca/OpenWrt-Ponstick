@@ -15,6 +15,7 @@
 #include "omcid_alarm.h"   /* the ONU-data Get-all-alarms handlers */
 #include "omcid_equip.h"   /* the ONU-G / ONU2-G hooks (handler group "equip", omcid_me_equip.c) */
 #include "omcid_kb_ids.h"   /* the OLT vendor ids, generated from src/kb/kb.json */
+#include "omcid_persona.h"   /* TASKS #735: the stock ONT's attribute access (ME 278 Policy) */
 #include "base/base.h"
 #include <string.h>
 #include <sys/socket.h>
@@ -266,10 +267,30 @@ bool omcid_set_perm(struct mib *mib, const struct me *me, const struct omci_msg 
 		if (ma ? (ma->prop & OMCID_AP_WR) != 0 : (at && at->writable))
 			wr |= bit;
 	}
+	/* TASKS #735: the stock ONT's own access of these attributes (personas.json classes `access`: the Huawei stack's ME 278
+	 * Policy is RW - W1081 §3 - where stock2's model has it read-only and answers its Set 9). What a write then DOES is the
+	 * class's: ME 278's update hands the driver the weight only (omci_api_traffic_scheduler_update ignores the policy, as
+	 * stock2's does), so the Policy is stored and read back */
+	{
+		const struct omcid_lib_class *lc = me->cls ? omcid_persona_class_fact(me->cls->class_id) : NULL;
+		if (lc)
+			wr = (u16)((wr | lc->wr_on) & ~lc->wr_off);
+	}
 	if ((mask & (u16)~valid) || (mask & nsup) || (mask & (u16)~wr)) {
 		omcid_set_rsp(rsp, OMCI_MR_ATTR_FAILED, (u16)(~mask & nsup), mask);
 		*res = OMCI_MR_ATTR_FAILED;
 		return false;
+	}
+	/* W1164: a value the stock ONT's Set refuses (personas.json classes `refuse`: the Huawei ONU-G's battery backup 1 on its
+	 * own maker's OLT, R020 OMCI_ME_OntSet @0x56924) — its result, every other byte 0 (the OEM's OMCI_PRO_SET_MSG_RESULT
+	 * alone), nothing carried out. An OLT frame's answer only: the CLI / API keep omcid's own */
+	if (mib && mib->origin == OMCID_ORIGIN_OLT) {
+		s16 vr = omcid_persona_value_refusal(me, req, omcid_olt_vendor_id());
+		if (vr >= 0) {
+			omcid_set_rsp(rsp, (enum omci_result)vr, 0, 0);
+			*res = (enum omci_result)vr;
+			return false;
+		}
 	}
 	*mask_out = mask;
 	return true;

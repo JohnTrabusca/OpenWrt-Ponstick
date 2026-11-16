@@ -143,4 +143,23 @@ void omcid_ev_row_decode(const u8 *row, struct omcid_ev_fields *f);
 bool omcid_ev_row_is_delete(const u8 *row);
 int  omcid_ev_row_key_cmp(const u8 *a, const u8 *b);
 
+/* ---- TASKS #717 (W1187): the owner's delivery rows (OMCID-FIX(owner delivery first), omcid_me_vlan.c) ---- */
+#define OMCID_EV_OWN_MAX 17u   /* the uvlan row + OMCID_INTENT_TR_MAX tvlan rows (omcid_place.c asserts it) */
+/* after a compile: ME 171 inst's table re-programmed when the owner's rows it holds are not the ones it put first */
+void omcid_ev_owner_sync(struct omci_ctx *ctx, u16 inst);
+/* a frame as the GPE's ext-VLAN stage sees it: 0 / 1 / 2 tags, [0] the outer (a single tag is [0]), ety the Ethertype class
+ * (G.988 9.3.13 filter codes: 1 IPoE, 2 PPPoE, 3 ARP, 4 IPv6; 0 another); a treated frame's pcp OMCID_EV_PCP_UNKNOWN = a
+ * priority the walk cannot tell (W1200) */
+struct omcid_ev_frame { u8 ntags; u16 vid[2]; u8 pcp[2]; u8 ety; };
+#define OMCID_EV_PCP_UNKNOWN 0xffu
+/* what ME 171 inst's table, AS ITS PROGRAM LEAVES THE SETS (the actions ev_program issues, recorded — no write), does to frame
+ * f in direction ds (0 the router's frames, upstream; 1 towards the router): first match, the non-default rules in row order
+ * then the default ones (tools/frame_walk H-EXT-ORDER). 1 = a rule matched (*o the frame it leaves), 0 = none (unchanged:
+ * *o = *f), -1 = discarded, -2 = a treatment the walk cannot follow (a VID copied from a tag the frame lacks, a third tag; a
+ * priority it cannot tell is OMCID_EV_PCP_UNKNOWN in *o), -3 = no such table or it cannot be built */
+int  omcid_ev_walk(struct omci_ctx *ctx, u16 inst, u8 ds, const struct omcid_ev_frame *f, struct omcid_ev_frame *o);
+/* the same over rows alone (their actions in row order: the ME 78 merge's head) */
+int  omcid_ev_walk_rows(struct omci_ctx *ctx, const u8 (*rows)[16], u32 n, u8 ds, const struct omcid_ev_frame *f,
+			struct omcid_ev_frame *o);
+
 #endif

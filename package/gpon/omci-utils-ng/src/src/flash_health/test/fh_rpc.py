@@ -26,6 +26,22 @@ timeout case uses FH_TIMEOUT = 2 with a 6 s sleep.
 """
 import argparse, json, os, re, shutil, subprocess, sys
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
+
 # W909 (TASKS #658, W903 F3): luci.gpon's on-demand blocks (this test's among them) live in ONE module beside the plugin
 # (root/usr/share/ucode/luci/gpon_tools.uc, the plugin's TOOLS_LIB). The test works on both as one text (TOOLS_SEP between: its
 # block and PATHS lines are found wherever they live) and writes them back as a pair, the plugin's TOOLS_LIB pointed at the copy.
@@ -166,7 +182,7 @@ def run(a, full, work, block=None):
     open(script, "w").write("'use strict';\nconst CASES = %s;\n%s" % (json.dumps(specs), UC))
     ucode = os.path.join(a.root, "usr/bin/ucode")
     env = dict(os.environ, QEMU_CPU=os.environ.get("QEMU_CPU", "34Kf"))
-    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root, ucode, "-L", os.path.join(a.root, "usr/lib/ucode"),
+    p = subprocess.run([shutil.which(a.qemu), "-cpu", "34Kf", "-L", a.root] + qemu_target.args(a.root) + [ucode, "-L", os.path.join(a.root, "usr/lib/ucode"),
                         script], capture_output=True, text=True, timeout=600, env=env)
     try:
         res = json.loads(p.stdout)

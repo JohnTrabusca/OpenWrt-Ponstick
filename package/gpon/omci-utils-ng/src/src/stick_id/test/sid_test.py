@@ -21,7 +21,14 @@ Groups (each check prints PASS/FAIL <name>; sid_mutate.py keys on the names):
             EEPROM text HUAWEI/MA5671A, Huawei image names, the Huawei preboot) reads unknown; the values are SHOWN (codes,
             OUI, EEPROM text decoded from the stored A0h image, preboot class)
   board.*   S1 x S2: certain, likely (either alone), conflicting (two rows), unknown; mtdparts in hex, a '-' size, two
-            mtdparts= words (the last wins), unparsable; built_for_differs + fits per EEPROM variant
+            mtdparts= words (the last wins), unparsable; built_for_differs + fits per EEPROM variant; the `cig` row certain +
+            conflicting on a REAL G-010S-A U-Boot when SID_CIG_UBOOT names one (a tester dump, never in the tree — W1175);
+            W1183: a CONVERTED G-010S-A (g010sa.sh's env: port_scoping/scripts/g010sa_sim.py's model of the A, with the
+            tool's writes and install.sh's) reads certain + converted from either slot and in the way back's stage 1, and
+            each missing piece of the conversion (the boot counter's reset, kernel1_offs, addmtdparts1, the map) leaves it
+            conflicting / likely; the converted env on another board's U-Boot or with no U-Boot never decides. The cig U-Boot
+            is the real one when SID_CIG_UBOOT names it (host AND mips), else a synthetic one with its banner and the row's
+            sha256 given to the host core (sid_host --uboot-sha; host only — the applet takes no such input)
   eeprom.*  the record of this boot (chip / none / nobus), of another boot, malformed; the sfp_i2c.json fallback (255 / 80 /
             other); nothing; the safety line (ok / collision from either source / unknown / not_applicable)
   corpus.*  every committed tester BUILD.scrubbed.txt (port_scoping/tester_logs) whose report holds the whole env: its env and
@@ -118,6 +125,30 @@ def env_image(env, envsize=0x10000, flag=1):
     return struct.pack(">I", zlib.crc32(data) & 0xffffffff) + bytes([flag]) + data
 
 
+def g010sa_sim():
+    """W1183: the simulated G-010S-A of port_scoping/scripts (its env, the tool's select_image and maps) — the model
+    g010sa_convert_test.py runs the conversion tool on; BROKEN when the tree lacks it (as fw_zyxel.bin)"""
+    d = os.path.join(TOP, "port_scoping", "scripts")
+    if not os.path.isfile(os.path.join(d, "g010sa_sim.py")):
+        broken("port_scoping/scripts/g010sa_sim.py (the simulated G-010S-A) is missing at %s" % d)
+    sys.path.insert(0, d)
+    import g010sa_sim
+    return g010sa_sim
+
+
+def converted_env(G, phase="installed", **over):
+    """the A's env after g010sa.sh convert (its ONE fw_setenv -s transaction) and install.sh (our image on image1, committed);
+    phase "restoring" = the way back's stage 1 has run from our image (addmtdparts0 = Nokia's map, image0 = the A's)"""
+    e = dict(G.CIG_ENV)
+    e.update({"select_image": G.SELECT_CONVERTED, "addmtdparts0": "setenv mtdparts " + G.MA_MAP0,
+              "addmtdparts1": "setenv mtdparts " + G.MA_MAP1, "kernel1_offs": "0x800000", "committed_image": "1",
+              "image1_is_valid": "1", "boot_fail": "1"})
+    if phase == "restoring":
+        e.update({"addmtdparts0": "setenv mtdparts " + G.NOKIA_MAP0, "image0_is_valid": "1", "committed_image": "0"})
+    e.update(over)
+    return {k: v for k, v in e.items() if v is not None}
+
+
 def tree(work, name, cmdline=None, model=MODEL_OURS, boot=BOOT, rec=None, sfp=None):
     r = os.path.join(work, "t", name)
     shutil.rmtree(r, ignore_errors=True)
@@ -158,9 +189,19 @@ class Runner:
         open(p, "wb").write(bytes(rng.getrandbits(8) for _ in range(0x10000)) + b"U-Boot 2099.01-x (Jan 01 2099 - 00:00:00)\0" +
                             b"\xff" * 0x2fd6)
         self.uboot["syn"] = p
+        # W1183: a synthetic G-010S-A U-Boot — random bytes with its release banner; scenarios on it give the host core the
+        # cig row's sha256 (the real bytes are a tester's, never in the tree)
+        p = os.path.join(a.work, "uboot_cig_syn.bin")
+        open(p, "wb").write(bytes(rng.getrandbits(8) for _ in range(0x10000)) +
+                            b"U-Boot 2015.04-lantiq-gpon-1.3.6.1 (Feb 07 2018 - 17:12:06)\0" + b"\xff" * 0x2fc4)
+        self.uboot["cig_syn"] = p
         self.uboot["sps"] = None
         if a.real and os.path.isfile(os.path.join(a.real, "mtd0_uboot.bin")):
             self.uboot["sps"] = os.path.abspath(os.path.join(a.real, "mtd0_uboot.bin"))   # read in place, never copied
+        # W1175: a G-010S-A's U-Boot exists only in a tester's private dump (never in the repository): SID_CIG_UBOOT names its mtd0
+        self.uboot["cig"] = None
+        if os.environ.get("SID_CIG_UBOOT") and os.path.isfile(os.environ["SID_CIG_UBOOT"]):
+            self.uboot["cig"] = os.path.abspath(os.environ["SID_CIG_UBOOT"])                 # read in place, never copied
 
     def env_file(self, env):
         self.n += 1
@@ -168,10 +209,12 @@ class Runner:
         open(p, "w", encoding="utf-8").write(env_text(env) if isinstance(env, dict) else env)
         return p
 
-    def host(self, root, uboot=None, env=None, json_out=True):
-        args = [self.a.host, "--root", root]
+    def host(self, root, uboot=None, env=None, json_out=True, sha=None, extra=()):
+        args = [self.a.host, "--root", root] + list(extra)
         if uboot:
             args += ["--uboot", uboot]
+        if sha:
+            args += ["--uboot-sha", sha]
         if env is not None:
             args += ["--env-text", env]
         if json_out:
@@ -221,12 +264,14 @@ def strip_cost(d):
 SCEN = []            # (name, tree kwargs, uboot key, env) — every scenario runs on the host core, mips.same_doc reruns them
 
 
-def scen(R, name, uboot=None, env=None, **tk):
+def scen(R, name, uboot=None, env=None, sha=None, **tk):
+    """sha: the U-Boot partition's sha256 given to the HOST core (sid_host --uboot-sha) — such a scenario is host only"""
     root = tree(R.a.work, name, **tk)
     ef = R.env_file(env) if env is not None else None
     ub = R.uboot.get(uboot) if uboot else None
-    SCEN.append((name, root, ub, ef))
-    d, p = R.host(root, ub, ef)
+    if not sha:
+        SCEN.append((name, root, ub, ef))
+    d, p = R.host(root, ub, ef, sha=sha)
     if d is None:
         check("%s.runs" % name, False, p.stderr[-400:])
     return d
@@ -368,6 +413,16 @@ def g_board(R):
     b = S(d).get("board", {})
     check("board.unknown", b.get("verdict") == "unknown" and b.get("id") is None and b["uboot"]["read"] is True and
           b["uboot"]["release"] == "2099.01-x" and b["models"] == [] and b["built_for_differs"] is False, b)
+    if R.uboot["cig"]:
+        d = scen(R, "cig_certain", uboot="cig", env=env_base(), rec=BOOT + " chip a0=255\n", cmdline=CIG_MAP)
+        b = S(d).get("board", {})
+        check("board.cig_certain", b.get("verdict") == "certain" and b.get("id") == "cig" and b["uboot"]["match"] == "cig" and
+              b["flash_map"]["match"] == "cig" and b["uboot"]["release"] == "2015.04-lantiq-gpon-1.3.6.1" and
+              b["uboot"]["bytes"] == 262144 and b["fits"] == ["Nokia G-010S-A"], b)
+        d = scen(R, "cig_uboot_sps_map", uboot="cig", env=env_base(), rec=BOOT + " chip a0=255\n", cmdline=SPS_MAP)
+        check("board.conflicting_cig_sps", S(d)["board"]["verdict"] == "conflicting", S(d).get("board"))
+    else:
+        print("SKIP board.cig_certain (no G-010S-A U-Boot: SID_CIG_UBOOT) — the map-only row below covers the cig table")
     d = scen(R, "cig_map", env=env_base(), rec=BOOT + " chip a0=255\n", cmdline=CIG_MAP)
     b = S(d).get("board", {})
     check("board.cig_likely", b.get("verdict") == "likely" and b.get("id") == "cig" and b["fits"] == ["Nokia G-010S-A"] and
@@ -384,6 +439,105 @@ def g_board(R):
     d = scen(R, "fits_unmeasured", env=e, cmdline=SPS_MAP, boot=None)
     check("board.fits_all_when_unmeasured", S(d)["board"]["fits"] == ["Huawei MA5671A", "Alcatel-Lucent G-010S-P", "FS GPON-ONU-34-20BI"]
           and S(d)["board"]["built_for_differs"] is False, S(d).get("board"))
+
+
+def g_chipless(R):
+    """W1244: the two board facts sfp_i2c's A0h source switch is refused on (host only, the row's sha256 given: --uboot-sha;
+    sid_host --chipless prints one per line). sid_chipless_model — a board this unit CERTAINLY is that has no EEPROM chip ('chip'
+    refused): the board certain, the maker factory, one model of the row with that vendor, an emulated one. sid_chip_model — a
+    board certain whose every model has a chip ('emulated' refused): the CIG board. Never from the EEPROM verdict, never from the
+    maker marks for the chip side. Controls: each input that falls short of certain names no model"""
+    sticks = json.load(open(os.path.join(NG, "src", "stick_id", "sticks.json"), encoding="utf-8"))
+    sha = [b for b in sticks["boards"] if b["id"] == "sps"][0]["uboot_sha256"][0]
+    cig_sha = [b for b in sticks["boards"] if b["id"] == "cig"][0]["uboot_sha256"][0]
+    hw = env_base(gSerial="HWTC" + CAN["gserial"], swlog_0=SWLOG, sfp_a0_low_128=a0_image())
+
+    def facts(name, env, cmdline=SPS_MAP, rec=BOOT + " none a0=80 acks=00\n", sha_=sha, ub="syn"):
+        root = tree(R.a.work, "chipless_" + name, cmdline=cmdline, rec=rec)
+        out, p = R.host(root, R.uboot[ub], R.env_file(env), json_out=False, sha=sha_, extra=["--chipless"])
+        if p.returncode != 0:
+            return ("rc %d: %s" % (p.returncode, p.stderr[-200:]),) * 2
+        w = (out or "").split("\n")
+        return (w[0].strip(), w[1].strip()) if len(w) >= 2 else ((out or "").strip(), "?")
+
+    def chipless(*a, **k):
+        return facts(*a, **k)[0]
+    got = chipless("ma5671a", hw)
+    check("chipless.ma5671a_factory", got == "Huawei MA5671A", got)
+    got = chipless("ma5671a_probe_chip", hw, rec=BOOT + " chip a0=255 acks=01\n")
+    check("chipless.ma5671a_not_from_the_eeprom_verdict", got == "Huawei MA5671A", got)
+    got = chipless("probably", env_base(gSerial="HWTC" + CAN["gserial"], sfp_a0_low_128=a0_image()))
+    check("chipless.probably_is_not_certain", got == "-", got)
+    got = chipless("likely", hw, cmdline="console=ttyLTQ0")
+    check("chipless.likely_board_is_not_certain", got == "-", got)
+    got = chipless("no_uboot", hw, sha_=None)
+    check("chipless.map_alone_is_not_certain", got == "-", got)
+    got = chipless("fs", env_base(sfp_a0_low_128=a0_image()))
+    check("chipless.fs_no_marks_not_known", got == "-", got)
+    got = facts("g010sp", env_base(omci_version="3FE56853BOPD09", omci_loid=CAN["loid"]))
+    check("chipless.g010sp_marks_have_a_chip", got[0] == "-", got)
+    # the chip side (sid_chip_model)
+    check("chipboard.g010sp_marks_never_decide", got[1] == "-", got)
+    got = facts("ma5671a_chipside", hw)
+    check("chipboard.sps_board_has_emulated_models", got[1] == "-", got)
+    got = facts("cig", env_base(), cmdline=CIG_MAP, rec=BOOT + " none a0=80 acks=00\n", sha_=cig_sha, ub="cig_syn")
+    check("chipboard.cig_certain", got == ("-", "Nokia G-010S-A"), got)
+    got = facts("cig_map_only", env_base(), cmdline=CIG_MAP, sha_=None, ub="cig_syn")
+    check("chipboard.cig_map_alone_is_not_certain", got[1] == "-", got)
+
+
+def g_converted(R):
+    """W1183: the G-010S-A after g010sa.sh convert — certain + converted, and every piece of the conversion load-bearing"""
+    G = g010sa_sim()
+    sticks = json.load(open(os.path.join(NG, "src", "stick_id", "sticks.json"), encoding="utf-8"))
+    cig_sha = [b for b in sticks["boards"] if b["id"] == "cig"][0]["uboot_sha256"][0]
+    chip = BOOT + " chip a0=255\n"
+    ma0, ma1 = "mtdparts=" + G.MA_MAP0.split("mtdparts=", 1)[1], "mtdparts=" + G.MA_MAP1.split("mtdparts=", 1)[1]
+    real = R.uboot["cig"] is not None
+    ub, sha = ("cig", None) if real else ("cig_syn", cig_sha)
+    if not real:
+        print("NOTE board.cig_converted_*: no G-010S-A U-Boot (SID_CIG_UBOOT) — a synthetic one with the row's sha256, host only")
+
+    def B(name, env, cmdline, **kw):
+        d = scen(R, "conv_" + name, uboot=ub, sha=sha, env=env, cmdline=cmdline, rec=chip, **kw)
+        return S(d).get("board", {}), d
+
+    b, d = B("image1", converted_env(G), ma1)
+    check("board.cig_converted", b.get("verdict") == "certain" and b.get("id") == "cig" and b.get("converted") is True and
+          b["uboot"]["match"] == "cig" and b["flash_map"]["match"] == "cig" and b["flash_map"]["sizes_k"] == [256, 512, 7424, 8192]
+          and b.get("model") == "Nokia G-010S-A" and b["uboot"]["release"] == "2015.04-lantiq-gpon-1.3.6.1" and
+          b.get("built_for_differs") is True, b)
+    b, _ = B("image0", converted_env(G, committed_image="0"), ma0)
+    check("board.cig_converted_image0", b.get("verdict") == "certain" and b.get("converted") is True and b.get("id") == "cig", b)
+    b, _ = B("restoring", converted_env(G, phase="restoring"), ma1)
+    check("board.cig_converted_restoring", b.get("verdict") == "certain" and b.get("converted") is True, b)
+    for nm, env in (("no_reset", converted_env(G, select_image=G.SELECT_MA)),
+                    ("kernel1", converted_env(G, kernel1_offs="0x6C0000")),
+                    ("addmtdparts1", converted_env(G, addmtdparts1="setenv mtdparts " + G.NOKIA_MAP1)),
+                    ("no_select", converted_env(G, select_image=None))):
+        b, _ = B(nm, env, ma1)
+        check("board.cig_converted_needs_" + nm, b.get("verdict") == "conflicting" and b.get("converted") is False and
+              b.get("id") is None and b["uboot"]["match"] == "cig" and b["flash_map"]["match"] == "sps", b)
+    b, _ = B("other_map", converted_env(G), "mtdparts=sflash:256k(uboot)ro,512k(uboot_env),6144k(image0),9472k(linux)")
+    check("board.cig_converted_needs_map", b.get("verdict") == "likely" and b.get("converted") is False and
+          b.get("id") == "cig" and b["flash_map"]["match"] is None, b)
+    b, _ = B("stock", dict(G.CIG_ENV), "mtdparts=" + G.NOKIA_MAP0.split("mtdparts=", 1)[1])
+    check("board.cig_unconverted_certain", b.get("verdict") == "certain" and b.get("converted") is False and
+          b["flash_map"]["match"] == "cig", b)
+    # the converted env never decides by itself: no U-Boot, or another board's U-Boot
+    d = scen(R, "conv_no_uboot", env=converted_env(G), cmdline=ma1, rec=chip)
+    b = S(d).get("board", {})
+    check("board.converted_env_without_uboot", b.get("verdict") == "likely" and b.get("id") == "sps" and
+          b.get("converted") is False, b)
+    d = scen(R, "conv_tw_uboot", uboot="tw", env=converted_env(G), cmdline=ma1, rec=chip)
+    b = S(d).get("board", {})
+    check("board.converted_env_other_uboot", b.get("verdict") == "conflicting" and b.get("converted") is False, b)
+    # the summary says how it knows
+    root = tree(R.a.work, "conv_text", cmdline=ma1, rec=chip)
+    t, _ = R.host(root, R.uboot[ub], R.env_file(converted_env(G)), json_out=False, sha=sha)
+    check("board.cig_converted_text", t is not None and "CIG (Nokia G-010S-A)" in t and "- certain (U-Boot matches; the flash "
+          "map and the boot settings are those of the G-010S-A layout conversion (g010sa.sh))" in t and
+          "Model:   Nokia G-010S-A" in t, t)
 
 
 # ------------------------------------------------------------------------------------------------ eeprom
@@ -431,6 +585,37 @@ def g_eeprom(R):
     d = scen(R, "ee_json_noaddr", env=e, cmdline=SPS_MAP, sfp='{"sfp_i2c":{}}')
     check("eeprom.json_without_addr", "sfp_json_no_eeprom_addr" in S(d)["errors"] and S(d)["eeprom"]["status_a0"] is None,
           S(d).get("errors"))
+    # W1169 (TASKS #749): the record's acks= (0x50..0x57 that answered on i2c-0) and the result `other`; the r678 form still reads
+    for name, rec, verdict, record, probe, acks in (
+            ("acks_none", BOOT + " none a0=80 acks=00\n", "emulated", "this_boot", "none", []),
+            ("acks_chip16", BOOT + " chip a0=255 acks=ff\n", "chip", "this_boot", "chip",
+             ["0x%02X" % a for a in range(0x50, 0x58)]),
+            ("acks_other52", BOOT + " other a0=80 acks=04\n", "undetermined", "this_boot", "other", ["0x52"]),
+            ("acks_r678_form", BOOT + " none a0=80\n", "emulated", "this_boot", "none", None),
+            ("acks_bad_hex", BOOT + " none a0=80 acks=zz\n", "not_measured", "malformed", None, None),
+            ("acks_three_digits", BOOT + " none a0=80 acks=0ff\n", "not_measured", "malformed", None, None),
+            ("other_needs_acks", BOOT + " other a0=80\n", "not_measured", "malformed", None, None),
+            ("five_tokens", BOOT + " none a0=80 acks=00 x\n", "not_measured", "malformed", None, None)):
+        d = scen(R, "ee_" + name, env=e, cmdline=SPS_MAP, rec=rec)
+        ee = S(d).get("eeprom", {})
+        got = (ee.get("verdict"), ee.get("record"), ee.get("probe"), ee.get("bus_acks"))
+        check("eeprom.w1169_%s" % name, got == (verdict, record, probe, acks), got)
+    # the model (W1169): HWTC marks + emulated -> the MA5671A (maker); a chip + no marks -> the only fit, the G-010S-P (eeprom);
+    # emulated + no marks -> MA5671A and FS both fit, no model
+    for name, env, rec, model, basis in (
+            ("model_huawei", e, BOOT + " none a0=80 acks=00\n", "Huawei MA5671A", "maker"),
+            ("model_chip", env_base(), BOOT + " chip a0=255 acks=01\n", "Nokia G-010S-P", "eeprom"),
+            ("model_two_fit", env_base(sfp_a0_low_128=a0_image()), BOOT + " none a0=80 acks=00\n", None, None),
+            ("model_g010sp_marks", env_base(omci_version="3FE56853BOPD09"), BOOT + " none a0=80 acks=00\n",
+             "Nokia G-010S-P", "maker"),
+            ("model_g010sp_mark_needs_no_image", env_base(omci_version="3FE56853BOPD09", sfp_a0_low_128=a0_image()),
+             BOOT + " none a0=80 acks=00\n", None, None),
+            ("model_cloned_version_is_no_mark", env_base(omci_version="V5R022C00S378"), BOOT + " none a0=80 acks=00\n",
+             None, None)):
+        d = scen(R, "ee_" + name, env=env, cmdline=SPS_MAP, rec=rec)
+        b = S(d).get("board", {})
+        check("eeprom.w1169_%s" % name, (b.get("model"), b.get("model_basis")) == (model, basis),
+              (b.get("model"), b.get("model_basis"), S(d).get("maker")))
 
 
 # ------------------------------------------------------------------------------------------------ corpus
@@ -481,8 +666,11 @@ def g_corpus(R):
         n += 1
         got, got_ee, p = corpus_verdicts(R, tag, env, cmd)
         want = row["maker"]
-        exp = (want, "HWTC" if want in ("factory", "probably") else None, "likely", "sps")
+        exp = (want, row.get("vendor", "HWTC") if want in ("factory", "probably") else None) + row_board(row)
         check("corpus.%s" % tag, got == exp, (got, exp, (p.stderr or "")[-200:]))
+        if "model" in row:                                  # W1169: the name the unit is called by
+            m = (R.last_doc or {}).get("board", {}).get("model")
+            check("corpus.%s.model" % tag, m == row["model"], (m, row["model"]))
         # W1060: every unit's real probe read "none" (5 of 5 reads failed); with its own env that is "emulated" where the env holds
         # the stored A0h image and "undetermined" on the two G-010S-P-history units (no image: sudo, Daniil's friend)
         check("corpus.%s.eeprom" % tag, got_ee.get("verdict") == row["eeprom"], (got_ee, row["eeprom"]))
@@ -507,6 +695,13 @@ def mark_keys(env):
     marks = json.load(open(os.path.join(HERE, "..", "sticks.json")))["marks"]
     names = [ln.split("=", 1)[0] for ln in env.splitlines() if "=" in ln]
     return sorted({k for k in names for m in marks if m.get("key") and (k == m["key"] or (m["key"].endswith("_") and k.startswith(m["key"])))})
+
+
+def row_board(row):
+    """the board a corpus row expects: (verdict, id) — `likely sps` unless a row by hand says otherwise with its `why` (a report
+    whose env carries no factory mark cannot name its board: `"board": "unknown"`, 2026-11-08 — Daniil's friend's third unit)"""
+    b = (row or {}).get("board", "likely sps").split()
+    return (b[0], b[1] if len(b) > 1 else None)
 
 
 def pin_report(a):
@@ -544,8 +739,9 @@ def pin_report(a):
             why.append("maker verdict %r" % got[0])
         if got[0] in ("factory", "probably") and got[1] != "HWTC":
             why.append("a %s maker %r (the corpus check holds HWTC only)" % (got[0], got[1]))
-        if got[2:] != ("likely", "sps"):
-            why.append("board %s %s (the corpus check holds `likely sps`)" % got[2:])
+        hand = pin_of(a.pin, pins)                    # a row by hand may expect another board (row_board), with its why
+        if got[2:] != row_board(hand):
+            why.append("board %s %s (the corpus check holds `%s`)" % (got[2:] + (" ".join(x for x in row_board(hand) if x),)))
         if ee.get("verdict") not in ("emulated", "undetermined"):
             why.append("eeprom verdict %r" % ee.get("verdict"))
         if why:
@@ -759,6 +955,7 @@ def main():
         g_maker(R)
     if "board" in groups:
         g_board(R)
+        g_chipless(R)
     if "eeprom" in groups:
         g_eeprom(R)
     if "corpus" in groups:

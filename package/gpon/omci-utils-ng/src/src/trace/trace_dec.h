@@ -62,6 +62,8 @@ struct trc_info {
 	u32 held;             /* the records it holds now (format 2: min(head, slots)) */
 	u32 created_s, enabled;
 	u32 bytes;            /* the file's size */
+	/* format 3, TASKS #737 (W1157): a KEPT log's header words (omci_log.h OLOG_KIND_* / OLOG_END_*; 0 for omci.log itself) */
+	u32 kind, state, opened_s, not_kept;
 };
 
 /* the reader's state over one snapshot (trc_load) */
@@ -135,6 +137,9 @@ const struct trc_attr *trc_sbc_table(u32 cls, u32 *n, u32 *mask);
 void trc_text(strbuf *sb, const struct trc_rec *r);
 void trc_json(strbuf *sb, const struct trc_rec *r);
 void trc_raw(strbuf *sb, const struct trc_rec *r);
+/* TASKS #737 (omci_trace --hex): "      [hex: <the message's len bytes>]" (+ TRC_SECRET_TAG when it carries a credential: the
+ * marker contract above — masked, its marked bytes read 00) */
+void trc_hex(strbuf *sb, const struct trc_rec *r);
 /* --assist (W714 P1, r626): diagnose.uc trace_norm's rule in C (the rule: trace_dec.c "--assist"). trc_assist_keep: the record
  * is one of trace_norm's `records`; trc_assist_rec appends it as trace_norm's object ({seq,t,dir,type,cls,inst,result,attrs})
  * when kept, trc_assist_ident its `identity` object ({seq,t,cls,inst,raw}) when it is an identity read; each returns whether

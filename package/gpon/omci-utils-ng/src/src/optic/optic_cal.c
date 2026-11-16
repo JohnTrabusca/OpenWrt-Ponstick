@@ -55,6 +55,7 @@
 #include "arena/arena.h"
 #include "io/io.h"
 #include "gpon/gpon.h"
+#include "omng_board.h"
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
@@ -90,6 +91,7 @@ static const u8 SEND_ORDER[N_SET] = { S_GOI, S_RANGE, S_FCSI, S_MM, S_MPD, S_OMU
 
 /* the merged-table + document scratch gd_render needs (static: never on the stack). */
 static char g_def[32 * 1024], g_cfg[16 * 1024], g_age[64], g_tab[5][16 * 1024];
+static char g_def_board[32 * 1024 + 2048];    /* W1178: goi_defaults + the board's values (omng_board_goi_text) */
 static char g_scratch_out[8 * 1024];
 static u8 g_arena_mem[96 * 1024];
 static const char *g_tab_text[5];   /* the five CSVs as read (NULL = no file) — the table loaders' input */
@@ -781,10 +783,12 @@ static int build_tcorr(int tmin, int tmax, u8 *rows, int *count_out)
 }
 
 /* ====================================================================================== config_apply / config_save */
-static int cal_load_inputs(struct gd_in *in, const char *def_text, u32 def_len)
+static int cal_load_inputs(struct gd_in *in, const char *def_text, u32 def_len, const struct omng_board_row *board)
 {
 	memset(in, 0, sizeof *in);
 	in->source = "rootfs";
+	if (!board) board = omng_board_get(NULL, NULL);
+	in->no_legacy_tref = !board->goi_legacy_tref;   /* W1178: the G-010S-A's optic CLI has no legacy V0K_Tref rewrite */
 	if (def_text) {                                 /* the boot's normalised copy (optic_cal_lines.def_text) */
 		in->def_text = def_text;
 		in->def_len = def_len;
@@ -792,6 +796,9 @@ static int cal_load_inputs(struct gd_in *in, const char *def_text, u32 def_len)
 	} else {
 		long n0 = io_read_file("/etc/config/goi_defaults", g_def, sizeof g_def);
 		if (n0 >= 0) { in->def_text = g_def; in->def_len = (u32)n0; in->def_path = "/etc/config/goi_defaults"; }
+		/* W1178: the board's own goi_defaults values after the file's (later wins); goi_config still over both */
+		u32 bl = n0 >= 0 ? omng_board_goi_text(board, g_def, (u32)n0, g_def_board, sizeof g_def_board) : 0;
+		if (bl) { in->def_text = g_def_board; in->def_len = bl; }
 	}
 	long n;
 	n = io_read_file("/etc/config/goi_config", g_cfg, sizeof g_cfg);
@@ -893,7 +900,7 @@ int optic_cal_apply_ex(int fd, const struct optic_cal_lines *l)
 	struct optic_cal_lines lc;
 	g_l = l;
 	struct gd_in in;
-	cal_load_inputs(&in, l ? l->def_text : NULL, l ? l->def_len : 0);
+	cal_load_inputs(&in, l ? l->def_text : NULL, l ? l->def_len : 0, l ? l->board : NULL);
 	if (l && l->files) {
 		lc = *l;
 		g_l = l = &lc;
@@ -1036,7 +1043,7 @@ int optic_cal_save(int fd)
 {
 	g_l = NULL;
 	struct gd_in in;
-	cal_load_inputs(&in, NULL, 0);
+	cal_load_inputs(&in, NULL, 0, NULL);          /* W1178: this unit's board, as config_apply */
 	/* the laser step's span rule (optic @0x4049cc..0x404a4a, the same as config_apply's): outside 0..1000 → nothing
 	 * at all (no GET, no SET, the CSV untouched), config_save returns 0 (#631) */
 	int tmin, tmax;

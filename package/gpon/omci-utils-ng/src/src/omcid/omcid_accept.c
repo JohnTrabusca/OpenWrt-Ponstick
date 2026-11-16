@@ -24,14 +24,22 @@
  * layout: each write is kept as sent (mask + bytes, ACC_RAW of them) and a Get whose mask equals the newest write naming those
  * attributes reads its bytes back; any other Get of it answers 0 with no attribute (the answer a promiscuous OEM stack gives
  * for a class outside its table — INFERENCE, W1061 §6.1 / W1064 open question 4). Cleared at every MIB rebuild (mib_reset_ex).
+ * THE SIZE (TASKS #746, W1163): the store GROWS — one anonymous mapping (omcid_rows.h), doubled when an entry finds no free slot,
+ * a growth admitted only above the unit's memory floor (omng_mem.h). A fixed 48 entries filled in a Huawei HGU's own session
+ * (hw_issue119: 48 by the 48th refused request — ME 277 queues the OLT shaped to that ONT's MIB — and 55 more requests then
+ * answered with omcid's refusal, the voice Creates of 139-153 / 58 / 65420 / 65421 among them, each answered 0 by the Huawei
+ * ONT). A growth the floor refuses is a RESOURCE REFUSAL (omcid_rows marks it): the class's own code, never answered done.
+ * Entries MOVE when the store grows: no pointer into it is kept across a request (the placement's walks run between them).
+ * Emptied, and the mapping given back, at every MIB rebuild.
  */
 #include "omcid.h"
 #include "omcid_persona.h"
+#include "omcid_asked.h"   /* omcid_accept_excepted (W1158: the ledger's own_entity reason) */
 #include "omcid_table.h"
+#include "omcid_rows.h"   /* TASKS #746: the store grows under the memory floor */
 #include "base/base.h"
 #include <string.h>
 
-#define ACC_N        48u   /* entries (the corpus's worst session holds 12 — W1066 §2) */
 #define ACC_RAW      4u    /* layout-free writes kept per entry */
 #define ACC_RAW_LEN  32u   /* bytes of one (a baseline Set carries 30) */
 #define ACC_ROWS     16u   /* table rows kept per entry */
@@ -50,8 +58,11 @@ struct acc_ent {
 	struct acc_raw raw[ACC_RAW];      /* no layout: the writes as sent, oldest first */
 	struct acc_row rows[ACC_ROWS];    /* table rows, arrival order */
 };
-static struct acc_ent g_acc[ACC_N];
-static u32 g_full;                    /* requests the store had no room for (answered as omcid refuses) */
+static struct omcid_rows g_store;     /* the entries (slot i at (struct acc_ent *)g_store.p + i; a zero slot is free) */
+static u32 g_full;                    /* requests the store could not take (the memory floor: answered as omcid refuses) */
+
+static u32 acc_cap(void) { return g_store.bytes / (u32)sizeof(struct acc_ent); }
+static struct acc_ent *acc_at(u32 i) { return (struct acc_ent *)g_store.p + i; }
 
 /* a class with a table attribute: the stand-in with the table framework wired to the stored rows */
 static struct { u16 id; struct me_class c; struct omci_tbl_class t; } g_cls[ACC_CLS];
@@ -74,6 +85,7 @@ static bool excepted(u16 cls)
 {
 	return cls == 2 || cls == 7 || cls == 256 || cls == 257;
 }
+bool omcid_accept_excepted(u16 cls) { return excepted(cls); }
 
 /* ------------------------------------------------------------------------------ THE RESOURCE REFUSAL's cause (W1079)
  * omcid_persona.h: marked by the driver seam (omci_api_issue / _optic / _fd), omcid_rows (the memory floor) and the
@@ -89,15 +101,15 @@ u8 omcid_resource_cause(void) { return g_res; }
 
 void omcid_accept_reset(void)
 {
-	memset(g_acc, 0, sizeof g_acc);
+	omcid_rows_free(&g_store);   /* emptied, the memory given back (TASKS #746) */
 	/* the synthesized classes stay (their tables are rebuilt from the same model) */
 }
 
 static struct acc_ent *acc_find(u16 cls, u16 inst)
 {
-	for (u32 i = 0; i < ACC_N; i++)
-		if (g_acc[i].kind != ACC_FREE && g_acc[i].me.class_id == cls && g_acc[i].me.instance == inst)
-			return &g_acc[i];
+	for (u32 i = 0, n = acc_cap(); i < n; i++)
+		if (acc_at(i)->kind != ACC_FREE && acc_at(i)->me.class_id == cls && acc_at(i)->me.instance == inst)
+			return acc_at(i);
 	return NULL;
 }
 
@@ -158,21 +170,29 @@ static const struct me_class *acc_layout(u16 cls)
 	return &g_cls[g_ncls++].c;
 }
 
+/* a free slot, else the store grows by one slot (omcid_rows doubles the mapping; the new slots are zero = free) */
 static struct acc_ent *acc_new(u16 cls, u16 inst, u8 kind)
 {
-	for (u32 i = 0; i < ACC_N; i++)
-		if (g_acc[i].kind == ACC_FREE) {
-			struct acc_ent *e = &g_acc[i];
-			memset(e, 0, sizeof *e);
-			e->kind = kind;
-			e->me.class_id = cls;
-			e->me.instance = inst;
-			e->me.cls = acc_layout(cls);
-			e->me.origin = OMCID_ORIGIN_OLT;
-			return e;
+	struct acc_ent *e = NULL;
+	u32 n = acc_cap();
+	for (u32 i = 0; i < n && !e; i++)
+		if (acc_at(i)->kind == ACC_FREE)
+			e = acc_at(i);
+	if (!e) {
+		/* TASKS #746: until W1163 a fixed 48 entries (hw_issue119 filled them) */
+		if (omcid_rows_fit(&g_store, (n + 1u) * (u32)sizeof *e, "the store of the OLT's requests the module keeps") != 0) {
+			g_full++;
+			return NULL;
 		}
-	g_full++;
-	return NULL;
+		e = acc_at(n);
+	}
+	memset(e, 0, sizeof *e);
+	e->kind = kind;
+	e->me.class_id = cls;
+	e->me.instance = inst;
+	e->me.cls = acc_layout(cls);
+	e->me.origin = OMCID_ORIGIN_OLT;
+	return e;
 }
 
 static void row_add(struct acc_ent *e, u8 attr, const u8 *v, u32 len)
@@ -369,44 +389,48 @@ bool omcid_accept_serve(struct omci_ctx *ctx, struct mib *mib, const struct omci
 }
 
 /* ------------------------------------------------------------------- after the handler: an ME the module HAS */
-void omcid_accept_after(struct mib *mib, struct me *me, const struct omci_msg *m, struct omci_rsp *rsp)
+bool omcid_accept_after(struct mib *mib, struct me *me, const struct omci_msg *m, struct omci_rsp *rsp)
 {
 	struct acc_ent *e;
+	bool read = false;
 	if (omcid_persona_replaces_policy() || !mib || !me || !m || !rsp || !rsp->clen)
-		return;
+		return false;
 	e = acc_find(m->class_id, m->instance);
 	if (!e || e->kind != ACC_HELD)
-		return;
+		return false;
 	if (rsp->content[0] != OMCI_MR_OK)
-		return;
+		return false;
 	if (m->action == OMCI_ACT_DELETE) {
 		acc_drop(e);   /* the ME is gone: what was held with it too */
-		return;
+		return false;
 	}
 	if ((m->action == OMCI_ACT_SET) && m->content_len >= 2) {
 		e->held &= (u16)~get_be16(m->content);   /* the class took these values now: they are the module's again */
 		if (!e->held)
 			acc_drop(e);
-		return;
+		return false;
 	}
 	if (m->action == OMCI_ACT_GET && me->cls) {
 		/* the held values in the answer, attribute by attribute (a table attribute in it: left as the class answered) */
 		u16 am = get_be16(rsp->content + 1), tm = tbl_mask_of(m->class_id);
 		u32 off = m->extended ? 7u : 3u;
 		if (am & tm)
-			return;
+			return false;
 		for (u8 n = 1; n <= 16; n++) {
 			const struct me_attr *at;
 			if (!(am & omci_attr_bit(n)))
 				continue;
 			at = omci_tbl_attr(me->cls, n);
 			if (!at || off + at->size > rsp->clen)
-				return;
-			if (e->held & omci_attr_bit(n))
+				return read;
+			if (e->held & omci_attr_bit(n)) {
 				memcpy(rsp->content + off, e->me.data + at->offset, at->size);
+				read = true;
+			}
 			off += at->size;
 		}
 	}
+	return read;
 }
 
 /* W1091: the stock ONT's documented refusal of this request (omcid_persona_refusal: the device's or the stack's row) — the
@@ -418,6 +442,21 @@ static bool oem_refusal(const struct omcid_refusal_row *r, struct omci_rsp *rsp)
 		return false;
 	memset(rsp->content, 0, rsp->clen);
 	rsp->content[0] = (u8)r->result;
+	return true;
+}
+
+/* TASKS #748 (W1171): the stock ONT answers a request naming an instance it does not hold with 5 (quirk absent_instance_5: CIG's
+ * MecMgr — strict, etc/sys.cfg OmciOmitErr = no — answers 5 to a Get, Set, Delete or Get current data of an absent instance of a
+ * class it has, and creates without checking pointers: W1171's harness). The dispatcher answered 4 (a class the module lacks)
+ * or 5 and the store holds nothing for it (a Create the OLT made is served from the store first): the answer is 5, every other
+ * content byte 0, nothing faked or stored. True = this rule decided the answer (*rsp then holds it). */
+static bool oem_absent(const struct omci_msg *m, struct omci_rsp *rsp, u8 res)
+{
+	if (!omcid_persona_quirk(OMCID_PQ_ABSENT_INST_5) || m->action == OMCI_ACT_CREATE ||
+	    (res != OMCI_MR_UNKNOWN_ME && res != OMCI_MR_UNKNOWN_ME_INST))
+		return false;
+	memset(rsp->content, 0, rsp->clen);
+	rsp->content[0] = (u8)OMCI_MR_UNKNOWN_ME_INST;
 	return true;
 }
 
@@ -441,6 +480,8 @@ static bool fake_probe(struct mib *mib, const struct omci_msg *m, struct omci_rs
 		return oem_refusal(row, rsp);
 	if (!omcid_persona_known(m->class_id))
 		return false;   /* W1091: the stock ONT lacks the class (its class set, model / maker evidence): omcid's answer */
+	if (oem_absent(m, rsp, res))
+		return true;    /* TASKS #748: the stock ONT has the class, not the instance: 5 */
 	memset(&tmp, 0, sizeof tmp);
 	tmp.class_id = m->class_id;
 	tmp.instance = m->instance;
@@ -511,6 +552,8 @@ bool omcid_accept_answer(struct mib *mib, const struct omci_msg *m, struct omci_
 			return oem_refusal(row, rsp);
 		if (!omcid_persona_known(m->class_id))
 			return false;
+		if (oem_absent(m, rsp, res))
+			return true;   /* TASKS #748: a Set / Delete / Set table of an instance the stock ONT lacks: 5, nothing stored */
 	}
 	/* the instance the dispatcher saw: absent for 4 / 5 (a LOCAL overlay instance answers as absent too) */
 	real = (res == OMCI_MR_UNKNOWN_ME || res == OMCI_MR_UNKNOWN_ME_INST) ? NULL : mib_me_find(mib, m->class_id, m->instance);
@@ -591,8 +634,8 @@ bool omcid_accept_answer(struct mib *mib, const struct omci_msg *m, struct omci_
 u32 omcid_accept_stored(u32 *full)
 {
 	u32 n = 0;
-	for (u32 i = 0; i < ACC_N; i++)
-		n += g_acc[i].kind != ACC_FREE;
+	for (u32 i = 0, k = acc_cap(); i < k; i++)
+		n += acc_at(i)->kind != ACC_FREE;
 	if (full)
 		*full = g_full;
 	return n;
@@ -614,8 +657,8 @@ int omcid_accept_kind(u16 cls, u16 inst, u16 *held)
  * SIP test — omcid models neither ME 150 nor 153, so the OLT's SIP provisioning lives only here) */
 bool omcid_accept_class_held(u16 cls)
 {
-	for (u32 i = 0; i < ACC_N; i++)
-		if ((g_acc[i].kind == ACC_CREATED || g_acc[i].kind == ACC_CONFIGURED) && g_acc[i].me.class_id == cls)
+	for (u32 i = 0, n = acc_cap(); i < n; i++)
+		if ((acc_at(i)->kind == ACC_CREATED || acc_at(i)->kind == ACC_CONFIGURED) && acc_at(i)->me.class_id == cls)
 			return true;
 	return false;
 }
@@ -623,8 +666,8 @@ bool omcid_accept_class_held(u16 cls)
 const struct me *omcid_accept_created_next(u16 cls, const struct me *prev)
 {
 	bool after = prev == NULL;
-	for (u32 i = 0; i < ACC_N; i++) {
-		const struct acc_ent *e = &g_acc[i];
+	for (u32 i = 0, n = acc_cap(); i < n; i++) {
+		const struct acc_ent *e = acc_at(i);
 		if (!after) {
 			after = &e->me == prev;
 			continue;
@@ -654,8 +697,8 @@ const u8 *omcid_accept_row_at(const struct me *me, u8 attr, u32 i, u32 *len)
 s32 omcid_accept_configured_next(u16 cls, s32 prev, s32 *admin)
 {
 	bool after = prev < 0;
-	for (u32 i = 0; i < ACC_N; i++) {
-		const struct acc_ent *e = &g_acc[i];
+	for (u32 i = 0, n = acc_cap(); i < n; i++) {
+		const struct acc_ent *e = acc_at(i);
 		if (e->kind != ACC_CONFIGURED || e->me.class_id != cls)
 			continue;
 		if (!after) {

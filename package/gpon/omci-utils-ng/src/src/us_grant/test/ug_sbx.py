@@ -58,6 +58,32 @@ def broken(msg):
     sys.exit(2)
 
 
+_QPIN = []
+
+
+def strace_qemu():
+    """The qemu-mips-static of the TRACED runs (`qemu -strace`): port_scoping/scripts/qemu_strace_pin.sh's pinned 8.2.2. Arch's qemu
+    11.1.2 crashes inside its own syscall tracer and the traced program then hangs until the timeout (r682's bless: mips.real_rate
+    'served 14' then 60.06 s, mips.readonly with it). Found by walking up from this file, so a mutant copy under build/scratch finds
+    it too; missing or unverified = BROKEN PROBE, never the host's qemu in its place. The untraced runs keep --qemu."""
+    if not _QPIN:
+        d = os.path.dirname(os.path.realpath(__file__)); pin = None
+        while True:
+            c = os.path.join(d, "port_scoping", "scripts", "qemu_strace_pin.sh")
+            if os.path.isfile(c):
+                pin = c; break
+            up = os.path.dirname(d)
+            if up == d: break
+            d = up
+        if not pin:
+            broken("no port_scoping/scripts/qemu_strace_pin.sh above %s: the traced runs need the pinned qemu" % __file__)
+        r = subprocess.run([pin, "--path"], capture_output=True, text=True)
+        if r.returncode != 0 or not os.access(r.stdout.strip(), os.X_OK):
+            broken("the traced runs need the pinned qemu: run port_scoping/scripts/qemu_strace_pin.sh (%s)" % r.stderr.strip()[:200])
+        _QPIN.append(r.stdout.strip())
+    return _QPIN[0]
+
+
 def rnd(a, b):
     return (a + b // 2) // b if b else 0
 
@@ -428,26 +454,38 @@ def strace_lines(err):
 
 class Writer(threading.Thread):
     """serves <prefix>/proc/driver/onu/octrlg ON DEMAND at RATE bytes/s (W858). The path is a FIFO: each time the program
-    opens it, this thread's blocking open() returns, the counters are computed from time.monotonic() AT THAT MOMENT, written,
-    and the FIFO is closed (the program reads to EOF); the thread then waits — inotify, IN_CLOSE_NOWRITE — for the program
-    to close its end before it opens the FIFO for the next read (opening earlier would hand one read two samples). So a read
-    sees the counters of the moment it was served, like the driver's /proc view, which formats at read time. The file this
-    replaced was rewritten every 20 ms by a sleeping thread: a read saw counters 0-20 ms old (more when the thread was late),
-    which alone moved a 1-s bucket's rate by up to ~40 per mille — spread_pm 37 measured on a quiet host, the plateau rule's
-    limit is 50 (W858)."""
+    opens it, this thread's blocking open() returns, the counters are computed from time.monotonic() AT THAT MOMENT and
+    written, a NEW FIFO is renamed over the path, and only then is the served one's write end closed (the program reads it to
+    EOF). So a read sees the counters of the moment it was served, like the driver's /proc view, which formats at read time,
+    and every read gets exactly one sample: the program cannot open the path again before that EOF, by then the path names the
+    next FIFO, and this thread is already blocked opening it. The file this replaced was rewritten every 20 ms by a sleeping
+    thread: a read saw counters 0-20 ms old (more when the thread was late), which alone moved a 1-s bucket's rate by up to
+    ~40 per mille — spread_pm 37 measured on a quiet host, the plateau rule's limit is 50 (W858).
+    WHY A FRESH FIFO PER SAMPLE (W1258): from W858 to W1257 the thread reused ONE FIFO and, after each sample, waited for the
+    reader's close (inotify IN_CLOSE_NOWRITE) before opening it again. The kernel queues that event in __fput BEFORE the
+    pipe's release drops its reader, so the woken thread could open the FIFO while the program's closed file still counted as
+    a reader: the next sample went into a pipe nobody would read, no further close event came, and the program's next open
+    blocked until the 60-s timeout (mips.real_rate + mips.readonly FAILED: r682's bless three times). Measured (W1258,
+    2026-11-13): at every hang the server waited for a close with served = k and k-1 close events, the program sat in
+    wait_for_partner on its k-th open, and no process held the FIFO; it hung in 4 of 4 runs beside 14 busy loops on the run's
+    CPUs (no recorder, no other row) and in 2 of 3 runs of the bless's runner with the rows it runs beside; it passed alone.
+    This version: 8 of 8 beside 14 loops, 6 of 6 beside 28. When the release came first, the write got EPIPE instead — the
+    "stray opener" W1257 handled (INFERENCE: the same race; fsrec recorded no other process opening the FIFO). Nothing here
+    waits on another process's close any more.
+    A sample whose write gets EPIPE (its opener left before it: a process that opens the FIFO O_NONBLOCK, as `grep -r` does to
+    skip it) is dropped (not counted in `served`, counted in `dropped`) and the next FIFO is served. Any other exception is
+    kept in `error`, and g_mips reports it as BROKEN PROBE — a dead server measured nothing, it is never the program's FAIL.
+    LIMIT: a stray process that opens the FIFO for reading at the moment the program does shares that one sample with it; the
+    program may then read an empty view (a stray that reads takes it). Nothing in the suites does: W1258 measured none."""
     RATE = 25000000
 
     def __init__(self, path):
         super().__init__(daemon=True)
-        import ctypes, ctypes.util
-        self.path, self.stop, self.t0, self.served = path, False, time.monotonic(), []
-        if os.path.exists(path):
+        self.path, self.stop, self.t0, self.served, self.dropped, self.error = path, False, time.monotonic(), [], 0, None
+        self.phase = "init"                             # where the thread is, for a hang's report (hang_state)
+        if os.path.lexists(path):
             os.unlink(path)
         os.mkfifo(path, 0o644)
-        self.libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-        self.ifd = self.libc.inotify_init1(os.O_CLOEXEC)
-        if self.ifd < 0 or self.libc.inotify_add_watch(self.ifd, path.encode(), 0x10) < 0:     # IN_CLOSE_NOWRITE
-            broken("inotify on the octrlg FIFO: errno %d" % ctypes.get_errno())
 
     def text(self):
         dt = time.monotonic() - self.t0
@@ -456,34 +494,73 @@ class Writer(threading.Thread):
              "txtcnt": g & M32, "txtbcntl": int(g * 0.97) & M32}
         return "".join("%-14s = 0x%08x\n" % (f, c[f]) for f in FIELDS)
 
-    def wait_reader_closed(self):
-        while not self.stop:
-            r, _, _ = __import__("select").select([self.ifd], [], [], 0.2)
-            if r:
-                os.read(self.ifd, 4096)        # one or more IN_CLOSE_NOWRITE: the reader is gone
-                return
+    def next_fifo(self):
+        """a new FIFO at the path, atomically (the served one stays open, unnamed, until its write end is closed)"""
+        tmp = self.path + ".next"
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.mkfifo(tmp, 0o644)
+        os.rename(tmp, self.path)
 
     def run(self):
+        try:
+            self.serve()
+        except Exception as e:                          # kept for g_mips: a dead server is a BROKEN PROBE, never a FAIL
+            self.error = "%s: %s" % (type(e).__name__, e)
+
+    def serve(self):
         while not self.stop:
-            fd = os.open(self.path, os.O_WRONLY)       # blocks until the program (or end()) opens it for reading
+            self.phase = "open"
+            fd = os.open(self.path, os.O_WRONLY)       # blocks until the program (or end()) opens this FIFO for reading
             if self.stop:
                 os.close(fd)
                 break
-            os.write(fd, self.text().encode())
+            self.phase = "write"
+            try:
+                os.write(fd, self.text().encode())
+                self.served.append(time.monotonic())
+            except BrokenPipeError:                    # the opener left before the sample: not a read
+                self.dropped += 1
+            self.next_fifo()                           # BEFORE the close: the reader's EOF comes after the path moved on
             os.close(fd)
-            self.served.append(time.monotonic())
-            self.wait_reader_closed()
+
+    def holders(self):
+        """every process holding the FIFO now at the path open: (pid, comm, open flags octal, command line)"""
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return []
+        out = []
+        for pid in (x for x in os.listdir("/proc") if x.isdigit()):
+            try:
+                fds = os.listdir("/proc/%s/fd" % pid)
+            except OSError:
+                continue
+            for fd in fds:
+                try:
+                    s = os.stat("/proc/%s/fd/%s" % (pid, fd))
+                    if (s.st_ino, s.st_dev) != (st.st_ino, st.st_dev):
+                        continue
+                    comm = open("/proc/%s/comm" % pid).read().strip()
+                    fl = re.search(r"flags:\s*(\d+)", open("/proc/%s/fdinfo/%s" % (pid, fd)).read())
+                    cmd = open("/proc/%s/cmdline" % pid, "rb").read().replace(b"\0", b" ").decode(errors="replace")[:160]
+                    out.append((int(pid), comm, fl.group(1) if fl else "?", cmd))
+                except OSError:
+                    continue
+        return out
 
     def end(self):
+        """stop: release the thread's blocked open() (a non-blocking reader on the FIFO now at the path) until it has ended"""
         self.stop = True
-        try:                                           # release a blocked open(); EOF for it
-            fd = os.open(self.path, os.O_RDONLY | os.O_NONBLOCK)
-            time.sleep(0.05)
-            os.close(fd)
-        except OSError:
-            pass
-        self.join(5)
-        os.close(self.ifd)
+        t_end = time.monotonic() + 5
+        while self.is_alive() and time.monotonic() < t_end:
+            try:
+                fd = os.open(self.path, os.O_RDONLY | os.O_NONBLOCK)
+                time.sleep(0.05)
+                os.close(fd)
+            except OSError:
+                time.sleep(0.05)
+        self.join(0.1)
 
 
 REAL_WINDOW_MS, REAL_TOL, REAL_VALID_MIN, REAL_VALID_MAX = 4000, 0.06, 15, 22
@@ -528,12 +605,26 @@ def real_rate_row(s, rc, wall, wq_ms, served, tail):
     print("     mips.real_rate numbers: %s" % (detail,))
 
 
+def hang_state(pid, w):
+    """a timed-out real run: the octrlg server's phase, every holder of the FIFO, each program thread's state + wchan"""
+    th = []
+    for t in sorted(os.listdir("/proc/%d/task" % pid) if os.path.isdir("/proc/%d/task" % pid) else []):
+        try:
+            st = open("/proc/%d/task/%s/stat" % (pid, t)).read().rsplit(")", 1)[1].split()[0]
+            wc = open("/proc/%d/task/%s/wchan" % (pid, t)).read().strip()
+            th.append("%s:%s:%s" % (t, st, wc))
+        except OSError:
+            continue
+    return {"server": w.phase, "served": len(w.served), "dropped": w.dropped, "fifo_holders": w.holders(),
+            "program_threads": th}
+
+
 def g_mips(a):
     q = shutil.which(a.qemu)
     empty = os.path.join(a.work, "mips_empty")
     os.makedirs(empty, exist_ok=True)
     # no view: rc 2, document printed, read-only by strace
-    p = subprocess.run([q, "-strace", a.mips, "--window", "3000"], capture_output=True, text=True, timeout=60,
+    p = subprocess.run([strace_qemu(), "-strace", a.mips, "--window", "3000"], capture_output=True, text=True, timeout=60,
                        env=qenv({"QEMU_LD_PREFIX": empty}))
     try:
         d = json.loads(p.stdout)
@@ -557,14 +648,16 @@ def g_mips(a):
     # run-queue wait, so it fails at any load.
     m = HS.Meter().add_thread("writer", w.native_id)
     t0 = time.monotonic()
-    pr = subprocess.Popen([q, "-strace", a.mips, "--window", "4000"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    pr = subprocess.Popen([strace_qemu(), "-strace", a.mips, "--window", "4000"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, env=qenv({"QEMU_LD_PREFIX": pre}))
     m.add_proc("program", pr.pid, children=True)
     m.start()
     s0 = m.snap()
+    hang = None
     try:
         out, err = pr.communicate(timeout=60)
     except subprocess.TimeoutExpired:
+        hang = hang_state(pr.pid, w)                   # before the kill: where the program and the octrlg server wait
         pr.kill()
         out, err = pr.communicate()
     wall = time.monotonic() - t0
@@ -578,6 +671,14 @@ def g_mips(a):
     except ValueError:
         d = None
     s = sec(d)
+    if w.error:                                        # the octrlg server died — the program was not measured
+        broken("the octrlg FIFO server died during the real run (%s; %d reads served): mips.real_rate and mips.readonly "
+               "measured nothing" % (w.error, len(w.served)))
+    if w.dropped:
+        print("     mips.real_rate: %d sample(s) of the octrlg FIFO had no reader left when written (dropped)" % w.dropped)
+    if hang:
+        print("HANG mips.real_rate %s" % (hang,))
+        print("HANG mips.real_rate the program's last trace lines: %r" % (p.stderr.splitlines()[-3:],))
     real_rate_row(s, p.returncode, wall, wq, len(w.served), p.stderr[-300:] if not d else "")
     sl = strace_lines(p.stderr)
     opens = [l for l in sl if re.search(r" open(at)?\(", l)]

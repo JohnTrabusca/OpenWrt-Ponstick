@@ -55,8 +55,8 @@ Import `os`/`shutil`/`socket`/etc. yourself (stdlib is not injected).
 
 ## The Makefile half
 Add your `--our-*` test binaries to `src/<tool>/tool.mk` and append them to **`VEXD_BINS`** (prerequisites) and the
-flag+path pairs to **`VEXD_ARGS`** (passed to the harness). The top Makefile's `test-vendor-exec-diff` assembles both
-from every `tool.mk`, so no central edit is needed. Example:
+flag+path pairs to **`VEXD_ARGS`** (passed to the harness). The top Makefile assembles both from every `tool.mk`,
+so no central edit is needed. Example:
 
     VEXD_BINS += $(BM)/foo_cli_test $(BM)/foo_cli_test_mut1
     VEXD_ARGS += --our-foo $(abspath $(BM)/foo_cli_test) --our-foo-mut1 $(abspath $(BM)/foo_cli_test_mut1)
@@ -65,11 +65,18 @@ Name your test binaries `$(BM)/<tool>...` (prefixed with the `--only` token, as 
 `onu_cli_test`, `otop_cli_test`, `gtop_cli_test`). The isolated per-tool run below selects them with
 `$(filter $(BM)/<tool>%,$(VEXD_BINS))`, so the prefix is what keeps a sibling's binaries out of your build.
 
+## One goal per tool (W1168)
+The suite runs the harness as ONE GOAL PER TOOL, `test-vendor-exec-diff-<tool>` for every `cases/*.py` not starting
+with `_` (the Makefile's `VEXD_TOOLS`, the loader's own discovery rule — a new `cases/<tool>.py` gets its goal with no
+edit), each the scoped run below; make runs them side by side (one process ran the tools one after another, ~11 min).
+`make test-vendor-exec-diff` is their aggregate (no recipe of its own). The single-process run of every tool is the
+direct call `python3 tools/vendor_exec_diff/vendor_exec_diff.py --stock2 … --cc … $(VEXD_ARGS)`.
+
 ## Parallel/isolated runs
 When you are porting ONE tool in a tree a sibling agent is also editing, do NOT run the aggregate
-`make test-vendor-exec-diff`: its prerequisite is every tool's binary (`$(VEXD_BINS)`), so a sibling whose binary does
-not compile yet blocks your build, and its loader imports every `cases/*.py`, so a sibling's half-written module breaks
-your import. Run the isolated per-tool target instead (TOOL is the `--only` token / your `cases/<tool>.py` stem):
+`make test-vendor-exec-diff`: its prerequisites are every tool's goal and so every tool's binary (`$(VEXD_BINS)`), so a
+sibling whose binary does not compile yet blocks your build (and `-k` still runs the others). Run the isolated per-tool
+target instead (TOOL is the `--only` token / your `cases/<tool>.py` stem; `test-vendor-exec-diff-<tool>` is the same run):
 
     make -C omci-utils-ng test-vexd-only TOOL=onu        # or otop / gtop / <your tool>
 
@@ -82,4 +89,4 @@ space separated; UNIONed).
 
 ## Behaviour-preserving rule
 Moving or adding cases must not rename or drop an assertion: the full `make -C omci-utils-ng test-vendor-exec-diff`
-output (every `ok/FAIL <name>` + the final `N passed, M failed`) is the contract. Read the **rc**, not stdout.
+output (every `ok/FAIL <name>` + each tool goal's final `N passed, M failed`, summed over the goals) is the contract. Read the **rc**, not stdout.

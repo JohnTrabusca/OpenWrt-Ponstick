@@ -8,8 +8,10 @@
 #                                (the image installs it at /usr/sbin/omci_trace)
 #   build/*/trace_test           unit tests: the ring (both directions, wrap-around, --since/--last, enabled 0), torn-read
 #                                rejection, the redaction table of DESIGN §2.2 (and its pre-check's soundness), extended /
-#                                truncated / short messages, the decoder (host with ASan/UBSan, and MIPS under qemu)
-#   build/mips/trace_mkring      TEST ONLY: writes scenario rings with lib_hook's own writer (test/ring2_writer.c; big-endian)
+#                                truncated / short messages, the decoder, the KEPT logs omcid writes beside its log (TASKS
+#                                #737: src/common/omci_keep.h — pins, refusals; K1-K17) (host with ASan/UBSan, and MIPS under qemu)
+#   build/mips/trace_mkring      TEST ONLY: writes scenario rings with lib_hook's own writer (test/ring2_writer.c; big-endian);
+#                                `keep DIR FILE FILL` replays a recording through omcid's kept-log machine (W1157's measure)
 #   src/trace/trace_sbc.h        GENERATED (W996) by gen_sbc.py: the set-by-create layouts a Create request's body is decoded
 #                                with (OUR omcid's descriptor tables); test-trace-unit runs --check and --selftest
 #   make test-trace              unit + gates + the CLI test (trace_cli_test.py: golden text / JSON / raw outputs, the pcap
@@ -28,7 +30,7 @@ TRACE_DIR  := src/trace
 OMNG_SRC_omci_trace       := src/trace/omci_trace.c   # trace_dec.c: OMNG_SEALED_TO_SHARED (W867; omci_rules' replay left omng, W870)
 TRACE_INC  := -I$(TRACE_DIR) -I$(TRACE_DIR)/test -Isrc/common
 TRACE_HDRS := $(TRACE_DIR)/trace_dec.h $(TRACE_DIR)/trace_sbc.h $(TRACE_DIR)/trace_ring2.h $(TRACE_DIR)/test/ring2_writer.h src/common/omci_cred.h \
-              src/common/omci_wire.h src/common/omng_status.h src/common/omci_log.h $(HDRS)
+              src/common/omci_wire.h src/common/omng_status.h src/common/omci_log.h src/common/omci_keep.h $(HDRS)
 TRACE_SRC  := $(TRACE_DIR)/trace_dec.c src/common/omng_status.c
 TRACE_OMIO := $(TRACE_DIR)/test/ring2_writer.c
 TRACE_MUT_ONLY ?=

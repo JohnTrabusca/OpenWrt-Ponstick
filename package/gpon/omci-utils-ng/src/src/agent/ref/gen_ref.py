@@ -13,7 +13,8 @@ document: fields, types, privacy classes; the doc file adds the source, writer, 
 (exit codes, paths), src/agent/ag_events.c (event kinds), src/agent/ag_timer.c (the revert thresholds), src/agent/agent.uc
 (trial defaults, doors, credentials), src/assist/fixes.uc (the attempt limit), src/assist/CODES.md (the assistant's codes),
 src/agent/rpcd/omci.agent + omci-agent.json (the HTTP methods and their ACL), src/trace/trace_dec.c (OMCI actions, results,
-ME classes), src/omci_ngd/ngd_ev.c (PLOAM message names, optic states).
+ME classes), src/omci_ngd/ngd_ev.c (PLOAM message names, optic states), src/common/profile_fields.h (PROFILE_FIELDS: the
+profile topic's field rows and its reset line) + src/common/omng_prof_rows.h (the owner's row grammars and words).
 
 THE FORMAT (measured in W1004 on the real content; proxy = word/punctuation tokens \w+|[^\w\s], a BPE-like count): positional
 records with a per-topic legend — the keys topic 2142 tokens / 9083 B vs key=value 3055 / 9282 B vs JSON lines 5978 / 14001 B;
@@ -21,6 +22,13 @@ doc.omcid 899 / 3228 B vs 1684 / 4020 B vs 3818 / 7226 B. The file opens with th
 per topic); each topic is "[name] scope", then its "L:" legend, then one record per line, fields separated by one space, free text
 last (or after " | ").
 The C applet prints the index, a topic, or everything; nothing else parses the text.
+
+THE doc.* TOPICS (W1210, 2026-11-11 — the completeness pass and the streamline): a row is `path TYPE [p|s|own] [u=] [v=] [m=]`
+— no class token = diagnostic; u= only for a unit the name's suffix does not say (UNIT_IN_NAME); every note of the doc file is
+printed, on a `PATH o` row when its member has no row of its own (with_member_rows); rows that differ in one name fold to
+`a.<x|y>.b` (fold_rows); the topic keeps its source, the catalogue (docs) says what each document holds, who writes it and when.
+(W1224: a schema key this firmware writes as a constant or not at all is removed from the schema — STATUS_SCHEMA §2 rule 4 —
+so every row is a reading; W1210's `legacy` lines went with the last such keys.)
 
 LIMITS: what a status-document field MEANS is in the doc file only where a reader needs it (units come from the name suffix
 convention in its "units" table, or an explicit "u"); the gate (port_scoping/scripts/agent_ref_check.py) checks completeness
@@ -91,7 +99,7 @@ def parse_src():
             topics.append(cur[1])
             verb = None
             continue
-        m = re.match(r"@verb (\S+) ([rws]) ([cu])$", line)
+        m = re.match(r"@verb (\S+) ([rwso]) ([cu])$", line)
         if m:
             verb = {"name": m.group(1), "kind": m.group(2), "impl": m.group(3), "opts": [], "a": "-"}
             verbs.append(verb)
@@ -151,7 +159,8 @@ def load_keys():
         kind, lo, hi = m.group(2).lower(), int(m.group(3)), int(m.group(4))
         arg = c_strings(m.group(5)) if m.group(5) != "NULL" else None
         form = ("u:%d-%d" % (lo, hi) if kind == "uint" else "e:" + arg if kind == "enum" else
-                "%s<=%d" % (kind, hi) if kind in ("text", "safe", "file", "ident") else kind)
+                "%s<=%d" % (kind, hi) if kind in ("text", "safe", "file", "ident") else
+                "row:%s<=%d" % (arg, hi) if kind == "prow" else kind)
         forms[m.group(1)] = {"form": form, "meaning": c_strings(m.group(6)),
                              "def": c_strings(m.group(7)) if m.group(7) != "NULL" else None}
     for k in keys:
@@ -167,8 +176,8 @@ EFFECTS = [("reregister", "omcid re-registers with the OLT in process when what 
            ("uboot", "read by the boot loader: next boot"),
            ("action", "the option is an action (a reboot setting)"),
            ("ui", "LuCI's own state; no backend reader"),
-           ("none", "no row and its package is covered (gpon.*, sfp_eeprom.default.*): nothing reads it, the change changes nothing"),
-           ("unknown", "outside the registry (network, firewall, ...): what it does is not known here")]
+           ("none", "no row in a covered package (gpon.*, sfp_eeprom.default.*): nothing reads it, the change changes nothing"),
+           ("unknown", "outside the registry (network, firewall, ...): its effect is not known here")]
 
 
 # W1116 (TASKS #702 item 10): every option is NAMED as try takes it — the registry's options are all UCI options, so each record
@@ -198,10 +207,11 @@ def topic_keys(keys, also):
     out = ["L: target effect owner flags form [also=TEXT]. target = the option as try takes it: omng agent try TARGET=VALUE "
            "(e.g. try uci:gpon.onu.uvlan=11). effect: " + "; ".join("%s = %s" % e for e in EFFECTS) +
            ". owner = the program that applies a change. flags: D declared to LuCI (its page says the effect), S secret (a credential: "
-           "counts as an attempt; never in history or a report), L written by a LuCI page, O the owner's only (try refuses it: the agent "
-           "cannot change its own access; LuCI PON Logger page), - none. form = the values the option takes "
-           "(the validator every writer calls refuses others; try's dry run asks it): u:LO-HI a number, e:A|B one of, text<=N / "
-           "safe<=N / file<=N / ident<=N at most N characters, any other word = a grammar of its own (get key:KEY says it in words). "
+           "counts as an attempt; never in history or a report), L written by a LuCI page, O the owner's only (try refuses it: the "
+           "agent's own access, set on the LuCI PON Logger page), - none. form = the values the option takes "
+           "(every writer's validator refuses others; try's dry run asks it): u:LO-HI a number, e:A|B one of, text<=N / "
+           "safe<=N / file<=N / ident<=N at most N characters, row:K<=N a list of at most N rows of grammar K (help profile), "
+           "any other word = a grammar of its own (get key:KEY says it in words). "
            "What each option means: help keys.meaning. get key:NAME = these facts, NAME = the target without uci:."]
     oo = owner_only_cfg()
     for k in keys:
@@ -253,8 +263,9 @@ def last_name(path):
     return name.rsplit(".", 1)[-1]
 
 
-def walk(spec, path, S, out, defs_used, inline_max):
-    """(path, type, class) rows of one schema node; a def bigger than inline_max is a reference row"""
+def walk(spec, path, S, out, defs_used, inline_max, inlined=None):
+    """(path, type, class) rows of one schema node; a def bigger than inline_max is a reference row, a smaller one is inlined
+    (inlined, when given, collects (path, name): where its notes apply)"""
     if isinstance(spec, str):
         if spec.startswith("$"):
             name = spec[1:]
@@ -263,7 +274,9 @@ def walk(spec, path, S, out, defs_used, inline_max):
                 defs_used.add(name)
                 out.append((path, "->" + name, None))
                 return
-            walk(d, path, S, out, defs_used, inline_max)
+            if inlined is not None:
+                inlined.append((path, name))
+            walk(d, path, S, out, defs_used, inline_max, inlined)
             return
         t, c = leaf_type(spec)
         out.append((path, t, c))
@@ -277,7 +290,7 @@ def walk(spec, path, S, out, defs_used, inline_max):
                 continue
             if k == "secret" and v is True:
                 continue
-            walk(v, join(path, k), S, out, defs_used, inline_max)
+            walk(v, join(path, k), S, out, defs_used, inline_max, inlined)
         return
     if isinstance(spec, list) and spec:
         if spec[0] == "list":
@@ -285,10 +298,10 @@ def walk(spec, path, S, out, defs_used, inline_max):
             sub = path + ("[%d]" % n if isinstance(n, int) else "[]")
             if len(spec) > 3 and spec[3] == "nullable":
                 out.append((path, "l?", None))
-            walk(spec[1], sub, S, out, defs_used, inline_max)
+            walk(spec[1], sub, S, out, defs_used, inline_max, inlined)
             return
         if spec[0] == "map":
-            walk(spec[1], path + "{}", S, out, defs_used, inline_max)
+            walk(spec[1], path + "{}", S, out, defs_used, inline_max, inlined)
             return
     out.append((path, "?", None))
 
@@ -305,16 +318,36 @@ def count_leaves(spec, S, seen=()):
     return 1
 
 
+# the unit suffixes a reader takes from the NAME (the legend lists them): a row prints u= only for another unit (W1210: 421 rows
+# said u=ms beside a name ending _ms — 2.8 KB)
+UNIT_IN_NAME = ("ms", "us", "s", "hz", "kbps", "pps", "nw", "mw", "uw", "dbm", "ma", "v", "c", "kb", "bytes")
+
+
+def unit_shown(path, t, units, note):
+    """the u= a row prints: the note's own unit, or a suffix unit the name alone does not say (_ps _pm _c100 _x100 …)"""
+    if note and "u" in note:
+        return note["u"]
+    if t.rstrip("?") not in ("i", "n", "x"):
+        return None
+    last = last_name(path)
+    for suf, u in units.items():
+        if last.endswith("_" + suf):
+            return None if suf in UNIT_IN_NAME else u
+    return None
+
+
 def field_rec(path, t, c, units, notes):
     if t.startswith("->"):
-        return "%s %s (help doc.defs)" % (path, t)
-    if c is None:
         return "%s %s" % (path, t)
     note = notes.get(path)
-    rec = "%s %s %s" % (path, t, c)
-    u = unit_of(path, t, units, note)
-    if u:
-        rec += " u=" + u
+    if c is None:                                   # (an object / list row: o? l? — its note says what the whole member is)
+        rec = "%s %s" % (path, t)
+    else:
+        # (no class token = diagnostic, 92 % of the rows: W1210, 5.9 KB)
+        rec = "%s %s" % (path, t) + ("" if c == "d" else " " + c)
+        u = unit_shown(path, t, units, note)
+        if u:
+            rec += " u=" + u
     if note and note.get("v"):
         rec += " v=" + note["v"]
     if note and note.get("m"):
@@ -322,19 +355,97 @@ def field_rec(path, t, c, units, notes):
     return rec
 
 
-DOC_TOPIC_LEGEND = ("L: path type class [u=unit] [v=values] [m=meaning]; path a.b nested, [] list item, [N] list of N, {} map value, "
-                    "[\"k.x\"] a key holding a dot; "
-                    "type i int, n number, s string, b bool, x int|str, ?=nullable, o?/l?=object/list may be null, ->NAME see "
-                    "doc.defs; class d diagnostic, p personal (leaves only with consent), s secret (never leaves); unit by name "
-                    "suffix (help docs)")
-DOC_LEGEND = ("L: path type class [u=unit] [v=values] [m=meaning]. path: a.b = nested member, [] = list item, [N] = list of N, "
-              "{} = any key of a map, [\"k.x\"] = a key that holds a dot (live's m[\"cpu.util_pm\"]). type: i int, n number, s string, b bool, x int|str, ? = may be null, o?/l? = the object/list "
-              "may be null, ->NAME = the object of help doc.defs. class (privacy): d diagnostic, p personal (a report carries it "
-              "only with the user's consent), s secret (credential: never leaves the module). A time point's clock "
-              "(monotonic or epoch) is in its m= where known; no u= = no unit (a count, an id, a code).")
+# the doc.* topics' own legend is SHORT (it was 470 B in each of 38 topics, 17 KB): what a reader needs to take a row apart; the
+# whole legend is ONE line of the docs topic
+DOC_TOPIC_LEGEND = ("L: path type [class] [u= v= m=]; i int n number s string b bool x int|str, ? or null; o o? l? a member; "
+                    "->NAME in doc.defs; <x|y> each; class p personal s secret own (none: diagnostic). More, and what the document "
+                    "holds, who writes it and when: help docs")
+DOC_LEGEND = ("L: path type [class] [u=unit] [v=values] [m=meaning]. path: a.b = nested member, [] = list item, [N] = list of N, "
+              "{} = any key of a map, [\"k.x\"] = a key that holds a dot (live's m[\"cpu.util_pm\"]), a.<x|y>.b = one row for a.x.b "
+              "and a.y.b (members alike in everything else). type: i int, n number, s "
+              "string, b bool, x int|str, ? = may be null, o?/l? = the object/list may be null, o = a member as a whole (its note "
+              "covers the fields below it), ->NAME = the object's fields are in help doc.defs under NAME. class (privacy): none = "
+              "diagnostic, p personal (a report carries it only with the user's consent), s secret (credential: never leaves the "
+              "module), own = the class its own row names (its `class` member, or `secret` true). unit: the name's suffix says it "
+              "(the units line above); u= = another unit; neither = none (a count, an id, a code). A time point's clock (monotonic "
+              "or epoch) is in its m= where known. A doc topic's second line: src = where to read it; key K = the fields are "
+              "under member K of the envelope {schema, tool, version, pid, uptime_s, updated_s, K:{...}}; bare = they are the "
+              "whole document.")
+
+
+PATH_TOK = re.compile(r"(\[\d*\])|([A-Za-z0-9_]+)|(.)", re.S)
+
+
+def fold_rows(lines):
+    """ROWS THAT DIFFER IN ONE NAME ARE ONE ROW (W1210: omci_stats listed me.2.create … me.other.err, 52 rows that say "int" 52
+    times; live's m["gem.0.rx_kbps"][] … 16 rows): a run of consecutive rows equal in everything after the path and in every
+    word of the path but one becomes `a.<x|y|z>.b REST`. A word = a member name or a part of a quoted key between its dots;
+    a list size ([2]) is none. Repeated until nothing folds, so two positions fold (me.<7|47>.<create|delete>). The order of
+    the rows is kept; the gate and every reader expand `<…>` back"""
+    rows = []
+    for l in lines:
+        p, _, rest = l.partition(" ")
+        toks = [(m.group(2) is not None, m.group(0)) for m in PATH_TOK.finditer(p)]
+        rows.append((toks, rest))
+
+    def once(rows):
+        out, i, n = [], 0, 0
+        while i < len(rows):
+            t0, r0 = rows[i]
+            best = None
+            for pos in range(len(t0)):
+                if not t0[pos][0]:
+                    continue
+                alts, k = [t0[pos][1]], i + 1
+                while k < len(rows):
+                    t1, r1 = rows[k]
+                    if (r1 != r0 or len(t1) != len(t0) or t1[:pos] != t0[:pos] or t1[pos + 1:] != t0[pos + 1:] or
+                            not t1[pos][0] or t1[pos][1] in alts):
+                        break
+                    alts.append(t1[pos][1])
+                    k += 1
+                if len(alts) >= 2 and (best is None or len(alts) > len(best[1])):
+                    best = (pos, alts, k)
+            if best:
+                pos, alts, k = best
+                # (the folded token is no word any more: it never folds again, the other positions of the row may)
+                out.append((t0[:pos] + [(False, "<%s>" % "|".join(alts))] + t0[pos + 1:], r0))
+                n += 1
+                i = k
+            else:
+                out.append(rows[i])
+                i += 1
+        return out, n
+    while True:
+        rows, n = once(rows)
+        if not n:
+            break
+    return ["".join(t for _, t in toks) + (" " + rest if rest else "") for toks, rest in rows]
 
 
 RUN_DIR = "/var/run/omci-ng/"
+
+
+def is_under(path, prefixes):
+    """path is one of prefixes or a member below one (a.b under a; a[] under a; never a_b under a)"""
+    return any(path == p or (path.startswith(p) and path[len(p)] in ".[{") for p in prefixes)
+
+
+def with_member_rows(rows, notes, where):
+    """EVERY NOTE IS PRINTED (W1210: 19 notes of the doc file sat on a member with no row — a plain object, a list: tv's
+    igmp.failed_why, the profile's presented[] / facts[] / changes[] — and never reached a reader). Such a note gets a row of its
+    own, `PATH o` (the member as a whole), before the member's first field. A note that names no member of the listed rows is a
+    mistake of the doc file: the generator stops"""
+    have = {r[0] for r in rows}
+    out = list(rows)
+    for p in notes:
+        if p in have:
+            continue
+        at = next((i for i, r in enumerate(out) if is_under(r[0], [p])), None)
+        if at is None:
+            raise SystemExit("gen_ref: %s: the note on %r names no listed member" % (where, p))
+        out.insert(at, (p, "o", None))
+    return out
 
 
 def doc_table():
@@ -357,33 +468,37 @@ def doc_topics(S, DOC):
     tools = DOC["tools"]
     defs_used = set()
     topics = []
-    index = ["L: doc fields age=yes|no src | writer | cadence. NAME (the first word) is the one name of a document: omng agent get "
-             "doc:NAME reads it when src is a file under /var/run/omci-ng, and help doc.NAME lists its fields (legend below); another "
-             "src = where it comes from (a command: omng agent inspect -- PROGRAM; the minute history: omng agent live). age=yes: the "
-             "document carries updated_s and pid (its envelope, or a bare document's own), so get doc: answers age_s (seconds since "
-             "written) and writer_running; age=no: both null."]
+    index = ["L: doc fields age=yes|no src | writer | cadence | what it holds. NAME (the first word) is the one name of a document: "
+             "omng agent get doc:NAME reads it when src is a file under /var/run/omci-ng, and help doc.NAME lists its fields (legend "
+             "below); another src = where it comes from (a command: omng agent inspect -- PROGRAM; the minute history: omng agent "
+             "live). age=yes: the document carries updated_s (monotonic s when written) and pid (its envelope's, or a bare "
+             "document's own), so get doc: answers age_s (seconds since written) and writer_running; age=no: both null."]
     for tool in S["tools"]:
         if tool in DOC.get("retired", {}):
             continue
         t = tools[tool]
-        rows = []
-        walk(S["tools"][tool], "", S, rows, defs_used, 12)
-        notes = t.get("fields", {})
+        rows, inl = [], []
+        walk(S["tools"][tool], "", S, rows, set(), 12, inl)
+        defs_used |= {r[1][2:] for r in rows if r[1].startswith("->")}
+        # the notes: the tool's own, and those of a shared object inlined here (the tool's own win)
+        notes = {}
+        for at, name in inl:
+            for p, n in DOC.get("defs", {}).get(name, {}).items():
+                notes[at if not p else (at + "." + p if at else p)] = n
+        notes.update(t.get("fields", {}))
+        rows = with_member_rows(rows, notes, "doc." + tool)
         bare = tool in S["bare"]
         # age: an envelope's updated_s, or a bare document's own top-level updated_s (W1007: the Service Map's header)
         aged = not bare or "updated_s" in S["tools"][tool]
-        index.append("%s %d age=%s %s | %s | %s" % (tool, len(rows), "yes" if aged else "no", t["src"], t["w"], t["cad"]))
-        lines = [DOC_TOPIC_LEGEND, "src %s | w %s | cad %s" % (t["src"], t["w"], t["cad"])]
-        lines.append(("env none: a bare document whose own pid / updated_s (below) let get doc: answer age_s and writer_running"
-                      if aged else "env none: a bare document (these fields are the whole document; no updated_s / pid, so get "
-                      "doc: answers age_s null and writer_running null)") if bare else
-                     "env schema tool version pid uptime_s updated_s (envelope; updated_s = monotonic s when written, so get doc: "
-                     "answers age_s; pid alive = writer_running); fields below sit under the key %s" % tool)
-        if t.get("m"):
-            lines.append("m " + t["m"])
+        # the catalogue row says what the document holds (W1210: docs listed 37 documents without a word on any — the word was
+        # in each topic); the topic keeps the source alone: the meaning, the writer and the cadence are the catalogue's
+        nfields = sum(1 for r in rows if r[1] != "o")       # (a member row carries a note, it is no field)
+        index.append("%s %d age=%s %s | %s | %s | %s" % (tool, nfields, "yes" if aged else "no", t["src"], t["w"], t["cad"], t["m"]))
+        lines = [DOC_TOPIC_LEGEND, "src %s | %s" % (t["src"], "bare" if bare else "key " + tool)]
         for path, ty, c in rows:
             lines.append(field_rec(path, ty, c, units, notes))
-        topics.append({"name": "doc." + tool, "scope": "fields of " + t["src"], "lines": lines})
+        lines[2:] = fold_rows(lines[2:])
+        topics.append({"name": "doc." + tool, "scope": "fields", "lines": lines})
     retired = DOC.get("retired", {})
     if retired:
         index.append("retired (no producer on this image; older reports only): " + " ".join(sorted(retired)))
@@ -391,9 +506,13 @@ def doc_topics(S, DOC):
     for name in sorted(defs_used):
         rows = []
         walk(S["defs"][name], "", S, rows, set(), 10 ** 6)
-        notes = DOC.get("defs", {}).get(name, {})
+        # (the rows and the notes under the object's name: the notes were looked up by the bare path and never found — W1210)
+        rows = [("%s.%s" % (name, p) if p else name, ty, c) for p, ty, c in rows]
+        notes = {("%s.%s" % (name, p) if p else name): n for p, n in DOC.get("defs", {}).get(name, {}).items()}
+        rows = with_member_rows(rows, notes, "doc.defs")
         for path, ty, c in rows:
-            dl.append(field_rec("%s.%s" % (name, path) if path else name, ty, c, units, notes))
+            dl.append(field_rec(path, ty, c, units, notes))
+    dl[1:] = fold_rows(dl[1:])
     if defs_used:
         topics.append({"name": "doc.defs", "scope": "shared objects the doc.* topics point at (->NAME)", "lines": dl})
     unit_line = "units by name suffix (int/number fields): " + " ".join("_%s=%s" % (k, v) for k, v in units.items())
@@ -624,10 +743,12 @@ def topic_safety():
                        "the one its revert re-arms (an import of the value in place writes nothing: no door); while such an import is "
                        "pending also any try that commits %s, and any run; the trial keeps %s's old value as a change of its own, its "
                        "revert restores it" % (n, gate, opt, why, var, pkg, var))
+        for opt, pat, why in d["item"]:
+            out.append("door.%s.item try uci:%s when an item added or removed matches %s: %s" % (n, opt, pat, why))
         if d["run"]:
-            out.append("door.%s.run run -- COMMAND (best-effort scan of its words): %s" % (n, " · ".join(w for p_, w in d["run"])))
-    out.append("door.run.fw_setenv run -- fw_setenv NAME [VALUE]: NAME's door from the env and value lines above, as try would judge "
-               "env:NAME=VALUE")
+            out.append("door.%s.run %s" % (n, " · ".join(w for p_, w in d["run"])))
+    out.append("door.run run -- COMMAND reaches door.DOOR.run (a best-effort scan of its words); run -- fw_setenv NAME [VALUE]: "
+               "NAME's door from the env and value lines above, as try would judge env:NAME=VALUE")
     out.append("owner_only %s.* (try uci:%s.SEC.OPT, a run command naming %s): refused rc 6 — %s" % (dt["owner"], dt["owner"],
                dt["owner"], dt["owner_sentence"]))
     for cls, what in (("env", "the boot loader variables are read before it runs; revert EID restores every one it changed"),
@@ -701,7 +822,7 @@ def js_unq(t):
 
 def door_table(uc):
     """agent.uc's door table (between "// <door table" and "// </door table>"): DOORS — one entry per door, by EFFECT (what,
-    trial, env, value, uci, run) —, OWNER_ONLY + OWNER_SENTENCE (the latter from just below the block), RUN_SAVE and ASK (what the
+    trial, env, value, uci, item, run) —, OWNER_ONLY + OWNER_SENTENCE (the latter from just below the block), RUN_SAVE and ASK (what the
     owner is told: a row per door and per attempt limit, TASKS #678)"""
     blk = uc[uc.index("// <door table"):uc.index("// </door table>")]
     S = JS_STR
@@ -713,14 +834,16 @@ def door_table(uc):
         env = re.search(r"^\t\tenv: \[(.*?)\],$", b, re.M | re.S)
         val = re.search(r"^\t\tvalue: \[(.*?)\],$", b, re.M | re.S)
         uci = re.search(r"^\t\tuci: \[(.*?)\],$", b, re.M | re.S)
+        item = re.search(r"^\t\titem: \[(.*?)\],$", b, re.M | re.S)
         run = re.search(r"^\t\trun: \[\n(.*?)^\t\t\]$", b, re.M | re.S)
-        if not (what and trial and env and val and uci and run):
+        if not (what and trial and env and val and uci and item and run):
             raise SystemExit("gen_ref: agent.uc's door %s could not be read" % m.group(1))
         doors.append({
             "name": m.group(1), "what": js_unq(what.group(1)), "trial": trial.group(1) == "true",
             "env": [js_unq(x) for x in re.findall(S, env.group(1))],
             "value": value_rows(val.group(1)),
             "uci": [tuple(js_unq(x) for x in re.findall(S, row)) for row in re.findall(r"\[ ('.*?') \]", uci.group(1))],
+            "item": [tuple(js_unq(x) for x in re.findall(S, row)) for row in re.findall(r"\[ ('.*?') \]", item.group(1))],
             "run": [tuple(js_unq(x) for x in re.findall(S, row)) for row in re.findall(r"^\t\t\t\[ (.*) \],?$", run.group(1), re.M)],
         })
     owner = re.search(r"^const OWNER_ONLY = " + S + ";$", blk, re.M)
@@ -731,7 +854,7 @@ def door_table(uc):
     ask_b = blk[blk.index("const ASK = {"):]
     ask = {m.group(1): js_unq(m.group(2)) for m in re.finditer(r"^\t(\w+): " + S + ",?$", ask_b, re.M)}
     if (len(doors) < 4 or not owner or not sent or not save or any(len(r) != 2 for d in doors for r in d["run"]) or
-            any(len(r) != 4 for d in doors for r in d["uci"]) or
+            any(len(r) != 4 for d in doors for r in d["uci"]) or any(len(r) != 3 for d in doors for r in d["item"]) or
             set(ask) != {d["name"] for d in doors} | {"accepted", "refused", "cooldown"}):
         raise SystemExit("gen_ref: agent.uc's door table could not be read (every door and every attempt limit needs its ASK row)")
     return {"doors": doors, "owner": owner.group(1), "save": save, "ask": ask,
@@ -826,12 +949,82 @@ def topic_targets(verbs):
         "service:NAME get,try a procd service: init_script, state (running|stopped|crash-loop or stopped), instances, running, procd",
         "driver:onu|optic VERB [ARGS] get a driver CLI GETTER (its name ends in g); the words after it up to the next option or target",
         "file:PATH get an absolute path, up to 64 KiB; /proc/driver/onu/{gtc,gtc_clear,merge} need --read-clears",
-        "persona: get,try the persona overlay (/etc/omci-ng/persona_overlay.json): get = its text + omcid's verdict (omcid.json "
-        "persona.library); try persona:FILE writes it after omcid's loader checked FILE, persona: removes it (change.persona)",
+        "proc:[NAME] get the processes, from /proc (none started): value {processes, kernel_threads (counted, not listed), cut, "
+        "list[]{pid, ppid, name, state (the kernel's letter: R running, S sleeping, D waiting on I/O, Z ended and not reaped, T "
+        "stopped), threads, rss_kb, vsz_kb (memory held / mapped), cpu_ms (CPU time since it started), age_s (since it started; "
+        "small beside the uptime = restarted), cmd}}, largest rss_kb first; proc:NAME = only those named NAME (exists false: none)",
+        "profile: get,try the module's identity to the OLT: get = doc:omcid persona + writer_running; try: help profile",
         "doc:NAME get a status document by its name in help docs (the first word: doc:ngd_events is events.json) + age_s (seconds "
         "since written, monotonic; null for a bare document: help docs age=no) + writer_running; a name that is not a file says where "
         "it comes from; doc:live adds sample_age_s (its newest sample's age: help docs)",
     ]
+
+
+# -------------------------------------------------------------------------------------------------------------- profile
+def profile_fields():
+    """src/common/profile_fields.h PROFILE_FIELDS -> [{id, pclass, me, uci, dev, stk, module, kind, exported}]"""
+    h = read(P("src/common/profile_fields.h"))
+    body = re.sub(r"/\*.*?\*/", "", h[h.index("PROFILE_FIELDS[] = {"):h.index("#define PROFILE_FIELDS_N")], flags=re.S)
+    S = r'(NULL|"(?:[^"\\]|\\.)*")'
+    rows = []
+    for m in re.finditer(r'\{ "([^"]+)", "([^"]+)", %s, %s, %s, %s, "([^"]*)", "([^"]+)", (true|false) \}' % (S, S, S, S), body):
+        v = lambda g: None if m.group(g) == "NULL" else c_strings(m.group(g))     # noqa: E731
+        rows.append({"id": m.group(1), "pclass": m.group(2), "me": v(3), "uci": v(4), "dev": v(5), "stk": v(6),
+                     "module": m.group(7), "kind": m.group(8), "exported": m.group(9) == "true"})
+    if len(rows) < 20 or len(rows) != body.count("{ \""):
+        raise SystemExit("gen_ref: src/common/profile_fields.h PROFILE_FIELDS could not be read (%d rows)" % len(rows))
+    return rows
+
+
+# the classes a profile never holds (W1189 §1.1): listed once each, never as a field row
+PROFILE_NEVER = ("delivery", "credential", "hardware")
+
+
+def prow_grammar():
+    """src/common/omng_prof_rows.h: {kinds: [(option, KIND, grammar)], actions: [...], facts: [...]} — the option table and the
+    fact words from its header comment (the interface every package branches from), the actions from its OMNG_PACT_* enum"""
+    h = read(P("src/common/omng_prof_rows.h"))
+    kinds = [(m.group(1), m.group(2), re.sub(r"\s*\|\s*", "|", m.group(3).strip()))
+             for m in re.finditer(r"^ \*\s+gpon\.onu\.(persona_\w+)\s+OMNG_PROW_(\w+)\s+(\S+(?: \| \S+)*)", h, re.M)]
+    acts = [a.lower() for a in re.findall(r"OMNG_PACT_(\w+)", h[h.index("enum { OMNG_PACT_CREATE"):]) if a != "_N"]
+    fm = re.search(r"omng_prow_fact_words\(\)\s+((?:\w+ )+\w+)\s*$", h, re.M)
+    if len(kinds) != 5 or len(acts) != 8 or not fm:
+        raise SystemExit("gen_ref: src/common/omng_prof_rows.h's option table, OMNG_PACT_* or fact words could not be read")
+    return {"kinds": kinds, "actions": acts, "facts": fm.group(1).split()}
+
+
+def profile_reset(rows):
+    """the options choosing a profile as the model unsets (`omng profile use NAME`, pf_doc.c pf_plan step 2 — the plan is the
+    applet's, W1245): the owner's homes of the model, family and change rows but the base itself and persona_fact (set to the
+    profile's recorded family rows, step 3)"""
+    return [r["uci"] for r in rows if r["uci"] and r["pclass"] in ("model", "family", "change") and
+            r["uci"] not in ("gpon.onu.persona", "gpon.onu.persona_fact")]
+
+
+def profile_keys(rows):
+    """W1230: every identity option (the homes of the label, model, family and change rows — gpon_keys.h GK_OLT): the options a
+    dry run's preview hands omcid (src/common/omng_draft.h takes these and no other)"""
+    return [r["uci"] for r in rows if r["uci"] and r["pclass"] in ("label", "model", "family", "change")]
+
+
+def topic_profile():
+    rows, g = profile_fields(), prow_grammar()
+    out = ["row.%s %s" % (o, gr) for o, _k, gr in g["kinds"]]
+    out.append("row.words ACTION %s; FACT %s; SCOPE device|stack; WORD a quirk word (library.json quirks[]); RESULT 0-7|9; "
+               "CLASS, INSTANCE 0-65535; MASK 0x0001-0xffff (set get get_next get_current_data set_table); "
+               "N 1-16; no blank" % (" ".join(g["actions"]), " ".join(g["facts"])))
+    for r in rows:
+        if r["pclass"] in PROFILE_NEVER or not r["uci"]:
+            continue
+        out.append("f %s %s %s | %s | %s" % (r["id"], r["pclass"], (r["uci"] or "-").replace("gpon.onu.", ""), r["me"] or "-",
+                                            r["module"]))
+    out.append("import.only (no option: an export brings it; get profile: facts[]) %s" % " ".join(
+        r["id"] for r in rows if not r["uci"] and r["pclass"] not in PROFILE_NEVER))
+    for cls in PROFILE_NEVER:
+        out.append("never.%s %s" % (cls, " ".join((r["uci"] or r["id"].split(".", 1)[-1]).replace("gpon.onu.", "")
+                                                 for r in rows if r["pclass"] == cls)))
+    out.append("reset %s" % " ".join(u.replace("gpon.onu.", "") for u in profile_reset(rows)))
+    return out
 
 
 # --------------------------------------------------------------------------------------------------------------- verbs
@@ -980,7 +1173,11 @@ def gen_uc_block(verbs):
         for k in sorted(om):
             parts.append("%s: %s" % (k, "true" if om[k] is None else "[ %s ]" % ", ".join("'%s'" % x for x in sorted(om[k]))))
         L.append("\t%s: { %s }," % (v["name"], ", ".join(parts)))
-    L += ["};", UC_END]
+    L += ["};",
+          "// W1230: every identity option (PROFILE_FIELDS' label, model, family and change homes = gpon_keys.h GK_OLT): what a dry run's",
+          "// preview hands omcid's profile_resolve",
+          "const PROFILE_KEYS = [ %s ];" % ", ".join("'%s'" % u for u in profile_keys(profile_fields())),
+          UC_END]
     return "\n".join(L)
 
 
@@ -992,7 +1189,7 @@ def build():
     doc_index, doc_tops = doc_topics(S, DOC)
     gens = {"verbs": lambda: topic_verbs(verbs), "exit": topic_exit, "targets": lambda: topic_targets(verbs),
             "safety": topic_safety, "rpcd": topic_rpcd, "files": topic_files, "terms": topic_terms, "me": topic_me,
-            "inspect": lambda: topic_inspect(reads)}
+            "inspect": lambda: topic_inspect(reads), "profile": topic_profile}
     blocks = []
     for t in topics:
         lines = []
@@ -1005,7 +1202,7 @@ def build():
                            "lines": topic_keys(keys, also)})
             blocks.append({"name": "keys.meaning", "scope": "what each option of the registry means (and its default)",
                            "lines": topic_meanings(keys)})
-            blocks.append({"name": "docs", "scope": "every status document: source, writer, cadence (fields: doc.NAME)",
+            blocks.append({"name": "docs", "scope": "every status document: what it holds, source, writer, cadence (fields: doc.NAME)",
                            "lines": doc_index})
             blocks.append({"name": "events", "scope": "omng agent events: every kind and its fields",
                            "lines": topic_events(S, DOC["units"], DOC)})
@@ -1041,6 +1238,16 @@ def main():
         return 2
     ref, h, block = build()
     uc = uc_with_block(block)
+    # W1182: the applet reads the reference whole, through ag_read_grow (ag.h AG_JV_FILE_MAX) — a reference that size or larger
+    # is "not-installed" to every help call (fixed 256 KiB buffers did that to r680's 264,561 bytes, and no check saw it)
+    m = re.search(r"#define AG_JV_FILE_MAX \((\d+)u \* (\d+)u\)", read(P("src/agent/ag.h")))
+    if not m:
+        print("gen_ref: BROKEN — no AG_JV_FILE_MAX (N u * M u) in src/agent/ag.h", file=sys.stderr)
+        return 2
+    cap = int(m.group(1)) * int(m.group(2))
+    if len(ref.encode()) >= cap:
+        print("gen_ref: FAIL — GUIDE.md is %d bytes, the applet reads at most %d (ag.h AG_JV_FILE_MAX)" % (len(ref.encode()), cap))
+        return 1
     if "--stdout" in sys.argv:
         sys.stdout.write(ref)
         return 0

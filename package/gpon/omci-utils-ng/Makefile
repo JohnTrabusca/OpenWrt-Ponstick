@@ -74,7 +74,7 @@ define Package/omci-utils-ng
 endef
 
 # W892 (TASKS #657 A5; W887 §2.2-2.4; DESIGN_657_NATIVE_TOPOLOGY.md §2 "the assist split"): the Connection Assistant, the MIB
-# viewer, the QoS read-back, the knowledge base of makers, the identity presets and the agent API's write verbs — every ucode
+# viewer, the QoS read-back, the knowledge base of makers and the agent API's write verbs — every ucode
 # program of omci-utils-ng (W911: the stripper's ucode twin is no longer shipped, so this package alone needs the ucode runtime) —
 # are their own package, SHIPPED BY DEFAULT and DESELECTABLE for a build without them (W887 §2.2). Without it: `omng mib` says the
 # MIB viewer is not installed (rc 2) and the LuCI pages answer 'not_installed' (luci.gpon). (TASKS #672: the service model, the
@@ -108,8 +108,8 @@ endef
 define Package/omci-utils-ng-assist/description
   The optional ucode half of omci-utils-ng: the Connection Assistant (omci_assist: diagnosis from omcid's Service Map,
   one-click fixes), the MIB viewer (omci_mib, `omng mib`), the provider-limit read-back (omci_qos_prov), the knowledge
-  base of makers, the identity presets and the agent API's write verbs. Without it the ONT works; the LuCI pages that
-  use it say it is not installed.
+  base of makers and the agent API's write verbs. Without it the ONT works; the LuCI pages that use it say it is not
+  installed.
 endef
 
 ifneq ($(OMCI_NG_REPO),)
@@ -169,11 +169,13 @@ endef
 
 # TASKS #498 §14.6 / #657 A6 — the image's identity, /etc/peterpon_release: omng, pon_watch and the LuCI pages read it, so the
 # package every reader depends on writes it (luci-app-gpon did until 2026-10-24). bless.sh exports the values and rebuilds this
-# package at every bless (BLESS_PKGS); a build outside a bless says "dev". The repository URL stays empty until it exists.
+# package at every bless (BLESS_PKGS); a build outside a bless says "dev". The repository URL is set below (the public repo, 2026-11-13).
 PETERPON_LABEL ?= dev
 # The vendor userland's version, the "IOP version" the LuCI pages show: stock2's falcon_version_get constant (the donor's
 # /lib/falcon.sh echoed it; rpcd luci.gpon reads it HERE since TASKS #658 D3 / W909, falcon.sh leaving the image).
 PETERPON_IOP_VERSION := Final_v2021_12_28_c2 / 2026.08.14
+# the public source repository: the About page's "Source code" link (a placeholder while empty; the user, 2026-11-13: the repo is public)
+PETERPON_REPO_URL ?= https://github.com/metal-stress/peter-pon-openwrt-falcon
 
 define Package/omci-utils-ng/install
 	# ONE program, every tool an applet (TASKS #492, D29): /usr/sbin/omng + a RELATIVE symlink per applet in OpenWrt's layout
@@ -189,13 +191,17 @@ define Package/omci-utils-ng/install
 	$(foreach b,$(OMNG_LIBEXEC_APPLETS),$(LN) ../../sbin/omng $(1)/usr/libexec/omci-ng/$(b);)
 	# OUR omcid (TASKS #375): its own program, not an applet
 	$(INSTALL_BIN) $(OMNG_OUT)/omcid.stripped $(1)/usr/sbin/omcid
-	# TASKS #694 / #695 (W1091): the persona library OUR omcid reads at every configuration load (src/omcid/omcid_library.h:
-	# devices = stock ONT models, stacks = a maker's OMCI stack; the device templates beside it) — the same package as omcid. The
-	# owner's / an agent's overlay is /etc/omci-ng/persona_overlay.json (omng agent try persona:FILE; kept by sysupgrade with
-	# /etc/omci-ng/)
+	# TASKS #694 / #695 / #734 (W1091, W1189 §1.2): the persona library OUR omcid reads at every configuration load
+	# (src/omcid/omcid_library.h: devices = stock ONT models, stacks = an OMCI software family; the device templates beside it) —
+	# the same package as omcid. ONE file, library format 3: build/personas.json, merged by src/presets/lib_dist.py from the
+	# fragments (stacks.json, devices.d/, labels.json) at `make release`, the provenance texts dropped — never a fragment. The
+	# owner's changes are gpon.onu options; an imported profile is /etc/omci-ng/profiles/x_<name>.json (`omng profile import`,
+	# kept by sysupgrade with /etc/omci-ng/). Gate 2kw (port_scoping/scripts/gate_persona_installed.py --source) reads these lines
 	$(INSTALL_DIR) $(1)/usr/share/omci-ng/persona
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/presets/personas.json $(1)/usr/share/omci-ng/personas.json
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/presets/persona/fgw6.ini $(1)/usr/share/omci-ng/persona/fgw6.ini
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/build/personas.json $(1)/usr/share/omci-ng/personas.json
+	# every template, never one by name: a template the library names but the image lacks fails the WHOLE library (r680's
+	# first image: g010g_r.ini missing -> no persona at all; gate 2kw, port_scoping/scripts/gate_persona_installed.py)
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/presets/persona/*.ini $(1)/usr/share/omci-ng/persona/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/omci_ngd/files/omci_ngd.init $(1)/etc/init.d/omci_ngd
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/monitor/files/monitor.init $(1)/etc/init.d/monitor
 	# W1025: THE way our shell scripts log (omng_say: the kernel log before logd starts, logger after) — sourced by the
@@ -240,6 +246,8 @@ define Package/omci-utils-ng/install
 	$(INSTALL_DIR) $(1)/usr/libexec/omci-ng/guard
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/fwguard/files/common.sh $(1)/usr/libexec/omci-ng/guard/common.sh
 	$(INSTALL_BIN) $(foreach b,mtd fw_setenv fw_printenv,$(PKG_BUILD_DIR)/src/fwguard/files/$(b)) $(1)/usr/libexec/omci-ng/guard/
+	# TASKS #734 (W1199): `omng profile` (export / import / list / remove of the owner's ONT profile) is an applet of omng too: no
+	# link; rpcd luci.gpon and agent.uc run /usr/sbin/omng profile
 	# TASKS #669 (W947): the agent API — `omng agent` (an applet of omng: no link), its guide (`omng agent help`, the logger's README
 	# §13, the LuCI page), its switch /etc/config/omci_agent (OFF by default; a conffile) and the revert timer's service (a procd
 	# instance only while a trial is open). The write verbs and the HTTP door are Package/omci-utils-ng-assist's (ucode).
@@ -250,7 +258,7 @@ define Package/omci-utils-ng/install
 	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/src/agent/files/omci_agent.config $(1)/etc/config/omci_agent
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/agent/files/omci_agent.init $(1)/etc/init.d/omci_agent
-	# (the Connection Assistant, the MIB viewer, qos_prov, kb and presets: Package/omci-utils-ng-assist, W892)
+	# (the Connection Assistant, the MIB viewer, qos_prov and kb: Package/omci-utils-ng-assist, W892)
 endef
 
 define Package/omci-utils-ng/conffiles
@@ -279,9 +287,8 @@ define Package/omci-utils-ng-assist/install
 	# mib.json with `omng qos_hw` by omcid's own rule (option 2 = the GEM port's meter); rpcd luci.gpon qos_prov_get, and the shell
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/qos_prov/qos_prov.uc $(1)/usr/share/omci-ng/assist/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/qos_prov/omci_qos_prov.uc $(1)/usr/bin/omci_qos_prov
-	# P6: provider-box identity presets for the Connection page's identity form (public model/version strings only; never a
-	# serial, password, MAC or key — src/presets/test_presets.py)
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/presets/presets.json $(1)/usr/share/omci-ng/presets.json
+	# (W1189 §1.2, TASKS #734: the provider-box identities are label devices of the ONE persona library above — the Connection
+	# page's picker reads omcid's /var/run/omci-ng/library.json through rpcd luci.gpon profile_library; no second file)
 	# (the provider PROFILES, /usr/share/omci-ng/profiles.d, left with the rules engine: TASKS #672 Part 2)
 	# TASKS #669 (W947): the agent API's write verbs (agent.uc: try / confirm / revert / extend / do / run, through fixes.uc's
 	# rails above) and its HTTP door: rpcd's ucode object omci.agent (every method runs `omng agent <verb> --json`) + its ACL group
@@ -296,10 +303,13 @@ endef
 # only globals are the omng_strip_* API) into the staging dir. W1021: likewise lib/proc's proc_spawn, the one way our programs
 # start a child (libomng_proc.a: one object whose only global is proc_spawn), with its header and the one it includes under
 # usr/include/omng (the logger compiles with -I$(STAGING_DIR)/usr/include/omng and includes "proc/proc.h", the spelling
-# omci-utils-ng's own code uses). Nothing of it goes into the image by this package.
+# omci-utils-ng's own code uses). TASKS #734 (W1197): profile_fields.h too — the identity fields and their classes, the logger's
+# allow-list for the identity export it keeps without consent (a table, no code but one lookup). Nothing of it goes into the
+# image by this package.
 define Build/InstallDev
 	$(INSTALL_DIR) $(1)/usr/include $(1)/usr/lib $(1)/usr/include/omng/proc $(1)/usr/include/omng/base
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/common/omng_strip.h $(PKG_BUILD_DIR)/src/common/omng_paths.h $(1)/usr/include/
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/common/profile_fields.h $(1)/usr/include/
 	$(INSTALL_DATA) $(OMNG_OUT)/libomng_strip.a $(OMNG_OUT)/libomng_proc.a $(1)/usr/lib/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/lib/proc/proc.h $(1)/usr/include/omng/proc/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/lib/base/base.h $(1)/usr/include/omng/base/

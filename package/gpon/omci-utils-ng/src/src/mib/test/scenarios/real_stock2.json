@@ -1,8 +1,7 @@
 {
  "about": "the CAPTURED stock2 MIB (bench spare, fibre-less, 2026-09-28), its own default template, an empty recording",
  "ngd": {
-  "resets": 0,
-  "spawns": 0
+  "resets": 0
  },
  "replay": "real_stock2",
  "template": "stock2:data_1g_8q_us1280_ds512.ini",

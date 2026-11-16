@@ -14,14 +14,16 @@ Cases (every name starts with "sbx:"; ue_mutate.py keys on them):
   writethrough  `omng config_onu reload` (its switchasc knob — the verb left the shipped program with W908 F-F) changes asc0
                 -> the snapshot follows (the chip line kept); a no-op run writes nothing
   plan          read-only (the whole tree byte-identical after), the document valid, no VALUE of either module in it
-  same          the module's own archive after LCT / console / bootdelay / mib_file / anchor changes: all back in the env and the
-                configuration; the calibration files untouched; a second restore writes nothing (idempotent)
+  same          the module's own archive after LCT / console / bootdelay / olt_type / anchor changes: all back in the env and the
+                configuration; mib_file (W1189: no reader on this firmware) never written; the calibration files untouched; a
+                second restore writes nothing (idempotent)
   other         a synthetic other module's archive (its calibration, tables, MACs, identity, credential record, undo file,
                 fw_env.config in it): none of it installed — the module keeps its own — while its settings ARE applied;
                 the report says so; Q4 default (identity kept) and asked (--identity, and the one-shot request file)
   old           an archive without a snapshot (an image before W841): configuration-sourced rows only
   damaged       an archive whose snapshot fails its checksum: treated as none, reported "damaged"
-  conflict      the snapshot's mib_file / asc0 against the restored configuration: the env's value applied, reported
+  conflict      the snapshot's olt_type / asc0 against the restored configuration: the env's value applied, reported;
+                its mib_file (W1189: no reader) neither applied nor a conflict
   envsafe       the env's two copies disagree (U-Boot and fw_env would pick different ones): the files are restored, the env is
                 NOT written, the report says why, rc 0
   errors        usage (rc 2), a missing / broken archive (rc 1, nothing changed)
@@ -479,7 +481,7 @@ def case_same(a):
     # the module after the backup: another LCT address (configuration AND env), console on, bootdelay, an env-only override,
     # a version anchor, a gateway
     env = unit_env("A", ipaddr="192.168.1.77", netmask="255.255.0.0", gatewayip="192.168.1.254", asc0="0", bootdelay="1",
-                   mib_file="data/later.ini", nOntVersion="LATERVER")
+                   olt_type="2", mib_file="data/later.ini", nOntVersion="LATERVER")
     b = Box(a, "same").build("A", env=env, network=network_text("A", ip="192.168.1.77", mask="255.255.0.0", gw="192.168.1.254"),
                              addip=True)
     goi_before = b.get("etc/config/goi_config"), b.get("etc/optic/goi_table_vapd_bd.csv")
@@ -494,7 +496,9 @@ def case_same(a):
     check(n.get("lct.ipaddr") == "192.168.1.1" and "lct.gateway" not in n, "sbx:same.lct_config")
     check(e.get("asc0") == "1", "sbx:same.console", e.get("asc0"))
     check(e.get("bootdelay") == "3", "sbx:same.bootdelay")
-    check("mib_file" not in e and "nOntVersion" not in e, "sbx:same.env_only_settings")
+    check("olt_type" not in e and "nOntVersion" not in e, "sbx:same.env_only_settings")
+    # W1189 (§2 G5): no reader on this firmware — a restore never writes it, whatever the snapshot says
+    check(e.get("mib_file") == "data/later.ini", "sbx:same.no_reader_untouched", str(e.get("mib_file")))
     check(e.get("goi_config") == make_goi(1) and e.get("nSerial") == UNITS["A"]["serial"] and e.get("ethaddr") == UNITS["A"]["mac"],
           "sbx:same.own_kept")
     check(e.get("committed_image") == "0" and e.get("max_kernel_size") == "210000", "sbx:same.boot_untouched")
@@ -503,7 +507,7 @@ def case_same(a):
     check(r and r["unit"]["same"] and r["unit"]["calibration"] == "match" and r["unit"]["chip"] == "match" and
           r["result"] == "ok" and r["env_write"]["written"], "sbx:same.report", str(r)[:400])
     s = b.get("etc/omci-ng/unit_env.snapshot")
-    check(s and b"\nipaddr 192.168.1.1\n" in s and b"mib_file" not in s, "sbx:same.snapshot_refreshed")
+    check(s and b"\nipaddr 192.168.1.1\n" in s and b"olt_type" not in s, "sbx:same.snapshot_refreshed")
     raw = b.envraw()
     rc, out, _ = restore(b, arch, "--json")
     d = json.loads(out)["unit_env"] if rc == 0 else {}
@@ -531,8 +535,8 @@ def other_expectations(a, b, tag, ident):
           e.get("sfp_a0_low_128", "").endswith("A" * 20), "sbx:%s.factory_kept" % tag)
     check(e.get("nSerial") == A["serial"] and e.get("nPassword") == A["npw"] and "omci_loid" not in e,
           "sbx:%s.env_identity_kept" % tag)
-    check(e.get("mib_file") == "data/b.ini" and e.get("asc0") == "0" and e.get("bootdelay") == "7",
-          "sbx:%s.settings_applied" % tag, str({k: e.get(k) for k in ("mib_file", "asc0", "bootdelay")}))
+    check(e.get("olt_type") == "2" and e.get("asc0") == "0" and e.get("bootdelay") == "7" and "mib_file" not in e,
+          "sbx:%s.settings_applied" % tag, str({k: e.get(k) for k in ("olt_type", "mib_file", "asc0", "bootdelay")}))
     check(e.get("committed_image") == "0" and e.get("image1_is_valid") == "1", "sbx:%s.boot_untouched" % tag)
     check(b.get("etc/config/goi_config") == uci_member(1), "sbx:%s.calibration_file" % tag)
     check(b.get("etc/optic/goi_table_vapd_bd.csv") == uci_member(1, "etc/optic/goi_table_vapd_bd.csv") and
@@ -913,8 +917,8 @@ def case_damaged(a):
 
 
 def case_conflict(a):
-    envs = unit_env("A", mib_file="data/env.ini", asc0="1")
-    gp = gpon_text("A", "\toption mib_file 'data/uci.ini'\n\toption asc '1'\n")
+    envs = unit_env("A", mib_file="data/env.ini", olt_type="2", asc0="1")
+    gp = gpon_text("A", "\toption mib_file 'data/uci.ini'\n\toption asc '1'\n").replace("option olt_type '0'", "option olt_type '1'")
     src = Box(a, "src_conf").build("A", env=envs, gpon=gp)
     src.run("unit_env", "snapshot")
     arch = src.archive(os.path.join(a.work, "arch_conf.tgz"))
@@ -922,8 +926,10 @@ def case_conflict(a):
     rc, out, _ = restore(b, arch, "--json")
     d = json.loads(out)["unit_env"] if rc == 0 else {}
     e = b.env()
-    check(e.get("mib_file") == "data/env.ini" and e.get("asc0") == "1", "sbx:conflict.env_wins", str(e.get("mib_file")))
-    check(set(d.get("conflicts", [])) >= {"mib_file", "asc0"}, "sbx:conflict.reported", str(d.get("conflicts")))
+    check(e.get("olt_type") == "2" and e.get("asc0") == "1" and "mib_file" not in e, "sbx:conflict.env_wins",
+          str({k: e.get(k) for k in ("olt_type", "mib_file", "asc0")}))
+    check(set(d.get("conflicts", [])) >= {"olt_type", "asc0"} and "mib_file" not in d.get("conflicts", []),
+          "sbx:conflict.reported", str(d.get("conflicts")))
 
 
 def case_envsafe(a):

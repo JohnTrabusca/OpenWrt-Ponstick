@@ -56,7 +56,13 @@
 /* =============================================================================== group state (stock2 ctx fields) */
 static u8  g_omcc_version = OMCID_OMCC_DEFAULT;
 static u32 g_omcc_bit = 0x80u;          /* 0xA0 -> 1 << 7 */
-static u8  g_traff_mgmt_opt;            /* ctx+2028 */
+/* ctx+2028: the traffic management option the module RUNS (its QoS handling: omcid_traffic_management_opt). stock2's ONU-G update
+ * writes it from attribute 4 at every update (0x420724) — attribute 4 is read-only in its record, so that is the template's
+ * value forever. OMCID-FIX(tm mode own): ours latches it at the ONU-G init, from the template (omcid_onu_g_init), and no later
+ * write moves it: attribute 4 is what the OLT READS (the presented identity, gpon.onu.tm_option / the persona's tm; a value
+ * the stock ONT's stack lets the OLT write — the Huawei ONU-G's RW attribute 4, personas.json — is stored and read back), never
+ * how the module schedules (W1164) */
+static u8  g_traff_mgmt_opt;
 static u8  g_olt_vendor[4];             /* ctx+2 */
 static u32 g_reboot_pending;            /* ctx+1876 */
 static u16 g_set_mask = 0xffffu;
@@ -264,14 +270,6 @@ enum omci_result omcid_equip_volatile_read(struct omci_ctx *ctx, const struct me
 	case 256:   /* ONU-G */
 		if ((mask & 0x2000u) && omci_api_onu_g_serial_number_get(ctx, me->instance, data + 18) != 0)
 			return OMCI_MR_PROC_ERR;               /* 0x420444: -13 */
-		/* TASKS #621: gpon.onu.tm_option is what the OLT reads as attr 4 (@26); the stored value stays the template's —
-		 * omcid's QoS handling reads it (omcid_traffic_management_opt), as the answer rules onu-g-tm-option-N left it.
-		 * OMCID-FIX(identity from uci): stock2 presents the template's value */
-		{
-			const struct omcid_ident *id = omcid_ident_get();
-			if ((mask & 0x1000u) && id && id->tm >= 0)
-				data[26] = (u8)id->tm;
-		}
 		/* 0x42040c: Ext TC options always 0x0003 — run only where the OMCC version has the attribute (mask 0x200, 0xA2):
 		 * DATA (omcid_exec_diff --hand-file hand_onug_logical.txt, 2026-10-17): at -o 160 stock2's Get of attr 13
 		 * answers 1 with ZERO value bytes, ours put 0x0003 into the error reply's value area until this test */
@@ -424,6 +422,12 @@ void omcid_onu_g_init(struct mib *mib, struct me *me)
 	const struct omcid_ident *id = omcid_ident_get();
 	(void)mib;
 	ident_vendor(me->data + 0);
+	/* the traffic management option the module runs: the template's (OMCID-FIX(tm mode own), g_traff_mgmt_opt above); attribute 4
+	 * then holds what the OLT reads — TASKS #621: gpon.onu.tm_option (or the persona's tm) when set.
+	 * OMCID-FIX(identity from uci): stock2 presents the template's value */
+	g_traff_mgmt_opt = me->data[26];
+	if (id && id->tm >= 0)
+		me->data[26] = (u8)id->tm;
 	if (id && id->version_set)                 /* TASKS #621: the configured version (the transform stage's bytes) */
 		memcpy(me->data + 4, id->version, 14);
 	if (omcid_omcc_supports(0x300u)) {
@@ -499,7 +503,8 @@ enum omci_result omcid_onu_g_validate(struct mib *mib, const struct me *me, cons
 
 /* stock2 me_update 0x4206a4: attr 7 (admin, mask 0x0200) in the Set -> the ME's lock flag, then the PPTP Ethernet UNI walk
  * (class 11) with the new admin state; a walk error returns it (no omci_api call). Then omci_api_onu_g_update(battery
- * @28, traffic mgmt @26) (0x420716; it never fails), and ctx+2028 = traffic mgmt (0x420724). */
+ * @28, traffic mgmt @26) (0x420716; it never fails), and ctx+2028 = traffic mgmt (0x420724). Ours hands the api the option
+ * the module runs and leaves it as the init latched it (OMCID-FIX(tm mode own)): an OLT write of attribute 4 is stored only */
 enum omci_result omcid_onu_g_update(struct omci_ctx *ctx, struct mib *mib, struct me *me)
 {
 	if (g_set_mask & 0x0200u) {
@@ -513,9 +518,8 @@ enum omci_result omcid_onu_g_update(struct omci_ctx *ctx, struct mib *mib, struc
 		if (r != OMCI_MR_OK)
 			return r;
 	}
-	if (omci_api_onu_g_update(ctx, me->instance, me->data[28], me->data[26]) != 0)
+	if (omci_api_onu_g_update(ctx, me->instance, me->data[28], g_traff_mgmt_opt) != 0)
 		return OMCI_MR_PROC_ERR;
-	g_traff_mgmt_opt = me->data[26];
 	return OMCI_MR_OK;
 }
 
@@ -541,7 +545,11 @@ enum omci_result omcid_onu_g_get(struct omci_ctx *ctx, struct mib *mib, struct m
 static enum omci_result equip_test(struct me *me, const struct omci_msg *req, struct omci_rsp *rsp)
 {
 	const struct omcid_equip_hooks *h = omcid_equip_hooks_get();
-	if (req->content_len < 1 || req->content[0] != OMCID_TEST_SELF) {
+	/* TASKS #735: the stock ONT's quirk `ani_g_test_any_select` (personas.json; the Huawei stack: its OMCI_ME_AniGTest reads
+	 * no content byte — R020 0x69718, V1R006 0x45dd0 — so an ANI-G Test of any select is answered 0 and followed by the self
+	 * test's result; a Huawei OLT sends select 0x00 as well as 0x07, odi-oss live-bundle 231) */
+	bool any = me->class_id == 263 && omcid_persona_quirk(OMCID_PQ_ANIG_TEST_ANY);
+	if (req->content_len < 1 || (req->content[0] != OMCID_TEST_SELF && !any)) {
 		put_result(rsp, (u8)OMCI_MR_PARAM_ERR);
 		return OMCI_MR_PARAM_ERR;
 	}
@@ -744,7 +752,9 @@ static void circuit_pack_init(struct mib *mib, struct me *me)
 	(void)mib;
 	if (!omcid_persona_quirk(OMCID_PQ_CP_VENDOR_FROM_MIB))   /* TASKS #687: the persona's OEM keeps the template's */
 		ident_vendor(me->data + 24);
-	/* TASKS #621: cp_hw_ver_sync — 7b.3's version (attr 4 @10), then 'all' = the rule me6-identity over attrs 4 / 5 / 9 */
+	/* TASKS #621: cp_hw_ver_sync — 7b.3's version (attr 4 @10), then 'all' = the rule me6-identity over attrs 4 / 5 / 9.
+	 * TASKS #748 (W1171): the G-010G-R's circuit packs carry the ONU-G version (MecMgr @0x43abe8-0x43ac20) — its library
+	 * entry states cp_hw_ver_sync "1" (W1189 R3: the owner's option, else the base's), the same rule */
 	if (id && id->me6_version_set)
 		memcpy(me->data + 10, id->me6_version, 14);
 	if (id && id->me6_all) {
@@ -1027,9 +1037,12 @@ static void dyn_pwr_init(struct mib *mib, struct me *me)
 	(void)mib;
 	me->data[0] = 0x3;
 }
+/* TASKS #736: ME 336 in G.988's later (12-attribute) layout — at OMCC 0xA4 / 0xB4 (8.19.3's selector), or under a template
+ * device whose OEM presents it so at any version (quirk dyn_pwr_later: the FGW6 uploads attributes 9-12 at 0x86, W1062 #485-#487) */
+bool omcid_dyn_pwr_later(void) { return omcid_omcc_a4() || omcid_persona_quirk(OMCID_PQ_DYN_PWR_LATER); }
 static void dyn_pwr_cap_bound(struct mib *mib, struct me *me)
 {
-	u8 allowed = omcid_omcc_a4() ? 0x7u : 0x3u;
+	u8 allowed = omcid_dyn_pwr_later() ? 0x7u : 0x3u;
 	(void)mib;
 	if (me->data[0] & (u8)~allowed) {
 		omcid_oltreq_log(OMCID_LOG_WARNING, "[omcid] ME 336: Power Reduction Management Capability is set as 0x%02X, but "
@@ -1094,10 +1107,14 @@ static const struct me_attr dyn_pwr_a4_attrs[] = {   /* DATA: 8.19.3 record 0xf9
 static enum omci_result dyn_pwr_a4_update(struct omci_ctx *ctx, struct mib *mib, struct me *me)
 {
 	const u8 *d = me->data;
+	/* TASKS #736 (user: "store and report the OLT's power mode, never hand a sleep mode to the driver"): under quirk
+	 * dyn_pwr_later the capability advertised is the OEM's (the FGW6's 0x04, watchful sleep), the OLT's mode is stored and
+	 * read back, and the driver is handed mode 0 — the module never sleeps */
+	u8 mode = omcid_persona_quirk(OMCID_PQ_DYN_PWR_LATER) ? 0u : d[1];
 	(void)mib;
 	if ((u8)(~d[0] & d[1]))
 		return OMCI_MR_PARAM_ERR;
-	if (omci_api_onu_dyn_pwr_mngmt_ctrl_update(ctx, me->instance, d[1], get_be32(d + 6), get_be32(d + 10),
+	if (omci_api_onu_dyn_pwr_mngmt_ctrl_update(ctx, me->instance, mode, get_be32(d + 6), get_be32(d + 10),
 						   get_be32(d + 14), get_be16(d + 18), get_be32(d + 20), get_be32(d + 24)) != 0)
 		return OMCI_MR_PROC_ERR;
 	return OMCI_MR_OK;
@@ -1111,7 +1128,7 @@ static const struct me_class me_dyn_pwr_a4 = {
 
 const struct me_class *omcid_class_variant(const struct me_class *cls)
 {
-	return (cls == &me_dyn_pwr && omcid_omcc_a4()) ? &me_dyn_pwr_a4 : cls;
+	return (cls == &me_dyn_pwr && omcid_dyn_pwr_later()) ? &me_dyn_pwr_a4 : cls;
 }
 
 /* =============================================================================== Test result frames */
@@ -1138,12 +1155,21 @@ int omcid_equip_test_result(struct omci_ctx *ctx, u16 class_id, u16 instance, u1
 			omci_api_ani_g_test_voltage_get, omci_api_ani_g_test_rx_power_get, omci_api_ani_g_test_tx_power_get,
 			omci_api_ani_g_test_bias_get, omci_api_ani_g_test_temperature_get,
 		};
+		const struct omcid_persona_reading *xr;
+		u32 nx = omcid_persona_readings(&xr);
 		for (u32 i = 0; i < 5; i++) {
 			u16 v = 0;
 			if (get[i](ctx, instance, &v) != 0)
 				v = 0;
 			omci_rsp_put_u8(&r, type[i]);
 			omci_rsp_put_be16(&r, v);
+		}
+		/* TASKS #736: the readings a template device's OEM appends (the FGW6: a sixth, type 7, after the five — W1062
+		 * #6861; INFERENCE its RF video receiver's level: Huawei's R020 OMCI_ME_AniGTest @0x69afc writes type 7 only when its
+		 * RF receive-power read succeeds). PRESENTED: this module has no such receiver, the value is the OEM's recorded one */
+		for (u32 i = 0; i < nx; i++) {
+			omci_rsp_put_u8(&r, xr[i].type);
+			omci_rsp_put_be16(&r, xr[i].value);
 		}
 	} else {
 		return -EINVAL;

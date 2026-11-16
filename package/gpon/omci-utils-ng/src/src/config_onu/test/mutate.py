@@ -47,6 +47,21 @@ MUT = [
      '\t\tunlink(GOI_STAMP);\n\t\tconst char *n[1] = { "goi_config" }, *v[1] = { g_goival };', 'sandbox',
      ['update_overflow']),
     # TASKS #418: the LCT address in the env's form (apply_lct_net)
+    # W1178: the board fact's per-board pins and console value (src/common/omng_board.h) — the sandbox's A / MA5671A scenarios
+    ('W1178 LOS skipped on the A again', 'co_knobs.c', '\tconst char *pin = P->los;',
+     '\tif (P->board->asc0_pin_mode) return;\n\tconst char *pin = P->los;', 'sandbox', ['disable_nokia']),
+    ('W1178 no ASC0 pad state', 'co_knobs.c', '\tif (!P->board->asc0_pin_mode) return;', '\treturn;', 'sandbox',
+     ['pins_g010sa_off', 'pins_g010sa_console']),
+    ('W1178 board restriction not held', 'co_knobs.c',
+     '\tif (bm && restricted(list, bm->restriction ? bm->restriction : "")) P->moddef_found = false;', '', 'sandbox',
+     ['pins_g010sa_console']),
+    ('W1178 TX_FAULT 255 on every board', 'co_knobs.c',
+     '\tconst char *fault = P->fault_found && co_digits(P->fault) && strlen(P->fault) <= 9 ? P->fault : "255";',
+     '\tconst char *fault = "255";', 'sandbox', ['pins_g010sa_off', 'pins_g010sa_console']),
+    ('W1178 console-off value 1 everywhere', 'config_onu.c', '\t\tset_env1("asc0", co_board()->asc0_off);',
+     '\t\tset_env1("asc0", "1");', 'sandbox', ['switchasc_off_g010sa']),
+    ('W1178 board pins on every board', 'co_knobs.c', '\t\tread_pins(&P, co_board());',
+     '\t\tread_pins(&P, omng_board_by_id("cig"));', 'sandbox', ['pins_ma5671a']),
     ('L418 CIDR prefix ignored', 'co_pure.c', '\tif (ml && ml <= 2 && m[0]', '\tif (0 && ml && ml <= 2 && m[0]', 'sandbox+unit',
      ['reload_ip_cidr', 'unit']),
     ('L418 netmask change ignored', 'config_onu.c', '\t\t\tif (mask[0] && !str_eq(mask, old)) {',
@@ -117,6 +132,11 @@ MUT = [
      '\t\t\tif (g_kcn == 64) break;\n\t\t\tif (g_kcn == KC_MAX) {\n', 'keycheck', ['tail65']),
     ('W1036 key_check cuts the input silently', 'config_onu.c', '\tif ((u32)n == KC_IN_MAX) {\n',
      '\tif (0 && (u32)n == KC_IN_MAX) {\n', 'keycheck', ['toolong']),
+    # W1189 (§1.3): a row list as one line per item — its items counted over its lines, a refused row reported once
+    ('W1189 key_check counts no list over its lines', 'config_onu.c', '\t\tif (!first || bad || items <= max)\n\t\t\tcontinue;\n',
+     '\t\tcontinue;\n', 'keycheck', ['rows17', 'rows_joined']),
+    ('W1189 key_check counts a list with a refused row', 'config_onu.c', '\t\t\t\tbad = bad || refused[j];\n', '',
+     'keycheck', ['rows_bad33']),
     # W863 (TASKS #642 (3)): Nokia's short "0x" SLID (ploam_vectors.json "short 0x: …")
     ('W863 short 0x odd digit low nibble', 'co_pure.c', '\t\t\t\t\tout[i / 2] |= (u8)(hex_digit(a[2 + i]) << ((i % 2) ? 0 : 4));',
      '\t\t\t\t\tout[i / 2] = (u8)(out[i / 2] * 16 + hex_digit(a[2 + i]));', 'unit', ['unit']),

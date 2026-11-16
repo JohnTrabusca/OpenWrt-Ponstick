@@ -14,10 +14,15 @@
  * DEVIATIONS §G, W915). This driver owns the shared-memory region the engine and Linux share, the two
  * character devices, and the 14-verb ioctl surface userland uses to program the pages.
  *
- * ⚠ NO LOCKING ANYWHERE, DELIBERATELY. The oracle imports no spin_lock/mutex/down/up of any kind and
- *   its `unlocked_ioctl` is literally unlocked. Races over the shared region — between the two minors,
- *   or between a Linux-side ioctl and the engine — exist in stock. Reproducing them is the port; do not
- *   add a lock, because a lock we invent changes timing against a hardware thread we cannot re-time.
+ * ⚠ ONE LOCK, AND ONLY BETWEEN LINUX CALLERS. The oracle imports no spin_lock/mutex/down/up of any kind
+ *   and its `unlocked_ioctl` is literally unlocked. Ours adds exactly one mutex, `io_buf_lock`
+ *   (#FAITHFUL-FIX(sfp_i2c io_buf lock), DEVIATIONS §C, W1217): the ioctl path stages every payload in
+ *   the ONE global io_buf, and its user copies can sleep on a page fault, so a second opener's ioctl
+ *   (the EEPROM monitor in omci_ngd, the sfp_i2c applet, rpcd) could overwrite io_buf between another
+ *   ioctl's copy-in, handler and copy-out — on one CPU, in stock as here. The mutex is held only in
+ *   process context, around that one sequence. Races over the shared REGION — between the two minors'
+ *   read/write paths, or between Linux and the engine on TC2 — are untouched and stay as in stock: no
+ *   lock is shared with the engine, which is a hardware thread we cannot re-time.
  */
 
 #include <linux/module.h>
@@ -35,6 +40,7 @@
 #include <linux/seq_file.h>
 #include <linux/io.h>
 #include <linux/interrupt.h>	/* the SMP handshake's handler (SECTION 5c) */
+#include <linux/mutex.h>	/* io_buf_lock — #FAITHFUL-FIX(sfp_i2c io_buf lock) */
 #include <linux/cpumask.h>
 #include <asm/cacheflush.h>     /* flush_icache_range: the engine runs from the KSEG0 copy */
 #include <asm/time.h>          /* mips_hpt_frequency, printed by the stats view */
@@ -75,6 +81,16 @@ static void sfp_tc_stats_show(struct seq_file *m);
 /* The single global staging buffer. Its size is load-bearing: the dispatcher's size check is
  * literally "does the claimed payload fit in here", comparing against 672. */
 static u8 io_buf[SFP_I2C_IO_BUF_SIZE];
+
+/* #FAITHFUL-FIX(sfp_i2c io_buf lock) — DEVIATIONS §C, W1214 B1, W1217. io_buf is shared by every open
+ * file of both minors, and one ioctl uses it three times: copy-in, the handler, copy-out. Either copy can
+ * sleep (a page fault on the user buffer), and while it sleeps another opener's ioctl runs on the same CPU
+ * and rewrites io_buf: i2c_eeprom_get then returns part of the other caller's bytes, i2c_eeprom_set writes
+ * a mixed payload into the emulated EEPROM. 7.5.1 has the same window (no lock import at all). The mutex
+ * makes the sequence whole per ioctl; it is taken only by sfp_i2c_ioctl (process context: the fops
+ * .unlocked_ioctl, after the island entry) and never in an interrupt, a timer or the engine's path. Every
+ * return value, error code and byte copied is unchanged; only two ioctls can no longer interleave. */
+static DEFINE_MUTEX(io_buf_lock);
 
 /*
  * The `debug` module parameter. It EXISTS because stock's own /opt/lantiq/bin/reload_i2c.sh does
@@ -627,10 +643,16 @@ static __attribute__((__noipa__)) int sfp_i2c_open(struct inode *inode, struct f
 static __attribute__((__noipa__)) long sfp_i2c_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	struct sfp_i2c_instance *inst = filp->private_data;
+	long ret;
 
 	/* The oracle's sfp_i2c_ioctl is a 4-instruction tail call that injects &io_buf as a 4th
-	 * argument the kernel's own ioctl triplet does not carry. */
-	return sfp_i2c_eeprom_ioctl(inst, cmd, arg, io_buf);
+	 * argument the kernel's own ioctl triplet does not carry. Ours wraps that call in io_buf_lock
+	 * (#FAITHFUL-FIX(sfp_i2c io_buf lock)): mutex_lock, not _interruptible, so a signal cannot add
+	 * an error code 7.5.1 never returns; the wait is bounded by the holder's two user copies. */
+	mutex_lock(&io_buf_lock);
+	ret = sfp_i2c_eeprom_ioctl(inst, cmd, arg, io_buf);
+	mutex_unlock(&io_buf_lock);
+	return ret;
 }
 
 /*
@@ -670,7 +692,8 @@ static __attribute__((__noipa__)) ssize_t sfp_i2c_write(struct file *filp, const
 
 /* #FAITHFUL-DEVIATION(gpon cpu0 island) — DEVIATIONS §F, TASKS #535, W707. (The wrapped functions are `__noipa__`: each has one
  * caller now, its wrapper, and stays a function of its own for the oracle pairing.) The ioctls drain clear-on-read bitmaps and
- * write the shared region with no lock (7.5.1's: two of them interleave only where one sleeps, on one CPU); on an SMP
+ * write the shared region with no region lock (7.5.1's: two of them interleave only where one sleeps, on one CPU; io_buf
+ * itself is held whole per ioctl by io_buf_lock, #FAITHFUL-FIX(sfp_i2c io_buf lock)); on an SMP
  * kernel every system-call entry runs on GPON_ISLAND_CPU — the calling task is pinned there by its first call. The
  * engine (TC2) is a separate processor either way. UP: the plain calls. */
 static int sfp_i2c_open_island(struct inode *inode, struct file *filp)
@@ -825,14 +848,17 @@ static void sfp_i2c_stats_create(void)
  *   · caches: partitioning on (MVPControl bit 3, as the oracle's pre-start RMW), VPE1 confined to way 3 (VPEOpt 0x700) and
  *     VPE0 excluded from none — DEVIATIONS F-ICACHE's measured end state (Linux on all four ways);
  *   · TC2: bound to VPE1, TCRestart = load address, interrupt-exempt, kernel mode, VPE1 Status = IM3 only (IE 0): WAIT
- *     wakes on GPIO1's interrupt and nothing is ever taken as an exception (measured: 0.3-0.7 us, tc2poll 2026-10-07).
+ *     wakes on GPIO1's interrupt and nothing is ever taken as an exception (measured with VPE1 to itself: 0.3-0.7 us,
+ *     tc2poll 2026-10-07).
  * SMP (TASKS #535, W707 §3) — when VPE1 is a Linux CPU the engine cannot have a VPE to itself: it SHARES one with Linux.
  *   · TC2 is bound to the VPE whose ICU carries GPIO1's interrupt. Before requesting the pin this module routes GPIO1's
  *     cascade to the LAST online CPU (falcon_gpio_irq_route_cascade, kernel patch 107; `engine_cpu=` overrides): CPU1 on
  *     the SMP image, so the engine shares VPE1 with CPU1 — away from CPU0, which takes every GPON interrupt and runs the
  *     GPON drivers (the island) — and stays beside CPU0 under `nosmp` or when the bank is already shared. The engine
- *     wakes from WAIT on every interrupt its VPE's ICU delivers, and stalls while that Linux CPU sits with interrupts
- *     disabled and one pending, so the quieter VPE is the better neighbour. That VPE's Status, Cause, VPEConf0 and VPEOpt
+ *     wakes from WAIT on every interrupt its VPE's ICU delivers (it ignores those that are not its own bus: SFP-TC-OWN,
+ *     W1239), and the CPU's exception entry for the same START holds it: its first look comes a median 0.8-2.0 us after
+ *     the edge with CPU1 idle, 1.9-3.2 us with CPU1 busy (W1239 step 0, against 0.3-0.7 us with a VPE to itself) — the
+ *     quieter VPE is the better neighbour. That VPE's Status, Cause, VPEConf0 and VPEOpt
  *     are Linux's and are not written — only VPEControl.TE is set, so TC2 issues beside the CPU's TC. WAIT wakes on the
  *     Linux CPU's IM3, which Linux keeps unmasked. sfp_tc_sda_isr() then runs on that CPU: it touches no GPON driver
  *     state (only GPIO1's atomic IRNENSET/IRNENCLR and the engine's header) — the one handler of the five modules that is
@@ -1129,10 +1155,11 @@ static void sfp_tc_stats_show(struct seq_file *m)
 	}
 	seq_printf(m, "state: present\nengine_state: %s\nwakes: %u\nstarts: %u\ntxn: %u\nnomatch: %u\nrd_bytes: %u\nwr_bytes: %u\n"
 		   "timeouts: %u\njoined_late: %u\nrefused: %u\nbusy_ticks: %u\nbusy_max_ticks: %u\nseq: %u\nconsistent: %s\n"
-		   "count_hz: %u\nwp_refused: %u\n",
+		   "count_hz: %u\nwp_refused: %u\nstrays: %u\nclock_only: %u\nbit7_joins: %u\n",
 		   a.state == SFP_TC_ST_IDLE ? "idle" : a.state == SFP_TC_ST_BUSY ? "busy" : "boot", a.wakes, a.starts, a.txn,
 		   a.nomatch, a.rd_bytes, a.wr_bytes, a.timeouts, a.joined_late, a.refused, a.busy_ticks, a.busy_max, a.seq,
-		   ok ? "yes" : "no", mips_hpt_frequency, a.wp_refused);	/* SFP-TC-WP (#624): host bytes wp[] refused */
+		   ok ? "yes" : "no", mips_hpt_frequency, a.wp_refused,	/* SFP-TC-WP (#624): host bytes wp[] refused */
+		   a.strays, a.clock_only, a.bit7_joins);		/* SFP-TC-OWN (#761, W1239) */
 }
 
 /* ================================================================================================

@@ -36,6 +36,10 @@ int sio_handover(const char *fields, int wait_ms);
 void sio_reap(void);
 /* poll(2) over fds; the sandbox build maps device fds onto fakedev's select model. timeout_ms -1 = forever. */
 int sio_poll(struct pollfd *fds, u32 n, int timeout_ms);
+/* W1244 (SFP-A0-SRC): wait ms milliseconds, the whole time (a signal does not end it) — the EEPROM check's gap after a failed try.
+ * sfp_io_rt.c = mono_sleep_ms; sfp_io_fake.c sleeps the same and appends "SLEEP ms=<ms>" to fakedev's log (the sandbox tests read
+ * where the wait falls between the I2C transfers; sbx_diff drops the line: stock never waits). 0 or -errno. */
+int sio_sleep_ms(u32 ms);
 /* write a small text file (sysfs), no shell: 0 or -errno */
 int sio_write_file(const char *path, const char *text);
 /* read mod_sfp_i2c's /proc/driver/sfp_i2c/stats (DEVIATIONS §B B37; TASKS #546, W652) into buf (NUL-terminated): the length

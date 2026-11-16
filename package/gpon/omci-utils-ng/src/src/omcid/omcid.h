@@ -435,11 +435,11 @@ struct me {
 };
 /* TASKS #632 N1.0 (DESIGN_N1_UBUS_API §3.3): the origin of the work in progress (struct mib.origin) — stamped into every ME
  * it creates (me.origin) and carried by each mib.change event. The ubus API names them (omcid_ubusapi.c g_origin_name). */
-enum { OMCID_ORIGIN_ONU = 0, OMCID_ORIGIN_TEMPLATE, OMCID_ORIGIN_OLT, OMCID_ORIGIN_CLI, OMCID_ORIGIN_API,
-       OMCID_ORIGIN_SIMULATE, OMCID_ORIGIN_POLICY, OMCID_ORIGIN_N };
+enum { OMCID_ORIGIN_ONU = 0, OMCID_ORIGIN_TEMPLATE, OMCID_ORIGIN_OLT, OMCID_ORIGIN_CLI, OMCID_ORIGIN_POLICY, OMCID_ORIGIN_N };
 /* OMCID_ORIGIN_POLICY ("policy"): omcid's own placement — the overlay's writes, LOCAL creates and deletes (omcid_overlay.c,
  * TASKS #672 Part 1). From TASKS #632 N2.4 to #672 it was the recipe executor's. The overlay never asks for a MIB rebuild, so
- * mib_state.resets.policy stays 0 (the key stays, STATUS_SCHEMA §2 rule 4). */
+ * omcid.json's mib_state.resets has no `policy` member (W1224: removed with `api` / `simulate`, whose origins went with
+ * the ubus methods in W906; the recording's origin codes, omci_log.h, follow this list). */
 /* who asked for a MIB rebuild (mib.last_reset_by): the origin of the moment, or the start / a re-registration */
 enum { OMCID_RESET_BY_ORIGIN = 0, OMCID_RESET_BY_START = OMCID_ORIGIN_N, OMCID_RESET_BY_REREGISTER, OMCID_RESET_BY_N };
 /* me.flags bits. INITIALIZED = the first me_update ran (drives the T-CONT create-vs-update split, SPEC_me_handlers
@@ -536,6 +536,8 @@ struct mib_copy_entry {
  * (pthread rwlock) in the daemon — omng already links -lpthread. */
 struct mib_lock { int depth; };
 
+#define MIB_NODE_UNLINKED (-2)   /* struct mib_node.next of a node taken for an ME not in its class list yet (W1218) */
+
 struct mib {
 	struct mib_class {
 		u16 class_id;
@@ -546,12 +548,13 @@ struct mib {
 
 	struct mib_node {
 		struct me me;
-		int next;      /* next node index in this class's sorted list, or -1 */
+		int next;      /* next node index in this class's sorted list, -1 at its end; MIB_NODE_UNLINKED = taken, not linked yet */
 		bool used;
 		/* W874: the alarm group's per-ME record (omcid_alarm.c struct alarm_rec — stock2 mallocs it per ME, me+16 /
 		 * me+20), its lifetime the node's: it was a file-static array of OMCID_MIB_POOL records in omcid_alarm.c */
 		u64 alarm[OMCID_MIB_ALARM_WORDS];
 	} pool[OMCID_MIB_POOL];
+	u32 pool_free_lo;      /* W1218: every pool[] node below this index is used (the allocator's scan starts here) */
 	u32 me_count;
 
 	u8  mib_data_sync;     /* ONU-Data(2) attr 1 (DATA: SPEC_transport §3.2): ++ on change (1..255 wrap), 0 on reset */
@@ -978,8 +981,12 @@ extern const u32 omcid_model_a4_n;
 /* the configured OMCC version is 0xA4 or 0xB4: 8.19.3's omci_supports(ctx, 0x800) — the two versions stock2's and 8.19.3's
  * mapping (v & 15) + 7 send to bit 11 (omcid_me_equip.c; our ctx bit stays 0x200 there, OMCID-FIX(omcc a3 and later)) */
 bool omcid_omcc_a4(void);
-/* the class the MIB registers for a handler group's class: its OMCC 0xA4 / 0xB4 variant when there is one (ME 336,
- * omcid_me_equip.c), else cls itself */
+/* TASKS #736: ME 336 takes its later (12-attribute) layout: omcid_omcc_a4(), or a template device's quirk dyn_pwr_later
+ * (omcid_me_equip.c) — the one test of every site that picks the layout (the class, the model, the validate records, the
+ * capability bound) */
+bool omcid_dyn_pwr_later(void);
+/* the class the MIB registers for a handler group's class: its later variant when there is one (ME 336 under
+ * omcid_dyn_pwr_later, omcid_me_equip.c), else cls itself */
 const struct me_class *omcid_class_variant(const struct me_class *cls);
 extern const u16 omcid_stock2_class_order[];                  /* stock2 me_def_class_array order (157 twice) */
 extern const u32 omcid_stock2_class_order_n;

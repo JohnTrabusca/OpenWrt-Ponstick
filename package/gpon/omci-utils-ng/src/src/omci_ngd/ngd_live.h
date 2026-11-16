@@ -241,6 +241,10 @@ struct ngd_live {
 	 * of /proc/driver/onu/tcont_grant); NULL renders null */
 	void (*slow_tcg)(struct ngd_live_out *o, const void *arg);
 	const void *slow_tcg_arg;
+	/* W1184 (TASKS #739 item 7): renders the value of the SLOW documents' "gtc_totals" (ngd_gtot_body over the daemon's struct
+	 * ngd_gtot); NULL renders null */
+	void (*slow_gtot)(struct ngd_live_out *o, const void *arg);
+	const void *slow_gtot_arg;
 };
 
 /* Initialise over caller storage (fast: NGD_LIVE_FAST_CAP samples, slow: NGD_LIVE_SLOW_CAP). now_ms: the first SLOW
@@ -296,7 +300,7 @@ struct ngd_live_out {
 void ngd_live_room(struct ngd_live_out *o, u32 need);
 enum { NGD_LIVE_RING_FAST = 0, NGD_LIVE_RING_SLOW = 1 };
 /* The section body of a sample file: {"seq","ring","tier","period_ms","inv_seq","cost":{…},"t":[…],"m":{id:[…],…},
- * "peak":{"id":[…],"v":[…],"t_ms":[…],"win_ms":[…]}[,"shaper_state":{…} — the SLOW ring only, W650]} — peak: the F_PEAK rows that have one, registry order, columnar
+ * "peak":{"id":[…],"v":[…],"t_ms":[…],"win_ms":[…]}[,"shaper_state":{…},"tcont_grant":{…}|null,"gtc_totals":{…}|null — the SLOW ring only, W650 / W659 / W1184]} — peak: the F_PEAK rows that have one, registry order, columnar
  * (v in the row's own unit: kbit/s for gem.<i>.{rx,tx}_kbps; the peaks are since boot, not limited to the samples shown)
  * over the LAST `last` samples of the ring (0 = all). tier/period: the sampler's current tier (live_now.json, a `live` FAST
  * document), the ring's own for a whole ring (the SLOW documents). */
@@ -437,15 +441,20 @@ struct ngd_live_ga {
 void ngd_live_ga_parse(const char *s, u32 n, struct ngd_live_ga *ga);
 bool ngd_live_ga_value(const struct ngd_live_ga *ga, int op, const char *key, s64 *v);
 /* /proc/driver/onu/tcont_grant (DEVIATIONS B41, W653 §6.1): ten header lines, then `ids` record lines `alloc= slot= omcc= hits=
- * bytes= bytes_per_s= idx_mask= flags_or=`. ngd_tcg_parse is all-or-nothing: false (the section is null) for an EMPTY file (GTC
- * not mapped), samples=0 (not sampled), a missing header key or record key, a record before the header is complete, a value out
- * of its range, a line without its '\n' or of NGD_TCG_LINE bytes or more, more than NGD_TCG_MAX records, or a record count that
- * is not `ids`. Unknown keys are ignored (a later driver may add fields). */
+ * bytes= bytes_per_s= idx_mask= flags_or=`, a record with hits > 0 ending with ` sstart_min= sstart_max= sstop_min= sstop_max=`
+ * since patch 999zzzzzzzzzzzzz4 (W1179, TASKS #626; an older driver prints none: accepted, the range absent). ngd_tcg_parse is
+ * all-or-nothing: false (the section is null) for an EMPTY file (GTC not mapped), samples=0 (not sampled), a missing header key
+ * or record key, a record before the header is complete, a value out of its range, a line without its '\n' or of NGD_TCG_LINE
+ * bytes or more, more than NGD_TCG_MAX records, or a record count that is not `ids`; and for the range: only some of its four
+ * keys, on a record with hits 0, or a min above its max. Unknown keys are ignored (a later driver may add fields). */
 #define NGD_TCG_MAX 24u                /* the driver's table (W653 §6.3): <= 8 T-CONTs + the OMCC on a real ONU */
-#define NGD_TCG_LINE 256u
+#define NGD_TCG_LINE 256u              /* the driver's longest record line is 175 bytes (W1179) */
+#define NGD_TCG_FILE 8192u             /* the read buffer; the driver's worst case is 24 x 175 + 184 = 4,384 bytes (W1179) */
+#define NGD_TCG_SS_MAX 0x4befu         /* SSTART / SSTOP: a byte index in the 19,440-byte frame (the driver's validity bound) */
 struct ngd_tcg_rec {
 	u32 alloc, slot, hits, idx_mask, flags_or;   /* slot 32 = not in GTC_TCONT (seen only in the BW map) */
-	bool omcc;
+	u32 sstart_min, sstart_max, sstop_min, sstop_max;   /* over its hits, valid when have_range */
+	bool omcc, have_range;
 	u64 bytes, bytes_per_s;
 };
 struct ngd_tcg {
@@ -458,6 +467,39 @@ bool ngd_tcg_parse(const char *s, u32 n, struct ngd_tcg *g);
 /* The "tcont_grant" object (STATUS_SCHEMA.md §12.1.2): t_ms = the uptime ms the read ended, read_ms = how long the read
  * blocked its reader */
 void ngd_tcg_body(struct ngd_live_out *o, const struct ngd_tcg *g, u64 t_ms, u32 read_ms);
+/* ---- W1184 (TASKS #739 item 7): the GTC error counters as TOTALS SINCE BOOT (the SLOW documents' "gtc_totals", STATUS_SCHEMA
+ * §12.1.3; the monitoring call `telemetry` reads them). The driver's `gtctcg` (gtc_total_counter_get: plain reads of the GTC
+ * counter registers + its own 64-bit BIP total; no write, no clear-on-read register — LIVE_SOURCES_498.md §1.1 / §6.3) is read
+ * by the sampler anyway (the drop recorder every 5 s, always; the SLOW tick; MID while a page watches): EVERY such reply is fed
+ * here, no read of its own. The hardware registers wrap (GTC_DSCON_1.CM = wrap-around, 7.5.1 gtc_ll_init keeps it): 32 bits
+ * for the HEC and corrected-byte counters, 24 for the FEC codeword counters; bip is the driver's 64-bit software total. A
+ * total = the first value read this boot (the registers count from the SoC reset; the 24-bit ones cannot wrap before the first
+ * read — at line rate FCERRCNT needs 14 s, and only after downstream sync) + every later delta at the field's width. A decrease
+ * of less than half the width's range is a wrap (the drop recorder's 5 s at line rate moves a 24-bit counter by at most 6.1 M
+ * of 16.7 M; without that recorder the reads are a minute apart and a 24-bit counter above 140 k codewords/s is undercounted);
+ * more, or any decrease of the 64-bit bip, is a reset of the driver's counters (`onu gtctcr`: an owner's diagnostic, never run
+ * by the module): the new value is counted from 0 and driver_resets moves, so a total never goes down within a boot. Across a
+ * daemon restart the totals carry over (live_gtc.state, tmpfs, this boot's only). ---- */
+#define NGD_GTOT_N 6u
+struct ngd_gtot_field { const char *name, *field; u8 width; };
+extern const struct ngd_gtot_field ngd_gtot_fields[NGD_GTOT_N];
+struct ngd_gtot {
+	bool have;                  /* a read was counted (or carried over from a previous daemon of this boot) */
+	bool restored;              /* the totals were carried over from a previous daemon of this boot */
+	bool changed;               /* the last feed moved a total, or was the first (the caller persists) */
+	u32 reads, driver_resets;
+	u64 t_ms, since_ms;         /* uptime ms of the last counted read · of the first one this boot */
+	u64 last[NGD_GTOT_N], total[NGD_GTOT_N];
+};
+/* Count one gtctcg reply read at t_ms: false (nothing counted) for a reply without errorcode=0 or without every field */
+bool ngd_gtot_feed(struct ngd_gtot *g, const char *reply, u64 t_ms);
+/* The "gtc_totals" object ({t_ms, since_ms, reads, restored, driver_resets, <name>: total ...}), null before the first read */
+void ngd_gtot_body(struct ngd_live_out *o, const struct ngd_gtot *g);
+/* The restart memory: one line "gtc_totals 1 BOOT since_ms t_ms reads driver_resets last[6] total[6]\n" (BOOT "-" when the
+ * boot id is unreadable; its length, 0 = no room);
+ * restore = true only for a well-formed line of THIS boot (boot_id as read; "" matches "") */
+u32 ngd_gtot_save(char *buf, u32 cap, const struct ngd_gtot *g, const char *boot_id);
+bool ngd_gtot_restore(struct ngd_gtot *g, const char *buf, u32 n, const char *boot_id);
 /* a gpegtcg reply: true = answered and parsed; *used = rx_frames or tx_frames non-zero (the GEM port index has carried
  * traffic since its counters last started) */
 bool ngd_live_gem_used(const char *reply, bool *used);

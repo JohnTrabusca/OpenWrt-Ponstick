@@ -378,7 +378,8 @@ static bool meag_stack_byte(const char *req, u32 qlen, char *rep, long rlen)
 }
 
 /* TASKS #629 (OMCID-FIX gem ctp key ring / msc preview table / gem ctp pmhd key errors): ours's classes 268, 310 and 341
- * carry one attribute more than stock2's (8.19.3's records, omcid819_later.json), so a class dump (`cda`) prints one line
+ * carry one attribute more than stock2's (8.19.3's records, omcid819_later.json), and 347 too (TASKS #736: G.988's attribute
+ * 15, Relay agent options — OMCID-FIX(ipv6 host relay options)), so a class dump (`cda`) prints one line
  * more after each class's last stock2 line. The golden reply is copied to `out` with each line inserted only right after
  * the exact last line stock2 printed for that class; any other shape is not rewritten (and then differs). true = out holds
  * the rewritten reply (*olen its length). */
@@ -392,6 +393,8 @@ static bool later_attr_lines(const char *req, u32 qlen, const char *rep, long rl
 		  " 6 Allowed preview Gr.          22b TBL  RW--OUTP-E-\n" },
 		{ "\n 5 Transmitted payload bytes     8b UINT R----------\nClass ID    = 343",
 		  " 6 Encryption key errors         4b UINT R----------\n" },
+		{ "\n13 Curr on-link prfx tbl        26b TBL  R----UTP-E-\nClass ID    = 349",   /* TASKS #736: G.988's attribute 15 */
+		  "14 Relay agent options           2b UINT RW--O------\n" },
 	};
 	long n = rlen;
 	if (qlen != 4 || memcmp(req, "cda\n", 4) != 0 || n <= 0 || n >= (long)sizeof g_later - 256)
@@ -1232,6 +1235,7 @@ OMCID_UTEST(t_cli_api_codes);
 
 /* TASKS #632 N1.0: the ubus API's unit test (omcid_test_api.c) runs in this file's daemon environment */
 bool omcid_test_cli_env(const char *tmpl) { return cli_env(tmpl); }
+bool omcid_test_cli_env_omcc(const char *tmpl, u32 omcc) { return cli_env_at(tmpl, NULL, 0, omcc); }
 bool omcid_test_cli_env_text(const char *text, u32 len, u32 omcc) { return cli_env_at(NULL, text, len, omcc); }
 const struct omcid_mibfile_res *omcid_test_cli_tmpl_res(void) { return &g_tres; }
 void omcid_test_cli_env_end(void) { cli_env_end(); }

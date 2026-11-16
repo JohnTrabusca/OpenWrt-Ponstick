@@ -45,10 +45,18 @@ import sbx_reap  # noqa: E402  (TASKS #528)
 # any call of `ubus` (none is expected since N2.3: the recipe runs are omcid's own)
 STUB = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> ./ubus.log\n"
 # W1023: the one option this daemon reads is gpon.onu.omci_record (ngd.json trace.enabled with no log yet) — the config-reload
-# checks below watch it; iopmask / mock_mibs (retired, TASKS #672 Part 2) are planted to show they are not read (cfg neutral)
+# checks below watch it; iopmask / mock_mibs (retired, TASKS #672 Part 2) are planted to show they are not read
 GPON = ("config gpon 'onu'\n\toption omci_record '1'\n\toption iopmask '1'\n\toption mib_customized '1'\n\toption vendor_id 'HWTC'\n"
         "\toption ont_version 'CC4.A\\0\\0'\n\toption equipment_id 'MA5671A'\n\toption mock_mibs '292 334'\n")
-CFG_NEUTRAL = {"seq": 0, "iopmask": False, "mib_customized": False, "mod_omcid": False, "trace": False, "mock_classes": 0}
+# W1224: the members ngd.json wrote as constants (removed): none may come back, at any level of the section
+GONE = ("cfg", "fired", "spawns", "spawn_fail", "fallback", "fallback_needs", "last_seq", "write_fail", "omci", "olt_remote",
+        "engine", "override_hex", "override_ignored")
+
+
+def gone_keys(sec):
+    """the GONE members found in ngd.json's section (its state and olt objects included)"""
+    sec = sec or {}
+    return sorted(k for o in (sec, sec.get("state") or {}, sec.get("olt") or {}) for k in o if k in GONE)
 
 
 def rec_on(s):
@@ -305,14 +313,8 @@ def scen_main(top, binary):
     looks_after(s, 2)
     check("reset.not_olt_not_counted", s.state().get("resets") == "1", str(s.state()))
     check("reset.no_tmp_file", not os.path.exists(s.p("tmp/last_mib_reset")))
-    # TASKS #632 N2.7: the recipe cycle's v1 keys read their neutral values (omcid.json recipe_cycle is the source), and so does
-    # the moved `omci` section (omcid's omci_stats.json)
-    st = s.ndoc().get("state", {})
-    check("cycle.neutral", st.get("fired") is False and st.get("spawns") == 0 and st.get("spawn_fail") == 0 and
-          st.get("fallback") == "waiting" and st.get("fallback_needs") == [] and st.get("last_seq") == 0 and
-          st.get("bad") == 0 and st.get("write_fail") == 0, json.dumps(st))
-    check("omci.neutral", (s.ndoc().get("omci") or {}).get("page", {}).get("present") is False and
-          s.ndoc().get("omci", {}).get("refused", 1) is None, json.dumps(s.ndoc().get("omci"))[:200])
+    # W1224: the recipe cycle's mirror and the moved `omci` section (omcid's omci_stats.json) are gone, not written neutral
+    check("cycle.gone", not gone_keys(s.ndoc()), json.dumps(gone_keys(s.ndoc())))
     # an object whose document is not omcid's (or names no pid): no instance counted, the daemon keeps running
     st0 = s.state()
     s.omcid(4321, doc_tool="monitor")
@@ -321,10 +323,10 @@ def scen_main(top, binary):
     looks_after(s, 2)
     check("omcid.foreign_ignored", s.state().get("instances") == st0.get("instances") and s.proc.poll() is None,
           "%s -> %s" % (st0, s.state()))
-    # config change (uci-style rename): the option the daemon reads follows within a look; cfg is neutral (W1023)
+    # config change (uci-style rename): the option the daemon reads follows within a look
     s.write_gpon(GPON.replace("omci_record '1'", "omci_record '0'").replace("iopmask '1'", "iopmask '0'"))
     ok = wait_for(lambda: rec_on(s) is False, 8, 0.5)
-    check("cfg.reload", bool(ok) and s.ndoc().get("cfg") == CFG_NEUTRAL, json.dumps(s.ndoc().get("cfg")))
+    check("cfg.reload", bool(ok) and "cfg" not in s.ndoc(), json.dumps(s.ndoc().get("trace")))
     # in-place edit + SIGHUP: read at once (no 2 s wait)
     s.write_gpon(GPON, atomic=False)
     s.proc.send_signal(signal.SIGHUP)
@@ -384,7 +386,7 @@ def scen_missing(top, binary):
     s.start(ubus=False)                              # TASKS #632 N2.7: no ubusd either — the daemon runs and retries
     time.sleep(2.5)
     check("missing.alive", s.proc.poll() is None)
-    check("missing.cfg_zero", s.ndoc().get("cfg") == CFG_NEUTRAL and rec_on(s) is True, json.dumps(s.ndoc().get("cfg")))
+    check("missing.cfg_zero", "cfg" not in s.ndoc() and rec_on(s) is True, json.dumps(s.ndoc().get("trace")))
     check("missing.no_ubusd_logged_once", s.daemon_log().count("ubusd is not reachable") == 1 and
           s.ndoc().get("ubus", {}).get("connected") is False, s.daemon_log()[-400:])
     s.write_gpon(GPON.replace("omci_record '1'", "omci_record '0'"))
@@ -420,8 +422,7 @@ def scen_page(top, binary):
     s.start()
     check("looks.run", looks_after(s, 2), "looks %d" % s.looks())
     check("oldpage.untouched", s.read(STATS) == old and os.stat(s.p(STATS)).st_ino == ino)
-    check("oldpage.counters_not_read", s.state().get("resets", "0") == "0" and
-          (s.ndoc().get("omci") or {}).get("mib", {}).get("resets") == 0, str(s.state()))
+    check("oldpage.counters_not_read", s.state().get("resets", "0") == "0" and "omci" not in s.ndoc(), str(s.state()))
     s.rm(STATS)
     time.sleep(2.5)
     check("oldpage.removed_daemon_stays", s.proc.poll() is None, str(s.proc.poll()))
@@ -439,9 +440,8 @@ def scen_json(top, binary):
     errs = status_check.validate_doc(d, "omci_ngd", [canary]) if d is not None else ["no document"]
     check("json.envelope", not errs, "; ".join(errs))
     sec = (d or {}).get("omci_ngd", {})
-    check("json.at_start", sec.get("state", {}).get("fired") is False and sec.get("olt", {}).get("known") is False and
-          sec.get("cfg") == CFG_NEUTRAL and sec.get("omci", {}).get("page", {}).get("present") is False and
-          sec.get("olt_remote", 1) is None and sec.get("ubus", {}).get("connected") is True, json.dumps(sec)[:400])
+    check("json.at_start", sec.get("olt", {}).get("known") is False and not gone_keys(sec) and
+          sec.get("ubus", {}).get("connected") is True, json.dumps(sec)[:400])
     # TASKS #632 N2.6: `trace` = omcid's own log, read (no log yet: present false, records 0, enabled = gpon.onu.omci_record);
     # a log header written as omcid writes it (magic 'OMLG', version 3, head 5, enabled 0) is shown as it is
     check("json.trace_no_log", sec.get("trace") == {"present": False, "records": 0, "enabled": True}, json.dumps(sec.get("trace")))
@@ -464,8 +464,7 @@ def scen_json(top, binary):
     dt = time.time() - t_ev
     sec = (s.doc() or {}).get("omci_ngd", {})
     check("json.olt", ok and sec["olt"] == {"known": True, "hex": "48575443", "ascii": "HWTC", "vendor_id": "HWTC",
-                                            "equipment_id": "MA5800-X7", "olt_version": None, "override_hex": None,
-                                            "override_ignored": False} and
+                                            "equipment_id": "MA5800-X7", "olt_version": None} and
           sec["state"]["olts"] == 1 and sec["state"]["instances"] == 1, json.dumps(sec.get("olt")))
     # a second change right after: not written before 5 s after the previous write
     k1 = s.json_ino_mtime()

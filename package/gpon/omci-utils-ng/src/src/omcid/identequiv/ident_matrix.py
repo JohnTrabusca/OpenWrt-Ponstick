@@ -6,6 +6,8 @@ r"""ident_matrix.py --base OMNG_TREE --work DIR [--new OMNG_TREE] [--mibs DIR ..
 the identity the OLT receives from OUR omcid configuring itself from UCI (this tree: omcid sets every identity attribute, the
 identity rules gone from 00-answers.rules) equal, byte for byte, what r657 sent — r657's omcid reading the EEPROM config_onu
 wrote, its transform stage (omcid.sh 7b), and r657's shipped answer rules rewriting its answers in the in-process library?
+(Since W1189 the NEW side's configuration is the one the upgrade's migration leaves — w1189_migrate: the software versions'
+switch gone, a version it held off deleted — so every row still compares what a unit sends before and after the upgrade.)
 
 HOW: omcid_identdump (identdump.c) is built TWICE from the two trees' own PURE sources with their own flags (printvars.mk asks
 each tree's Makefile): the BASE tree is r657's omci-utils-ng (a `git archive` of the r657 commit), the NEW one this tree. Per
@@ -38,10 +40,19 @@ a case names `fresh` (mode 0, empty). THE ONE KNOWING DIFFERENCE (EXPECTED, D37)
 (a PLOAM password configured too: `-g` in mode 2 deletes omci_loid / omci_lpwd at every boot), ours sends it — and what it
 sends must equal, byte for byte, r657's own dump with the configured pair in the env (`r657+pair`, r657 after a LuCI LOID
 change); a run whose env r657's chain already filled must PASS outright.
+`restart` (W1165, TASKS #747; the LOID cases that configure nothing of the identity): omcid (re)started on a configuration
+no config_onu run has applied — a hand edit of /etc/config/gpon, then omcid's procd respawn or the monitor's restart; a Save &
+Apply's re-registration before config_onu's env write; an env config_onu cannot write. The EEPROM and the env are the ones
+before (the fixture's pair on `host`, none on `fresh`) on both sides: r657's omcid sent the env's pair, ours the configured one
+(D37, against `r657+pair`). It is the run in which omcid's configured read is the only thing between the option and the wire:
+after `boot` / `reload` ours' config_onu has written the configured pair into the env, so an omcid reading the env only sent
+the same bytes and the configured read's mutants survived (TASKS #747: the matrix had no such case after W922).
 The wire is all it compares: that the traffic management option is PRESENTED and the MIB keeps the template's (omcid's QoS
 reads it) is omcid_test t_eq_ident's, with its cli_mutants.py mutant.
---mutants: each MUTANT (one needle of the new tree's omcid_config.c / omcid_me_equip.c / omcid_mibfile.c / omcid_me_swimage.c)
-must make at least one case FAIL; a check that never failed is no evidence.
+--mutants: each MUTANT (one needle of the new tree's omcid_config.c / omcid_me_equip.c / omcid_me_misc.c / omcid_me_swimage.c /
+src/common/omng_loid.h) must make at least one case FAIL; a check that never failed is no evidence. `make
+test-ident-matrix-mutants` (MUTANT_TESTS) runs them in the tester-release suite: until W1165 only the control ran in a suite,
+and five mutants rotted unseen (TASKS #747).
 Exit: 0 PASS · 1 a case differs (printed) · 2 BROKEN PROBE (a build failed, a dump failed, zero cases, a mutant that did not
 compile or matched its needle not exactly once, the base tree missing) · 3 usage.
 LIMITATIONS: baseline frames only — r657's rule engine never touched an extended (0x0B) answer, the new identity is in
@@ -74,7 +85,31 @@ EXPECTED = [
     (r"^ver__V1_$", "W1036 BLANKS: ont_version ' V1 ' is 'V1' (r657: lib_hook's raw text)"),
     (r"^pad_both_space$", "W1036 BLANKS: equipment_id ' MOD\\0' with ident_pad space is 'MOD' padded (r657: the rule's raw text)"),
     (r"^tm__1$", "W1036 BLANKS: tm_option ' 1' is 1 (r657: the rule's text compare missed it)"),
+    # W1189 (§1.4 R3 note, §2 G4): a typed software version applies — the switch beside it is gone. A version stored with NO
+    # switch at all (never the old page's doing: it wrote the switch with every version) was not sent by r657 and is now
+    (r"^sw_noflag$", "W1189: omcid_version 'V1' with no mod_omcid switch stored is presented on ME 7 (r657: the switch absent "
+     "= off, the boot loader's image versions)"),
 ]
+
+
+# THE ONE LINE KIND r657 != new on every case (not an identity difference): W1163 (TASKS #736) added G.988's ME 347 attribute 15
+# (relay agent options) to omcid's model, uploaded where no persona says its OEM lacks it — r657's upload line of ME 347 with mask bit
+# 0x0002 added and its value 0, every other byte the same. Matched by its exact form; any other change of the line still FAILs.
+W1163_WHY = ("W1163 (TASKS #736): ME 347's upload carries G.988's attribute 15 (relay agent options, 0) where no persona's OEM lacks "
+             "it — a model change, not an identity one")
+
+
+def w1163_line(la, lb):
+    """r657's line la and ours lb: the ME 347 upload (MIB upload next answer) with attribute 15 added, nothing else changed"""
+    pa, pb = la.split(" "), lb.split(" ")
+    if len(pa) != 3 or len(pb) != 3 or pa[:2] != pb[:2] or pa[0] != "upload" or len(pa[2]) != len(pb[2]):
+        return False
+    a, b = pa[2], pb[2]
+    # header (16 hex: TCI, type, device id, class 2, instance) · content: class 347 (015b), instance, mask, values
+    if a[16:20] != "015b" or a[:24] != b[:24] or a[28:] != b[28:]:
+        return False
+    ma, mb = int(a[24:28], 16), int(b[24:28], 16)
+    return not ma & 0x0002 and mb == ma | 0x0002
 
 
 W922_WHY = ("W922 (TASKS #657 D2 step 2): an env LOID pair beside a configured PLOAM password, the configuration naming none it "
@@ -82,6 +117,10 @@ W922_WHY = ("W922 (TASKS #657 D2 step 2): an env LOID pair beside a configured P
             "mode: the password's), ours writes no env from the EEPROM and config_onu leaves an unconfigured credential's anchor "
             "alone, so omcid sends the env's (D37: the env where the configuration names none), byte-equal to r657 given that env "
             "(DEVIATIONS §G 'one store per identity value')")
+RESTART_WHY = ("D37 (W804) on `restart`: omcid (re)started on a LOID pair no config_onu run has written to the env (a hand "
+               "edit of /etc/config/gpon, then omcid's procd respawn or the monitor's restart; a Save & Apply's re-registration "
+               "before config_onu's env write; an env config_onu cannot write) — r657's omcid sent the env's pair, ours sends "
+               "the configured one, byte-equal to r657 with that pair in the env (DEVIATIONS §G 'ONE identity mechanism')")
 D37_WHY = ("D37 (W804): a LOID pair configured beside a PLOAM password — r657's boot chain dropped it (config_onu init writes "
            "the PLOAM password last, the auth mode A2[232] ends at 2, `sfp_i2c -g` deletes omci_loid / omci_lpwd); ours sends "
            "it at every boot, byte-equal to r657 with the pair in the env (DEVIATIONS §G 'ONE identity mechanism')")
@@ -287,6 +326,10 @@ def cred_boot(uci, before):
 
 def cred_env(side, scenario, uci, before):
     """the env the side's omcid reads (its LOID pair) after the scenario"""
+    if scenario == "restart":
+        # no chain ran: the env before (host: the fixture's pair — a LOID the host wrote, or an earlier configuration's
+        # anchor; fresh: none), on both sides
+        return {k: v for k, v in BASE_ENV.items() if before == "host" or k not in ("omci_loid", "omci_lpwd")}
     if side == "new":
         # W922 (TASKS #657 D2 step 2): ours writes NO env from the EEPROM (`sfp_i2c -g` only prints); config_onu's anchors_persist
         # writes the CONFIGURED LOID pair (omng_loid.h, the text omcid reads) at init and at every Save & Apply, and leaves a
@@ -466,12 +509,26 @@ def cases():
     norm = []
     for x in c:
         if len(x) == 3:
-            norm.append((x[0], x[1], x[2], x[1], "host"))
+            x = (x[0], x[1], x[2], x[1], "host")
         elif len(x) == 4:
-            norm.append(x + ("host",))
-        else:
-            norm.append(x)
+            x = x + ("host",)
+        # W1189 (§2 G4): the NEW side runs the configuration the upgrade's migration leaves (w1189_migrate) — r657's keeps
+        # its switch
+        norm.append((x[0], w1189_migrate(x[1])) + x[2:])
     return norm            # (name, new uci, r657 rules settings, r657 uci, the EEPROM's credential area before)
+
+
+def w1189_migrate(u):
+    """the mod_omcid step of src/config_onu/files/gpon_config_migrate (retired(): W1189 §2 G4) on a configuration: the switch
+    of the two software versions goes; where it is set and not '1' the versions it held off go with it (they were never sent
+    to the OLT). With no switch stored nothing is deleted: a version typed applies (the row sw_noflag, EXPECTED). The script's
+    own test: src/config_onu/test/migrate_test.py"""
+    u = dict(u)
+    if "mod_omcid" in u and u["mod_omcid"] != "1":
+        u.pop("omcid_version", None)
+        u.pop("omcid_version2", None)
+    u.pop("mod_omcid", None)
+    return u
 
 
 A2_BEFORE = {"empty": bytes(640), "stored": None}
@@ -550,8 +607,13 @@ def one(args, bins, case, mib, omcc, a2name, scenario):
     work = tempfile.mkdtemp(prefix="im.", dir=args.work)
     try:
         before = bytes(640) if a2name == "empty" else a2_stored()
-        uci_old, a2_old = co_model(onu_old, before, scenario)
-        uci_new, a2_new = co_model(onu_new, before, scenario)
+        if scenario == "restart":
+            # RESTART: neither chain ran on this configuration — the EEPROM and the env are what the previous one left
+            uci_old, a2_old = present(onu_old), before
+            uci_new, a2_new = present(onu_new), before
+        else:
+            uci_old, a2_old = co_model(onu_old, before, scenario)
+            uci_new, a2_new = co_model(onu_new, before, scenario)
         settings = None
         if settings_text:
             settings = os.path.join(work, "omci_rules")
@@ -561,8 +623,9 @@ def one(args, bins, case, mib, omcc, a2name, scenario):
         env_d37 = d37_env(onu_new, env_old)        # D37: what ours must send, as r657 sent it with the pair in the env
         d37 = env_d37 != env_old
         # W922: ours' env KEEPS a pair r657's `-g` deleted (an env-only / refused LOID beside a configured PLOAM password) — the
-        # reference is then r657 with OURS' env: what ours sends must equal what r657 would send from it
-        w922 = env_new != env_d37
+        # reference is then r657 with OURS' env: what ours sends must equal what r657 would send from it. (Not on `restart`:
+        # there both envs are the previous configuration's, and what ours sends is the configured pair, D37's reference.)
+        w922 = scenario != "restart" and env_new != env_d37
         if w922:
             env_d37 = env_new
         res = {}
@@ -581,6 +644,7 @@ def one(args, bins, case, mib, omcc, a2name, scenario):
             if lines is None:
                 return tag, "BROKEN", "%s: %s" % (side, err)
             res[side] = lines
+        seen_w1163 = []
         def cmp(ref):
             out = []
             for side in ("new", "new0"):
@@ -590,7 +654,9 @@ def one(args, bins, case, mib, omcc, a2name, scenario):
                 if len(a) != len(b):
                     out.append("%s: %d lines vs %s's %d" % (side, len(b), ref, len(a)))
                 for la, lb in zip(a, b):
-                    if la != lb:
+                    if la != lb and w1163_line(la, lb):
+                        seen_w1163.append(lb)
+                    elif la != lb:
                         out.append("%s: %s %s\n        %s %s" % (side, ref, la, " " * (len(side) + len(ref) - 4), lb))
             return out
         diffs = cmp("r657")
@@ -604,8 +670,9 @@ def one(args, bins, case, mib, omcc, a2name, scenario):
                 return tag, "FAIL", "W922: ours differs from r657 given ours' env:\n    " + "\n    ".join(dref[:12])
             return tag, "EXPECTED", W922_WHY + (" — and " + D37_WHY if d37 else "") + "\n    " + "\n    ".join(diffs[:6])
         if d37:
-            # D37 (W804): r657's chain lost the configured pair; ours sends it — and exactly as r657 sent it after a LuCI
-            # LOID change (the pair in the env). Both halves must hold: a difference from r657, none from r657+pair.
+            # D37 (W804): r657's chain lost the configured pair (or, on `restart`, never wrote it: r657 sent the env's stale
+            # one); ours sends it — and exactly as r657 sent it after a LuCI LOID change (the pair in the env). Both halves
+            # must hold: a difference from r657, none from r657+pair.
             dref = cmp("r657+pair")
             if not diffs:
                 return tag, "FAIL", "D37: r657's chain dropped the configured LOID pair here, but ours sends what r657 sent " \
@@ -613,9 +680,14 @@ def one(args, bins, case, mib, omcc, a2name, scenario):
             if dref:
                 return tag, "FAIL", "D37: ours differs from r657 with the configured pair in the env:\n    " + \
                     "\n    ".join(dref[:12])
-            return tag, "EXPECTED", D37_WHY + "\n    " + "\n    ".join(diffs[:6])
+            return tag, "EXPECTED", (RESTART_WHY if scenario == "restart" else D37_WHY) + "\n    " + "\n    ".join(diffs[:6])
         if not diffs:
-            return tag, "PASS", ""
+            # a case declared to differ (EXPECTED) that does not: the mechanism the row names is gone — a FAIL, never a PASS
+            # (W1165: a dropped trim in omcid's option reader showed only as a PASS here)
+            for pat, why in EXPECTED:
+                if re.search(pat, name):
+                    return tag, "FAIL", "declared to differ from r657 (%s), but sends what r657 sent" % why
+            return (tag, "EXPECTED", W1163_WHY + "\n    " + seen_w1163[0]) if seen_w1163 else (tag, "PASS", "")
         if name in R657_PW_AS_LOID and scenario == "reload":
             # an r657 DEFECT ours does not copy: every differing line is r657 carrying the PLOAM password's bytes where
             # ours carries none of them
@@ -631,6 +703,17 @@ def one(args, bins, case, mib, omcc, a2name, scenario):
     finally:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)
+
+
+# the LOID pair's own options (and the PLOAM password, which nothing reads on `restart`): a case of these alone runs `restart`
+RESTART_KEYS = {"omci_loid", "omci_lpwd", "ploam_password"}
+
+
+def restart_applies(uci):
+    """`restart` measures the LOID pair: a case that configures it and nothing of the identity (for a vendor / equipment id
+    r657's omcid read the EEPROM config_onu had not written yet, ours the option — DEVIATIONS §G 'ONE identity mechanism')"""
+    u = present(uci)
+    return set(u) <= RESTART_KEYS and any(k in u for k in ("omci_loid", "omci_lpwd"))
 
 
 def new0_applies(uci):
@@ -727,7 +810,7 @@ def run_matrix(args, bins, label=""):
                     # (no `held` — config_onu unable to read the env — for a new-format file it IS a knowing difference:
                     # r657 sent the stale EEPROM field, omcid the configured value — DEVIATIONS §G "ONE identity mechanism";
                     # the old-format cases that ran it are gone, #658 D2)
-                    for scenario in ("boot", "reload"):
+                    for scenario in ("boot", "reload") + (("restart",) if restart_applies(case[1]) else ()):
                         jobs.append((case, mib, omcc, a2name, scenario))
     if not jobs:
         broken("zero cases")
@@ -776,7 +859,7 @@ def main():
         broken("the migration control: a switch the migration maps changed nothing on r657 (or an inert one did)")
     counts, _ = run_matrix(args, bins)
     total = sum(counts.values())
-    print("ident_matrix: %d runs (%d cases x %d templates x OMCC 160/162 x A2 empty/stored x boot/reload): %s" %
+    print("ident_matrix: %d runs (%d cases x %d templates x OMCC 160/162 x A2 empty/stored x boot/reload, + restart for the LOID cases): %s" %
           (total, len([c for c in cases() if not args.only or re.search(args.only, c[0])]), len(args.mib_names),
            ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
     rc = 0 if not counts.get("FAIL") and not counts.get("BROKEN") else (2 if counts.get("BROKEN") else 1)
@@ -786,30 +869,47 @@ def main():
     return rc
 
 
-# (label, file under src/omcid/, needle, replacement) — each must make at least one run FAIL
+# (label, file under src/omcid/, needle, replacement) — each must make at least one run FAIL.
+# W1165 (TASKS #747): two mutants measured code that changed nothing and went WITH that code (ONE WAY) — `vendor: the trim
+# dropped` (a co_trim of a text omcid's uget had already trimmed: the vendor / equipment id are read through uget only) and `loid:
+# not trimmed` (omng_loid_config's own co_trim, a second one on omcid's path: the trim is the readers' now — uget, whose mutant
+# is cli_mutants.py uget_untrimmed, and config_onu's co_uci_get, ident_mutate.py loid_untrimmed). The LOID read's mutants
+# (`reads the env only`, `the field cut lost`) survived because after boot / reload config_onu has written the configured pair
+# into the env: the `restart` scenario catches them.
 MUTANTS = [
-    ("vendor: the trim dropped", "omcid_config.c", "	co_trim(v);\n", ""),
+    # W1036 BLANKS: the ONE trim of omcid's option reader (uget) — the W1036 rows (ver__V1_, pad_both_space, tm__1) must differ
+    ("trim: omcid's option reader keeps the blanks", "omcid_config.c", "\tco_trim(out);   /* W1036 (gpon_keys.h BLANKS)",
+     "\t(void)out;   /* W1036 (gpon_keys.h BLANKS)"),
     ("vendor: a first byte 0 not SPGA", "omcid_config.c", "	if (b[0]) {\n		memcpy(out, b, len);", "	if (1) {\n		memcpy(out, b, len);"),
     ("vendor: a refused value written anyway", "omcid_config.c", "		return OMCID_ID_REFUSED;\n	if (b[0]) {", "		(void)0;\n	if (b[0]) {"),
-    ("pad: the equipment id never padded", "omcid_config.c", "	if (space && ident_first(c->equipment_id)) {", "	if (0) {"),
-    ("pad: the version never padded", "omcid_config.c", "		if (space && ident_first(c->ont_version))\n			ident_pad_space(c->ont_version, id->version, 14);", "		if (0)\n			ident_pad_space(c->ont_version, id->version, 14);"),
+    ("pad: the equipment id never padded", "omcid_config.c",
+     "	if (space && r[OMCID_PL_EQUIP] && ident_first(r[OMCID_PL_EQUIP])) {", "	if (0) {"),
+    ("pad: the version never padded", "omcid_config.c",
+     "		if (space && ident_first(r[OMCID_PL_VERSION]))\n			ident_pad_space(r[OMCID_PL_VERSION], id->version, 14);",
+     "		if (0)\n			ident_pad_space(r[OMCID_PL_VERSION], id->version, 14);"),
     ("pad: trailing zeros kept", "omcid_config.c", "	while (n && !b[n - 1])\n		n--;", ""),
-    ("tm: never presented", "omcid_me_equip.c", "			if ((mask & 0x1000u) && id && id->tm >= 0)", "			if (0)"),
-    ("me6: the CC4.A test dropped", "omcid_config.c", "!str_eq(c->ont_version, OMCID_CFG_STOCK_VER)", "1"),
-    ("me6: all without the rule", "omcid_config.c", "	if (id->me6 == OMCID_ME6_ALL && ident_first(c->vendor_id)", "	if (0 && ident_first(c->vendor_id)"),
+    ("tm: never presented", "omcid_me_equip.c", "	if (id && id->tm >= 0)\n		me->data[26] = (u8)id->tm;", "	if (0)\n		me->data[26] = (u8)id->tm;"),
+    ("me6: the CC4.A test dropped", "omcid_config.c", "!str_eq(r[OMCID_PL_VERSION], OMCID_CFG_STOCK_VER)", "1"),
+    ("me6: all without the rule", "omcid_config.c",
+     "	if (id->me6 == OMCID_ME6_ALL && r[OMCID_PL_VENDOR] && ident_first(r[OMCID_PL_VENDOR])",
+     "	if (0 && r[OMCID_PL_VENDOR] && ident_first(r[OMCID_PL_VENDOR])"),
     ("me6: vendor not with ONU-G's", "omcid_me_equip.c", "	ident_vendor(me->data + 24);", "	eeprom_id(me->data + 24, 532, 4, \"SPGA\", 4);"),
-    ("sw: image 1 never its own", "omcid_config.c", "		if (ident_first(c->omcid_version2))\n			src[1] = c->omcid_version2;", ""),
-    ("sw: mod_omcid ignored", "omcid_config.c", "	if (str_eq(c->mod_omcid, \"1\")) {\n		const char *src[2]", "	if (1) {\n		const char *src[2]"),
+    ("sw: image 1 never its own", "omcid_config.c", "		t = o1 ? o1 : o0 ? o0 : b1 ? b1 : b0;", "		t = o0 ? o0 : b1 ? b1 : b0;"),
+    # (W1189: "sw: mod_omcid ignored" went with the switch — a typed version applies; what the switch held off is the
+    # migration's to delete: w1189_migrate, the rows sw_off / mig_sw_disabled / mig_sw_all_disabled)
+    ("sw: image 1 does not follow image 0", "omcid_config.c", "		t = o1 ? o1 : o0 ? o0 : b1 ? b1 : b0;",
+     "		t = o1 ? o1 : b1 ? b1 : b0;"),
+    ("sw: a version that decodes to nothing presented", "omcid_config.c",
+     "	const char *o0 = c->omcid_version[0] && !c->prof.label_bad[OMCID_PV_SW0] ? c->omcid_version : NULL;",
+     "	const char *o0 = c->omcid_version[0] ? c->omcid_version : NULL;"),
     ("sw: never presented", "omcid_me_swimage.c", "	if (!id || (me->instance >> 8) || !id->sw_set[img] || (g_olt & (1u << img)))", "	if (1)"),
     ("equip: the init reads the EEPROM", "omcid_me_equip.c", "	ident_equip(me->data + 0);", "	eeprom_id(me->data + 0, 512, 20, \"SPGMAC\", 7);"),
     # D37 (W804): the LOID pair UCI first
     ("loid: ONU-G reads the env only", "omcid_me_equip.c", "	if (omcid_ident_cred_read(name, buf, sizeof buf)) {\n		r = 0;",
      "	if (0) {\n		r = 0;"),
     ("loid: ME 65530 reads the env only", "omcid_me_misc.c", "	if (omcid_ident_cred_read(name, buf, cap))\n		return 0;\n", ""),
-    ("loid: not trimmed", "../common/omng_loid.h", "	co_trim(raw);\n	if (!raw[0])\n		return OMNG_LOID_ENV;",
-     "	if (!raw[0])\n		return OMNG_LOID_ENV;"),
-    ("loid: blank is configured", "../common/omng_loid.h", "	co_trim(raw);\n	if (!raw[0])\n		return OMNG_LOID_ENV;",
-     "	co_trim(raw);"),
+    ("loid: blank is configured", "../common/omng_loid.h", "	unsigned n = 0, i;\n	if (!raw[0])\n		return OMNG_LOID_ENV;",
+     "	unsigned n = 0, i;"),
     ("loid: a byte >= 0x80 sent", "../common/omng_loid.h", "		if ((unsigned char)raw[n] & 0x80u)\n			return OMNG_LOID_REFUSED;\n", ""),
     ("loid: the field cut lost", "../common/omng_loid.h", "	while (n < len && raw[n]) {", "	while (raw[n]) {"),
     ("loid: the password from the LOID option", "../common/omng_loid.h",

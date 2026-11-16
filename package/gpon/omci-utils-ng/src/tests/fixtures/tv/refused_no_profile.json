@@ -1,0 +1,83 @@
+{
+ "_source": {
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-10-23_r660_wacke_pptp (corpus_run.py prepare --labels head at 5abed34f, run --image head --set mc_vlan=100): a line whose OLT set up no multicast profile for the router's port — the owner's TV choice VLAN 100 refused, not in force (no_mc_profile), choosable false for the same reason (TASKS #740) W1170 (TASKS #750): moved to the document's new shape — `watching.channels[]` became `groups[]` with each group's `tv` / `not_tv` (the omcid_tv.c rule), `channels` the TV ones; `igmp` gained `malformed_why` / `malformed_type` / `own`: the replay's `malformed` count was the harness's own kernel frames on its dummy exc (a replay at 6a5ee544 of the r678 sessions writes `malformed` 0 and `own` 3 / 7 for the same frames), so it moved to `own`."
+ },
+ "tool": "tv",
+ "v": 1,
+ "pid": 171407,
+ "mib_gen": 1,
+ "present": true,
+ "why": "the OLT set up 1 multicast service",
+ "choice": {
+  "source": "owner",
+  "router_vid": 100,
+  "in_force": false,
+  "reason": "no_mc_profile",
+  "why": "not in force: the OLT set up no multicast profile for the router's port, so the module has no TV tag handling to change; the TV crosses as the router port's VL",
+  "up": null,
+  "down": null
+ },
+ "choosable": {
+  "ok": false,
+  "reason": "no_mc_profile",
+  "why": "the OLT set up no multicast profile for the router's port, so the module has no TV tag handling to change; the TV crosses as the router port's VLAN rules let i",
+  "now": null
+ },
+ "services": [
+  {
+   "service": "bp:0x01ff",
+   "source": "olt",
+   "gems": [
+    4095
+   ],
+   "profile": null,
+   "acl": [],
+   "acl_total": 0,
+   "ranges": [],
+   "ranges_total": 0,
+   "subscriber": null,
+   "monitor": null,
+   "traffic": {
+    "source": "measured",
+    "gem_rx_packets": 0,
+    "gem_rx_bytes": 0,
+    "rx_kbps": null,
+    "rx_pps": null,
+    "lan": 0,
+    "to_router_packets": 0,
+    "to_router_pps": null,
+    "window_s": null,
+    "read_s": 944053
+   }
+  }
+ ],
+ "services_total": 1,
+ "watching": {
+  "source": "router",
+  "groups": [],
+  "total": 0,
+  "channels": 0
+ },
+ "igmp": {
+  "source": "module",
+  "reports": 0,
+  "leaves": 0,
+  "queries": 0,
+  "rate_dropped": 0,
+  "refused": 0,
+  "malformed": 0,
+  "malformed_why": {
+   "exception": 0,
+   "tagging": 0,
+   "checksum": 0,
+   "not_igmp": 0,
+   "short": 0,
+   "type": 0,
+   "direction": 0
+  },
+  "malformed_type": null,
+  "own": 3,
+  "failed": 0
+ },
+ "updated_s": 944053
+}

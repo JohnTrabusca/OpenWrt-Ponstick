@@ -4,7 +4,8 @@
  * Four credentials, each as the boot's consumers read it (co_cred_sys.c cred_inputs, W747 §2; W922, TASKS #657 D2 step 1:
  * the boot's own rule, co_pure.h co_sn_config / co_pw_config):
  *   CC_SERIAL  the configured gpon.onu.nSerial the driver can take, else env nSerial (the boot's onu step `onu gtcsns`)
- *   CC_PLOAM   the configured gpon.onu.ploam_password, else env nPassword, else /etc/config/gpon ploam.nPassword (`onu gtccs`)
+ *   CC_PLOAM   the configured gpon.onu.ploam_password, else env nPassword, else the vendor default (`onu gtccs`;
+ *              co_pure.h CO_PW_VENDOR_DEFAULT_WORDS — gpon.ploam.nPassword until W922 step 4)
  *   CC_LOID    gpon.onu.omci_loid, else env omci_loid (omcid's rule, src/common/omng_loid.h — D37, W876)
  *   CC_LPWD    gpon.onu.omci_lpwd, else env omci_lpwd
  * Each value present is reduced to a keyed digest, HMAC-SHA256(salt, domain || canonical bytes), and compared with the

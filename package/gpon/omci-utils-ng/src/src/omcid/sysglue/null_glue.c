@@ -15,6 +15,14 @@ long omcid_glue_uci_get(const char *path, char *out, uint32_t cap)
 	return -1;
 }
 
+void omcid_glue_uci_batch_begin(void)
+{
+}
+
+void omcid_glue_uci_batch_end(void)
+{
+}
+
 int omcid_glue_uci_pkg_ok(const char *pkg)
 {
 	(void)pkg;

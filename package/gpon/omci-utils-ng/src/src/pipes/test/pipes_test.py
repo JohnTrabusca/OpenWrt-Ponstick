@@ -34,6 +34,22 @@ code + o32 conventions, not that a syscall exists on 3.10 (the bench does).
 """
 import argparse, fcntl, json, os, shlex, shutil, signal, subprocess, sys, threading, time
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', '..', 'tools'))
 import test_slots                # noqa: E402  (#512: the machine-wide case pool)
@@ -157,7 +173,9 @@ class Sandbox:
     def env(self, kind, extra=None, path_opt=False):
         e = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin' + (':/opt/lantiq/bin' if path_opt else ''), 'LANG': 'C',
              'QEMU_CPU': os.environ.get('QEMU_CPU', '34Kf')}    # ours carry DSP ASE instructions (-mdsp): a 34K model
-        if kind == 'stock': e['QEMU_LD_PREFIX'] = self.rfs
+        if kind == 'stock':
+            e['QEMU_LD_PREFIX'] = self.rfs
+            e.update(qemu_target.env(self.rfs))
         e.update(extra or {})
         return e
 

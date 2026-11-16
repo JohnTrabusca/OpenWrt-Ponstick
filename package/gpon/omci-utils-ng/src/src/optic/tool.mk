@@ -27,7 +27,8 @@ OMNG_SRC_optic := $(OPTIC_DIR)/optic_cli.c
 # objects (oc_*.o) so this fragment never collides with another tool's rule for the same source.
 OPTIC_INC   := -I$(OPTIC_DIR) -Isrc/goi_decode -Isrc/config_onu -Isrc/common
 OC_SHARED   := src/goi_decode/gd_core.c src/goi_decode/gd_fields.c src/config_onu/co_goi.c \
-               src/config_onu/co_inflate.c src/config_onu/co_pure.c src/common/omng_status.c
+               src/config_onu/co_inflate.c src/config_onu/co_pure.c src/common/omng_status.c \
+               src/common/omng_board.c src/common/omng_board_sys.c
 OC_SHARED_O := $(patsubst %.c,$(BM)/obj/oc_%.o,$(notdir $(OC_SHARED)))
 
 $(BM)/obj/oc_gd_core.o: src/goi_decode/gd_core.c $(HDRS) | $(BM)/obj
@@ -41,6 +42,11 @@ $(BM)/obj/oc_co_inflate.o: src/config_onu/co_inflate.c $(HDRS) | $(BM)/obj
 $(BM)/obj/oc_co_pure.o: src/config_onu/co_pure.c $(HDRS) | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
 $(BM)/obj/oc_omng_status.o: src/common/omng_status.c $(HDRS) | $(BM)/obj
+	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
+# W1178: the board fact config_apply's goi_defaults text and legacy-rewrite switch come from (src/common/omng_board.h)
+$(BM)/obj/oc_omng_board.o: src/common/omng_board.c src/common/omng_board.h src/common/omng_board_gen.h $(HDRS) | $(BM)/obj
+	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
+$(BM)/obj/oc_omng_board_sys.o: src/common/omng_board_sys.c src/common/omng_board.h $(HDRS) | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
 
 $(BM)/obj/optic_cli.o: $(OMNG_SRC_optic) $(OPTIC_DIR)/optic_cal.h $(HDRS) | $(BM)/obj

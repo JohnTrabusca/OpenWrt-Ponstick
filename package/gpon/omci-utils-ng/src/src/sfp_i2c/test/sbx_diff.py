@@ -201,6 +201,7 @@ class Sbx:
         env = dict(os.environ, OUTLINES="100000", LOGLINES="100000", LOGW="100000")
         if qstrace:
             env["QSTRACE"] = "1"
+            env["QSTRACE_QEMU"] = qstrace_qemu()
         if chained:
             env["NOSTATE_RESET"] = "1"
         if os.path.exists(self.log):
@@ -444,6 +445,25 @@ def wp_read_check(st, ou):
     return ok, "#624 wp read-backs: stock %d (want 0), ours %d (want even >= 2), shape %s" % (s_n, len(lines), shaped)
 
 
+# W1244 (SFP-A0-SRC): ours' daemon reads the A0h address once per SIGHUP (sfp_i2c.c sfp_a0_source_live: sfp_eeprom.default.a0_source
+# applied at once) — the SFP0 addr_get AFTER the start-up one; declared like the two above, a0src_read_check pins it to the SIGHUPs
+A0_ADDR_GET = re.compile(r"^SFP0 cmd=40015303 nr=3\(addr_get\) ")
+
+
+def a0src_later_reads(text):
+    """the SFP0 addr_get lines after the first (the daemon's start-up read), pid/tid prefix dropped"""
+    lines = [l for l in (re.sub(r"^pid=\d+ tid=\d+ ", "", x) for x in text.splitlines()) if A0_ADDR_GET.match(l)]
+    return lines[1:]
+
+
+def a0src_read_check(st, ou):
+    """W1244, every daemon row: stock reads the A0h address at start only; ours once more per SIGHUP it logged ("SIGHUP: host
+    boot-env writes", one line per SIGHUP) — and no more"""
+    s_n, o_n = len(a0src_later_reads(st["ioctl"])), len(a0src_later_reads(ou["ioctl"]))
+    hups = ou.get("syslog", "").count("SIGHUP: host boot-env writes")
+    return s_n == 0 and o_n == hups, "W1244 A0h source reads: stock %d (want 0), ours %d per %d SIGHUP" % (s_n, o_n, hups)
+
+
 def wp_of(res, minor):
     """the driver's wp[] (struct sfp_i2c_instance +0x281, 256 B) of minor 0/1 after the run"""
     return res["inst%d" % minor][0x281:0x381]
@@ -462,6 +482,7 @@ def norm_ioctl(text, daemon):
     lines = text.splitlines()
     if daemon:
         lines = dg_thread_canonical(lines)
+    a0_reads = 0                                           # W1244: the SFP0 addr_gets seen so far (the first is the start-up's)
     raw = [re.sub(r"^pid=\d+ tid=\d+ ", "", l) for l in lines]
     for i, l in enumerate(raw):
         # ours: D8's A0-header probe (sfp_region_loaded, W488 F3) — the read, and when it OPENED /dev/sfp_eeprom0 for
@@ -474,10 +495,17 @@ def norm_ioctl(text, daemon):
             continue
         if " select " in l or l.startswith("select "):
             continue
+        if l.startswith("SLEEP ms="):
+            continue                                       # W1244: ours' gap after a failed EEPROM-check try (sfp_io.h
+                                                           # sio_sleep_ms; stock never waits) — proc_enable_test's gap_* rows
         if daemon and RD_DRAIN.match(l):
             continue                                       # W652: ours' read-presence drain — declared, rd_drain_check
         if daemon and WP_READ.match(l):
             continue                                       # #624: ours' write-protect read-back — declared, wp_read_check
+        if daemon and A0_ADDR_GET.match(l):
+            a0_reads += 1
+            if a0_reads > 1:
+                continue                                   # W1244: ours' per-SIGHUP A0h address read — declared, a0src_read_check
         l = re.sub(r"-> (\d+)$", lambda m: "-> FD" if int(m.group(1)) >= 0 else m.group(0), l)
         l = re.sub(r"close fd=\d+", "close fd=FD", l)
         l = re.sub(r"(I2C cmd=00000720 arg=)[0-9a-f]{8}", r"\1STACKPTR", l)   # a stack address, differs per binary
@@ -573,18 +601,60 @@ def a2_default():
 
 def img_d(a2extra="", a0extra=""):
     """F10: a daemon fixture CONSISTENT with the live region the daemon makes of it — stored A2[95] = the CC_DMI
-    `-d yes` computes, A2[373] = 1 (the sandbox env has asc0=1) — so a flush compares what the host changed, not the
-    fixture's own drift (W488: with the old fixture every first flush wrote, whatever the host did)."""
-    img = a2_default()
-    for kv in a2extra.split():
-        k, v = kv.split("=", 1)
-        if k == "raw":
-            o, h = v.split(":")
-            b = bytes.fromhex(h)
-            img[int(o, 0):int(o, 0) + len(b)] = b
-    cc = sum(img[0:95]) & 0xff
-    return ('envset sfp_a2_info "$(img a2 sn=FAKE00000001 mode=2 pw=pw34567890 %s raw=95:%02x raw=373:01)"; '
-            'envset sfp_a0_low_128 "$(img a0 vsn=FAKESN0001 %s)"' % (a2extra, cc, a0extra))
+    `-d yes` computes (mkimg.py makes every sum right since W1238), A2[373] = 1 (the sandbox env has asc0=1) — so a flush
+    compares what the host changed, not the fixture's own drift (W488: with the old fixture every first flush wrote, whatever
+    the host did)."""
+    return ('envset sfp_a2_info "$(img a2 sn=FAKE00000001 mode=2 pw=pw34567890 %s raw=373:01)"; '
+            'envset sfp_a0_low_128 "$(img a0 vsn=FAKESN0001 %s)"' % (a2extra, a0extra))
+
+
+# W1238 (SFP-CC, DEVIATIONS §G "the EEPROM serves correct checksums"): stock2 loads an image as it is — its built-in default A0
+# carries CC_BASE / CC_EXT 00 / 00 and its default A2 CC_DMI ff, a stored image its own bytes — ours serves the same image with
+# its checksums right. The declared difference: the EEPROM instances and the loads' data bytes differ ONLY at the checksum
+# bytes (A0 63 / 95, A2 95), and ours holds there the sums of its own bytes (summed here).
+CC_POS = {0: (63, 95), 1: (95,)}
+
+
+def cc_right(d, minor):
+    return d[95] == sum(d[64 if minor == 0 else 0:95]) & 0xff and (minor == 1 or d[63] == sum(d[0:63]) & 0xff)
+
+
+def _cc(st, ou):
+    bad = []
+    for minor in (0, 1):
+        k = "inst%d" % minor
+        a, b = st[k][1:641], ou[k][1:641]
+        diff = [i for i in range(min(len(a), len(b))) if a[i] != b[i]]
+        if diff and (not set(diff) <= set(CC_POS[minor]) or not cc_right(b, minor)):
+            bad.append("%s differs at %s, ours' sums right %s" % (k, diff[:8], cc_right(b, minor)))
+    ls, lo = norm_ioctl(st["ioctl"], False), norm_ioctl(ou["ioctl"], False)
+    if len(ls) != len(lo):
+        bad.append("ioctl: %d lines stock, %d ours" % (len(ls), len(lo)))
+    else:
+        rx = re.compile(r"^(SFP([01]) cmd=82845300 nr=0\(set\) ctrl\.len=\d+ count=(\d+) start=(\d+) data=\[)([0-9a-f ]*)(\].*)$")
+        for x, y in zip(ls, lo):
+            if x == y:
+                continue
+            mx, my = rx.match(x), rx.match(y)
+            if not mx or not my or mx.group(1) != my.group(1) or mx.group(6) != my.group(6) or int(mx.group(4)):
+                bad.append("ioctl line not a load differing in its data: %r" % y[:120])
+                continue
+            minor = int(mx.group(2))
+            dx, dy = bytes.fromhex(mx.group(5)), bytes.fromhex(my.group(5))
+            diff = [i for i in range(min(len(dx), len(dy))) if dx[i] != dy[i]]
+            if len(dx) != len(dy) or not set(diff) <= set(CC_POS[minor]) or len(dy) < 96 or not cc_right(dy, minor):
+                bad.append("SFP%d load data differs at %s" % (minor, diff[:8]))
+    return not bad, "; ".join(bad) or "SFP-CC: only the checksum bytes differ, ours' are the sums of its bytes"
+
+
+def _cc_stored_bad(st, ou):
+    """a stored A0 whose CC_EXT is wrong (0xe0 over bytes that do not sum to it): stock serves 0xe0, ours the sum; neither writes
+    the env; ours says it once in syslog"""
+    ok, why = _cc(st, ou)
+    s0, o0 = st["inst0"][1:641], ou["inst0"][1:641]
+    line = ou.get("syslog", "").count("EEPROM A0h: the stored sfp_a0_low_128 has a wrong checksum (extended 0xe0 -> ")
+    ok = ok and s0[95] == 0xe0 and not cc_right(s0, 0) and cc_right(o0, 0) and writes(ou) == 0 and line == 1
+    return ok, why + "; stock serves CC_EXT 0x%02x, ours 0x%02x, ours' line x%d, ours' writes %s" % (s0[95], o0[95], line, writes(ou))
 
 
 def status_of(res):
@@ -593,6 +663,22 @@ def status_of(res):
         return (json.loads(res["status"]) or {}).get("sfp_i2c") or {}
     except (TypeError, ValueError):
         return None
+
+
+_QPIN = []
+
+
+def qstrace_qemu():
+    """the PINNED qemu-mips-static of the traced rows (port_scoping/scripts/qemu_strace_pin.sh --path): Arch's qemu 11.1.2 crashes in
+    its own tracer on our daemon (2026-11-12). Missing or unverified = a BROKEN PROBE, never the host's qemu in its place."""
+    if not _QPIN:
+        top = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
+        r = subprocess.run([os.path.join(top, "port_scoping", "scripts", "qemu_strace_pin.sh"), "--path"], capture_output=True, text=True)
+        if r.returncode != 0 or not os.access(r.stdout.strip(), os.X_OK):
+            raise SystemExit("sbx_diff: BROKEN PROBE: the traced rows need the pinned qemu — run port_scoping/scripts/qemu_strace_pin.sh (%s)"
+                             % r.stderr.strip()[:200])
+        _QPIN.append(r.stdout.strip())
+    return _QPIN[0]
 
 
 def strace_opens(res, path):
@@ -604,7 +690,7 @@ def ours_waited(ou):
     return re.search(r"U-Boot environment lock \S+ held by .+ for \d+ ms already: waiting up to \d+ ms more", ou["syslog"]) is not None
 
 
-def chk_hw_probe_summary(st, ou):
+def chk_hw_probe_summary(st, ou, rest=None):
     """W684 P4: stock's five `[check_hw_eeprom:1499]i=N ret=R …` lines become ONE ours line carrying the same five return
     codes; every other stderr line is unchanged, in order. W1135 (TASKS #726 C): the line also carries each try's errno —
     non-zero for every failed read (ret -1), 0 otherwise — and the text of each distinct one (stock printed none)."""
@@ -639,7 +725,61 @@ def chk_hw_probe_summary(st, ou):
                                                                                  hit[0].group(6))
 
 
-def chk_a0_chip(st, ou):
+SCAN_ADDR = re.compile(r"^I2C cmd=00000703 arg=000000(5[1-7]) ")
+SCAN_XFER = re.compile(r"^I2C cmd=00000720 arg=STACKPTR rw=1 size=1 ")
+
+
+def split_scan(res):
+    """W1169 (TASKS #749): ours reads 0x51..0x57 after check_hw_eeprom's 0x50 — on its own /dev/i2c-0 descriptor: an open, an
+    I2C_SLAVE per address in order, at most three SMBus receive-byte READS each (rw=1 size=1: nothing written), a close. Returns
+    (ours' normalised ioctl lines without that block, None) when the block is exactly that, else (lines, why)."""
+    lines = norm_ioctl(res["ioctl"], False)
+    first = next((i for i, l in enumerate(lines) if SCAN_ADDR.match(l)), None)
+    if first is None:
+        return lines, "no scan of 0x51..0x57"
+    if first == 0 or not lines[first - 1].startswith("open /dev/i2c-0 "):
+        return lines, "the scan does not start with its own open of /dev/i2c-0"
+    j, want, per = first, 0x51, 0
+    while j < len(lines):
+        l = lines[j]
+        m = SCAN_ADDR.match(l)
+        if m:
+            if int(m.group(1), 16) != want:
+                return lines, "address %s out of order (want %#x)" % (m.group(1), want)
+            want, per = want + 1, 0
+        elif SCAN_XFER.match(l):
+            per += 1
+            if per > 3:
+                return lines, "more than three tries at one address"
+        elif l.startswith("close fd="):
+            break
+        else:
+            return lines, "a line in the scan that is not an address or a read: %r" % l[:120]
+        j += 1
+    if want != 0x58 or j == len(lines):
+        return lines, "the scan stops at %#x / has no close" % (want - 1)
+    return lines[:first - 1] + lines[j + 1:], None
+
+
+def chk_scan(then=None, then_ioctl=False):
+    """W1169: ours' ioctl stream = stock's + the read-only scan block (split_scan), and nothing else — then `then` (another
+    property check), given the rest; then_ioctl: `then` compares the rest with stock's itself (chk_a0_chip's declared A0h
+    ioctls)"""
+    def f(st, ou):
+        rest, why = split_scan(ou)
+        if why:
+            return False, "W1169 scan: " + why
+        if not then_ioctl and rest != norm_ioctl(st["ioctl"], False):
+            return False, "W1169 scan: ours' ioctls without the scan differ from stock's"
+        note = "W1169: + the read-only scan of 0x51..0x57"
+        if then is not None:
+            ok, n2 = then(st, ou, rest)
+            return ok, note + "; " + n2
+        return True, note
+    return f
+
+
+def chk_a0_chip(st, ou, rest=None):
     """W842 (SFP-A0-CHIP, TASKS #640): a physical EEPROM answers at i2c-0 0x50. Both binaries must SEE it (stdout "skip A0 init
     value", no A0h load — the fixture's positive control); ours then switches the emulated A0h off and nothing else differs: its
     ioctl stream is stock's plus the A0h address read and ONE addr_set(0, 0xff), and inst0 differs only in the address byte."""
@@ -651,10 +791,10 @@ def chk_a0_chip(st, ou):
         return False, "stock moved A0h (the fixture is not the case it claims)"
     if len(a0) != 2 or "val=ff" not in a0[1]:
         return False, "ours' A0h address ioctls are %r, want addr_get then addr_set val=ff" % a0
-    def other(res, drop):                       # the device opens/closes move with the first A0h ioctl: compared without them
-        return [l for l in norm_ioctl(res["ioctl"], False) if l not in drop and not l.startswith("open /dev/sfp_eeprom")
-                and not l.startswith("close fd=")]
-    if other(ou, a0) != other(st, ()):
+    def other(res, drop, lines=None):           # the device opens/closes move with the first A0h ioctl: compared without them
+        return [l for l in (lines if lines is not None else norm_ioctl(res["ioctl"], False)) if l not in drop and
+                not l.startswith("open /dev/sfp_eeprom") and not l.startswith("close fd=")]
+    if other(ou, a0, rest) != other(st, ()):                # W1169: `rest` = ours without its scan block (chk_scan)
         return False, "ours' other ioctls differ from stock's"
     d = [i for i in range(len(st["inst0"])) if st["inst0"][i] != ou["inst0"][i]]
     if d != [0x3C2] or ou["inst0"][0x3C2] != 0xFF:
@@ -664,12 +804,11 @@ def chk_a0_chip(st, ou):
 
 def img_br(lane=None, opt=None):
     """TASKS #623 (SFP-BR-LANE): a stored A0 like both MA5671A units' (DATA, their mtd1 dumps: byte 12 = 12, CC_BASE valid
-    over it — the sandbox's other fixtures keep the built-in default's 25, which this rule leaves alone), + env sgmii_mode
-    and sfp_eeprom.default.a0_br_nominal when given (stock2's config: section `default` is the file's last)"""
-    a0 = bytearray(open(STOCK, "rb").read()[0x6bbc:0x6bbc + 256])
-    a0[12] = 12
+    over it: mkimg.py makes every sum right — the sandbox's other fixtures keep the built-in default's 25, which this rule
+    leaves alone), + env sgmii_mode and sfp_eeprom.default.a0_br_nominal when given (stock2's config: section `default` is
+    the file's last)"""
     s = ('envset sfp_a2_info "$(img a2 sn=FAKE00000001 mode=2 pw=pw34567890)"; '
-         'envset sfp_a0_low_128 "$(img a0 vsn=FAKESN0001 raw=12:0c raw=63:%02x)"' % (sum(a0[0:63]) & 0xff))
+         'envset sfp_a0_low_128 "$(img a0 vsn=FAKESN0001 raw=12:0c)"')
     if lane is not None:
         s += "; envset sgmii_mode '%s'" % lane
     if opt is not None:
@@ -1199,8 +1338,10 @@ def chk_writes(ws_want, wo_want):
 
 
 # W652: what ONE fake SFP ioctl costs in the sandbox (fakedev.c sfp_ioctl: lhdr getpid+gettid, iload open/read/close, isave
-# open/write/close, lflush open/write/close = 11 syscalls) against the ONE ioctl(2) it stands for on the unit
-FAKE_SFP_IOCTL_SYSCALLS = 11
+# open/write/close, lflush open/write/close = 11 syscalls; + W1161's flock LOCK_EX / LOCK_UN around iload..isave, which keeps a
+# host write eeprom_tool.py injects from being overwritten by the ioctl's stale copy = 13) against the ONE ioctl(2) it stands for
+# on the unit
+FAKE_SFP_IOCTL_SYSCALLS = 13
 
 
 ID_READ = re.compile(r"SFP0 cmd=c2845301 .*count=128 start=0 |SFP1 cmd=c2845301 .*count=256 start=0 ")
@@ -1511,19 +1652,26 @@ def scenarios():
     L.append(S("d_wp_bad", T(["-d", "yes"], IMG + "; uciset sfp_eeprom.default.write_protect=yes"), expect={"stderr": "#624"},
                check=chk_wp_cli(Z, Z, stderr_has="neither '1' nor '0'")))
     # ---- -d yes
-    L.append(S("d_noenv", T(["-d", "yes"])))
+    CCX = {"ioctl": "SFP-CC", "inst0": "SFP-CC"}       # W1238: the built-in default A0's sums (stock: 00 / 00)
+    L.append(S("d_noenv", T(["-d", "yes"]), expect=CCX, check=_cc))
     L.append(S("d_env", T(["-d", "yes"], IMG)))
-    L.append(S("d_short", T(["-d", "yes"], 'envset sfp_a2_info "begin-base64 644 sfp_a2_info @QUJD"')))
-    L.append(S("d_garbage", T(["-d", "yes"], 'envset sfp_a2_info "@@@@"; envset sfp_a0_low_128 "nope"')))
-    L.append(S("d_i2c", T(["-d", "yes"], IMG + "; : > $R/dev/i2c-0; echo 1 > $R/cfg/w472/canned/i2c.rc")))
+    L.append(S("d_short", T(["-d", "yes"], 'envset sfp_a2_info "begin-base64 644 sfp_a2_info @QUJD"'), expect=CCX, check=_cc))
+    L.append(S("d_garbage", T(["-d", "yes"], 'envset sfp_a2_info "@@@@"; envset sfp_a0_low_128 "nope"'), expect=CCX, check=_cc))
+    L.append(S("d_cc_stored_bad", T(["-d", "yes"], IMG.replace('vsn=FAKESN0001)', 'vsn=FAKESN0001 post=95:e0)')), expect=CCX,
+               check=_cc_stored_bad))
+    # W1169 (TASKS #749): every i2c row below also carries ours' read-only scan of 0x51..0x57 (chk_scan: the block and nothing
+    # else; on '1', where every transfer succeeds with no data, ours records `other` and keeps A0h emulated exactly as stock)
+    SCAN = {"ioctl": "W1169 scan"}
+    L.append(S("d_i2c", T(["-d", "yes"], IMG + "; : > $R/dev/i2c-0; echo 1 > $R/cfg/w472/canned/i2c.rc"), expect=SCAN,
+               check=chk_scan()))
     # W684 P4: the bus answers, the chip does not (this board): stock prints five per-try lines, ours one summary line with
     # the five return codes; everything else (rc, stdout, ioctls, both EEPROMs, env) must be identical
     L.append(S("d_i2c_nochip", T(["-d", "yes"], IMG + "; : > $R/dev/i2c-0; echo 2 > $R/cfg/w472/canned/i2c.rc"),
-               expect={"stderr": "W684 P4"}, check=chk_hw_probe_summary))
+               expect=dict(SCAN, stderr="W684 P4"), check=chk_scan(chk_hw_probe_summary)))
     # W842 (SFP-A0-CHIP, TASKS #640): a physical EEPROM answers at i2c-0 0x50 (the G-010S-P) — stock2 leaves its A0h where it is
     # (0x50 on its firmware: beside the chip), ours switches it off; everything else must be stock's
     L.append(S("d_i2c_chip", T(["-d", "yes"], IMG + "; : > $R/dev/i2c-0; echo 3 > $R/cfg/w472/canned/i2c.rc"),
-               expect={"ioctl": "W842 A0h off", "inst0": "W842 A0h off"}, check=chk_a0_chip))
+               expect={"ioctl": "W842 A0h off + W1169 scan", "inst0": "W842 A0h off"}, check=chk_scan(chk_a0_chip, True)))
     # ---- TASKS #623 (SFP-BR-LANE): ours puts A0h byte 12 = the host lane's rate into the EEPROM (stock never writes it: its
     # bitrate_config is commented out, and its -w is parse-only) — the EEPROM ONLY: the stored image must stay stock's (`env`
     # is never declared here). A 1G lane (sgmii_mode 1/3/4) and `factory` are IDENTICAL to stock; a derived byte is one
@@ -2203,6 +2351,10 @@ def main():
             note = note + "; " + note_wp
             if not ok_wp:
                 unexpected.append("#624")
+            ok_a0, note_a0 = a0src_read_check(st, ou)
+            note = note + "; " + note_a0
+            if not ok_a0:
+                unexpected.append("W1244")
         # a failed property check is UNEXPECTED even when nothing differs: the declared fix must be SEEN to happen
         verdict = "UNEXPECTED" if unexpected else ("IDENTICAL" if not diffs else "DOCUMENTED")
         why = [w for w in (starved(sc, st), starved(sc, ou)) if w]       # W1056: a side the host starved measured nothing

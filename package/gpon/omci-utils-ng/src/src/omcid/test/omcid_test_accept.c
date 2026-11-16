@@ -12,7 +12,8 @@
  *   t_accept_held       a value the class refuses on an ME it has (ME 84 forward operation 0x40): answered done, the driver
  *                       untouched, an OLT Get reads the held value; a Set the class accepts ends it
  *   t_accept_exceptions what keeps omcid's own answer: a read-only attribute (9), ONU-G / ONU2-G / software image / ONU data,
- *                       a second Create (7), the CLI's frames, a persona selected, a full store; a MIB reset empties the store
+ *                       a second Create (7), the CLI's frames, a persona selected; the store GROWS (TASKS #746) and a growth
+ *                       under the memory floor is a resource refusal; a MIB reset empties the store and gives its memory back
  *   t_accept_record     the owner's document: accept "default", the count, the requests (omcid.json `persona`); W1071: each
  *                       entry's last_s (the newest request, omcid's clock) and, at the cap, the OLDEST entry giving way
  */
@@ -26,6 +27,7 @@
 #include "omcid_ubusapi.h"
 #include "omcid_vlan.h"
 #include "omcid_rbjson.h"
+#include "omcid_rows.h"   /* TASKS #746: the store's memory rule (omcid_rows_mem_set, omcid_rows_mapped) */
 #include "str/str.h"
 #include <stdio.h>
 #include <string.h>
@@ -75,7 +77,7 @@ static int ac_issue(struct omci_ctx *ctx, u32 cmd, void *data, u32 size)
 static void fix(void)
 {
 	static const u8 zero4[4];
-	omcid_persona_set(NULL);
+	omcid_test_persona_set(NULL);
 	mib_init(&M);
 	cap_ctx(&C, &M, &K);
 	K.fake = true;
@@ -278,6 +280,13 @@ static void t_accept_held(void)
 }
 OMCID_UTEST(t_accept_held);
 
+/* TASKS #746: MemAvailable under the unit's floor (omng_mem.h) — every growth of a growable table refused */
+static long low_mem(void *user)
+{
+	(void)user;
+	return 1000;
+}
+
 static void t_accept_exceptions(void)
 {
 	u8 c[32];
@@ -302,22 +311,45 @@ static void t_accept_exceptions(void)
 	mib_reset(&M);
 	(void)omcid_mib_origin(&M, OMCID_ORIGIN_OLT);
 	expect(omcid_accept_stored(NULL) == 0, "accept: a MIB reset empties the store");
-	/* a full store: omcid's own answer */
+	/* TASKS #746 (W1163): the store GROWS under the memory floor — 600 entries (hw_issue119's Huawei HGU session filled the
+	 * old 48); with MemAvailable under the floor the next growth is refused: a RESOURCE REFUSAL (omcid's own answer, cause
+	 * memory, counted), never answered done; memory back, the store grows again; a MIB reset gives its mapping back */
 	{
-		u32 full = 0;
+		u32 full = 0, n = 0, got = 0;
 		bool ok = true;
-		for (u16 i = 0; i < 48; i++)
+		u64 mapped0 = omcid_rows_mapped();
+		const struct omcid_persona_refusal *rf;
+		u32 nrf, total = 0;
+		bool cause = false;
+		for (u16 i = 0; i < 600; i++)
 			ok = ok && olt(OMCI_ACT_CREATE, 292, (u16)(0x100 + i), c, 2) == OMCI_MR_OK;
-		expect(ok && olt(OMCI_ACT_CREATE, 292, 0x0200, c, 2) == OMCI_MR_UNKNOWN_ME && omcid_accept_stored(&full) == 48 &&
-		       full == 1, "accept exception: a full store (48) -> omcid's own answer, counted");
+		expect(ok && omcid_accept_stored(&full) == 600 && full == 0 && omcid_accept_kind(292, 0x100, NULL) == 1 &&
+		       omcid_accept_kind(292, 0x100 + 599, NULL) == 1 && omcid_rows_mapped() > mapped0,
+		       "accept: the store grows - 600 Creates of an unknown class, every one stored and answered done");
+		omcid_rows_mem_set(low_mem, NULL);
+		for (u16 i = 0; i < 2000 && (got = olt(OMCI_ACT_CREATE, 292, (u16)(0x1000 + i), c, 2)) == OMCI_MR_OK; i++)
+			n++;   /* the free slots of the mapping it has still take entries */
+		nrf = omcid_persona_refusals(&rf, &total);
+		for (u32 i = 0; i < nrf; i++)
+			cause |= rf[i].cls == 292 && rf[i].cause == OMCID_RES_MEMORY && rf[i].result == OMCI_MR_UNKNOWN_ME;
+		expect(got == OMCI_MR_UNKNOWN_ME && n < 2000 && omcid_accept_stored(&full) == 600 + n && full == 1 && cause,
+		       "accept exception: a growth under the memory floor -> omcid's own answer (4), a resource refusal "
+		       "(cause memory), counted, nothing stored");
+		omcid_rows_mem_set(NULL, NULL);
+		expect(olt(OMCI_ACT_CREATE, 292, 0x7000, c, 2) == OMCI_MR_OK && omcid_accept_kind(292, 0x7000, NULL) == 1,
+		       "accept: memory back -> the store grows again");
+		mib_reset(&M);
+		(void)omcid_mib_origin(&M, OMCID_ORIGIN_OLT);
+		expect(omcid_accept_stored(NULL) == 0 && omcid_rows_mapped() == mapped0,
+		       "accept: a MIB reset empties the store and gives its mapping back");
 	}
 	mib_reset(&M);
 	/* a persona selected: its own rule (the FGW6's promiscuous answer stores nothing) */
-	omcid_persona_set(omcid_persona_find("fgw6"));
+	omcid_test_persona_set(omcid_persona_find("fgw6"));
 	(void)omcid_mib_origin(&M, OMCID_ORIGIN_OLT);
 	expect(olt(OMCI_ACT_CREATE, 292, 1, c, 2) == OMCI_MR_OK && omcid_accept_kind(292, 1, NULL) == 0,
 	       "accept: under a persona its own rule answers (promiscuous: nothing stored)");
-	omcid_persona_set(NULL);
+	omcid_test_persona_set(NULL);
 }
 OMCID_UTEST(t_accept_exceptions);
 
@@ -333,7 +365,7 @@ static void t_accept_record(void)
 	const struct omcid_persona_note *nt;
 	u32 total = 0, n;
 	u8 c[32];
-	omcid_persona_set(omcid_persona_find("fgw6"));   /* (switching persona clears the record) */
+	omcid_test_persona_set(omcid_persona_find("fgw6"));   /* (switching persona clears the record) */
 	fix();
 	memset(c, 0, sizeof c);
 	(void)olt(OMCI_ACT_CREATE, 292, 0x0101, c, 2);
@@ -348,7 +380,7 @@ static void t_accept_record(void)
 	sb_init(&sb, buf, sizeof buf);
 	rb = omcid_rbjson_init(&j, &sb, true);
 	rb->table_open(rb->u, NULL);
-	omcid_persona_render(rb, NULL, NULL, NULL, 0, "", NULL, omcid_library_current(), NULL);
+	omcid_test_persona_render(rb);
 	rb->table_close(rb->u);
 	expect(!sb.overflow && strstr(buf, "\"name\":null") && strstr(buf, "\"accept\":\"default\"") &&
 	       strstr(buf, "\"accepted_unapplied\":3") && strstr(buf, "\"class\":292") && strstr(buf, "\"action\":\"set\""),
@@ -382,7 +414,7 @@ static void t_accept_record(void)
 	sb_init(&sb, buf, sizeof buf);
 	rb = omcid_rbjson_init(&j, &sb, true);
 	rb->table_open(rb->u, NULL);
-	omcid_persona_render(rb, NULL, NULL, NULL, 0, "", NULL, omcid_library_current(), NULL);
+	omcid_test_persona_render(rb);
 	rb->table_close(rb->u);
 	expect(!sb.overflow && strstr(buf, "\"last_s\":38") && strstr(buf, "\"accepted_unapplied\":35"),
 	       "accept record: omcid.json persona carries each entry's last_s");

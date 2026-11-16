@@ -56,9 +56,9 @@ OMNG_FL_unit_env          := -DUNIT_ENV_MTD_WRITE=1
 UE_INC   := -I$(UE_DIR) -Isrc/common -Isrc/config_onu -Isrc/sfp_i2c
 # the modules unit_env shares (OMNG_SHARED / OMNG_GOI_ENGINE in omng); UE_PURE = the applet without its main file + them
 UE_SHARED := src/common/omng_unitsnap.c src/config_onu/co_uboot.c src/config_onu/co_pure.c src/sfp_i2c/sfp_img.c \
-             src/config_onu/co_goi.c src/config_onu/co_inflate.c src/common/omng_cmdline.c
+             src/config_onu/co_goi.c src/config_onu/co_inflate.c src/common/omng_cmdline.c src/common/omng_board.c
 UE_PURE  := $(filter-out %/unit_env.c,$(OMNG_SRC_unit_env)) $(UE_SHARED)
-UE_DEPS  := $(UE_DIR)/ue.h src/common/omng_lct.h src/common/omng_unitsnap.h src/common/omng_envguard.h src/config_onu/co_uboot.h src/sfp_i2c/sfp_img.h \
+UE_DEPS  := $(UE_DIR)/ue.h src/common/omng_board.h src/common/omng_board_gen.h src/common/omng_lct.h src/common/omng_unitsnap.h src/common/omng_envguard.h src/config_onu/co_uboot.h src/sfp_i2c/sfp_img.h \
             src/config_onu/co_pure.h src/config_onu/co_goi.h $(HDRS)
 UE_WORK  ?= $(abspath $(SCRATCH))/unit_env
 UE_ROOT  ?= $(STAGING_DIR)/target-mips_24kc_musl/root-lantiq

@@ -8,15 +8,18 @@
       "models": [
         {
           "name": "Huawei MA5671A",
-          "eeprom": "emulated"
+          "eeprom": "emulated",
+          "vendor": "HWTC"
         },
         {
           "name": "Alcatel-Lucent G-010S-P",
-          "eeprom": "chip"
+          "eeprom": "chip",
+          "vendor": "ALCL"
         },
         {
           "name": "FS GPON-ONU-34-20BI",
-          "eeprom": "emulated"
+          "eeprom": "emulated",
+          "vendor": null
         }
       ],
       "uboot_sha256": [
@@ -39,7 +42,8 @@
       "models": [
         {
           "name": "Zyxel PMG3000-D20B",
-          "eeprom": "unknown"
+          "eeprom": "unknown",
+          "vendor": null
         }
       ],
       "uboot_sha256": [
@@ -65,7 +69,8 @@
       "models": [
         {
           "name": "Nokia G-010S-A",
-          "eeprom": "chip"
+          "eeprom": "chip",
+          "vendor": "ALCL"
         }
       ],
       "uboot_sha256": [
@@ -117,6 +122,16 @@
       "text": "the LOID keys omci_loid / omci_lpwd in an environment with no stored A0h image",
       "src": "DATA: present in the G-010S-P dump's env (external_repos/*_alcatel_lucent-lantiq_falcon/mtd/mtd1), which has NO sfp_a0_low_128 (its A0h is the physical chip); absent on both our units and every tester's unit (STICK_IDENTIFICATION.md §1.5: Nokia/ALU firmware). ⚠ The keys ALONE are user-writable: `sfp_i2c -g` (stock2's and ours, omci-utils-ng src/sfp_i2c/sfp_i2c.c get_gpon_sn, auth mode 1) writes them on ANY unit whose user set a LOID — so the mark counts only WITHOUT sfp_a0_low_128, which every emulated-A0h unit carries (DATA: both our units, every tester's BUILD.scrubbed.txt incl. the FS tester's). One G-010S-P sample only (§6)",
       "without": "sfp_a0_low_128"
+    },
+    {
+      "id": "omci_version_g010sp",
+      "vendor": "ALCL",
+      "kind": "key_value_prefix",
+      "key": "omci_version",
+      "marker": "3FE56853",
+      "text": "Nokia's G-010S-P firmware version 3FE56853... in omci_version, in an environment with no stored A0h image",
+      "without": "sfp_a0_low_128",
+      "src": "DATA (W1169): Nokia's own G-010S-P firmware writes omci_version at its software-download init (omciLibMgr / omciLibParser strings 'omci_version', 'set omci_version successfully', 3FE56853BOPD09 image, unpacked/fw_compat/nokia/g010sp/); 3FE56853 is the G-010S-P stick's own firmware part number (the three official images AOPD39/AOPD99/BOPD09). Seen on Daniil's friend's and sudo's units (omci_version=3FE56853BOPD09, both without sfp_a0_low_128; tester_logs/2026-10-24_daniil_friend_cn, 2026-11-08_r678_sudo_tv BUILD). The key itself is a value users set (cloning guides: Laz's carries a Huawei ONT's V5R022C00S378), so the mark is the VALUE prefix — nobody clones a stick firmware's version onto a stick — and counts only without sfp_a0_low_128, as omci_loid"
     }
   ],
   "preboot": [
@@ -165,5 +180,5 @@
     }
   ],
   "ouis_src": "DATA (STICK_IDENTIFICATION.md §1.5): ethaddr is USER class — changed by users and cloning guides (the live unit's is U-Boot's default), so the maker of the MAC prefix is shown, never weighed",
-  "models_src": "DATA (STICK_IDENTIFICATION.md §1.4): `eeprom` = what each model's EEPROM is — the MA5671A and the FS stick emulate A0h (every log of ours, five testers' and the FS tester's: `no hardware EEPROM at i2c-0 0x50`), the G-010S-P boot log shows the emulated A0h off beside its chip (`EEPROM[0]@0xFF`), the G-010S-A's own scripts move A0h off (a physical A0h by design); the Zyxel's is not measured (`unknown` = consistent with either). The detector's `fits` = the board's models whose EEPROM matches the measured one"
+  "models_src": "DATA (STICK_IDENTIFICATION.md §1.4): `eeprom` = what each model's EEPROM is — the MA5671A and the FS stick emulate A0h (every log of ours, five testers' and the FS tester's: `no hardware EEPROM at i2c-0 0x50`), the G-010S-P boot log shows the emulated A0h off beside its chip (`EEPROM[0]@0xFF`), the G-010S-A's own scripts move A0h off (a physical A0h by design); the Zyxel's is not measured (`unknown` = consistent with either). The detector's `fits` = the board's models whose EEPROM matches the measured one; W1169: models[].vendor = the vendor id (kb.json) of the model's maker, the one `model` matches against the maker verdict (FS has no GPON vendor code: null)"
 }

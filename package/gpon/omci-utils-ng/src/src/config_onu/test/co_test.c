@@ -149,20 +149,8 @@ static void test_pure(void)
 	CHECK(!co_gpio_driven_low("out\n", "0\n", "2\n"), "gpio active_low 2");
 	CHECK(!co_gpio_driven_low("lo\n", "0\n", NULL), "gpio 'lo' is no direction");
 
-	static const char show[] = "gpon.onu=gpon\ngpon.onu.nSerial='HWTC12345678'\ngpon.onu.q='a'\\''b'\n"
-				   "gpon.onu.l='x y' 'z'\ngpon.onu.e=''\ngpon.onu.raw=unq uoted\n  gpon.onu.t='v'  \n"
-				   "gpon.onu.bad='a'b'\ngpon.onu.eid='MA5671A-G1\\0\\0'\ngpon.onu.end='a'\\'''\n";
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.nSerial", b, sizeof b) && str_eq(b, "HWTC12345678"), "show 1");
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.q", b, sizeof b) && str_eq(b, "a'b"), "show quote");
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.l", b, sizeof b) && str_eq(b, "x y z"), "show list");
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.e", b, sizeof b) && str_eq(b, ""), "show empty");
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.raw", b, sizeof b) && str_eq(b, "unq uoted"), "show unquoted");
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.t", b, sizeof b) && str_eq(b, "v"), "show trimmed line");
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.bad", b, sizeof b) && str_eq(b, "a'b"), "show fallback = stock rule");
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.eid", b, sizeof b) && str_eq(b, "MA5671A-G1\\0\\0"), "show backslashes");
-	CHECK(co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.end", b, sizeof b) && str_eq(b, "a'"), "show trailing quote");
-	CHECK(!co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.missing", b, sizeof b) && !b[0], "show missing");
-	CHECK(!co_uci_show_lookup(show, sizeof show - 1, "gpon.onu.n", b, sizeof b), "show: a key prefix is not a match");
+	/* (W1218: the `uci show` text parser these lines tested had no user — config_onu reads UCI through lib/ucf, whose
+	 * quoting, lists and absent options tests/lib_test.c and uci_cache_co.c test) */
 	/* (TASKS #620: the omcid start record and its line format retired with config_onu's omcid restart — omcid compares
 	 * with what it APPLIED itself, omcid_reload.c) */
 

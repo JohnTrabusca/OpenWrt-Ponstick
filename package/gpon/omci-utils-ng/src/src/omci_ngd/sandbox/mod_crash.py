@@ -44,7 +44,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.abspath(os.path.join(HERE, "../../.."))           # omci-utils-ng
 sys.path.insert(0, os.path.join(TOP, "tools"))
 import image_box                                                  # noqa: E402
-BIG = os.path.dirname(TOP)
+
+def _big(outer):
+    """the checkout that HOLDS the gitignored openwrt-build/: the outer repo itself, or — run from a git worktree of it
+    (.claude/worktrees/…, agents) — the main checkout, through git's common dir (the Makefile's BIG rule). W1182: this read
+    the worktree's own path, which has no openwrt-build/, and every agent's run of the row died on a FileNotFoundError."""
+    if os.path.isdir(os.path.join(outer, "openwrt-build", "openwrt")):
+        return outer
+    p = subprocess.run(["git", "-C", outer, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       capture_output=True, text=True)
+    return os.path.dirname(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip() else outer
+
+
+BIG = _big(os.path.dirname(TOP))
 CFG = os.path.join(BIG, "openwrt-build/openwrt/package/gpon/gpon-stack-config/files/etc/config")
 
 

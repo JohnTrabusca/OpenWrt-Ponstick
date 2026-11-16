@@ -120,10 +120,11 @@ function injectStyle() {
 		'.gsvg-lanes .pillar.mid { stroke-opacity:.3 }',
 		'.gsvg .ln.st-err { stroke:var(--error-color-high, #c62828); stroke-dasharray:7 5 } .gsvg .ln.st-warn { stroke:var(--warn-color-high, #ef6c00) }',
 		'.gsvg .ln.st-off { stroke:currentColor; stroke-opacity:.3; stroke-dasharray:7 5 }',
-		'.gsvg-lanes .lane { --lc:#00897b; --lc:color-mix(in oklch, var(--primary-color-high, #1976d2) 45%, var(--success-color-high, #2e7d32)) }',
-		'.gsvg-lanes .lane.lt-1 { --lc:#e65100; --lc:color-mix(in oklch, var(--warn-color-high, #ef6c00) 55%, var(--error-color-high, #c62828)) }',
-		'.gsvg-lanes .lane.lt-2 { --lc:var(--text-color-medium, #777) }',
-		'.gsvg-lanes .lk-tv { --lc:#8e44ad; --lc:color-mix(in oklch, var(--primary-color-high, #1976d2) 50%, var(--error-color-high, #c62828)) }',
+		/* the lane colours: the theme adapter's --pp-lane-* (tools/pp_theme.js, one home: ONU Configuration's route strip reads them too) */
+		'.gsvg-lanes .lane { --lc:var(--pp-lane-0, #00897b) }',
+		'.gsvg-lanes .lane.lt-1 { --lc:var(--pp-lane-1, #e65100) }',
+		'.gsvg-lanes .lane.lt-2 { --lc:var(--pp-lane-2, #777) }',
+		'.gsvg-lanes .lk-tv { --lc:var(--pp-lane-tv, #8e44ad) }',
 		'.gsvg-lanes .lane:focus { outline:none } .gsvg-lanes .lane:focus .lane-line { stroke-width:9 }',
 		'.gsvg-lanes .lane-ic { stroke:var(--lc) }',
 		'.gsvg-lanes .lane-line { fill:none; stroke:var(--lc); stroke-width:6; stroke-linecap:round }',
@@ -735,6 +736,38 @@ function flashLayout(spec, width) {
 	const height = FLASH.BAR_Y + FLASH.BAR_H + 16 + wins.length * FLASH.ROW + 6;
 	return { width: W + 2 * FLASH.EDGE, height: height, boxes: boxes, windows: wins };
 }
+/* "VLAN 10 at the router + Multicast (TV)" from the lanes' titles; "%d services" above two (W1227: moved from the Connection page,
+ * which and ONU Configuration's route strip both name the services so) */
+function servicesText(titles) {
+	const t = (titles || []).filter(function(x) { return x; });
+	if (!t.length)
+		return null;
+	if (t.length > 2)
+		return _('%d services').format(t.length);
+	return t.join(' + ');
+}
+
+/* the Service Map in brief (W1227): serviceLanes() over the services that reach a router (the broadcast one left out, as the
+ * Connection page's Service set up caption does) reduced to what a summary draws — each lane's kind, tone, cut and status, and
+ * the counts: err = lanes not delivered (a fault), design = lanes cut by design (a port the module lacks: neither working nor
+ * broken), unknown = not known yet, held = the others. One reduction, so a summary and the lanes never disagree. */
+function laneBrief(map) {
+	/* not_available = omcid compiled no Service Map yet (the OLT set up nothing): an empty map, as the Connection page reads it */
+	const m = (map && typeof map === 'object' && (!map.error || map.error === 'not_available')) ? map : null;
+	const svcs = (m && !m.error && Array.isArray(m.services)) ? m.services.filter(function(s) { return s && s.role !== 'broadcast'; }) : [];
+	const spec = serviceLanes({ services: svcs, router_point: m ? m.router_point : null, local: m ? m.local : null });
+	const lanes = spec.lanes.map(function(l) {
+		return { kind: l.kind, tone: l.tone, cut: !!l.cut, status: l.status || null, title: l.title };
+	});
+	const n = function(fn) { return lanes.filter(fn).length; };
+	const titles = lanes.map(function(l) { return l.title; });
+	return { known: !!m, lanes: lanes, titles: titles, total: lanes.length,
+		err: n(function(l) { return l.status === 'err'; }),
+		design: n(function(l) { return l.status == null && l.cut; }),
+		unknown: n(function(l) { return l.status == null && !l.cut; }),
+		held: n(function(l) { return l.status != null && l.status !== 'err'; }),
+		text: servicesText(titles) };
+}
 /* GSVG-PURE END */
 
 /* ---------------------------------------------------------------- drawing */
@@ -1223,7 +1256,7 @@ function mount(container, spec) {
 				raf = window.requestAnimationFrame(function() { raf = 0; draw(false); });
 		}).observe(container);
 	else
-		window.addEventListener('resize', function() { draw(false); });
+		ppt.on(window, 'resize', function() { draw(false); }, { node: container });
 	draw(true);
 	return {
 		update: function(s) { cur = s; draw(true); },
@@ -1939,7 +1972,7 @@ function stick(o) {
 	build(kindFor(o.small ? 300 : (o.width || 1000)));
 	applyTokens();
 	onVis();
-	document.addEventListener('visibilitychange', onVis);
+	const stopVis = ppt.on(document, 'visibilitychange', onVis, { global: !!o.global, node: node });
 	if (typeof ResizeObserver !== 'undefined') {
 		ro = new ResizeObserver(function() { if (!raf) raf = window.requestAnimationFrame(measure); });
 		ro.observe(node);
@@ -1985,7 +2018,7 @@ function stick(o) {
 		destroy: function() {
 			if (ro) ro.disconnect();
 			if (stopWatch) stopWatch();
-			document.removeEventListener('visibilitychange', onVis);
+			stopVis();
 		}
 	};
 }
@@ -1999,6 +2032,8 @@ return baseclass.extend({
 	stick: stick,
 	flashLayout: flashLayout,
 	serviceLanes: serviceLanes,
+	laneBrief: laneBrief,
+	servicesText: servicesText,
 	purposeName: purposeName,
 	laneFlow: laneFlow,
 	vidKey: vidKey,

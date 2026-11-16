@@ -1,6 +1,6 @@
 {
   "source": "MaxLinear omcid 8.19.3 (firmware_stash/maxlinear_prx126/xm_p00_0.09.01 squashfs usr/bin/omcid, md5 31a873ba30f0fa85f2f37bc877ff91c5; MIPS32r2 BE PIE, data segment VA = file offset + 0x10000)",
-  "note": "TASKS #629 — the later-G.988 attributes OUR omcid adds to stock2's model (omcid751_me.json stays stock2's own extraction). DATA: each row is the 8.19.3 class record's attribute descriptor at `desc` (record + 4 + (n - 1) * 0x40: +4 offset<<16|size<<8, +8 prop, +0xc OMCC mask, +0x14 format, +0x1c/+0x20 min u64, +0x24/+0x28 max u64, +0x2c bit-field mask, +0x3c name), prop as the 'RWSAOUTPNEY' letters of its prop word, the OMCC mask translated to stock2's bit space (8.19.3 0xfff = every version = 0x3ff; 0xf00 = 0xA1 and later = 0x300). `append`: attributes after stock2's last one, at every OMCC version the mask allows. `a4`: a whole class layout 8.19.3 uses only when omci_supports(ctx, 0x800) (OMCC 0xA4 / 0xB4; selector @0x76240) — consumers that know no OMCC version keep stock2's layout. Read by src/omcid/gen_model.py, src/omcid/gen_validate.py and src/mib/gen_me_table.py.",
+  "note": "TASKS #629 — the later-G.988 attributes OUR omcid adds to stock2's model (omcid751_me.json stays stock2's own extraction). DATA: each row with a `desc` is the 8.19.3 class record's attribute descriptor there (record + 4 + (n - 1) * 0x40: +4 offset<<16|size<<8, +8 prop, +0xc OMCC mask, +0x14 format, +0x1c/+0x20 min u64, +0x24/+0x28 max u64, +0x2c bit-field mask, +0x3c name), prop as the 'RWSAOUTPNEY' letters of its prop word, the OMCC mask translated to stock2's bit space (8.19.3 0xfff = every version = 0x3ff; 0xf00 = 0xA1 and later = 0x300). `append`: attributes after stock2's last one, at every OMCC version the mask allows. `a4`: a whole class layout 8.19.3 uses only when omci_supports(ctx, 0x800) (OMCC 0xA4 / 0xB4; selector @0x76240) — consumers that know no OMCC version keep stock2's layout. A row with `g988` instead (TASKS #736, W1163) is an attribute 8.19.3's record lacks, laid out from G.988's class definition and corroborated by an OEM's own table (the reference is in the row); gen_model.py --later-binary checks the `desc` rows only. Read by src/omcid/gen_model.py, src/omcid/gen_validate.py and src/mib/gen_me_table.py.",
   "append": {
     "268": [
       {"n": 10, "name": "Encryption key ring", "size": 1, "prop": "RWS-O------", "fmt": "UINT", "omcc_mask": 1023,
@@ -13,6 +13,11 @@
     "341": [
       {"n": 7, "name": "Encryption key errors", "size": 4, "prop": "R----------", "fmt": "UINT", "omcc_mask": 1023,
        "record": "0xea9f8", "desc": "0xeab7c", "min": 0, "max": 4294967295, "bf": 0}
+    ],
+    "347": [
+      {"n": 15, "name": "Relay agent options", "size": 2, "prop": "RW--O------", "fmt": "UINT", "omcc_mask": 1023,
+       "min": 0, "max": 65535, "bf": 0,
+       "g988": "G.988 9.4.5 IPv6 host config data, attribute 15 Relay agent options: a pointer to a large string ME holding DHCPv6 relay agent options (R, W) (optional) (2 bytes); 8.19.3's record 0xec6a8 ends at attribute 14 (its descriptor 0xec9ec; the next slot is no attribute). Corroborated by the Nokia FGW6's own class table (ipv6HostConfigDataParamArray: RelayAgentOptions, uint, max 65535, writable, optional; W1065 fgw6_mib.json) and its MIB upload (attribute 15 uploaded, zero). Stored and read back; nothing is driven (TASKS #736)"}
     ]
   },
   "a4": {

@@ -70,13 +70,16 @@ SCHEMA = json.load(open(os.path.join(HERE, "status_schema_v1.json")))
 FORBIDDEN_KEY = re.compile(r"loid|passw|pwd|goi|secret|frame|payload|psk", re.I)
 HEXDUMP = re.compile(r"^[0-9a-fA-F]{32,}$")
 # (TASKS #672, W978) documents whose producer is deleted — the rules engine (ngd_rules), the recipe executor (recipe), the
-# compatibility engine (engine), the service model (model): their v1 schema sections, TOOLS rows and D12 pins stay (§2 rule 4:
-# an older report still validates), but `--all` no longer asks a run for them
+# compatibility engine (engine), the service model (model): their v1 schema sections, TOOLS rows and D12 pins stay (an older
+# report still validates; W1224 removed the dead members of the LIVE documents only), but `--all` no longer asks a run for them
 RETIRED = ("ngd_rules", "recipe", "engine", "model")
 TOOLS = ("monitor", "sfp_i2c", "omci_ngd", "ngd_events", "ngd_rules", "recipe", "live", "live_slow", "live_inv", "qos_hw",
          "slot_inspect", "uboot_inspect", "vlan_hw", "engine", "model", "mib", "cred_change", "qos_prov", "us_grant",
          "mgmt_probe", "flash_health", "omcid",      # omcid = omcid.json (TASKS #619); olt_requests = olt_requests.json (#622)
          "olt_requests", "omci_stats",
+         "olt_asked",                                # olt_asked = OUR omcid's olt_asked.json: every OLT request and how the
+                                                     # module answered it, the OLT's expectations per class (TASKS #738, W1158,
+                                                     # STATUS_SCHEMA §42; all diagnostic: service structure, never a value)
          "unit_env", "unit_env_vars",                # unit_env = `omng unit_env plan|restore` (stdout, restore_report.json),
                                                      # unit_env_vars = `omng unit_env plan` without an archive (W841, #639)
          "unit_env_reset",                           # unit_env_reset = `omng unit_env reset` (stdout, unit_env_reset.json; W844)
@@ -95,9 +98,12 @@ TOOLS = ("monitor", "sfp_i2c", "omci_ngd", "ngd_events", "ngd_rules", "recipe", 
          "drops",                                    # drops = omci_ngd's drops.json: the frozen drop records (TASKS #701,
                                                      # W1097, STATUS_SCHEMA §40; every field diagnostic: no serial, no
                                                      # credential is ever copied into a record)
+         "library",                                  # library = omcid's library.json: the persona library's devices and
+                                                     # stacks for the picker (W1189 §1.5, a BARE document; STATUS_SCHEMA
+                                                     # §24.2: a device's label personal, the rest diagnostic)
          "tv")                                       # tv = omcid's tv.json, the TV / multicast overview (W1150, a BARE
                                                      # document; STATUS_SCHEMA §41): the OLT's set-up, the router's
-                                                     # channels (personal: group / source / client addresses), measured
+                                                     # groups (personal: group / source / client addresses), measured
                                                      # mgmt_probe = `omng mgmt_probe`'s document: does the mgmt-VLAN
                                                      # ngd_events = omci_ngd's events.json (step 2d); ngd_rules = its
                                                      # rules.json; recipe = vlan_injector's recipe.json (TASKS #464 phase 1 /
@@ -258,7 +264,7 @@ def _conform(spec, v, path, errs):
     for k in keys:
         if k not in v:
             if not spec.get("__optional__"):
-                errs.append("%s.%s: missing (a v1 field is never removed)" % (path, k))
+                errs.append("%s.%s: missing (every key of the schema is always present: STATUS_SCHEMA §2 rule 3)" % (path, k))
         else:
             _conform(spec[k], v[k], path + "." + k, errs)
     for k in v:
@@ -804,11 +810,19 @@ def strip_selftest(base, tool, per_tool=False):
 # report without consent), identity strings stay personal. Pinned here so a schema edit cannot quietly move either way:
 # (tool, schema path, class it must have). selftest_synthetic checks the class AND the stripper's behaviour on it.
 D12_PINS = [
+    # W1189 / W1197: the library document — a device's label is personal (a local profile's is the owner's own text, and the
+    # list has one class per member); what the library offers (names, stacks, the samples of the shipped devices) diagnostic
+    ("library", "devices[].label", "personal"),
+    ("library", "devices[].name", "diagnostic"),
+    ("library", "devices[].label_values.vendor_id", "diagnostic"),
+    ("library", "stacks[].label", "diagnostic"),
     # W1150: the TV document — what the household WATCHES (its joined groups, the router's address) is personal; the operator's
     # CONFIGURATION (the allowed channel ranges, their servers, the querier) is service structure, diagnostic — the same class
     # the MIB's ME 309 ACL attributes have (one rule, 2026-11-07); counts and measured rates stay in a report without consent
-    ("tv", "watching.channels[].group", "personal"),
-    ("tv", "watching.channels[].clients[]", "personal"),
+    ("tv", "watching.groups[].group", "personal"),
+    ("tv", "watching.groups[].clients[]", "personal"),
+    ("tv", "watching.groups[].not_tv", "diagnostic"),   # TASKS #750: why a joined group is not TV (a code, never an address)
+    ("tv", "watching.channels", "diagnostic"),
     ("tv", "services[].acl[].first", "diagnostic"),
     ("tv", "services[].ranges[].last", "diagnostic"),
     ("tv", "services[].traffic.rx_kbps", "diagnostic"),
@@ -862,6 +876,27 @@ D12_PINS = [
     ("omcid", "omcid.mib.edits.identity[].hex", "personal"),
     ("omcid", "omcid.mib.edits.moved[].to", "diagnostic"),
     ("omcid", "omcid.mib.template", "diagnostic"),
+    # TASKS #734 (W1189, the version-2 `persona`): a label value is identity (personal), a model value service structure
+    # (diagnostic) — a presented row and a change carry their class themselves (the `own` form); the key covers the label
+    # values, model_key leaves them out; the serial stays a credential: only its maker code is there, and that is personal
+    ("omcid", "omcid.persona.key", "personal"),
+    ("omcid", "omcid.persona.model_key", "diagnostic"),
+    ("omcid", "omcid.persona.presented[].value", "own"),
+    ("omcid", "omcid.persona.presented[].hex", "own"),
+    ("omcid", "omcid.persona.presented[].base", "own"),
+    ("omcid", "omcid.persona.presented[].from", "diagnostic"),
+    ("omcid", "omcid.persona.changes[].value", "own"),
+    ("omcid", "omcid.persona.changes[].state", "diagnostic"),
+    ("omcid", "omcid.persona.base.matched.vendor_id", "personal"),
+    ("omcid", "omcid.persona.stack.serial_maker_code", "personal"),
+    # W1189 package C2 (version 2 alone): the base's label is personal (a local profile's is the owner's own text); the stack
+    # in force is a library name, not the serial (its maker code above is the personal member); a fact's rows and a row
+    # option's state are service structure
+    ("omcid", "omcid.persona.label", "personal"),
+    ("omcid", "omcid.persona.name", "diagnostic"),
+    ("omcid", "omcid.persona.stack.name", "diagnostic"),
+    ("omcid", "omcid.persona.facts[].rows[].class", "diagnostic"),
+    ("omcid", "omcid.persona.changes_more", "diagnostic"),
     ("qos_hw", "qos_hw.tconts[].alloc_id", "diagnostic"),       # structure: the provider's Alloc-ID
     ("qos_hw", "qos_hw.gem_ports[].id", "diagnostic"),           # structure: the provider's GEM port ID
     ("recipe", "recipe.runs[].writes[].request", "diagnostic"),  # structure: the service writes (ME, instance, VLAN rule)
@@ -895,6 +930,12 @@ D12_PINS = [
     # omcid.json's recipe cycle with it)
     ("olt_requests", "olt_requests.remote_control.items[].olt", "personal"),
     ("olt_requests", "olt_requests.remote_control.items[].class", "diagnostic"),
+    # TASKS #738 (W1158): what the OLT asked and how the module answered — classes, actions, answers, result codes, counts, the
+    # attribute NUMBERS the OLT read / wrote and the test it asked for: service structure, never an attribute value (diagnostic)
+    ("olt_asked", "olt_asked.asked[].why", "diagnostic"),
+    ("olt_asked", "olt_asked.asked[].instances[]", "diagnostic"),
+    ("olt_asked", "olt_asked.expects[].read{}", "diagnostic"),
+    ("olt_asked", "olt_asked.expects[].test_select[]", "diagnostic"),
     ("ngd_rules", "ngd_rules.settings.mib_quiet_ms", "diagnostic"),
 ]
 

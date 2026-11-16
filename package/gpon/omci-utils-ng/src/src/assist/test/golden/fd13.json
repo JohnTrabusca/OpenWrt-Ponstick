@@ -38,6 +38,7 @@
     "fields": [
      {
       "field": "ont_version",
+      "from": "owner",
       "option": "ont_version",
       "sent": "CC4.B",
       "seq": 20,
@@ -45,6 +46,7 @@
      },
      {
       "field": "sw_version",
+      "from": "owner",
       "option": "omcid_version",
       "sent": "V0",
       "seq": 22,
@@ -52,6 +54,7 @@
      },
      {
       "field": "sw_version2",
+      "from": "owner",
       "option": "omcid_version2",
       "sent": "V3",
       "seq": 23,

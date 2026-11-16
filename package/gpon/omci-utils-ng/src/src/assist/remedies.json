@@ -1,6 +1,6 @@
 {
- "format": 1,
- "about": "The closed list of OLT-signal remedies (TASKS #697; OMCI_ENGINE_DECISIONS_2026-11-03 Q11): a change of what the OLT sees, made only on a failing line whose signature a row names, inside the re-registration budget, never over an owner value, tried and reverted unless the line then holds. It ships with NO active row: a row becomes active only with a recorded session that shows both its signature and its remedy's effect. Format: diagnose.uc 'the remedy table'; codes: CODES.md omci.remedy.",
+ "format": 2,
+ "about": "The closed list of OLT-signal remedies (TASKS #697; OMCI_ENGINE_DECISIONS_2026-11-03 Q11): a change of what the OLT sees, made only on a failing line whose signature a row names, inside the re-registration budget, never over an owner value, tried and reverted unless the line then holds. It ships with NO active row: a row becomes active only with a recorded session that shows both its signature and its remedy's effect. Format 2 (a remedy is a list of gpon.onu option changes in the agent's change syntax, W1189): diagnose.uc 'the remedy table'; codes: CODES.md omci.remedy.",
  "rows": [
   {
    "id": "refusal-deactivation",
@@ -8,19 +8,13 @@
    "about": "The OLT switches the module off after the module refused part of its configuration, and again after every registration. HSGQ's GPON OLTs retry a configuration step 3 times on any result other than success, then deactivate the module. The change: the module stops refusing as the stock device would (goal a, get service, outranks goal b, pass as the stock device) and answers by its own default policy, which accepts what it cannot do and tells the owner.",
    "signature": { "kind": "deactivations", "min": 2, "refused_writes": 1 },
    "remedy": {
-    "about": "The stock devices' refusal facts set aside: no known-classes list (a class outside it is no longer refused), no refusal rows. Nothing the module presents (identity, OMCC version, MIB template) changes.",
-    "overlay": {
-     "format": 2,
-     "overlay": true,
-     "about": "remedy refusal-deactivation (TASKS #697): the refusal facts set aside",
-     "devices": [
-      { "name": "g010g_r", "known_classes": null },
-      { "name": "zte_f601", "refusals": null }
-     ],
-     "stacks": [
-      { "name": "huawei", "known_classes": null, "refusals": null }
-     ]
-    }
+    "about": "The stock devices' refusal facts set aside, on whichever device and stack are in force: no known-classes list (a class outside it is no longer refused), no refusal rows. Nothing the module presents (identity, OMCC version, MIB template) changes.",
+    "changes": [
+     "uci:gpon.onu.persona_fact+=-device.known_classes",
+     "uci:gpon.onu.persona_fact+=-device.refusals",
+     "uci:gpon.onu.persona_fact+=-stack.known_classes",
+     "uci:gpon.onu.persona_fact+=-stack.refusals"
+    ]
    },
    "evidence": [
     {

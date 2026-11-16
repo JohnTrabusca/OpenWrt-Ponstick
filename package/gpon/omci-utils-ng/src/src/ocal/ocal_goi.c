@@ -22,6 +22,7 @@
  *    -1 for flag 0; flag 1 then reads /etc/optic/goi_age (fscanf "%[^\n]31s") — empty or absent prints "Can't read
  *    laser age, assuming 0" and uses "0" — into the key "LaserAge"). */
 #include "ocal.h"
+#include "omng_board.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -128,10 +129,24 @@ int og_parse(const char *path, struct og_tab *t, bool ordered)
 	return 0;
 }
 
+/* W1178: the board's own goi_defaults values (src/common/omng_board.h) over the file's, before goi_config: config_apply's
+ * rule (optic_cal.c cal_load_inputs) for ocal's loader too — and its sanitizer's legacy V0K_Tref rewrite only where the board's
+ * optic CLI has it */
+static int og_board_defaults(struct og_tab *t)
+{
+	const struct omng_board_row *b = omng_board_get(NULL, NULL);
+	char key[160];
+	for (u32 i = 0; i < b->ngoi; i++) {
+		snprintf(key, sizeof key, "%s.%s", b->goi[i].section, b->goi[i].key);
+		if (og_put(t, key, b->goi[i].value, false) != 0) return -1;
+	}
+	return 0;
+}
+
 int og_load(struct og_tab *t, int flag)
 {
 	memset(t, 0, sizeof *t);
-	if (flag == 1 && og_parse(OG_DEFAULTS, t, false) != 0) {
+	if (flag == 1 && (og_parse(OG_DEFAULTS, t, false) != 0 || og_board_defaults(t) != 0)) {
 		og_err("Can't read default GOI config from '%s'\n", OG_DEFAULTS);
 		return -1;
 	}
@@ -393,7 +408,7 @@ int og_sanitize(bool *calibrated, int *ver_n, u32 ver[3])
 			og_out("removed from %s\n", OG_CONFIG);
 			n++;
 		}
-		if (!og_getd(&t, "measurement.V0K_Tref", &d)) {
+		if (omng_board_get(NULL, NULL)->goi_legacy_tref && !og_getd(&t, "measurement.V0K_Tref", &d)) {   /* W1178 */
 			og_put(&t, "measurement.V0K_Tref", "1255", false);
 			if (og_getd(&t, "measurement.Tscal_ref", &d) && d != 0.0) {
 				char nv[64];

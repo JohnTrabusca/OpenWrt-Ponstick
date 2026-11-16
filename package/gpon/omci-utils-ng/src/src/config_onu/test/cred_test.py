@@ -319,7 +319,7 @@ def scenarios():
     # nOmcidVersion) so the boot anchor keeps them on the next fresh flash — AND never deletes a credential (the W523
     # guard / the co_env_set tripwire): the four protected vars stay byte-identical across the reload.
     L.append(dict(a2=a2_img(pw=b"ABCDEFGHIJ"), name="ver_anchor_write", steps=[
-        ("uci", dict(it.DEFAULT, ont_version="NEWVER", mod_omcid="1", omcid_version="V1R2C3"), set(), []),
+        ("uci", dict(it.DEFAULT, ont_version="NEWVER", omcid_version="V1R2C3"), set(), []),
         ("co", "reload", set(), [("nOntVersion", "NEWVER"), ("nOmcidVersion", "V1R2C3")])]))
     # TASKS #574 (W727): a Save & Apply's reload with a gpon file it cannot read, on both units, then the next boot's -g.
     # The baseline (/tmp/config.orig) holds the unit's real values, so a reload acting on the unreadable file saw every
@@ -397,9 +397,8 @@ def w922_scenarios(units):
                              ("omci_lpwd", "CFGLPW1"), ("_a2", (2, b"CFGPLOAM01"))]),
         ("sfp", ["-g"], ALL, [("_nowrite", None), ("omci_loid", "CFGLOID01"), ("omci_lpwd", "CFGLPW1")]),
         ("co", "init", ALL, [("_nowrite", None)])]))
-    # W1036: config_onu reads the LOID pair RAW and trims it (omng_loid.h omng_loid_config: a blank at either end is no part of
-    # it) — the anchors hold the trimmed texts (ident_mutate's loid_untrimmed, moved here from omcid's list: omcid's uget trims
-    # every option first, so there the mutant was equivalent)
+    # W1036: config_onu reads the LOID pair trimmed (co_uci_get; gpon_keys.h BLANKS: a blank at either end is no part of it —
+    # W1165 moved the trim there from omng_loid_config) — the anchors hold the trimmed texts (ident_mutate's loid_untrimmed)
     cfgb = dict(it.DEFAULT, omci_loid=" CFGLOID01 ", omci_lpwd="\tCFGLPW1 ")
     L.append(dict(units["pw"], name="w1036_loid_blanks_trimmed", loaded=False, steps=[
         ("uci", cfgb, set(LOIDVARS), []),

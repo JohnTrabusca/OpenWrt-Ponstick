@@ -27,6 +27,22 @@ the model is of the sysfs LAYOUT, not of gpiolib — that the kernel lays the ba
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, W1246)
+
 DYN = [(512, 15), (552, 14), (527, 25), (566, 26), (592, 25)]   # measured on the spare's r637, 2026-10-09: the banks probe in DT order gpio0, gpio2, gpio1, gpio3, gpio4
 FIXED = [(0, 15), (32, 14), (64, 25), (96, 26), (128, 25)]
 
@@ -93,7 +109,8 @@ GPIO_NUM_RX = re.compile(r"^gpio_num\(\) \{\n.*?^\}\n", re.S | re.M)
 def sh_answers(qemu, broot, fn, root, pins):
     script = fn.replace("/sys/class/gpio", root + "/sys/class/gpio")
     script += "for p in %s; do if gpio_num $p; then echo \"$p $gpio_n\"; else echo \"$p -1\"; fi; done\n" % " ".join(map(str, pins))
-    p = subprocess.run([qemu, "-L", broot, os.path.join(broot, "bin/busybox"), "sh", "-c", script], capture_output=True,
+    p = subprocess.run([qemu, "-L", broot] + qemu_target.args(broot) + [os.path.join(broot, "bin/busybox"), "sh", "-c", script],
+                       capture_output=True,
                        text=True, timeout=300, env=dict(os.environ, QEMU_CPU="34Kf"))
     return parse(p.stdout)
 

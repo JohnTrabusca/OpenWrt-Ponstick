@@ -7,7 +7,8 @@
 // to <tmp>/stdin, the program's standard input (a rules file's text: `rules:NAME=@-`).
 //
 //   ubus call omci.agent <verb> '{"args":["…", …], "stdin"?: "…"}'   verb: help status state events trace live get history
-//                                                                    report issue inspect (read ACL) · try confirm revert extend do run
+//                                                                    report issue inspect wait telemetry (read ACL) · try confirm
+//                                                                    revert extend do run
 //                                                                    (write ACL). rpcd checks the declared argument TYPES before
 //                                                                    this code runs: args not a list / stdin not a string is ubus
 //                                                                    status 2 with no answer object (W1022 33; the reference's http
@@ -22,7 +23,11 @@
 // omci-agent-token (acl.d omci-agent.json) grants these methods and nothing else (not `page`); its password is a random token
 // from /etc/omci_agent.token (0600, line 1) — `page` is the one answer that carries it, inside the prompt: the owner copies it
 // to the agent, never the root password.
-// Switched off (omci_agent.main.enabled != '1'): the program refuses every verb but help and status (rc 5); `page` answers.
+// Switched off (omci_agent.main.enabled != '1'): the program refuses every verb but help, status and telemetry (rc 5); `page`
+// answers.
+// THE MONITORING KEY (TASKS #739 item 7, src/agent/ag_monitor.c): a second object, omci.monitor, with ONE method — telemetry
+// (`omng agent telemetry --json`: read only, no words from the caller) — the only thing the monitoring login omci-monitor (ACL
+// group omci-monitor-token) may call; it answers whatever the agent switch says. `page` carries its key for the LuCI page.
 // RPCD IS NEVER BLOCKED (W1042 F3: a `run -- sleep 40` held rpcd — luci.gpon, every LuCI page — for 25 s, because this plugin
 // waited on the program inside rpcd's one thread): every method DEFERS its request (rpcd ucode's req.defer(), rpcd ucode.c
 // rpc_ucode_request_defer), starts the program as a process of rpcd's own event loop (ucode's uloop.process) and replies
@@ -47,7 +52,11 @@ const LOGIN_USER = 'omci-agent';
 const TMP = '/tmp';
 const SECS = 28;
 const REPLY_MAX = 512 * 1024;
-const READ = [ 'help', 'status', 'state', 'events', 'trace', 'live', 'get', 'history', 'report', 'issue', 'inspect' ];
+const READ = [ 'help', 'status', 'state', 'events', 'trace', 'live', 'get', 'history', 'report', 'issue', 'inspect', 'wait', 'telemetry' ];
+// the monitoring object's methods: read verbs that answer while the API is off, taking no caller words (agent_ref_check.py V)
+const MONITOR = [ 'telemetry' ];
+const MON_TOKEN = (getenv('OMNG_AGENT_ROOT') ?? '') + '/etc/omci_monitor.token';
+const MON_USER = 'omci-monitor';
 const WRITE = [ 'try', 'confirm', 'revert', 'extend', 'do', 'run' ];
 
 function refusal(code, error) {
@@ -170,6 +179,14 @@ function token_of(st) {
 	return match(t, /^[0-9a-f]{32}$/) ? t : null;
 }
 
+// the monitoring key (line 1 of its token file) — only while it is on and its login is ready
+function mon_token_of(st) {
+	if (st.monitor?.enabled !== true || st.monitor?.ready !== true)
+		return null;
+	const t = trim(split(readfile(MON_TOKEN) ?? '', '\n')[0] ?? '');
+	return match(t, /^[0-9a-f]{32}$/) ? t : null;
+}
+
 // the page's answer from `omng agent status --json`
 function page_of(st, addr, last) {
 	const hist = (type(st.history) == 'array') ? slice(st.history, -last) : [];
@@ -179,6 +196,8 @@ function page_of(st, addr, last) {
 	return { ok: st.ok === true, enabled: st.enabled === true, http: st.http === true, prompt: prompt, login: st.login ?? null,
 		guide_path: st.guide_path ?? '/usr/share/omci-ng/agent/GUIDE.md', guide_method: 'omci.agent help {"args":["--all"]}',
 		open: st.open ?? null, attempts_24h: st.attempts_24h ?? null, timer: st.timer ?? null,
+		monitor: { enabled: st.monitor?.enabled === true, ready: st.monitor?.ready === true, user: MON_USER, token: mon_token_of(st),
+			url: sprintf('http://%s/ubus', addr), object: 'omci.monitor', method: 'telemetry' },
 		history: hist, error: (st.ok === true) ? null : (st.error ?? 'no status') };
 }
 
@@ -195,9 +214,17 @@ function page(req, a) {
 }
 
 
+// a monitoring method: no caller words at all (the monitoring login reads; it never passes arguments to a program)
+function mon_method(verb) {
+	return { args: {}, call: function(req) { return deferred(req, verb, [], null, null); } };
+}
+
 const methods = {};
 for (let v in [ ...READ, ...WRITE ])
 	methods[v] = method(v);
 methods.page = { args: { address: 'address', last: 10 }, call: function(req) { return page(req, req.args ?? {}); } };
+const monitor = {};
+for (let v in MONITOR)
+	monitor[v] = mon_method(v);
 
-return { 'omci.agent': methods };
+return { 'omci.agent': methods, 'omci.monitor': monitor };

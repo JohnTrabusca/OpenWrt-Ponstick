@@ -46,7 +46,19 @@
  *   watch(fn, {global}?) -> stop()   calls fn when the theme's tokens may have changed; the charts redraw from tokens() on it.
  *                     Bound to the page it was made on (footstrap's SPA router keeps this module): it stops itself once another page
  *                     is shown, unless global
+ *   on(target, type, fn, { global?, node?, passive?, capture? }) -> stop()   a window / document listener bound to its page the
+ *                     same way (footstrap's router clears a view's setInterval timers, never its listeners): it removes itself at
+ *                     its first call after another page is shown, or once opts.node has been in the document and left it (a second
+ *                     visit of the same page); every add and every call also drops the other stale ones
  *   reducedMotion() -> bool    prefers-reduced-motion: reduce
+ *   fieldLook()    -> { reliable, vars: { '--pp-field-*': value } }   the theme's OWN <select class="cbi-input-select"> as it
+ *                     renders in a form row (a fresh probe in a .cbi-value-field scaffold under #view, read once per theme: the
+ *                     adapter drops it on a theme change): background, text colour, the four borders, radius, height, padding,
+ *                     font size — what a control of ours that must sit in a form row (gpon.pickButton) puts on itself. reliable
+ *                     false (the probe is not honest, a colour does not parse, the text does not read on the background): no
+ *                     vars, and the caller draws its fallback form
+ * The lane colours (W1227): --pp-lane-0 / -1 / -2 / -tv in the adapter's rule (pure CSS over the theme's tokens, no read) — the
+ * service lanes (gpon_svg.js) and ONU Configuration's route strip (gpon.route) read the same four.
  *   contrast(a, b) -> the WCAG 2.x ratio of two colours     safeText(c, bg, ratio?) -> c moved until it reads on bg
  *   parse(c)       -> [r, g, b, a] or null   the colour parser above
  * ⚠ LIMITATIONS: the derived background is ONE colour for the whole view (a themed card inside #view with another background
@@ -72,7 +84,15 @@ const TOKENS = [ 'background-color-high', 'background-color-medium', 'text-color
 /* WCAG AA is 4.5:1; the margins absorb the 8-bit rounding and the light tints (7-12 %) our cards and panels lay under text */
 const TEXT_RATIO = 5.0, MUTED_RATIO = 5.4;
 
-let styleEl = null, adapted = null, watching = false;
+let styleEl = null, adapted = null, watching = false, fieldMemo = null;
+/* the service lanes' colours (W1227: published once, read by gpon_svg.js serviceLanes and gpon.route): 0-2 the unicast tones in
+ * turn, tv the multicast lane — the theme's own primary / success / warn / error tokens mixed, so no read is needed */
+const LANES = {
+	'0': 'color-mix(in oklch, var(--primary-color-high, #1976d2) 45%, var(--success-color-high, #2e7d32))',
+	'1': 'color-mix(in oklch, var(--warn-color-high, #ef6c00) 55%, var(--error-color-high, #c62828))',
+	'2': 'var(--text-color-medium, #777)',
+	'tv': 'color-mix(in oklch, var(--primary-color-high, #1976d2) 50%, var(--error-color-high, #c62828))'
+};
 
 /* ---------------------------------------------------------------- colour parsing (no canvas)
  * Any colour string a browser hands back (getComputedStyle serialises a colour computed from a non-legacy function as
@@ -532,10 +552,12 @@ function adapt() {
 	const decl = [];
 	Object.keys(d.set).forEach(function(k) { decl.push('--' + k + ':' + d.set[k]); });
 	Object.keys(d.pp).forEach(function(k) { decl.push('--' + k + ':' + d.pp[k]); });
+	Object.keys(LANES).forEach(function(k) { decl.push('--pp-lane-' + k + ':' + LANES[k]); });
 	styleEl.textContent = '#view, #modal_overlay { ' + decl.join('; ') + ' }';
 	styleEl.setAttribute('data-reliable', d.reliable ? '1' : '0');
 	document.head.appendChild(styleEl);
 	adapted = d;
+	fieldMemo = null;   /* (a theme change: fieldLook() reads the select again) */
 	if (!watching) {
 		watching = true;
 		watch(function() { adapt(); }, { global: true });
@@ -645,6 +667,56 @@ function tokensAt(el) {
 	return t;
 }
 
+/* the theme's own field look (W1225 §2.3, W1229): a <select class="cbi-input-select"> in a form row's markup, read once per theme */
+function fieldLook() {
+	if (fieldMemo)
+		return fieldMemo;
+	const root = viewRoot();
+	if (!root || typeof getComputedStyle !== 'function')
+		return { reliable: false, vars: {} };
+	const sel = document.createElement('select');
+	sel.className = 'cbi-input-select';
+	sel.appendChild(document.createElement('option')).textContent = 'x';
+	const fld = document.createElement('div');
+	fld.className = 'cbi-value-field';
+	fld.appendChild(sel);
+	const row = document.createElement('div');
+	row.className = 'cbi-value';
+	row.appendChild(fld);
+	const box = document.createElement('div');
+	box.className = 'cbi-section';
+	box.setAttribute('aria-hidden', 'true');
+	box.style.cssText = 'position:absolute;left:-9999px;top:0;width:40em;visibility:hidden;pointer-events:none';
+	box.appendChild(row);
+	root.appendChild(box);
+	const cs = getComputedStyle(sel);
+	const side = [ 'Top', 'Right', 'Bottom', 'Left' ];
+	const bg = rgba(cs.backgroundColor), fg = rgba(cs.color);
+	const bc = side.map(function(k) { return rgba(cs['border' + k + 'Color']); });
+	const look = {
+		'--pp-field-bw': side.map(function(k) { return cs['border' + k + 'Width']; }).join(' '),
+		'--pp-field-bs': side.map(function(k) { return cs['border' + k + 'Style']; }).join(' '),
+		'--pp-field-r': cs.borderTopLeftRadius,
+		'--pp-field-h': cs.height,
+		'--pp-field-pad': [ cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft ].join(' '),
+		'--pp-field-fs': cs.fontSize
+	};
+	const under = pageBg(fld);
+	const honest = probeHonest(root);
+	box.remove();
+	const ok = honest && !!bg && !!fg && bc.every(function(c) { return !!c; }) && !!under &&
+		contrast(over(str(fg), over(str(bg), under)), over(str(bg), under)) >= 4.5;
+	if (!ok) {
+		fieldMemo = { reliable: false, vars: {} };
+		return fieldMemo;
+	}
+	look['--pp-field-bg'] = str(bg);
+	look['--pp-field-fg'] = str(fg);
+	look['--pp-field-bc'] = bc.map(str).join(' ');
+	fieldMemo = { reliable: true, vars: look };
+	return fieldMemo;
+}
+
 function reducedMotion() {
 	return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
@@ -680,6 +752,51 @@ function watch(fn, opts) {
 	return stop;
 }
 
+/* page-owned listeners (on() above): a view re-instantiated by footstrap's SPA router in the same document left every window /
+ * document listener it added behind, each holding its whole view (DOM, charts, documents). Only the page-owned are listed. */
+const owned = [];
+/* NODE_GRACE_MS: a node that never reached the document within this long after the add is taken as gone (a view inserts its root
+ * right after render(); a listener whose node is still waiting stays) */
+const NODE_GRACE_MS = 5000;
+function ownedStale(e) {
+	if (e.key !== pageKey())
+		return true;
+	if (!e.node)
+		return false;
+	if (e.node.isConnected) {
+		e.seen = true;
+		return false;
+	}
+	return e.seen || Date.now() - e.t0 > NODE_GRACE_MS;
+}
+function ownedSweep() {
+	for (let i = owned.length - 1; i >= 0; i--)
+		if (ownedStale(owned[i]))
+			owned[i].stop();
+}
+function on(target, type, fn, opts) {
+	opts = opts || {};
+	const lo = { passive: !!opts.passive, capture: !!opts.capture };
+	const e = { key: opts.global ? null : pageKey(), node: opts.node || null, seen: false, t0: Date.now(), stop: null };
+	const run = function(ev) {
+		ownedSweep();
+		if (e.key !== null && owned.indexOf(e) < 0)
+			return;                                     /* this one was stale: the sweep removed it */
+		fn(ev);
+	};
+	e.stop = function() {
+		target.removeEventListener(type, run, lo);
+		const i = owned.indexOf(e);
+		if (i >= 0)
+			owned.splice(i, 1);
+	};
+	ownedSweep();
+	target.addEventListener(type, run, lo);
+	if (e.key !== null)
+		owned.push(e);
+	return e.stop;
+}
+
 /* adapt as soon as the library loads (every view requires it through tools.gpon), so no first paint uses the #fff fallbacks */
 adapt();
 
@@ -688,7 +805,9 @@ return baseclass.extend({
 	adapt: adapt,
 	tokens: tokens,
 	watch: watch,
+	on: on,
 	reducedMotion: reducedMotion,
+	fieldLook: fieldLook,
 	alpha: alpha,
 	contrast: contrast,
 	safeText: safeText,

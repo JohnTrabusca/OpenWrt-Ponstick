@@ -5,10 +5,14 @@ thresholds (A2[0..39]) are all zero, whose A2 region this run loaded, and whose 
 table back — in the driver and in the stored image (A2[0..39] ONLY), with ONE env write, one syslog + stderr line — and
 nothing else ever changes. Runs in W472's sandbox through sbx_diff.py's runner (the same fake device, file-backed env and
 run_sfp.sh), OUR binary only: stock has no such behaviour, so every scenario states its own property.
-  restore        zero thresholds, MA5671A A0, `-d yes`       -> driver + stored A2[0..39] = the factory table, every other
-                                                               stored byte / env key unchanged, 1 write, the line, rc 0
+  restore        zero thresholds, MA5671A A0, `-d yes`       -> driver + stored A2[0..39] = the factory table, the stored
+                                                               CC_DMI (A2[95]) = the sum of the stored A2[0..94] (W1243: it
+                                                               was the sum over the zero thresholds), every other stored
+                                                               byte / env key unchanged, 1 write, the line, rc 0
                  then `-d yes` again, same boot (S26)        -> 0 writes, no line
                  then a new boot (driver + marker cleared)   -> 0 writes, no line, the driver loads the factory table
+  restore_cc     W1243: the same with the stored CC_DMI WRONG  -> restored AND stored (1 write, a consistent CC_DMI), no
+                 (the load serves it corrected: SFP-CC)          checksum line; the next boot -> 0 writes, no line
   status         a restore, then `sfp_i2c -a` this boot      -> thresholds_restored {at_s, stored: true}, thresholds_zero
                                                                false, the document valid against status_schema_v1.json,
                                                                `thresholds` (TASKS #545, W646) = the factory table, decoded,
@@ -68,6 +72,12 @@ MUTANTS = [
     ("no_identity_test", "|| !sfp_a0_is_ma5671a(a0id) ", "", ("other_model", "default_a0")),
     ("no_boot_bound", "if (thr_marker(0, &stored_before)) {", "if (0 && thr_marker(0, &stored_before)) {",
      ("write_fail",)),
+    # W1243: the stored image keeps the CC_DMI of the zero thresholds; the race check compares the stored image raw (a stored
+    # stale CC_DMI then reads as another writer: never stored)
+    ("stale_cc_stored", "\tsfp_checksums(img, 1);              /* SFP-CC (W1243)", "\t(void)0;              /* SFP-CC (W1243)",
+     ("restore", "restore_cc")),
+    ("race_check_raw", "(sfp_cc_fix(st, 1, 0), !memcmp(st, c->orig, SFP_IMG))", "!memcmp(st, c->orig, SFP_IMG)",
+     ("restore_cc",)),
 ]
 # reported, not required: (a) is implied by the call site (thr_restore runs only after the A2 load's dev_set succeeded)
 SURVIVOR = ("no_loaded_test", "|| !sfp_region_loaded(1, a2)) return;", ") return;")
@@ -90,8 +100,14 @@ def others_same(res):
     b, a = env_kv(res, "env_before"), env_kv(res)
     keys = [k for k in set(b) | set(a) if k != "sfp_a2_info" and b.get(k) != a.get(k)]
     ib, ia = sd.decode_img(b.get("sfp_a2_info")), sd.decode_img(a.get("sfp_a2_info"))
-    outside = ib is not None and ia is not None and ib[40:] == ia[40:]
-    return not keys and outside, "other keys changed %s, stored A2[40..639] unchanged %s" % (sorted(keys), outside)
+    # A2[95] (CC_DMI) follows the thresholds (W1243): checked by cc_ok, not here
+    outside = ib is not None and ia is not None and ib[40:95] == ia[40:95] and ib[96:] == ia[96:]
+    return not keys and outside, "other keys changed %s, stored A2[40..639] but CC_DMI unchanged %s" % (sorted(keys), outside)
+
+
+def cc_ok(a2):
+    """the stored A2's CC_DMI = the sum of its bytes 0..94 (summed here)"""
+    return a2 is not None and a2[95] == sum(a2[0:95]) & 0xff
 
 
 def untouched(res):
@@ -164,13 +180,15 @@ def run_all(a, binary, keep, only=None, verbose=True):
         a2 = a2_stored(r1)
         cc = sum(r1["inst1"][1:1 + 95]) & 0xff
         o_ok, o_why = others_same(r1)
-        ok = (drv(r1, 0, 40) == FACTORY and a2 is not None and a2[0:40] == FACTORY and o_ok and sd.writes(r1) == 1 and
-              LINE_OK in r1["stderr"] and LINE_OK in r1["syslog"] and r1["rc"] == 0 and r1["inst1"][1 + 95] == cc and
-              r1["marker"] is not None and r1["marker"].rstrip().endswith(" 1"))
-        rows.append(("restore", "first boot", ok, "driver %s, stored %s, %s, writes %s, line stderr/syslog %s/%s, rc %s, "
-                     "driver CC_DMI ok %s, marker %r" % (
-                         drv(r1, 0, 40) == FACTORY, a2 is not None and a2[0:40] == FACTORY, o_why, sd.writes(r1),
-                         LINE_OK in r1["stderr"], LINE_OK in r1["syslog"], r1["rc"], r1["inst1"][1 + 95] == cc,
+        b2 = sd.decode_img(env_kv(r1, "env_before").get("sfp_a2_info"))
+        fixture = b2 is not None and b2[0:40] == bytes(40) and cc_ok(b2)          # zero thresholds, a consistent CC_DMI
+        ok = (fixture and drv(r1, 0, 40) == FACTORY and a2 is not None and a2[0:40] == FACTORY and cc_ok(a2) and o_ok and
+              sd.writes(r1) == 1 and LINE_OK in r1["stderr"] and LINE_OK in r1["syslog"] and r1["rc"] == 0 and
+              r1["inst1"][1 + 95] == cc and r1["marker"] is not None and r1["marker"].rstrip().endswith(" 1"))
+        rows.append(("restore", "first boot", ok, "fixture %s, driver %s, stored %s, stored CC_DMI ok %s, %s, writes %s, line "
+                     "stderr/syslog %s/%s, rc %s, driver CC_DMI ok %s, marker %r" % (
+                         fixture, drv(r1, 0, 40) == FACTORY, a2 is not None and a2[0:40] == FACTORY, cc_ok(a2), o_why,
+                         sd.writes(r1), LINE_OK in r1["stderr"], LINE_OK in r1["syslog"], r1["rc"], r1["inst1"][1 + 95] == cc,
                          r1["marker"]), r1))
         ok = sd.writes(r2) == 0 and "MA5671A factory" not in r2["stderr"] + r2["syslog"] and drv(r2, 0, 40) == FACTORY
         rows.append(("restore", "same boot S26", ok, "writes %s, line %s, driver factory %s" % (
@@ -183,6 +201,33 @@ def run_all(a, binary, keep, only=None, verbose=True):
 
     if want("restore"):
         groups.append((5, g_restore))
+
+    def g_restore_cc(sb):
+        """W1243: zero thresholds AND a stored CC_DMI that is not their sum (0x5a over bytes that do not sum to it)"""
+        rows = []
+        bad = A2Z.replace("raw=0:", "post=95:5a raw=0:")
+        r1, r2 = run(sb, "restore_cc", [(["-d", "yes"], bad + "; " + A0M), (["-d", "yes"], REBOOT)])
+        b2 = sd.decode_img(env_kv(r1, "env_before").get("sfp_a2_info"))
+        fixture = b2 is not None and b2[0:40] == bytes(40) and not cc_ok(b2)
+        a2 = a2_stored(r1)
+        o_ok, o_why = others_same(r1)
+        quiet = "has a wrong checksum" not in r1["syslog"] + r1["stderr"]
+        ok = (fixture and drv(r1, 0, 40) == FACTORY and a2 is not None and a2[0:40] == FACTORY and cc_ok(a2) and o_ok and
+              sd.writes(r1) == 1 and LINE_OK in r1["syslog"] and quiet and r1["rc"] == 0 and
+              r1["inst1"][1 + 95] == sum(r1["inst1"][1:1 + 95]) & 0xff)
+        rows.append(("restore_cc", "first boot", ok, "fixture CC_DMI wrong %s, driver %s, stored %s, stored CC_DMI ok %s, %s, "
+                     "writes %s, restore line %s, no checksum line %s, rc %s" % (
+                         fixture, drv(r1, 0, 40) == FACTORY, a2 is not None and a2[0:40] == FACTORY, cc_ok(a2), o_why,
+                         sd.writes(r1), LINE_OK in r1["syslog"], quiet, r1["rc"]), r1))
+        quiet2 = "has a wrong checksum" not in r2["syslog"] + r2["stderr"]
+        ok = (sd.writes(r2) == 0 and "MA5671A factory" not in r2["stderr"] + r2["syslog"] and quiet2 and
+              drv(r2, 0, 40) == FACTORY)
+        rows.append(("restore_cc", "next boot", ok, "writes %s, restore line %s, no checksum line %s, driver factory %s" % (
+            sd.writes(r2), "MA5671A factory" in r2["stderr"] + r2["syslog"], quiet2, drv(r2, 0, 40) == FACTORY), r2))
+        return rows
+
+    if want("restore_cc"):
+        groups.append((5, g_restore_cc))
 
     def g_status(part, first):
         def f(sb):

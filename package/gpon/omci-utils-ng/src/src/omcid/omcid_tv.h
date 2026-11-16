@@ -15,8 +15,10 @@
  *                its `traffic` is "measured": the GEM port's received totals, the LAN port's multicast frames toward the
  *                router, and rates from two reads (rx_kbps, to_router_pps over window_s);
  *   watching   — "router": the groups the multicast core holds now (omci_mcc_groups): what the router joined, with whom,
- *                since when;
- *   igmp       — "module": what the multicast core did with each IGMP / MLD frame since omcid started (omci_mcc_stats).
+ *                since when — each said a TV channel or not, and why not (TASKS #750: link-local, a protocol's group, outside
+ *                the OLT's channel list; omcid_tv_not_tv), `channels` the TV channels among them;
+ *   igmp       — "module": what the multicast core did with each IGMP / MLD frame since omcid started (omci_mcc_stats):
+ *                the frames it could not take by their reason, the module's own frames on the interface apart.
  *
  * COST (the brief: bounded; a zap updates it promptly; a quiet line costs nothing):
  *   - no multicast service in the map: NO driver read, ever (the document is written once per compile and says so);
@@ -32,6 +34,14 @@
 
 struct omci_ctx;
 struct omcid_rb_ops;
+
+/* TASKS #750: is group da (the multicast core's address form: IPv4 in da[0..3], IPv6 whole) a TV channel? NULL = yes, else why
+ * not: "link_local" · "protocol" · "outside_list" (the rules: omcid_tv.c). The OLT's channel lists are read from mib through
+ * the Service Map's multicast services (their ME 309 / 65531 profiles and service packages); NULL mib = no list */
+struct mib;
+const char *omcid_tv_not_tv(struct mib *mib, const u8 da[16]);
+/* the TV channels among every group the core holds (the Service Map's services[].traffic.channels, tv.json watching.channels) */
+u32 omcid_tv_channels(struct mib *mib);
 
 /* once, after omcid_svc_init (the ctx whose MIB the document reads; the state starts over) */
 void omcid_tv_init(struct omci_ctx *ctx);

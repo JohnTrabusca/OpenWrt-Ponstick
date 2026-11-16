@@ -20,7 +20,8 @@ a JFFS2 starting with the cleanmarker and the node of sysupgrade.tgz = THOSE set
 
 Nothing below trusts the program's report for a safety property: every verdict is recomputed from the flash file.
 Groups (PASS/FAIL <name>; fm_mutate.py keys on the names):
-  show.*     the map on two slots (from image0 and image1), the single layout, an unsupported env
+  show.*     the map on two slots (from image0 and image1), the single layout, an unsupported env (W1238: its slots listed from
+             the kernel's partitions, from_kernel, the same parts the backup reads)
   copy.*     image0 -> image1 and image1 -> image0, with and without settings: the bytes, the settings JFFS2, the rest erased,
              the env (only the target's valid flag moved), U-Boot still starts the running slot; status; the refusals; a failed
              program; a POWER CUT after every operation, then a re-run that finishes
@@ -374,7 +375,8 @@ def g_show(a):
     check("show.two", m["layout"]["kind"] == "two" and m["layout"]["boundary"] == FACT and m["layout"]["factory"] is True and
           m["running"] == 0 and names == ["uboot", "uboot_env", "image0", "image1"] and m["fit"]["image_span"] == SPAN and
           m["partitions"][2]["running"] is True and m["partitions"][2]["mtd"] == 2 and m["partitions"][3]["mtd"] == 6 and
-          m["layout"]["table_matches"] is True, json.dumps(m)[:600])
+          m["layout"]["table_matches"] is True and [x.get("from_kernel") for x in m["partitions"][2:]] == [False, False],
+          json.dumps(m)[:600])
     check("show.range", m["fit"]["boundary_min"] == 0x7A0000 and m["fit"]["boundary_max"] == 0x920000, m["fit"])
     check("show.refusals_none", m["refused"]["copy"] == [] and m["refused"]["single"] == [] and
           [r["code"] for r in m["refused"]["factory"]] == ["same"], m["refused"])

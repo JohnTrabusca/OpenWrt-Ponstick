@@ -124,7 +124,13 @@ static void t_parse(void)
 	expect(ug_parse_tcont_grant(TCG, ids, 4, &n) == 0 && n == 2, "ug:parse.tcg");
 	expect(ids[0].alloc == 517 && ids[0].slot == 0 && ids[0].omcc == 0 && ids[0].hits == 44 && ids[0].bytes == 419849 &&
 	       ids[1].alloc == 13 && ids[1].slot == 31 && ids[1].omcc == 1 && ids[1].bytes == 2508, "ug:parse.tcg_values");
-	expect(ug_parse_tcont_grant("samples=0\n", ids, 4, &n) == 0 && n == 0, "ug:parse.tcg_empty");
+	/* W1179 (TASKS #626): a driver with patch 999zzzzzzzzzzzzz4 ends a record with hits with the SStart / SStop range; the split
+	   reads the same five keys from it as from an older driver's line (the range is not this program's question) */
+	expect(ug_parse_tcont_grant("samples=64\nids=2\nalloc=517 slot=0 omcc=0 hits=44 bytes=419849 bytes_per_s=52481125 "
+				    "idx_mask=0x00000002 flags_or=0x080 sstart_min=16 sstart_max=300 sstop_min=975 sstop_max=19439\n"
+				    "alloc=13 slot=31 omcc=1 hits=0 bytes=0 bytes_per_s=0 idx_mask=0x00000000 flags_or=0x000\n",
+				    ids, 4, &n) == 0 && n == 2 && ids[0].alloc == 517 && ids[0].slot == 0 && ids[0].hits == 44 &&
+	       ids[0].bytes == 419849 && ids[1].alloc == 13 && ids[1].omcc == 1 && ids[1].hits == 0, "ug:parse.tcg_range_tokens");
 	expect(ug_parse_tcont_grant("bwmap dump\n", ids, 4, &n) == -1, "ug:parse.tcg_shape");
 	expect(ug_parse_tcont_grant("samples=64\nalloc=517 slot=0 hits=4 bytes=1\n", ids, 4, &n) == -1, "ug:parse.tcg_field");
 }

@@ -17,6 +17,7 @@
  * LuCI on demand only (D12: shown on the unit, never exported without consent).
  * rc: 0 a document was printed (it may carry errors) · 1 it could not be rendered · 2 usage. */
 #include "gd.h"
+#include "omng_board.h"
 #include "uenv/uenv.h"
 #include "omng_env.h"
 #include "base/base.h"
@@ -40,6 +41,7 @@
 #define ARENA_CAP (96 * 1024)
 
 static char g_val[VAL_CAP], g_cfg[TAB_CAP], g_def[DEF_CAP], g_age[64], g_tab[5][TAB_CAP], g_proc[PROC_CAP], g_out[OUT_CAP];
+static char g_def_board[DEF_CAP + 2048];
 static u8 g_arena_mem[ARENA_CAP];
 static struct co_goi g_goi;
 static struct gd_tab g_tab_merged;
@@ -145,6 +147,14 @@ int main(int argc, char **argv, char **envp)
 	}
 	long n = rd(root, "etc/config/goi_defaults", g_def, sizeof g_def);
 	if (n >= 0) { in.def_text = g_def; in.def_len = (u32)n; in.def_path = "/etc/config/goi_defaults"; }
+	/* W1178: on THIS unit (root /), what config_apply reads on its board: goi_defaults + the board's own values, and the
+	 * board's legacy-rewrite switch (src/common/omng_board.h); another rootfs (--root, a tester's report) has no board here */
+	if (str_eq(root, "/")) {
+		const struct omng_board_row *b = omng_board_get(NULL, NULL);
+		in.no_legacy_tref = !b->goi_legacy_tref;
+		u32 bl = n >= 0 ? omng_board_goi_text(b, g_def, (u32)n, g_def_board, sizeof g_def_board) : 0;
+		if (bl) { in.def_text = g_def_board; in.def_len = bl; }
+	}
 	/* TASKS #544 (W645): does this rootfs hand config_apply the normaliser's goi_defaults copy? Then the document shows what the
 	 * driver gets with it (the plan is a pure function of goi_config + goi_defaults). TASKS #657 step B (W888 §6 item 8): since the
 	 * native bring-up, /etc/init.d/gpon's chain (`config_onu boot chain`, step O) ALWAYS applies it (in process since W908, F-B;

@@ -58,6 +58,12 @@ struct omcid_api_env {
 	/* the omcid section of omcid.json, its members (omcid_cfg_render + omcid_api_facts_render): `status` renders them into its
 	 * reply with the renderer that writes the file (W906) */
 	void (*status)(const struct omcid_rb_ops *rb);
+	/* W1189: `profile_export` — the applied configuration's profile as an export, its members into rb; false = it cannot
+	 * be exported, why says so (nothing was written into rb) */
+	bool (*profile_export)(const struct omcid_rb_ops *rb, char *why, u32 cap);
+	/* W1230: `profile_resolve` — the draft (JSON text, n bytes) resolved over the saved configuration, its answer's members into
+	 * rb (omcid_profile.h omcid_profile_draft_render); false = refused, why says so (nothing was written into rb) */
+	bool (*profile_resolve)(const struct omcid_rb_ops *rb, const char *draft, u32 n, char *why, u32 cap);
 	void (*ev_counts)(struct omcid_ev_counts out[OMCID_EV_OBJ_N]);   /* the glue's per-object notify counters */
 	u64  (*now_ms)(void);
 	omcid_core_log_fn log;

@@ -34,7 +34,8 @@ enum {
 	AG_OFF = 5,          /* the agent API is switched off */
 	AG_REFUSED = 6,      /* refused by a checker, or failed; nothing left half-done */
 	AG_NOTHING = 7,      /* nothing to act on */
-	AG_RUNNING = 8       /* still running (the HTTP door only): it goes on to its end, its outcome in status / history; never repeat it */
+	AG_RUNNING = 8,      /* still running (the HTTP door only): it goes on to its end, its outcome in status / history; never repeat it */
+	AG_TIMEOUT = 9       /* wait: the condition did not hold within --timeout (the reply carries the last reading) */
 };
 
 /* the files (relative to the root) */
@@ -66,6 +67,13 @@ enum {
 #define AG_LOGIN_USER   "omci-agent"
 #define AG_LOGIN_ACL    "omci-agent-token"
 #define AG_UBUS         "/bin/ubus"
+/* the MONITORING KEY (TASKS #739 item 7, W1162): a second, READ-ONLY login for Home Assistant / Prometheus — its switch
+ * omci_agent.main.monitor (off by default), its token file, rpcd section, user and ACL group (rpcd/omci-agent.json: READ of the
+ * object omci.monitor, method telemetry, and nothing else) */
+#define AG_MON_TOKEN    "/etc/omci_monitor.token"
+#define AG_MON_SEC      "omci_monitor"
+#define AG_MON_USER     "omci-monitor"
+#define AG_MON_ACL      "omci-monitor-token"
 /* the idle switch-off (omci_agent.main.idle_off seconds, 0 = never): its deadline on the uptime clock, ms (RAM) */
 #define AG_IDLE         AG_RUN_DIR "/agent.idle"
 #define AG_IDLE_OFF_DEF 86400u
@@ -76,7 +84,6 @@ enum {
 #define AG_D_EVENTS     AG_RUN_DIR "/events.json"
 #define AG_D_DROPS      AG_RUN_DIR "/drops.json"     /* TASKS #701 (W1097): the frozen drop records, omci_ngd */
 #define AG_D_OMCID      AG_RUN_DIR "/omcid.json"
-#define AG_PERSONA_OVERLAY "/etc/omci-ng/persona_overlay.json"   /* W1091 (TASKS #695): try persona:FILE; omcid_library.h */
 #define AG_D_STATS      AG_RUN_DIR "/omci_stats.json"
 #define AG_D_SVCMAP     AG_RUN_DIR "/service_map.json"  /* TASKS #672: omcid's Service Map (STATUS_SCHEMA §39) */
 #define AG_D_NGD        AG_RUN_DIR "/ngd.json"
@@ -113,6 +120,7 @@ char *ag_env_value(char *env, const char *name);
 /* root + rel into out (a static ring of buffers: valid until 8 more calls) */
 const char *ag_p(const char *rel);
 bool ag_enabled(void);                           /* omci_agent.main.enabled == '1' */
+bool ag_monitor_enabled(void);                   /* omci_agent.main.monitor == '1' (the monitoring key, TASKS #739 item 7) */
 u32 ag_conf_u32(const char *opt, u32 def);       /* omci_agent.main.<opt> as a number */
 bool ag_conf_str(const char *opt, char *out, u32 cap);   /* omci_agent.main.<opt> as text; false when unset */
 void ag_conf_reload(void);                       /* forget the loaded omci_agent (a long-running verb re-reads it) */
@@ -167,11 +175,36 @@ int ag_timer(int argc, char **argv);
 int ag_auth(int argc, char **argv);              /* ag_auth.c: the HTTP login follows the switch (system) */
 int ag_idle(int argc, char **argv);              /* ag_auth.c: the idle switch-off (system) */
 int ag_inspect(int argc, char **argv);           /* ag_inspect.c: one read-only program of the inspect topic */
+int ag_wait(int argc, char **argv);              /* ag_wait.c: until O5 / provisioned / delivered, or the timeout (TASKS #739) */
+/* ag_wait.c: THE reading of the line `wait` judges and `telemetry` reports — the PLOAM state as `state` reads it, the running
+ * omcid's Service Map (internet = not multicast, not a broadcast port, not on a UNI the module lacks; delivered "yes") */
+#define AG_LINE_SVC_MAX 32u
+struct ag_svc { char id[48], purpose[16], role[16], delivered[12]; bool internet; };
+struct ag_line {
+	s64 ploam;                   /* -1 unknown */
+	bool omcid, map_current;
+	u32 n, internet, delivered;
+	struct ag_svc s[AG_LINE_SVC_MAX];
+	bool cut;
+};
+void ag_line_read(struct ag_line *L);
+void ag_line_put(strbuf *sb, const struct ag_line *L);   /* ,"line":{…} */
+bool ag_door(void);                              /* agent.c: this call came through the HTTP door (--argv-file) */
 int ag_issue(int argc, char **argv);             /* ag_issue.c: a bug report / feature request drafted from the module */
 /* agent.c: agent.uc and the ucode interpreter that runs it (OMNG_AGENT_LIB / OMNG_AGENT_UCODE: the tests' copies) */
 void ag_ucode_paths(char *prog, u32 pcap, char *bin, u32 bcap);
 bool ag_login_ready(void);                       /* the token file and rpcd's login section agree */
 bool ag_token_read(char *tok, u32 tcap, char *hash, u32 hcap);
+/* ag_auth.c: a login made to match its switch (the agent's: `auth`; the monitoring key's: ag_mon_sync, `monitor`) */
+struct auth_res { bool on, changed, rotated; int sessions; const char *error; };
+int ag_mon_sync(bool on, bool rotate, struct auth_res *r);   /* rotate: a new token (on only); 0, or AG_REFUSED with r->error */
+bool ag_mon_login_ready(void);
+bool ag_mon_token_read(char *tok, u32 tcap);
+int ag_telemetry(int argc, char **argv);         /* ag_monitor.c: the monitoring snapshot (answers while the API is off) */
+int ag_monitor_key(int argc, char **argv);       /* ag_monitor.c: the monitoring key's switch (the owner's verb, never over HTTP) */
+/* ag_events.c: the newest minute sample of omci_ngd's SLOW ring (telemetry): its document and the sample's index; false = none
+ * or no sampler (nothing printed) */
+bool ag_live_newest(struct jv *doc, u32 *idx, u64 *t_ms);
 s64 ag_idle_deadline_ms(void);                   /* the idle switch-off's moment (uptime ms), -1 = not counting */
 /* agent.c, shared with ag_issue.c: ask the logger to pack now and wait up to wait_s for it. 0 (and *fresh), or the rc already
  * printed through ag_fail (logger off: AG_NOTHING, a signal refused / no report: AG_REFUSED); *pw = pon_watch.json's text */

@@ -13,6 +13,7 @@
 #include "io/io.h"
 #include "mono/mono.h"
 #include "../../common/omng_gpio.h"
+#include "../../common/omng_board.h"   /* W1178: the board's goi_defaults values */
 #include "../../common/omng_mac.h"
 #include "../../common/omng_cmdline.h"
 #include "../../common/gpon_keys.h"   /* W1023: THE validator (gk_check) and the bring-up's defaults */
@@ -184,7 +185,7 @@ static void cal_out(const char *fmt, ...)
  * U-Boot env stay as they are. ONE syslog line (tag goi_normalise, as the applet's) names the keys, never a value; a file it
  * cannot read, or a plan it refuses, leaves config_apply on the files as they are (a refusal is never a boot failure).
  * Returns the overlay's length, 0 = read the file. */
-static char g_norm_cfg[32 * 1024], g_norm_def[32 * 1024], g_norm_ovl[32 * 1024 + 2048];
+static char g_norm_cfg[32 * 1024], g_norm_def[32 * 1024], g_norm_ovl[32 * 1024 + 4096], g_norm_brd[32 * 1024 + 2048];
 static struct gd_norm g_norm;
 
 static void norm_log(const char *prio, const char *fmt, ...) ATTR_PRINTF(2, 3);
@@ -198,20 +199,27 @@ static void norm_log(const char *prio, const char *fmt, ...)
 	(void)slog_logger("goi_normalise", prio, b);
 }
 
-static u32 goi_norm(void)
+/* W1178: *def / *dlen = the goi_defaults text config_apply reads when nothing is added — the file plus the board's own values
+ * (omng_board_goi_text: the G-010S-A's; none on every other board, *def NULL = read the file), and the normaliser's plan runs
+ * on THAT text, so its transmit_power block lands after the board's and a calibration's own power targets still win */
+static u32 goi_norm(const struct omng_board_row *board, const char **def, u32 *dlen)
 {
 	char kb[256];
 	strbuf ks;
 	u32 olen = 0;
+	*def = NULL;
+	*dlen = 0;
 	long nc = io_read_file("/etc/config/goi_config", g_norm_cfg, sizeof g_norm_cfg);
 	long nd = io_read_file("/etc/config/goi_defaults", g_norm_def, sizeof g_norm_def);
+	u32 bl = nd >= 0 ? omng_board_goi_text(board, g_norm_def, (u32)nd, g_norm_brd, sizeof g_norm_brd) : 0;
+	if (bl) { *def = g_norm_brd; *dlen = bl; }
 	if (nc == -ENOENT) return 0;                    /* nothing to add: no calibration file */
 	if (nc < 0 || nd < 0) {
 		norm_log("daemon.err", "refused: cannot read %s: %s", nc < 0 ? "/etc/config/goi_config" : "/etc/config/goi_defaults",
 			 strerror((int)-(nc < 0 ? nc : nd)));
 		return 0;
 	}
-	gd_norm(g_norm_cfg, (u32)nc, g_norm_def, (u32)nd, &g_norm, g_norm_ovl, sizeof g_norm_ovl, &olen);
+	gd_norm(g_norm_cfg, (u32)nc, bl ? g_norm_brd : g_norm_def, bl ? bl : (u32)nd, &g_norm, g_norm_ovl, sizeof g_norm_ovl, &olen);
 	if (g_norm.verdict == GD_NORM_REFUSED) {
 		norm_log("daemon.warning", "refused: %s%s%s; nothing changed, config_apply reads the files as they are", g_norm.why,
 			 g_norm.why_key[0] ? " " : "", g_norm.why_key);
@@ -241,11 +249,16 @@ static void config_apply(void)
 		cb_fail();
 		return;
 	}
-	struct optic_cal_lines l = { cal_err, cal_out, false, { 0, 0, 0 }, true, NULL, 0 };
-	u32 olen = goi_norm();
+	struct optic_cal_lines l = { cal_err, cal_out, false, { 0, 0, 0 }, true, NULL, 0, co_board() };
+	const char *bdef;
+	u32 blen;
+	u32 olen = goi_norm(l.board, &bdef, &blen);
 	if (olen) {
 		l.def_text = g_norm_ovl;
 		l.def_len = olen;
+	} else if (bdef) {                              /* W1178: the board's values, nothing normalised */
+		l.def_text = bdef;
+		l.def_len = blen;
 	}
 	g_cal_n = 0;
 	g_cal[0] = 0;
@@ -832,7 +845,8 @@ int cb_step_lct(void)
 /* ================================================================================================= H  lan_link_mode */
 /* Carried from lan_link_mode (TASKS #657 B switch-over: the script is gone; the DEVIATIONS rows that cite these markers describe
  * behaviour this step keeps):
- *   #CLONE-DELTA(user: lan-link-mode) — co_pins(CO_PINS_HOST): the host RX_LOS pin as gpon.onu.lan_link_mode says
+ *   #CLONE-DELTA(user: lan-link-mode) — co_pins(CO_PINS_HOST): the host RX_LOS pin as gpon.onu.disable_rx_los_status says
+ *   (co_knobs.c; lan_link_mode is the retired script's name, not an option)
  */
 /* start() { config_onu pins host; pin_cfg_enabled || /etc/init.d/pin_cfg.sh start }
  * #CLONE-DELTA(native bring-up) D-7: the re-run of pin_cfg.sh "when its rc.d link is absent" is gone — step P runs at every

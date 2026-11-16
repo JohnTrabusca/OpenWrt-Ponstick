@@ -33,13 +33,14 @@
 AGENT_DIR := src/agent
 # the agent applet's files — the ONE list (W917, #658 F-R); trace_dec.c and omng_unitsnap.c are OMNG_SHARED
 OMNG_SRC_agent := $(addprefix $(AGENT_DIR)/,agent.c ag_json.c ag_state.c ag_events.c ag_timer.c ag_auth.c ag_issue.c ag_inspect.c \
-                    ag_fwlive.c)
+                    ag_fwlive.c ag_wait.c ag_monitor.c)
 AGENT_ROOTFS ?= $(BIG)/openwrt-build/openwrt/build_dir/target-mips_24kc_musl/root-lantiq
 AGENT_ARGS = --omng $(abspath $(BM)/omng) --rootfs $(AGENT_ROOTFS)
 
 TOOL_TESTS += test-agent test-agent-mutants
 .PHONY: test-agent test-agent-mutants test-agent-status
-# (trace_mkring: the events group rebuilds a tester's recording into an omcid log, src/trace/tool.mk)
+# (trace_mkring: the events group rebuilds a tester's recording into an omcid log, src/trace/tool.mk; the profile groups run
+# stand-ins for omcid --library-names and omng profile, W1195)
 test-agent: $(BM)/omng $(BM)/trace_mkring | $(SCRATCH)
 	python3 $(AGENT_DIR)/test/agent_test.py $(AGENT_ARGS)
 test-agent-mutants: $(BM)/omng $(BM)/trace_mkring | $(SCRATCH)

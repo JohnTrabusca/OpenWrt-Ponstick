@@ -28,18 +28,6 @@ static int hex0x(const char *s, u32 *v)
 	return 0;
 }
 
-/* 1-8 hex digits, with or without 0x (U-Boot's `sf read` size: co_uboot.h mks_format; U-Boot's simple_strtoul takes both,
- * and a unit booting with max_kernel_size=0x1f0000 must not read as "not supported", 2026-11-10) */
-static int hexbare(const char *s, u32 *v)
-{
-	if (!s || !s[0]) return -1;
-	if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) return hex0x(s, v);
-	char b[16];
-	if (strlen(s) > 8) return -1;
-	snprintf(b, sizeof b, "0x%s", s);
-	return hex0x(b, v);
-}
-
 /* decimal, no leading zero, 1-5 digits -> *v; returns the bytes consumed or 0 */
 static u32 dec(const char *s, u32 *v)
 {
@@ -98,7 +86,7 @@ void fm_layout_parse(fm_get_fn get, const void *ctx, struct fm_layout *l)
 	}
 	if (hex0x(G("kernel0_offs"), &v) || v != FM_SLOT0_OFF) BAD("kernel0_offs");
 	if (hex0x(G("image0_addr"), &v) || v != FM_ADDR_BASE + FM_SLOT0_OFF) BAD("image0_addr");
-	if (hexbare(G("max_kernel_size"), &l->mks)) BAD("max_kernel_size");
+	if (cu_uboot_hex(G("max_kernel_size"), &l->mks)) BAD("max_kernel_size");   /* U-Boot's own reading (W1186) */
 	const char *m0 = G("addmtdparts0"), *m1 = G("addmtdparts1");
 	u32 a = 0, c = 0, a1 = 0, c1 = 0, k1, ad1;
 	if (mp_tail(m0, "linux", NULL, &a, &c)) {

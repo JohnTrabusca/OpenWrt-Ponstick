@@ -15,7 +15,8 @@
  *                                                   (cmd_switch_asc's rule: "0" = on; off = this module's own non-zero value,
  *                                                   else "1", "3" on a Nokia U-Boot) — both
  *   anchor      nOntVersion nOmcidVersion           from the snapshot (absent there = deleted) — both
- *   setting     mib_file omci_iop_mask olt_type …   from the snapshot (absent there = deleted) — both
+ *   setting     olt_type sgmii_mode …               from the snapshot (absent there = deleted) — both
+ *               mib_file omci_iop_mask              (W1189: no reader on this firmware) never written: skipped, no_reader
  *   uboot_user  bootdelay baudrate                  from the snapshot (absent there = kept) — both
  *               flashargs addmisc                   the snapshot's USER TOKENS in this module's template (co_uboot.c
  *                                                   cu_compose); a custom script on either side: skipped — both
@@ -54,6 +55,7 @@
 #include "arena/arena.h"
 #include "uenv/uenv.h"
 #include "sfp_img.h"
+#include "omng_board.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -208,7 +210,7 @@ bool ue_write_ok(const struct ue_row *r, const struct ue_unit *u, const struct u
 struct ctx {
 	const struct ue_in *in;
 	struct ue_plan *p;
-	bool nokia;
+	const char *asc0_off;      /* W1178: the console-off asc0 value of this board (omng_board.h) */
 	int err;
 };
 
@@ -327,20 +329,26 @@ static void pass_console(struct ctx *c, bool has_gpon)
 	bool now_on = str_eq(now, "0");
 	if (want_on == now_on) row(c, "asc0", UE_A_KEEP, NULL, why);
 	else if (want_on) row(c, "asc0", UE_A_SET, "0", why);
-	else row(c, "asc0", UE_A_SET, c->nokia ? "3" : "1", why);
+	else row(c, "asc0", UE_A_SET, c->asc0_off, why);
 	if (snapv(c, "asc")) row(c, "asc", UE_A_SKIP, NULL, "no_reader");
 }
 
 /* ---------------------------------------------------------------------------------------------- snapshot-sourced */
-static const char *const SETTINGS[] = { "mib_file", "omci_iop_mask", "olt_type", "sgmii_mode", "bertEnable", "gDtiaGentEnable",
-					"is1PPS_mode", "isTod_init", "sfp_i2c_addr_eeprom_0", "sfp_i2c_addr_eeprom_1" };
+static const char *const SETTINGS[] = { "olt_type", "sgmii_mode", "bertEnable", "gDtiaGentEnable", "is1PPS_mode", "isTod_init",
+					"sfp_i2c_addr_eeprom_0", "sfp_i2c_addr_eeprom_1" };
 static const char *const ANCHORS[] = { "nOntVersion", "nOmcidVersion" };
-/* the settings whose configuration mirror exists: the env value wins at start (omcid.sh / falcon.sh) — a disagreement is noted */
-static const char *const MIRROR[][2] = { { "mib_file", "gpon.onu.mib_file" }, { "omci_iop_mask", "gpon.onu.omci_iop_mask" },
-					 { "olt_type", "gpon.default.olt_type" } };
+/* the settings whose configuration mirror exists: the env value wins at start (falcon.sh) — a disagreement is noted */
+static const char *const MIRROR[][2] = { { "olt_type", "gpon.default.olt_type" } };
+/* W1189 (§2 G5, the user 2026-11-10): stock2's U-Boot inputs of the MIB template and the IOP mask — this firmware reads neither
+ * (gpon.onu.mib_file / omci_iop_mask are their one home), so a restore never writes them: listed, skipped (the U-Boot page names
+ * one still set, finding unused_variable, and removes it on the owner's word) */
+static const char *const NO_READER[] = { "mib_file", "omci_iop_mask" };
 
 static void pass_snapshot_rows(struct ctx *c, bool has_gpon)
 {
+	for (u32 i = 0; i < ARRAY_LEN(NO_READER); i++)
+		if (snapv(c, NO_READER[i]) || cur(c, NO_READER[i]))
+			row(c, NO_READER[i], UE_A_SKIP, NULL, "no_reader");
 	for (u32 k = 0; k < 2; k++) {
 		const char *const *list = k ? SETTINGS : ANCHORS;
 		u32 n = k ? ARRAY_LEN(SETTINGS) : ARRAY_LEN(ANCHORS);
@@ -669,10 +677,12 @@ static void validate_uboot(struct ctx *c)
 
 int ue_plan_restore(const struct ue_in *in, struct ue_plan *p)
 {
-	struct ctx c = { in, p, false, 0 };
+	struct ctx c = { in, p, "1", 0 };
 	memset(p, 0, sizeof *p);
 	const char *ver = ue_env_get(in->env, in->envlen, "ver");
-	c.nokia = ver && strstr(ver, "2015.04");                          /* config_onu is_nokia_device */
+	/* W1178: the board fact's env tier (omng_board.h: `ver` holds a board row's exact U-Boot release) — config_onu's co_board() */
+	const struct omng_board_row *brd = omng_board_match(NULL, NULL, 0, ver, NULL);
+	c.asc0_off = brd ? brd->asc0_off : omng_board_default()->asc0_off;
 	bool has_network = in->uci && in->uci(in->uci_ctx, "network") != NULL;
 	bool has_gpon = in->uci && in->uci(in->uci_ctx, "gpon") != NULL;
 	pass_lct(&c, has_network);
@@ -848,7 +858,7 @@ int ue_plan_reset(const struct ue_reset_in *in, struct ue_plan *p, struct ue_res
 	memset(&fake, 0, sizeof fake);
 	fake.env = in->env;
 	fake.envlen = in->envlen;
-	struct ctx c = { &fake, p, false, 0 };
+	struct ctx c = { &fake, p, "1", 0 };
 	memset(p, 0, sizeof *p);
 	o->serial = "none";
 	o->a2 = "absent";

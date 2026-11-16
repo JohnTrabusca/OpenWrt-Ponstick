@@ -13,6 +13,9 @@
  *     follow the crashed one's). Mapped shared; a failed open is tried again every OLOG_RETRY_EVERY records, and every
  *     OLOG_LOOK_EVERY records the path is looked at: a log removed (`rm`) or replaced under omcid is let go and a new one made,
  *     so a reader never loses the recording until omcid's next start (lib_hook's ring stayed lost until then).
+ *   · TASKS #737 (W1157): every record written is handed on to the KEPT logs (omcid_sys_keep.c, src/common/omci_keep.h): the
+ *     first provisioning since the boot, the latest re-provisioning and every distinct refused / unanswered OLT request, which
+ *     the ring overwrites within hours. Recording off: nothing is kept either.
  *   · gpon.onu.omci_record (absent = on): omcid_log_enable(), from the policy stage's read of /etc/config/gpon (at the start,
  *     every 2-s look when the file changed, every reload) — the header's `enabled`, which omci_ngd's ngd.json and omci_trace
  *     show. Until N2.6 omci_ngd wrote that word into the ring.
@@ -24,6 +27,7 @@
 #include "omcid_hook.h"
 #include "omci_cred.h"
 #include "omcid_log.h"
+#include "omcid_keep.h"
 #include "slog/slog.h"
 #include <string.h>
 #include <stdio.h>
@@ -207,6 +211,8 @@ u32 omio_record(u32 dir, u32 flags, const u8 *m, u32 len)
 		sec = now_parts(&ms);
 		origin = dir == OMIO_DIR_DOWN ? (u32)OMCID_ORIGIN_OLT + 1u : g_origin ? (u32)*g_origin + 1u : OLOG_O_UNKNOWN;
 		seq = olog_put(g_map, dir, flags, origin, sec, ms, m, len, NULL, 0);
+		/* TASKS #737 (W1157): the provisioning pins and the refused requests, kept apart from the ring for the boot */
+		omcid_keep_record(g_map, seq, dir, flags, origin, sec, ms, m, len);
 	}
 	/* TASKS #632 N1.0: the omcid.omci event stream, at the same point, the message AS IT WAS (D38), with the record's number
 	 * (0-based, as the ring's was) when it was recorded */

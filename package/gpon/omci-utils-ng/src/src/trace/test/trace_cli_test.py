@@ -21,6 +21,10 @@ the SHIPPED omci_trace binary, both under qemu. Checks (each named; rc 0 all pas
   off       a ring with recording off: exit 0, header says OFF, the records written before are shown
   exit      missing file / bad magic / too small = 2 with a plain line naming the file on stderr and nothing on stdout; usage
             errors = 2 naming the bad argument, --help = 0 on stdout, an unwritable --pcap = 3 WITH a message (W855)
+  keep.*    (TASKS #737, W1157) the logs omcid KEEPS, made by `trace_mkring keep` from a --raw session (exact bytes) through
+            omcid's own machine: the first pin's header and records (its 60-s pre-roll, nothing after the silence), the latest
+            pin, the refused log (distinct, the Test request's bytes on its --hex line, an unanswered request, a credential's
+            bytes masked by --mask and marked without), --json's "kept", --hex refused with --json
   v3.*      (TASKS #632 N2.6) the same omci_trace on OUR omcid's log (format 3, trace_mkring --v3, omcid's own writer):
             v3.golden.* — text / --json / --raw / --assist equal the reviewed files <golden>/trace3.* byte for byte;
             v3.render_equal.* — tools/trace_render_cmp.py: every record of the golden / off / wrap / changed sessions renders
@@ -365,6 +369,81 @@ def v3_suite(a, W, run, trace, holds):
         r = trace("--file", log(scen))
         check("v3.exit.%s_is_2" % label, r.returncode == 2 and b"not an OMCI recording" in r.stderr and r.stdout == b"",
               (r.returncode, r.stderr[-200:]))
+    keep_suite(a, W, run, trace, holds)
+
+
+def keep_msg(tci, mt, cls, inst, content=b"", up=False):
+    """a baseline message: 48 bytes down (content to 40, 00 00 00 28, a CRC stand-in), 44 up (content to 40, 00 00 00 28)"""
+    m = struct.pack(">HBBHH", tci, mt, 0x0A, cls, inst) + content
+    m = m + bytes(40 - len(m)) + b"\x00\x00\x00\x28"
+    return m if up else m + b"\xc1\xc2\xc3\xc4"
+
+
+def keep_suite(a, W, run, trace, holds):
+    """TASKS #737 (W1157): the logs omcid KEEPS (src/common/omci_keep.h), made by trace_mkring keep from a --raw recording
+    (exact bytes) through omcid's own machine, read by the shipped omci_trace"""
+    recs = []
+
+    def put(t, down, m):
+        recs.append((t, "down" if down else "up", m))
+    put(5, 1, keep_msg(0x0010, 0x49, 256, 0, b"\x80\x00")); put(5, 0, keep_msg(0x0010, 0x29, 256, 0, b"\x00\x80\x00", up=True))
+    put(70, 1, keep_msg(0x0011, 0x49, 257, 0, b"\x40\x00")); put(70, 0, keep_msg(0x0011, 0x29, 257, 0, b"\x00\x40\x00", up=True))
+    put(100, 1, keep_msg(0x0012, 0x4F, 2, 0)); put(100, 0, keep_msg(0x0012, 0x2F, 2, 0, b"\x00", up=True))
+    put(101, 1, keep_msg(0x0013, 0x52, 263, 0x8001, b"\x07")); put(101, 0, keep_msg(0x0013, 0x32, 263, 0x8001, b"\x03", up=True))
+    put(102, 1, keep_msg(0x0014, 0x48, 148, 1, b"\x80\x00CANARYAUTH")); put(102, 0, keep_msg(0x0014, 0x28, 148, 1, b"\x03", up=True))
+    put(103, 1, keep_msg(0x0015, 0x52, 263, 0x8001, b"\x07")); put(103, 0, keep_msg(0x0015, 0x32, 263, 0x8001, b"\x03", up=True))
+    put(104, 1, keep_msg(0x0016, 0x49, 262, 0x8001, b"\x80\x00"))                       # no answer
+    for k in range(8):
+        put(105, 1, keep_msg(0x0020 + k, 0x49, 263, 0x8001, b"\x80\x00"))
+        put(105, 0, keep_msg(0x0020 + k, 0x29, 263, 0x8001, b"\x00\x80\x00", up=True))
+    put(200, 1, keep_msg(0x0030, 0x49, 263, 0x8001, b"\x80\x00")); put(200, 0, keep_msg(0x0030, 0x29, 263, 0x8001, b"\x00\x80\x00", up=True))
+    put(300, 1, keep_msg(0x0031, 0x4F, 2, 0)); put(300, 0, keep_msg(0x0031, 0x2F, 2, 0, b"\x00", up=True))
+    src = os.path.join(W, "keep_session.raw")
+    with open(src, "w") as f:
+        for i, (t, d, m) in enumerate(recs):
+            f.write("%d %d %s %d 0x00 %s\n" % (i + 1, t, d, len(m), (m + bytes(max(0, 48 - len(m)))).hex()))
+    kd = os.path.join(W, "keep")
+    os.makedirs(kd)
+    r = run([a.mkring, "keep", kd, src, "00"])
+    if r.returncode:
+        broken("trace_mkring keep rc %d: %s" % (r.returncode, r.stderr[-300:]))
+    fp, lp, rp = (os.path.join(kd, n) for n in ("omci_first.log", "omci_latest.log", "omci_refused.log"))
+    f = trace("--mask", "--file", fp)
+    lines = f.stdout.decode().splitlines()
+    seqs = [int(l.split()[0][1:]) for l in lines if l.startswith("#") and l[1:2].isdigit()]
+    check("keep.first_header", f.returncode == 0 and lines and "the first provisioning since the boot" in lines[0] and
+          "MIB reset at t=100s" in lines[0] and "ended: 60 s without an OLT message" in lines[0] and "0 record(s) not kept" in lines[0],
+          lines[:1])
+    check("keep.first_records", seqs == list(range(3, 30)), seqs)                       # #1-2 > 60 s before; #30 after the silence
+    lt = trace("--mask", "--file", lp).stdout.decode().splitlines()
+    check("keep.latest", lt and "the latest re-provisioning" in lt[0] and "still open" in lt[0] and
+          [int(l.split()[0][1:]) for l in lt[1:] if l.startswith("#")] == [32, 33], lt[:3])
+    rf = trace("--mask", "--hex", "--file", rp)
+    rl = rf.stdout.decode().splitlines()
+    hexes = [l.strip()[6:-1] for l in rl if l.startswith("      [hex: ") and l.endswith("]")]
+    check("keep.refused_header", rf.returncode == 0 and rl and "every distinct OLT request omcid refused or did not answer" in rl[0],
+          rl[:1])
+    check("keep.refused_distinct", len([l for l in rl if l.startswith("#") and l[1:2].isdigit()]) == 5 and
+          rl[1].startswith("#1 t=101s down") and " Test request class 263 " in rl[1] and " result 3 " in rl[3] + " ", rl[:8])
+    check("keep.refused_hex_has_test_select", len(hexes) >= 1 and hexes[0] == recs[6][2].hex(), hexes[:1])
+    check("keep.refused_noanswer", any(l.startswith("#5 ") and "[no answer: omcid did not answer it]" in l and "class 262" in l
+                                       for l in rl), rl[-3:])
+    canary = b"CANARYAUTH".hex()
+    secret_lines = [l for l in rl if "class 148" in l or (l.startswith("      [hex: ") and l.endswith("[secret]"))]
+    check("keep.refused_mask_hex", rf.returncode == 0 and canary not in rf.stdout.decode() and not holds(rf.stdout) and
+          any(l.startswith("      [hex: ") and l.endswith(" [secret]") for l in rl), secret_lines)
+    rn = trace("--hex", "--file", rp)
+    check("keep.refused_unmasked_hex_marked", canary in rn.stdout.decode() and
+          all(l.endswith(" [secret]") for l in rn.stdout.decode().splitlines() if canary in l), rn.stdout[-300:])
+    j = trace("--json", "--file", fp)
+    try:
+        doc = json.loads(j.stdout)
+    except ValueError as e:
+        doc = {"error": str(e)}
+    check("keep.json_kept", doc.get("ring", {}).get("kept") == {"kind": "first", "open": False, "ended": "quiet", "opened_s": 100,
+                                                                   "not_kept": 0}, doc.get("ring"))
+    r = trace("--hex", "--json", "--file", rp)
+    check("keep.hex_text_only", r.returncode == 2 and b"--hex" in r.stderr, (r.returncode, r.stderr[-200:]))
 
 
 if __name__ == "__main__":

@@ -151,6 +151,34 @@ int omcid_svc_intent_parse(const char *uvlan, const char *tvlan, const char *mgm
 	return rc;
 }
 
+/* mc_vlan (TASKS #740): "u" = the TV reaches the router untagged; N (0..4094) = tagged with VID N */
+int omcid_svc_intent_parse_mc(const char *mc_vlan, struct omcid_intent *out)
+{
+	char buf[64];
+	u32 v;
+	if (!out)
+		return -1;
+	out->has_mc = out->mc_untag = 0;
+	out->mc_vid = 0;
+	if (!mc_vlan || !*mc_vlan)
+		return 0;
+	snprintf(buf, sizeof buf, "%s", mc_vlan);
+	trim(buf);
+	if (!buf[0])
+		return 0;
+	if (!strcmp(buf, "u")) {
+		out->has_mc = out->mc_untag = 1;
+		return 0;
+	}
+	if (num(buf, OMCID_INTENT_VID_MAX, &v)) {
+		out->has_mc = 1;
+		out->mc_vid = (u16)v;
+		return 0;
+	}
+	refused(out, "mc_vlan", buf, "not a VLAN 0-4094 or \"u\": the TV stays as the OLT set it up");
+	return -1;
+}
+
 int omcid_intent_mcast_parse(const char *mcast_vlan, struct omcid_intent *out)
 {
 	char buf[64], *colon;

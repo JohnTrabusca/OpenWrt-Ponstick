@@ -60,6 +60,7 @@
 #include "pol/pol_det.h"       /* POL_DET_STALL_MS: the detectors' silence */
 #include "omcid_rbjson.h"
 #include "omci_log.h"
+#include "omci_keep.h"         /* TASKS #737: the kept logs omcid writes beside its log */
 #include "omcid_ubusapi.h"   /* omcid_api_facts_render: omcid.json `omci` (TASKS #632 step 3) */
 #include "omcid_detect.h"    /* the detectors' seed across a restart (TASKS #632 W832) */
 #include "../../../tests/wrap_musl.h"            /* the fakes below wrap musl's functions (TASKS #608 (2), W833) */
@@ -564,9 +565,9 @@ static void pg_test_counters_restore(void)
 		omio_count(&p, i & 1u ? OMIO_DIR_DOWN : OMIO_DIR_UP, m, 48);
 		omio_count(&p, OMIO_DIR_UP, m, 48);
 	}
-	c.created_s = 290; c.attaches = 1; c.post_fail = 0; c.send_fail = 1;
+	c.created_s = 290; c.attaches = 1; c.send_fail = 1;
 	c.other_dev = 2; c.mib_upload_last_s = 350;           /* non-zero on BOTH sides: a sum, a max and an overwrite all differ */
-	p.created_s = 20; p.attaches = 2; p.post_fail = 5; p.send_fail = 7; p.other_dev = 3; p.short_msg = 4;
+	p.created_s = 20; p.attaches = 2; p.send_fail = 7; p.other_dev = 3; p.short_msg = 4;
 	p.mib_upload = 9; p.mib_upload_last_s = 400;          /* a stamp LATER than this omcid's: the later one stays */
 	c0 = c;
 	omio_counters_add(&c, &p);
@@ -759,6 +760,19 @@ int main(int argc, char **argv)
 		CHECK("rx.recorded", log_head() == base + 1u && last_rec(&r) && r.dir == OMIO_DIR_DOWN && r.len == 48u &&
 		      !memcmp(r.msg, f, 48) && r.origin == OLOG_O_UNKNOWN + 3u);
 		CHECK("counts.rx_one_request", omci_counts(&mib, &oc) && oc.down == 1u && oc.req == 1u && oc.ans == 2u);
+		/* TASKS #737 (W1157): the OLT's MIB reset made the first provisioning pin beside omci.log (omcid_sys_keep.c: temp +
+		 * rename, its own kind, still open, the reset under omci.log's number) */
+		{
+			static u8 kp[OLOG_KEEP_PIN_BYTES] __attribute__((aligned(8)));
+			const struct olog_hdr *kh = (const struct olog_hdr *)(const void *)kp;
+			struct stat kst;
+			char tp[512];
+			snprintf(tp, sizeof tp, "%s/omci_first.log.tmp", workdir);
+			CHECK("keep.first_pin_made", get_file("omci_first.log", kp, sizeof kp) == 0 && olog_check(kp, sizeof kp) == 0 &&
+			      kh->kind == OLOG_KIND_FIRST && kh->state == OLOG_END_OPEN && kh->head == log_head() && kh->tseq <= kh->head &&
+			      kh->wpos > 0u &&
+			      WM_REAL_STAT(tp, &kst) != 0);
+		}
 	}
 
 	/* ---- rx_ext (TASKS #632 N2.6): an extended message longer than 48 bytes is recorded whole, flagged extended ---- */

@@ -224,7 +224,9 @@ return view.extend({
 
 	slotPanel: function(p, dl) {
 		const m = this.map || {}, s = (p.name === 'image1') ? 1 : 0, other = !p.running;
-		const writes = this.expert && (m.running === 0 || m.running === 1);   /* a RAM boot runs no slot: nothing to write from */
+		/* a RAM boot runs no slot: nothing to write from. A slot listed from the kernel's partitions (from_kernel: the boot
+		   loader's layout is not one this page knows, W1238) is shown for reading only: what starting or erasing it does is unknown */
+		const writes = this.expert && (m.running === 0 || m.running === 1) && !p.from_kernel;
 		const tags = [];
 		if (p.running) tags.push(E('span', { 'class': 'gfm-tag gpa-s-ok' }, [ _('runs now') ]));
 		if (p.committed) tags.push(E('span', { 'class': 'gfm-tag' }, [ _('starts at boot') ]));
@@ -233,6 +235,8 @@ return view.extend({
 		const kids = [ E('h3', {}, [ _('Firmware %s').format(p.name), E('span', { 'class': 'gfm-tags' }, tags) ]),
 			P(_('%s at %s').format(mib(p.size), '0x' + Number(p.offset).toString(16).toUpperCase()), 'gfm-sub'),
 			this.insp.part(s) ];
+		if (p.from_kernel)
+			kids.push(P(_('Read from the kernel\'s partition table: the boot loader uses a layout this page does not know, so it offers no changes here.'), 'gfm-sub'));
 		if (other && writes) {
 			const acts = [];
 			/* not while a copy or a layout change runs (W1034 F5: the panel is the one drawn before the job — a copy's target
@@ -256,12 +260,10 @@ return view.extend({
 	startThis: function(p) {
 		const self = this;
 		return new Promise(function(resolve) {
-			ui.showModal(_('Start %s from now on?').format(p.name), [
-				P(_('The module starts this firmware at every boot from now on. The running firmware stays in its slot.')),
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); resolve(); } }, [ _('Cancel') ]), ' ',
-					E('button', { 'class': 'btn cbi-button-action important', 'click': function() {
-						ui.hideModal();
+			gpon.dialog({ title: _('Start %s from now on?').format(p.name), onClose: function() { resolve(); },
+				body: P(_('The module starts this firmware at every boot from now on. The running firmware stays in its slot.')),
+				actions: [ { label: _('Cancel'), cancel: true }, { label: _('Start this one'), cls: 'cbi-button-action important', fn: function(d) {
+						d.close();
 						resolve(gpon.callSlotSwitch('switch').then(function(r) {
 							if (!r || r.ok === false) {
 								gpon.notify(false, _('The change was not made: %s').format((r && r.error) || _('unknown error')));
@@ -271,9 +273,7 @@ return view.extend({
 								return gpon.rebootDialog(_('Restart now?'), _('The module starts %s at the next boot.').format(p.name), 'partition');
 							});
 						}));
-					} }, [ _('Start this one') ])
-				])
-			]);
+					} } ] });
 		});
 	},
 
@@ -287,18 +287,15 @@ return view.extend({
 			}
 			const box = E('input', { 'type': 'checkbox', 'id': 'gfm-settings', 'checked': 'checked' });
 			return new Promise(function(resolve) {
-				ui.showModal(_('Copy the running firmware to %s?').format(p.name), [
-					P(_('Everything in %s is erased.').format(p.name)),
-					E('label', { 'class': 'gfm-row', 'for': 'gfm-settings' }, [ box, _('Include the current settings') ]),
-					P(_('The module keeps running this firmware; the copy is checked before it is marked valid. About two minutes.'), 'gfm-sub'),
-					E('div', { 'class': 'right' }, [
-						E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); resolve(); } }, [ _('Cancel') ]), ' ',
-						E('button', { 'class': 'btn cbi-button-negative important', 'click': function() {
-							ui.hideModal();
-							resolve(callCopyStart('copy', !!box.checked).then(function(s) { return self.started(s, _('Copying')); }));
-						} }, [ _('Erase and copy') ])
-					])
-				]);
+				gpon.dialog({ title: _('Copy the running firmware to %s?').format(p.name), onClose: function() { resolve(); },
+					body: [ P(_('Everything in %s is erased.').format(p.name)),
+						E('label', { 'class': 'gfm-row', 'for': 'gfm-settings' }, [ box, _('Include the current settings') ]),
+						P(_('The module keeps running this firmware; the copy is checked before it is marked valid. About two minutes.'), 'gfm-sub') ],
+					actions: [ { label: _('Cancel'), cancel: true }, { label: _('Erase and copy'), cls: 'cbi-button-negative important', fn: function(d) {
+						const keep = !!box.checked;
+						d.close();
+						resolve(callCopyStart('copy', keep).then(function(s) { return self.started(s, _('Copying')); }));
+					} } ] });
 			});
 		});
 	},
@@ -309,11 +306,11 @@ return view.extend({
 			const all = (name === 'all');
 			const base = (pl && pl.filename) ? pl.filename.replace(/\.tar$/, '') : 'falcon-sfp-flash';
 			const args = all ? [ 'flash_map', 'backup' ] : [ 'flash_map', 'backup', '--part', name ];
-			ui.showModal(_('Preparing the download'), [ E('p', { 'class': 'spinning' }, [ _('Reading the flash…') ]) ]);
+			const wait = gpon.dialog({ title: _('Preparing the download'), body: E('p', { 'class': 'spinning' }, [ _('Reading the flash…') ]) });
 			return fs.exec_direct(OMNG, args, 'blob').then(function(blob) {
 				const from = Math.max(0, blob.size - 65536);
 				return blob.slice(from - from % 512).arrayBuffer().then(function(ab) {
-					ui.hideModal();
+					wait.close();
 					if (!tarWhole(new Uint8Array(ab), blob.size)) {
 						gpon.notify(false, _('The download ended early, so the file is not a complete backup. Try again.'));
 						return;
@@ -321,7 +318,7 @@ return view.extend({
 					saveBlob(blob, all ? base + '.tar' : base + '-' + name + '.tar');
 				});
 			}).catch(function(e) {
-				ui.hideModal();
+				wait.close();
 				gpon.notify(false, _('The download failed: %s').format(e.message || e));
 			});
 		}).then(function() { return self.reload(); });
@@ -388,17 +385,13 @@ return view.extend({
 				? _('image0 gets smaller and the firmware in image1 is erased; copy a firmware into it afterwards. The settings are kept. The module restarts twice.')
 				: _('image1 gets smaller and its firmware is erased; copy a firmware into it afterwards. The module restarts once.');
 			return new Promise(function(resolve) {
-				ui.showModal(_('Change the slot sizes?'), [ P(text),
-					E('div', { 'class': 'right' }, [
-						E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); resolve(); } }, [ _('Cancel') ]), ' ',
-						E('button', { 'class': 'btn cbi-button-negative important', 'click': function() {
-							ui.hideModal();
-							resolve(callLayoutStart(a.boundary_kib, a.factory, a.single, 'layout').then(function(s) {
-								return self.started(s, _('Changing the slot sizes'));
-							}));
-						} }, [ _('Change and restart') ])
-					])
-				]);
+				gpon.dialog({ title: _('Change the slot sizes?'), body: P(text), onClose: function() { resolve(); },
+					actions: [ { label: _('Cancel'), cancel: true }, { label: _('Change and restart'), cls: 'cbi-button-negative important', fn: function(d) {
+						d.close();
+						resolve(callLayoutStart(a.boundary_kib, a.factory, a.single, 'layout').then(function(s) {
+							return self.started(s, _('Changing the slot sizes'));
+						}));
+					} } ] });
 			});
 		});
 	},

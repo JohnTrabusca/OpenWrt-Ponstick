@@ -31,8 +31,8 @@
 //     TASKS #521, and #632 N2.6's own log of omcid's — cannot break this reader; a line's trailing " [secret]" / " [masked]"
 //     markers are accepted, a "[before: …]" line under a changed message is passed over);
 //   omci_ngd's ngd.json (the MIB-reset counter of the cache key). (TASKS #672: vlan_injector's records — vi_bridge_port,
-//     vi_ds_split —, recipe.json and omcid.json's recipe cycle went with the recipe executor and vlan_injector; the `ours`
-//     section and the key's spawns / recipe_mtime stay, neutral: STATUS_SCHEMA §2 rule 4.);
+//     vi_ds_split —, recipe.json and omcid.json's recipe cycle went with the recipe executor and vlan_injector, and the key's
+//     md / spawns / recipe_mtime — null since — with them, W1224);
 //   omcid's Service Map, /var/run/omci-ng/service_map.json (STATUS_SCHEMA §39; W986): its overlay's LOCAL instances are the MEs
 //     the MODULE made (origin `ours`; the key's `ours` part) — local_mes(), its one reader here.
 // Values are NOT blanked (user, 2026-10-01: "nothing needs to be blanked because it's the own user that will see the mib data";
@@ -266,12 +266,12 @@ function value_of(a, raw) {
 // NOT in the key: the dump is a snapshot, dated
 // ================================================================================================================
 // TASKS #632 N1.2: the key from omcid's API — the generation pair names one MIB state (DESIGN_N1 §2.1: gen moves at every build,
-// seq at every operation that may store); the text keeps its two later fields — recipe.json's mtime and our records until
-// TASKS #672 deleted both: 'x' and md5('|') now, so a key of an older build compares by shape; omci_ngd's counters are kept in `parts` as
-// before (gen covers its MIB resets). The MIB-quiet window (W760) is omcid's own clock now: quiet_ms < 15 s = settling,
+// seq at every operation that may store); the text keeps its two later fields — recipe.json's mtime (TASKS #672 deleted it: the
+// literal 'x' holds its place, so the text keeps its shape) and the md5 of the module's own MEs; omci_ngd's MIB-reset counter is
+// kept in `parts` as before (gen covers its MIB resets). The MIB-quiet window (W760) is omcid's own clock now: quiet_ms < 15 s = settling,
 // whichever reset it was (the OLT's, the CLI's, a re-registration's, omcid's start build).
 function key_api_text(parts) {
-	return sprintf('g%d.%d:%s:%s', parts.gen, parts.seq, parts.recipe_mtime ?? 'x', substr(parts.ours ?? '', 0, 8));
+	return sprintf('g%d.%d:x:%s', parts.gen, parts.seq, substr(parts.ours ?? '', 0, 8));
 }
 // W986: the MEs the MODULE made — the LOCAL instances of omcid's overlay (the Service Map's overlay[] entries with op "local":
 // the placement compile's own MEs, in the hidden 0xF000-0xF0FF range, never uploaded to the OLT; STATUS_SCHEMA §39). The ONE
@@ -296,8 +296,7 @@ function key_api(opts, ctx, st) {
 		return { error: 'omcid\'s MIB was reset moments ago: not read until it has been quiet for 15 s', settling: true,
 			settle_ms: ctx.settle_ms, ctx, api: true };
 	}
-	let parts = { mib_sync: st.data_sync, md: null, resets: ns ? ns.resets : null, spawns: null,
-		recipe_mtime: null, ours: digest.md5(ours), gen: st.gen, seq: st.seq };
+	let parts = { mib_sync: st.data_sync, resets: ns ? ns.resets : null, ours: digest.md5(ours), gen: st.gen, seq: st.seq };
 	return { key: key_api_text(parts), parts, ctx, api: true, local };
 }
 

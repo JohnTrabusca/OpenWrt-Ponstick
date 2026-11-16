@@ -112,6 +112,8 @@ void sfp_checksums(u8 *buf96, int minor);
 #define SFP_CC_EXT  2u
 #define SFP_CC_DMI  4u
 u32 sfp_cc_bad(const u8 *buf96, int minor);
+/* Repair the same checksums before an image is served; old receives the original bytes [63, 95] when non-NULL. */
+u32 sfp_cc_fix(u8 *buf96, int minor, u8 old[2]);
 
 /* D8 / S2: has the driver region been LOADED (by `-d yes`)? The driver zeroes it at insmod; `-s` never writes
  * A0[0..19] or A2[0..94], and the daemon's own A2 writes are all >= 96. These are the BYTE halves of the test; the
@@ -249,8 +251,7 @@ u8 sfp_br_lane_value(int lane_mode, u8 factory);
 u8 sfp_br_want(int src, u8 ovr, int lane, const u8 *base);
 const char *sfp_br_why(int src, int lane_mode); /* log text: "for the 2.5G host lane" / "back to the factory value" / … */
 const char *sfp_br_src_text(int src);          /* "lane" / "factory" / "override" — the status `source` */
-/* Put value into a0[12] (a0 >= 64 bytes). Nothing when a0[12] already holds it (an image whose CC_BASE is wrong, the
- * built-in default's 0, stays as it is). Otherwise a0[12] = value and CC_BASE: base[63] when a0[0..62] now equal base[0..62]
+/* Put value into a0[12] (a0 >= 64 bytes). Nothing when a0[12] already holds it. Otherwise a0[12] = value and CC_BASE: base[63] when a0[0..62] now equal base[0..62]
  * (back to the stored bytes exactly), else sum(a0[0..62]). base = A0[0..63] as stored. Returns whether a0 changed. */
 bool sfp_br_put(u8 *a0, u8 value, const u8 *base);
 /* The A0 image a SAVE stores, from the live one (img >= 64 bytes): when img[12] differs from the stored base[12], byte 12

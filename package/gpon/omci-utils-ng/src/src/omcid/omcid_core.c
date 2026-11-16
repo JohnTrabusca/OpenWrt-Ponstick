@@ -27,6 +27,7 @@
 #include "omcid_alarm.h"   /* omcid_notify_enabled: ctx+1872 is the alarm group's switch (AVCs read it too) */
 #include "omcid_ubusapi.h" /* TASKS #632 N1.0: bump site B1 + the frame's events (omcid_api_frame_done) */
 #include "omci_wire.h"     /* TASKS #632 N2.4: omio_injection_tci, the injection ids' one definition */
+#include "omcid_asked.h"   /* W1158: an OLT retransmission counted in the ledger */
 #include "base/base.h"
 #include <string.h>
 
@@ -197,6 +198,8 @@ int omcid_core_handle(struct omci_ctx *ctx, struct mib *mib, const u8 *frame, u3
 	 * (stock2 service_retransmission 0x409dc8, before the dispatch @0x40a074; omcid.h) */
 	if (omcid_retx_lookup(frame, len, &again, &again_len)) {
 		int t;
+		if (mib && mib->origin == OMCID_ORIGIN_OLT)
+			omcid_asked_retx((u16)((u32)frame[0] << 8 | frame[1]));   /* W1158: the OLT asked the same again (omcid_asked.h) */
 		if (log)
 			log("OMCI - retransmit tid 0x%04x", (int)((u32)frame[0] << 8 | frame[1]));
 		t = core_send(ctx, mib, frame, tx, again, again_len);

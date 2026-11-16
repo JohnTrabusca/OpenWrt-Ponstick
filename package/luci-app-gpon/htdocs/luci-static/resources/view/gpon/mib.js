@@ -321,11 +321,11 @@ return view.extend({
 						return gpon.notify(false, _('The MIB could not be exported: %s').format((x && (x.detail || x.error)) || _('no answer')));
 					const name = 'mib%s.%s'.format(share ? '_for_sharing' : '', format === 'text' ? 'txt' : 'json');
 					gpon.saveFile(name, x.doc, format === 'text' ? 'text/plain' : 'application/json');
-					ui.hideModal();
+					dlg.close();
 				});
 			};
 		};
-		ui.showModal(_('Export the MIB'), [
+		const dlg = gpon.dialog({ title: _('Export the MIB'), actions: [ { label: _('Close'), cancel: true } ], body: [
 			E('div', { 'class': 'pmv-exp' }, [
 				E('div', { 'class': 'share' }, [ E('b', {}, [ _('For sharing — post this one') ]),
 					E('p', {}, [ _('Passwords, the LOID, serial numbers, MAC and IP addresses and the identities of both ends are masked. The OLT provisioning stays readable.') ]),
@@ -335,9 +335,7 @@ return view.extend({
 					E('p', {}, [ _('Every value as omcid holds it, credentials included: not for sharing.') ]),
 					E('div', { 'class': 'pmv-actions' }, [ E('button', { 'class': 'btn cbi-button-neutral', 'click': ui.createHandlerFn(self, dl(false, 'json')) }, [ 'JSON' ]),
 						E('button', { 'class': 'btn cbi-button-neutral', 'click': ui.createHandlerFn(self, dl(false, 'text')) }, [ _('Text') ]) ]) ])
-			]),
-			E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
-		]);
+			]) ] });
 	},
 
 	/* polling: 3 s while a reading runs or the document is stale, else 30 s; nothing while the tab is hidden */
@@ -349,8 +347,11 @@ return view.extend({
 
 	tick: function() {
 		const self = this;
-		if (document.visibilityState === 'hidden' || !document.body.contains(this.root))
-			return this.schedule(document.body.contains(this.root) ? 5000 : 3600000);
+		/* a view no longer in the page (an SPA theme showed another one) stops: re-arming kept it and its MIB document alive */
+		if (!document.body.contains(this.root))
+			return (this.timer = null);
+		if (document.visibilityState === 'hidden')
+			return this.schedule(5000);
 		return L.resolveDefault(callMib(false, 'json', (self.doc && self.docKey) || undefined), { error: 'rpc' }).then(function(r) {
 			const was = JSON.stringify([ self.r && self.r.building, self.r && self.r.stale, self.r && self.r.error ]);
 			const changed = self.take(r);
@@ -376,7 +377,7 @@ return view.extend({
 		]);
 		if (!this.expert) L.dom.content(note, gpon.expertNote());
 		this.renderAll();
-		window.addEventListener('hashchange', L.bind(this.fromHash, this));
+		ppt.on(window, 'hashchange', L.bind(this.fromHash, this), { node: this.root });
 		window.setTimeout(L.bind(this.fromHash, this), 0);
 		this.schedule((this.r.building || this.r.stale || !this.doc) ? 2000 : 30000);
 		return page;

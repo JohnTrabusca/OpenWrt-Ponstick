@@ -17,12 +17,15 @@
  *   expand(env, slot)          -> { ok, text, tokens: [ { t, o } ] }   the bootargs U-Boot builds running boot_image<slot>
  *                                 (o = the script that produced the token: flashargs · addip · addmtdparts0/1 · addmisc · env:<var>)
  *   validate(old, new, facts)  -> [ { level: error|danger|caution|info, code, arg } ]   (codes: co_uboot.h)
- *   fitSize(env, facts)        -> the smallest multiple of 64 KiB >= every valid, bootable slot's uImage, as U-Boot's hex (no 0x)
+ *   fitSize(env, facts)        -> the smallest multiple of 64 KiB >= every valid, bootable slot's uImage, as U-Boot's hex in the
+ *                                 env's own form (0x-prefixed when its max_kernel_size is, bare otherwise — W1186)
+ *   parseHex(s)                -> the number U-Boot reads from max_kernel_size / ram_addr, or null (co_uboot.h cu_uboot_hex)
  *   bootSlot(env)              -> 0 | 1 | null   what select_image picks (ignoring the one-shot RAM magic)
  *   parseSf(v, slot)           (W729/W735) a kernelN_from_sf's template: { t: -1 | 0 bare (stock) | 1 with an arg, arg }
  *   setOption(draft, key, on, arg) / optionOn(draft, key)   the page's switches (the MANAGED tokens, co_uboot.h)
- *   facts = { slots: [ { present, ok, size, kernel, kind: ours|stock|empty|bad } ×2 ], identical: bool|null,
- *             luci: { mib_file, omci_iop_mask } }   — config_onu uboot_state computes them from the partitions, never the page
+ *   facts = { slots: [ { present, ok, size, kernel, kind: ours|stock|empty|bad } ×2 ], identical: bool|null }
+ *             — config_onu uboot_state computes them from the partitions, never the page (W1189 §2 G5: the UCI facts `luci`
+ *             went with the override findings; a set mib_file / omci_iop_mask is the info finding unused_variable:NAME)
  * ⚠ LIMITATIONS: expand() interprets only the subset U-Boot's boot chain uses (`run`, `;`, `&&`, `setenv`, ${var}); any other
  *   command (sf, bootm, if/test, gpio) is skipped, so a custom script using `if` is expanded as if every branch ran. Lengths
  *   are UTF-8 bytes (as U-Boot counts). The page's env holds no secret value: ethaddr is a same-length placeholder.
@@ -253,10 +256,15 @@ function expand(env, slot) {
 	return { ok: true, text: text, tokens: tokens };
 }
 
-function parseHex(s, prefix0x) {
+/* W1186: a hex argument as U-Boot 2011.12 reads it (`sf read`'s size/address: simple_strtoul(arg, &end, 16) over the whole
+ * word, co_uboot.h cu_uboot_hex): an optional "0x" — lowercase x, only before a hex digit — then hex digits of either case;
+ * "0X…", "0x", any other byte = U-Boot refuses; above 0xFFFFFFFF its 32-bit result wraps (another number) = null too */
+function parseHex(s) {
 	if (typeof s !== 'string') return null;
-	if (prefix0x && /^0[xX]/.test(s)) s = s.slice(2);
-	return (/^[0-9A-Fa-f]{1,8}$/).test(s) ? parseInt(s, 16) : null;
+	const m = /^(?:0x(?=[0-9A-Fa-f]))?([0-9A-Fa-f]+)$/.exec(s);
+	if (!m) return null;
+	const d = m[1].replace(/^0+(?=.)/, '');
+	return d.length <= 8 ? parseInt(d, 16) : null;
 }
 
 function slotFact(f, s) {
@@ -268,7 +276,6 @@ function validate(O, N, F) {
 	const add = function(level, code, arg) { out.push({ level: level, code: code, arg: arg == null ? '' : String(arg) }); };
 	const same = function(a, b) { return (present(a) ? a : null) === (present(b) ? b : null); };
 	F = F || {};
-	const luci = F.luci || {};
 
 	/* slots: validity, committed */
 	const vv = [ N.image0_is_valid, N.image1_is_valid ], vo = [ O.image0_is_valid, O.image1_is_valid ];
@@ -304,7 +311,7 @@ function validate(O, N, F) {
 			if (mks > sf.size) add('error', 'mks_big', s);
 			if (sf.kernel > maxk) maxk = sf.kernel;
 		});
-		const ram = parseHex(N.ram_addr, true);
+		const ram = parseHex(N.ram_addr);
 		if (ram != null && ram + mks > UB.VPE1_BASE) add('error', 'mks_vpe1');
 		/* above (kernel + kernel/4) rounded up to 64 KiB: the bound past which sysupgrade resets it to kernel + 10 % (platform.sh check 6, #534) */
 		if (maxk && mks > slowBound(maxk)) add('info', 'mks_slow');
@@ -415,7 +422,8 @@ function fitSize(env, F) {
 		if (env['image' + s + '_is_valid'] === '1' && sf.present && sf.ok && sf.kernel > maxk) maxk = sf.kernel;
 	});
 	if (!maxk) return null;
-	return (Math.ceil(maxk / 0x10000) * 0x10000).toString(16);
+	/* the env's own form (W1186): the value written keeps 0x when the one it replaces has it — U-Boot reads both */
+	return (/^0x/.test(env.max_kernel_size || '') ? '0x' : '') + (Math.ceil(maxk / 0x10000) * 0x10000).toString(16);
 }
 
 /* the page's switches: which MANAGED tokens each one owns, and where a new one goes */
@@ -518,8 +526,8 @@ const CATALOGUE = {
 	asc0: C('elsewhere', 'managed', 'config_onu init (into gpon.onu.asc) · config_onu reload (the console switch)'),
 	reboottry: C('elsewhere', 'managed', 'monitor · config_onu init (into /tmp/reboottrynum)'),
 	rebootcause: C('elsewhere', 'managed', 'monitor · config_onu init (into /tmp/rebootcause, then 0)'),
-	mib_file: C('firmware', 'firmware', 'omcid (beats gpon.onu.mib_file)'),
-	omci_iop_mask: C('firmware', 'firmware', 'omcid (beats gpon.onu.omci_iop_mask)'),
+	mib_file: C('firmware', 'firmware', 'nothing on this image (the option gpon.onu.mib_file instead)'),
+	omci_iop_mask: C('firmware', 'firmware', 'nothing on this image (the option gpon.onu.omci_iop_mask instead)'),
 	ploam_emergency_stop_state: C('firmware', 'firmware', 'config_onu boot moves it once into /etc/omci-ng/ploam_emergency_stop_state (-> onu gtccs, /etc/init.d/gpon) and removes it; omcid writes the file on O7, never this variable'),
 	olt_type: C('firmware', 'firmware', 'config_onu boot -> onu gpei (/etc/init.d/gpon), after /etc/omci-ng/olt_type (omcid writes the file, never this variable)'),
 	sgmii_mode: C('firmware', 'firmware', 'config_onu boot -> onu lanpcs (/etc/init.d/gpon) · sfp_i2c (A0h bit rate)'),

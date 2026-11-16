@@ -4,7 +4,12 @@
  *
  * READS ONLY (TASKS #675): each call is one fresh context, as stock2's reads (DATA: @0x428a20 uci_alloc_context + uci_load). A
  * fresh context re-reads /etc/config/<pkg> and the saved delta under /tmp/.uci (libuci's default flags carry
- * UCI_FLAG_SAVED_DELTA), so a read sees the `uci` CLI's and LuCI's staged edits. stock2 also WROTE network.host / host6 here
+ * UCI_FLAG_SAVED_DELTA), so a read sees the `uci` CLI's staged edits (LuCI's are its rpcd session's, elsewhere).
+ * OMCID-FIX(one uci read per resolve) — W1230: inside a BATCH (omcid_glue_uci_batch_begin / _end: one configuration resolve —
+ * omcid_main.c's start, reload, --profile-export and profile_resolve) the calls share ONE context, so each package is loaded
+ * once and every value of the resolve comes from one moment of the files (until then the resolve's ~45 reads each loaded and
+ * parsed /etc/config/gpon again: 8.5 M of the 9.2 M instructions of `omcid --profile-export`'s resolve under
+ * port_scoping/scripts/icount.py, 2026-11-11). stock2 resolved nothing itself (omcid.sh read the options with the uci CLI). stock2 also WROTE network.host / host6 here
  * (uci_set + uci_save, an uncommitted delta netifd loads on `network reload`) and reverted the package at an ME's shutdown;
  * ours hands the OLT's addressing to netifd as a dynamic interface instead (ubus_glue.c, OMCID-FIX(ip host via netifd)). */
 #include <stdio.h>
@@ -27,6 +32,23 @@ static long put(char *out, uint32_t cap, uint32_t at, const char *s)
 	return (long)(at + n);
 }
 
+static struct uci_context *g_batch;      /* the batch's context (NULL until its first read) */
+static unsigned g_batch_depth;
+
+void omcid_glue_uci_batch_begin(void)
+{
+	g_batch_depth++;
+}
+
+void omcid_glue_uci_batch_end(void)
+{
+	if (!g_batch_depth || --g_batch_depth)
+		return;
+	if (g_batch)
+		uci_free_context(g_batch);
+	g_batch = NULL;
+}
+
 long omcid_glue_uci_get(const char *path, char *out, uint32_t cap)
 {
 	struct uci_context *c;
@@ -39,7 +61,9 @@ long omcid_glue_uci_get(const char *path, char *out, uint32_t cap)
 	if (strlen(path) >= sizeof buf)
 		return -1;
 	strcpy(buf, path);   /* uci_lookup_ptr writes into its string */
-	c = uci_alloc_context();
+	if (g_batch_depth && !g_batch)
+		g_batch = uci_alloc_context();
+	c = g_batch_depth ? g_batch : uci_alloc_context();
 	if (!c)
 		return -1;
 	if (uci_lookup_ptr(c, &p, buf, true) == UCI_OK && (p.flags & UCI_LOOKUP_COMPLETE)) {
@@ -59,7 +83,8 @@ long omcid_glue_uci_get(const char *path, char *out, uint32_t cap)
 			n = put(out, cap, 0, p.s->type);
 		}
 	}
-	uci_free_context(c);
+	if (!g_batch_depth)
+		uci_free_context(c);
 	return n;
 }
 

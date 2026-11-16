@@ -12,12 +12,13 @@
 'require tools.pp_theme as ppt';
 'require tools.pp_pages as ppg';
 'require tools.pp_slots as pps';
+'require tools.gpon_uboot as ub';
 'require tools.pp_qos as ppq';
 
 /*
  * Status → Under the hood (TASKS #498 phase 3c; DESIGN_LIVE_PAGES_498.md §14.3, the packet-engine section from PE_INSIGHT_498.md §6).
  * A live look inside the stick, organised by COMPONENT: a hero with the big stick diagram (tools/gpon_svg.js stick; a click on a
- * block scrolls to its section), a sticky chip bar, and eleven sections — SoC & CPU · Packet engine · GPON · Optics · SFP host ·
+ * block scrolls to its section), a sticky chip bar, and eleven sections (each foldable, remembered per browser: ppg.folds) — SoC & CPU · Packet engine · GPON · Optics · SFP host ·
  * Traffic · QoS · Flash · Memory · Software · Identity. Each section: tiles (value + health word + sparkline; a click opens the
  * metric in Realtime), one visual, a static details table and "Open in Realtime" for its metrics. A number this device cannot
  * give has no tile at all (#531, user 2026-10-03: the "not measurable on this device" tiles brought no insight).
@@ -1046,13 +1047,16 @@ return view.extend({
 		];
 		const windows = [];
 		[ 0, 1 ].forEach(function(s) {
+			/* the slot view (st.slots) has the name and build time; config_onu's verdict (ok / kernel / kind / reason) is in
+			   health.slots only — one bootability rule (W909). Reading ok / kernel from the view drew every slot "not bootable"
+			   with no read window (W1236 k2, found in Wacke's patch). */
 			const f = st.slots.filter(function(x) { return x.slot === s; })[0] || {};
-			const k = (hs.filter(function(x) { return x.slot === s; })[0] || hs[s] || {}).kind;
-			parts[2 + s].sub2 = f.present ? gpon.slotKindText(k) : _('not found');
-			parts[2 + s].status = (env['image' + s + '_is_valid'] === '1') ? (f.ok ? 'ok' : 'err') : 'off';
-			if (mks !== null && f.present && f.ok)
-				windows.push({ part: 'image' + s, offs: offs[s], size: mks, kernel: f.kernel || 0,
-					label: ((f.kernel || 0) > mks ? _('image%d: U-Boot reads %s, the kernel is %s — cut') : _('image%d: U-Boot reads %s, the kernel is %s')).format(s, mib(mks), mib(f.kernel || 0)) });
+			const v = hs.filter(function(x) { return x.slot === s; })[0] || hs[s] || {};
+			parts[2 + s].sub2 = f.present ? gpon.slotKindText(v.kind) : _('not found');
+			parts[2 + s].status = (env['image' + s + '_is_valid'] === '1') ? (v.ok ? 'ok' : 'err') : 'off';
+			if (mks !== null && f.present && v.ok)
+				windows.push({ part: 'image' + s, offs: offs[s], size: mks, kernel: v.kernel || 0,
+					label: ((v.kernel || 0) > mks ? _('image%d: U-Boot reads %s, the kernel is %s — cut') : _('image%d: U-Boot reads %s, the kernel is %s')).format(s, mib(mks), mib(v.kernel || 0)) });
 		});
 		const spec = { kind: 'flash', title: _('The flash and U-Boot\'s kernel read window'), desc: _('The 16 MiB flash: boot loader, environment, two firmware images; under each image the part U-Boot reads.'),
 			total: 0x1000000, parts: parts, windows: windows };
@@ -1061,13 +1065,13 @@ return view.extend({
 		const self = this;
 		const cards = [ 0, 1 ].map(function(s) {
 			const f = st.slots.filter(function(x) { return x.slot === s; })[0] || {};
-			const k = (hs.filter(function(x) { return x.slot === s; })[0] || hs[s] || {}).kind;
+			const v = hs.filter(function(x) { return x.slot === s; })[0] || hs[s] || {};   /* the verdict: see above */
 			const tags = [];
 			if (st.running_slot === s) tags.push(tag(_('running'), 'ok'));
 			if (String(env.committed_image) === String(s)) tags.push(tag(_('boots next')));
 			tags.push(env['image' + s + '_is_valid'] === '1' ? tag(_('marked valid')) : tag(_('marked invalid'), 'warn'));
 			return E('div', { 'class': 'pph-slot' }, [ E('h4', {}, [ 'image' + s ].concat(tags)), ppg.kv([
-				[ _('Holds'), f.present ? gpon.slotKindText(k) : _('not found') ],
+				[ _('Holds'), f.present ? gpon.slotKindText(v.kind) : _('not found') ],
 				[ _('Image name'), f.name || null ],
 				[ _('Built'), typeof f.time === 'number' ? new Date(f.time * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : null ],
 				[ _('Kernel'), f.kernel ? mib(f.kernel) : null ],
@@ -1144,7 +1148,8 @@ return view.extend({
 	/* the top programs by resident memory (luci.gpon proc_top): every PROC_MS, only while the section is on screen and the tab visible */
 	procTick: function() {
 		const self = this;
-		if (!this.procSeen || document.hidden || !this.root.isConnected || this.procBusy || Date.now() - this.procAt < PROC_MS - 500)
+		if (!this.procSeen || (this.folds && this.folds.isFolded('memory')) || document.hidden || !this.root.isConnected || this.procBusy ||
+		    Date.now() - this.procAt < PROC_MS - 500)
 			return;
 		this.procBusy = true;
 		this.procAt = Date.now();
@@ -1221,7 +1226,7 @@ return view.extend({
 		const dev = rel.PETERPON_DEVIATIONS, fix = rel.PETERPON_FIXES;
 		dom.content(this.swKv, ppg.kv([
 			[ 'Peter-Pon', rel.PETERPON_REVISION ? rel.PETERPON_REVISION + (rel.PETERPON_BUILD_DATE ? ' · ' + rel.PETERPON_BUILD_DATE : '') : null ],
-			[ 'OpenWrt', osr.DISTRIB_DESCRIPTION || osr.DISTRIB_RELEASE || null ],
+			[ 'OpenWrt', [ osr.DISTRIB_ID, osr.DISTRIB_RELEASE, osr.DISTRIB_REVISION ].filter(function(x) { return x; }).join(' ') || osr.DISTRIB_DESCRIPTION || null ],   /* #742: the DESCRIPTION names Peter-Pon */
 			[ _('Kernel'), inv.kernel || sw.kernel || null ],
 			[ _('GPON drivers'), _('our port of the 7.5.1 drivers') + ((dev || fix) ? ' · ' + _('%s deviations and %s fixes, each written down with its reason.').format(dev || '?', fix || '?') : '') ],
 			[ _('Vendor base'), st.iop_version || null, _('The MIB templates, configuration defaults and packet-engine firmware this image takes from Wacke Cao\'s firmware (基于新版固件修改, beta 2026.08.14). omcid and the GPON tools are this firmware\'s own.') ],
@@ -1318,18 +1323,21 @@ return view.extend({
 		if (document.hidden || !this.root.isConnected)
 			return Promise.resolve();
 		const slowDue = !(this.refreshN++ % 4);       /* every 4th refresh = 60 s, and the first */
-		return Promise.all([ L.resolveDefault(callEvents(slowDue), null), ppg.readJson(SFP_JSON) ]).then(function(q) {
+		const sfpOff = this.folds && this.folds.isFolded('sfp');
+		return Promise.all([ L.resolveDefault(callEvents(slowDue), null), sfpOff ? Promise.resolve(null) : ppg.readJson(SFP_JSON) ]).then(function(q) {
 			const ev = q[0] || {};
 			const r = [ parseDoc(ev.events), q[1], slowDue ? parseDoc(ev.slow) : null ];
 			self.events = (r[0] && r[0].schema === 'omci-ng/1' && r[0].ngd_events) ? r[0] : false;
-			self.sfp = (r[1] && r[1].schema === 'omci-ng/1' && r[1].sfp_i2c) ? r[1] : false;
+			if (!sfpOff)
+				self.sfp = (r[1] && r[1].schema === 'omci-ng/1' && r[1].sfp_i2c) ? r[1] : false;
 			if (slowDue) {
 				self.shState = (r[2] && r[2].schema === 'omci-ng/1' && r[2].live_slow) ? (r[2].live_slow.shaper_state || null) : null;
 				self.tcg = (r[2] && r[2].schema === 'omci-ng/1' && r[2].live_slow) ? (r[2].live_slow.tcont_grant || null) : null;
 				self.paintShapers();
 				if (self.model)
 					self.paintModel();
-				L.resolveDefault(callMacTable(), null).then(function(t) { self.macs = t; self.paintMacs(); });
+				if (!(self.folds && self.folds.isFolded('traffic')))
+					L.resolveDefault(callMacTable(), null).then(function(t) { self.macs = t; self.paintMacs(); });
 			}
 			self.paintEvents();
 			self.paintOptKv();
@@ -1400,6 +1408,14 @@ return view.extend({
 			E('div', { 'class': 'pph-stick' }, [ this.stick.node, E('p', { 'class': 'pph-hint' }, [ _('Click a part of the module to jump to its section.') ]) ]),
 			this.bar.node
 		].concat(secs));
+		/* the reader folds the sections he does not follow (remembered per browser); a folded section's own reads stop — the
+		 * process list (Memory), the learned addresses (Traffic), sfp_i2c.json (SFP host) — and run again when it is shown */
+		this.folds = ppg.folds('hood.folded', this.bar, secs);
+		this.folds.onChange(function(id, f) {
+			if (f) return;
+			if (id === 'memory') { self.procAt = 0; self.procTick(); }
+			else if (id === 'traffic' || id === 'sfp') { self.refreshN = 0; self.refresh(); }
+		});
 		/* one subscriber for the page-level pieces (the tiles, gauges and charts subscribe themselves: still ONE request per tick) */
 		this.P.subscribe(ppm.ids(), function(P, ev) {
 			if (ev.type === 'data' || ev.type === 'inventory') {
@@ -1435,7 +1451,7 @@ return view.extend({
 		else
 			this.procSeen = true;
 		this.procTimer = window.setInterval(function() { self.procTick(); }, 1000);
-		document.addEventListener('visibilitychange', function() { if (!document.hidden) self.refresh(); });
+		ppt.on(document, 'visibilitychange', function() { if (!document.hidden) self.refresh(); }, { node: this.root });
 		return this.root;
 	},
 

@@ -653,23 +653,276 @@ int ag_events(int argc, char **argv)
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- trace */
+/* TASKS #739 item 2 (W1162): the RAW bytes of CHOSEN messages. A selection = the start (--since SEQ / --last N / --from-ms T) and
+ * the filters, all of which must hold: --to-ms T (before this moment), --seq A[-B] (record numbers A..B), --class N[,N…] (the
+ * header's ME class), --action A[,A…] (the message type's action: a number or a name, `get`, `mib_upload_next`; a request and its
+ * answer share it), --dir up|down. --last N = the newest N records THAT MATCH. --raw = each record's bytes and header only (no
+ * decode); --summary = counts over the selection instead of records (by direction, class, action and result; the OLT's MIB
+ * resets, uploads and writes, the module's refusals): a trial's before / after reads it (agent.uc olt_window).
+ * NOTHING IS MASKED HERE (the user, 2026-11-07: the API is the owner's full access, credentials included — masking belongs to the
+ * logger's report, by the owner's choice): hex / before are the recorded bytes, secret / secret_mask only SAY which bytes are a
+ * credential. The recording keeps credentials in clear since W815 (D38); this verb never calls trc_mask. */
+#define TF_MAX 32u
+struct tfilt {
+	bool to_set, seq_set, raw, summary;
+	u64 to_ms;
+	u32 seq_lo, seq_hi;
+	u32 ncls, cls[TF_MAX];
+	u32 acts;                 /* bit per action 0..31; 0 = any */
+	int dir;                  /* -1 any, 0 down, 1 up (trace_dec: OMIO_DIR_DOWN 0) */
+};
+
+/* an action's name as --action takes it: the decoder's name in lower case, spaces as '_' ("MIB upload next" -> mib_upload_next) */
+static bool action_named(const char *w, u32 *out)
+{
+	for (u32 a = 0; a < 32u; a++) {
+		const char *n = trc_type_name(a);
+		if (!n) continue;
+		u32 i = 0;
+		for (; n[i] && w[i]; i++) {
+			char c = n[i] == ' ' ? '_' : (n[i] >= 'A' && n[i] <= 'Z') ? (char)(n[i] - 'A' + 'a') : n[i];
+			if (c != w[i]) break;
+		}
+		if (!n[i] && !w[i]) { *out = a; return true; }
+	}
+	return false;
+}
+
+/* the comma list s: false = a word that is no number <= max (nor, names: an action's name); *bad = it */
+static bool list_words(const char *s, bool names, u32 max, u32 *vals, u32 cap, u32 *n, char *bad, u32 bcap)
+{
+	char w[40];
+	*n = 0;
+	for (const char *p = s;;) {
+		const char *e = strchr(p, ',');
+		size_t l = e ? (size_t)(e - p) : strlen(p);
+		if (!l || l >= sizeof w || *n >= cap) { strlcpy(bad, l ? p : "(empty)", bcap); return false; }
+		memcpy(w, p, l);
+		w[l] = 0;
+		u32 v;
+		if (parse_u32_full(w, 10, &v) == 0 && v <= max) vals[(*n)++] = v;
+		else if (names && action_named(w, &v)) vals[(*n)++] = v;
+		else { strlcpy(bad, w, bcap); return false; }
+		if (!e) return true;
+		p = e + 1;
+	}
+}
+
+/* the filters' words (ag_trace reads them: one place per verb's options, agent_ref_check.py clause O) */
+struct twords { const char *to, *seq, *cls, *act, *dir; bool raw, summary; };
+
+/* the filters from the words: 0, or the usage refusal's rc (printed) */
+static int tfilt_of(const struct twords *w, bool json, struct tfilt *f)
+{
+	memset(f, 0, sizeof *f);
+	f->dir = -1;
+	f->raw = w->raw;
+	f->summary = w->summary;
+	if (f->raw && f->summary) return ag_fail(AG_USAGE, json, "usage", "trace: --raw and --summary are two outputs (take one)");
+	char bad[48];
+	const char *s;
+	if ((s = w->to)) {
+		if (parse_u64_full(s, 10, &f->to_ms))
+			return ag_fail(AG_USAGE, json, "usage", "--to-ms takes a moment of this boot in ms (the t_ms of events), not %s", s);
+		f->to_set = true;
+	}
+	if ((s = w->seq)) {
+		const char *d = strchr(s, '-');
+		char a[16], b[16];
+		bool ok = false;
+		if (!d) {
+			ok = strlen(s) < sizeof a && parse_u32_full(s, 10, &f->seq_lo) == 0;
+			f->seq_hi = f->seq_lo;
+		} else if ((size_t)(d - s) < sizeof a && strlen(d + 1) < sizeof b) {
+			memcpy(a, s, (size_t)(d - s));
+			a[d - s] = 0;
+			strlcpy(b, d + 1, sizeof b);
+			ok = parse_u32_full(a, 10, &f->seq_lo) == 0 && parse_u32_full(b, 10, &f->seq_hi) == 0 && f->seq_lo <= f->seq_hi;
+		}
+		if (!ok) return ag_fail(AG_USAGE, json, "usage", "--seq takes a record number N or a range A-B (A <= B), not %s", s);
+		f->seq_set = true;
+	}
+	if ((s = w->cls) && !list_words(s, false, 65535u, f->cls, TF_MAX, &f->ncls, bad, sizeof bad))
+		return ag_fail(AG_USAGE, json, "usage", "--class takes ME class numbers 0-65535, comma separated (at most %u): not %s",
+			       TF_MAX, bad);
+	if ((s = w->act)) {
+		u32 v[TF_MAX], n = 0;
+		if (!list_words(s, true, 31u, v, TF_MAX, &n, bad, sizeof bad))
+			return ag_fail(AG_USAGE, json, "usage", "--action takes action numbers 0-31 or names (get, set, create, delete, "
+				       "mib_reset, mib_upload, mib_upload_next, get_next, set_table, test, reboot, ...), comma separated: not %s",
+				       bad);
+		for (u32 i = 0; i < n; i++) f->acts |= 1u << v[i];
+	}
+	if ((s = w->dir)) {
+		if (str_eq(s, "down")) f->dir = 0;
+		else if (str_eq(s, "up")) f->dir = 1;
+		else return ag_fail(AG_USAGE, json, "usage", "--dir takes up (module -> OLT) or down (OLT -> module), not %s", s);
+	}
+	return 0;
+}
+
+static bool tfiltered(const struct tfilt *f)
+{
+	return f->to_set || f->seq_set || f->ncls || f->acts || f->dir >= 0;
+}
+
+/* does record r pass the filters (the start is trc_select's / --from-ms's) */
+static bool tmatch(const struct tfilt *f, const struct trc_rec *r)
+{
+	if (f->to_set && rec_t(r) >= f->to_ms) return false;
+	if (f->seq_set && (r->seq < f->seq_lo || r->seq > f->seq_hi)) return false;
+	if (f->dir >= 0 && (int)r->dir != f->dir) return false;
+	if (!f->ncls && !f->acts) return true;
+	if (r->len < 8) return false;
+	if (f->acts && !(f->acts & (1u << (r->msg[2] & OMIO_MT_ACTION)))) return false;
+	if (f->ncls) {
+		u32 c = (u32)r->msg[4] << 8 | r->msg[5], i;
+		for (i = 0; i < f->ncls && f->cls[i] != c; i++) {}
+		if (i == f->ncls) return false;
+	}
+	return true;
+}
+
+/* an answer's result (the results_first actions), -1 when the message carries none */
+static int rec_result(const struct trc_rec *r)
+{
+	if (r->len < 8) return -1;
+	u32 mt = r->msg[2], action = mt & OMIO_MT_ACTION, ro = r->msg[3] == OMIO_DEV_EXT ? 10u : 8u;
+	if (!(mt & OMIO_MT_AK) || (mt & OMIO_MT_AR) || !results_first(action) || r->len <= ro) return -1;
+	return r->msg[ro] & 15;
+}
+
+/* --raw: one record's header and bytes, nothing decoded (hex = the message's bytes as recorded, len of them) */
+static void raw_json(strbuf *sb, const struct trc_rec *r)
+{
+	u32 n = r->len < r->n ? r->len : r->n;
+	const char *o = r->fmt == 3 ? olog_origin_name(r->origin) : NULL;
+	sb_printf(sb, "{\"seq\":%u,\"mono_ms\":%llu,\"dir\":\"%s\",\"origin\":", r->seq, (unsigned long long)rec_t(r),
+		  r->dir == 0 ? "down" : "up");
+	if (o) omng_json_str(sb, o); else sb_puts(sb, "null");
+	sb_printf(sb, ",\"len\":%u,\"sent\":%s,\"secret\":%s", r->len, (r->flags & OMIO_TRF_DROPPED) ? "false" : "true",
+		  r->secret ? "true" : "false");
+	if (r->len >= 8)
+		sb_printf(sb, ",\"tci\":%u,\"action\":%u,\"class\":%u,\"inst\":%u", (u32)r->msg[0] << 8 | r->msg[1],
+			  r->msg[2] & OMIO_MT_ACTION, (u32)r->msg[4] << 8 | r->msg[5], (u32)r->msg[6] << 8 | r->msg[7]);
+	sb_puts(sb, ",\"hex\":\"");
+	for (u32 i = 0; i < n; i++) sb_printf(sb, "%02x", r->msg[i]);
+	sb_putc(sb, '"');
+	if (r->bn) {
+		sb_puts(sb, ",\"before\":\"");
+		for (u32 i = 0; i < r->bn; i++) sb_printf(sb, "%02x", r->before[i]);
+		sb_putc(sb, '"');
+	}
+	sb_putc(sb, '}');
+}
+
+/* --summary: what the selection holds, counted */
+#define TS_ROWS 256u
+struct tsum_row { u8 dir, action; u16 cls; s16 result; u32 n; };
+struct tsum {
+	u32 records, olt_resets, olt_uploads, olt_writes, refused, answers;
+	u64 first_ms, last_ms;
+	u32 nrow;
+	bool cut;
+	struct tsum_row row[TS_ROWS];
+};
+static struct tsum g_sum;
+
+static void tsum_add(struct tsum *t, const struct trc_rec *r)
+{
+	u64 ms = rec_t(r);
+	if (!t->records++) t->first_ms = ms;
+	t->last_ms = ms;
+	if (r->len < 8) return;
+	u32 mt = r->msg[2], action = mt & OMIO_MT_ACTION, cls = (u32)r->msg[4] << 8 | r->msg[5];
+	bool down = r->dir == 0, req = (mt & OMIO_MT_AR) && !(mt & OMIO_MT_AK);
+	int res = rec_result(r);
+	if (down && req && action == 15) t->olt_resets++;
+	if (down && req && action == 13) t->olt_uploads++;
+	if (down && req && (action == 4 || action == 6 || action == 8 || action == 29)) t->olt_writes++;
+	if (res >= 0) { t->answers++; if (res) t->refused++; }
+	for (u32 i = 0; i < t->nrow; i++) {
+		struct tsum_row *w = &t->row[i];
+		if (w->dir == r->dir && w->action == action && w->cls == cls && w->result == res) { w->n++; return; }
+	}
+	if (t->nrow == TS_ROWS) { t->cut = true; return; }
+	t->row[t->nrow++] = (struct tsum_row){ r->dir, (u8)action, (u16)cls, (s16)res, 1 };
+}
+
+/* the most frequent first; ties by class, action, direction, result */
+static int tsum_cmp(const void *a, const void *b)
+{
+	const struct tsum_row *x = a, *y = b;
+	if (x->n != y->n) return x->n < y->n ? 1 : -1;
+	if (x->cls != y->cls) return x->cls < y->cls ? -1 : 1;
+	if (x->action != y->action) return x->action < y->action ? -1 : 1;
+	if (x->dir != y->dir) return x->dir < y->dir ? -1 : 1;
+	return x->result < y->result ? -1 : x->result > y->result;
+}
+
+static void tsum_json(strbuf *sb, const struct tsum *t)
+{
+	sb_printf(sb, ",\"summary\":{\"records\":%u,\"first_ms\":", t->records);
+	if (t->records) sb_printf(sb, "%llu", (unsigned long long)t->first_ms); else sb_puts(sb, "null");
+	sb_puts(sb, ",\"last_ms\":");
+	if (t->records) sb_printf(sb, "%llu", (unsigned long long)t->last_ms); else sb_puts(sb, "null");
+	sb_printf(sb, ",\"olt_mib_resets\":%u,\"olt_mib_uploads\":%u,\"olt_writes\":%u,\"answers\":%u,\"refused\":%u,\"cut\":%s,"
+		  "\"rows\":[", t->olt_resets, t->olt_uploads, t->olt_writes, t->answers, t->refused, t->cut ? "true" : "false");
+	for (u32 i = 0; i < t->nrow; i++) {
+		const struct tsum_row *w = &t->row[i];
+		const char *an = trc_type_name(w->action), *cn = trc_class_name(w->cls);
+		sb_printf(sb, "%s{\"dir\":\"%s\",\"class\":%u,\"class_name\":", i ? "," : "", w->dir == 0 ? "down" : "up", w->cls);
+		if (cn) omng_json_str(sb, cn); else sb_puts(sb, "null");
+		sb_printf(sb, ",\"action\":%u,\"action_name\":", w->action);
+		if (an) omng_json_str(sb, an); else sb_puts(sb, "null");
+		sb_puts(sb, ",\"result\":");
+		if (w->result >= 0) sb_printf(sb, "%d", w->result); else sb_puts(sb, "null");
+		sb_printf(sb, ",\"n\":%u}", w->n);
+	}
+	sb_puts(sb, "]}");
+}
+
+static void tsum_text(strbuf *sb, const struct tsum *t)
+{
+	sb_printf(sb, "records %u; the OLT: %u MIB resets, %u MIB uploads, %u writes; the module's answers: %u, refused %u%s\n",
+		  t->records, t->olt_resets, t->olt_uploads, t->olt_writes, t->answers, t->refused,
+		  t->cut ? " (more kinds than listed)" : "");
+	for (u32 i = 0; i < t->nrow; i++) {
+		const struct tsum_row *w = &t->row[i];
+		const char *an = trc_type_name(w->action);
+		sb_printf(sb, "%6u %-4s class %u %s", w->n, w->dir == 0 ? "down" : "up", w->cls, an ? an : "?");
+		if (w->result >= 0) sb_printf(sb, " result %d", w->result);
+		sb_putc(sb, '\n');
+	}
+}
+
 int ag_trace(int argc, char **argv)
 {
 	struct ag_args pa;
 	int pr = ag_parse(argc, argv, &pa);
 	if (pr) return pr;
-	bool json = pa.json, since_set = ag_flag(&pa, "--since"), from_set = ag_flag(&pa, "--from-ms");
+	bool json = pa.json, since_set = ag_flag(&pa, "--since"), from_set = ag_flag(&pa, "--from-ms"), last_set = ag_flag(&pa, "--last");
 	u32 since = ag_u32(&pa, "--since", 0), last = ag_u32(&pa, "--last", 0), wait = ag_u32(&pa, "--wait", 0);
 	u64 from_ms;
+	struct tfilt f;
 	if (pa.npos) return ag_fail(AG_USAGE, json, "usage", "trace: unknown argument %s", pa.pos[0]);
 	if (!from_ms_of(&pa, json, &from_ms, &pr)) return pr;
-	if (from_set && (since_set || ag_flag(&pa, "--last")))
+	struct twords tw = { ag_str(&pa, "--to-ms"), ag_str(&pa, "--seq"), ag_str(&pa, "--class"), ag_str(&pa, "--action"),
+			     ag_str(&pa, "--dir"), ag_flag(&pa, "--raw"), ag_flag(&pa, "--summary") };
+	if ((pr = tfilt_of(&tw, json, &f))) return pr;
+	if (from_set && (since_set || last_set))
 		return ag_fail(AG_USAGE, json, "usage", "trace: --from-ms takes the place of --since and --last (one start)");
-	if (!since_set && !last && !from_set) last = 50;
+	if (from_set && f.to_set && f.to_ms <= from_ms)
+		return ag_fail(AG_USAGE, json, "usage", "trace: --to-ms must be later than --from-ms");
+	/* the default start: the newest 50 — unless the selection bounds itself (a record range, an end moment) or counts (a
+	 * summary: every record the recording holds that matches) */
+	if (!since_set && !last_set && !from_set && !f.seq_set && !f.to_set && !f.summary) last = 50;
+	bool filtered = tfiltered(&f);
 	u64 deadline = mono_ms() + (u64)wait * 1000u;
 	struct rec_map m;
 	struct trc_src src;
 	struct trc_info inf;
+	u32 matches = 0;
 	int r;
 	for (;;) {
 		r = rec_open(&m, &src, &inf);
@@ -678,7 +931,8 @@ int ag_trace(int argc, char **argv)
 				return ag_fail(AG_NOTHING, json, "no-recording", "no OMCI recording to read (%s): is omcid running, and is "
 					       "gpon.onu.omci_record on?", AG_OMCI_LOG);
 		} else {
-			trc_select(&src, since_set, since, from_set ? 0 : last);
+			/* --last counts MATCHES: the record numbers' own window only when nothing filters */
+			trc_select(&src, since_set, since, (from_set || filtered) ? 0 : last);
 			if (from_set) {                      /* the first record at or after the moment (the records are in time order) */
 				while (src.lo < src.hi) {
 					trc_get(&src, src.lo, &g_rec);
@@ -686,36 +940,62 @@ int ag_trace(int argc, char **argv)
 					src.lo++;
 				}
 			}
-			if (src.hi > src.lo || mono_ms() >= deadline) break;
+			matches = 0;
+			for (u32 i = src.lo; i < src.hi; i++) {
+				if (filtered) {
+					trc_get(&src, i, &g_rec);
+					if (!tmatch(&f, &g_rec)) continue;
+				}
+				matches++;
+			}
+			if (matches || mono_ms() >= deadline) break;
 			rec_close(&m);
 		}
 		mono_sleep_ms(500);
 	}
+	/* a filtered selection's --last N: the newest N matches (the older ones skipped) */
+	u32 skip = filtered && last && matches > last ? matches - last : 0;
 	static char ob[AG_REPLY_MAX + 128 * 1024];
 	strbuf sb;
 	sb_init(&sb, ob, sizeof ob);
 	u32 next = since, n = 0;
 	bool more = false;
+	if (f.summary) memset(&g_sum, 0, sizeof g_sum);
 	if (json) {
 		ag_json_head(&sb, true, "trace");
 		ag_json_clock(&sb);
-		sb_printf(&sb, ",\"recording\":{\"enabled\":%s,\"written\":%u,\"held\":%u},\"records\":[", inf.enabled ? "true" : "false",
-			  inf.head, inf.held);
+		sb_printf(&sb, ",\"recording\":{\"enabled\":%s,\"written\":%u,\"held\":%u}", inf.enabled ? "true" : "false", inf.head,
+			  inf.held);
+		if (!f.summary) sb_puts(&sb, ",\"records\":[");
 	}
 	for (u32 i = src.lo; i < src.hi; i++) {
 		/* THE REPLY IS BOUNDED (item 4): below AG_REPLY_MAX, then more true; the caller continues with --since next_seq */
-		if (sb.len > AG_REPLY_MAX - 8192u) { more = true; break; }
+		if (!f.summary && sb.len > AG_REPLY_MAX - 8192u) { more = true; break; }
 		trc_get(&src, i, &g_rec);
-		if (json) {
-			if (i > src.lo) sb_putc(&sb, ',');
-			sb_putc(&sb, '\n');
-			trc_json(&sb, &g_rec);
-			close_with_wall(&sb, rec_t(&g_rec));
-		} else trc_text(&sb, &g_rec);
 		if (g_rec.seq > next) next = g_rec.seq;
+		if (filtered && !tmatch(&f, &g_rec)) continue;
+		if (skip) { skip--; continue; }
+		if (f.summary) tsum_add(&g_sum, &g_rec);
+		else if (json) {
+			if (n) sb_putc(&sb, ',');
+			sb_putc(&sb, '\n');
+			if (f.raw) raw_json(&sb, &g_rec);
+			else trc_json(&sb, &g_rec);
+			close_with_wall(&sb, rec_t(&g_rec));
+		} else if (f.raw) trc_raw(&sb, &g_rec);
+		else trc_text(&sb, &g_rec);
 		n++;
 	}
 	rec_close(&m);
+	if (f.summary) {
+		qsort(g_sum.row, g_sum.nrow, sizeof g_sum.row[0], tsum_cmp);
+		if (json) {
+			tsum_json(&sb, &g_sum);
+			sb_printf(&sb, ",\"next_seq\":%u,\"more\":false,\"count\":%u}\n", next, n);
+		} else tsum_text(&sb, &g_sum);
+		if (!sb_ok(&sb)) return ag_fail(AG_REFUSED, json, "internal", "the summary does not fit the answer buffer");
+		return ag_out(&sb);
+	}
 	if (!sb_ok(&sb)) return ag_fail(AG_REFUSED, json, "internal", "the records do not fit the answer buffer");
 	if (json) sb_printf(&sb, "],\"next_seq\":%u,\"more\":%s,\"count\":%u}\n", next, more ? "true" : "false", n);
 	else sb_printf(&sb, "# next: omng agent trace --since %u%s%s\n", next, more ? " (more: the reply was full)" : "",
@@ -742,6 +1022,9 @@ static struct lv_col g_col[LV_COLS];
 static u32 g_ncol;
 static char g_colmem[LV_COLS][24 * 1024];
 
+/* telemetry's read (ag_live_newest): a failure returns its rc and prints nothing */
+static bool g_lv_quiet;
+
 /* one ubus call: the SLOW samples after slow_since. 0 and the ring's newest seq / held count, or the rc already printed */
 static int lv_call(u32 slow_since, bool json, u32 *slow_seq, struct jv *slow_doc)
 {
@@ -754,7 +1037,7 @@ static int lv_call(u32 slow_since, bool json, u32 *slow_seq, struct jv *slow_doc
 	long n = proc_capture_ex(av, NULL, PROC_NULL, g_ub, sizeof g_ub - 1, 20000, &st, &trunc);
 	g_ub[n > 0 ? n : 0] = 0;
 	if (n <= 0 || !WIFEXITED(st) || WEXITSTATUS(st) || trunc)
-		return ag_fail(AG_NOTHING, json, "no-sampler", "omci_ngd's live sampler did not answer (ubus %s): is omci_ngd running?",
+		return g_lv_quiet ? AG_NOTHING : ag_fail(AG_NOTHING, json, "no-sampler", "omci_ngd's live sampler did not answer (ubus %s): is omci_ngd running?",
 			       n <= 0 ? "gave nothing" : trunc ? "answered more than this reader holds" : "failed");
 	struct jv r = jv_at(g_ub, g_ub + n), docs, d;
 	struct jit it;
@@ -762,7 +1045,7 @@ static int lv_call(u32 slow_since, bool json, u32 *slow_seq, struct jv *slow_doc
 	slow_doc->p = NULL;
 	slow_doc->n = 0;
 	if (!jv_get(r, "docs", &docs) || !jit_start(docs, &it))
-		return ag_fail(AG_REFUSED, json, "internal", "omci_ngd's live answer has no documents");
+		return g_lv_quiet ? AG_REFUSED : ag_fail(AG_REFUSED, json, "internal", "omci_ngd's live answer has no documents");
 	while (jit_next(&it, NULL, &d)) {
 		if (!jv_str(d, g_doc, sizeof g_doc)) continue;
 		struct jv x = jv_at(g_doc, g_doc + strlen(g_doc)), tool;
@@ -843,6 +1126,29 @@ static void lv_take(struct jv doc, u32 after, u64 from_ms, const char *metrics, 
 				sb_putn(&c->v, x.p, x.n);
 			}
 	}
+}
+
+/* the newest minute sample (TASKS #739 item 7, telemetry): one call for the ring's newest seq, one for that sample */
+bool ag_live_newest(struct jv *doc, u32 *idx, u64 *t_ms)
+{
+	u32 seq = 0;
+	g_lv_quiet = true;
+	int r = lv_call(0xffffffffu, false, &seq, doc);
+	if (!r && seq) r = lv_call(seq - 1u, false, &seq, doc);
+	g_lv_quiet = false;
+	struct jv t, x;
+	struct jit it;
+	if (r || !seq || !doc->n || !jv_get(*doc, "live_slow.t", &t)) return false;
+	u32 nt = jv_count(t);
+	if (jv_get_s64(*doc, "live_slow.seq", -1) != (s64)seq || !nt) return false;
+	*idx = nt - 1u;
+	*t_ms = 0;
+	if (jit_start(t, &it))
+		for (u32 i = 0; jit_next(&it, NULL, &x); i++) {
+			s64 v;
+			if (i == nt - 1u && jv_s64(x, &v) && v >= 0) *t_ms = (u64)v;
+		}
+	return true;
 }
 
 int ag_live(int argc, char **argv)

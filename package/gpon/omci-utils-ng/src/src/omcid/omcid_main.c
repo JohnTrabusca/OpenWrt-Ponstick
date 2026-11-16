@@ -71,9 +71,11 @@
 #include "omcid_stats.h"             /* TASKS #632 N2.7: the OMCI counters document (ngd.json's `omci` until N2.7) */
 #include "omcid_svc.h"               /* TASKS #672: the Service Map, the local intent (W970 §2.1) */
 #include "omcid_tv.h"                /* W1150: the TV / multicast overview (tv.json, ubus `tv`) */
+#include "omcid_asked.h"             /* W1158: what the OLT asked and how it was answered (olt_asked.json, ubus `olt_asked`) */
 #include "omcid_untag.h"             /* W1090: the router-frame observer's exception bits, cleared at the exit */
 #include "omcid_persona.h"           /* TASKS #687: the persona the configured identity names */
 #include "omcid_library.h"           /* W1091: the persona library, read at every configuration load */
+#include "omcid_profile.h"           /* W1189: the profile in force (omcid_profile_set), its export, the library document */
 #include "base/base.h"
 #include "str/str.h"
 #include "io/io.h"
@@ -82,9 +84,12 @@
 #include "evloop/evloop.h"
 #include "slog/slog.h"
 #include "gpon/gpon.h"
+#include "json/json.h"                /* --check-profile: the template a profile document names */
+#include "../common/omng_draft.h"      /* W1230: profile_resolve's draft */
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
+#include <stdlib.h>                   /* the two transient buffers of the library document and the export (freed at once) */
 #include <fcntl.h>
 #include <unistd.h>
 #include <poll.h>
@@ -92,6 +97,7 @@
 #include <syslog.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
+#include <dirent.h>
 #include "omcid_logcap.h"   /* TASKS #636 (W824): the -l file's size bound */
 #include "../common/omng_line.h"   /* TASKS #688: the leaves' Dying_Gasp words */
 
@@ -183,17 +189,35 @@ static void section_render(const struct omcid_rb_ops *rb)
 static void doc_write(void)
 {
 	static char buf[16384];
+	static bool said_brief;
 	struct omcid_rbjson j;
 	const struct omcid_rb_ops *rb;
 	strbuf sb;
 	u64 now = mono_ms();
-	sb_init(&sb, buf, sizeof buf);
-	omng_env_open(&sb, "omcid", "omci-utils-ng omcid 1", (s32)getpid());
-	rb = omcid_rbjson_init(&j, &sb, true);
-	rb->table_open(rb->u, "omcid");
-	section_render(rb);
-	rb->table_close(rb->u);
-	omng_env_close(&sb, (u32)((now - g_t0_ms) / 1000u), (u32)(now / 1000u));
+	/* the buffer is the size every reader of the file takes (16 KiB: the monitor's STK_DOC_MAX, omng_line.h
+	 * OMNG_LINE_DOC_MAX, omci_ngd's NGD_OMCID_DOC_MAX). W1189: the library's devices are the library document's
+	 * (lib_doc_write below), so the member `persona` stays a few KiB whatever the library holds (omcid_test_profile.c
+	 * t_persona_profile_size).
+	 * What can still outgrow the file is the owner's rows (up to 128 entries of persona.changes[]) beside a full record: a
+	 * document that does not fit is written BRIEF — the rows counted (changes_more), not listed — and says so once */
+	for (u32 pass = 0; pass < 2; pass++) {
+		g_doc.brief = pass == 1;
+		sb_init(&sb, buf, sizeof buf);
+		omng_env_open(&sb, "omcid", "omci-utils-ng omcid 1", (s32)getpid());
+		rb = omcid_rbjson_init(&j, &sb, true);
+		rb->table_open(rb->u, "omcid");
+		section_render(rb);
+		rb->table_close(rb->u);
+		omng_env_close(&sb, (u32)((now - g_t0_ms) / 1000u), (u32)(now / 1000u));
+		if (!sb.overflow)
+			break;
+	}
+	if (g_doc.brief && !sb.overflow && !said_brief) {
+		said_brief = true;
+		say("[omcid] The status document is too large for its file with every identity row listed: the file counts the rows "
+		    "instead (the full list: ubus call omcid status)");
+	}
+	g_doc.brief = false;
 	g_doc_ms = now;
 	facts_text(g_facts_doc, sizeof g_facts_doc);
 	if (sb.overflow)
@@ -203,18 +227,18 @@ static void doc_write(void)
 }
 
 /* the facts changed since the document was written: rewritten once a second has passed since the last write; returns the
- * time the next write is due (0 = nothing pending) */
+ * time to look again (0 = nothing pending). W1218 (W1215 P1): inside the second no write is allowed, so the facts are not
+ * rendered there (about 16,600 instructions a pass — the loop passes once per frame and per message); the look is due when the
+ * second ends, and a change made inside it is written then, as before. The cost: one more wake-up a second after a write. */
 static u64 doc_tick(u64 now)
 {
 	static char cur[sizeof g_facts_doc];
+	if (now - g_doc_ms < 1000u)
+		return g_doc_ms + 1000u;
 	facts_text(cur, sizeof cur);
-	if (!strcmp(cur, g_facts_doc))
-		return 0;
-	if (now - g_doc_ms >= 1000u) {
+	if (strcmp(cur, g_facts_doc))
 		doc_write();
-		return 0;
-	}
-	return g_doc_ms + 1000u;
+	return 0;
 }
 
 static void cfg_say(void *user, const char *line)
@@ -317,7 +341,8 @@ static int hook_sfp_ioctl(void *user, u32 dev, u32 cmd, void *payload, u32 size)
  * "name=value\n", cut to its first 65 bytes — is parsed by stock2's rule above; nothing stays mapped between reads. The same
  * answers (INFERENCE from DATA, W906 §F16): a variable fw_printenv cannot print reads absent here too; the one difference is an
  * env no copy of which has a good CRC — fw_printenv prints its compiled-in default env then, which holds none of the names
- * omcid reads (image*_is_valid / _version, committed_image, omci_loid / omci_lpwd, mib_file, omci_iop_mask): absent both
+ * omcid reads (image*_is_valid / _version, committed_image, omci_loid / omci_lpwd, nSerial / gSerial; W1189 §2 G5: no longer
+ * mib_file / omci_iop_mask — gpon.onu.mib_file / omci_iop_mask are their one home): absent both
  * ways. The firmware guard's fw_printenv (first in omcid's PATH) answered from its shadow only for names its fw_setenv had
  * kept from being written by a program on omcid's PATH — OUR omcid writes none of them (#485, D36), so the shadow never
  * exists beside it and the guard is not consulted for a read. */
@@ -684,6 +709,13 @@ static void api_status(const struct omcid_rb_ops *rb)
 	section_render(rb);
 }
 
+/* W1189 (§1.8): `profile_export` — the export of the APPLIED configuration's profile (what the OLT saw): its four members
+ * (device, based_on, changes, stack_rows), or {ok false, error, detail} when it cannot be exported */
+static bool api_profile_export(const struct omcid_rb_ops *rb, char *why, u32 cap)
+{
+	return omcid_profile_export_rb(rb, &g_cfg, why, cap) == 0;
+}
+
 /* what stock2's command handlers print on its stdout (swiu's "fct_ret", almd's table, the upgrade's error lines) */
 static void cli_stdout(const char *text, u32 len) { (void)io_write_all(1, text, len); }
 
@@ -737,6 +769,18 @@ static int cfg_lct_netifd(void *user, char *out, u32 cap)
 }
 
 static const struct omcid_cfg_io g_cfg_io = { NULL, cfg_uci_get, cfg_env_get, cfg_is_file, cfg_lct_netifd };
+
+/* W1230 (sysglue/uci_glue.c OMCID-FIX(one uci read per resolve)): ONE resolve = one batch of UCI reads — each package loaded once,
+ * the values of one moment of the files */
+static void cfg_resolve_batch(struct omcid_cfg *c, u32 given, bool fallback)
+{
+	omcid_glue_uci_batch_begin();
+	if (fallback)
+		omcid_cfg_resolve_fallback(c, given, &g_cfg_io);
+	else
+		omcid_cfg_resolve(c, given, &g_cfg_io);
+	omcid_glue_uci_batch_end();
+}
 
 /* ======================================================================= the reload (TASKS #620, omcid_reload.h)
  * OMCID-FIX(ubus reload): stock2's omcid takes every setting at its start (argv) and is restarted by its init script for a
@@ -843,8 +887,7 @@ static void rr_apply(struct omci_ctx *ctx, void *user)
 		(void)opts_from(&g_cfg, &g_opts, NULL);
 		g_have_new = false;
 	}
-	omcid_persona_set(omcid_cfg_persona(&g_cfg));   /* TASKS #687: the new configuration's, before the MIB build */
-	omcid_persona_stack_set(omcid_cfg_stack(&g_cfg));   /* W1091: and its stack */
+	omcid_profile_set(&g_cfg.prof);   /* TASKS #687, W1189: the new configuration's profile, before the MIB build */
 	omcid_omcc_set(ctx, g_opts.omcc);
 	ctx->iop_mask = g_opts.iop_mask;
 	ctx->run.lct_port = g_opts.lct_port;
@@ -931,7 +974,7 @@ static int fb_defaults(void (*apply)(struct omci_ctx *ctx, void *user))
 {
 	int rc;
 	omcid_rereg_teardown(&g_ctx, &g_mib);
-	omcid_cfg_resolve_fallback(&g_cfg, g_given_argv, &g_cfg_io);
+	cfg_resolve_batch(&g_cfg, g_given_argv, true);
 	(void)opts_from(&g_cfg, &g_opts, NULL);
 	rc = omcid_rereg_build(&g_ctx, &g_mib, apply, NULL);
 	g_on_defaults = true;
@@ -943,8 +986,7 @@ static int fb_defaults(void (*apply)(struct omci_ctx *ctx, void *user))
 static void fb_start_apply(struct omci_ctx *ctx, void *user)
 {
 	(void)user;
-	omcid_persona_set(omcid_cfg_persona(&g_cfg));   /* TASKS #687 (W1079: the defaults = the module's own identity) */
-	omcid_persona_stack_set(omcid_cfg_stack(&g_cfg));
+	omcid_profile_set(&g_cfg.prof);   /* TASKS #687 (W1079: the defaults = the module's own identity) */
 	omcid_omcc_set(ctx, g_opts.omcc);
 	ctx->iop_mask = g_opts.iop_mask;
 	ctx->run.lct_port = g_opts.lct_port;
@@ -1030,33 +1072,74 @@ static void log_reopen(void)
 		say("[omcid] Can't open log file '%s': the log stays where it was", g_opts.log_path);
 }
 
+/* a resolved configuration's option words parsed into o (opts_from); 0, or -1 with the parser's refusal in why — the last line it
+ * printed ("[omcid] Invalid value for argument '-o'") */
+static int opts_of(const struct omcid_cfg *c, struct omcid_opts *o, char *why, u32 cap)
+{
+	char msg[512];
+	strbuf sb;
+	char *l = msg, *nl;
+	sb_init(&sb, msg, sizeof msg);
+	if (opts_from(c, o, &sb) == 0)
+		return 0;
+	msg[sizeof msg - 1] = 0;
+	while ((nl = strchr(l, '\n')) && nl[1])
+		l = nl + 1;
+	if ((nl = strchr(l, '\n')))
+		*nl = 0;
+	strlcpy(why, l, cap);
+	return -1;
+}
+
 /* a fresh resolve into g_ncfg / g_nopts; 0, or -1 with the parser's message in why (a value the start would have refused) */
 static void lib_refresh(void);   /* W1091 (below, the persona library) */
 static int resolve_new(char *why, u32 cap)
 {
-	char msg[512];
-	strbuf sb;
-	int rc;
 	if (omcid_glue_uci_pkg_ok("gpon") != 0) {
 		strlcpy(why, "/etc/config/gpon cannot be read: the running configuration is kept", cap);
 		return -1;
 	}
-	lib_refresh();   /* W1091: the library (and the overlay) as the files hold it now */
-	omcid_cfg_resolve(&g_ncfg, g_given_argv, &g_cfg_io);
-	sb_init(&sb, msg, sizeof msg);
-	rc = opts_from(&g_ncfg, &g_nopts, &sb);
-	if (rc) {
-		/* the last line the parser printed is its refusal ("[omcid] Invalid value for argument '-o'") */
-		char *l = msg, *nl;
-		msg[sizeof msg - 1] = 0;
-		while ((nl = strchr(l, '\n')) && nl[1])
-			l = nl + 1;
-		if ((nl = strchr(l, '\n')))
-			*nl = 0;
-		strlcpy(why, l, cap);
-		return -1;
+	lib_refresh();   /* W1091: the library (and the local profiles) as the files hold it now */
+	cfg_resolve_batch(&g_ncfg, g_given_argv, false);
+	return opts_of(&g_ncfg, &g_nopts, why, cap);
+}
+
+/* W1230 (the profile builder's preview, W1225 §3.6): `profile_resolve` — what a Save & Apply of a DRAFT of the owner's identity
+ * options would make the OLT see: the draft (src/common/omng_draft.h) laid over the SAVED configuration, resolved by THE resolver
+ * (omcid_config.h omcid_cfg_resolve_draft: no credential read — the serial's maker code is the running configuration's; no netifd)
+ * against the library IN FORCE (a profile installed since omcid's last configuration load is known after its next reload: `omng
+ * profile keep` asks for one), parsed with the real command line as a reload's resolve is, compared with the configuration in
+ * force by the reload's own plan, rendered (omcid_profile.h omcid_profile_draft_render). Nothing is written, applied or kept: the
+ * draft's configuration is zeroed after the answer (it holds the LOID pair the resolve reads). In process, deferred to the loop
+ * like every API read that touches a file: one UCI batch (gpon + network), the resolve and the render — measured 2026-11-11 with
+ * port_scoping/scripts/icount.py (the same resolve as `omcid --profile-export`): about 0.7 M instructions here against about 66 M
+ * for a child omcid (its start and its library parse) — W1230's decision, so there is no child form */
+static struct omcid_cfg g_dcfg;
+static struct omcid_opts g_dopts;
+static struct omng_draft g_draft;
+static bool api_profile_resolve(const struct omcid_rb_ops *rb, const char *text, u32 n, char *why, u32 cap)
+{
+	bool ok = false;
+	int rc;
+	if (!g_cfg.from_uci) {
+		strlcpy(why, "omcid was started with -p (stock2's argv start): it reads no configuration a draft could change", cap);
+		return false;
 	}
-	return 0;
+	if (omng_draft_parse(text, n, &g_draft, why, cap) != 0)
+		return false;
+	if (omcid_glue_uci_pkg_ok("gpon") != 0) {
+		strlcpy(why, "/etc/config/gpon cannot be read", cap);
+		return false;
+	}
+	omcid_glue_uci_batch_begin();
+	rc = omcid_cfg_resolve_draft(&g_dcfg, g_given_argv, &g_cfg_io, &g_draft, g_cfg.serial_prefix, why, cap);
+	omcid_glue_uci_batch_end();
+	if (rc == 0 && opts_of(&g_dcfg, &g_dopts, why, cap) == 0) {
+		omcid_profile_draft_render(rb, &g_cfg, &g_opts, &g_dcfg, &g_dopts, &g_draft);
+		ok = true;
+	}
+	explicit_bzero(&g_dcfg, sizeof g_dcfg);
+	return ok;
 }
 
 /* the LOID pair: what a build would read now vs what the last build read (only a name the build read at all can change
@@ -1241,16 +1324,20 @@ static void rq_run(const struct rq *r)
 		/* TASKS #672 (W970 §1.3 (2)): the local intent of the configuration in force now (adopted at once, by the
 		 * re-registration, or kept — a fallback's or a refused reload's), recompiled at once */
 		(void)omcid_svc_intent_set(&g_ctx, &g_cfg.intent);
+		/* W1189: the profile of the configuration in force now — what a reload changes LIVE (the owner's answer rows, the
+		 * Dying Gasp rule) answers the next OLT request; a change of anything else re-registered above (the plan), and the
+		 * record is kept while the base is the same one */
+		omcid_profile_set(&g_cfg.prof);
 		if (r->kind == RQ_RELOAD) {
 			g_doc.rl_have = true;
 			g_doc.rl_rereg = rereg;
 			g_doc.rl_mono_s = (u32)(t0 / 1000u);
 			strlcpy(g_doc.rl_by, r->by, sizeof g_doc.rl_by);
 			g_doc.rl_nlive = p.nlive;
-			for (u32 i = 0; i < p.nlive && i < 4; i++)
+			for (u32 i = 0; i < p.nlive && i < OMCID_DOC_RL_MAX; i++)
 				g_doc.rl_live[i] = p.live[i];
 			g_doc.rl_nref = p.nref;
-			for (u32 i = 0; i < p.nref && i < 4; i++) {
+			for (u32 i = 0; i < p.nref && i < OMCID_DOC_RL_MAX; i++) {
 				g_doc.rl_ref_key[i] = p.ref[i].key;
 				strlcpy(g_doc.rl_ref_why[i], p.ref[i].why, sizeof g_doc.rl_ref_why[i]);
 			}
@@ -1287,9 +1374,14 @@ static void rq_run(const struct rq *r)
 				say("[omcid] re-registration: %u OMCI message(s) held by `pe 0` dropped (they belonged to the ended "
 				    "session).", rr.dropped);
 		}
-		if (p.nlive)
-			say("[omcid] Applied at once (by %s): %s%s%s.", r->by, p.live[0], p.nlive > 1 ? ", " : "",
-			    p.nlive > 1 ? p.live[1] : "");
+		if (p.nlive) {
+			char lv[200];
+			strbuf lb;
+			sb_init(&lb, lv, sizeof lv);
+			for (u32 i = 0; i < p.nlive; i++)
+				sb_printf(&lb, i ? ", %s" : "%s", p.live[i]);
+			say("[omcid] Applied at once (by %s): %s.", r->by, lv);
+		}
 		for (u32 i = 0; i < p.nref; i++)
 			if (!g_rr_fell_back || i != fb_ref)   /* the fallback's refusal has its own line above */
 				say("[omcid] Not applied (by %s): %s — %s", r->by, p.ref[i].key, p.ref[i].why);
@@ -1373,98 +1465,211 @@ static void shutdown_daemon(void)
 			g_sfp_fd[i] = -1;
 		}
 	omcid_stats_flush();       /* TASKS #632 W832: the exact final counts, which the next omcid of this boot continues from */
+	omcid_asked_flush();       /* W1158: the ledger's last state (olt_asked.json) */
 	say("[omcid] finished");
 }
 
 /* ======================================================================= the persona library (W1091, omcid_library.h)
- * read at every configuration load (the start, each reload): the shipped file + the templates + the owner's overlay; a reload
- * whose files did not change keeps the same library (its personas keep their records) */
+ * read at every configuration load (the start, each reload): the shipped file + the templates + the owner's local profiles
+ * (W1189); a reload whose files did not change keeps the same library (its personas keep their records) */
 static long lib_read(void *user, const char *path, char *buf, u32 cap)
 {
 	(void)user;
 	return io_read_file(path, buf, cap);
 }
 
+/* the names of a directory's entries, each NUL-terminated (omcid_lib_list_fn) */
+static long lib_list(void *user, const char *dir, char *names, u32 cap)
+{
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	u32 o = 0;
+	(void)user;
+	if (!d)
+		return errno == ENOENT ? -ENOENT : -EIO;
+	while ((e = readdir(d)) != NULL) {
+		size_t l = strlen(e->d_name) + 1u;
+		if (e->d_name[0] == '.')
+			continue;
+		if (o + l > cap) {
+			(void)closedir(d);
+			return -EFBIG;
+		}
+		memcpy(names + o, e->d_name, l);
+		o += (u32)l;
+	}
+	(void)closedir(d);
+	return (long)o;
+}
+
+/* W1189 (§1.5): /var/run/omci-ng/library.json — the library as the picker reads it (every device and stack, the row
+ * grammar's words), a BARE document (no envelope), written at each library load: kept out of omcid.json, which is written
+ * and collected often. A library that did not load writes its empty lists */
+static void lib_doc_write(const struct omcid_library *lib)
+{
+	enum { CAP = OMCID_LIB_DOC_MAX };   /* every device and stack the loader takes, at 512 bytes an entry */
+	char *buf = malloc(CAP);
+	struct omcid_rbjson j;
+	strbuf sb;
+	if (!buf) {
+		say("[omcid] cannot write %s (no memory)", OMCID_LIB_DOC);
+		return;
+	}
+	sb_init(&sb, buf, CAP);
+	sb_putc(&sb, '{');
+	omcid_profile_library_render(omcid_rbjson_init(&j, &sb, false), lib);
+	sb_puts(&sb, "}\n");
+	if (sb.overflow)
+		say("[omcid] library document overflow (not written)");
+	else if (omng_status_write(OMCID_LIB_DOC, buf, (u32)sb.len) < 0)
+		say("[omcid] cannot write %s", OMCID_LIB_DOC);
+	free(buf);
+}
+
 static void lib_refresh(void)
 {
-	const struct omcid_library *lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_OVERLAY,
-							       lib_read, NULL);
+	const struct omcid_library *lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_LOCAL_DIR,
+							       lib_read, lib_list, NULL);
+	/* W1189: the libraries the live copies of the configuration hold stay; every other one the loader made is freed */
+	const struct omcid_library *const live[] = { g_cfg.lib, g_ncfg.lib, g_pcfg.lib, g_refcfg.lib };
 	static const struct omcid_library *said;
+	omcid_library_keep(live, ARRAY_LEN(live));
 	if (lib == said)
 		return;
 	said = lib;
+	lib_doc_write(lib);   /* W1189 §1.5: the picker's list, at each library load */
 	if (!lib->loaded)
 		say("[omcid] The device profiles cannot be read (%s): every OLT request is answered by the default rules.",
 		    lib->error[0] ? lib->error : "no library");
-	if (lib->ov_present && !lib->ov_applied)
-		say("[omcid] The persona overlay is not applied (%s): the shipped device profiles are used.",
-		    lib->ov_error[0] ? lib->ov_error : "it does not load");
-	else if (lib->ov_applied)
-		say("[omcid] The persona overlay %s is applied (sha256 %s).", OMCID_LIB_OVERLAY, lib->ov_sha);
+	for (u32 i = 0; i < lib->nlocal; i++)
+		if (!lib->local[i].loaded)
+			say("[omcid] The local profile %s%s is not used (%s): the other device profiles are.", OMCID_LIB_LOCAL_DIR,
+			    lib->local[i].file, lib->local[i].error);
+	if (lib->local_more)
+		say("[omcid] %u more file(s) of %s are not read.", (unsigned)lib->local_more, OMCID_LIB_LOCAL_DIR);
 }
 
-/* `omcid --check-persona [FILE]` (the agent's try, LuCI later): FILE checked as an overlay over the shipped library by THE
- * loader, nothing applied. One JSON line on stdout; rc 0 = it applies (no FILE: the shipped library loads), 1 = refused, 2 =
- * usage */
-static int check_persona(int argc, char **argv)
+/* `omcid --check-profile [FILE]` (W1189 §1.8): THE loader as a validator, nothing applied. No FILE = the installed library
+ * and the owner's local profiles, as a start would load them now; FILE = one profile document — a local profile (its template
+ * the file its `mib` names, in FILE's own directory) or an export document (its template inline) — checked against the
+ * installed library (omcid_library_check_profile). ONE JSON line on stdout: {ok, error (why not; null), name (FILE: the
+ * device it holds; else null), devices, stacks, local[] (each installed local profile: file, name, loaded, error)}; rc 0 =
+ * taken, 1 = refused, 2 = it could not be checked (usage, FILE unreadable) — the line is printed then too */
+static int check_profile(int argc, char **argv)
 {
-	static char sbuf[OMCID_LIB_TEXT_MAX], obuf[OMCID_LIB_OV_MAX];
-	char out[1024];
+	static char buf[OMCID_LIB_LOCAL_TEXT_MAX + 1u], tbuf[OMCID_LIB_TMPL_MAX];
+	char out[4096];
 	strbuf sb;
-	long sn, on = 0;
 	const struct omcid_library *lib;
+	struct omcid_lib_local res;
+	const char *err;
 	bool ok;
+	int rc = -1;
 	if (argc > 3) {
-		dprintf(2, "usage: omcid --check-persona [OVERLAY-FILE]\n");
+		dprintf(2, "usage: omcid --check-profile [FILE]\n");
 		return 2;
 	}
-	sn = io_read_file(OMCID_LIB_SHIPPED, sbuf, sizeof sbuf);
-	if (argc == 3 && (on = io_read_file(argv[2], obuf, sizeof obuf)) <= 0) {
-		dprintf(2, "omcid: %s: %s\n", argv[2], on == -EFBIG ? "larger than 32 KiB" : on == 0 ? "empty" : "cannot be read");
-		return 1;
-	}
-	lib = omcid_library_parse(sn > 0 ? sbuf : NULL, sn > 0 ? (u32)sn : 0u, argc == 3 ? obuf : NULL, (u32)on,
-				  OMCID_LIB_TEMPLATES, lib_read, NULL);
-	ok = lib && lib->loaded && (argc < 3 || lib->ov_applied);
-	sb_init(&sb, out, sizeof out);
-	sb_printf(&sb, "{\"ok\":%s,\"library\":", ok ? "true" : "false");
-	omng_json_str(&sb, OMCID_LIB_SHIPPED);
-	sb_printf(&sb, ",\"loaded\":%s,\"error\":", lib && lib->loaded ? "true" : "false");
-	if (lib && lib->error[0])
-		omng_json_str(&sb, lib->error);
-	else
-		sb_puts(&sb, "null");
-	sb_printf(&sb, ",\"devices\":%u,\"stacks\":%u", lib ? (unsigned)lib->ndev : 0u, lib ? (unsigned)(lib->n - lib->ndev) : 0u);
+	lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_LOCAL_DIR, lib_read, lib_list, NULL);
+	memset(&res, 0, sizeof res);
+	ok = lib->loaded;
+	err = lib->error[0] ? lib->error : NULL;
 	if (argc == 3) {
-		sb_printf(&sb, ",\"overlay\":{\"applied\":%s,\"error\":", lib && lib->ov_applied ? "true" : "false");
-		if (lib && lib->ov_error[0])
-			omng_json_str(&sb, lib->ov_error);
-		else
-			sb_puts(&sb, "null");
-		sb_puts(&sb, ",\"sha256\":");
-		omng_json_str(&sb, lib ? lib->ov_sha : "");
+		const char *slash = strrchr(argv[2], '/');
+		char tpath[320], mib[64] = "";
+		struct jv doc, dev;
+		long n = io_read_file(argv[2], buf, sizeof buf), tn = 0;
+		if (n <= 0) {
+			ok = false;
+			err = n == -EFBIG ? "the file is larger than 64 KiB" : n == 0 ? "the file is empty" : "the file cannot be read";
+			rc = 2;
+		} else {
+			/* a local profile's template is the file its `mib` names, beside the profile (an export carries its own inline) */
+			if (jv_strict(buf, (u32)n, 16, true, &doc) && jv_get(doc, "device", &dev) && jv_get_str(dev, "mib", mib, sizeof mib) &&
+			    mib[0] && !strchr(mib, '/') &&
+			    (size_t)(slash ? slash + 1 - argv[2] : 0) + strlen(mib) < sizeof tpath) {
+				snprintf(tpath, sizeof tpath, "%.*s%s", (int)(slash ? slash + 1 - argv[2] : 0), argv[2], mib);
+				tn = io_read_file(tpath, tbuf, sizeof tbuf);
+			}
+			ok = omcid_library_check_profile(lib, NULL, buf, (u32)n, tn > 0 ? tbuf : NULL, tn > 0 ? (u32)tn : 0u, &res) && ok;
+			if (!err && res.error[0])
+				err = res.error;
+		}
+	}
+	for (u32 i = 0; argc == 2 && i < lib->nlocal; i++)
+		if (!lib->local[i].loaded) {
+			ok = false;
+			if (!err)
+				err = lib->local[i].error;
+		}
+	sb_init(&sb, out, sizeof out);
+	sb_printf(&sb, "{\"ok\":%s,\"error\":", ok ? "true" : "false");
+	if (err) omng_json_str(&sb, err); else sb_puts(&sb, "null");
+	sb_puts(&sb, ",\"name\":");
+	if (res.name[0]) omng_json_str(&sb, res.name); else sb_puts(&sb, "null");
+	sb_printf(&sb, ",\"devices\":%u,\"stacks\":%u,\"local\":[", (unsigned)lib->ndev, (unsigned)(lib->n - lib->ndev));
+	for (u32 i = 0; i < lib->nlocal; i++) {
+		const struct omcid_lib_local *l = &lib->local[i];
+		sb_puts(&sb, i ? ",{\"file\":" : "{\"file\":");
+		omng_json_str(&sb, l->file);
+		sb_puts(&sb, ",\"name\":");
+		if (l->name[0]) omng_json_str(&sb, l->name); else sb_puts(&sb, "null");
+		sb_printf(&sb, ",\"loaded\":%s,\"error\":", l->loaded ? "true" : "false");
+		if (l->error[0]) omng_json_str(&sb, l->error); else sb_puts(&sb, "null");
 		sb_puts(&sb, "}");
 	}
-	sb_puts(&sb, "}\n");
+	sb_puts(&sb, "]}\n");
 	io_write_str(1, out);
-	return ok ? 0 : 1;
+	return rc >= 0 ? rc : ok ? 0 : 1;
 }
 
-/* `omcid --persona-devices` (W1153: config_onu's validator of gpon.onu.persona asks THE loader): the device names of the library a
- * start would load now — the shipped file + the owner's overlay, the overlay dropped when it does not apply (omcid_library_refresh,
- * the daemon's own read) — one per line, in the library's order. rc 0 = the library loaded (no line: it has no device), 1 = it
- * did not (nothing printed), 2 = usage */
-static int persona_devices(int argc)
+/* `omcid --profile-export` (W1189 §1.8; the build's harnesses and the round-trip proof): the profile the unit's files resolve
+ * to NOW — the installed library, the local profiles, /etc/config/gpon, as a start would read them — as an export document
+ * (omcid_profile_export: device, based_on, changes, stack_rows) on stdout. Nothing is started and nothing written. rc 0 =
+ * exported, 1 = it cannot be exported (why on stderr), 2 = usage. The unit's own exporter asks the RUNNING omcid instead
+ * (ubus `profile_export`: what the OLT saw) */
+static int profile_export(int argc)
+{
+	enum { CAP = 256 * 1024 };
+	static struct omcid_cfg cfg;
+	char why[200], *buf;
+	strbuf sb;
+	int rc;
+	if (argc != 2) {
+		dprintf(2, "usage: omcid --profile-export\n");
+		return 2;
+	}
+	(void)omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_LOCAL_DIR, lib_read, lib_list, NULL);
+	cfg_resolve_batch(&cfg, 0, false);
+	if (!(buf = malloc(CAP))) {
+		dprintf(2, "omcid: no memory for the export\n");
+		return 1;
+	}
+	sb_init(&sb, buf, CAP);
+	rc = omcid_profile_export(&cfg, &sb, why, sizeof why);
+	if (rc == 0)
+		(void)io_write_all(1, sb.buf, sb.len);
+	else
+		dprintf(2, "omcid: the profile cannot be exported: %s\n", why);
+	free(buf);
+	return rc == 0 ? 0 : 1;
+}
+
+/* `omcid --library-names` (W1153; W1189 §1.8: config_onu's validator of gpon.onu.persona and gpon.onu.persona_stack asks THE
+ * loader — gpon_keys.c gk_library_names_set reads the answer): the names of the library a start would load now — the shipped
+ * file + the owner's local profiles that load (omcid_library_refresh, the daemon's own read) — one per line, `d <device>`
+ * then `s <stack>`, in the library's order. rc 0 = the library loaded, 1 = it did not (nothing printed), 2 = usage */
+static int library_names(int argc)
 {
 	const struct omcid_library *lib;
 	if (argc != 2) {
-		dprintf(2, "usage: omcid --persona-devices\n");
+		dprintf(2, "usage: omcid --library-names\n");
 		return 2;
 	}
-	lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_OVERLAY, lib_read, NULL);
+	lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_LOCAL_DIR, lib_read, lib_list, NULL);
 	if (!lib || !lib->loaded)
 		return 1;
-	for (u32 i = 0; i < lib->ndev; i++) {
+	for (u32 i = 0; i < lib->n; i++) {
+		io_write_str(1, i < lib->ndev ? "d " : "s ");
 		io_write_str(1, lib->p[i].name);
 		io_write_str(1, "\n");
 	}
@@ -1478,10 +1683,12 @@ int main(int argc, char **argv)
 	strbuf sb;
 	int rc, mcc_fd = -1;
 
-	if (argc >= 2 && !strcmp(argv[1], "--check-persona"))
-		return check_persona(argc, argv);   /* W1091: THE loader as a validator, nothing started */
-	if (argc >= 2 && !strcmp(argv[1], "--persona-devices"))
-		return persona_devices(argc);       /* W1153: the device names gpon.onu.persona may name */
+	if (argc >= 2 && !strcmp(argv[1], "--check-profile"))
+		return check_profile(argc, argv);   /* W1091, W1189: THE loader as a validator, nothing started */
+	if (argc >= 2 && !strcmp(argv[1], "--library-names"))
+		return library_names(argc);         /* W1153, W1189: the names gpon.onu.persona / persona_stack may name */
+	if (argc >= 2 && !strcmp(argv[1], "--profile-export"))
+		return profile_export(argc);        /* W1189: the profile the unit's files resolve to, as an export document */
 	/* OUR OMCI hook (TASKS #608; omcid's own code since TASKS #632 step 3): first, as lib_hook.so's DT_INIT ran before the
 	 * vendor omcid's main — the crash fail-fast before anything can fault, and after a crash the PON-line cycle before any
 	 * device is opened (omio_hook.h) */
@@ -1514,11 +1721,10 @@ int main(int argc, char **argv)
 	g_given_argv = g_opts.given;
 	env_phase_begin();   /* TASKS #732: the start's env reads (configuration, software images, the first MIB) from one open */
 	if (rc == 0)
-		lib_refresh(), omcid_cfg_resolve(&g_cfg, g_opts.given, &g_cfg_io);   /* W1091: the library first */
+		lib_refresh(), cfg_resolve_batch(&g_cfg, g_opts.given, false);   /* W1091: the library first */
 	/* TASKS #621: the identity omcid sets (the UCI start; every later configuration is copied into g_cfg itself) */
 	omcid_ident_set(rc == 0 && g_cfg.from_uci ? &g_cfg.id : NULL);
-	omcid_persona_set(rc == 0 ? omcid_cfg_persona(&g_cfg) : NULL);   /* TASKS #687: before the first MIB build */
-	omcid_persona_stack_set(rc == 0 ? omcid_cfg_stack(&g_cfg) : NULL);
+	omcid_profile_set(rc == 0 ? &g_cfg.prof : NULL);   /* TASKS #687, W1189: the profile in force, before the first MIB build */
 	if (rc == 0 && g_cfg.from_uci)
 		rc = opts_from(&g_cfg, &g_opts, &sb);
 	else
@@ -1647,7 +1853,8 @@ int main(int argc, char **argv)
 	omcid_ubus_sys_start(mono_ms());   /* stock2: ubus_connect + the handler inside omci_init (here never fatal) */
 	{	/* TASKS #632 N1.0: the ubus API's view of this daemon (omcid_ubusapi.h) */
 		static const struct omcid_api_env env = {
-			.status = api_status, .now_ms = now_ms, .log = core_log,
+			.status = api_status, .profile_export = api_profile_export, .profile_resolve = api_profile_resolve,
+			.now_ms = now_ms, .log = core_log,
 			.session = omcid_det_session, .facts_detect = omcid_det_facts,
 		};   /* (ev_counts: the glue's, omcid_sys_ubus.c) */
 		omcid_ubus_api_setup(&g_ctx, &g_mib, &env);
@@ -1657,6 +1864,7 @@ int main(int argc, char **argv)
 	omcid_core_set_held(omio_inproc_record_held);
 	say("[omcid] OMCI daemon initialized (v7.5.1)");
 	omcid_oltreq_publish();               /* TASKS #622: /var/run/omci-ng/olt_requests.json exists from here on */
+	omcid_asked_init((s32)getpid(), OMCID_ASKED_DOC);   /* W1158 (TASKS #738): the ledger starts; its file at the loop's tick */
 	/* the command line's hooks (rmr's receive path, the daemon's stdout, swiu's file reads): its requests arrive as the ubus
 	 * `cli` method (W914), the API's deferred requests below. stock2 opened its FIFO pipe here (cli_pipe_init @0x403506,
 	 * "ERROR(-1) Pipe init failed" @0x403510 ending the daemon); ours has no pipe to open */
@@ -1837,6 +2045,7 @@ int main(int argc, char **argv)
 			 * no OMCI — the loop wakes at least once a second for the PM tick) */
 			omcid_svc_tick(&g_ctx, (u32)mono_ms());
 			omcid_tv_tick(&g_ctx, (u32)mono_ms());    /* W1150: tv.json (after the map this pass compiled) */
+			omcid_asked_tick(mono_ms());              /* W1158: olt_asked.json when the ledger moved (at most every 5 s) */
 		}
 	}
 

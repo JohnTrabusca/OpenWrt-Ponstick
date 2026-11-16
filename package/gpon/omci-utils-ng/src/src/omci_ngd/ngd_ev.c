@@ -640,7 +640,6 @@ static void ploam_json(strbuf *sb, const struct ngd_ev_pl *e)
 	ku(sb, "id", e->id);
 	ks(sb, "name", ngd_ploam_name(e->dir, e->id));
 	kun(sb, "onu_id", e->has_onu, e->onu_id);
-	kb(sb, "redacted", false);              /* v1 key, kept (a key is never removed): nothing is redacted since #521 */
 	kb(sb, "secret", e->secret);
 	ks(sb, "info", e->info);
 	ident(sb, e);
@@ -703,9 +702,6 @@ void ngd_ev_json_body(strbuf *sb, const struct ngd_ev *m, const char *version, s
 				key(sb, dn[i], i != 0);
 				sb_putu(sb, w ? m->dmn.writes[i] : m->dmn.renders[i]);
 			}
-			/* rules.json is omcid's since TASKS #632 N2.3: 0 (the v1 key stays, STATUS_SCHEMA §2 rule 4) */
-			key(sb, "rules", true);
-			sb_putu(sb, 0);
 			sb_putc(sb, '}');
 		}
 	}
@@ -716,12 +712,6 @@ void ngd_ev_json_body(strbuf *sb, const struct ngd_ev *m, const char *version, s
 	ku(sb, "wake_max_phase_ms", m->dmn.wake_max_phase_ms);
 	ku64n(sb, "wake_max_at_ms", m->dmn.wake_max_phase != NULL, m->dmn.wake_max_at_ms);
 	ku(sb, "wake_slow", m->dmn.wake_slow);
-	ku(sb, "spawns", m->dmn.spawns);
-	ku(sb, "spawn_last_ms", m->dmn.spawn_last_ms);
-	ku(sb, "spawn_max_ms", m->dmn.spawn_max_ms);
-	kb(sb, "spawn_worker", m->dmn.spawn_worker);
-	kun(sb, "child_nice", m->dmn.spawns != 0, m->dmn.child_nice);
-	ku(sb, "spawn_dgrams", 0);         /* TASKS #632 N2.3: no datagram is left (the v1 key stays, STATUS_SCHEMA §2 rule 4) */
 	/* the PLOAM state as the newest timeline entry says */
 	sb_puts(sb, "},\"ploam_state\":");
 	{
@@ -760,7 +750,7 @@ void ngd_ev_json_body(strbuf *sb, const struct ngd_ev *m, const char *version, s
 		ku64(sb, "mono_ms", e->t_ms, false);
 		ku(sb, "state", e->state);
 		ku(sb, "previous", e->prev);
-		ku(sb, "elapsed_ms", e->elapsed);        /* v1 key, kept (a key is never removed): the same value as driver_ms */
+		ku(sb, "elapsed_ms", e->elapsed);        /* the same value as driver_ms (the older name; both are written) */
 		ks(sb, "source", e->initial ? "initial" : "event");
 		ku(sb, "driver_ms", e->elapsed);
 		{

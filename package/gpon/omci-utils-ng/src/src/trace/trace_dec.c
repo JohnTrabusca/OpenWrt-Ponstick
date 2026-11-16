@@ -171,6 +171,10 @@ int trc_load(const void *map, u64 size, void *work, u32 work_bytes, struct trc_s
 		inf->created_s = s->v.created_s;
 		inf->enabled = s->v.enabled;
 		inf->bytes = s->v.bytes;
+		inf->kind = __atomic_load_n(&h->kind, __ATOMIC_ACQUIRE);       /* TASKS #737: a kept log's words (0: omci.log) */
+		inf->state = __atomic_load_n(&h->state, __ATOMIC_ACQUIRE);
+		inf->opened_s = h->opened_s;
+		inf->not_kept = __atomic_load_n(&h->not_kept, __ATOMIC_RELAXED);
 	} else {
 		return -2;
 	}
@@ -847,6 +851,7 @@ void trc_text(strbuf *sb, const struct trc_rec *r)
 	if (r->flags & OMIO_TRF_EXT) sb_puts(sb, " [extended]");
 	if (r->flags & OMIO_TRF_TRUNC) sb_printf(sb, " [%u bytes, first 48 kept]", r->len);
 	if (r->flags & OMIO_TRF_INTERNAL) sb_puts(sb, " [not sent: the answer to a message the OLT did not send]");
+	if (r->flags & OLOG_F_NOANSWER) sb_puts(sb, " [no answer: omcid did not answer it]");   /* TASKS #737: the refused log */
 	if (r->secret && r->masked) sb_puts(sb, " [masked]");
 	if (r->secret) sb_puts(sb, TRC_SECRET_TAG);   /* the LAST thing on the line (the marker contract, trace_dec.h) */
 	sb_putc(sb, '\n');
@@ -879,6 +884,7 @@ void trc_json(strbuf *sb, const struct trc_rec *r)
 	omng_json_bool(sb, !(r->flags & OMIO_TRF_DROPPED));
 	sb_puts(sb, ",\"injected_answer\":");
 	omng_json_bool(sb, r->flags & OMIO_TRF_INTERNAL);
+	if (r->flags & OLOG_F_NOANSWER) sb_puts(sb, ",\"no_answer\":true");   /* TASKS #737: the refused log's unanswered request */
 	if (r->len >= 8u) {
 		sb_printf(sb, ",\"tci\":%u,\"type\":%u,\"type_name\":", L.tci, L.action);
 		s = trc_type_name(L.action);
@@ -1082,6 +1088,18 @@ void trc_raw(strbuf *sb, const struct trc_rec *r)
 	sb_printf(sb, "%u %u %s %u 0x%02x ", r->seq, r->clock_s, dir_name(r->dir), r->len, r->flags);
 	put_hex(sb, r->msg, held(r));                    /* format 3: the whole message (48 bytes at least, zero past len) */
 	if (r->secret) sb_puts(sb, TRC_SECRET_TAG);   /* the LAST thing on the line (the marker contract, trace_dec.h) */
+	sb_putc(sb, '\n');
+}
+
+/* TASKS #737 (W1157), omci_trace --hex: the record's bytes under its text — "      [hex: <len bytes>]", masked bytes zero, the
+ * marker contract's tag at the end when the record carries a credential (a raw line's rule) */
+void trc_hex(strbuf *sb, const struct trc_rec *r)
+{
+	u32 n = r->len < held(r) ? r->len : held(r);
+	sb_puts(sb, "      [hex: ");
+	put_hex(sb, r->msg, n);
+	sb_putc(sb, ']');
+	if (r->secret) sb_puts(sb, TRC_SECRET_TAG);
 	sb_putc(sb, '\n');
 }
 

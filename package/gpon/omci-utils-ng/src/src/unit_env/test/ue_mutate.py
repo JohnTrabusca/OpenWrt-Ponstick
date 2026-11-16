@@ -6,6 +6,7 @@ copy must pass every check the mutants use first.
 
     ue_mutate.py --top <omci-utils-ng> --work <dir> --root <image rootfs> --host-cc "<host cc + flags + includes>"
                  --pure "<lib/ PURE sources>" [--only NAME]
+    ue_mutate.py --check-catchers [<omci-utils-ng>]   (no build: every unit mutant's named check is in ue_test.c; bless pre-flight)
 
   unit  the host ue_test rebuilt from the mutant copy (its "FAIL ue:<name>" lines)
   sbx   the mutant copy's build/mips/omng + unit_env_cut rebuilt (`make` in a copy of the tree with its build/ — only what the
@@ -51,6 +52,11 @@ G = "src/common/omng_envguard.h"
 SI, SC = "src/sfp_i2c/sfp_img.c", "src/sfp_i2c/sfp_i2c.c"
 # (name, file, needle, replacement, side unit|sbx|sh, sbx case, the check that must FAIL)
 MUTANTS = [
+    # ---- W1189 (§2 G5): mib_file / omci_iop_mask have no reader — a restore lists them, never writes them
+    ("no_reader_unlisted", U, '\t\tif (snapv(c, NO_READER[i]) || cur(c, NO_READER[i]))\n\t\t\trow(c, NO_READER[i], UE_A_SKIP, NULL, "no_reader");\n',
+     "\t\t;\n", "unit", "", "ue:same.no_reader_current"),
+    ("no_reader_restored", U, 'static const char *const SETTINGS[] = { "olt_type",',
+     'static const char *const SETTINGS[] = { "mib_file", "omci_iop_mask", "olt_type",', "unit", "", "ue:same.no_reader_not_written"),
     # ---- the writer's rule (ue_write_ok)
     ("factory_other", U, "if (!u->same || r->act != UE_A_SET) return false;", "if (r->act != UE_A_SET) return false;", "unit", "",
      "ue:write.ethaddr_other"),
@@ -133,12 +139,13 @@ MUTANTS = [
     ("gateway_reason_plain", U, 'ogv != CO_GW_OK && ogv != CO_GW_NOT_IPV4 ? "gateway_unusable" : "from_config"', '"from_config"',
      "unit", "", "ue:lct.gateway_unusable_absent"),
     ("absent_kept", U, "if (!want || !want[0]) row(c, name, now ? UE_A_DELETE : UE_A_KEEP, NULL, reason);",
-     "if (!want || !want[0]) row(c, name, UE_A_KEEP, NULL, reason);", "unit", "", "ue:same.setting_deleted"),
+     "if (!want || !want[0]) row(c, name, UE_A_KEEP, NULL, reason);", "unit", "", "ue:lct.gateway_usable_removed"),
     ("gateway_kept", U, 'set_or_keep(c, "gatewayip", NULL, ogv != CO_GW_OK && ogv != CO_GW_NOT_IPV4 ? "gateway_unusable" : "from_config");',
      'row(c, "gatewayip", UE_A_KEEP, NULL, "from_config");', "unit", "", "ue:same.gateway_removed"),
     ("console_inverted", U, 'bool now_on = str_eq(now, "0");', 'bool now_on = !str_eq(now, "0");', "unit", "",
      "ue:same.asc0_on"),
-    ("nokia_ignored", U, 'c->nokia ? "3" : "1", why);', '"1", why);', "unit", "", "ue:console.nokia_off"),
+    ("nokia_ignored", U, 'row(c, "asc0", UE_A_SET, c->asc0_off, why);', 'row(c, "asc0", UE_A_SET, "1", why);', "unit", "",
+     "ue:console.nokia_off"),   # W1178: the board fact's console-off value (was c->nokia ? "3" : "1")
     ("uboot_not_validated", U, "if (x->level != CU_ERROR || has_finding(&before, x)) continue;", "continue;", "unit", "",
      "ue:uboot.refused_rows"),
     ("uboot_absent_deleted", U, 'else if (cur(c, nm[i])) row(c, nm[i], UE_A_KEEP, NULL, "absent_kept");',
@@ -533,7 +540,22 @@ def one(a, m):
     return name, "caught" if caught else "SURVIVED", "" if caught else text[-600:]
 
 
+def check_catchers(top):
+    """--check-catchers (bless pre-flight, no build): every `unit` mutant's named check is a literal of ue_test.c — a check removed
+    or renamed leaves its mutant reported SURVIVED two hours into the mutants suite (r681: package K replaced
+    ue:same.setting_deleted). rc 0 every catcher present, 1 one is gone (named)"""
+    t = open(os.path.join(top, "src/unit_env/test/ue_test.c"), encoding="utf-8").read()
+    gone = [(m[0], m[6]) for m in MUTANTS if m[4] == "unit" and '"%s"' % m[6] not in t]
+    for name, chk in gone:
+        print("ue_mutate: %s names %s, which ue_test.c no longer has" % (name, chk))
+    n = sum(1 for m in MUTANTS if m[4] == "unit")
+    print("ue_mutate --check-catchers: %s — %d unit mutant(s), %d catcher(s) gone" % ("FAIL" if gone else "PASS", n, len(gone)))
+    return 1 if gone else 0
+
+
 def main():
+    if sys.argv[1:2] == ["--check-catchers"]:
+        sys.exit(check_catchers(sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
     ap = argparse.ArgumentParser()
     ap.add_argument("--top", required=True)
     ap.add_argument("--work", required=True)

@@ -3,7 +3,8 @@
  * assertion name starts with "fm:"; the mutation runner (test/fm_mutate.py) keys on them.
  *
  * Expected values are stated by hand: the spare's slot variables (DATA, device_backup/spare/spare_mtd1_*.bin — the dumps are read
- * when given with --spare-env / --live-env, never printed: the env holds the calibration and the credentials), the grammar of
+ * when given with --spare-env / --live-env, never printed: the env holds the calibration and the credentials; --g010sa-env reads
+ * a G-010S-A tester dump the same way, W1175 — it is never in the tree), the grammar of
  * fm.h, the JFFS2 node format (linux/jffs2.h, OpenWrt's mtd jffs2.c), the stash, the marker, ustar's header. */
 #include "fm.h"
 #include "co_uboot.h"
@@ -96,6 +97,11 @@ static void t_layout(void)
 	tset(&e, "image1_addr", "0xb0800000");
 	fm_layout_parse(tget, &e, &l);
 	expect(l.kind == FM_L_TWO && l.b == 0x800000, "fm:layout.lowercase");
+	/* W1186: max_kernel_size in U-Boot's 0x form (a tester's unit holds 0x400000) is the same value, as U-Boot reads it */
+	spare_env(&e);
+	tset(&e, "max_kernel_size", "0x400000");
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_TWO && l.mks == 0x400000 && !l.why, "fm:layout.mks_0x");
 	/* every variable, one at a time, outside its form: "not supported", naming it */
 	static const struct { const char *n, *v; } BAD[] = {
 		{ "bootcmd", "run select_image boot_image" }, { "flash_flash", "run boot_image" }, { "boot_image", "run boot_image0" },
@@ -183,6 +189,71 @@ static void t_next_slot(void)
 	expect(fm_next_slot(tget, &e) == -1, "fm:next.na_unset");
 	tset(&e, "next_active", "2");
 	expect(fm_next_slot(tget, &e) == -1, "fm:next.na_other");
+}
+
+/* W1175: the Nokia G-010S-A (CIG board). Its slot variables, DATA from one unit's complete flash dump (2026-11-08, private,
+ * kept outside the repository): U-Boot 2015.04-lantiq-gpon-1.3.6.1, two 6 MiB slots followed by Nokia's configfs / logfs / ri /
+ * sfp / ribackup, and a select_image that picks the slot from commit / next_active (a one-shot trial when they differ) — not
+ * committed_image. Every job of ours must read it as "not supported": a layout move or a copy-over would write image1's
+ * 0x800000 boundary into Nokia's partitions, and a slot switch through committed_image changes nothing on this boot loader. */
+static const char SEL_CIG[] = "if test -n $commit  ; then else setenv commit  _err;saveenv;fi;if test -n $image0_is_valid ; then else "
+	"setenv image0_is_valid 1;saveenv;fi;if test -n $image1_is_valid ; then else setenv image1_is_valid 0;saveenv;fi;if itest "
+	"*${magic_addr} == ${magic_val} ; then if itest *${act_img_addr} == 0 ; then setenv next_active 0;fi;if itest *${act_img_addr} "
+	"== 1 ; then setenv next_active 1;fi;mw ${magic_addr} 0x0;mw ${act_img_addr} 0x0;fi;if test $next_active = -1 ; then setenv "
+	"c_img $commit;else setenv c_img $next_active;if test $next_active != $commit ;then if test $next_active = 0 ;then setenv "
+	"next_active 1;setenv commit 1;else setenv next_active 0;setenv commit 0;fi;saveenv;fi;fi;exit 0";
+#define MP_CIG0 "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),6144k(linux),6144k(image1),1024k(configfs),2112k(logfs),64k(ri),64k(sfp),64k(ribackup)"
+#define MP_CIG1 "setenv mtdparts mtdparts=sflash:256k(uboot)ro,512k(uboot_env),6144k(image0),6144k(linux),1024k(configfs),2112k(logfs),64k(ri),64k(sfp),64k(ribackup)"
+static void cig_env(struct tenv *e)
+{
+	memset(e, 0, sizeof *e);
+	tset(e, "bootcmd", "run flash_flash");
+	tset(e, "flash_flash", "run select_image boot_image");
+	tset(e, "boot_image", "run boot_image${c_img};");
+	tset(e, "select_image", SEL_CIG);
+	tset(e, "boot_image0", "run kernel0_from_sf flashargs addip addmtdparts0 addmisc && bootm ${ram_addr}");
+	tset(e, "boot_image1", "run kernel1_from_sf flashargs addip addmtdparts1 addmisc && bootm ${ram_addr}");
+	tset(e, "kernel0_from_sf", "sf probe 0;sf read ${ram_addr} ${kernel0_offs} ${max_kernel_size}");
+	tset(e, "kernel1_from_sf", "sf probe 0;sf read ${ram_addr} ${kernel1_offs} ${max_kernel_size}");
+	tset(e, "kernel0_offs", "0xC0000");
+	tset(e, "kernel1_offs", "0x6C0000");
+	tset(e, "image0_addr", "0xB00C0000");
+	tset(e, "image1_addr", "0xB0800000");             /* sic: the SDK default, not image1's 0x6C0000 */
+	tset(e, "addmtdparts0", MP_CIG0);
+	tset(e, "addmtdparts1", MP_CIG1);
+	tset(e, "max_kernel_size", "180000");
+	tset(e, "commit", "0");
+	tset(e, "next_active", "0");
+	tset(e, "c_img", "0");
+	tset(e, "boot_fail", "2");
+}
+
+static void t_g010sa(void)
+{
+	struct tenv e;
+	struct fm_layout l;
+	cig_env(&e);
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_UNSUPPORTED && str_eq(l.why, "select_image"), "fm:g010sa.stock_scheme");
+	/* a G-010S-A whose select_image an MA5671A-line community sysupgrade rewrote to read committed_image (DATA: that
+	 * firmware's lib/upgrade/common.sh default_do_upgrade) still has Nokia's partitions after its 6 MiB slots */
+	cig_env(&e);
+	tset(&e, "select_image", SEL);
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_UNSUPPORTED && str_eq(l.why, "addmtdparts0"), "fm:g010sa.nokia_partitions");
+	/* the TARGET of the designed conversion (W1175 §6): the A's own boot commands kept (boot_image0 with addip, the plain
+	 * `sf probe 0` reads), the MA5671A select_image + a boot-counter reset, the 7424k / 8192k map, image1 at 0x800000 — must
+	 * read exactly as an MA5671A / G-010S-P two-slot layout, so every job of ours treats a converted A as one */
+	cig_env(&e);
+	char conv[sizeof SEL + 32];
+	snprintf(conv, sizeof conv, "%.*ssetenv boot_fail 0;exit 0", (int)(sizeof SEL - 1 - strlen("exit 0")), SEL);
+	tset(&e, "select_image", conv);
+	tset(&e, "addmtdparts0", MP0);
+	tset(&e, "addmtdparts1", MP1);
+	tset(&e, "kernel1_offs", "0x800000");
+	tset(&e, "committed_image", "0");
+	fm_layout_parse(tget, &e, &l);
+	expect(l.kind == FM_L_TWO && l.b == FM_FACTORY_B && l.mks == 0x180000, "fm:g010sa.converted_is_two_slot");
 }
 
 static void apply(struct tenv *e, const char **n, const char **v, int k)
@@ -558,6 +629,11 @@ static void t_dump(const char *path, const char *tag)
 		struct fm_layout l;
 		fm_layout_parse(dget, &e, &l);
 		snprintf(nm, sizeof nm, "fm:dump.%s.copy%u", tag, c);
+		if (str_eq(tag, "g010sa")) {          /* W1175: a G-010S-A's real env reads as not supported, at its select_image */
+			expect(l.kind == FM_L_UNSUPPORTED && str_eq(l.why, "select_image"), nm);
+			good++;
+			continue;
+		}
 		if (l.kind != FM_L_TWO || l.b != FM_FACTORY_B) SAY("  %s: kind %u why %s\n", nm, l.kind, l.why ? l.why : "-");
 		expect(l.kind == FM_L_TWO && l.b == FM_FACTORY_B, nm);
 		good++;
@@ -578,6 +654,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i + 1 < argc; i += 2) {
 		if (str_eq(argv[i], "--spare-env")) t_dump(argv[i + 1], "spare");
 		else if (str_eq(argv[i], "--live-env")) t_dump(argv[i + 1], "live");
+		else if (str_eq(argv[i], "--g010sa-env")) t_dump(argv[i + 1], "g010sa");   /* a tester's private dump: never in the tree */
 	}
 	SAY("fm_test: %d checks, %d failed\n", checks, fails);
 	return fails ? 1 : 0;

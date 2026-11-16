@@ -61,8 +61,13 @@ C="${BASE:?}/cmp"
 #         is written as ipaddr + netmask, a changed netmask is written, a removed gateway is removed from the env, and a value
 #         lct.sh would refuse is never written (stock2 wrote the raw option, and never the netmask or a removal); the address
 #         and the gateway go into ONE env write (env_writes: stock2 wrote each with its own fw_setenv).
-#   P5    no omcid program patch (TASKS #486 P5 item 3: the library writes ME 7 attribute 1) — a reload with mod_omcid
-#         differs from stock's by it; the verb `mod` itself, a no-op since, left the program (W908, #658: no scenario)
+#   (P5, stock2's omcid program patch on a reload with gpon.onu.mod_omcid 1: gone with the switch — W1189 §2 G4, the migration
+#         table deletes it from a kept configuration, so this firmware never reads a configuration that holds it)
+#   W1178 the board fact (src/common/omng_board.h): the G-010S-A is named by its U-Boot release, never a bare "2015.04"
+#         (disable_bare2015, switchasc_off_bare2015: stock2 took any 2015.04 as Nokia); the LOS half runs on every board
+#         (disable_nokia: stock2 skipped it there; Nokia's and stock2's pin_cfg.sh did not); `pins` (our sandbox verb, stock2
+#         has none) pins the A's pad state, TX_FAULT 2 and module-present, the console-on line, and the MA5671A's unchanged
+#         stream (the CHECKs).
 #   SBX   (W908) the stock verbs ignore / disable / switchasc / initasc / rebootcause / rebootnum / reboot and lct_mac / lct_gw
 #         are no longer in the shipped program (init, reload and the boot run them in process): THIS sandbox build keeps them
 #         as test entry points (config_onu.c co_sbx_verb), so each scenario below still compares one function with stock's verb
@@ -143,7 +148,7 @@ SCEN=(
 "load_pairs|load|envset nPassword=31323334353637383930|uci_gpon:D17"
 "load_space|load|envset 'omci_loid=my loid'|uci_gpon:F1"
 "load_quote|load|envset \"omci_loid=it's; \\\$(x)\"|out:F1 uci_gpon:F1"
-"factoryreset|factoryreset|uset gpon.onu.nSerial=48575443ABCDEF01 gpon.onu.ploam_password=1234567890 gpon.onu.omci_loid=myloid gpon.onu.omcid_version=V5R1; envset nPassword=31323334353637383930 nOntVersion=X1 nOmcidVersion=V5R1|env_vars:F13+L861+W922+W1036 env_writes:F4 syslog:F13 spawns:W922 uci_gpon:W1036 uci_network:W1036|env_is ipaddr 192.168.1.1 && env_is netmask 255.255.255.0 && env_is gatewayip - && env_is nPassword - && env_is omci_loid - && env_is omci_lpwd - && env_is nOntVersion - && env_is nOmcidVersion - && fr_uci_clean"
+"factoryreset|factoryreset|uset gpon.onu.nSerial=48575443ABCDEF01 gpon.onu.ploam_password=1234567890 gpon.onu.omci_loid=myloid gpon.onu.omcid_version=V5R1 gpon.onu.persona=fgw6; envset nPassword=31323334353637383930 nOntVersion=X1 nOmcidVersion=V5R1|env_vars:F13+L861+W922+W1036 env_writes:F4 syslog:F13 spawns:W922 uci_gpon:W1036 uci_network:W1036|env_is ipaddr 192.168.1.1 && env_is netmask 255.255.255.0 && env_is gatewayip - && env_is nPassword - && env_is omci_loid - && env_is omci_lpwd - && env_is nOntVersion - && env_is nOmcidVersion - && fr_uci_clean"
 "factoryreset_noeth|factoryreset|envset ethaddr=|env_vars:L861+W922 env_writes:F4 spawns:W922 uci_gpon:W1036 uci_network:W1036|env_is ipaddr 192.168.1.1 && env_is gatewayip - && env_is ethaddr ac:9a:96:00:00:00 && fr_uci_clean"
 "factoryreset_badeth|factoryreset|envset ethaddr=not-a-mac|env_vars:L861+W922 env_writes:F4 spawns:W922 uci_gpon:W1036 uci_network:W1036|env_is ipaddr 192.168.1.1 && env_is gatewayip - && fr_uci_clean"
 "switch|switch|:|env_order:F4 env_writes:F4"
@@ -155,7 +160,13 @@ SCEN=(
 "ignore0|ignore|:|"
 "disable_on|disable|uset gpon.onu.disable_rx_los_status=1|syslog:W812 uci_gpon:W812|grep -qx \"[[:space:]]*option disable_rx_los_status '1'\" \"\$D/gpon\""
 "disable_off|disable|canned onu.onu_los_pin_cfg_get.out 'errorcode=0 pin=-1 \\n'|out:SBX"
-"disable_nokia|disable|envset 'ver=U-Boot 2015.04'; uset gpon.onu.disable_rx_los_status=1|"
+"disable_nokia|disable|envset 'ver=U-Boot 2015.04-lantiq-gpon-1.3.6.1 (Feb 07 2018 - 17:12:06)'; uset gpon.onu.disable_rx_los_status=1|spawns:W1178 syslog:W1178|grep -qF 'Disabling rx_los status' \"\$D/syslog.log\""
+"disable_bare2015|disable|envset 'ver=U-Boot 2015.04'; uset gpon.onu.disable_rx_los_status=1|spawns:W1178 syslog:W1178|grep -qF 'Disabling rx_los status' \"\$D/syslog.log\""
+"switchasc_off_g010sa|switchasc|envset asc0=0 'ver=U-Boot 2015.04-lantiq-gpon-1.3.6.1 (Feb 07 2018 - 17:12:06)'|"
+"switchasc_off_bare2015|switchasc|envset asc0=0 'ver=U-Boot 2015.04'|env_vars:W1178"
+"pins_g010sa_off|pins|envset asc0=3 'ver=U-Boot 2015.04-lantiq-gpon-1.3.6.1 (Feb 07 2018 - 17:12:06)'|spawns:W1178 syslog:W1178|grep -qF 'onu [onu_asc0_pin_cfg_set] [4]' \"\$D/stub.log\" && grep -qF 'optic [optic_pin_cfg_set] [255] [2]' \"\$D/stub.log\" && grep -qF 'gpio_setup.sh [32] [low]' \"\$D/stub.log\" && [ \"\$(grep -n -e onu_asc0_pin_cfg_set -e optic_pin_cfg_set -e 'gpio_setup.sh .32' \"\$D/stub.log\" | cut -d: -f1 | tr '\\n' ' ')\" = \"\$(grep -n -e onu_asc0_pin_cfg_set -e optic_pin_cfg_set -e 'gpio_setup.sh .32' \"\$D/stub.log\" | cut -d: -f1 | sort -n | tr '\\n' ' ')\" ]"
+"pins_g010sa_console|pins|envset asc0=0 'ver=U-Boot 2015.04-lantiq-gpon-1.3.6.1 (Feb 07 2018 - 17:12:06)'|spawns:W1178 syslog:W1178|grep -qF 'onu [onu_asc0_pin_cfg_set] [1]' \"\$D/stub.log\" && grep -qF 'optic [optic_pin_cfg_set] [255] [2]' \"\$D/stub.log\" && ! grep -qF 'gpio_setup.sh [32]' \"\$D/stub.log\" && grep -qF 'The serial console is on' \"\$D/syslog.log\""
+"pins_ma5671a|pins|envset asc0=1 'ver=U-Boot 2011.12-lantiq-gpon-1.2.24 (Nov 03 2014 - 22:46:28)'|spawns:W1178 syslog:W1178|! grep -qF onu_asc0_pin_cfg_set \"\$D/stub.log\" && grep -qF 'optic [optic_pin_cfg_set] [255] [255]' \"\$D/stub.log\" && ! grep -qF 'gpio_setup.sh [32]' \"\$D/stub.log\" && ! grep -qF 'serial console' \"\$D/syslog.log\""
 "reboot|reboot|uset gpon.onu.rebootdirect=1 gpon.onu.rebootwait=5|spawns:F15|reboot_seq_ok"
 "init_k15_cause|init|envset rebootcause=2; echo 0 > \$R/tmp/rebootcause|env_vars:F16 env_writes:F16 tmp:F16 syslog:D17 uci_gpon:D17 spawns:D17|file_is \"\$D/tmp/rebootcause\" '0\\n'"
 "reboot_inject|reboot|uset gpon.onu.rebootdirect=1 'gpon.onu.rebootwait=5; touch /cfg/PWNED'|spawns:F1 files:F1 syslog:F1"
@@ -211,7 +222,7 @@ SCEN=(
 "reload_vlan_err|reload|orig; uset network.lct.vlan=1 network.lct.vlan_id=100; canned onu.lanplvcg.out 'errorcode=-1 \\n'; canned onu.lanplvcg.rc 1|syslog:D17,T621 spawns:T621"
 "reload_vlan_off|reload|uset network.lct.vlan=1; orig; udel network.lct.vlan; canned onu.lanplvcg.out 'errorcode=0 pport=0 enable=1 vlan=7 \\n'|syslog:D17,T621 spawns:T621"
 "reload_loid_clear|reload|uset gpon.onu.omci_loid=x; orig; udel gpon.onu.omci_loid|spawns:I465,T621,W922 syslog:D17+I465,T621,W922 env_vars:W922 env_writes:W922|env_is omci_loid -"
-"reload_mod|reload|orig; uset gpon.onu.mod_omcid=1 gpon.onu.omcid_version=V2|files:P5 syslog:D17+P5,T621 env_vars:A559 env_writes:A559 spawns:T621"
+"reload_omcid_version|reload|orig; uset gpon.onu.omcid_version=V2|syslog:D17,T621 env_vars:A559 env_writes:A559 spawns:T621"
 "reload_reboot_inject|reload|orig; uset gpon.onu.rebootdirect=1 'gpon.onu.rebootwait=5; touch /cfg/PWNED'|spawns:F1,T621 files:F1 syslog:F1,D17,T621"
 "reload_noorig|reload|:|env_vars:L418 env_writes:L418 syslog:D17,T621 spawns:T621|env_is ipaddr 192.168.1.254 && env_is gatewayip 192.168.1.1"
 "reload_lct_ifname|reload|orig|syslog:D17,T621 spawns:T621|grep -q '^[0-9]* onu \\[lan_port_mac_cfg_set\\] \\[0\\] \\[0xac\\] \\[0x9a\\] \\[0x96\\] \\[0x00\\] \\[0x04\\] \\[0x00\\]' \"\$D/stub.log\""
@@ -257,7 +268,7 @@ has_md5() { grep -qx "$1 $2" "$D/files.txt"; }               # files.txt: "optic
 file_is() { cmp -s "$1" <(printf '%b' "$2"); }
 # env_is NAME VALUE: our run's ACTIVE env copy holds NAME=VALUE ("-" = NAME is absent); compare.py's own reader
 # W1036: factoryreset left no identity option in /etc/config/gpon and the reset LCT address in /etc/config/network
-fr_uci_clean() { ! grep -qE "^gpon\.onu\.(nSerial|ploam_password|ploam_password_fmt|omci_loid|omci_lpwd|vendor_id|equipment_id|ont_version|omcid_version|omcid_version2|mod_omcid)=" "$D/show_gpon.txt" &&
+fr_uci_clean() { ! grep -qE "^gpon\.onu\.(nSerial|ploam_password|ploam_password_fmt|omci_loid|omci_lpwd|vendor_id|equipment_id|ont_version|omcid_version|omcid_version2|persona)=" "$D/show_gpon.txt" &&
 	grep -qx "network.lct.ipaddr='192.168.1.1'" "$D/show_network.txt" && grep -qx "network.lct.netmask='255.255.255.0'" "$D/show_network.txt" &&
 	! grep -q "^network.lct.gateway=" "$D/show_network.txt"; }
 env_is() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import compare; n, v, f = compare.env_active(sys.argv[2]); sys.exit(0 if v is not None and v.get(sys.argv[3], "-") == sys.argv[4] else 1)' "$SRC/sandbox" "$D/mtd1.bin" "$1" "$2"; }

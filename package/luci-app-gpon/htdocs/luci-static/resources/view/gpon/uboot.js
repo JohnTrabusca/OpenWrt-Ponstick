@@ -59,11 +59,10 @@ function levelWord(l) {
 
 /* a risk chip in the house style (gpon.riskBadge's look; its texts are about the provider, these are about booting) */
 function riskChip(level) {
-	gpon.injectAssistStyle();
 	const st = (level === 'danger' || level === 'error') ? 'err' : (level === 'caution' ? 'warn' : (level === 'info' ? 'info' : 'ok'));
 	const ic = (st === 'ok') ? 'shield' : (st === 'info' ? 'info' : 'alert');
 	const text = (level === 'safe') ? _('Safe') : levelWord(level);
-	return E('span', { 'class': 'gpa-risk gpa-s-' + st }, [ gpon.icon(ic, 16), text ]);
+	return gpon.chip(st, ic, text);
 }
 
 function slotName(s) {
@@ -71,6 +70,11 @@ function slotName(s) {
 }
 
 /* the finding's title and meaning, from its code (tools/gpon_uboot.js validate) */
+/* W1189 (§2 G5): the one text for a U-Boot variable this firmware no longer reads (finding unused_variable, the firmware rows) */
+function UNUSED_TEXT() {
+	return _('No longer used by this firmware: set the option on the ONU Configuration page, then remove it here.');
+}
+
 function findingText(f, ctx) {
 	const a = f.arg, s = (a !== '' && !isNaN(+a)) ? +a : null;
 	switch (f.code) {
@@ -83,7 +87,7 @@ function findingText(f, ctx) {
 	case 'committed_invalid': return [ _('The image chosen to boot next is not marked valid'), _('U-Boot would boot the other image instead, without saying so.') ];
 	case 'committed_bad': return [ _('Image %d, chosen to boot next, is not bootable').format(s), _('The module would not start its firmware: %s.').format(ctx.reason(s)) ];
 	case 'committed_stock': return [ _('The stock firmware boots next'), _('The settings of this firmware, this web interface included, are not there.') ];
-	case 'mks_format': return [ _('The kernel read size is not a hex number'), _('Write 1 to 8 hex digits without 0x, for example 300000.') ];
+	case 'mks_format': return [ _('The kernel read size is not a hex number'), _('Write 1 to 8 hex digits, with or without a lowercase 0x, for example 300000.') ];
 	case 'mks_small': return [ _('The kernel read size cuts the kernel of image %d').format(s), _('U-Boot reads %s but that kernel is %s: the image would not boot.').format(ctx.mksText(), ctx.kernelText(s)) ];
 	case 'mks_big': return [ _('The kernel read size is larger than image %d').format(s), _('U-Boot would read past the end of the partition.') ];
 	case 'mks_vpe1': return [ _('The kernel read runs into the EEPROM firmware\'s memory'), _('ram_addr plus the read size must stay below 0x83F00000.') ];
@@ -127,7 +131,7 @@ function changeInfo(k) {
 	case 'boot_image0':
 	case 'boot_image1': return [ 'safe', _('Whether the kernel gets the LCT address.') ];
 	case 'mib_file':
-	case 'omci_iop_mask': return [ 'caution', _('omcid uses the value set on ONU Configuration again.') ];
+	case 'omci_iop_mask': return [ 'safe', _('Nothing reads it: removing it changes nothing.') ];
 	case 'ploam_emergency_stop_state': return [ 'caution', _('The ONU may join the PON again.') ];
 	}
 	return [ 'caution', '' ];
@@ -276,8 +280,7 @@ return view.extend({
 		this.facts = {
 			slots: (h.slots || []).map(function(s) { return { present: !!s.present, ok: !!s.ok, size: s.size || 0, kernel: s.kernel || 0, kind: s.kind || null,
 				reason: s.reason || '' }; }),
-			identical: (h.readable && h.redundant) ? !!h.identical : null,
-			luci: h.luci || {}
+			identical: (h.readable && h.redundant) ? !!h.identical : null
 		};
 		this.resetDraft();
 	},
@@ -453,22 +456,28 @@ return view.extend({
 		const inp = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': this.nenv.max_kernel_size || '', 'spellcheck': 'false',
 			'aria-label': 'max_kernel_size', 'disabled': ed ? null : 'disabled', 'input': function(ev) {
 				self.draft.set.max_kernel_size = ev.target.value.trim();
+				showPfx(self.draft.set.max_kernel_size);
 				self.change();
 			} });
 		this.mksInput = inp;
+		/* the fixed "0x" before the field, hidden while the value carries its own (U-Boot reads both forms, W1186) */
+		const pfx = E('span', { 'class': 'gub-prefix' }, [ '0x' ]);
+		const showPfx = function(v) { pfx.style.display = /^0x/.test(v || '') ? 'none' : ''; };
+		showPfx(this.nenv.max_kernel_size);
 		const fit = E('button', { 'class': 'btn cbi-button-action gub-edit', 'disabled': ed ? null : 'disabled', 'click': function() {
 			const v = ub.fitSize(self.nenv, self.facts);
 			if (v == null) return;
 			self.draft.set.max_kernel_size = v;
 			inp.value = v;
+			showPfx(v);
 			self.change();
 		} }, [ _('Fit both slots') ]);
 		const rows = [ 'kernel0_offs', 'kernel1_offs', 'image0_addr', 'image1_addr', 'ram_addr' ].map(function(k) {
 			return E('tr', {}, [ E('td', {}, [ k ]), E('td', {}, [ self.env[k] != null ? self.env[k] : _('not set') ]) ]);
 		});
 		return E('div', {}, [
-			E('p', { 'class': 'gub-note' }, [ _('max_kernel_size is how much flash U-Boot reads before it starts the kernel (hex, without 0x). It must cover the kernel of every image marked valid.') ]),
-			E('div', { 'class': 'gub-field gub-edit' }, [ E('span', { 'class': 'gub-prefix' }, [ '0x' ]), inp, fit ]),
+			E('p', { 'class': 'gub-note' }, [ _('max_kernel_size is how much flash U-Boot reads before it starts the kernel (hex, such as 300000 or 0x300000). It must cover the kernel of every image marked valid.') ]),
+			E('div', { 'class': 'gub-field gub-edit' }, [ pfx, inp, fit ]),
 			this.verdictBox,
 			details(_('Fixed by the flash layout'), [ E('p', { 'class': 'gub-note' }, [ _('These must match where the images are in the flash, so they are read-only.') ]),
 				E('table', { 'class': 'gub-kv' }, rows) ], this, 'kfixed')
@@ -644,16 +653,19 @@ return view.extend({
 	},
 
 	renderFirmware: function() {
-		const self = this, ed = this.editable(), cat = ub.CATALOGUE, luci = this.facts.luci || {};
+		const self = this, ed = this.editable(), cat = ub.CATALOGUE;
+		/* W1189 (§2 G5): mib_file / omci_iop_mask are not read by this firmware any more (gpon.onu.mib_file / omci_iop_mask are
+		 * their one home): shown so they can be removed, without a reader */
+		const unused = { mib_file: true, omci_iop_mask: true };
 		const over = {
-			mib_file: _('Overrides the MIB file chosen on ONU Configuration (%s).').format(luci.mib_file || _('automatic')),
-			omci_iop_mask: _('Overrides the interoperability mask on ONU Configuration (%s).').format(luci.omci_iop_mask || _('not set')),
+			mib_file: UNUSED_TEXT(),
+			omci_iop_mask: UNUSED_TEXT(),
 			ploam_emergency_stop_state: _('Not zero: the ONU goes to O7 and stays off the PON.')
 		};
 		const rem = Object.keys(over).filter(function(k) { return self.env[k] != null; }).map(function(k) {
 			const del = self.draft['delete'].indexOf(k) >= 0;
-			return self.optRow(k, [ E('span', { 'class': 'gub-code' }, [ self.env[k] ]), ' — ', over[k], ' ', _('Read by %s.').format(cat[k].usedBy) ],
-				k === 'ploam_emergency_stop_state' ? 'danger' : 'caution',
+			return self.optRow(k, [ E('span', { 'class': 'gub-code' }, [ self.env[k] ]), ' — ', over[k] ].concat(unused[k] ? [] : [ ' ', _('Read by %s.').format(cat[k].usedBy) ]),
+				k === 'ploam_emergency_stop_state' ? 'danger' : 'info',
 				E('button', { 'class': 'btn ' + (del ? 'cbi-button-neutral' : 'cbi-button-remove'), 'disabled': ed ? null : 'disabled', 'click': function() {
 					const i = self.draft['delete'].indexOf(k);
 					if (i >= 0) self.draft['delete'].splice(i, 1); else self.draft['delete'].push(k);
@@ -681,7 +693,8 @@ return view.extend({
 		const unk = (this.st.unknown || []).map(function(u) {
 			const cell = E('td', {}, [ _('%d characters').format(u.length), ' ', E('button', { 'class': 'btn cbi-button-neutral', 'click': function(ev) {
 				ev.target.disabled = true;
-				callValue(u.name).then(function(r) {
+				/* a failed request (session expired, rpcd time-out) answers null: the cell then says why, never a dead button */
+				L.resolveDefault(callValue(u.name), null).then(function(r) {
 					dom.content(cell, (r && r.ok) ? E('span', { 'class': 'gub-code' }, [ r.value ]) : _('not shown: %s').format((r && r.error) || _('unknown error')));
 				});
 			} }, [ _('Show') ]) ]);

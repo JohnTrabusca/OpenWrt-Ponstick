@@ -94,20 +94,19 @@ function rpcError(r) {
 
 /* the reset dialog, filled from a plan; other = the "also erase the other image" box's state */
 function resetDialog(other) {
-	ui.showModal(_('Reset to defaults'), [ E('p', { 'class': 'spinning' }, [ _('Reading what a reset does on this module…') ]) ]);
+	gpon.dialog({ title: _('Reset to defaults'), body: E('p', { 'class': 'spinning' }, [ _('Reading what a reset does on this module…') ]) });
 	return L.resolveDefault(callResetPlan(!!other), { error: 'rpc' }).then(function(r) {
 		const d = r && r.plan && r.plan.unit_env_reset;
 		if (!d) {
-			ui.showModal(_('Reset to defaults'), [ E('p', {}, [ rpcError(r) ]), E('div', { 'class': 'right' }, [ btn(_('Close'), ui.hideModal) ]) ]);
+			gpon.dialog({ title: _('Reset to defaults'), body: E('p', {}, [ rpcError(r) ]), actions: [ { label: _('Close'), cancel: true, cls: 'cbi-button' } ] });
 			return;
 		}
 		const lct = d.lct || {}, os = d.other_slot || {}, mk = d.marker || {}, sl = d.slot || {};
 		const kids = [];
 		if (mk.present && mk.this_slot) {
 			kids.push(E('p', {}, [ _('A reset to defaults is already pending: it runs at the next start of the module.') ]));
-			kids.push(E('div', { 'class': 'right' }, [ btn(_('Close'), ui.hideModal), ' ',
-				btn(_('Cancel the reset'), function() { cancelReset(); }, 'cbi-button-negative') ]));
-			ui.showModal(_('Reset to defaults'), kids);
+			gpon.dialog({ title: _('Reset to defaults'), body: kids,
+				actions: [ { label: _('Close'), cancel: true, cls: 'cbi-button' }, { label: _('Cancel the reset'), cls: 'cbi-button cbi-button-negative', fn: function() { cancelReset(); } } ] });
 			return;
 		}
 		kids.push(E('p', {}, [ E('strong', {}, [ _('Reset this module to factory defaults.') ]) ]));
@@ -131,32 +130,33 @@ function resetDialog(other) {
 					: _('Also erase the other flash image. It then no longer holds a fallback firmware.') ]) ]) ]));
 		}
 		const refused = d.result === 'refused' ? d.refused : null;
+		let acts;
 		if (refused) {
 			kids.push(E('p', { 'class': 'alert-message warning' }, [ resetRefusal(refused) ]));
-			kids.push(E('div', { 'class': 'right' }, [ btn(_('Close'), ui.hideModal) ]));
+			acts = [ { label: _('Close'), cancel: true, cls: 'cbi-button' } ];
 		}
 		else {
 			kids.push(E('p', { 'class': 'alert-message warning' }, [ _('What is listed as erased is lost and cannot be recovered. The module restarts.') ]));
-			kids.push(E('div', { 'class': 'right' }, [ btn(_('Cancel'), ui.hideModal), ' ',
-				btn(_('Reset'), function() { goReset(!!other, lct.address || '192.168.1.1'); }, 'cbi-button-negative important') ]));
+			acts = [ { label: _('Cancel'), cancel: true, cls: 'cbi-button' },
+				{ label: _('Reset'), cls: 'cbi-button cbi-button-negative important', fn: function() { goReset(!!other, lct.address || '192.168.1.1'); } } ];
 		}
-		ui.showModal(_('Reset to defaults'), kids);
+		gpon.dialog({ title: _('Reset to defaults'), body: kids, actions: acts });
 	});
 }
 
 function goReset(other, address) {
-	ui.showModal(_('Resetting…'), [ E('p', { 'class': 'spinning' }, [ _('Recording the reset…') ]) ]);
+	gpon.dialog({ title: _('Resetting…'), body: E('p', { 'class': 'spinning' }, [ _('Recording the reset…') ]) });
 	return L.resolveDefault(callResetGo('reset', other), { error: 'rpc' }).then(function(r) {
 		const d = r && r.unit_env_reset;
 		if (d && d.result === 'pending') {
-			ui.showModal(_('Resetting…'), [ E('p', { 'class': 'spinning' }, [
-				_('The module restarts, resets itself and comes back at %s in about 2 minutes.').format(address) ]) ]);
+			gpon.dialog({ title: _('Resetting…'), body: E('p', { 'class': 'spinning' }, [
+				_('The module restarts, resets itself and comes back at %s in about 2 minutes.').format(address) ]) });
 			ui.awaitReconnect(address);
 			return;
 		}
 		const why = !d ? rpcError(r) : d.refused ? resetRefusal(d.refused) : _('The reset could not be recorded; nothing was changed.');
-		ui.showModal(_('Reset to defaults'), [ E('p', {}, [ why ]), (d && !d.refused && d.env_write) ? detail(d.env_write.why) : '',
-			E('div', { 'class': 'right' }, [ btn(_('Close'), ui.hideModal) ]) ]);
+		gpon.dialog({ title: _('Reset to defaults'), body: [ E('p', {}, [ why ]), (d && !d.refused && d.env_write) ? detail(d.env_write.why) : '' ],
+			actions: [ { label: _('Close'), cancel: true, cls: 'cbi-button' } ] });
 	});
 }
 
@@ -246,18 +246,14 @@ return view.extend({
 					ui.addNotification(null, E('p', _('The uploaded backup archive is not readable')));
 					return fs.remove('/tmp/backup.tar.gz');
 				}
-				ui.showModal(_('Apply backup?'), [
-					t.node,
-					E('p', _('The uploaded backup archive appears to be valid and contains the files listed below. Press "Continue" to restore the backup and reboot, or "Cancel" to abort the operation.')),
-					E('pre', {}, [ list.stdout ]),
-					E('div', { 'class': 'right' }, [
-						E('button', { 'class': 'btn', 'click': ui.createHandlerFn(this, function() {
-							return fs.remove('/tmp/backup.tar.gz').finally(ui.hideModal);
-						}) }, [ _('Cancel') ]), ' ',
-						E('button', { 'class': 'btn cbi-button-action important', 'disabled': t.block ? 'disabled' : null,
-							'click': ui.createHandlerFn(self, 'handleRestoreConfirm', btn) }, [ _('Continue') ])
-					])
-				]);
+				/* (Cancel removes the upload; Continue is LuCI's own restore step, which draws its own progress) */
+				gpon.dialog({ title: _('Apply backup?'),
+					body: [ t.node,
+						E('p', _('The uploaded backup archive appears to be valid and contains the files listed below. Press "Continue" to restore the backup and reboot, or "Cancel" to abort the operation.')),
+						E('pre', {}, [ list.stdout ]) ],
+					actions: [ { label: _('Cancel'), cancel: true, fn: function() { return fs.remove('/tmp/backup.tar.gz'); } },
+						{ label: _('Continue'), cls: 'cbi-button-action important', disabled: !!t.block,
+							fn: function(d, e) { return self.handleRestoreConfirm(btn, e); } } ] });
 			}, this, ev.target))
 			.catch(function(e) { ui.addNotification(null, E('p', e.message)); })
 			.finally(L.bind(function(btn) { btn.firstChild.data = _('Upload archive...'); }, this, ev.target));

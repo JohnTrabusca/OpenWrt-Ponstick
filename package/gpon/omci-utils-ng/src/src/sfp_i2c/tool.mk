@@ -24,9 +24,10 @@
 #                             tests of `host_reads` and `vpe1` must catch each (~2 min; not in `make test`)
 #   make test-sfp_i2c-wp-mutate           TASKS #624 (SFP-WP): six mutants of sfp_img.c (img_test section 14) and ten of
 #                             sfp_i2c.c / sfp_daemon.c / sfp_img.c (named sbx_diff rows) — not in `make test`
-#   make test-sfp_i2c-procenable-mutate   SFP-A0-CHIP (TASKS #640, W842): three mutants of sfp_i2c.c (no A0h switch-off, no
-#                             re-probe, no `-P enable` exemption for an A0h that is off) must each fail a named
-#                             proc_enable_test scenario (~30 s; not in `make test`)
+#   make test-sfp_i2c-procenable-mutate   SFP-A0-CHIP (TASKS #640, W842; W1169; W1244 SFP-A0-SRC): the mutants of sfp_i2c.c in
+#                             proc_enable_test.py's MUTANTS (no A0h switch-off, no re-probe, no `-P enable` exemption, the record,
+#                             the 0x51-0x57 scan, the reuse; W1244: no wait after a failed try, the A0h source switch ignored /
+#                             not validated / never refused) must each fail a named scenario (~8 min; not in `make test`)
 #   make test-sfp_i2c-thrjson-mutate      TASKS #545 (W646): seven mutants of sfp_thr.c (img_test) and three of sfp_daemon.c
 #                             (sandbox scenarios) — the tests of the status `thresholds` object must catch each (~1.5 min)
 #
@@ -57,7 +58,12 @@ OMNG_SRC_sfp_i2c := $(SFP_DIR)/sfp_main.c
 SFP_DAEMON      := $(SFP_DIR)/sfp_daemon.c
 SFP_PURE    := $(SFP_DIR)/sfp_img.c $(SFP_APPLET_PURE)
 SFP_SYS     := $(SFP_APPLET_SYS) $(SFP_DAEMON) src/common/omng_status.c src/common/omng_env.c
-SFP_HDRS    := $(wildcard $(SFP_DIR)/*.h) src/common/omng_status.h src/common/omng_envguard.h src/common/omng_reboot.h src/common/omng_gpio.h \
+# W1244 (SFP-A0-SRC): sfp_eeprom.default.a0_source is checked by THE validator (gk_check and the grammars it calls) and its 'chip' is
+# refused on a module stick_id's core knows has no chip (sid_core.c + its reader sid_read.c, uboot_inspect's sha256) — in omng these
+# are OMNG_SHARED; the sandbox build links them here
+SFP_SYS     += src/common/gpon_keys.c src/common/omng_prof_rows.c src/common/omng_intent.c src/config_onu/co_pure.c \
+               src/stick_id/sid_core.c src/stick_id/sid_read.c src/uboot_inspect/ui_core.c src/uboot_inspect/ui_hash.c
+SFP_HDRS    := $(wildcard $(SFP_DIR)/*.h) $(wildcard src/stick_id/*.h) src/common/gpon_keys.h src/common/omng_status.h src/common/omng_envguard.h src/common/omng_reboot.h src/common/omng_gpio.h \
                src/common/omng_env.h $(HDRS)
 SFP_FAKEDEV := $(TOP)/port_scoping/omci_utils/sandbox_w472/fakedev.c
 SFP_STOCK2  ?= $(BIG)/unpacked/stock2/rootfs
@@ -77,7 +83,8 @@ $(BM)/obj/sfp_fakedev.o: $(SFP_FAKEDEV) | $(BM)/obj
 	$(CROSS)objcopy $(foreach f,open close ioctl kill select,--redefine-sym $(f)=fdv_$(f)) $@.tmp $@ && rm -f $@.tmp
 $(BM)/sfp_i2c.sbx: $(SFP_PURE) $(SFP_SYS) $(SFP_DIR)/sfp_io_fake.c $(BM)/obj/sfp_fakedev.o $(SFP_HDRS) $(BM)/libng.a \
                    src/omci_ngd/ngd_mod.c src/omci_ngd/ngd_mod.h
-	$(CC) $(STATICFL) -I$(SFP_DIR) -Isrc/common -Isrc/omci_ngd -DSFP_I2C_MTD_WRITE=0 -DSFP_DAEMON_SBX $(LDSTATIC) -o $@.full \
+	$(CC) $(STATICFL) -I$(SFP_DIR) -Isrc/common -Isrc/omci_ngd -Isrc/config_onu -Isrc/stick_id -Isrc/uboot_inspect -DSFP_I2C_MTD_WRITE=0 \
+	      -DSFP_DAEMON_SBX $(LDSTATIC) -o $@.full \
 	      $(SFP_PURE) $(SFP_SYS) src/omci_ngd/ngd_mod.c $(SFP_DIR)/sfp_io_fake.c $(BM)/obj/sfp_fakedev.o $(BM)/libng.a -lm -lpthread
 	$(STRIP) -o $@ $@.full
 
@@ -129,15 +136,20 @@ test-sfp_i2c-spawn-mutate: | $(SCRATCH)
 	d=$(abspath $(SCRATCH))/sio_spawn_mut.$$$$; python3 $(SFP_DIR)/test/sio_spawn_mutate.py --top $(CURDIR) --work $$d \
 	        --cc "$(HOSTCC) $(HOST_TEST_FL)"; rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc
 
-check-sfp_i2c: $(BM)/sfp_i2c $(BM)/sfp_i2c.sbx
+check-sfp_i2c: $(BM)/sfp_i2c $(BM)/sfp_i2c.sbx $(BM)/omng.full
 	python3 tools/check_static.py --readelf $(READELF) $(BM)/sfp_i2c $(BM)/sfp_i2c.sbx
 	python3 $(SFP_DIR)/test/gen_defaults.py $(SFP_STOCK2)/opt/lantiq/bin/sfp_i2c --check $(SFP_DIR)/sfp_defaults.h
-	@# the switch and the seam are where this file says: shipped = MTD 1 + real syscalls, sandbox = MTD 0 + fakedev
+	@# the switch and the seam are where this file says: shipped = MTD 1 + real syscalls, sandbox = MTD 0 + fakedev. The shipped
+	@# sfp_i2c is an applet of the multi-call omng ($(BM)/sfp_i2c links to it): its unstripped image is omng.full. W1200: these
+	@# read $(BM)/sfp_i2c.full, which no rule makes since the omng merge — `! strings <missing>` passed without reading anything;
+	@# a missing image is now a failure
+	@test -s $(BM)/sfp_i2c.sbx.full && test -s $(BM)/omng.full || \
+	        { echo "check-sfp_i2c: $(BM)/sfp_i2c.sbx.full or $(BM)/omng.full missing: nothing to check"; exit 1; }
 	@strings $(BM)/sfp_i2c.sbx.full | grep -q 'this build has MTD writes disabled' || \
 	        { echo "check-sfp_i2c: the sandbox build is not SFP_I2C_MTD_WRITE=0"; exit 1; }
-	@! strings $(BM)/sfp_i2c.full | grep -q 'this build has MTD writes disabled' || \
+	@! strings $(BM)/omng.full | grep -q 'this build has MTD writes disabled' || \
 	        { echo "check-sfp_i2c: the shipped build is not SFP_I2C_MTD_WRITE=1"; exit 1; }
-	@! strings $(BM)/sfp_i2c.full | grep -q '/cfg/w472' || \
+	@! strings $(BM)/omng.full | grep -q '/cfg/w472' || \
 	        { echo "check-sfp_i2c: the shipped build contains the sandbox device model"; exit 1; }
 	@strings $(BM)/sfp_i2c.sbx.full | grep -q '/cfg/w472/ioctl.log' || \
 	        { echo "check-sfp_i2c: the sandbox build lacks fakedev"; exit 1; }

@@ -4,6 +4,7 @@
 #include "slog/slog.h"
 #include "omng_paths.h"
 #include "proc/proc.h"
+#include "mono/mono.h"
 #include <syslog.h>
 #include <sys/wait.h>
 #include "io/io.h"
@@ -96,6 +97,7 @@ int sio_handover(const char *fields, int wait_ms)
 	}
 	return detach(argv, "config_onu host_identity (the router's EEPROM write)");
 }
+int sio_sleep_ms(u32 ms) { return mono_sleep_ms(ms); }
 int sio_poll(struct pollfd *fds, u32 n, int timeout_ms) { int r = poll(fds, n, timeout_ms); return r < 0 ? -errno : r; }
 long sio_read_vpe1_stats(char *buf, u32 cap) { return io_read_file(SFP_VPE1_STATS_PATH, buf, cap); }
 int sio_write_file(const char *path, const char *text)

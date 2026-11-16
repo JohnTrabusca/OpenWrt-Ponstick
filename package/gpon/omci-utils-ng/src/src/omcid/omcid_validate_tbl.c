@@ -895,6 +895,7 @@ static const struct omcid_vd_attr vd_at_347[] = {
 	{ 12, 168, 25, 0x0081, 0x3ff, 1, 5, 0x0ull, 0x0ull, 0x0, 0, NULL },
 	{ 13, 193, 17, 0x0083, 0x3ff, 0, 5, 0x0ull, 0x0ull, 0x0, 0, NULL },
 	{ 14, 210, 26, 0x02e1, 0x3ff, 0, 7, 0x0ull, 0x0ull, 0x0, 0, NULL },
+	{ 15, 236, 2, 0x0013, 0x3ff, 0, 4, 0x0ull, 0xffffull, 0x0, 0, NULL },   /* G.988 */
 };
 static const struct omcid_vd_attr vd_at_349[] = {
 	{  1,   0, 2, 0x0001, 0x3ff, 0, 4, 0x0ull, 0x1ull, 0x0, 0, NULL },
@@ -1070,7 +1071,7 @@ const struct omcid_vd_class omcid_vd_classes[] = {   /* sorted by class id */
 	{   336, 1,  8, vd_at_336 },
 	{   341, 1,  7, vd_at_341 },
 	{   343, 1,  5, vd_at_343 },
-	{   347, 2, 14, vd_at_347 },
+	{   347, 2, 15, vd_at_347 },
 	{   349, 1, 12, vd_at_349 },
 	{   425, 1, 16, vd_at_425 },
 	{ 65282, 1,  3, vd_at_65282 },

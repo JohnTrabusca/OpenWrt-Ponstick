@@ -1,31 +1,46 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# src/presets/tool.mk — THE IDENTITY LIBRARY (TASKS #694, W1091): the identity presets of provider ONT models (TASKS #486 P6,
-# DESIGN_COMPAT_ASSISTANT.md §7) and the persona library OUR omcid answers the OLT by (TASKS #687 / #694 / #695) — data files,
-# nothing to build, nothing compiled into a program. Included by ../../Makefile; it only appends to TOOL_TESTS. Notes:
-# port_scoping/isp_compat/IMPL_P6.md, src/omcid/omcid_library.h (the persona format and its ONE loader).
+# src/presets/tool.mk — THE PERSONA LIBRARY (W1189 §1.2; TASKS #694 / #695 / #734): the stock ONT models and OMCI software
+# families OUR omcid answers the OLT as — data, nothing compiled into a program. Included by ../../Makefile; it appends to
+# TOOL_TESTS and to `release` (the image package package/gpon/omci-utils-ng builds `release`). The schema and the rules:
+# src/omcid/omcid_library.h (the ONE loader), port_scoping/a4_specs/W1189_identity_build_spec.md §1.2.
 #
-#   presets.json      -> /usr/share/omci-ng/presets.json   (read by luci.gpon assist_presets: the Connection page's
-#                                                          identity form offers them; only the named fields pass)
-#   personas.json     -> /usr/share/omci-ng/personas.json  (format 2: devices = stock ONT models, stacks = a maker's OMCI
-#                                                          stack; read by omcid at every configuration load, validated by the
-#                                                          same loader in make test-omcid-persona and by `omcid --check-persona`)
-#   persona/*.ini     -> /usr/share/omci-ng/persona/       (a template device's MIB template: fgw6.ini)
-#   gen_presets.py    writes presets.json from the public sources it names (boa disassembly: needs python3-capstone)
-#   test_presets.py   the checks: shape, OMCI widths, the unit's value grammar, NO serial / MAC / key shape anywhere,
-#                     25 mutants that must each be refused, and the page/rpcd field agreement (PRESETS_LUCI)
+#   stacks.json · devices.d/<name>.json · labels.json      the FRAGMENTS (lib_dist.py's docstring: what each holds)
+#   build/personas.json -> /usr/share/omci-ng/personas.json   ONE file, library format 3, the provenance texts dropped
+#                                                          (lib_dist.py: `make library`, `release`)
+#   persona/*.ini       -> /usr/share/omci-ng/persona/     the MIB template of each template device (fgw6.ini, g010g_r.ini)
+#   gen_labels.py       writes labels.json (the label devices) from the public sources it names (boa disassembly: needs
+#                       python3-capstone); the sources live in the checkout LIB_SOURCES (a worktree has none: the main one)
+#   quirks.json         the quirk words, the device each was added for and its task (W1189 §5 T2's KPI); not installed
+#   test_library.py     the data's checks: label devices' shape, OMCI widths, the unit's value grammar, NO serial / MAC / key
+#                       shape anywhere, name stability, the quirk rows — each with a mutant that must be refused
 #
-#   make test-presets   gen_presets.py --check (skipped, and SAID so, when the local sources are absent) + test_presets.py
-#   (personas.json: make test-omcid-persona / test-omcid-mode — src/omcid/tool.mk)
+#   make library        build/personas.json
+#   make test-library   gen_labels.py --check (skipped, and SAID so, when the sources are absent) + lib_dist.py --check /
+#                       --selftest + test_library.py; that THE loader takes the library is make test-omcid-persona's (the
+#                       omcid unit tests load build/personas.json and persona/ before any test: src/omcid/tool.mk)
 .DEFAULT_GOAL := all
 
-PRESETS_DIR  := src/presets
-PRESETS_LUCI ?= $(BIG)/openwrt-build/openwrt/package/luci-app-gpon
+LIB_DIR      := src/presets
+LIB_DIST     := $(B)/personas.json
+LIB_SOURCES  ?= $(BIG)
+LIB_GPON_CFG ?= $(BIG)/openwrt-build/openwrt/package/gpon/gpon-stack-config/files/etc/config/gpon
+LIB_FRAGS    := $(LIB_DIR)/stacks.json $(LIB_DIR)/labels.json $(sort $(wildcard $(LIB_DIR)/devices.d/*.json)) \
+                $(sort $(wildcard $(LIB_DIR)/persona/*.ini)) $(LIB_DIR)/lib_dist.py
 
-TOOL_TESTS += test-presets
+TOOL_TESTS += test-library
 
-.PHONY: test-presets
-test-presets:
-	@python3 -B $(PRESETS_DIR)/gen_presets.py --check; rc=$$?; \
-	if [ $$rc -eq 3 ]; then echo "gen_presets: the sources are absent — presets.json is NOT re-derived (not a pass of that clause)"; \
+release: $(LIB_DIST)
+.PHONY: library test-library
+library: $(LIB_DIST)
+
+$(LIB_DIST): $(LIB_FRAGS)
+	@mkdir -p $(dir $@)
+	python3 -B $(LIB_DIR)/lib_dist.py --out $@
+
+test-library: $(LIB_DIST)
+	@python3 -B $(LIB_DIR)/gen_labels.py --top $(LIB_SOURCES) --check; rc=$$?; \
+	if [ $$rc -eq 3 ]; then echo "gen_labels: the sources are absent — labels.json is NOT re-derived (not a pass of that clause)"; \
 	elif [ $$rc -ne 0 ]; then exit $$rc; fi
-	python3 -B $(PRESETS_DIR)/test_presets.py --file $(PRESETS_DIR)/presets.json --luci $(PRESETS_LUCI)
+	python3 -B $(LIB_DIR)/lib_dist.py --check $(LIB_DIST)
+	python3 -B $(LIB_DIR)/lib_dist.py --selftest
+	python3 -B $(LIB_DIR)/test_library.py --gpon-config $(LIB_GPON_CFG)

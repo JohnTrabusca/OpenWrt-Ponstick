@@ -65,6 +65,22 @@ import status_check as sc  # noqa: E402
 import test_slots  # noqa: E402  (#512: the machine-wide case pool)
 import ucode_bc  # noqa: E402  (W657: OMNG_UCODE_BYTECODE=1 runs the .uc as bytecode)
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, W1246)
+
 MARK = "ZZPERSONAL7Q"
 MARKN = 987654321
 SMARK = "ZZSECRET7Q"               # planted in every `secret` field: absent from every output, in both modes
@@ -213,6 +229,7 @@ def edge_cases():
     """(name, tool, bytes, want 'ok'|'refuse', forbidden substrings of the output)"""
     mon, sfp = sc.synthetic_doc("monitor"), sc.synthetic_doc("sfp_i2c")
     ngd, ev = sc.synthetic_doc("omci_ngd"), sc.synthetic_doc("ngd_events")
+    ost = sc.synthetic_doc("omci_stats")       # the $dir / $me shared objects (W1224: ngd.json's copy of them is gone)
     M = '"%s"' % MARK
     c = []
     def ok(name, tool, data, forbid=(MARK,)):
@@ -266,11 +283,11 @@ def edge_cases():
                                                                     d.__setitem__("uptime_s", MARK), d.__setitem__("pid", True)))))
     ok("other_tools_section", "monitor", dumps(mod(mon, lambda d: d.__setitem__("sfp_i2c", {"identity": {"vendor_sn": MARK}}))))
     ok("deep_unknown_nesting", "monitor", dumps(mod(mon, lambda d: d["monitor"].__setitem__("zz", json.loads("[" * 60 + M + "]" * 60)))))
-    ok("defs_wrong_shapes", "omci_ngd", dumps(mod(ngd, lambda d: (
-        d["omci_ngd"]["omci"]["me"].__setitem__("2", {"create": MARK, "delete": 1, "zz": MARK}),
-        d["omci_ngd"]["omci"]["down"].__setitem__("actions", [1, 2, MARK]),
-        d["omci_ngd"]["omci"].__setitem__("up", [MARK]),
-        d["omci_ngd"]["omci"]["me"].__setitem__("999", {"create": 1})))))
+    ok("defs_wrong_shapes", "omci_stats", dumps(mod(ost, lambda d: (
+        d["omci_stats"]["me"].__setitem__("2", {"create": MARK, "delete": 1, "zz": MARK}),
+        d["omci_stats"]["down"].__setitem__("actions", [1, 2, MARK]),
+        d["omci_stats"].__setitem__("up", [MARK]),
+        d["omci_stats"]["me"].__setitem__("999", {"create": 1})))))
     ok("ploam_ident_forms", "ngd_events", dumps(mod(ev, lambda d: d["ngd_events"].__setitem__("ploam", [
         dict(d["ngd_events"]["ploam"][0], ident=MARK), dict(d["ngd_events"]["ploam"][0], ident=None),
         dict(d["ngd_events"]["ploam"][0], ident=MARKN), {"ident": MARK}]))))
@@ -852,7 +869,7 @@ def main():
     if a.ucode and os.access(a.ucode, os.X_OK):
         uc_argv0, how = [a.ucode], "host ucode " + a.ucode
     elif a.root and os.access(os.path.join(a.root, "usr/bin/ucode"), os.X_OK) and qemu:
-        uc_argv0 = [qemu, "-cpu", "34Kf", "-L", a.root, os.path.join(a.root, "usr/bin/ucode"),
+        uc_argv0 = [qemu, "-cpu", "34Kf", "-L", a.root] + qemu_target.args(a.root) + [os.path.join(a.root, "usr/bin/ucode"),
                     "-L", os.path.join(a.root, "usr/lib/ucode/*.so")]
         how = "the target's ucode under %s (%s)" % (a.qemu, a.root)
     c_bins = []

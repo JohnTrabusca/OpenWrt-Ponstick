@@ -27,7 +27,7 @@ const LINKS = [
 	[ 'https://openwrt.org/', 'OpenWrt', _('the operating system this firmware is') ],
 	[ WACKE_THREAD, 'right.com.cn (恩山)', _('Wacke Cao\'s firmware thread: his MA5671A, G-010S-P and G-010S-A releases') ],
 	[ 'https://github.com/Anime4000', _('Anime4000 on GitHub'), _('his fixes and firmwares for Lantiq and Realtek GPON modules') ],
-	[ DANIIL_GITHUB, _('Daniil on GitHub'), _('where he will publish his own firmware for FALC ON modules') ],
+	[ DANIIL_GITHUB, _('Daniil (shteudguy) on GitHub'), _('where he will publish his own firmware for FALC ON modules') ],
 	[ 'https://hack-gpon.org/ont-huawei-ma5671a/', 'hack-gpon.org', _('the community\'s notes on the MA5671A') ],
 	[ 'https://openpon.org/', _('Open PON Foundation'), _('a vendor-neutral effort for open, interoperable and privacy-respecting PON') ],
 	[ 'https://forum.openwrt.org/t/support-ma5671a-sfp-gpon/48042', _('OpenWrt forum'), _('the MA5671A support thread') ]
@@ -36,7 +36,7 @@ const LINKS = [
 function CREDITS() {
 	return [
 		[ 'Wacke Cao', _('for the firmwares he released for the MA5671A and its sister modules — among them 基于新版固件修改 (beta 2026.08.14), whose userland Peter-Pon started from — and his omci-utils, the base our omci-utils-ng grew from; and for testing Peter-Pon on his own fibre.'), WACKE_THREAD ],
-		[ 'Daniil', _('for testing Peter-Pon on his own fibre; his reports found real bugs.'), DANIIL_GITHUB ],
+		[ 'Daniil (shteudguy)', _('for testing Peter-Pon on his own fibre; his reports found real bugs.'), DANIIL_GITHUB ],
 		[ 'Anthropic', _('for creating Claude, the AI that built this firmware together with us — this project would not have been possible without it.') ],
 		[ 'SpaceX AI', _('for creating Grok, and for the compute Claude runs on.') ],
 		[ _('The OpenWrt project'), _('the operating system and the web interface (LuCI) this firmware is built on.'), 'https://openwrt.org/' ],
@@ -204,7 +204,7 @@ return view.extend({
 			[ _('GPON drivers'), _('our port of the 7.5.1 drivers'), (dev || fix) ? _('%s deviations from the original drivers and %s fixes of their bugs, each written down with its reason.').format(dev || '?', fix || '?') :
 				_('Five modules: mod_onu, mod_optic, mod_onu_netdev, mod_sfp_i2c, mod_onu_led_trigger.') ],
 			[ _('Linux kernel'), sw.kernel || '—', _('With the MIPS MT patches that run the SFP EEPROM firmware on a hardware thread of its own.') ],
-			[ 'OpenWrt', osr.DISTRIB_DESCRIPTION || osr.DISTRIB_RELEASE || '—', _('The operating system: this is OpenWrt, for the Lantiq FALC ON target.') ],
+			[ 'OpenWrt', [ osr.DISTRIB_ID, osr.DISTRIB_RELEASE, osr.DISTRIB_REVISION ].filter(function(x) { return x; }).join(' ') || osr.DISTRIB_DESCRIPTION || '—',   /* #742 */ _('The operating system: this is OpenWrt, for the Lantiq FALC ON target.') ],
 			[ _('Hardware'), stick || '—', (flash && flash.label) ? _('Lantiq FALC ON-S, MIPS 34Kc, 64 MB RAM, 16 MB flash (%s), a GPON BOSA.').format(flash.label)
 				: _('Lantiq FALC ON-S, MIPS 34Kc, 64 MB RAM, 16 MB flash, a GPON BOSA.') ]
 		];
@@ -260,7 +260,7 @@ return view.extend({
 				E('a', { 'href': L.url('admin/gpon/logger') }, [ _('Open the PON Logger ›') ]) ]) ], { title: _('Something wrong?') })
 		]);
 		const onVis = function() { self.root.classList.toggle('ppa-paused', !!document.hidden); };
-		document.addEventListener('visibilitychange', onVis);
+		ppt.on(document, 'visibilitychange', onVis, { node: this.root });
 		onVis();
 		ppt.watch(function() {
 			const m = wordmark();

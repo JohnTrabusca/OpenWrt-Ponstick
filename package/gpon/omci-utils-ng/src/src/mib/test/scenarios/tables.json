@@ -2187,8 +2187,7 @@
   ]
  ],
  "ngd": {
-  "resets": 1,
-  "spawns": 0
+  "resets": 1
  },
  "service_map": {
   "overlay": [

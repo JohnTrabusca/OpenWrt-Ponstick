@@ -356,7 +356,7 @@ int main(int argc, char **argv, char **envp)
 	}
 	int r;
 	if (str_eq(argv[s0], "config_apply")) {
-		struct optic_cal_lines l = { cal_err, cal_out, false, { 0, 0, 0 }, true, NULL, 0 };
+		struct optic_cal_lines l = { cal_err, cal_out, false, { 0, 0, 0 }, true, NULL, 0, NULL };   /* W1178: this unit's board */
 		r = optic_cal_apply_ex(fd, &l);
 	}
 	else if (str_eq(argv[s0], "config_save"))

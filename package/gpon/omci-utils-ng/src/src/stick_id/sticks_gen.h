@@ -6,17 +6,17 @@
 
 static const struct sid_board_row SID_BOARDS[] = {
 	{ "sps", "Source Photonics SPS-34-24T-HP-TDFO", "2011.12-lantiq-gpon-1.2.24",
-	  { "Huawei MA5671A", "Alcatel-Lucent G-010S-P", "FS GPON-ONU-34-20BI" }, { "emulated", "chip", "emulated" }, 3,
+	  { "Huawei MA5671A", "Alcatel-Lucent G-010S-P", "FS GPON-ONU-34-20BI" }, { "emulated", "chip", "emulated" }, { "HWTC", "ALCL", NULL }, 3,
 	  { "01e9bd915148c8f4ad80f7dffc63b5c4421e9f26da37cc123b20b87433c2e193" }, 1,
-	  { { 256, 512, 7424, 8192 } }, { 4 }, 1 },
+	  { { 256, 512, 7424, 8192 } }, { 4 }, 1, { 0 }, 0, { NULL }, { NULL }, 0, NULL },
 	{ "tw", "T&W (Zyxel PMG3000-D20B)", "2011.12-lantiq-gpon-1.2.16-svn24575",
-	  { "Zyxel PMG3000-D20B" }, { "unknown" }, 1,
+	  { "Zyxel PMG3000-D20B" }, { "unknown" }, { NULL }, 1,
 	  { "60102688269c84da4e1a0d890f131ea533d5fb4aca0f29c6a7c26243508f556d" }, 1,
-	  { { 384, 64, 3648, 3648, 384, 64, 2624 } }, { 7 }, 1 },
+	  { { 384, 64, 3648, 3648, 384, 64, 2624 } }, { 7 }, 1, { 0 }, 0, { NULL }, { NULL }, 0, NULL },
 	{ "cig", "CIG (Nokia G-010S-A)", "2015.04-lantiq-gpon-1.3.6.1",
-	  { "Nokia G-010S-A" }, { "chip" }, 1,
+	  { "Nokia G-010S-A" }, { "chip" }, { "ALCL" }, 1,
 	  { "c6c461ede9f5d9f3fd8117452a0e9c97e01bb29be40a9e4a2df4e9d39216a837" }, 1,
-	  { { 256, 512, 6144, 6144, 1024, 2112, 64, 64, 64 } }, { 9 }, 1 },
+	  { { 256, 512, 6144, 6144, 1024, 2112, 64, 64, 64 } }, { 9 }, 1, { 0 }, 0, { NULL }, { NULL }, 0, NULL },
 };
 #define SID_NBOARDS (sizeof SID_BOARDS / sizeof SID_BOARDS[0])
 
@@ -24,6 +24,7 @@ static const struct sid_mark_row SID_MARKS[] = {
 	{ "gserial", "HWTC", SID_MK_KEY_VENDOR, "gSerial", NULL, { NULL }, 0, NULL, "the factory serial key gSerial" },
 	{ "swlog", "HWTC", SID_MK_KEY_PREFIX_VERSION, "swlog_", "Source version: ", { NULL }, 0, NULL, "the factory firmware's upgrade log swlog" },
 	{ "omci_loid", "ALCL", SID_MK_ANY_KEY, NULL, NULL, { "omci_loid", "omci_lpwd" }, 2, "sfp_a0_low_128", "the LOID keys omci_loid / omci_lpwd in an environment with no stored A0h image" },
+	{ "omci_version_g010sp", "ALCL", SID_MK_KEY_VALUE_PREFIX, "omci_version", "3FE56853", { NULL }, 0, "sfp_a0_low_128", "Nokia's G-010S-P firmware version 3FE56853... in omci_version, in an environment with no stored A0h image" },
 };
 #define SID_NMARKS (sizeof SID_MARKS / sizeof SID_MARKS[0])
 

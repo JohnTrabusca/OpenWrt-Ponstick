@@ -19,10 +19,9 @@
  *     connection is retried every NGD_UB_RETRY_MS while ubusd is not there; a lost one is shut down and retried.
  *   · the OMCI recording: omcid's own log (/var/run/omci-ng/omci.log, src/common/omci_log.h) — read here, never written:
  *     ngd.json's `trace` section shows its header (present, records written, recording on).
- *   · /var/run/omci-ng/ngd.json (STATUS_SCHEMA.md §7): what it knows of omcid + the gpon flags + the OLT-G identity + the ubus
- *     connection, at most every NGD_PUB_MIN_MS and only when its content changed; SIGUSR1 writes it at once. The keys whose
- *     data moved to omcid (omci.*, the recipe cycle's mirror) or went with the engine (engine, olt.override_*) stay with their
- *     neutral values (§2 rule 4).
+ *   · /var/run/omci-ng/ngd.json (STATUS_SCHEMA.md §7): what it knows of omcid + the OLT-G identity + the recording's header + the
+ *     ubus connection, at most every NGD_PUB_MIN_MS and only when its content changed; SIGUSR1 writes it at once. (W1224: the
+ *     members whose data moved to omcid or went with the engine are removed, no longer written as constants.)
  *   · driver events (task #452 step 2d): its OWN handles on /dev/onu0 and /dev/optic0 with its own event masks
  *     (ngd_drv.c; omcid's handle, mask and FIFO are untouched — each open() has its own FIFO). ONU FIFO drained at once
  *     on POLLIN (<= NGD_EV_DRAIN_MAX per wake-up), the optic one at most every NGD_EV_OPTIC_MIN_MS (its BOSA servo tick
@@ -43,8 +42,8 @@
  *     `status` / `events` / `inventory` hand out ngd.json / events.json / live_inv.json's text byte for byte with a version,
  *     `live` the samples a caller lacks rendered from the rings at the call (paged; the call is the FAST heartbeat), `publish`
  *     = SIGUSR2; each new entry of events.json's rings is an event. Every file above is still written as before.
- *   · (the engine — E5, W685: ticks of the compatibility engine on events — is deleted, TASKS #672; ngd.json omci_ngd.engine
- *     reads as an engine that is off.)
+ *   · (the engine — E5, W685: ticks of the compatibility engine on events — is deleted, TASKS #672, and its ngd.json object with
+ *     it, W1224.)
  *   · TASKS #701 (W1097, ngd_drop.h): THE DROP RECORDER — on every exit from O5 and every drop of the host link, one record of the
  *     rings (the timeline, PLOAM both ways, alarms, link, optic states), omcid's OMCI log and the 5-s / minute samples from 60 s
  *     before to 120 s after, frozen apart from every ring (/var/run/omci-ng/drops.bin, NGD_DROP_N records, the oldest replaced)
@@ -347,8 +346,10 @@ static u32 mono_s(void)
 }
 
 /* ================================================================================== the OMCI recording (TASKS #632 N2.6)
- * omcid's own log: its header as the writer left it (a read of 64 bytes, at most once per publication); 0 = read, < 0 = none
- * (missing, short, not a format-3 log) */
+ * omcid's own log: its header as the writer left it (a read of 64 bytes, once per look at ngd.json: every wake-up once
+ * NGD_PUB_MIN_MS has passed since the last write — the header is part of what decides whether the document changed, so a look
+ * that skipped it would publish a recording's progress later; W1218 kept it, W1215 P5); 0 = read, < 0 = none (missing, short,
+ * not a format-3 log) */
 static int log_peek(u32 *records, u32 *enabled)
 {
 	struct olog_hdr h;
@@ -378,9 +379,9 @@ static void ub_view(void)
 	ubv.objects = c.objects;
 	ubv.removed = c.removed;
 	ubv.bad = c.bad;
-	/* ngd.json's seven event counters (STATUS_SCHEMA §2 rule 4): the two still subscribed, then five that stay 0 (TASKS #672) */
+	/* ngd.json's event counters: the two events subscribed (mib.reset, olt.identity) */
 	for (u32 i = 0; i < NGD_UB_EVENTS; i++)
-		ubv.events[i] = NGD_UB_MIB_RESET + i < NGD_UB__N ? c.events[NGD_UB_MIB_RESET + i] : 0u;
+		ubv.events[i] = c.events[NGD_UB_MIB_RESET + i];
 }
 
 static void srv_update(struct srv_doc *d, const strbuf *sb, const struct omng_pub *p, int r)
@@ -929,8 +930,8 @@ static void wake_end(void)
 }
 
 /* (r626's spawn worker thread — W713 F6/P6b: a child's exec on its own thread, the loop beating and draining meanwhile — and the
- * children's nice value started only the engine tick: both are gone with the engine, TASKS #672. events.json daemon.spawn_worker /
- * child_nice / spawns read false / 0.) */
+ * children's nice value started only the engine tick: both are gone with the engine, TASKS #672, and events.json's daemon.spawn*
+ * / child_nice with them, W1224.) */
 
 /* events.json: rendered only when the model changed (or forced), and then written — r626 (W713 P5): the rendering carries
  * daemon.wakes, which moves at every wake-up, so two renderings always differ and the CRC-32 compare that used to decide

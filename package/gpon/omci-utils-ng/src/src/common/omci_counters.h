@@ -68,8 +68,6 @@ struct omio_stats {
 	u32 mib_reset_last_s;
 	u32 mib_upload;          /* downstream MIB upload requests (class 2, action 13) */
 	u32 mib_upload_last_s;
-	u32 post_fail;           /* lib_hook's undelivered event datagrams: written by nothing since TASKS #632 N2.3 (the key stays,
-	                          * STATUS_SCHEMA §2 rule 4); 0, or what a restored document carried */
 	struct omio_dir_stats dir[2];
 	u32 me[OMIO_ME_SLOTS][4]; /* [slot][OMIO_ME_*] */
 	u32 err_head;            /* error records claimed so far; record n lives in err[n % OMIO_ERR_SLOTS] */

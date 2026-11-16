@@ -161,6 +161,13 @@ struct omci_msc_inst {    /* 310 (DATA: internal 36 B: lan @0 (-1 none), list he
 	u32 n;
 	u8 (*pkg)[20];                    /* n rows in list order (= pkgmem.p; NULL while empty) — W874 */
 	struct omcid_rows pkgmem;
+	/* TASKS #740 (W1160, ours): what the last msc_update programmed into the LAN port's multicast ext-VLAN — tags = it ran
+	 * past the profile lookup (a profile, no ZTE ME 65282), owner = the controls were the placement's (the owner's TV choice,
+	 * omcid_place_mc_tags) instead of the profile's, rc = omci_api_mcast_ext_vlan_set's answer */
+	bool tags, owner;
+	u8 us_ctrl, ds_ctrl;
+	u16 us_tci, ds_tci;
+	int rc;
 };
 
 /* the MCC's view of the ME tables (omcid_me_mcast.c): pointers into the group state, NULL when the ME has none.
@@ -205,6 +212,9 @@ bool omci_api_ani_exception_meter_avail(u32 *idx);   /* the record (tests, the s
 /* stock2 omci_api_multicast_operations_profile_static_acl_table_entry_add @0x43e270 / _remove @0x43e318: 7.5.1 reduced them to
  * a debug print and no ME handler calls them — ours has neither (omcid_api_mcast.c) */
 /* 310: the MC ext-VLAN of a subscriber's LAN port (stock2 @0x43e058 set / @0x43e200 clear; rules @0x43dee0 / @0x43df9c) */
+/* TASKS #740 (W1160, ours): upstream control 4 = the outer tag of the router's IGMP / MLD frames removed — no G.988 control
+ * (attribute 5 has 0-3); the owner's TV choice needs it where the OLT expects the joins untagged and the router sends them tagged */
+#define OMCID_MC_US_STRIP 4u
 int omci_api_mcast_ext_vlan_set(struct omci_ctx *ctx, u16 me_id, u16 lan, u8 us_ctrl, u16 us_tci, u8 ds_ctrl, u16 ds_tci);
 int omci_api_mcast_ext_vlan_clear(struct omci_ctx *ctx, u16 me_id, u16 lan);
 /* 310's shutdown, right after the clear above (stock2 @0x443d48, 2026-10-14): the ZTE (ME 65282) DS MC ext-VLAN of the
@@ -236,6 +246,10 @@ int omci_api_ext_vlan_idx_release(struct omci_ctx *ctx, u32 key, u8 ds, u32 *idx
  * The 1-s subscriber-refresh timers of 309/65531 (stock timeout_event_add(1000, @0x41cf84 / @0x41e07c)). The MCC's timer
  * tick (omci_mcc_tick) runs them; the daemon needs no separate call. */
 void omci_mcast_timers_run(struct omci_ctx *ctx, u64 now_ms);
+/* TASKS #740 (W1160): run ME 310 inst's update again with an empty mask (as the profile's refresh timer does: the SACL
+ * re-applied, the LAN port's multicast ext-VLAN set again — the TV choice the placement names now), no port reset. 0, or the
+ * update's error; -11 no such ME 310 */
+int omci_mcast_msc_retag(struct omci_ctx *ctx, struct mib *mib, u16 inst);
 s64  omci_mcast_timers_next(void);   /* the earliest due time, -1 = none */
 
 #endif

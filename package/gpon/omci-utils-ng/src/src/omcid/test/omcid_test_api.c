@@ -501,7 +501,7 @@ static void t_api_facts(void)
 	omcid_api_facts_text(&sb, m);
 	expect(has(buf, "\"session\":{\"ploam_state\":null,\"ploam_prev\":null,\"since_mono_ms\":null}") &&
 	       has(buf, "\"olt\":{\"known\":false,\"vendor_id\":null,\"equipment_id\":null,\"version\":null,\"set_mono_ms\":null}") &&
-	       has(buf, "\"resets\":{\"olt\":0,\"cli\":0,\"api\":0,\"simulate\":0,\"policy\":0,\"reregister\":0}") &&
+	       has(buf, "\"resets\":{\"olt\":0,\"cli\":0,\"reregister\":0}") &&
 	       has(buf, "\"by\":\"start\"") && !has(buf, "\"seq\""), "facts: nothing known yet; the start's build; seq not published");
 	omcid_api_ev_session(5, 4);
 	(void)omcid_test_cli_req("mr\n");
@@ -694,3 +694,56 @@ static void t_api_cli(void)
 	omcid_test_cli_env_end();
 }
 OMCID_UTEST(t_api_cli);
+
+/* ---------------------------------------------- W1230: profile_resolve's dispatch (the daemon's hook: omcid_main.c, its answer:
+ * omcid_test_profile.c t_persona_profile_draft) — no set -> invalid; the hook gets the draft's text as the glue formatted it;
+ * the hook's refusal -> {ok: false, error: refused, detail}; no hook wired -> error */
+static char g_pr_seen[256];
+static bool g_pr_ok;
+static bool pr_hook(const struct omcid_rb_ops *rb, const char *draft, u32 n, char *why, u32 cap)
+{
+	snprintf(g_pr_seen, sizeof g_pr_seen, "%.*s", (int)n, draft);
+	if (!g_pr_ok) {
+		snprintf(why, cap, "the draft is not one JSON object of options and their values");
+		return false;
+	}
+	rb->boolean(rb->u, "ok", true);
+	rb->boolean(rb->u, "same", true);
+	return true;
+}
+static const struct omcid_api_env g_env_pr = { .status = status_fix, .now_ms = fake_now, .profile_resolve = pr_hook };
+
+static void t_api_profile_resolve(void)
+{
+	static struct omcid_api_req r;
+	static const char draft[] = "{\"gpon.onu.tm_option\":\"2\"}";
+	const char *s;
+	omcid_api_reset_state();
+	omcid_api_set_sink(NULL);
+	omcid_api_set_env(&g_env);
+	req0(&r, OMCID_API_PROFILE_RESOLVE);
+	r.ptext = draft;
+	r.ptext_len = (u32)strlen(draft);
+	r.have = OMCID_AH_SET;
+	s = api(&r);
+	expect(has(s, "\"ok\":false") && has(s, "\"error\":\"error\""), "api: profile_resolve with no hook wired = error");
+	omcid_api_set_env(&g_env_pr);
+	req0(&r, OMCID_API_PROFILE_RESOLVE);
+	s = api(&r);
+	expect(has(s, "\"ok\":false") && has(s, "\"error\":\"invalid\"") && has(s, "takes set"),
+	       "api: profile_resolve without set = invalid, naming the argument");
+	g_pr_ok = true;
+	g_pr_seen[0] = 0;
+	r.ptext = draft;
+	r.ptext_len = (u32)strlen(draft);
+	r.have = OMCID_AH_SET;
+	s = api(&r);
+	expect(str_eq(g_pr_seen, draft) && str_eq(s, "{\"ok\":true,\"same\":true}"),
+	       "api: profile_resolve hands the draft's text to the daemon's hook and answers what it renders");
+	g_pr_ok = false;
+	s = api(&r);
+	expect(has(s, "\"ok\":false") && has(s, "\"error\":\"refused\"") && has(s, "not one JSON object"),
+	       "api: profile_resolve's refusal = refused with the reason");
+	omcid_api_set_env(&g_env);
+}
+OMCID_UTEST(t_api_profile_resolve);

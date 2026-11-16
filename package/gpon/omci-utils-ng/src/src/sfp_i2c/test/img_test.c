@@ -509,7 +509,8 @@ int main(void)
 		static const char tc_pres[] = "engine: tc (TC2 on VPE1, shared with Linux CPU)\nload_addr: 0x83f00000\n"
 			"sda_irq: 41\nsda_irqs: 7\nsda_rearms: 0\nstate: present\nengine_state: busy\nwakes: 9\nstarts: 8\ntxn: 6\n"
 			"nomatch: 1\nrd_bytes: 512\nwr_bytes: 0\ntimeouts: 0\njoined_late: 0\nrefused: 0\nbusy_ticks: 12345\n"
-			"busy_max_ticks: 999\nseq: 77\nconsistent: yes\ncount_hz: 200000000\nwp_refused: 3\n";
+			"busy_max_ticks: 999\nseq: 77\nconsistent: yes\ncount_hz: 200000000\nwp_refused: 3\nstrays: 1234\n"
+			"clock_only: 56\nbit7_joins: 7\n";	/* the three W1239 counters (TASKS #761): skipped */
 		CHECK(sfp_vpe1_parse(tc_pres, &v) == 0 && v.present && v.consistent && v.busy_ticks == 12345 && v.txn == 6 &&
 		      v.seq == 77 && v.count_hz == 200000000u && v.have_wp && v.wp_refused == 3, "parse the TC engine's present view");
 		/* the UP form (no sda_* lines, no ", shared …"), the reads that did not agree */
@@ -859,11 +860,13 @@ int main(void)
 				CHECK(!MEMCMP(a0, base, 96), "br %s x %s: the save view is the stored image byte for byte",
 				      lanes[l].v ? lanes[l].v : "(absent)", ovt[o] ? ovt[o] : "(absent)");
 			}
-		/* nothing to do -> nothing touched, a WRONG stored CC_BASE included (the built-in default's 0, SPEC S15) */
+		/* nothing to do -> nothing touched, a WRONG stored CC_BASE included (stock2's built-in default's 0, SPEC S15 — ours
+		 * carries the right sum since SFP-CC, so the image is the default with that byte put back) */
 		{
 			u8 d[96];
 			for (int i = 0; i < 96; i++) d[i] = sfp_default_a0[i];
-			CHECK(d[12] == 25 && d[63] == 0, "the built-in default holds byte 12 = 25, CC_BASE 0");
+			CHECK(d[12] == 25 && d[63] == 0x2c, "the built-in default holds byte 12 = 25, CC_BASE 0x2c (SFP-CC)");
+			d[63] = 0;
 			CHECK(!sfp_br_put(d, 25, d) && d[63] == 0, "br put: the value already there -> no change, CC_BASE kept");
 			u8 b2[96];
 			for (int i = 0; i < 96; i++) b2[i] = d[i];
@@ -1046,6 +1049,48 @@ int main(void)
 		      sfp_ident_parse("nSerial,", &m) == 0 && m == SFP_ID_SERIAL, "ident parse: refusals");
 		sfp_ident_names(0, names, sizeof names);
 		CHECK(!names[0], "ident names: none");
+	}
+	/* §15 SFP-CC (W1238; DEVIATIONS §G "the EEPROM serves correct checksums"): sfp_cc_fix repairs exactly the wrong sums of an
+	 * image about to be served, with sfp_checksums' rule, and touches nothing else; the built-in defaults carry correct sums. */
+	{
+		u8 a0[640], a2[640], t[640], old[2];
+		CHECK(sfp_cc_fix((MEMSET(t, 0, sizeof t), t), 0, 0) == 0, "cc: an all-zero image is consistent");
+		for (int i = 0; i < 256; i++) t[i] = sfp_default_a0[i];
+		CHECK(sfp_cc_fix(t, 0, old) == 0 && old[0] == 0x2c && old[1] == 0xc6 && !MEMCMP(t, sfp_default_a0, 256),
+		      "cc: the built-in default A0 carries CC_BASE 0x2c / CC_EXT 0xc6 (got %02x / %02x)", old[0], old[1]);
+		for (int i = 0; i < 384; i++) t[i] = sfp_default_a2[i];
+		CHECK(sfp_cc_fix(t, 1, old) == 0 && old[1] == 0x2e && !MEMCMP(t, sfp_default_a2, 384),
+		      "cc: the built-in default A2 carries CC_DMI 0x2e (got %02x)", old[1]);
+		for (int k = 0; k < 300; k++) {
+			for (int i = 0; i < 640; i++) a0[i] = a2[i] = (u8)rnd();
+			u8 s0 = 0, s1 = 0, s2 = 0;
+			for (int i = 0; i < 63; i++) s0 = (u8)(s0 + a0[i]);
+			for (int i = 64; i < 95; i++) s1 = (u8)(s1 + a0[i]);
+			for (int i = 0; i < 95; i++) s2 = (u8)(s2 + a2[i]);
+			u32 want0 = (a0[63] != s0 ? SFP_CC_BASE : 0) | (a0[95] != s1 ? SFP_CC_EXT : 0), want2 = a2[95] != s2 ? SFP_CC_DMI : 0;
+			u8 o63 = a0[63], o95 = a0[95], o2 = a2[95];
+			for (int i = 0; i < 640; i++) t[i] = a0[i];
+			u32 g0 = sfp_cc_fix(a0, 0, old);
+			bool rest0 = true;
+			for (int i = 0; i < 640; i++) if (i != 63 && i != 95 && a0[i] != t[i]) rest0 = false;
+			CHECK(g0 == want0 && a0[63] == s0 && a0[95] == s1 && old[0] == o63 && old[1] == o95 && rest0,
+			      "cc A0 #%d: mask %u (want %u), sums %02x/%02x (want %02x/%02x), old %02x/%02x, rest kept %d", k, g0, want0,
+			      a0[63], a0[95], s0, s1, old[0], old[1], rest0);
+			CHECK(sfp_cc_fix(a0, 0, 0) == 0, "cc A0 #%d: a repaired image is consistent", k);
+			for (int i = 0; i < 640; i++) t[i] = a2[i];
+			u32 g2 = sfp_cc_fix(a2, 1, old);
+			bool rest2 = true;
+			for (int i = 0; i < 640; i++) if (i != 95 && a2[i] != t[i]) rest2 = false;
+			CHECK(g2 == want2 && a2[95] == s2 && old[1] == o2 && rest2 && a2[63] == t[63],
+			      "cc A2 #%d: mask %u (want %u), CC_DMI %02x (want %02x), byte 63 never touched, rest kept %d", k, g2, want2,
+			      a2[95], s2, rest2);
+		}
+		/* the tester's case (W1236): only CC_EXT wrong — A0[95] 0xe0 over bytes that sum to 0xa0 */
+		for (int i = 0; i < 96; i++) t[i] = sfp_default_a0[i];
+		t[94] = (u8)(t[94] + (0xa0 - 0xc6));
+		t[95] = 0xe0;
+		CHECK(sfp_cc_fix(t, 0, old) == SFP_CC_EXT && t[95] == 0xa0 && t[63] == 0x2c && old[1] == 0xe0,
+		      "cc: the tester's CC_EXT 0xe0 -> 0xa0, CC_BASE kept (got mask, %02x, %02x)", t[95], t[63]);
 	}
 	PRINT("img_test: %d checks, %d failures\n", checks, fails);
 	return fails != 0;

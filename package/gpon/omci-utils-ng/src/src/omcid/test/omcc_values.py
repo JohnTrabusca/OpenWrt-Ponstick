@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """omcc_values.py — every OMCC version something offers the user, for `make test-omcid-omcc` (TASKS #666, W945 Q1).
 
-    omcc_values.py --presets src/presets/presets.json --keys <`config_onu keys` output> [--luci <luci-app-gpon gpon.js>]
+    omcc_values.py --library build/personas.json --keys <`config_onu keys` output> [--luci <luci-app-gpon gpon.js>]
 
-Prints one comma-separated line of decimal values (sorted, unique): every `omcc` of presets.json, and every version THE option
+Prints one comma-separated line of decimal values (sorted, unique): every `omcc` the persona library presents (a device's, a
+stack's — the version the profile in force shows the OLT where the owner sets none: W1189 R3), and every version THE option
 registry accepts for gpon.onu.omcc_version — column 7 of `config_onu keys` (gk_form_spec's `omcc:V,V,…`, which is the predicate
 co_omcc_known itself, enumerated). Since W1026 that registry is the assistant's validator (fixes.uc key_check hands the value to
 `config_onu key_check`) and since W1025 it is LuCI's too (gpon.js keyCheck reads the same column through rpcd key_forms): one
@@ -16,8 +17,8 @@ The texts that SAY the versions to the user must say that list: column 8 (gk_for
 accepts, is rc 1 (W1029: the old probe read fixes.uc's refusal text as the validator, and that text is gone with VALIDATE).
 rc 0 · 1 a text and the predicate disagree · 2 BROKEN PROBE: a named file is missing, or a source yields no value (its shape
 changed: the probe would read 0).
-Limitation: presets.json's values are read as data, not checked against the registry (a preset is applied by key_check like
-any other write; omcid_test runs every one of them anyway).
+Limitation: the library's values are read as data, not checked against the registry — a device or a stack may PRESENT a
+version the option refuses (Huawei's 133, the FGW6's 134: omcid runs 160 under it); omcid_test runs every one of them anyway.
 """
 import argparse, json, os, re, sys
 
@@ -59,18 +60,22 @@ def registry(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--presets", required=True)
+    ap.add_argument("--library", required=True, help="the built persona library (build/personas.json)")
     ap.add_argument("--keys", required=True, help="the output of `config_onu keys` (omng-keys 3)")
     ap.add_argument("--luci")
     a = ap.parse_args()
-    if not os.path.isfile(a.presets):
-        broken("%s missing" % a.presets)
+    if not os.path.isfile(a.library):
+        broken("%s missing" % a.library)
     pre = set()
-    for p in json.load(open(a.presets)).get("presets", []):
-        if "omcc" in p:
-            pre.add(int(p["omcc"]))
+    lib = json.load(open(a.library))
+    for p in lib.get("devices", []) + lib.get("stacks", []):
+        v = p.get("omcc")
+        if isinstance(v, dict):   # a stack's fact: {"v": N, "evidence": ...}
+            v = v.get("v")
+        if isinstance(v, int) and not isinstance(v, bool):
+            pre.add(v)
     if not pre:
-        broken("no `omcc` in %s" % a.presets)
+        broken("no `omcc` in %s" % a.library)
     pred, named = registry(a.keys)
     texts = [("the registry's words (config_onu keys column 8)", named)]
     if a.luci:

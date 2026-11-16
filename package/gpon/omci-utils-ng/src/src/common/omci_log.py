@@ -20,7 +20,7 @@ import os, struct, sys
 MAGIC_V2, MAGIC_V3 = 0x4F4D5452, 0x4F4D4C47
 TRUNC = 0x01
 REC_HDR = 20
-ORIGINS = [None, "onu", "template", "olt", "pipe", "api", "simulate", "policy"]
+ORIGINS = [None, "onu", "template", "olt", "pipe", "policy"]
 
 
 def read_v3(b):

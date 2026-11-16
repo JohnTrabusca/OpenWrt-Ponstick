@@ -1,0 +1,12 @@
+{
+ "format": 1,
+ "about": "TASKS #745 / #746 (W1163): the differences between OUR omcid under the Huawei stack (an HWTC serial, no device persona for this model) and a Huawei HGU itself, over a Huawei OLT's session in EXTENDED OMCI (firmware_stash/omci_public/huawei_ont_dumps/hw_issue119.pcap -> pcap2rec.py; RTL960x issue 119, public; git-ignored with the other public dumps), that we ACCEPT - each with its reason and source. Measured with corpus_run.py run --config identity (vendor HWTC, equipment HG8145V5, a synthetic HWTC serial). Kept small on purpose: a row covers what follows from this module's hardware or MIB (one LAN port, no voice), never an answer rule. The two ONU-G Sets W1163 left OPEN are answered as the HGU answers them since W1164 (personas.json huawei classes 256: #136 attribute 4 RW - stored, read back, the module's traffic management unchanged; #6 attribute 6 Battery backup = 1 before the OLT is identified -> 9, a `refuse` rule from R020 OMCI_ME_OntSet). The recording holds one MIB upload next request of the OLT's and no answer of the HGU's to it, so the upload's contents are not compared.",
+ "rows": [
+  {"id": "hgu-mib-shape", "kind": "content", "classes": [2], "actions": ["mib_upload"],
+   "why": "the MIB upload's command count: the HGU uploads its own MIB (at least 4 LAN ports - its alarms name PPTPs 0x0102-0x0104: it announces 7 extended upload-next commands), the module its own (3) - no device persona of this HGU exists, the Huawei stack keeps the module's MIB; the count follows the ME set",
+   "source": "DATA: hw_issue119 #3 / #4 (the OLT's MIB upload: 0x0007); our run's answer 0x0003"},
+  {"id": "hgu-lan-ports", "kind": "notify_missing", "classes": [11], "actions": ["alarm"],
+   "why": "the HGU's LAN-LOS alarms on its PPTP Ethernet UNIs 0x0102-0x0104 (LAN ports 2-4, no link); the module has one LAN port (PPTP 0x0101), so it has nothing to raise them on",
+   "source": "DATA: hw_issue119 #512-#514 (Alarm 11 0x0102 / 0x0103 / 0x0104, bitmap 0x80 = LAN-LOS)"}
+ ]
+}

@@ -191,7 +191,6 @@ void omio_counters_add(struct omio_stats *c, const struct omio_stats *p)
 	c->mib_reset_last_s = later(c->mib_reset_last_s, p->mib_reset_last_s);
 	c->mib_upload += p->mib_upload;
 	c->mib_upload_last_s = later(c->mib_upload_last_s, p->mib_upload_last_s);
-	c->post_fail += p->post_fail;
 	for (i = 0; i < 2; i++) {
 		struct omio_dir_stats *d = &c->dir[i];
 		const struct omio_dir_stats *e = &p->dir[i];

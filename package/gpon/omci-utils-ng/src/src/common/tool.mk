@@ -321,3 +321,28 @@ TOOL_TESTS += test-common-fwzone
 .PHONY: test-common-fwzone
 test-common-fwzone: $(BH)/fwzone_test
 	$(BH)/fwzone_test
+
+# W1178: the board fact (omng_board.h — sticks.json's bring-up rows, the U-Boot partition / env `ver` match, the goi_defaults
+# text) and what config_apply's key model (gd_render) makes of a board's values on the G-010S-A's calibration key set, on the
+# host; the two real U-Boot partitions when present (device_backup/mtd0_uboot.bin; a G-010S-A mtd0 via SID_CIG_UBOOT=PATH, the
+# variable stick_id's tests read — never in the tree); then 8 mutants of omng_board.c / gd_core.c, each caught by its named check
+BOARD_BUILD = $(HOSTCC) $(HOST_TEST_FL) -I$(COMMON_DIR) -Isrc/goi_decode -Isrc/config_onu -o {out} $(COMMON_DIR)/board_test.c \
+              {omng_board} {gd_core} src/goi_decode/gd_fields.c src/config_onu/co_goi.c src/config_onu/co_inflate.c \
+              src/config_onu/co_pure.c src/common/omng_status.c $(PURE_SRC) -lm
+# W1183: + the `sys` clause — the SYSTEM reader (omng_board_sys.c, MIPS: build/mips/board_sys_test under qemu) in a bwrap
+# sandbox whose /proc/mtd and /dev/mtdN are a G-010S-A after the layout conversion (7424k/8192k), before it, and an MA5671A
+BOARD_SYS_BUILD = $(CC) $(STATICFL) -I$(COMMON_DIR) $(LDSTATIC) -o {out} $(COMMON_DIR)/board_sys_test.c $(COMMON_DIR)/omng_board.c \
+                  {omng_board_sys} $(abspath $(BM))/libng.a
+$(BM)/board_sys_test: $(COMMON_DIR)/board_sys_test.c $(COMMON_DIR)/omng_board.c $(COMMON_DIR)/omng_board_sys.c \
+                      $(COMMON_DIR)/omng_board.h $(COMMON_DIR)/omng_board_gen.h $(BM)/libng.a
+	$(subst {omng_board_sys},$(COMMON_DIR)/omng_board_sys.c,$(subst {out},$@,$(BOARD_SYS_BUILD)))
+TOOL_BINS  += $(BM)/board_sys_test
+TOOL_TESTS += test-common-board
+.PHONY: test-common-board
+test-common-board: $(COMMON_DIR)/board_test.c $(COMMON_DIR)/omng_board.c $(COMMON_DIR)/omng_board.h $(COMMON_DIR)/omng_board_gen.h \
+                   $(BM)/board_sys_test | $(SCRATCH)
+	python3 src/stick_id/gen_sticks.py --check
+	$(SCRATCH_LOCK) --fresh $(abspath $(SCRATCH))/common_board -- python3 $(COMMON_DIR)/board_test.py --build '$(BOARD_BUILD)' \
+	        --defaults $(GD_DEFAULTS) --ma $(BIG)/device_backup/mtd0_uboot.bin $(if $(SID_CIG_UBOOT),--cig $(SID_CIG_UBOOT)) \
+	        --sys $(abspath $(BM))/board_sys_test --sys-build '$(BOARD_SYS_BUILD)' --qemu $(QEMU) \
+	        --work $(abspath $(SCRATCH))/common_board

@@ -484,7 +484,7 @@ static bool bool_of(struct blob_attr *a, bool dflt, bool *ok)
 
 
 
-enum { A_CLASS, A_INST, A_ATTRS, A_INTERVAL, A_CURSOR, A_MAXB, A_CLASSES, A_VALUES, A_META, A_LINE, A_MORE, __A_MAX };
+enum { A_CLASS, A_INST, A_ATTRS, A_INTERVAL, A_CURSOR, A_MAXB, A_CLASSES, A_VALUES, A_META, A_LINE, A_MORE, A_SET, __A_MAX };
 static const struct blobmsg_policy g_api_policy[__A_MAX] = {
 	[A_CLASS] = { .name = "class", .type = BLOBMSG_TYPE_UNSPEC },
 	[A_INST] = { .name = "inst", .type = BLOBMSG_TYPE_UNSPEC },
@@ -497,6 +497,7 @@ static const struct blobmsg_policy g_api_policy[__A_MAX] = {
 	[A_META] = { .name = "meta", .type = BLOBMSG_TYPE_UNSPEC },
 	[A_LINE] = { .name = "line", .type = BLOBMSG_TYPE_STRING },      /* W914: cli, the command line */
 	[A_MORE] = { .name = "more", .type = BLOBMSG_TYPE_UNSPEC },      /* W914: cli, the next page of a long reply */
+	[A_SET] = { .name = "set", .type = BLOBMSG_TYPE_UNSPEC },        /* W1230: profile_resolve, the draft (a table) */
 };
 /* the policies `ubus -v list omcid` shows per method (the same parser reads every one) */
 static const struct blobmsg_policy p_dump[] = {
@@ -511,11 +512,15 @@ static const struct blobmsg_policy p_get[] = {
 static const struct blobmsg_policy p_cli[] = {
 	{ .name = "line", .type = BLOBMSG_TYPE_STRING }, { .name = "more", .type = BLOBMSG_TYPE_INT32 },
 };
+static const struct blobmsg_policy p_resolve[] = {
+	{ .name = "set", .type = BLOBMSG_TYPE_TABLE },
+};
 
 static const struct { const char *name; int kind; } g_api_names[] = {
 	{ "status", OMCID_API_STATUS }, { "mib.state", OMCID_API_MIB_STATE }, { "mib.dump", OMCID_API_MIB_DUMP },
 	{ "me.get", OMCID_API_ME_GET }, { "cli", OMCID_API_CLI }, { "services", OMCID_API_SERVICES },
-	{ "tv", OMCID_API_TV },
+	{ "tv", OMCID_API_TV }, { "olt_asked", OMCID_API_OLT_ASKED }, { "profile_export", OMCID_API_PROFILE_EXPORT },
+	{ "profile_resolve", OMCID_API_PROFILE_RESOLVE },
 };
 
 static int api_kind(const char *method)
@@ -530,7 +535,84 @@ static bool api_inline(int kind)
 {
 	return kind == OMCID_API_STATUS || kind == OMCID_API_MIB_STATE ||
 	       kind == OMCID_API_SERVICES ||  /* TASKS #672: the Service Map is in memory — read, never computed, by the call */
-	       kind == OMCID_API_TV;          /* W1150: the TV document is rendered from memory (no driver call) */
+	       kind == OMCID_API_TV ||        /* W1150: the TV document is rendered from memory (no driver call) */
+	       kind == OMCID_API_OLT_ASKED || /* W1158: the ledger is omcid's memory (no driver call) */
+	       kind == OMCID_API_PROFILE_EXPORT;   /* W1189: the applied profile is omcid's memory (no driver call) */
+}
+
+/* W1230: profile_resolve's draft table as JSON text — strings and arrays of strings as they are, any other value as null (the
+ * rt side's reader then names it: src/common/omng_draft.h). NULL = longer than OMCID_API_SET_MAX bytes, or no memory. (The
+ * glue's own writer: omcid links no libblobmsg_json) */
+struct jsb { char *p; size_t n; bool over; };
+static void jsb_put(struct jsb *b, const char *s, size_t l)
+{
+	if (b->over || b->n + l > OMCID_API_SET_MAX) {
+		b->over = true;
+		return;
+	}
+	memcpy(b->p + b->n, s, l);
+	b->n += l;
+}
+static void jsb_str(struct jsb *b, const char *s)
+{
+	jsb_put(b, "\"", 1);
+	for (; *s; s++) {
+		unsigned char c = (unsigned char)*s;
+		char e[8];
+		if (c == '"' || c == '\\') {
+			e[0] = '\\';
+			e[1] = (char)c;
+			jsb_put(b, e, 2);
+		} else if (c < 0x20u) {
+			snprintf(e, sizeof e, "\\u%04x", c);
+			jsb_put(b, e, 6);
+		} else {
+			jsb_put(b, s, 1);
+		}
+	}
+	jsb_put(b, "\"", 1);
+}
+static char *set_json(struct blob_attr *t)
+{
+	struct jsb b = { malloc(OMCID_API_SET_MAX + 1u), 0, false };
+	struct blob_attr *c, *x;
+	size_t rem, rem2;
+	bool first = true;
+	if (!b.p)
+		return NULL;
+	jsb_put(&b, "{", 1);
+	blobmsg_for_each_attr(c, t, rem) {
+		if (!first)
+			jsb_put(&b, ",", 1);
+		first = false;
+		jsb_str(&b, blobmsg_name(c));
+		jsb_put(&b, ":", 1);
+		if (blobmsg_type(c) == BLOBMSG_TYPE_STRING) {
+			jsb_str(&b, blobmsg_get_string(c));
+		} else if (blobmsg_type(c) == BLOBMSG_TYPE_ARRAY) {
+			bool f2 = true;
+			jsb_put(&b, "[", 1);
+			blobmsg_for_each_attr(x, c, rem2) {
+				if (!f2)
+					jsb_put(&b, ",", 1);
+				f2 = false;
+				if (blobmsg_type(x) == BLOBMSG_TYPE_STRING)
+					jsb_str(&b, blobmsg_get_string(x));
+				else
+					jsb_put(&b, "null", 4);
+			}
+			jsb_put(&b, "]", 1);
+		} else {
+			jsb_put(&b, "null", 4);
+		}
+	}
+	jsb_put(&b, "}", 1);
+	if (b.over) {
+		free(b.p);
+		return NULL;
+	}
+	b.p[b.n] = 0;
+	return b.p;
 }
 
 /* 0 = parsed (r->bad may name a value the rt side answers {"ok": false} for); UBUS_STATUS_INVALID_ARGUMENT = a shape the
@@ -618,8 +700,29 @@ static int api_parse(int kind, struct blob_attr *msg, struct omcid_api_req *r)
 			r->have |= OMCID_AH_MORE;
 		}
 	}
-	if (!ok)
+	/* W1230: profile_resolve {set} — the draft table as JSON text for the rt side's ONE reader (src/common/omng_draft.h);
+	 * ptext is set_json's buffer (freed by m_api once the queue holds its own copy) */
+	if (kind == OMCID_API_PROFILE_RESOLVE) {
+		char *j;
+		if (!tb[A_SET] || blobmsg_type(tb[A_SET]) != BLOBMSG_TYPE_TABLE)
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		j = set_json(tb[A_SET]);
+		if (!j) {
+			r->bad = 1;
+			snprintf(r->why, sizeof r->why, "set: at most %u bytes as JSON", (unsigned)OMCID_API_SET_MAX);
+		} else {
+			r->ptext = j;
+			r->ptext_len = (uint32_t)strlen(j);
+			r->have |= OMCID_AH_SET;
+		}
+	}
+	if (!ok) {
+		if (kind == OMCID_API_PROFILE_RESOLVE && r->ptext) {
+			free((char *)r->ptext);
+			r->ptext = NULL;
+		}
 		return UBUS_STATUS_INVALID_ARGUMENT;
+	}
 	/* the required arguments, per method */
 	switch (kind) {
 	case OMCID_API_ME_GET:
@@ -654,7 +757,10 @@ static int m_api(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_
 		bb_done(&g_rb);
 		return UBUS_STATUS_OK;
 	}
-	return queue_api(ctx, req, &r);
+	rc = queue_api(ctx, req, &r);
+	if (kind == OMCID_API_PROFILE_RESOLVE && r.ptext)
+		free((char *)r.ptext);                /* (W1230: the queue keeps its own copy) */
+	return rc;
 }
 
 static int queue_api(struct ubus_context *ctx, struct ubus_request_data *req, const struct omcid_api_req *a)
@@ -746,6 +852,14 @@ static const struct ubus_method g_methods[] = {
 	UBUS_METHOD_NOARG("services", m_api),
 	/* W1150: the TV / multicast overview — what OMCID_TV_DOC holds (omcid_tv.h); a call marks a reader (counters every 10 s) */
 	UBUS_METHOD_NOARG("tv", m_api),
+	/* W1158 (TASKS #738): what the OLT asked and how the module answered — the section of OMCID_ASKED_DOC (omcid_asked.h) */
+	UBUS_METHOD_NOARG("olt_asked", m_api),
+	/* W1189 (TASKS #734, §1.8): the profile of the APPLIED configuration as an export — device, based_on, changes,
+	 * stack_rows (omcid_profile.h); the unit's exporter (`omng profile export`) reads it here */
+	UBUS_METHOD_NOARG("profile_export", m_api),
+	/* W1230: what the OLT would see with a DRAFT of the owner's identity options laid over the saved configuration — omcid's own
+	 * resolver, nothing written (omcid_profile.h omcid_profile_draft_render); deferred: it reads /etc/config/gpon */
+	UBUS_METHOD("profile_resolve", m_api, p_resolve),
 	/* (W906, TASKS #658 D3: me.set / me.create / me.delete / simulate — a person writes with the command line — and the W893
 	 * document methods — the files are the one way — went with no caller) */
 };

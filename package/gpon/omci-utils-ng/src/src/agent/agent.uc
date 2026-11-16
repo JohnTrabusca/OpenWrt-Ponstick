@@ -6,6 +6,8 @@
 // fixes.uc — ONE copy of each rail: the lock, the uci transaction and its config.change event, the attempt ledger).
 // TASKS #672: the `rules:` target is gone with the rules language (the ISP rule files, omcid's rules check and load); a
 // journal written by an older image that holds one is restored as `revert-failed`, never touched.
+// W1195 (W1189 §2 G1, G2): `persona:` / `persona=` / `answer:` are gone with the persona overlay and the answer file (the
+// owner's identity rows are gpon.onu options: `try uci:`, `try profile:`); an older journal's such change is kept, never written.
 //
 // THE JOURNAL (/etc/omci-ng/agent, 0700; files 0600; flash, kept across sysupgrade with /etc/omci-ng):
 //   open.json        the open experiment: every change with its OLD and NEW value in clear (a credential too: it must be
@@ -60,6 +62,8 @@ const HISTORY_MAX = 16384, OLD_MAX = 32768, DOC_MAX = 60 * 1024;
 //          variable would get ANOTHER value — from the import it arms, or from the import its revert re-arms (an import of the
 //          value in place writes nothing: no door); so is, while such an import is PENDING, any try that commits their package
 //          and any run (it may commit it). The trial keeps VARIABLE's old value too, and its revert restores it
+//   item   [ OPTION, PATTERN, WHAT ]: a change of the UCI list OPTION that adds or removes an item matching PATTERN (anchored
+//          POSIX) — the item's own value, whichever route writes the list (a try uci: change, a profile: trial's list)
 //   run    [ PATTERN, WHAT ]: a command line (BEST EFFORT: a script, an alias or an indirection hides it — W947 §4.4); a
 //          `fw_setenv NAME VALUE` in it is judged by env / value above, as try judges env:NAME=VALUE
 const DOORS = {
@@ -69,6 +73,7 @@ const DOORS = {
 		env: [ 'goi_config' ],
 		value: [],
 		uci: [ [ 'gpon.goi.overwrite', 'gpon.goi.goivalue', 'goi_config', 'the calibration import: config_onu writes gpon.goi.goivalue into goi_config when gpon is committed with gpon.goi.overwrite 1' ] ],
+		item: [],
 		run: [
 			[ '[ /]mtd .*(write|erase|jffs2write).*(uboot_env|mtd1[^0-9])', 'mtd write / erase of the boot loader settings (mtd1)' ],
 			[ 'of=/dev/mtd(block)?1[^0-9]', 'dd onto mtd1' ],
@@ -87,6 +92,7 @@ const DOORS = {
 		env: [],
 		value: [],
 		uci: [],
+		item: [],
 		run: [
 			[ '[ /]mtd .*(write|erase|jffs2write).* uboot ', 'mtd write / erase of the boot loader (mtd0)' ],
 			[ 'of=/dev/mtd(block)?0[^0-9]', 'dd onto mtd0' ],
@@ -102,6 +108,7 @@ const DOORS = {
 			'activate_image', 'c_img', 'bootcount', 'bootlimit', 'upgrade_available' ],
 		value: [ [ 'bootdelay', [ 'bootdelay_negative', 'bootdelay_format' ], 'a negative or malformed bootdelay: U-Boot never starts the firmware by itself, only a serial console can' ] ],
 		uci: [],
+		item: [],
 		run: [
 			[ 'sysupgrade', 'sysupgrade' ],
 			[ '[ /]mtd .*(write|erase|jffs2write).*(linux|image0|image1|rootfs([^_]|$)|firmware)', 'mtd write / erase of a firmware partition' ],
@@ -117,12 +124,24 @@ const DOORS = {
 			[ 'rpc-sys .*upgrade_start', 'rpc-sys upgrade_start (a sysupgrade)' ]
 		]
 	},
+	identity: {
+		what: 'what the module answers the operator about its own identity (ONU data, software image, ONU-G, ONU2-G): the operator judges the module by these answers',
+		trial: true,
+		env: [],
+		value: [],
+		uci: [],
+		item: [ [ 'gpon.onu.persona_answer', '(2|7|256|257)\\..*', 'an answer row of ME 2, 7, 256 or 257' ] ],
+		run: [
+			[ 'persona_answer', 'a command naming gpon.onu.persona_answer' ]
+		]
+	},
 	wipe: {
 		what: 'the overlay (every setting, the configuration, the journal of this API and its saved old values): nothing is left to restore from, so no revert can undo it',
 		trial: false,
 		env: [ 'pp_reset' ],
 		value: [],
 		uci: [],
+		item: [],
 		run: [
 			[ '(^|[ /])(firstboot|jffs2reset|jffs2mark)( |$)', 'firstboot / jffs2reset / jffs2mark (the overlay erased, now or at the next start)' ],
 			[ 'unit_env reset .*--(go|preinit)', 'omng unit_env reset --go / --preinit (the reset to defaults: the overlay erased at the next start, the GPON identity back to the factory serial)' ],
@@ -146,7 +165,7 @@ const OWNER_ONLY = 'omci_agent';
 //           then revert cancels it; it is also the wipe door, since a restart before the revert commits it)
 const RUN_SAVE = [
 	[ 'env', 'config_onu factoryreset', 'config_onu factoryreset (the LCT address, the GPON identity, the version anchors and the EEPROM image in the boot loader settings)' ],
-	[ 'config', 'config_onu factoryreset', 'config_onu factoryreset (the GPON identity in /etc/config/gpon, the LCT address in /etc/config/network: W1036, every store that holds them)' ],
+	[ 'config', 'config_onu factoryreset', 'config_onu factoryreset (the GPON identity in /etc/config/gpon, the LCT address in /etc/config/network)' ],
 	[ 'env', 'config_onu load', 'config_onu load' ],
 	[ 'config', 'config_onu load', 'config_onu load (the credentials copied into /etc/config/gpon)' ],
 	[ 'env', '(^|[ /])fw_setenv ', 'fw_setenv (a boot loader variable)' ],
@@ -167,6 +186,7 @@ const ASK = {
 	uboot: 'this rewrites the boot loader itself: if the write fails or the new one does not start, the module never starts again until someone connects a serial cable to it',
 	slot: 'this changes which firmware the module starts, or whether it starts one at all: if that firmware does not start, nothing can undo it without a serial cable',
 	wipe: 'this erases every setting of the module, with the saved old values that undo every other change: nothing can be restored afterwards',
+	identity: 'this makes the module answer the operator differently about what device it is: the operator may then treat it as another device, refuse it or restart its set-up until the trial reverts',
 	accepted: 'the module has already re-registered with the operator several times today: each time cuts the connection for a moment, and a line that keeps doing it can look faulty to the operator',
 	refused: 'the operator has already refused this module more than once today, and some operators block a line after three refused attempts until a technician unblocks it',
 	cooldown: 'the operator has not finished with the last re-registration yet, and coming back before it has can make it hold the line for several more minutes'
@@ -191,27 +211,30 @@ const NO_STOP = { omci_agent: true };
 // <generated verbs: src/agent/ref/gen_ref.py writes this block from src/agent/ref/agent_ref.in — edit the source, run it>
 // each write verb's options for opts_parse: flags (no value), values (one value), accept (the doors --accept-one-way=DOOR names)
 const OPTS = {
-	try: { accept: [ 'goi_config' ], flags: [ 'dry-run', 'permanent', 'keep-if-held', 'across-reboot', 'i-understand' ], values: [ 'revert-after', 'heartbeat', 'join', 'note' ] },
+	try: { accept: [ 'goi_config', 'identity' ], flags: [ 'dry-run', 'permanent', 'keep-if-held', 'across-reboot', 'i-understand' ], values: [ 'revert-after', 'heartbeat', 'join', 'note' ] },
 	confirm: { accept: [  ], flags: [  ], values: [  ] },
 	revert: { accept: [  ], flags: [ 'force', 'i-understand' ], values: [ 'why' ] },
 	extend: { accept: [  ], flags: [  ], values: [ 'by' ] },
 	do: { accept: [  ], flags: [ 'i-understand' ], values: [ 'why' ] },
-	run: { accept: [ 'goi_config', 'uboot', 'slot', 'wipe' ], flags: [  ], values: [ 'why', 'timeout' ] },
+	run: { accept: [ 'goi_config', 'uboot', 'slot', 'wipe', 'identity' ], flags: [  ], values: [ 'why', 'timeout' ] },
 	close: { accept: [  ], flags: [  ], values: [ 'why', 'trigger' ] },
 	doc: { accept: [  ], flags: [  ], values: [  ] },
 };
 // each write verb's reply members (its `out` line + the envelope ok code error rc; a nested object's / list item's members):
 // reply() refuses to answer with a member this table lacks (rc 6 internal) — the reference documents every member
 const OUT = {
-	try: { ask: true, attempts_24h: true, changes: [ 'also', 'door', 'effect', 'from', 'note', 'olt_visible', 'owner', 'target', 'to' ], costs: [ 'counted', 'host_link', 'reregistrations', 'verdict', 'why' ], errors: true, id: true, limit: true, needs: true, needs_reboot: true, retry_in_s: true, revert_costs: true, trial: [ 'across_reboot', 'heartbeat_s', 'keep_if_held', 'revert_in_s' ], warning: true },
-	confirm: { id: true },
-	revert: { attempts_24h: true, failed: [ 'target', 'why' ], id: true, kept: [ 'target', 'why' ], limit: true, restarted: true, restored: [ 'from', 'target', 'to' ], retry_in_s: true },
+	try: { ask: true, attempts_24h: true, changes: [ 'also', 'class', 'door', 'effect', 'from', 'note', 'olt_visible', 'owner', 'target', 'to' ], costs: [ 'counted', 'host_link', 'reregistrations', 'verdict', 'why' ], diff: true, effects: true, errors: true, id: true, limit: true, needs: true, needs_reboot: true, olt_before: true, preview: [ 'changes', 'checks', 'detail', 'error', 'plan', 'presented', 'same', 'suggest' ], retry_in_s: true, revert_costs: true, trial: [ 'across_reboot', 'heartbeat_s', 'keep_if_held', 'revert_in_s' ], warning: true },
+	confirm: { id: true, olt: [ 'after', 'before', 'says' ] },
+	revert: { attempts_24h: true, failed: [ 'target', 'why' ], id: true, kept: [ 'target', 'why' ], limit: true, olt: [ 'after', 'before', 'says' ], restarted: true, restored: [ 'from', 'target', 'to' ], retry_in_s: true },
 	extend: { id: true, revert_in_s: true, warning: true },
 	do: { action: true, attempts_24h: true, id: true, limit: true, retry_in_s: true, warning: true },
 	run: { doors: true, duration_ms: true, exit: true, id: true, needs: true, revertible: true, saved: true, stderr_tail: true, stdout_tail: true, warning: true },
-	close: { attempts_24h: true, failed: [ 'target', 'why' ], id: true, kept: [ 'target', 'why' ], limit: true, restarted: true, restored: [ 'from', 'target', 'to' ], retry_in_s: true },
+	close: { attempts_24h: true, failed: [ 'target', 'why' ], id: true, kept: [ 'target', 'why' ], limit: true, olt: [ 'after', 'before', 'says' ], restarted: true, restored: [ 'from', 'target', 'to' ], retry_in_s: true },
 	doc: {  },
 };
+// W1230: every identity option (PROFILE_FIELDS' label, model, family and change homes = gpon_keys.h GK_OLT): what a dry run's
+// preview hands omcid's profile_resolve
+const PROFILE_KEYS = [ 'gpon.onu.vendor_id', 'gpon.onu.equipment_id', 'gpon.onu.ont_version', 'gpon.onu.omcid_version', 'gpon.onu.omcid_version2', 'gpon.onu.omcc_version', 'gpon.onu.tm_option', 'gpon.onu.ident_pad', 'gpon.onu.cp_hw_ver_sync', 'gpon.onu.omci_iop_mask', 'gpon.onu.mib_file', 'gpon.onu.uni_type', 'gpon.onu.veip_layout', 'gpon.onu.pon_slot', 'gpon.onu.ip_hosts', 'gpon.onu.persona_accept', 'gpon.onu.persona_quirk', 'gpon.onu.persona_class', 'gpon.onu.persona_attr', 'gpon.onu.persona_answer', 'gpon.onu.persona_dying_gasp', 'gpon.onu.persona_stack', 'gpon.onu.persona', 'gpon.onu.persona_fact' ];
 // </generated verbs>
 
 const A = {
@@ -232,9 +255,10 @@ const A = {
 	proc: ROOT + '/proc',
 	config_onu: ROOT + '/usr/sbin/config_onu',
 	fw_setenv: ROOT + '/usr/sbin/fw_setenv',
-	// W1091 (TASKS #695): the persona overlay omcid reads at every configuration load (omcid_library.h), and THE loader that
-	// checks one before it is written (`omcid --check-persona FILE`); OMNG_AGENT_OMCID: a test's stand-in
-	overlay: ROOT + '/etc/omci-ng/persona_overlay.json',
+	// W1195 (W1189 §1.7): the owner's local profiles (omcid reads /etc/omci-ng/profiles/x_NAME.json beside the shipped library),
+	// installed and removed ONLY by the one installer, `omng profile` (OMNG_AGENT_PROFILE: a test's stand-in for `omng profile`)
+	profiles: ROOT + '/etc/omci-ng/profiles',
+	profile: getenv('OMNG_AGENT_PROFILE'),
 	omcid: getenv('OMNG_AGENT_OMCID') ?? (ROOT + '/usr/sbin/omcid'),
 	// the reboot (omng reboot_unit, the ONE reboot mechanism); OMNG_AGENT_REBOOT: a test's stand-in (a sandbox must never reach
 	// a real reboot — qemu-user falls back to the HOST for a program missing from the box, 2026-10-14)
@@ -347,7 +371,7 @@ function shown(target, v) {
 		return '(hidden)';
 	const t = (type(v) == 'array') ? sprintf('%J', v) : '' + v;
 	// a file's text (it may hold a credential: /etc/config/gpon) and any long value: its size only
-	if (substr('' + target, 0, 5) == 'file:' || substr('' + target, 0, 8) == 'persona:' || length(t) > 120)
+	if (substr('' + target, 0, 5) == 'file:' || length(t) > 120)
 		return sprintf('(%d bytes)', length(t));
 	return t;
 }
@@ -471,7 +495,8 @@ function reply(rc, res) {
 			print(s + '\n');
 			for (let c in (res.changes ?? [])) {
 				print(sprintf('  %s: %s -> %s%s%s\n', c.target, c.from ?? '(absent)', c.to ?? '(absent)',
-					c.effect ? '  [' + c.effect + ']' : '', c.why ? '  (' + c.why + ')' : ''));
+					c['class'] ? '  [' + c['class'] + (c.effect ? ': ' + c.effect : '') + ']' : c.effect ? '  [' + c.effect + ']' : '',
+					c.why ? '  (' + c.why + ')' : ''));
 				if (c.note)
 					print('    ' + c.note + '\n');
 				for (let a in (c.also ?? []))
@@ -479,6 +504,8 @@ function reply(rc, res) {
 			}
 			for (let c in (res.kept ?? []))
 				print(sprintf('  kept %s: %s\n', c.target, c.why));
+			if (res.olt && res.olt.says)
+				print('the OLT: ' + res.olt.says + '\n');
 			if (res.warning)
 				print('warning: ' + res.warning + '\n');
 			if (res.stdout_tail != null)
@@ -581,11 +608,56 @@ function change_view(c, outcome) {
 	return v;
 }
 
-// a change as every try reply shows it (dry run, applied, unchanged, refused, needs-ack: ONE shape — W1022 12): no credential
-// value (shown); door null = an ordinary trial; note = a sentence about this change (the registry's, the door's, the checker's)
+// a value as a REPLY shows it (TASKS #739, the user 2026-11-07: "credentials don't need to be masked and should not be masked on
+// the api" — the API is the owner's full access; masking is the logger's export, by the owner's choice): in clear, a list as its
+// JSON text; a file's text, and any value over 1 KiB, by its size. history.jsonl and agent.json keep shown()
+function api_value(target, v) {
+	if (v == null)
+		return null;
+	const t = (type(v) == 'array') ? sprintf('%J', v) : '' + v;
+	if (substr('' + target, 0, 5) == 'file:' || length(t) > 1024)
+		return sprintf('(%d bytes)', length(t));
+	return t;
+}
+
+// TASKS #739 item 5: what applying a change COSTS, in the owner's three words: live (its reader applies it at once),
+// re-registration (the line re-registers with the OLT: the option registry's reregister, or a credential the OLT reads), reboot
+// (read at the next boot: next_boot / uboot); otherwise action (an option that IS an action), none (nothing reads it: effect none
+// or a page's own state) or unknown (an option outside the registry). From the registry's effect (gpon_keys.h through get key:)
+function class_of(c) {
+	if (c.effect == 'next_boot' || c.effect == 'uboot')
+		return 'reboot';
+	if (c.olt_visible)
+		return 're-registration';
+	if (c.effect == 'live')
+		return 'live';
+	if (c.effect == 'action')
+		return 'action';
+	if (c.effect == 'none' || c.effect == 'ui')
+		return 'none';
+	return 'unknown';
+}
+
+// a change as every try reply shows it (dry run, applied, unchanged, refused, needs-ack: ONE shape — W1022 12): values in clear
+// (api_value); class = its effect class; door null = an ordinary trial; note = a sentence about this change (the registry's, the
+// door's, the checker's)
 function view_of(c) {
-	return { target: c.target, from: shown(c.target, c.old), to: shown(c.target, c.new), effect: c.effect ?? null,
-		owner: c.owner ?? null, olt_visible: !!c.olt_visible, door: c.door ?? null, note: c.note ?? null, also: c.also ?? null };
+	return { target: c.target, from: api_value(c.target, c.old), to: api_value(c.target, c.new), effect: c.effect ?? null,
+		class: class_of(c), owner: c.owner ?? null, olt_visible: !!c.olt_visible, door: c.door ?? null, note: c.note ?? null,
+		also: c.also ?? null };
+}
+
+// the dry run's diff: one line per change, old -> new and its class; effects = the targets of each class
+function diff_of(view) {
+	return map(view, (v) => sprintf('%s: %s -> %s [%s]', v.target, v.from ?? '(absent)', v.to ?? '(absent)', v['class']));
+}
+function effects_of(view) {
+	const e = {};
+	for (let v in view) {
+		if (!e[v['class']]) e[v['class']] = [];
+		push(e[v['class']], v.target);
+	}
+	return e;
 }
 
 // the verdict a CLOSED experiment keeps: the timer's last one; `pending` (or none: the timer never judged) becomes `undecided` —
@@ -665,6 +737,22 @@ function int_or_null(v) {
 	return (type(v) == 'int') ? v : null;
 }
 
+// a history line's OLT report as agent.json holds it: the sentence and each side's counts (tool agent, history[].olt)
+function doc_olt_side(x) {
+	if (type(x) != 'object')
+		return null;
+	const n = {};
+	for (let k in [ 'window_s', 'mib_resets', 'mib_uploads', 'writes', 'answers', 'refused', 'ploam', 'internet_services', 'delivered' ])
+		n[k] = int_or_null(x[k]);
+	n.provisioned = (type(x.provisioned) == 'bool') ? x.provisioned : null;
+	return n;
+}
+function doc_olt(o) {
+	if (type(o) != 'object')
+		return null;
+	return { says: str_or_null(o.says), before: doc_olt_side(o.before), after: doc_olt_side(o.after) };
+}
+
 function render_doc() {
 	const o = readjson(A.open);
 	const now = uptime_ms();
@@ -683,7 +771,7 @@ function render_doc() {
 		push(hist, { id: str_or_null(h.id), kind: str_or_null(h.kind), by: str_or_null(h.by), by_close: str_or_null(h.by_close),
 			note: str_or_null(h.note), started_s: int_or_null(h.started_s), closed_s: int_or_null(h.closed_s),
 			outcome: str_or_null(h.outcome), verdict: str_or_null(h.verdict), why: str_or_null(h.why), revertible: !!h.revertible,
-			action: str_or_null(h.action), rc: int_or_null(h.rc), argv: str_or_null(h.argv), changes: changes });
+			action: str_or_null(h.action), rc: int_or_null(h.rc), argv: str_or_null(h.argv), changes: changes, olt: doc_olt(h.olt) });
 	}
 	const kept = length(filter(fs.lsdir(A.old) ?? [], (f) => match(f, /^E[0-9]+\.json$/)));
 	const up = (now != null) ? int(now / 1000) : 0;
@@ -702,29 +790,31 @@ function render_doc() {
 
 // ---------------------------------------------------------------------------------------------- changes: parse
 function parse_change(s, k) {
-	// W1091 (TASKS #695): `persona:FILE` (no `=`: a path may hold one) = the persona overlay FILE, checked by omcid's own loader
-	// and written as /etc/omci-ng/persona_overlay.json; `persona:` alone = the overlay removed
-	const pers = substr(s, 0, 8) == 'persona:';
-	const i = pers ? 7 : index(s, '=');
+	// W1195 (W1189 §1.7, §1.8): `profile:FILE` (an absolute path; no `=`: a path may hold one) = an exported profile, installed by
+	// the one installer and tried as the change set its plan gives; `profile:NAME` = a device of the library in force (shipped or
+	// an installed x_NAME) tried as the model, the change set `omng profile use NAME` gives (W1245) — both expanded into plain uci:
+	// changes in the lock (profile_expand)
+	if (substr(s, 0, 8) == 'profile:') {
+		const v = substr(s, 8);
+		if (substr(v, 0, 1) == '/')
+			return { k: k, target: 'profile:' + v, kind: 'profile', src: v };
+		if (!match(v, /^[a-z0-9_]{1,40}$/))
+			refuse(2, 'usage', sprintf('"%s": profile:FILE (an absolute path) or profile:NAME (a device of the library: help profile)', s));
+		return { k: k, target: 'profile:' + v, kind: 'profile', name: v };
+	}
+	const i = index(s, '=');
 	if (i < 1)
 		refuse(2, 'usage', sprintf('"%s" is not a change (TARGET=VALUE, e.g. uci:gpon.onu.omcc_version=160)', s));
-	let lhs = pers ? 'persona:overlay' : substr(s, 0, i), val = substr(s, i + 1), op = 'set';
+	let lhs = substr(s, 0, i), val = substr(s, i + 1), op = 'set';
 	const last = substr(lhs, -1);
-	if (!pers && (last == '+' || last == '-')) {
+	if (last == '+' || last == '-') {
 		op = (last == '+') ? 'list-add' : 'list-del';
 		lhs = substr(lhs, 0, -1);
 	}
-	const m = match(lhs, /^(uci|env|service|persona):(.+)$/);
+	const m = match(lhs, /^(uci|env|service):(.+)$/);
 	if (!m)
-		refuse(2, 'usage', sprintf('"%s": a change targets uci:, env:, service: or persona:', s));
+		refuse(2, 'usage', sprintf('"%s": a change targets uci:, env:, service: or profile:', s));
 	const c = { k: k, target: lhs, kind: m[1], op: (op == 'set' && val == '') ? 'delete' : op };
-	if (c.kind == 'persona') {
-		if (val != '' && substr(val, 0, 1) != '/')
-			refuse(2, 'usage', sprintf('"%s": persona:FILE takes an absolute path (persona: alone removes the overlay)', s));
-		c.src = (val == '') ? null : val;
-		c.op = 'set';
-		return c;
-	}
 	if (c.kind == 'uci') {
 		const u = match(m[2], /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$/);
 		if (!u)
@@ -1024,6 +1114,147 @@ function owner_only(words) {
 const OWNER_SENTENCE = 'the agent API\'s own settings (omci_agent: the switch, the idle switch-off, the trial times) are the owner\'s to change, ' +
 	'on the PON Logger page — an agent cannot change its own access; read them with omng agent status or get uci:omci_agent.main.OPTION';
 
+// ---------------------------------------------------------------------------------------------- the profile trials
+// W1195 (W1189 §1.7, §1.8): a profile is tried as PLAIN uci: changes — the owner's options are the profile's one writable home
+// (§1.1), so the journal, the revert and the boot step need nothing new; a profile:FILE adds ONE change of its own, the file's
+// installation through the one installer (`omng profile`), which its revert takes back.
+
+// installed (the local profile NAME's file is there) | null
+function profile_now(name) {
+	return fs.stat(A.profiles + '/' + name + '.json') ? 'installed' : null;
+}
+
+// `omng profile WORDS --json` (A.profile: a test's stand-in): { rc, d } — d the JSON reply, null when there was none
+function profile_cmd(words) {
+	const r = sh(argv_cmd([ ...(A.profile ? [ A.profile ] : [ SELF, 'profile' ]), ...words, '--json' ]), 60);
+	let d = null;
+	try { d = json(trim(r.out)); } catch (e) { d = null; }
+	return { rc: r.rc, d: (type(d) == 'object') ? d : null };
+}
+
+// the change set of one profile change (profile:FILE or profile:NAME), as parse_change makes changes from try's words:
+// { changes } or { error }. The plan is the applet's, never this file's (W1245: one plan per kind, both in C — pf_doc.c pf_plan):
+// FILE: `omng profile import FILE --plan` (its loader, its credential scan, then the plan's changes in this API's syntax: W1189
+// §1.8; the label options the module has none of become the export's) + the installation; NAME: `omng profile use NAME` — the
+// plan of choosing it as the model that the profile page's "Use it now" stages too (keep's `changes`): the base NAME, every
+// other model / family / change option unset but what an installed profile recorded it ran beside its model (the owner's OMCC
+// version, the family's rows), every label option kept (while one is empty the base's own sample is presented, W1189 §1.4 R3).
+// NAME itself is judged where every value of gpon.onu.persona is, by THE option validator (plan's key_refusals: the installed
+// library's devices, auto, generic)
+function profile_expand(c) {
+	const out = [];
+	const r = profile_cmd((c.src != null) ? [ 'import', c.src, '--plan' ] : [ 'use', c.name ]);
+	if (!r.d)
+		return { error: sprintf('%s: omng profile could not plan it (exit %d)', c.target, r.rc) };
+	if (!r.d.ok)
+		return { error: sprintf('%s: %s', c.target, r.d.error ?? 'omng profile refused it') };
+	const name = r.d.name;
+	if (c.src != null) {
+		if (type(name) != 'string' || !match(name, /^x_[a-z0-9_]{1,38}$/))
+			return { error: sprintf('%s: omng profile\'s plan names no local profile (x_NAME)', c.target) };
+		push(out, { k: c.k, target: 'profile:' + name, kind: 'profile', op: 'set', name: name, src: c.src, new: 'installed' });
+	}
+	else if (name != c.name)
+		return { error: sprintf('%s: omng profile\'s plan is for another profile (%J)', c.target, name) };
+	if (type(r.d.changes) != 'array')
+		return { error: sprintf('%s: omng profile\'s plan holds no change list', c.target) };
+	for (let w in r.d.changes) {
+		if (type(w) != 'string' || !match(w, /^uci:gpon\.onu\.[a-z0-9_]+[+-]?=[^\n]*$/))
+			return { error: sprintf('%s: omng profile\'s plan holds a change outside the gpon.onu options: %J', c.target, w) };
+		const x = parse_change(w, c.k);
+		x.profile = name;
+		push(out, x);
+	}
+	if (!length(filter(out, (x) => x.target == 'uci:gpon.onu.persona' && x.arg == name)))
+		return { error: sprintf('%s: omng profile\'s plan does not make %s the base (uci:gpon.onu.persona=%s)', c.target, name, name) };
+	return { changes: out };
+}
+
+// every profile: change of the call replaced by its change set: { changes } or { error }
+function profiles_expand(changes) {
+	if (!length(filter(changes, (c) => c.kind == 'profile')))
+		return { changes: changes };
+	const out = [];
+	for (let c in changes) {
+		if (c.kind != 'profile') {
+			push(out, c);
+			continue;
+		}
+		const x = profile_expand(c);
+		if (x.error)
+			return x;
+		push(out, ...x.changes);
+	}
+	return { changes: out };
+}
+
+// ONE CHANGE PER OPTION (W1195, found by package X: two `uci:…persona_fact+=` of one call each started from the same old value,
+// so only the last item landed — and a profile's plan `persona_fact=` + its stack rows `+=…` could not be tried at all): the
+// changes of one call to one uci option or one U-Boot variable are COMPOSED, in order, into one change — its old value read
+// once (the revert restores it), its new value every change applied in sequence (a list's items in their order). A single change
+// stays as it is. -> { changes } or { error } (a list item removed that the composed list does not hold)
+function compose(changes) {
+	const groups = {}, out = [];
+	for (let c in changes)
+		if (c.kind == 'uci' || c.kind == 'env') {
+			if (!groups[c.target]) groups[c.target] = [];
+			push(groups[c.target], c);
+		}
+	for (let c in changes) {
+		if (c.kind != 'uci' && c.kind != 'env') {
+			push(out, c);
+			continue;
+		}
+		const g = groups[c.target];
+		if (length(g) == 1) {
+			push(out, c);
+			continue;
+		}
+		if (g[0] !== c)
+			continue;                                   // (folded into the group's first change)
+		if (c.kind == 'env') {
+			// a variable is no list: the last value of the call
+			push(out, { ...g[length(g) - 1], k: c.k });
+			continue;
+		}
+		let v = uci_now(c.cfg + '.' + c.sec + '.' + c.opt), list = false;
+		for (let x in g) {
+			if (x.op == 'set') { v = x.arg; list = false; }
+			else if (x.op == 'delete') { v = null; list = false; }
+			else {
+				let cur = (v == null) ? [] : (type(v) == 'array') ? [ ...v ] : [ v ];
+				if (x.op == 'list-add')
+					push(cur, x.arg);
+				else {
+					const n0 = length(cur);
+					cur = filter(cur, (y) => y != x.arg);
+					if (length(cur) == n0)
+						return { error: sprintf('%s: the list has no item "%s" at that point of the call', x.target, x.arg) };
+				}
+				v = cur;
+				list = true;
+			}
+		}
+		if (list && type(v) == 'array' && !length(v))
+			v = null;
+		push(out, { ...c, op: (v == null) ? 'delete' : 'set', arg: v, profile: c.profile ?? g[length(g) - 1].profile });
+	}
+	return { changes: out };
+}
+
+// THE DOOR OF A LIST ITEM (the door table's item rows): a change of OPTION whose added or removed items (old vs new) match a
+// row's pattern -> { door, what } | null
+function item_route(key, old, nv) {
+	const as_list = (v) => (v == null) ? [] : (type(v) == 'array') ? v : [ v ];
+	const a = as_list(old), b = as_list(nv);
+	const moved = [ ...filter(a, (x) => index(b, x) < 0), ...filter(b, (x) => index(a, x) < 0) ];
+	for (let d in keys(DOORS))
+		for (let r in DOORS[d].item)
+			if (r[0] == key && length(filter(moved, (x) => match('' + x, regexp('^(' + r[1] + ')$')))))
+				return { door: d, what: r[2] };
+	return null;
+}
+
 // THE OPTION VALIDATOR (W1023: gpon_keys.c gk_check over the registry's format table, through `config_onu key_check`): fixes.uc
 // key_check, the ONE caller of it in ucode (W1026: the assistant's asks use it too). Every uci change of this call goes in ONE
 // batch, so a related option (ploam_password's format) is judged with the batch's own value. -> { KEY: why } for every refused
@@ -1032,7 +1263,9 @@ const OWNER_SENTENCE = 'the agent API\'s own settings (omci_agent: the switch, t
 function key_refusals(changes) {
 	const pairs = [];
 	for (let c in changes)
-		if (c.kind == 'uci' && c.planned)
+		// (the base a profile:FILE installs in this same call is not in the library yet: omng profile's own loader judged it)
+		if (c.kind == 'uci' && c.planned && !(c.profile != null && c.target == 'uci:gpon.onu.persona' && c.new == c.profile &&
+		    length(filter(changes, (x) => x.kind == 'profile' && x.name == c.profile))))
 			push(pairs, [ c.cfg, c.sec, c.opt, c.new ]);
 	const r = F.key_check(P, pairs);
 	if (r.error)
@@ -1116,6 +1349,11 @@ function plan(changes, accept) {
 			c.note = f ? f.note : sprintf('%s: the option registry could not be read, so what a change costs is unknown', c.target);
 			c.also = f ? f.also : null;
 			if (f && f.secret) CRED[c.target] = true;
+			const ir = item_route(c.cfg + '.' + c.sec + '.' + c.opt, c.old, c.new);
+			if (ir) {
+				c.door = ir.door;
+				c.note = (c.note ? c.note + '; ' : '') + ir.what;
+			}
 		}
 		else if (c.kind == 'env') {
 			// the door table, by effect (env_route): a door's variable, a boot script, a value the checker finds one-way
@@ -1152,39 +1390,17 @@ function plan(changes, accept) {
 				continue;
 			}
 		}
-		else if (c.kind == 'persona') {
-			// W1091 (TASKS #695): THE loader checks the file first (`omcid --check-persona`: the schema fence, the overlay over
-			// the shipped library) — a file it refuses writes nothing, and its sentence is the error. Applied by omcid's reload:
-			// the OLT is answered by other rules, so the line re-registers (effect reregister)
-			c.old = fs.readfile(A.overlay);
-			c.effect = 'reregister';
-			c.owner = 'omcid';
-			if (c.src == null) {
-				c.new = null;
-				c.note = 'the persona overlay removed: omcid answers by its shipped device profiles again';
-			}
-			else {
-				const txt = fs.readfile(c.src);
-				if (txt == null || length(txt) > 32768) {
-					push(errors, sprintf('%s: %s %s', c.target, c.src, (txt == null) ? 'cannot be read' : 'is larger than 32 KiB'));
-					continue;
-				}
-				const r = sh(argv_cmd([ A.omcid, '--check-persona', c.src ]), 30);
-				let v = null;
-				try { v = json(trim(r.out)); } catch (e) { v = null; }
-				if (type(v) != 'object') {
-					push(errors, sprintf('%s: omcid could not check %s (exit %d)', c.target, c.src, r.rc));
-					continue;
-				}
-				if (!v.ok) {
-					push(errors, sprintf('%s: the overlay is refused: %s', c.target, (type(v.overlay) == 'object' &&
-						v.overlay.error) ? v.overlay.error : (v.error ?? 'omcid\'s loader refused it')));
-					continue;
-				}
-				c.new = txt;
-				c.note = sprintf('the persona overlay %s (sha256 %s), checked by omcid\'s own loader', c.src,
-					(type(v.overlay) == 'object') ? v.overlay.sha256 : '?');
-			}
+		else if (c.kind == 'profile') {
+			// W1195: the profile's installation (profile_expand made it: a profile:FILE trial) — the file alone changes nothing on
+			// the line (its uci changes, beside it, do); its revert removes what it installed. Presence is the value
+			c.old = profile_now(c.name);
+			c.effect = 'none';
+			c.owner = 'omng profile';
+			c.note = sprintf('%s installed as the local profile %s by omng profile (its loader and its credential scan checked ' +
+				'it first); the revert removes it', c.src, c.name);
+			if (c.old != null)
+				push(errors, sprintf('%s: a local profile %s is installed already: try profile:%s, or remove it first (omng profile ' +
+					'remove %s)', c.target, c.name, c.name, c.name));
 		}
 		c.olt_visible = rereg(c);
 	}
@@ -1229,6 +1445,91 @@ function plan(changes, accept) {
 	return { needs: keys(needs), errors: errors, warning: warning };
 }
 
+// ---------------------------------------------------------------------------------------------- what the OLT did: before / after
+// TASKS #739 item 4: a trial's report says what the OLT did before and after it, from the module's own documents — the OMCI
+// recording counted over a window (`omng agent trace --summary`: the OLT's MIB resets, uploads and writes, the module's refused
+// answers) and the line as `omng agent wait` reads it (the PLOAM state, an internet service set up, the services delivered).
+// before = the window ending at the apply, as long as the trial's time (at most OLT_WIN_MAX_S; never before this boot); after =
+// the apply to the close, read at the close (a close by the boot step or after a reboot has no after: the recording is gone).
+// These reads touch no heartbeat (OMNG_AGENT_NOBEAT: the timer's close must not keep the API on) and need the API on (a close
+// by the switch going off has no after either: said in `says`).
+const OLT_WIN_MAX_S = 1800, OLT_TOP = 5;
+function internal_json(args) {
+	const r = sh('OMNG_AGENT_NOBEAT=1 ' + argv_cmd([ SELF, 'agent', ...args, '--json' ]), 30);
+	let d = null;
+	try { d = json(trim(r.out)); } catch (e) { d = null; }
+	return d;
+}
+
+// one side: the window's counts + the line's readings (null members: not readable)
+function olt_side(from_ms, to_ms) {
+	const out = { from_ms: from_ms, to_ms: to_ms, window_s: (from_ms != null && to_ms != null) ? int((to_ms - from_ms) / 1000) : null,
+		mib_resets: null, mib_uploads: null, writes: null, answers: null, refused: null, top_refused: [],
+		ploam: null, provisioned: null, internet_services: null, delivered: null, services: [] };
+	if (from_ms != null && to_ms != null && to_ms > from_ms) {
+		const d = internal_json([ 'trace', '--summary', '--from-ms', '' + from_ms, '--to-ms', '' + to_ms ]);
+		const s = (type(d) == 'object' && type(d.summary) == 'object') ? d.summary : null;
+		if (s) {
+			out.mib_resets = s.olt_mib_resets; out.mib_uploads = s.olt_mib_uploads; out.writes = s.olt_writes;
+			out.answers = s.answers; out.refused = s.refused;
+			const rows = filter(s.rows ?? [], (x) => x.dir == 'up' && type(x.result) == 'int' && x.result != 0);
+			out.top_refused = map(slice(rows, 0, OLT_TOP), (x) => ({ class: x.class, action: x.action_name ?? x.action,
+				result: x.result, n: x.n }));
+		}
+	}
+	const w = internal_json([ 'wait', '--until', 'O5', '--timeout', '0' ]);
+	const l = (type(w) == 'object' && type(w.line) == 'object') ? w.line : null;
+	if (l) {
+		out.ploam = l.ploam; out.provisioned = l.provisioned; out.internet_services = l.internet_services;
+		out.delivered = l.delivered;
+		out.services = map(l.services ?? [], (x) => ({ id: x.id, purpose: x.purpose, delivered: x.delivered }));
+	}
+	return out;
+}
+
+// the before side at the apply: the window of the trial's length that ends now
+function olt_before(revert_s) {
+	const now = uptime_ms();
+	if (now == null)
+		return null;
+	const rs = revert_s ?? 600;
+	const w = ((rs > OLT_WIN_MAX_S) ? OLT_WIN_MAX_S : (rs < 60) ? 60 : rs) * 1000;
+	return olt_side(max(0, now - w), now);
+}
+
+// "a -> b" for one count, or null when either is unknown
+function olt_pair(name, a, b) {
+	return (a == null || b == null) ? null : sprintf('%s %s -> %s', name, '' + a, '' + b);
+}
+function olt_says(b, a) {
+	const yes = (v) => (v == null) ? null : v ? 'yes' : 'no';
+	const parts = filter([
+		olt_pair('the OLT\'s MIB resets', b.mib_resets, a.mib_resets),
+		olt_pair('its MIB uploads', b.mib_uploads, a.mib_uploads),
+		olt_pair('its writes', b.writes, a.writes),
+		olt_pair('refused answers', b.refused, a.refused),
+		(b.ploam == null || a.ploam == null) ? null : sprintf('PLOAM state O%d -> O%d', b.ploam, a.ploam),
+		olt_pair('internet service set up', yes(b.provisioned), yes(a.provisioned)),
+		olt_pair('services delivered', b.delivered, a.delivered),
+	], (x) => x != null);
+	return length(parts) ? sprintf('%s (%s s before the change, %s s after it)', join('; ', parts), '' + (b.window_s ?? '?'),
+		'' + (a.window_s ?? '?')) : 'nothing could be read (no OMCI recording and no line state)';
+}
+
+// the report at the close: { before, after, says } — null for a record that kept no before (an older journal, a command)
+function olt_report(e, by) {
+	if ((e.kind ?? 'experiment') != 'experiment' || type(e.olt_before) != 'object')
+		return null;
+	if (by == 'boot' || e.started_boot != boot8())
+		return { before: e.olt_before, after: null, says: 'a reboot came between the change and its close: the OLT\'s side after ' +
+			'it is not recorded' };
+	if (conf('enabled', '0') != '1')
+		return { before: e.olt_before, after: null, says: 'closed by switching agent access off: the OLT\'s side after it was not read' };
+	const now = uptime_ms();
+	const a = olt_side(e.applied_up_ms, now);
+	return { before: e.olt_before, after: a, says: olt_says(e.olt_before, a) };
+}
+
 // ---------------------------------------------------------------------------------------------- changes: write one value
 // the value now (for the changed-since rule): { ok, v } — ok false = it cannot be read (UNKNOWN: the revert writes nothing then)
 function now_value(c) {
@@ -1243,7 +1544,7 @@ function now_value(c) {
 		return { ok: e.ok, v: e.value };
 	}
 	if (c.kind == 'file') return { ok: true, v: fs.readfile(ROOT + c.path) };
-	if (c.kind == 'persona') return { ok: true, v: fs.readfile(A.overlay) };   // W1091: absent = null
+	if (c.kind == 'profile') return { ok: true, v: profile_now(c.name) };   // W1195: installed | null
 	if (c.kind == 'cancel') return { ok: true, v: c.new };      // (the pending action: nothing reads it back; the revert cancels it)
 	return { ok: true, v: svc_state(c.name) };
 }
@@ -1254,19 +1555,19 @@ function same(a, b) {
 
 // write value v for change c. announce: the config.change event (not at boot). -> null, or the error
 function put(c, v, announce) {
-	if (c.kind == 'persona') {
-		// W1091 (TASKS #695): the overlay's text back (absent = removed), then omcid reads it: its reload (`ubus call omcid
-		// reload`; omcid re-registers for the new answers). Not running (or at boot): it reads the file when it starts
-		let ok = true;
-		if (v == null)
-			ok = fs.unlink(A.overlay) || !fs.stat(A.overlay);
-		else
-			ok = write_atomic(A.overlay, v, 0644);
-		if (!ok)
-			return 'cannot write ' + A.overlay;
-		if (announce)
-			F.bus_call(P, 'omcid', 'reload', {});
-		return null;
+	if (c.kind == 'profile') {
+		// W1195 (W1189 §1.7): the ONE installer both ways — `omng profile import FILE --install-only` (its loader and its
+		// credential scan again: what it refuses is the error) and `omng profile remove NAME`; omcid reads the directory at its
+		// next configuration load, which the uci changes beside this one cause
+		const r = (v == null) ? profile_cmd([ 'remove', c.name ]) : profile_cmd([ 'import', c.src, '--install-only' ]);
+		if (r.d && r.d.ok === false)
+			return (v == null ? 'omng profile remove: ' : 'omng profile import: ') + (r.d.error ?? sprintf('exit %d', r.rc));
+		if (r.rc != 0)
+			return sprintf('omng profile %s failed (exit %d)', (v == null) ? 'remove' : 'import', r.rc);
+		if (same(profile_now(c.name), v))
+			return null;
+		return (v == null) ? sprintf('the local profile %s is still installed', c.name) :
+			sprintf('omng profile installed no local profile %s', c.name);
 	}
 	if (c.kind == 'file') {
 		// a configuration file a `run` changed: its saved text back (absent = removed), then the change announced to its owner
@@ -1326,6 +1627,14 @@ function restore_all(e, by, force) {
 			push(res.failed, { target: c.target, why: 'the rule files were removed with the rules language: nothing to restore' });
 			continue;
 		}
+		// W1195 (W1189 §2 G1, G2): a persona overlay or an answer table an older image's journal holds — this firmware reads
+		// neither file (its upgrade removed both): nothing is restored and nothing blocks the close (the owner's identity is
+		// gpon.onu's, unchanged by such a trial)
+		if (c.kind == 'persona' || c.kind == 'answer') {
+			c.outcome = 'changed-since';
+			push(res.kept, { target: c.target, why: 'this firmware no longer reads the persona overlay or the answer file: nothing to restore' });
+			continue;
+		}
 		const old = c.old;
 		const nv = now_value(c);
 		if (!nv.ok) {
@@ -1364,10 +1673,13 @@ function restore_all(e, by, force) {
 	return res;
 }
 
+// -> the OLT report the history line got (olt_report), for the closing reply
 function close_open(e, outcome, why, by) {
-	history_append(entry_of(e, outcome, why, { by_close: by }));
+	const rep = olt_report(e, by);
+	history_append(entry_of(e, outcome, why, { by_close: by, olt: rep }));
 	fs.unlink(A.open);
 	fs.unlink(A.verdict);
+	return rep;
 }
 
 function do_revert(e, by, why, force, from_old) {
@@ -1390,15 +1702,16 @@ function do_revert(e, by, why, force, from_old) {
 		return { ok: false, code: 'revert-failed', id: e.id, error: sprintf('%s could not be restored: %s', r.failed[0].target,
 			r.failed[0].why), restored: r.restored, kept: r.kept, failed: r.failed, rc: 6 };
 	}
+	let rep = null;
 	if (from_old) {
 		history_append(entry_of(e, outcome, why, { by_close: by }));
 		fs.unlink(A.old + '/' + e.id + '.json');
 	}
 	else
-		close_open(e, outcome, why, by);
+		rep = close_open(e, outcome, why, by);
 	logline(sprintf('experiment %s %s by %s%s', e.id, outcome, by, why ? ': ' + why : ''));
 	return { ok: length(r.failed) == 0, code: outcome, id: e.id, restored: r.restored, kept: r.kept, failed: r.failed,
-		restarted: r.restarted ?? [], error: length(r.failed) ? r.failed[0].why : null, rc: length(r.failed) ? 6 : 0 };
+		restarted: r.restarted ?? [], olt: rep, error: length(r.failed) ? r.failed[0].why : null, rc: length(r.failed) ? 6 : 0 };
 }
 
 // ---------------------------------------------------------------------------------------------- the attempt budget
@@ -1439,6 +1752,36 @@ function locked(fn) {
 }
 
 // ---------------------------------------------------------------------------------------------- try
+// W1230: what the OLT would see with this call's identity changes — omcid's own resolver (its ubus method profile_resolve: the
+// profile builder's preview, src/omcid/omcid_profile.h omcid_profile_draft_render): every identity option the call changes
+// (PROFILE_KEYS) at its planned value ('' = unset) laid over the saved settings; nothing written. -> null (the call changes no
+// identity option) | { same, plan, checks, changes, presented, suggest } | { error, detail }
+function profile_preview(changes) {
+	const set = {};
+	let n = 0;
+	for (let c in changes) {
+		if (c.kind == 'profile' && c.src != null)
+			return { error: 'not_installed', detail: 'the profile a file brings is installed by the trial itself: its preview is the trial' };
+		if (c.kind != 'uci' || c.derived || index(PROFILE_KEYS, substr(c.target, 4)) < 0)
+			continue;
+		set[substr(c.target, 4)] = (c.new == null) ? '' : c.new;
+		n++;
+	}
+	if (!n)
+		return null;
+	const r = F.bus_call(P, 'omcid', 'profile_resolve', { set: set });
+	const d = r.reply;
+	if (type(d) != 'object')
+		return (r.status == 4 || r.status == -1) ?
+			{ error: 'not_running', detail: 'omcid is not running: the changes are checked when it starts' } :
+			{ error: 'failed', detail: sprintf('omcid did not answer the preview (ubus status %d)', r.status) };
+	if (d.ok !== true)
+		return { error: d.error ?? 'failed', detail: d.detail ?? null };
+	const p = (type(d.persona) == 'object') ? d.persona : {};
+	return { same: d.same, plan: d.plan, checks: d.checks, changes: p.changes ?? [], suggest: d.suggest ?? [],
+		presented: map(p.presented ?? [], (x) => ({ id: x.id, value: x.value, from: x.from })) };
+}
+
 function cmd_try(args) {
 	const o = opts_parse(args, OPTS.try);
 	if (!length(o.words))
@@ -1450,7 +1793,7 @@ function cmd_try(args) {
 		refuse(2, 'usage', '--permanent has no revert time: leave out --revert-after, --keep-if-held and --heartbeat');
 	if (o.note != null && length(o.note) > 200)
 		refuse(2, 'usage', '--note takes at most 200 characters');
-	const changes = map(o.words, (w, k) => parse_change(w, k));
+	let changes = map(o.words, (w, k) => parse_change(w, k));
 	const r = locked(() => {
 		const open = readjson(A.open);
 		if (type(open) == 'object' && o.join != open.id)
@@ -1458,6 +1801,15 @@ function cmd_try(args) {
 				'with --join %s', open.id, open.id), id: open.id, rc: 6 };
 		if (o.join && type(open) != 'object')
 			return { ok: false, code: 'nothing-open', error: sprintf('no open experiment %s to join', o.join), rc: 7 };
+		// W1195: a profile: change becomes its plain changes (and a profile:FILE its installation), and the changes of one option
+		// become one, before anything is planned
+		const px = profiles_expand(changes);
+		if (px.error)
+			return { ok: false, code: 'refused', error: px.error, errors: [ px.error ], rc: 6 };
+		const cx = compose(px.changes);
+		if (cx.error)
+			return { ok: false, code: 'refused', error: cx.error, errors: [ cx.error ], rc: 6 };
+		changes = cx.changes;
 		const p = plan(changes, o.accept);
 		const line = snapshot();
 		const costs = costs_of(changes, line, !!o.permanent);
@@ -1479,8 +1831,9 @@ function cmd_try(args) {
 				push(need, '--i-understand');
 				push(asks, attempt_ask(at));
 			}
-			return { ok: true, code: 'dry-run', changes: view, attempts_24h: at.n, needs_reboot: needs_reboot, warning: at.warning,
-				costs: costs, needs: need, ask: length(asks) ? join(' ', asks) : null, rc: 0 };
+			return { ok: true, code: 'dry-run', changes: view, diff: diff_of(view), effects: effects_of(view), attempts_24h: at.n,
+				needs_reboot: needs_reboot, warning: at.warning, costs: costs, needs: need, ask: length(asks) ? join(' ', asks) : null,
+				preview: profile_preview(changes), rc: 0 };
 		}
 		if (length(p.needs))
 			return { ok: false, code: 'needs-ack', needs: map(p.needs, (d) => '--accept-one-way=' + d), rc: 3,
@@ -1497,7 +1850,8 @@ function cmd_try(args) {
 				started_s: time(), started_up_ms: now, started_boot: boot8(), start_n: length(changes),
 				applied_up_ms: now, revert_after_s: rev, permanent: !!o.permanent,
 				keep_if_held: !!o.keep_if_held, across_reboot: !!o.across_reboot || needs_reboot, boots_kept: 0,
-				reboot_announced: false, heartbeat_s: hb ?? 0, note: o.note, by: 'person', before: line, changes: [] };
+				reboot_announced: false, heartbeat_s: hb ?? 0, note: o.note, by: 'person', before: line, changes: [],
+				olt_before: o.permanent ? null : olt_before(rev) };
 		}
 		else {
 			e.state = 'applying';
@@ -1513,7 +1867,7 @@ function cmd_try(args) {
 			'announced moves this trial aside instead of reverting it (the timer, revert and the switch still revert it)' : null;
 		const warning = join_warn(at.warning, unproven);
 		for (let c in changes) {
-			push(e.changes, { target: c.target, kind: c.kind, cfg: c.cfg, sec: c.sec, opt: c.opt, name: c.name,
+			push(e.changes, { target: c.target, kind: c.kind, cfg: c.cfg, sec: c.sec, opt: c.opt, name: c.name, src: c.src,
 				op: c.op, old: c.old, new: c.new, effect: c.effect, owner: c.owner, door: c.door, derived: c.derived });
 		}
 		// TASKS #679 (c): a credential trial (the GPON serial, the PLOAM password, the LOID pair — a CRED target the OLT reads at
@@ -1592,7 +1946,7 @@ function cmd_try(args) {
 		render_doc();
 		logline(sprintf('experiment %s %s: %s', e.id, open ? 'joined' : 'started', join(', ', map(changes, (c) => c.target))));
 		return { ok: true, code: 'applied', id: e.id, changes: view2, attempts_24h: at.n + (counted ? 1 : 0), needs_reboot: needs_reboot,
-			trial: { revert_in_s: int((e.deadline_up_ms - now2 + 999) / 1000), keep_if_held: e.keep_if_held,
+			olt_before: e.olt_before ?? null, trial: { revert_in_s: int((e.deadline_up_ms - now2 + 999) / 1000), keep_if_held: e.keep_if_held,
 				across_reboot: e.across_reboot, heartbeat_s: e.heartbeat_s },
 			warning: needs_reboot ? ((warning ? warning + '; ' : '') + 'a change takes effect at the next boot: this trial survives one ' +
 				'announced reboot (omng agent do reboot)') : warning,
@@ -1627,11 +1981,11 @@ function keep_open(want, by) {
 	e.state = 'kept';
 	mkdir_p(A.old, 0700);
 	jwrite(A.old + '/' + e.id + '.json', e);
-	close_open(e, 'kept', (by == 'timer') ? 'kept-by-verifier' : null, by);
+	const rep = close_open(e, 'kept', (by == 'timer') ? 'kept-by-verifier' : null, by);
 	prune_old(e.id);
 	if (by != 'timer') timer('stop');
 	render_doc();
-	return { ok: true, code: 'kept', id: e.id, rc: 0 };
+	return { ok: true, code: 'kept', id: e.id, olt: rep, rc: 0 };
 }
 
 // the attempts a revert spends — THE attempt rule's undo (fixes.uc attempt_undo): only where the OLT sees it, after an apply it

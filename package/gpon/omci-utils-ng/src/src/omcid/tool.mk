@@ -70,6 +70,14 @@ OMCID_HDRS     += src/config_onu/co_pure.h
 # of gpon.onu.omcc_version, omci_iop_mask and pon_slot refuse what the registry refuses; its EEPROM-field kinds need sfp_img.c
 OMCID_PURE_SRC += src/common/gpon_keys.c src/sfp_i2c/sfp_img.c
 OMCID_HDRS     += src/common/gpon_keys.h src/sfp_i2c/sfp_img.h
+# W1189 (TASKS #734): THE row grammar of the owner's identity changes and its word tables (src/common/omng_prof_rows.c) — the
+# library loader's quirk and fixed-answer words, the resolver's rows
+OMCID_PURE_SRC += src/common/omng_prof_rows.c
+OMCID_HDRS     += src/common/omng_prof_rows.h
+# W1230: THE profile draft's reader (src/common/omng_draft.c) — the ubus method profile_resolve's argument; `omng profile try`
+# reads the same draft
+OMCID_PURE_SRC += src/common/omng_draft.c
+OMCID_HDRS     += src/common/omng_draft.h
 # TASKS #672 (3) (W970 §1.3): the re-registration's leave of the line is omng_line_leave's (its pure core; the MIPS glue
 # omng_line_leave_dev is unused here and dropped by --gc-sections)
 OMCID_PURE_SRC += src/common/omng_line.c
@@ -125,6 +133,13 @@ $(BM)/omcid_test: $(OMCID_TEST_SRC) $(OMCID_PURE_SRC) $(OMCID_HDRS) $(BM)/libng.
 $(BH)/omcid_test: $(OMCID_TEST_SRC) $(OMCID_PURE_SRC) $(OMCID_HDRS) | $(BH)
 	$(HOSTCC) $(HOST_TEST_FL) $(OMCID_TEST_INC) -o $@ $(OMCID_TEST_SRC) $(OMCID_PURE_SRC) $(PURE_SRC)
 
+# W1189 (library format 3): the unit tests load THE library the package installs — build/personas.json (`make library`,
+# src/presets/tool.mk: the fragments merged, no provenance text) and the templates of src/presets/persona/ — before any test
+# (test/omcid_test.c: omcid_test_lib_file / omcid_test_lib_tmpl; OMCID_TEST_LIBRARY and OMCID_TEST_TEMPLATES name others). Whoever
+# needs a test program gets the library made first — and whoever needs the instrumented daemon (tools/omcid_exec_diff/xdiff.mk:
+# the exec-diff and corpus harnesses install build/personas.json into their box, and refuse a tree without it)
+$(BH)/omcid_test $(BM)/omcid_test $(BM)/omcid_xdiff: | $(B)/personas.json
+
 TOOL_BINS  += $(BM)/omcid $(BM)/omcid_test $(BH)/omcid_test
 TOOL_TESTS += test-omcid test-omcid-fixes test-omcid-mutants
 
@@ -168,18 +183,26 @@ test-mib_build_equiv: $(BH)/omcid_mibdump | $(SCRATCH)
 # (src/omcid/identequiv/identdump.c: omcid's start + the answer-rule bank, the Get / MIB-upload answers as the OLT gets them)
 # from r657's tree (IDENT_BASE_REV, a `git archive` of omci-utils-ng — the identity from config_onu's EEPROM write, omcid.sh 7b
 # and the shipped identity rules) and from this one (the identity from UCI, no identity rule), and compares the wire of every
-# identity configuration x template x OMCC x A2 x boot / reload — the LOID pair on each side's own config_onu + sfp_i2c chain
+# identity configuration x template x OMCC x A2 x boot / reload (+ restart: omcid started on a LOID pair no config_onu run wrote,
+# W1165) — the LOID pair on each side's own config_onu + sfp_i2c chain
 # (D37, W804: the pair configured beside a PLOAM password EXPECTED, equal to r657 with the pair in the env), and the uci-defaults
-# migration's mappings (mig_*: r657 with the omci_rules switch vs ours with the options it leaves) (ident_matrix.py; a control first, `IDENT_MUT=1` adds the
-# mutants). Host only, no qemu. Not in TOOL_TESTS (it needs git and the r657 commit; gating it is the orchestrator's call).
+# migration's mappings (mig_*: r657 with the omci_rules switch vs ours with the options it leaves) (ident_matrix.py; a control
+# first). Host only, no qemu. Not in TOOL_TESTS (it needs git and the r657 commit): test-ident-matrix is ORPHAN_BEHAVIOUR_TESTS,
+# test-ident-matrix-mutants (the matrix, then each MUTANT must make a run FAIL; ~10-15 min) ORPHAN_MUTANT_TESTS — W1165, TASKS
+# #747: until then the mutants ran by hand only (`IDENT_MUT=1`, kept as the same run) and five rotted unseen.
 IDENT_BASE_REV ?= 74bffd32
 IDENT_MUT ?=
-.PHONY: test-ident-matrix
-test-ident-matrix: | $(SCRATCH)
+define ident_matrix_run
 	d=$(abspath $(SCRATCH))/ident_matrix.$$$$; mkdir -p "$$d/base" && \
 	git -C $(TOP) archive $(IDENT_BASE_REV) omci-utils-ng | tar -x -C "$$d/base" && \
 	python3 $(OMCID_DIR)/identequiv/ident_matrix.py --base "$$d/base/omci-utils-ng" --work "$$d/work" \
-	        $(if $(IDENT_MUT),--mutants); rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc
+	        $(1); rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc
+endef
+.PHONY: test-ident-matrix test-ident-matrix-mutants
+test-ident-matrix: | $(SCRATCH)
+	$(call ident_matrix_run,$(if $(IDENT_MUT),--mutants))
+test-ident-matrix-mutants: | $(SCRATCH)
+	$(call ident_matrix_run,--mutants)
 
 .PHONY: test-omcid test-omcid-fixes test-omcid-mutants
 # (TASKS #636 / W832: + tools/mem_budget_check.py — src/common/omng_mem.h's memory floor / step / back and omng_yield.h's door ==
@@ -280,8 +303,8 @@ test-omcid-onu3g: $(BH)/omcid_test | $(SCRATCH)
 	[ "$$n" -eq 1 ] || { echo "BROKEN PROBE: $$n recorded sessions played, want 1 (sudo's C)"; exit 2; }; \
 	exit $$rc
 
-# TASKS #666 (W945 Q1, OMCID-FIX(omcc 80 and 81)): every OMCC version something offers the user — presets.json's `omcc`
-# values and THE option registry's (W1029: `config_onu keys` column 7, the predicate co_omcc_known enumerated — the assistant's
+# TASKS #666 (W945 Q1, OMCID-FIX(omcc 80 and 81)): every OMCC version something offers the user — the `omcc` values the
+# persona library presents (build/personas.json: a device's, a stack's) and THE option registry's (W1029: `config_onu keys` column 7, the predicate co_omcc_known enumerated — the assistant's
 # validator since W1026 and LuCI's since W1025) — plus the 18 omcid knows, x every shipped MIB template (gpon-stack-config's
 # etc/mibs, in the checkout that holds openwrt-build/): the MIB builds and ONU2-G attribute 2 answers the configured version
 # (test/omcid_test_mib.c t_fw_omcc_80; test/omcc_values.py collects the values, and fails rc 1 when the registry's words or
@@ -291,12 +314,12 @@ OMCC_MIBS_DIR ?= $(BIG)/openwrt-build/openwrt/package/gpon/gpon-stack-config/fil
 OMCC_LUCI_JS  ?= $(BIG)/openwrt-build/openwrt/package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js
 TOOL_TESTS += test-omcid-omcc
 .PHONY: test-omcid-omcc
-test-omcid-omcc: $(BH)/omcid_test $(BM)/config_onu | $(SCRATCH)
+test-omcid-omcc: $(BH)/omcid_test $(BM)/config_onu $(B)/personas.json | $(SCRATCH)
 	@[ -d "$(OMCC_MIBS_DIR)" ] || { echo "BROKEN PROBE: $(OMCC_MIBS_DIR) missing (test-omcid-omcc reads the shipped templates)"; exit 2; }; \
 	t=$$(ls $(OMCC_MIBS_DIR)/*.ini | tr '\n' ':'); n=$$(ls $(OMCC_MIBS_DIR)/*.ini | wc -l); \
 	[ "$$n" -ge 30 ] || { echo "BROKEN PROBE: $$n templates in $(OMCC_MIBS_DIR), want >= 30"; exit 2; }; \
 	k=$(SCRATCH)/omcc_keys.$$$$; $(QEMU) -cpu 34Kf $(BM)/config_onu keys > $$k || { rm -f $$k; echo "BROKEN PROBE: config_onu keys failed"; exit 2; }; \
-	v=$$(python3 $(OMCID_DIR)/test/omcc_values.py --presets src/presets/presets.json --keys $$k --luci $(OMCC_LUCI_JS)); r=$$?; \
+	v=$$(python3 $(OMCID_DIR)/test/omcc_values.py --library $(B)/personas.json --keys $$k --luci $(OMCC_LUCI_JS)); r=$$?; \
 	rm -f $$k; [ "$$r" -eq 0 ] || exit $$r; echo "test-omcid-omcc: $$n templates; offered versions $$v"; \
 	OMCID_OMCC_TEMPLATES="$$t" OMCID_OMCC_VALUES="$$v" $(BH)/omcid_test > $(SCRATCH)/omcc.$$$$.log 2>&1; rc=$$?; \
 	grep -E '^(  omcc 80 and 81|omcc 80 and 81|FAIL)' $(SCRATCH)/omcc.$$$$.log | head -40; tail -n 1 $(SCRATCH)/omcc.$$$$.log; \
@@ -374,6 +397,8 @@ test-status-json: test-omcid-status
 test-omcid-status: status-json-stamp $(BH)/omcid_test
 	OMCID_STATUS_JSON=$(STATUS_JSON_DIR) $(BH)/omcid_test > /dev/null
 	test -s $(STATUS_JSON_DIR)/olt_requests/olt_requests.json
+	test -s $(STATUS_JSON_DIR)/olt_asked/olt_asked.json
+	test -s $(STATUS_JSON_DIR)/library/library.json
 
 # every OMCID-FIX(<name>) site <-> one row of port_scoping/omcid_build/OMCID_FIXES.md (a DEVIATIONS §G row when ours ships);
 # the plain check also runs at the end of test-omcid, so a group that adds a marker without a row fails its own test run
@@ -389,13 +414,13 @@ test-omcid-fixes:
 OMCID_WORK ?= $(abspath $(SCRATCH))/omcid_mut
 OMCID_MUT_ONLY ?=
 # ---- TASKS #687 / #672 (1) (W1064); TASKS #694 / #695 (W1091): THE PERSONAS (src/omcid/omcid_persona.h) — DATA read at run time
-#      by ONE loader (src/omcid/omcid_library.h: src/presets/personas.json + persona/<template> + the owner's overlay).
-#      test-omcid-persona: THE LOADER is the build's validator — omcid_test loads the shipped files before any test (a file it
-#      refuses fails every target: "library: the shipped persona library loads"); the OEM-answer diff's classifier bites
+#      by ONE loader (src/omcid/omcid_library.h: build/personas.json + src/presets/persona/<template> + the owner's local
+#      profiles). test-omcid-persona: THE LOADER is the build's validator — omcid_test loads the built library before any test (a
+#      file it refuses fails every target: "library: the shipped persona library loads"); the OEM-answer diff's classifier bites
 #      (tools/corpus/oem_answer_diff.py selftest), the firmware-evidence diff's comparison bites (tools/corpus/persona_evidence.py
 #      selftest — the run against the git-ignored evidence files is the tool's own, TOOLS row), and omcid_test_persona.c
-#      (OMCID_TEST_ONLY=t_persona: the selection, the configuration, the loader / overlay / fence / cache, the FGW6 MIB, the
-#      FGW6's answers to the PTIN OLT and omcid's own with the persona off).
+#      (OMCID_TEST_ONLY=t_persona: the selection, the configuration, the loader / the local profiles / the fence / the cache,
+#      the row grammar, the FGW6 MIB, the FGW6's answers to the PTIN OLT and omcid's own with the persona off).
 #      test-omcid-persona-mutants: every rule of the mechanism off in turn must fail a "persona" check (cli_mutants.py PE rows).
 OMCID_PERSONA_MUTANTS = $(shell python3 $(OMCID_DIR)/test/cli_mutants.py --top . --work /dev/null --host-cc x --pure x --list | \
                           awk '$$1 ~ /^persona_/ { printf "%s%s", s, $$1; s = "," }')
@@ -423,7 +448,7 @@ test-omcid-accept-mutants: $(BH)/omcid_test | $(SCRATCH)
 	OMCID_TEST_ONLY=t_accept $(MAKE) --no-print-directory test-omcid-mutants OMCID_MUT_ONLY=$(OMCID_ACCEPT_MUTANTS)
 
 # ---- W1079 (user 2026-11-03, Q1 / Q2 / Q3): WHICH ANSWER RULE an identity gets (omcid_persona.h "TWO KINDS": a device by
-#      its identity or an overlay's `use` — the strict ma5671a_own only so since TASKS #707 —, the serial maker's stack and its
+#      its identity or by name (gpon.onu.persona) — the strict ma5671a_own only so since TASKS #707 —, the serial maker's stack and its
 #      presented OMCC; a typed identity no persona names gets the default policy), the default policy's coherence (a Set answered done reads back) and THE RESOURCE REFUSAL (a write the module
 #      drives and cannot fit is refused, recorded in persona.refused[]). test-omcid-mode: omcid_test_mode.c (OMCID_TEST_ONLY=
 #      t_mode). test-omcid-mode-mutants: each rule off in turn must fail a "mode" check (cli_mutants.py MD rows).
@@ -435,6 +460,20 @@ test-omcid-mode: $(BH)/omcid_test
 	OMCID_TEST_ONLY=t_mode $(BH)/omcid_test
 test-omcid-mode-mutants: $(BH)/omcid_test | $(SCRATCH)
 	OMCID_TEST_ONLY=t_mode $(MAKE) --no-print-directory test-omcid-mutants OMCID_MUT_ONLY=$(OMCID_MODE_MUTANTS)
+
+# ---- W1158 (TASKS #738 / #737 item 3): WHAT THE OLT ASKED (src/omcid/omcid_asked.h) — every OLT request and its answer
+#      (carried out · kept · as the operator's device · refused and why), what the OLT did after a refusal, its expectations per
+#      class, the bounds; /var/run/omci-ng/olt_asked.json and `ubus call omcid olt_asked`.
+#      test-omcid-asked: omcid_test_asked.c (OMCID_TEST_ONLY=t_asked). test-omcid-asked-mutants: each observation / reason / bound
+#      off in turn must fail an "asked" check (cli_mutants.py AS rows).
+OMCID_ASKED_MUTANTS = $(shell python3 $(OMCID_DIR)/test/cli_mutants.py --top . --work /dev/null --host-cc x --pure x --list | \
+                        awk '$$1 ~ /^asked_/ { printf "%s%s", s, $$1; s = "," }')
+TOOL_TESTS += test-omcid-asked test-omcid-asked-mutants
+.PHONY: test-omcid-asked test-omcid-asked-mutants
+test-omcid-asked: $(BH)/omcid_test
+	OMCID_TEST_ONLY=t_asked $(BH)/omcid_test
+test-omcid-asked-mutants: $(BH)/omcid_test | $(SCRATCH)
+	OMCID_TEST_ONLY=t_asked $(MAKE) --no-print-directory test-omcid-mutants OMCID_MUT_ONLY=$(OMCID_ASKED_MUTANTS)
 
 test-omcid-mutants: $(BH)/omcid_test | $(SCRATCH)
 	d=$(OMCID_WORK).$$$$; python3 $(OMCID_DIR)/test/cli_mutants.py --top $(abspath .) --work $$d \

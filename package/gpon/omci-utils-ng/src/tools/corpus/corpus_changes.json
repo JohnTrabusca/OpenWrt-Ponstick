@@ -842,28 +842,90 @@
    "why": "W1010: as the row above (the LOCAL ME 171 at the router point keeps G.988 9.3.13's untagged default: the router's untagged frames pass, tvlan 6:47 only), on Wacke's sessions with management VLAN 4015; the management port's own LOCAL ME 171 (association 3) is unchanged - its untagged row is the 4015 rule. Wacke's working label: VID 6 <-> 47, 4015 terminated on LAN 4 — canon.lan_ports moves with it only by NAME: the LAN port's ingress names its ext-VLAN entry by content (corpus_run canon), and that entry's untagged rule changed (gate run W1010 corpus1: [0].ingress.index ev:396033ec85 -> ev:b6cb5813ed, nothing else of the port)"
   },
   {
-   "rule": "W1010 (translation not in force: ME 78)",
+   "rule": "W1160 (TASKS #730 (2): the owner's pairs merged into the ME 78's table)",
    "sessions": [
     "2026-10-28_r660_micallan_stable"
    ],
    "axes": [
+    "canon.lan_ports",
+    "canon.ext_vlans",
     "service_map"
    ],
+   "label": {
+    "up": [
+     {
+      "lan": 0,
+      "frame": "vid 307",
+      "reaches": [
+       397
+      ],
+      "gem_frame": "307"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 3987",
+      "reaches": [
+       909
+      ],
+      "gem_frame": "3987"
+     },
+     {
+      "lan": 0,
+      "frame": "vid 3988",
+      "reaches": [
+       1165
+      ],
+      "gem_frame": "3988"
+     }
+    ],
+    "down": [
+     {
+      "gem": 397,
+      "frame": "vid 307",
+      "lan": 0,
+      "lan_frame": "307"
+     },
+     {
+      "gem": 909,
+      "frame": "vid 3987",
+      "lan": 0,
+      "lan_frame": "3987"
+     },
+     {
+      "gem": 1165,
+      "frame": "vid 3988",
+      "lan": 0,
+      "lan_frame": "3988"
+     }
+    ]
+   },
    "map": [
     {
      "path": "local.tvlan[0].placed",
-     "is": false
+     "is": true
     },
     {
      "path": "local.tvlan[0].carried",
-     "is": null
+     "is": "yes"
+    },
+    {
+     "path": "local.tvlan[1].placed",
+     "is": true
     },
     {
      "path": "local.tvlan[2].placed",
-     "is": false
+     "is": true
+    },
+    {
+     "path": "local.tvlan[2].reason",
+     "is": "in_force"
+    },
+    {
+     "path": "conflicts",
+     "is": []
     }
    ],
-   "why": "W1010: Micallan's three translation pairs are not in force (the OLT's ME 78 holds LAN 0's VLAN slot): each says so in why, carried null; nothing placed, nothing moves"
+   "why": "TASKS #730 (2), W1160 OMCID-FIX(me78 merge): Micallan's unit settings tvlan 307:307,3987:3987,3988:3988 over the ME 78 0x0101 that holds LAN 0's VLAN slot (the replay feeds it a valid body from the snapshot; his r660 answered the recorded Create 3) are merged at the head of the ME 78's own table: in force, carried; LAN 0 gets the ME 78's US / DS sets with the three rows (before: none, the zero-mode ME 78 programs no set). The frame walk delivers every VID both ways exactly as before (identity pairs over a transparent ME 78): programming moved, delivery not. Replaces the W1010 row 'translation not in force: ME 78' (the refusal the merge removed)."
   },
   {
    "rule": "W1066 default accept + W1079 probes (OMCID-FIX(default accept))",
@@ -1077,7 +1139,7 @@
     ]
    },
    "label": "port_scoping/frame_walk/labels/2026-10-28_r660_micallan_stable__0000.json",
-   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Huawei OLT's Create of its ME 351 (4 -> 0, stored as sent) and the ME 281 attribute 9 Set (3 -> 0); its Sets of ME 278 attribute 3 (stock2's record: read-only) keep 9"
+   "why": "TASKS #689 'Added' (W1066, user 2026-11-03: \"if the olt requests some kind of configuration then it's because it wants it as we should if possible do it or if we don't have hardware for that reply that we have done it\"): with no persona selected, OUR omcid answers a configuration request its class refuses done and STORES it (src/omcid/omcid_accept.c, OMCID-FIX(default accept)) - never in the MIB, never driven, so the datapath and the Service Map are unchanged; the MIB data sync counts each one, so the OLT's later reads of ME 2 differ. Here (W1066 report §0): the Huawei OLT's Create of its ME 351 (4 -> 0, stored as sent) and the ME 281 attribute 9 Set (3 -> 0) (its Sets of ME 278 attribute 3: the TASKS #735 row)"
   },
   {
    "rule": "W1066 default accept + W1079 probes (OMCID-FIX(default accept))",
@@ -3450,6 +3512,271 @@
     ]
    },
    "why": "W1151 OMCID-FIX(driver shapers kept): the 65th upstream token-bucket shaper (64 US priority queues + the DS scheduler 67's) is created at index 67, not 64 — 64-66 are mod_onu's own shapers (7.5.1 gpe_shaper_create @0x29778 at gpe_init: 64 = the host netdev's path, epn 68, 512 kbit/s), which stock2's index 64 re-linked to that queue's input 0x3f (the live unit and all 48 tester TBST captures). The api axis's FIO_GPE_TOKEN_BUCKET_SHAPER_CREATE[00000040] {64, 0x3f} becomes [00000043] {67, 0x3f}; nothing else moves (the label: the services its own end state supports (no service delivered))"
+  },
+  {
+   "rule": "TASKS #735 Huawei ME 278 Policy writable",
+   "sessions": [
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "answers",
+    "api"
+   ],
+   "answers": {
+    "classes": [
+     278
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-10-28_r660_micallan_stable__0000.json",
+   "why": "TASKS #735 (W1159): the Huawei stack's attribute access (personas.json huawei classes 278: Policy RW, W1081 §3 - all 11 HGU stacks read; stock2's record has it read-only and answered 9) - the Huawei OLT's Sets of ME 278 0xff00-0xff07 attribute 3 are now answered 0 (the golden's 0 came from the r660 rules engine, whose answer bytes differ) and stored; the scheduler's update re-applies its unchanged weight (FIO_GPE_SCHEDULER_CFG_SET; the policy is not handed to the driver), so the datapath and the Service Map are unchanged"
+  },
+  {
+   "rule": "TASKS #745 Huawei ONU-G attribute 4 RW",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-23_r660_daniil_pptp"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     256
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "TASKS #707: only ONU2-G attribute 2 moves (the MIB upload's ONU2-G record and a Get of it); no programming changes, so the canon axes stay undeclared (any move there is UNEXPECTED) and the label only asserts what every one of these goldens' end states holds by its frame walk: no duplicate upstream path",
+    "no_findings": [
+     "DUP_UPSTREAM"
+    ]
+   },
+   "why": "TASKS #745 (W1164): the Huawei stack's ONU-G attribute 4 (Traffic management option) is RW in all 11 HGU stacks read (W1081 RegMe arrays, entry 4 access 3; personas.json huawei classes 256) - the Huawei-plant OLT's Set of it (= 0) is now answered 0 (the golden's 9: stock2's read-only record) and stored; the option the module runs stays the template's (OMCID-FIX(tm mode own): GEM port / queue provisioning unchanged), so no programming moves and the label asserts what the W1151 row of these sessions already asserts"
+  },
+  {
+   "rule": "TASKS #745 Huawei ONU-G attribute 4 RW",
+   "sessions": [
+    "2026-10-02_r604_tester2_veip",
+    "2026-10-15_daniil_run2",
+    "2026-10-23_r660_daniil_veip"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     256
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": {
+    "_label": "W1066: the services this session's end state delivers, as the frame walk of the W1066 run reads it (end state equal to W1064's HEAD run: ana/endstate_cmp.py)",
+    "down": [
+     {
+      "frame": "vid 2007",
+      "gem": 540,
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "frame": "vid 2007",
+      "gem": 4094,
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "frame": "vid 4000",
+      "gem": 4094,
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     },
+     {
+      "frame": "vid 4000/4000",
+      "gem": 4094,
+      "lan": 0,
+      "lan_frame": "4000/4000",
+      "only": true
+     },
+     {
+      "frame": "vid 2007",
+      "gem": 4095,
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     },
+     {
+      "frame": "vid 4000",
+      "gem": 4095,
+      "lan": 0,
+      "lan_frame": "4000",
+      "only": true
+     }
+    ],
+    "up": [
+     {
+      "frame": "untagged",
+      "gem_frame": "2007",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       540
+      ]
+     },
+     {
+      "frame": "vid 2007",
+      "gem_frame": "2007",
+      "lan": 0,
+      "paths": 1,
+      "reaches": [
+       540
+      ]
+     }
+    ]
+   },
+   "why": "TASKS #745 (W1164): the Huawei stack's ONU-G attribute 4 (Traffic management option) is RW in all 11 HGU stacks read (W1081 RegMe arrays, entry 4 access 3; personas.json huawei classes 256) - the Huawei-plant OLT's Set of it (= 0) is now answered 0 (the golden's 9: stock2's read-only record) and stored; the option the module runs stays the template's (OMCID-FIX(tm mode own): GEM port / queue provisioning unchanged), so no programming moves and the label asserts what the W1151 row of these sessions already asserts"
+  },
+  {
+   "rule": "TASKS #745 Huawei ONU-G attribute 4 RW",
+   "sessions": [
+    "2026-10-15_daniil_run1"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     256
+    ],
+    "results": [
+     "00"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-10-15_daniil_run1__1548.json",
+   "why": "TASKS #745 (W1164): the Huawei stack's ONU-G attribute 4 (Traffic management option) is RW in all 11 HGU stacks read (W1081 RegMe arrays, entry 4 access 3; personas.json huawei classes 256) - the Huawei-plant OLT's Set of it (= 0) is now answered 0 (the golden's 9: stock2's read-only record) and stored; the option the module runs stays the template's (OMCID-FIX(tm mode own): GEM port / queue provisioning unchanged), so no programming moves and the label asserts what the W1151 row of these sessions already asserts"
+  },
+  {
+   "rule": "TASKS #745 Huawei ONU-G battery backup refused",
+   "sessions": [
+    "2026-10-27_r660_micallan",
+    "2026-10-28_r660_micallan_stable"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     256
+    ],
+    "results": [
+     "09"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-10-28_r660_micallan_stable__0000.json",
+   "why": "TASKS #745 (W1164): the Huawei HGU's Set of ONU-G attribute 6 (Battery backup) = 1 is refused 9 while the OLT is not identified as a third party's (R020 OMCI_ME_OntSet @0x56924, fcn_56530 'Para error!': OMCI_PRO_IsThirdPartyOlt false and no battery on the board; every V3R016-V5R020 image; hw_issue119: a Huawei OLT's Set before its OLT-G Set answered 9) - these OLTs send it before their OLT-G Set (Micallan #109501 then OLT-G 'HWTC' #109503; thaad #3138 then #3140): answered 9 (the golden's 0: stock2 took it), nothing stored or driven (stock2's update hands the battery flag to no driver), so no programming moves"
+  },
+  {
+   "rule": "TASKS #745 Huawei ONU-G battery backup refused",
+   "sessions": [
+    "2026-11-05_r674_fs_thaad"
+   ],
+   "axes": [
+    "answers"
+   ],
+   "answers": {
+    "classes": [
+     256
+    ],
+    "results": [
+     "09"
+    ]
+   },
+   "label": "port_scoping/frame_walk/labels/2026-11-05_r674_fs_thaad__0060.json",
+   "why": "TASKS #745 (W1164): the Huawei HGU's Set of ONU-G attribute 6 (Battery backup) = 1 is refused 9 while the OLT is not identified as a third party's (R020 OMCI_ME_OntSet @0x56924, fcn_56530 'Para error!': OMCI_PRO_IsThirdPartyOlt false and no battery on the board; every V3R016-V5R020 image; hw_issue119: a Huawei OLT's Set before its OLT-G Set answered 9) - these OLTs send it before their OLT-G Set (Micallan #109501 then OLT-G 'HWTC' #109503; thaad #3138 then #3140): answered 9 (the golden's 0: stock2 took it), nothing stored or driven (stock2's update hands the battery flag to no driver), so no programming moves"
+  },
+  {
+   "rule": "W1171 G-010G-R as MecMgr (TASKS #748)",
+   "sessions": [
+    "2026-10-25_r660_sudo_a",
+    "2026-10-26_r660_sudo_b",
+    "2026-10-26_r660_sudo_c"
+   ],
+   "axes": [
+    "answers",
+    "upload_missing"
+   ],
+   "answers": {
+    "classes": [
+     2,
+     6,
+     131,
+     287,
+     349
+    ],
+    "results": [
+     "00",
+     "01",
+     "04",
+     "05",
+     "ff"
+    ]
+   },
+   "label": {
+    "_label": "TASKS #748 (W1171): the G-010G-R persona's MIB and answers move (its own template, the CIG answer rules); no programming changes — the queues, schedulers, T-CONTs and PPTP UNI the module runs on keep their lines — so the canon axes stay undeclared (any move there is UNEXPECTED) and the label asserts only what every one of these goldens' end states holds: no duplicate upstream path",
+    "no_findings": [
+     "DUP_UPSTREAM"
+    ]
+   },
+   "why": "TASKS #748 (W1171, CIG's MecMgr run offline on sudo's ISAM session, W1137's harness): under the G-010G-R persona (sudo's identity ALCL / G-010G-R) the MIB is the G-010G-R's own (persona/g010g_r.ini: cardholders / circuit packs at 0x0101 / 0x0180, ME 40, the nine ALU MEs, no 48 / 79 / 297 / 336 / 65529) — the upload's count and contents (class 2) change and the old instances (5 / 6 0xff01, 297, 336, 65529 ...) leave it (upload_missing); the OLT-G's blanks are zero bytes as the G-010G-R's (a Get of 131 before the OLT's Set); ONU-G / ONU2-G are the G-010G-R's values (battery backup 1, 8 schedulers, 32 GEM ports, QoS flexibility 2, scale 1, current connectivity mode 6); a Set of the old circuit pack 0xff01 is answered 5 as MecMgr answers an absent instance (absent_instance_5, was stored and answered 0), ME 287 and ME 349 4 (unknown_class_4: neither is in the G-010G-R's class set — was 0 / a faked probe); the MIB data sync no longer counts the stored Set; a MIB upload-next answer's first content byte is the class of the ME it carries (01, ff: the ALU classes), so those 'results' move with the MIB. sudo_cig is not named: its configuration names no G-010G-R identity (no persona device; the gate: SAME but the earlier rows). The instances the new MIB adds are not declarable (upload_extra): their answer goldens are re-pinned with pin-answers once every other axis is SAME (W1171's report)"
+  },
+  {
+   "rule": "W1187 owner delivery first (TASKS #717)",
+   "sessions": [
+    "2026-10-02_r604_tester2_pptp_2h",
+    "2026-10-15_daniil_run1",
+    "2026-10-23_r660_daniil_pptp"
+   ],
+   "axes": [
+    "canon.lan_ports",
+    "canon.ext_vlans"
+   ],
+   "label": {
+    "_label": "W1187 (OMCID-FIX(owner delivery first)): the tester's uvlan 2007 row is programmed FIRST in the router port's ext-VLAN pair (it replaced the OLT's untagged default, so it used to sit last); the sets' content is the same rules in another order, so the sets' canonical keys move (lan_ports names them by content). What the router gets does not move: the frame walk of the build reads exactly the golden's services (W1187 A/B) — untagged up to 2007 on GEM 540, 2007 down to the router untagged, and nothing else for 2007",
+    "up": [
+     {
+      "lan": 0,
+      "frame": "untagged",
+      "reaches": [
+       540
+      ],
+      "paths": 1,
+      "gem_frame": "2007"
+     }
+    ],
+    "down": [
+     {
+      "gem": 540,
+      "frame": "vid 2007",
+      "lan": 0,
+      "lan_frame": "untagged",
+      "only": true
+     }
+    ],
+    "no_findings": [
+     "DUP_UPSTREAM"
+    ]
+   },
+   "why": "TASKS #717 (W1187, port_scoping/a4_specs/W1187_owner_delivery_first_match.md): the owner's uvlan / tvlan rows are programmed first both ways and every other downstream rule keyed on the VLAN they own is left out, so the router receives that VLAN in the owner's form whatever the vendor's row order (kytech's ALCL line, 2026-11-09: tvlan 2132:2132 was reported in force while the OLT's priority-tag row's inverse took 2132 first). On these three PPTP lines (uvlan 2007 in the testers' recorded configuration) the only change is the ORDER of the rules in the router port's sets; their downstream / upstream outcome is the golden's (the label)"
   }
  ]
 }

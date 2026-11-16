@@ -287,7 +287,7 @@ def daniil(mode):
                      'the values of the model of tick 240; the reset/upload records, port numbers and companions synthesized'
                      % (mode.upper(), d),
             'template': 'data_1v_8q.ini' if veip else 'data_1g_8q_us1280_ds512.ini',
-            'mib': M.spec(), 'hidden': M.hidden, 'trace': trace_text(reset_prefix() + lines), 'ngd': {'resets': 1, 'spawns': 1},
+            'mib': M.spec(), 'hidden': M.hidden, 'trace': trace_text(reset_prefix() + lines), 'ngd': {'resets': 1},
             'model_me_count': model['me_count']}
 
 
@@ -315,7 +315,7 @@ def wacke():
                      'no consent: no values); vlan_injector\'s port 65534 and ME 171 from run-syslog (its record of the port is '
                      'gone with it, TASKS #672: the port reads `onu`); every attribute value synthesized',
             'template': 'data_1v_8q.ini', 'mib': M.spec(), 'hidden': M.hidden, 'trace': trace_text(lines),
-            'ngd': {'resets': 1, 'spawns': 1}}
+            'ngd': {'resets': 1}}
 
 
 def dangling():
@@ -337,7 +337,7 @@ def dangling():
         '#10 t=23s up ONU>OLT tci=0x0012 Create response class 268 (GEM port network CTP) inst 0x0003 result 0 (success)']
     return {'about': 'synthetic: pointers that name MEs which do not exist (and a filter without its bridge port)',
             'template': 'data_1g_8q_us1280_ds512.ini', 'mib': M.spec(), 'hidden': M.hidden, 'trace': trace_text(tr),
-            'ngd': {'resets': 1, 'spawns': 0}}
+            'ngd': {'resets': 1}}
 
 
 def tables():
@@ -383,7 +383,7 @@ def tables():
     return {'about': 'synthetic IPTV line: table attributes (ME 309 ACL rows, ME 171 rules, ME 49 MAC filter), an AVC, a refused '
                      'Create (instance exists) on a bridge port that exists, and a LOCAL ME 171 of the overlay (W986)',
             'template': 'data_1g_8q_us1280_ds512.ini', 'mib': M.spec(), 'hidden': M.hidden, 'trace': trace_text(tr),
-            'ngd': {'resets': 1, 'spawns': 0}, 'service_map': smap}
+            'ngd': {'resets': 1}, 'service_map': smap}
 
 
 CANARY = {'serial': 'CANARYSN', 'loid': 'CANARYLOID0123456789', 'lpwd': 'CANARYLPWD12', 'user': 'CANARYUSER', 'pass': 'CANARYPASS',
@@ -415,13 +415,13 @@ def secrets():
         '#10 t=8s up ONU>OLT tci=0x0032 Set response class 148 (Authentication security method) inst 0x0001 result 0 (success)']
     return {'about': 'synthetic: canary credentials and identity values in every class the recorder\'s rule names, and in OLT-G',
             'template': 'data_1g_8q_us1280_ds512.ini', 'mib': M.spec(), 'hidden': M.hidden, 'trace': trace_text(tr),
-            'canaries': CANARY, 'ngd': {'resets': 1, 'spawns': 0}}
+            'canaries': CANARY, 'ngd': {'resets': 1}}
 
 
 def real_stock2():
     return {'about': 'the CAPTURED stock2 MIB (bench spare, fibre-less, 2026-09-28), its own default template, an empty recording',
             'replay': 'real_stock2', 'template': 'stock2:data_1g_8q_us1280_ds512.ini',
-            'trace': HDR % (0, 0) + '\n', 'ngd': {'resets': 0, 'spawns': 0}}
+            'trace': HDR % (0, 0) + '\n', 'ngd': {'resets': 0}}
 
 
 OMCID_PID = 4242      # mib_test.py's omcid (its /proc/<pid>/cmdline): the document is read only for the running omcid's pid

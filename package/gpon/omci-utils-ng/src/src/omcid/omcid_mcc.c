@@ -177,9 +177,14 @@ u64 omci_mcc_now_ms(void) { return mcc.io.now_ms ? mcc.io.now_ms(mcc.io.user) : 
 static u32 g_mcc_chg;
 static struct omci_mcc_stats g_mcc_st;
 static void mcc_changed(void) { g_mcc_chg++; }
+/* TASKS #759 (ours, OUTPUT ONLY): the step the frame being processed has reached, read only when its processing fails
+ * (stats.failed_why) — a notjones report counted 4 failed reports and could not say where */
+static u8 g_mcc_step;
+#define MCC_STEP(s) (g_mcc_step = (u8)(s))
 u32 omci_mcc_change(void) { return g_mcc_chg; }
 const struct omci_mcc_stats *omci_mcc_stats(void) { return &g_mcc_st; }
 void omci_mcc_stats_reset(void) { memset(&g_mcc_st, 0, sizeof g_mcc_st); g_mcc_chg = 0; }
+void omci_mcc_own_frame(void) { g_mcc_st.own++; }   /* TASKS #750 (output only) */
 
 static bool ip_is_v6(const u8 *ip) { return ip[0] == 0xff; }               /* stock2 0x42eaa8 */
 static bool ip_is_any(const u8 *ip)
@@ -1460,8 +1465,10 @@ static int rec_process(struct omci_ctx *ctx, struct rec *r)
 		svid = r->flw.svid;
 	else
 		return MCC_ERR_GEN;
+	MCC_STEP(OMCI_MCC_STEP_SUBSCRIBER);
 	rc = omci_port_me_get(ctx, r->flw.port, r->version, &msc);
 	if (rc == MCC_NOT_FOUND) {
+		MCC_STEP(OMCI_MCC_STEP_BRIDGE);
 		rc = dev_fid_get(ctx, svid, &r->flw.id);
 		if (rc != 0)
 			return rc;
@@ -1471,6 +1478,7 @@ static int rec_process(struct omci_ctx *ctx, struct rec *r)
 		struct wlist w;
 		memset(&w, 0, sizeof w);
 		ml_init(&w.src_list);
+		MCC_STEP(OMCI_MCC_STEP_LIST);
 		rc = omci_flw_wlist(ctx, msc, r->flw.cvid, r->flw.svid, r->version, r->da, &w);
 		if (rc != 0) {
 			src_list_delete(&w.src_list);
@@ -1478,9 +1486,12 @@ static int rec_process(struct omci_ctx *ctx, struct rec *r)
 		}
 		if (mcc.vlan_mode == OMCI_MCC_VLAN_AWARE)
 			svid = w.vid == OMCID_MCC_VLAN_UNAWARE_SVID ? 0 : w.vid;
+		MCC_STEP(OMCI_MCC_STEP_BRIDGE);
 		rc = dev_fid_get(ctx, svid, &r->flw.id);
-		if (rc == 0)
+		if (rc == 0) {
+			MCC_STEP(OMCI_MCC_STEP_LIST);
 			rc = rec_restrict(ctx, &w, r);
+		}
 		src_list_delete(&w.src_list);
 		if (rc != 0)
 			return rc;
@@ -1490,11 +1501,15 @@ static int rec_process(struct omci_ctx *ctx, struct rec *r)
 		if (r->unauth && !omcid_iop_isset(ctx, 0x01u))
 			return 0;
 	}
+	MCC_STEP(OMCI_MCC_STEP_TABLE);
 	rc = omci_mc_addr_table_match(ctx, r->flw.port, r->version, r->da);
-	if (rc == MCC_NO_MATCH)
+	if (rc == MCC_NO_MATCH) {
+		g_mcc_st.outside_table++;   /* TASKS #759 (output only) */
 		return 0;
+	}
 	if (rc != 0 && rc != MCC_NO_TABLE)
 		return rc;
+	MCC_STEP(OMCI_MCC_STEP_MEMORY);
 	pt = &mcc.port[r->flw.port];
 	f = flw_find(&pt->flw_list, r->flw.id);
 	if (!f && !(f = flw_create(&pt->flw_list, r->flw.id, r->flw.port, r->flw.cvid, r->flw.svid)))
@@ -1511,6 +1526,7 @@ static int rec_process(struct omci_ctx *ctx, struct rec *r)
 		c->smode = r->smode;
 	g->report_ms = omci_mcc_now_ms();   /* W1150 (output only) */
 	mcc_changed();
+	MCC_STEP(OMCI_MCC_STEP_FORWARD);
 	rc = clt_refresh(&r->src_list, &g->clt_list, c);
 	if (rc != 0)
 		return rc;
@@ -1721,9 +1737,19 @@ static void p_ca(u8 *out)   /* stock2 mcc_pkt_rec_ca_get @0x43104c: the IP sourc
 /* stock2 mcc_pkt_vlan_get @0x430994: the outer tag's TCI (no tag -> 0) */
 static u16 p_svid(void) { return pk.tags ? (u16)(get_be16(pk.eth + 14) & 0xfffu) : 0u; }
 static u8 p_port(void) { return (u8)(pk.d[1] >> 6); }   /* stock2 @0x43096c: header byte 1 bits 7..6 */
+static struct { bool on; u8 port; u16 from, to; } tv_cvid;   /* TASKS #740: omci_mcc_tv_cvid_set */
+void omci_mcc_tv_cvid_set(bool on, u8 port, u16 from, u16 to)
+{
+	tv_cvid.on = on;
+	tv_cvid.port = port;
+	tv_cvid.from = from;
+	tv_cvid.to = to;
+}
 static u16 p_cvid(void)   /* stock2 @0x430974: header byte 4 bit 7 = valid, 12-bit VID in bytes 4..5; else 4096 */
 {
-	return (pk.d[4] & 0x80u) ? (u16)((pk.d[4] & 15u) << 8 | pk.d[5]) : 4096u;
+	u16 v = (pk.d[4] & 0x80u) ? (u16)((pk.d[4] & 15u) << 8 | pk.d[5]) : 4096u;
+	/* OMCID-FIX(tv choice) (TASKS #740): the owner's TV tag back to the one the OLT's service package rows name */
+	return tv_cvid.on && v == tv_cvid.from && p_port() == tv_cvid.port ? tv_cvid.to : v;
 }
 
 /* ops +40 MRT in ms (IGMP @0x43199c / MLD @0x431d90). OMCID-FIX(mld mrc mant) — a stock2 defect NOT copied: the exponential
@@ -1780,7 +1806,10 @@ static u32 p_gmi(void)
  * OMCID-FIX(igmp payload len) — a stock2 defect NOT copied: the IGMP length is IP total length - IHL (not IHL x 4), so the
  *   record walk accepts records running up to 15-18 bytes past the message; and neither length is held to the bytes received
  *   (stock reads its 2048-B buffer). Ours: total length - IHL x 4 (IGMP) / the ICMPv6 length (MLD), both capped at what
- *   arrived. */
+ *   arrived.
+ * TASKS #750 (ours, output only): each refusal returns ITS reason (PK_BAD(enum omci_mcc_bad), never 0) for the frame counts
+ * (omci_mcc_stats why[]); every refusal is stock2's single "packet receive failed" drop as before. */
+#define PK_BAD(why) ((int)(why) + 1)
 static int pkt_parse(const u8 *frame, u32 len)
 {
 	const u8 *l3, *end;
@@ -1792,19 +1821,19 @@ static int pkt_parse(const u8 *frame, u32 len)
 	pk.len = len;
 	end = pk.d + len;
 	if ((pk.d[3] & 31u) != OMCID_MCC_EXC_INDEX)
-		return MCC_ERR_GEN;                      /* "MCC got unexpected exception with idx=%u" */
+		return PK_BAD(OMCI_MCC_BAD_EXCEPTION);   /* "MCC got unexpected exception with idx=%u" */
 	hl = (pk.d[3] & 0x20u) ? 8u : 4u;
 	pk.eth = pk.d + hl;
 	et_off = pk.d[7];
 	if (et_off != 12 && et_off != 16 && et_off != 20 && et_off != 24)
-		return MCC_ERR_GEN;                      /* "got unsupported tagging with ethtype offset %hhu" */
+		return PK_BAD(OMCI_MCC_BAD_TAGGING);     /* "got unsupported tagging with ethtype offset %hhu" */
 	pk.tags = (et_off - 12u) / 4u;
 	et = get_be16(pk.eth + et_off);
 	l3 = pk.eth + et_off + 2;
 	if (et == 0x8864) {                          /* PPPoE session: IPv4 (0x21) / IPv6 (0x57) only */
 		u32 proto = get_be16(l3 + 6);
 		if (proto != 0x21 && proto != 0x57)
-			return MCC_ERR_GEN;
+			return PK_BAD(OMCI_MCC_BAD_TAGGING);
 		l3 += 8;
 	}
 	if ((l3[0] & 0xf0u) == 0x40) {
@@ -1816,11 +1845,11 @@ static int pkt_parse(const u8 *frame, u32 len)
 		while (sum >> 16)
 			sum = (sum & 0xffffu) + (sum >> 16);
 		if (sum != 0xffffu)
-			return MCC_ERR_GEN;                  /* "IPv4 wrong checksum, packet will be dropped" */
+			return PK_BAD(OMCI_MCC_BAD_CHECKSUM);    /* "IPv4 wrong checksum, packet will be dropped" */
 		if (pk.ip4[9] != 2)
-			return MCC_ERR_GEN;                  /* "unsupported IP proto %u" */
+			return PK_BAD(OMCI_MCC_BAD_NOT_IGMP);    /* "unsupported IP proto %u" */
 		if (l3 + ihl4 >= end)
-			return MCC_ERR_GEN;                  /* OMCID-FIX(igmp payload len): an IGMP header past the frame */
+			return PK_BAD(OMCI_MCC_BAD_SHORT);       /* OMCID-FIX(igmp payload len): an IGMP header past the frame */
 		pk.igmp = l3 + ihl4;
 		tot = get_be16(pk.ip4 + 2);
 		pk.plen = tot > ihl4 ? tot - ihl4 : 0;   /* OMCID-FIX(igmp payload len) */
@@ -1835,7 +1864,7 @@ static int pkt_parse(const u8 *frame, u32 len)
 		if (nh == 0) {                           /* hop-by-hop: a router alert 0 (MLD) points at the next header */
 			u32 xl = ((u32)pk.d[off + 1] + 1u) * 8u;   /* OMCID-FIX(mld ext header step): RFC 8200 length, no (u8) wrap */
 			if (off + xl > len)
-				return MCC_ERR_GEN;              /* the header runs past the frame */
+				return PK_BAD(OMCI_MCC_BAD_SHORT);   /* the header runs past the frame */
 			plen -= xl;
 			if (get_be32(pk.d + off + 2) == 0x05020000u) {
 				mo = off + xl;
@@ -1848,7 +1877,7 @@ static int pkt_parse(const u8 *frame, u32 len)
 			if (nh == 43 || nh == 60) {
 				u32 xl = ((u32)pk.d[off + 1] + 1u) * 8u;   /* OMCID-FIX(mld ext header step): never 0, so the walk advances */
 				if (off + xl > len)
-					return MCC_ERR_GEN;          /* the header runs past the frame */
+					return PK_BAD(OMCI_MCC_BAD_SHORT);   /* the header runs past the frame */
 				nh = pk.d[off];
 				plen -= xl;
 				off += xl;
@@ -1860,20 +1889,23 @@ static int pkt_parse(const u8 *frame, u32 len)
 		}
 		if (mo) {
 			if (mo >= len)
-				return MCC_ERR_GEN;              /* OMCID-FIX(igmp payload len): an MLD header past the frame */
+				return PK_BAD(OMCI_MCC_BAD_SHORT);   /* OMCID-FIX(igmp payload len): an MLD header past the frame */
 			pk.mld = pk.d + mo;
 			pk.plen = plen > len - mo ? len - mo : plen;   /* OMCID-FIX(igmp payload len) — the MLD half */
 		}
 	} else {
-		return MCC_ERR_GEN;                      /* "unsupported IP version %u" */
+		return PK_BAD(OMCI_MCC_BAD_NOT_IGMP);    /* "unsupported IP version %u" */
 	}
 	if (!pk.igmp && !pk.mld)
-		return MCC_ERR_GEN;                      /* "IGMP or MLD packet not found" */
+		return PK_BAD(OMCI_MCC_BAD_NOT_IGMP);    /* "IGMP or MLD packet not found" */
 	pk.type = p_type();
-	if (pk.type < 0)
-		return MCC_ERR_GEN;                      /* "packet info update failed" */
+	if (pk.type < 0) {
+		g_mcc_st.has_last_type = true;           /* TASKS #750 (output only) */
+		g_mcc_st.last_type = msg()[0];
+		return PK_BAD(OMCI_MCC_BAD_TYPE);        /* "packet info update failed" */
+	}
 	if (!p_accept())
-		return MCC_ERR_GEN;                      /* "packet is not supported and will be dropped" */
+		return PK_BAD(OMCI_MCC_BAD_DIRECTION);   /* "packet is not supported and will be dropped" */
 	return 0;
 }
 
@@ -2024,14 +2056,17 @@ static int rep_process(struct omci_ctx *ctx)
 	if (!e) {
 		u8 type;
 		u32 rate;
+		MCC_STEP(OMCI_MCC_STEP_SUBSCRIBER);
 		rc = omci_rl_get(ctx, p_port(), &type, &rate);
 		if (rc != 0)
 			return rc;
 		if (type != RL_NA) {
 			pt->rl_type = type;
 			e = omcid_pool_take(&rl_pool, NULL);   /* W874: the static part, then a chunk under the floor */
-			if (!e)
+			if (!e) {
+				MCC_STEP(OMCI_MCC_STEP_MEMORY);
 				return MCC_ERR_MEM;   /* stock2: "Memory allocation error for 'rl'" -4 */
+			}
 			memset(e, 0, sizeof *e);
 			e->used = true;
 			e->cvid = type == RL_PORT ? 0xffffu : cvid;
@@ -2074,8 +2109,10 @@ static int rep_process(struct omci_ctx *ctx)
 		pk.drop = true;
 	if (pk.drop)
 		pk.why = PK_WHY_REFUSED;   /* W1150 (output only) */
-	if (!pk.drop)
+	if (!pk.drop) {
+		MCC_STEP(OMCI_MCC_STEP_FORWARD);
 		return fwd_dest_update(ctx);
+	}
 	return 0;
 }
 
@@ -2084,21 +2121,26 @@ int omci_mcc_rx(struct omci_ctx *ctx, const u8 *frame, u32 len)
 	int rc;
 	if (!mcc.inited || !frame)
 		return 0;
-	if (pkt_parse(frame, len) != 0) {
+	if ((rc = pkt_parse(frame, len)) != 0) {
 		g_mcc_st.malformed++;                     /* W1150 (output only) */
+		if (rc > 0 && rc <= (int)OMCI_MCC_BAD_N)
+			g_mcc_st.why[rc - 1]++;           /* TASKS #750 (output only): by its reason */
 		return 0;                                 /* "packet receive failed": not re-injected */
 	}
 	if ((1u << pk.type) & 476u) {
 		g_mcc_st.reports++;
+		MCC_STEP(OMCI_MCC_STEP_SUBSCRIBER);
 		rc = rep_process(ctx);
 	} else if ((1u << pk.type) & 33u) {
 		g_mcc_st.queries++;
+		MCC_STEP(OMCI_MCC_STEP_QUERY);
 		rc = qry_process(ctx);
 	} else {
 		pk.drop = true; rc = 0;                   /* IGMPv1: "drop as deprecated" (blocked by validate already) */
 	}
 	if (rc != 0) {
 		g_mcc_st.failed++;
+		g_mcc_st.failed_why[g_mcc_step < OMCI_MCC_STEP_N ? g_mcc_step : OMCI_MCC_STEP_SUBSCRIBER]++;   /* TASKS #759 */
 		return 0;                                 /* "packet process failed": not re-injected */
 	}
 	if (pk.drop) {
@@ -2158,66 +2200,113 @@ s64 omci_mcc_next_due_ms(void)
 	return best;
 }
 
-u32 omci_mcc_port_groups(u8 port)
+/* W1150 (ours, output only): one group as a reader sees it — see omcid_mcc.h */
+static void group_info(u8 p, const struct flw *f, const struct grp *g, struct omci_mcc_group_info *o)
 {
-	u32 n = 0;
-	if (port >= OMCID_MCC_PORTS)
-		return 0;
-	for (struct ml *fl = mcc.port[port].flw_list.head.next; fl != &mcc.port[port].flw_list.head; fl = fl->next)
-		n += ML_ENTRY(fl, struct flw, le)->grp_list.num;
-	return n;
+	memset(o, 0, sizeof *o);
+	o->port = p;
+	o->fid = f->id;
+	o->cvid = f->cvid;
+	o->svid = g->svid;
+	o->v6 = ip_is_v6(g->da);
+	o->is_static = g->is_static;
+	o->exclude = g->fmode == FM_EXCLUDE;
+	memcpy(o->da, g->da, IP_LEN);
+	for (const struct ml *sl = g->src_link.head.next; sl != &g->src_link.head; sl = sl->next) {
+		const struct src *e = ML_ENTRY(sl, struct src, grp_le);
+		if (e->ibw > o->ibw)
+			o->ibw = e->ibw;
+		if (ip_is_any(e->sa))
+			continue;   /* (*any*: an EXCLUDE {} group's — no source to name) */
+		if (o->nsrc < OMCI_MCC_INFO_SRC)
+			memcpy(o->src[o->nsrc], e->sa, IP_LEN);
+		o->nsrc++;
+	}
+	for (const struct ml *cl = g->clt_list.head.next; cl != &g->clt_list.head; cl = cl->next) {
+		const struct clt *c = ML_ENTRY(cl, struct clt, le);
+		for (const struct ml *sl = c->src_list.head.next; sl != &c->src_list.head; sl = sl->next) {
+			const struct src *e = ML_ENTRY(sl, struct src, src_le);
+			if (e->ibw > o->ibw)
+				o->ibw = e->ibw;   /* (the ring's imputed bandwidth: ME 311's own source of it) */
+		}
+		if (o->nclt < OMCI_MCC_INFO_CLT)
+			memcpy(o->clt[o->nclt], c->ca, IP_LEN);
+		o->nclt++;
+	}
+	o->joined_ms = g->joined_ms;
+	o->report_ms = g->report_ms;
+	o->age_armed = g->age_armed;
+	o->age_due_ms = g->age_due;
 }
 
-/* W1150 (ours, output only): every group the core holds, port by port, flow by flow, in list order — see omcid_mcc.h */
-u32 omci_mcc_groups(struct omci_mcc_group_info *out, u32 cap)
+/* TASKS #750 (output only): every group, port by port, flow by flow, in list order, to fn — see omcid_mcc.h */
+u32 omci_mcc_groups_each(void (*fn)(const struct omci_mcc_group_info *g, void *user), void *user)
 {
+	struct omci_mcc_group_info o;
 	u32 n = 0;
 	for (u8 p = 0; p < OMCID_MCC_PORTS; p++)
-		for (struct ml *fl = mcc.port[p].flw_list.head.next; fl != &mcc.port[p].flw_list.head; fl = fl->next) {
+		for (const struct ml *fl = mcc.port[p].flw_list.head.next; fl != &mcc.port[p].flw_list.head; fl = fl->next) {
 			const struct flw *f = ML_ENTRY(fl, struct flw, le);
-			for (struct ml *gl = f->grp_list.head.next; gl != &f->grp_list.head; gl = gl->next) {
-				const struct grp *g = ML_ENTRY(gl, struct grp, le);
-				struct omci_mcc_group_info *o = out && n < cap ? &out[n] : NULL;
+			for (const struct ml *gl = f->grp_list.head.next; gl != &f->grp_list.head; gl = gl->next) {
 				n++;
-				if (!o)
+				if (!fn)
 					continue;
-				memset(o, 0, sizeof *o);
-				o->port = p;
-				o->fid = f->id;
-				o->cvid = f->cvid;
-				o->svid = g->svid;
-				o->v6 = ip_is_v6(g->da);
-				o->is_static = g->is_static;
-				o->exclude = g->fmode == FM_EXCLUDE;
-				memcpy(o->da, g->da, IP_LEN);
-				for (struct ml *sl = g->src_link.head.next; sl != &g->src_link.head; sl = sl->next) {
-					const struct src *e = ML_ENTRY(sl, struct src, grp_le);
-					if (e->ibw > o->ibw)
-						o->ibw = e->ibw;
-					if (ip_is_any(e->sa))
-						continue;   /* (*any*: an EXCLUDE {} group's — no source to name) */
-					if (o->nsrc < OMCI_MCC_INFO_SRC)
-						memcpy(o->src[o->nsrc], e->sa, IP_LEN);
-					o->nsrc++;
-				}
-				for (struct ml *cl = g->clt_list.head.next; cl != &g->clt_list.head; cl = cl->next) {
-					const struct clt *c = ML_ENTRY(cl, struct clt, le);
-					for (const struct ml *sl = c->src_list.head.next; sl != &c->src_list.head; sl = sl->next) {
-						const struct src *e = ML_ENTRY(sl, struct src, src_le);
-						if (e->ibw > o->ibw)
-							o->ibw = e->ibw;   /* (the ring's imputed bandwidth: ME 311's own source of it) */
-					}
-					if (o->nclt < OMCI_MCC_INFO_CLT)
-						memcpy(o->clt[o->nclt], c->ca, IP_LEN);
-					o->nclt++;
-				}
-				o->joined_ms = g->joined_ms;
-				o->report_ms = g->report_ms;
-				o->age_armed = g->age_armed;
-				o->age_due_ms = g->age_due;
+				group_info(p, f, ML_ENTRY(gl, struct grp, le), &o);
+				fn(&o, user);
 			}
 		}
 	return n;
+}
+
+/* W1150 (ours, output only): the first `cap` groups into out — see omcid_mcc.h */
+struct groups_cap { struct omci_mcc_group_info *out; u32 cap, n; };
+static void groups_copy(const struct omci_mcc_group_info *g, void *user)
+{
+	struct groups_cap *c = user;
+	if (c->n < c->cap)
+		c->out[c->n] = *g;
+	c->n++;
+}
+u32 omci_mcc_groups(struct omci_mcc_group_info *out, u32 cap)
+{
+	struct groups_cap c = { out, out ? cap : 0u, 0 };
+	return omci_mcc_groups_each(c.cap ? groups_copy : NULL, &c);
+}
+
+/* TASKS #750 (ours, output only): profile prof's access-control rows — dynamic and static — against group da, with the core's
+ * own row matchers (the ones omci_policy_wlist walks; the source a row names is not this question) — see omcid_mcc.h */
+int omci_mcc_acl_covers(const struct me *prof, const u8 da[16])
+{
+	bool v6 = ip_is_v6(da), rows = false;
+	u8 sa[IP_LEN];
+	if (!prof)
+		return -1;
+	if (prof->class_id == 309) {
+		const struct omci_mop_inst *in = omci_mcast_mop(prof->instance);
+		for (u32 l = 0; in && l < 2; l++) {
+			const struct omci_mop_node *nodes = l ? in->s : in->d;
+			u32 nn = l ? in->ns : in->nd;
+			for (u32 i = 0; i < nn; i++) {
+				if (!nodes[i].have[0])
+					continue;   /* (no part 0: no range — the matchers match nothing on it) */
+				rows = true;
+				if (v6 ? match_309_v6(&nodes[i], da, sa) : match_309_v4(&nodes[i], da, sa))
+					return 1;
+			}
+		}
+	} else if (prof->class_id == 65531) {
+		const struct omci_emop_inst *in = omci_mcast_emop(prof->instance);
+		for (u32 l = 0; in && l < 2; l++) {
+			const struct omci_emop_node *nodes = l ? in->s : in->d;
+			u32 nn = l ? in->ns : in->nd;
+			for (u32 i = 0; i < nn; i++) {
+				rows = true;
+				if (v6 ? match_65531_v6(&nodes[i], da, sa) : match_65531_v4(&nodes[i], da, sa))
+					return 1;
+			}
+		}
+	}
+	return rows ? 0 : -1;
 }
 
 /* ====================================================================================== the public API ===== */

@@ -34,7 +34,8 @@
  *   error   committed_invalid   the committed slot is not marked valid
  *   error   committed_bad:S     the committed slot S fails the slot checker
  *   caution committed_stock     the committed slot holds the stock firmware (this image's settings are not there)
- *   error   mks_format          max_kernel_size is not 1-8 hex digits (U-Boot's `sf read` size, with or without 0x)
+ *   error   mks_format          max_kernel_size is not a number U-Boot reads as itself (cu_uboot_hex below: hex, an optional
+ *                               lowercase 0x — both forms are in the field, W1186)
  *   error   mks_small:S         max_kernel_size < slot S's uImage (64 + ih_size): U-Boot reads a truncated kernel
  *   error   mks_big:S           max_kernel_size > slot S's partition length
  *   error   mks_vpe1            ram_addr + max_kernel_size > 0x83F00000 (the read would overwrite VPE1's memory)
@@ -63,8 +64,8 @@
  *   caution console_unused      asc0 set and not "0" (serial pins not the UART) but a console= token
  *   (console_off and no_recovery, the console= token missing, went 2026-11-11: the kernel appends console=ttyLTQ0,115200
  *   itself, target/linux/lantiq/falcon/config-6.18 CONFIG_CMDLINE, as the 19.07 firmware's did)
- *   caution override_mib        env mib_file set and different from UCI gpon.onu.mib_file (omcid.sh: the env wins)
- *   caution override_iop        env omci_iop_mask set and different from UCI gpon.onu.omci_iop_mask (the env wins)
+ *   info    unused_variable:N   (W1189 §2 G5) N = mib_file or omci_iop_mask is set: this firmware does not read it (the options
+ *                               gpon.onu.mib_file / omci_iop_mask are their one home); the page offers to remove it (DEL_NAMES)
  *   danger  emergency_stop      ploam_emergency_stop_state set and not "0" (the ONU goes to O7 and stays off the PON)
  *   caution copies_differ       the two env copies hold different data (normal after any write: the older copy keeps
  *                               the previous values)
@@ -158,11 +159,20 @@ struct cu_findings { u32 n; struct cu_finding f[CU_MAXF]; };
 struct cu_facts {
 	struct cu_slotfact slot[2];
 	int identical;                             /* the two env copies' data: 1 same · 0 differ · -1 unknown */
-	const char *luci_mib, *luci_iop;           /* UCI gpon.onu.mib_file / omci_iop_mask (NULL = unset) */
 };
 void cu_validate(const struct cu_env *old, const struct cu_env *nw, const struct cu_facts *f, struct cu_findings *out);
 u32 cu_errors(const struct cu_findings *fs);
 const char *cu_level_name(u8 level);          /* "info" "caution" "danger" "error" */
+/* W1186: a hex argument as U-Boot 2011.12-lantiq-gpon-1.2.24 reads it. max_kernel_size and ram_addr are the `sf read` size and
+ * address (kernelN_from_sf); do_spi_flash_read_write parses each with simple_strtoul(arg, &end, 16) and refuses the command
+ * unless the word is non-empty and *end == 0 (DATA: github.com/minhng99/u-boot_lantiq_falcon common/cmd_sf.c:199-207,
+ * lib/vsprintf.c:40-65; the units' own U-Boot binary, device_backup/mtd0_uboot.bin, has simple_strtoul at file offset
+ * 0x1d4bc and compares cp[1] with 0x78 alone — no case folding). So:
+ *   an optional "0x" — lowercase x, and only when a hex digit follows (else the 'x' ends the number: refused) — then hex
+ *   digits of either case to the end of the word. "0X…", "0x", "x…", a space or any other byte: U-Boot refuses `sf read`.
+ *   Leading zeros read as zeros. A value above 0xFFFFFFFF: U-Boot's 32-bit unsigned long wraps and it reads ANOTHER number —
+ *   refused here. -> 0 and *v, else -1. Mirror: gpon_uboot.js parseHex; vectors: uboot_vectors.json "uboot_hex". */
+int cu_uboot_hex(const char *s, u32 *v);
 
 /* ---- the write path's rules (config_onu uboot_set / uboot_undo) ---- */
 /* 1 = may be set, 2 = may only be deleted (restoring its old value is allowed in undo mode), 3 = set or deleted

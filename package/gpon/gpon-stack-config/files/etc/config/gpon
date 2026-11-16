@@ -44,16 +44,17 @@ config gpon 'onu'
 	# 🔴 #CLONE-DELTA(user: D17 identity truthfulness) TASKS #462 — USER DECISION 2026-09-25: "the user configures
 	# something and the system send something else and the user doesn't even know" / "we keep sending the values we
 	# have been sending and make that the default on the luci page". vendor_id / equipment_id ARE what the OLT receives:
-	# config_onu writes them into the emulated EEPROM (omcid reads them there when it starts); lib_hook.so writes
-	# ont_version into omcid's answers and (with mod_omcid '1') omcid_version into ME 7; "\0" = a zero byte, "\xHH" = any byte.
+	# config_onu writes them into the emulated EEPROM; omcid presents them, ont_version and omcid_version (ME 7) from these
+	# options (W1189: a typed software version always applies); "\0" = a zero byte, "\xHH" = any byte.
 	# #CLONE-DELTA(user, confirmed 2026-10-06; TASKS #559; DEVIATIONS §G "identity anchor, no fresh default"): the config
 	# ships with NO identity at all — like the GPON serial. The earlier r617 fresh-flash default (vendor_id HWTC /
-	# equipment_id HG8240H5 / ont_version 168D.A / omcid_version V5R020C10S202 / mod_omcid 1) was a REGRESSION: on a fresh
+	# equipment_id HG8240H5 / ont_version 168D.A / omcid_version V5R020C10S202 and its old switch) was a REGRESSION: on a fresh
 	# flash config_onu id_apply() wrote HG8240H5 into the EEPROM and lib_hook sent the trio, and MEO's OLT deactivated the
 	# ONU ~87 min later (r611/r616, which shipped NO default and let omcid present its own identity, held for a day+).
 	# THE ANCHOR is the U-Boot env / stored EEPROM, synced BOTH ways by config_onu (cmd_init copies env -> this config at
 	# boot so a fresh flash is never blank; a LuCI change writes the env back: vendor/equipment via the EEPROM, ont/omcid
-	# via nOntVersion / nOmcidVersion). With these unset and the env empty, omcid presents its OWN built-in identity.
+	# via nOntVersion / nOmcidVersion). With these unset and the env empty, omcid presents the ONT model's own values
+	# (W1189 R3: the device gpon.onu.persona names or matches), else its OWN built-in identity.
 	# ⛔ Do NOT re-add an HG8240H5 (or any) identity default here.
 	# 🔴 #CLONE-DELTA(user: lan-link-mode) #369 / DEVIATIONS §G — USER DECISION 2026-09-09:
 	# "make it so it defaults to lan enabled regardless of fiber status". The VENDOR's own key and
@@ -70,10 +71,12 @@ config gpon 'onu'
 	option lan_watchdog '0'
 	# #CLONE-DELTA(user: lan policer option) TASKS #567 / DEVIATIONS §G: 1 = police the LAN port's path to the CPU at lan_policer_cir / lan_policer_cbs (absent: omcid's 8000000 / 240000; config_onu's knob phase); default 0 = not policed (user, 2026-10-07).
 	option lan_policer '0'
-	# #CLONE-DELTA(veip_layout) TASKS #517 / DEVIATIONS §G (ours, 2026-10-01): with uni_type 'veip' and no mib_file, omcid (it
+	# #CLONE-DELTA(veip_layout) TASKS #517 / DEVIATIONS §G (ours, 2026-10-01): with uni_type 'veip', no mib_file and an ONT
+	# model without a MIB template of its own (W1189 R4: the model's template decides the shape), omcid (it
 	# reads this file itself since TASKS #619) builds data_1v_8q.ini as shipped (VEIP 0x0101) unless `option veip_layout 'prx126'`: the 8311 / PRX126 shape
 	# (VEIP + its hidden PPTP 0x0e01, VEIP cardholder / circuit pack 0x010e, queues related to 0x0e01, TCP/UDP pointer
-	# 0xffff; pon_slot, when set, gives the slot instead of 14). Absent = 'stock'. LuCI: ONU Configuration → VLAN → VEIP Layout.
+	# 0xffff; pon_slot, when set, gives the slot instead of 14). Absent = 'stock'.
+	# LuCI: ONU Configuration → What the OLT sees → Changes to the profile → VEIP Layout (Expert).
 	# #CLONE-DELTA(olt_fw_download) TASKS #622 / DEVIATIONS §G (DECISIONS D36, user 2026-10-15): what omcid does with a software
 	# image the OLT pushes (ME 7). 'pretend' (absent = the same): the download runs, the image is kept in RAM for you
 	# (/tmp/olt_fw/olt_image.bin while memory allows) and NEVER installed; after the OLT's Activate, ME 7 reports that image

@@ -227,6 +227,9 @@ int omci_api_mac_bridge_port_total_get(struct omci_ctx *ctx, u16 me_id, u64 *in_
  * both 64-bit since the driver loaded and never cleared by the read (omcid_api_pm.c). 0, or < 0 */
 int omci_api_gem_rx_total_get(struct omci_ctx *ctx, u32 gpix, u64 *frames, u64 *bytes);
 int omci_api_lan_tx_mc_total_get(struct omci_ctx *ctx, u32 lan, u64 *mc);
+/* W1180 (TASKS #754): a GEM port's frame totals both ways (received from the OLT, sent to it) — the same 64-bit totals since the
+ * driver loaded, never cleared by the read. 0, or < 0 */
+int omci_api_gem_frames_total_get(struct omci_ctx *ctx, u32 gpix, u64 *rx_frames, u64 *tx_frames);
 int omci_api_mac_bridge_port_eth_pmhd_mtu_exceeded_discard_cnt_get(struct omci_ctx *ctx, u16 pptp_me_id, bool curr,
 								    bool reset, u64 *cnt);
 /* the GEM port PMHDs take the GEM port index (gpix) the me layer resolved with omci_pm_gemctp_gpix (the CTP map, stock2's

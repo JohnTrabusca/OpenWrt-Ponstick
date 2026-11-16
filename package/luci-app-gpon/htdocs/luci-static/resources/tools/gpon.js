@@ -23,6 +23,11 @@
  * "presentation helpers" block near the end of this file).
  *
  * Simple / Expert mode (TASKS #518): isExpert · loadMode · modeSwitch · expertNote — the "mode" block after switchCtl.
+ *
+ * Controls (W1225 §4.1, W1229): chip · evidenceChips · foldText · dialog (THE way to open a dialog) · searchList · pickButton;
+ * trials and live lines (W1234): trialOf · trialBar · callAgentConfirm / callAgentRevert · announce · undoLine · latest; the
+ * route strip (W1227): personaShort · lineStages · route · openTab · onTab · followUntil — their blocks before saveFile.
+ * The row grammar of the identity's rows both ways (W1234): rowParse · rowFormat · rowWords — in KEYS-PURE, beside the validator.
  */
 
 const callStatus   = rpc.declare({ object: 'luci.gpon', method: 'status' });
@@ -46,6 +51,18 @@ const callLoggerPack = rpc.declare({ object: 'luci.gpon', method: 'logger_pack' 
 const callApplyCaps = rpc.declare({ object: 'luci.gpon', method: 'apply_caps' });
 const callKeyForms = rpc.declare({ object: 'luci.gpon', method: 'key_forms' });   /* W1025: vKey below */
 const callOmcidState = rpc.declare({ object: 'luci.gpon', method: 'omcid_state' });
+/* W1189 (TASKS #734, §1.8): the ONT identity — what the OLT sees (omcid.json persona, version 2), the library's picker list, and
+ * the four actions (export, the import's plan and trial, remove; D39: buttons, never a Save). A param left undefined is not sent
+ * (rpcd refuses a JSON null: gate 2kk) */
+const callProfileGet = rpc.declare({ object: 'luci.gpon', method: 'profile_get' });
+const callProfileLibrary = rpc.declare({ object: 'luci.gpon', method: 'profile_library' });
+const callProfileExport = rpc.declare({ object: 'luci.gpon', method: 'profile_export', params: [ 'operator', 'country' ] });
+const callProfileImportPlan = rpc.declare({ object: 'luci.gpon', method: 'profile_import_plan', params: [ 'text' ] });
+const callProfileImportTry = rpc.declare({ object: 'luci.gpon', method: 'profile_import_try', params: [ 'text', 'labels' ], nobatch: true });
+const callProfileRemove = rpc.declare({ object: 'luci.gpon', method: 'profile_remove', params: [ 'name' ], nobatch: true });
+/* W1206 §1.1: the agent API's page answer (omci-utils-ng's rpcd omci.agent; ACL luci-app-gpon read) — ONU Configuration reads its
+ * `open` experiment: an imported profile on trial says so. Both arguments left undefined (rpcd's defaults) */
+const callAgentPage = rpc.declare({ object: 'omci.agent', method: 'page', params: [ 'address', 'last' ] });
 const callOmcidRestart = rpc.declare({ object: 'luci.gpon', method: 'omcid_restart', params: [ 'confirm' ] });
 const callReboot = rpc.declare({ object: 'luci.gpon', method: 'reboot', params: [ 'confirm', 'reason' ] });
 const callUiModeSet = rpc.declare({ object: 'luci.gpon', method: 'ui_mode_set', params: [ 'expert' ], nobatch: true });
@@ -67,9 +84,7 @@ function injectStyle() {
 			'color:#fff; background:#6e6e6e }',
 		'.gpon-badge.ok { background:#2e7d32 } .gpon-badge.warn { background:#b45309 } ' +
 			'.gpon-badge.err { background:#c62828 }',
-		'.gpon-secret { white-space:pre-wrap; word-break:break-all }',
-		/* bootstrap greys every li (--text-color-medium, 3.95:1 on white): a list of steps is body text */
-		'.gpon-list li { color:inherit }'
+		'.gpon-secret { white-space:pre-wrap; word-break:break-all }'
 	], ppt.adapt))
 		return;
 
@@ -672,6 +687,157 @@ function kA0(sub, len, v) {
 	return null;
 }
 
+/* W1189 (TASKS #734) — THE row grammar of the owner's identity changes, omci-utils-ng src/common/omng_prof_rows.c
+ * omng_prow_parse, step for step. The quirk / action / fact words come from the option's form (gk_form_spec: prow:KIND:MAX:WORDS,
+ * '|' separated — the C tables themselves); the access and scope words are the grammar's own, as in the C. */
+const K_ACCESS = [ 'r', 'rw', 'absent', 'present' ], K_SCOPE = [ 'device', 'stack' ];
+const K_ROW_KINDS = [ 'quirk', 'answer', 'attr', 'class', 'fact' ];
+/* W1208: the actions an answer row may key on an attribute MASK (omng_prof_rows.c omng_prow_action_masked) */
+const K_MASKED = [ 'set', 'get', 'get_next', 'get_current_data', 'set_table' ];
+
+/* omng_prof_rows.c number(): 1..maxdig decimal digits at s[i], no further digit, at most max -> { v, i (past them) } or null */
+function kRowNum(s, i, maxdig, max) {
+	let v = 0, n = 0;
+	while (i < s.length && s.charAt(i) >= '0' && s.charAt(i) <= '9' && n < maxdig) {
+		v = v * 10 + (s.charCodeAt(i) - 48);
+		i++;
+		n++;
+	}
+	if (!n || (i < s.length && s.charAt(i) >= '0' && s.charAt(i) <= '9') || v > max)
+		return null;
+	return { v: v, i: i };
+}
+
+/* W1234 — THE row grammar BOTH WAYS, omng_prof_rows.c step for step (one parser: the validator below, the ONT Profile page's
+ * block editors and the Connection page's ledger links all read a row through it):
+ *   rowParse(kind, text, words) -> the parts, or null where omng_prow_parse refuses the text:
+ *     quirk  { kind, on, word }                          +WORD | -WORD
+ *     answer { kind, cls, action, inst, mask, result }   CLASS.ACTION[.INSTANCE][/MASK]=RESULT (inst null = every instance,
+ *                                                        mask 0 = any mask)
+ *     attr   { kind, cls, attr, access }                 CLASS.N=r | rw | absent | present
+ *     class  { kind, cls, access }                       CLASS=absent | present
+ *     fact   { kind, on, scope, word }                   +SCOPE.FACT | -SCOPE.FACT
+ *   words: the kind's vocabulary (the quirk, action or fact words of the option's form, gk_form_spec — the C tables themselves);
+ *   omitted: rowWords(kind)
+ *   rowFormat(parts) -> the CANONICAL text, omng_prow_format's (no leading zero, a mask as /0x and four lower-case digits), or ''
+ *   for parts it would not write
+ *   rowWords(kind) -> a kind's vocabulary from the module's forms (quirk, answer = the actions, fact; [] before loadKeyForms);
+ *   'access' and 'scope': the grammar's own
+ * luci_key_forms_check.py R pins both directions against the C (omng_prow_parse / omng_prow_format) on the shared vectors. */
+function rowParse(kind, text, words) {
+	const s = String(text == null ? '' : text);
+	const w = Array.isArray(words) ? words : rowWords(kind);
+	switch (kind) {
+	case 'quirk':                           /* +WORD | -WORD */
+		if ((s.charAt(0) !== '+' && s.charAt(0) !== '-') || w.indexOf(s.slice(1)) < 0)
+			return null;
+		return { kind: kind, on: s.charAt(0) === '+', word: s.slice(1) };
+	case 'answer': {                        /* CLASS.ACTION[.INSTANCE][/MASK]=RESULT */
+		let n = kRowNum(s, 0, 5, 65535);
+		if (!n || s.charAt(n.i) !== '.')
+			return null;
+		const cls = n.v;
+		let i = n.i + 1, e = i, inst = null, mask = 0;
+		while (e < s.length && /[a-z_]/.test(s.charAt(e)))
+			e++;
+		const act = s.slice(i, e);
+		if (w.indexOf(act) < 0)
+			return null;
+		i = e;
+		if (s.charAt(i) === '.') {
+			n = kRowNum(s, i + 1, 5, 65535);
+			if (!n)
+				return null;
+			inst = n.v;
+			i = n.i;
+		}
+		if (s.charAt(i) === '/') {          /* W1208: 0x + 1-4 hex digits, 0x0001-0xffff (hex_mask), for an action whose
+							 * request carries an attribute mask (omng_prow_action_masked) */
+			const m = /^0x([0-9a-fA-F]+)/.exec(s.slice(i + 1));
+			if (!m || m[1].length > 4 || !parseInt(m[1], 16) || K_MASKED.indexOf(act) < 0)
+				return null;
+			mask = parseInt(m[1], 16);
+			i += 1 + m[0].length;
+		}
+		if (!(s.charAt(i) === '=' && /^[0-79]$/.test(s.charAt(i + 1)) && i + 2 === s.length))
+			return null;
+		return { kind: kind, cls: cls, action: act, inst: inst, mask: mask, result: +s.charAt(i + 1) };
+	}
+	case 'attr': {                          /* CLASS.N=r | rw | absent | present */
+		const n = kRowNum(s, 0, 5, 65535);
+		if (!n || s.charAt(n.i) !== '.')
+			return null;
+		const m = kRowNum(s, n.i + 1, 2, 16);
+		if (!m || !m.v || s.charAt(m.i) !== '=' || K_ACCESS.indexOf(s.slice(m.i + 1)) < 0)
+			return null;
+		return { kind: kind, cls: n.v, attr: m.v, access: s.slice(m.i + 1) };
+	}
+	case 'class': {                         /* CLASS=absent | present */
+		const n = kRowNum(s, 0, 5, 65535);
+		if (!n || s.charAt(n.i) !== '=' || K_ACCESS.indexOf(s.slice(n.i + 1)) < 2)
+			return null;
+		return { kind: kind, cls: n.v, access: s.slice(n.i + 1) };
+	}
+	case 'fact': {                          /* +SCOPE.FACT | -SCOPE.FACT */
+		const dot = s.indexOf('.');
+		if ((s.charAt(0) !== '+' && s.charAt(0) !== '-') || dot < 0 || K_SCOPE.indexOf(s.slice(1, dot)) < 0 ||
+		    w.indexOf(s.slice(dot + 1)) < 0)
+			return null;
+		return { kind: kind, on: s.charAt(0) === '+', scope: s.slice(1, dot), word: s.slice(dot + 1) };
+	}
+	}
+	return null;
+}
+
+/* omng_prow_format: the parts -> the canonical text ('' = parts the C would not write) */
+function rowFormat(p) {
+	const num = function(v, max) { return typeof v === 'number' && isFinite(v) && v >= 0 && v <= max && Math.floor(v) === v; };
+	if (!p || typeof p !== 'object')
+		return '';
+	switch (p.kind) {
+	case 'quirk':
+		return (typeof p.word === 'string' && p.word !== '') ? (p.on ? '+' : '-') + p.word : '';
+	case 'answer': {
+		if (!num(p.cls, 65535) || typeof p.action !== 'string' || p.action === '' || !num(p.result, 9) || p.result === 8)
+			return '';
+		const inst = (p.inst == null) ? '' : num(p.inst, 65535) ? '.' + p.inst : null;
+		const mask = !p.mask ? '' : num(p.mask, 65535) ? '/0x' + ('000' + p.mask.toString(16)).slice(-4) : null;
+		return (inst == null || mask == null) ? '' : p.cls + '.' + p.action + inst + mask + '=' + p.result;
+	}
+	case 'attr':
+		return (num(p.cls, 65535) && num(p.attr, 16) && p.attr > 0 && K_ACCESS.indexOf(p.access) >= 0) ? p.cls + '.' + p.attr + '=' + p.access : '';
+	case 'class':
+		return (num(p.cls, 65535) && K_ACCESS.indexOf(p.access) >= 2) ? p.cls + '=' + p.access : '';
+	case 'fact':
+		return (K_SCOPE.indexOf(p.scope) >= 0 && typeof p.word === 'string' && p.word !== '') ? (p.on ? '+' : '-') + p.scope + '.' + p.word : '';
+	}
+	return '';
+}
+
+/* gpon_keys.c GKF_PROW: items separated by ONE space (a C reader gets the list joined so), each through the row grammar, at
+ * most MAX of them; a = [ KIND, MAX, WORDS… ] of the form */
+function kRows(a, v) {
+	const kind = a[0], max = +a[1];
+	const words = a.slice(2).join(':').split('|').filter(function(w) { return w !== ''; });
+	if (K_ROW_KINDS.indexOf(kind) < 0)
+		return { code: 'kind' };
+	if (!kPrintable(v) || v.charAt(0) === ' ' || v.charAt(v.length - 1) === ' ')
+		return { code: 'prow_space' };
+	const items = v.split(' ');
+	for (let i = 0; i < items.length; i++) {
+		if (items[i] === '')
+			return { code: 'prow_space' };
+		if (items[i].length >= 96 || rowParse(kind, items[i], words) === null)
+			return { code: 'prow_row', text: items[i] };
+	}
+	return items.length > max ? { code: 'prow_many', n: items.length } : null;
+}
+
+/* gpon_keys.c gk_persona_name_ok: a library name — 1-24 of a-z 0-9 _, a letter first, never auto / generic */
+function kPersonaName(v) {
+	return /^[a-z][a-z0-9_]{0,23}$/.test(v) && v !== 'auto' && v !== 'generic';
+}
+
 function keyCheck(spec, value, rel) {
 	if (value == null || value === '')
 		return null;
@@ -722,9 +888,17 @@ function keyCheck(spec, value, rel) {
 			return null;
 		return (/^[0-9]{1,3}$/.test(v) && +v >= +a[0] && +v <= +a[1]) ? null : no('br');
 	}
+	case 'pstack':                          /* W1189: a stack of the installed library (its names, '|' separated) */
+		return (kPersonaName(v) && a.join(':').split('|').indexOf(v) >= 0) ? null : no('enum');
+	case 'prow':                            /* W1189: the owner's rows (persona_quirk / _answer / _attr / _class / _fact) */
+		return kRows(a, v);
 	}
 	return no('kind');                      /* a kind this page does not know: refused, never waved through */
 }
+
+/* each row kind's notation (omng_prof_rows.h), shown in a refusal as written — not words to translate */
+const ROW_SHAPE = { quirk: '+WORD / -WORD', answer: 'CLASS.ACTION=RESULT / CLASS.ACTION.INSTANCE=RESULT / CLASS.ACTION[.INSTANCE]/MASK=RESULT',
+	attr: 'CLASS.N=r / rw / absent / present', class: 'CLASS=absent / present', fact: '+SCOPE.FACT / -SCOPE.FACT' };
 
 /* the page's words for a refusal (the codes keyCheck returns; numbers from the option's form) */
 function keyRefusal(spec, r) {
@@ -756,8 +930,12 @@ function keyRefusal(spec, r) {
 	case 'a0_oui': return _('Three hex bytes, e.g. 00:E0:4C.');
 	case 'a0_date': return _('YYMMDD, optionally followed by a 1-2 character lot code.');
 	case 'br': return _('Empty, "factory", or a number from 1 to 255 (units of 100 Mbit/s).');
-	/* W1153: gpon.onu.persona — a device this module's persona library does not have */
+	/* W1153: gpon.onu.persona — a device this module's persona library does not have; W1189: persona_stack likewise */
 	case 'enum': return _('Choose one of the values in the list.');
+	/* W1189: a list of the owner's identity rows (the shapes are the grammar's notation, omng_prof_rows.h) */
+	case 'prow_space': return _('Separate the rows with one space.');
+	case 'prow_row': return _('"%s" is not a row of this list. Rows are written %s.').format(r.text, ROW_SHAPE[a[0]] || a[0]);
+	case 'prow_many': return _('At most %d rows (%d given).').format(+a[1], r.n);
 	}
 	return _('Expecting: %s').format(String(spec));   /* (luci-base's words) a kind no field of ours uses: luci_key_forms_check S */
 }
@@ -767,6 +945,20 @@ function keyRefusal(spec, r) {
  * which checks nothing, so the page is the only check before a value is stored — a value a reader then refuses would be a
  * setting that silently does nothing. Only a value is refused: an empty field (the option removed) stores nothing. */
 let keyForms = null;
+
+/* W1234: a row kind's vocabulary, from the module's forms (prow:KIND:MAX:WORDS): quirk -> the quirk words, answer -> the action
+ * words, fact -> the fact words; attr / access -> r rw absent present; class -> absent present; scope -> device stack */
+function rowWords(kind) {
+	if (kind === 'attr' || kind === 'access')
+		return K_ACCESS.slice();
+	if (kind === 'class')
+		return K_ACCESS.slice(2);
+	if (kind === 'scope')
+		return K_SCOPE.slice();
+	const spec = keyForms ? keyForms['gpon.onu.persona_' + kind] : null;
+	const a = spec ? keyForm(spec).a : [];
+	return (a[0] === kind) ? a.slice(2).join(':').split('|').filter(function(w) { return w !== ''; }) : [];
+}
 
 /* THE field validator: option `key` of the registry (config.section.option); rel(section_id) -> the related options' values. A
  * key the registry gives no form accepts anything (luci_key_forms_check S: every vKey key has one) */
@@ -842,14 +1034,6 @@ function slotKindText(k) {
 	return _('not found');
 }
 
-function linkText(ls, dup) {
-	const speed = { 2: '10M', 3: '100M', 4: '1000M', 5: '2500M' }[+ls];
-	if (+ls === 0) return _('Off');
-	if (+ls === 1) return _('Link Down');
-	if (!speed) return _('N/A');
-	return speed + ', ' + ((+dup === 1) ? _('Full Duplex') : _('Half Duplex', 'link duplex'));
-}
-
 /* A credential (PLOAM password, LOID password), shown as it is: a page hides nothing from the unit's own user (user, 2026-10-01:
    "nothing on the luci page should be hidden, only exported stuff if the user does not consent" — D12 amended, TASKS #521; this was a
    click-to-reveal "••••••••" until then). The `gpon-secret` class marks it for anything that copies a page out (an export masks it). */
@@ -889,8 +1073,20 @@ function oltText(info) {
 	return _('Other (%s)').format(info.olt_code);
 }
 
+/* TASKS #751 (sudo): the same message again — Copy pressed three times — raises ONE banner that counts ("Copied ×3"), not a stack of
+ * them; a banner the user dismissed is gone, so the next one starts again at 1 */
+const notes = {};
 function notify(ok, text) {
-	ui.addNotification(null, E('p', {}, [ text ]), ok ? 'info' : 'danger');
+	const key = (ok ? 'i:' : 'd:') + text, n = notes[key];
+	if (n && document.body.contains(n.node)) {
+		n.count++;
+		n.badge.textContent = '×' + n.count;
+		return n.node;
+	}
+	const badge = E('span', { 'class': 'gpa-note-count', 'style': 'margin-left:.5em; opacity:.75; font-weight:600' }, []);
+	const node = ui.addNotification(null, E('p', {}, [ text, badge ]), ok ? 'info' : 'danger');
+	notes[key] = { node: node, badge: badge, count: 1 };
+	return node;
 }
 
 /* ------------------------------------------------------------------ what Save & Apply does (TASKS #465, W519; #620)
@@ -970,8 +1166,25 @@ function applyText(caps, key, trigger) {
 	return (e == null) ? _('Reboot to apply.') : '';
 }
 
+/* W1242 (W1241 N1): a gpon.onu option of what the OLT sees, as the pages name it — the ONE table (ONU Configuration's "Set on
+ * this module" list and apply notice, the ONT Profile page's words): the option as a whole (a row list in the plural). -> the
+ * name, or null for an option it does not hold */
+function optionName(opt) {
+	const n = {
+		vendor_id: _('Vendor ID'), equipment_id: _('Equipment ID'), ont_version: _('ONT Version'), omcid_version: _('Software Version'),
+		omcid_version2: _('Software Version (Image 1)'), omcc_version: _('OMCC Version'), tm_option: _('Traffic Management Option'),
+		ident_pad: _('Identity Padding'), cp_hw_ver_sync: _('Card Identity'), uni_type: _('UNI Type'), veip_layout: _('VEIP Layout'),
+		pon_slot: _('Ethernet Port Slot'), ip_hosts: _('IP Hosts'), mib_file: _('MIB Template'), persona: _('Model'),
+		persona_accept: _('Answer Rule'), persona_quirk: _('Quirks'), persona_answer: _('Answer Rows'), persona_attr: _('Attribute Rows'),
+		persona_class: _('Class Rows'), persona_fact: _('Fact Rows'), persona_dying_gasp: _('Dying Gasp'),
+		persona_stack: _('Software family'), omci_iop_mask: _('Compatibility switches')
+	}[opt];
+	return n || null;
+}
+
 /* the titles of the options whose PARSED (not yet saved) values will make Save & Apply re-register the ONU; [] when omcid
- * is not running (it takes the saved settings when it starts) or nothing re-registering changed */
+ * is not running (it takes the saved settings when it starts) or nothing re-registering changed. A changed option with no field
+ * on the page (an option of the ONT Profile page, saved there and not applied) is named by optionName, else by its raw key */
 function restartReasons(map, caps) {
 	const out = [], raw = [];
 	if (!caps || !caps.omcid || !caps.omcid.running || !Array.isArray(caps.rules))
@@ -983,15 +1196,11 @@ function restartReasons(map, caps) {
 		if (p.length !== 3 || !ruleFires(r, (caps.committed || {})[r.key], uci.get(p[0], p[1], p[2])))
 			return;
 		const o = map.lookupOption(p[2], p[1], p[0]);
-		if (!(o && o[0] && o[0].title)) {            /* a key with no field here (mod_omcid: the Software Version field writes it) */
-			if (raw.indexOf(r.key) < 0)
-				raw.push(r.key);
-			return;
-		}
-		if (out.indexOf(o[0].title) < 0)
-			out.push(o[0].title);
+		const t = (o && o[0] && o[0].title) ? o[0].title : ((p[0] === 'gpon' && p[1] === 'onu' && optionName(p[2])) || r.key);
+		if (out.indexOf(t) < 0)
+			out.push(t);
 	});
-	return out.length ? out : raw;                     /* never silent: the raw keys when no field of this page changed */
+	return out;                                        /* never silent: a key no table names is listed as it is */
 }
 
 /* "Reboot Once" (W619): the delay, in seconds (a string of digits), when the PARSED values make Save & Apply reboot the
@@ -1098,16 +1307,11 @@ function applyNoticeWatch(map, caps, root, box) {
  * reload interface is restarted instead (the backend says mode 'restart'): then a new pid and O5. `why` is ignored. */
 function omcidRestartNow(why) {
 	return new Promise(function(resolve) {
-		ui.showModal(_('Re-register with the OLT'), [
-			E('p', {}, [ _('The ONU registers with the OLT again; omcid keeps running. Service stops until the OLT has set it up again (usually within a minute; it depends on the OLT).') ]),
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); resolve(false); } }, [ _('Cancel') ]), ' ',
-				E('button', { 'class': 'btn cbi-button-apply important', 'click': function() {
-					ui.hideModal();
-					resolve(true);
-				} }, [ _('Re-register') ])
-			])
-		]);
+		dialog({ title: _('Re-register with the OLT'),
+			body: E('p', {}, [ _('The ONU registers with the OLT again; omcid keeps running. Service stops until the OLT has set it up again (usually within a minute; it depends on the OLT).') ]),
+			onClose: function() { resolve(false); },
+			actions: [ { label: _('Cancel'), cancel: true },
+				{ label: _('Re-register'), cls: 'cbi-button-apply important', fn: function(d) { resolve(true); d.close(); } } ] });
 	}).then(function(go) {
 		return go ? restartAndWait() : null;
 	});
@@ -1128,26 +1332,26 @@ function restartAndWait() {
 			notify(false, _('The ONU did not re-register: %s').format((r && r.error) || _('unknown error')));
 			return false;
 		}
-		ui.showModal(_('Re-register with the OLT'), [ E('p', { 'class': 'spinning' }, [ _('Waiting for the OLT to set the ONU up again…') ]) ]);
+		const wait = dialog({ title: _('Re-register with the OLT'), body: E('p', { 'class': 'spinning' }, [ _('Waiting for the OLT to set the ONU up again…') ]) });
 		const t0 = Date.now();
-		const wait = function() {
+		const poll = function() {
 			return new Promise(function(res) { window.setTimeout(res, 2000); }).then(function() {
 				return L.resolveDefault(callOmcidState(), {});
 			}).then(function(st) {
 				if (reregDone(r, st)) {
-					ui.hideModal();
+					wait.close();
 					notify(true, _('The ONU registered again and the OLT set it up.'));
 					return true;
 				}
 				if (Date.now() - t0 > 120000) {
-					ui.hideModal();
+					wait.close();
 					notify(false, _('The ONU is not back in operation after 2 minutes: see Status → System Log.'));
 					return false;
 				}
-				return wait();
+				return poll();
 			});
 		};
-		return wait();
+		return poll();
 	});
 }
 
@@ -1156,19 +1360,13 @@ function restartAndWait() {
 function rebootDialog(title, text, reason) {
 	return L.resolveDefault(callSlot(), {}).then(function(slot) {
 		return new Promise(function(resolve) {
-			ui.showModal(title, [
-				E('p', {}, [ text ]),
-				(slot && slot.current === 'ram')
-					? E('p', { 'class': 'alert-message warning' }, [ _('This firmware runs from RAM: after a reboot the module starts the firmware in flash, which may answer at another address.') ])
-					: '',
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); resolve(false); } }, [ _('Later') ]), ' ',
-					E('button', { 'class': 'btn cbi-button-negative important', 'click': function() {
-						ui.hideModal();
-						resolve(true);
-					} }, [ _('Reboot now') ])
-				])
-			]);
+			dialog({ title: title, onClose: function() { resolve(false); },
+				body: [ E('p', {}, [ text ]),
+					(slot && slot.current === 'ram')
+						? E('p', { 'class': 'alert-message warning' }, [ _('This firmware runs from RAM: after a reboot the module starts the firmware in flash, which may answer at another address.') ])
+						: '' ],
+				actions: [ { label: _('Later'), cancel: true },
+					{ label: _('Reboot now'), cls: 'cbi-button-negative important', fn: function(d) { resolve(true); d.close(); } } ] });
 		});
 	}).then(function(go) {
 		if (!go)
@@ -1178,7 +1376,7 @@ function rebootDialog(title, text, reason) {
 				notify(false, _('The module was not rebooted: %s').format((r && r.error) || _('unknown error')));
 				return false;
 			}
-			ui.showModal(_('Rebooting…'), [ E('p', { 'class': 'spinning' }, [ _('The module is restarting; this page reloads when it answers again.') ]) ]);
+			dialog({ title: _('Rebooting…'), body: E('p', { 'class': 'spinning' }, [ _('The module is restarting; this page reloads when it answers again.') ]) });
 			ui.awaitReconnect();
 			return true;
 		});
@@ -1247,7 +1445,15 @@ const ICONS = {
 	play: '<path d="M8 5.5l10.5 6.5L8 18.5z"/>',
 	stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/>',
 	agent: '<rect x="4" y="7.5" width="16" height="12" rx="3"/><path d="M12 3.5v4M9 12.8v.2M15 12.8v.2M9.5 16.3h5M2 12.5v3M22 12.5v3"/>',
-	person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/>'
+	person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/>',
+	chevron: '<path d="M6 9.5l6 6 6-6"/>',
+	/* W1234 (the ONT Profile page): Add · a model's locked facts · Keep as a profile · Upload */
+	plus: '<path d="M12 5v14M5 12h14"/>',
+	lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
+	bookmark: '<path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/>',
+	upload: '<path d="M12 16V5M7 9.5l5-5 5 5M5 20h14"/>',
+	/* the nameplate the module carries (W1227: what the OLT reads; the summary card and the route strip) */
+	plate: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10.3h11M6.5 13.8h6.5"/>'
 };
 
 const STATE_ICON = { ok: 'check', warn: 'alert', err: 'cross', wait: 'clock', unknown: 'question', info: 'info' };
@@ -1300,7 +1506,9 @@ function injectAssistStyle() {
 		'.gpa-hero-title { font-size:1.55em; font-weight:600; line-height:1.25; margin:.1em 0 .35em }',
 		'.gpa-hero-text { font-size:1.05em; line-height:1.5; margin:0 }',
 		'.gpa-hero-actions { display:flex; flex-wrap:wrap; gap:.6em; margin-top:.9em; align-items:center }',
-		'.gpa-btn { white-space:normal !important; text-align:center; line-height:1.3; display:inline-flex !important; ' +
+		/* word-break:normal: footstrap (and some bootstrap builds) give every button word-break:break-all, which split "sharing" into
+		 * "shar|ing" on the PON Logger's recording buttons (W1251, 2026-11-12); overflow-wrap still breaks a single word too long to fit */
+		'.gpa-btn { white-space:normal !important; word-break:normal !important; overflow-wrap:break-word; text-align:center; line-height:1.3; display:inline-flex !important; ' +
 			'align-items:center; gap:.45em; min-height:2.3em; height:auto !important; padding-top:.35em; padding-bottom:.35em }',
 		'.gpa-btn .gpa-icon { width:1.15em; height:1.15em }',
 		'.gpa-muted { color:var(--pp-muted-fg, #666) }',
@@ -1504,7 +1712,7 @@ function riskBadge(tier, kind) {
 	else if (+tier === 1) { st = 'warn'; ic = 'flask'; text = _('The operator can notice — we test it first'); }
 	else if (kind === 'ask') { st = 'info'; ic = 'person'; text = _('Needs information from the operator\'s ONT'); }
 	else { st = 'warn'; ic = 'refresh'; text = _('The module re-registers with the OLT'); }
-	return E('span', { 'class': 'gpa-risk gpa-s-' + st }, [ icon(ic, 16), text ]);
+	return chip(st, ic, text);
 }
 
 function notice(kind, content, o) {
@@ -1703,6 +1911,16 @@ function lightTable(lim) {
 		})));
 }
 
+/* an element rings once (gpa-flash: its outline and two pulses) and the ring goes 2.5 s later — the one home of that timing
+ * (revealCard, the route strip's changed stage; TASKS #765: the strip once added the class itself and the outline stayed) */
+function ringOnce(el) {
+	el.classList.remove('gpa-flash');
+	void el.offsetWidth;                       /* restart the animation on a second ring */
+	el.classList.add('gpa-flash');
+	window.clearTimeout(el._gpaFlash);
+	el._gpaFlash = window.setTimeout(function() { el.classList.remove('gpa-flash'); }, 2500);
+}
+
 function revealCard(el, o) {
 	if (!el)
 		return;
@@ -1712,11 +1930,7 @@ function revealCard(el, o) {
 	el.focus({ preventScroll: true });
 	if (o.open !== false)
 		el.querySelectorAll(':scope > details').forEach(function(d) { d.open = true; });
-	el.classList.remove('gpa-flash');
-	void el.offsetWidth;                       /* restart the animation on a second click */
-	el.classList.add('gpa-flash');
-	window.clearTimeout(el._gpaFlash);
-	el._gpaFlash = window.setTimeout(function() { el.classList.remove('gpa-flash'); }, 2500);
+	ringOnce(el);
 }
 
 function findingCard(f) {
@@ -1805,19 +2019,18 @@ function modeSwitch(expert, isDirty) {
 		};
 		if (!(isDirty && isDirty()))
 			return go();
-		ui.showModal(_('Switch the mode now?'), [
-			E('p', {}, [ _('The page reloads, and changes on it that you have not saved are lost.') ]),
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); back(); } }, [ _('Cancel') ]), ' ',
-				E('button', { 'class': 'btn cbi-button-action important', 'click': function() { ui.hideModal(); go(); } }, [ _('Switch mode') ])
-			])
-		]);
+		let going = false;
+		dialog({ title: _('Switch the mode now?'),
+			body: E('p', {}, [ _('The page reloads, and changes on it that you have not saved are lost.') ]),
+			onClose: function() { if (!going) back(); },
+			actions: [ { label: _('Cancel'), cancel: true },
+				{ label: _('Switch mode'), cls: 'cbi-button-action important', fn: function(d) { going = true; d.close(); go(); } } ] });
 	});
 	sw.setAttribute('data-sw', 'expert');
 	return E('div', { 'class': 'gpa-mode', 'id': 'gpon-mode' }, [
 		sw,
 		E('p', { 'class': 'gpa-small gpa-muted' }, [ expert
-			? _('Every setting is shown, and the menu has the MIB, Optical Calibration and Boot loader pages.')
+			? _('Every setting is shown, and the menu has the ONT Profile, MIB, Optical Calibration and Boot loader pages.')
 			: _('Simple mode: only what is needed to get online. A setting that differs from its default is always shown, under "Set on this unit".') ]),
 		msg
 	]);
@@ -1835,6 +2048,985 @@ function mibLink(cls, inst, label, o) {
 		'title': _('Show ME %d %s in the MIB viewer').format(cls, hx) }, [ label != null ? label : _('Show in the MIB') ]);
 }
 
+/* W1206 §3 — one row of a device's router advice (persona.router_advice[], the assistant's router.advice facts, an import plan's
+ * router_advice: W1189 §1.2's CLOSED list of kinds) as ONE sentence of the page's own, with "(may not be needed)" for a row that
+ * is not required and "(not yet confirmed)" for a provisional one; null for a kind (or values) this page does not know — counted
+ * by the caller, never guessed at. wan_vlan with tagged false (the router sends no tag) is said so: "Use VLAN N" would be untrue */
+const ADVICE_PROTO = { dhcp: 'DHCP', pppoe: 'PPPoE' };
+function adviceSentence(a) {
+	const x = a || {}, n = function(k) { return (typeof x[k] === 'number' && isFinite(x[k])) ? x[k] : null; };
+	switch (x.kind) {
+	case 'wan_vlan':
+		if (x.tagged === false)
+			return _('Use no VLAN tag on the router\'s WAN.');
+		return (n('vid') != null) ? _('Use VLAN %d on the router\'s WAN, tagged.').format(n('vid')) : null;
+	case 'wan_proto':
+		return ADVICE_PROTO[x.proto] ? _('Use %s on the router\'s WAN.').format(ADVICE_PROTO[x.proto])
+			: (x.proto === 'static') ? _('Use %s on the router\'s WAN.').format(_('a fixed address')) : null;
+	case 'dhcp_vendor_class':
+		return (typeof x.text === 'string' && x.text !== '') ? _('DHCP vendor class %s.').format(x.text) : null;
+	case 'dhcp_client_id':
+		return (x.form === 'mac') ? _('DHCP client ID %s.').format(_('from the MAC address'))
+			: (x.form === 'text') ? _('DHCP client ID %s.').format(_('as text')) : null;
+	case 'wan_mac_gateway':
+		return _('Use the MAC address of the operator\'s router on the router\'s WAN.');
+	case 'igmp_version':
+		return (n('v') === 2 || n('v') === 3) ? _('For TV, use IGMP version %d.').format(n('v')) : null;
+	case 'mtu':
+		return (n('bytes') != null) ? _('MTU %d.').format(n('bytes')) : null;
+	}
+	return null;
+}
+function adviceItem(a) {
+	const t = adviceSentence(a);
+	if (!t)
+		return null;
+	const kids = [ t ];
+	if (a.required === false)
+		kids.push(' ', E('span', { 'class': 'gpa-muted' }, [ _('(may not be needed)') ]));
+	if (a.evidence === 'provisional')
+		kids.push(' ', E('span', { 'class': 'gpa-muted' }, [ _('(not yet confirmed)') ]));
+	return E('li', { 'data-advice': String(a.kind), 'style': 'color:inherit' }, kids);
+}
+
+/* ------------------------------------------------------------------ chips, dialogs, search lists, pickers (W1225 §4.1, W1229)
+ * One home each; every page of ours that needs one of these calls it here.
+ *   chip(state, icon, text)                  -> the one chip: a word with an icon, never colour alone (state = ok | warn | err |
+ *                                               info | wait)
+ *   evidenceChips({ match, from, lines, local }, { quiet })  -> [node]   a model's evidence in words. Full (the summary card,
+ *       the chooser's detail pane): one badge per source of a confirmed model (from: firmware / recording; none stated =
+ *       firmware), "From the maker's firmware", the warning "Not yet confirmed on a line", "Made on this module", "Works on N
+ *       lines". quiet (the chooser's rows): the POSITIVE badges only — "Confirmed", "From the maker's firmware", "Works on N
+ *       lines", "Made on this module" — and "Not yet confirmed" as muted text for a provisional model on no line (83 of 87
+ *       models in 2026-11: a mark on everything marks nothing)
+ *   foldText(s)                              -> { text, tight }   the search form of a text: lower case, diacritics folded;
+ *                                               tight = its letters and digits only ("HG-8245" -> "hg8245")
+ *   dialog({ title, body, actions, focus, wide, stack, opener, onClose })  -> { node, close(), busy(on) }
+ *       THE way a page of ours opens LuCI's modal (luci_save_check.py V9 fails a raw ui.showModal( outside this file). LuCI's
+ *       modal made complete: named by its title (aria-labelledby); focus on o.focus, else the body's first field, else the
+ *       cancel action, else the dialog; Tab / Shift+Tab kept inside; on close focus goes back to what opened it. actions:
+ *       [{ label, icon, cls, fn(dlg, ev), cancel, disabled }] in a `.right` row with the cancel action first in the DOM (LuCI's
+ *       Escape clicks the first button of `.right`); a cancel action closes, then runs its fn. A dialog opened while another is
+ *       open REPLACES it (the progress and result steps of one flow) and keeps the first one's opener; with `stack` it is drawn
+ *       OVER it, and closing it draws the first one again — the same nodes, typed values kept — with focus on the control that
+ *       opened it. A ui.hideModal() from anywhere closes the whole stack and still gives focus back; LuCI's own modal drawn over
+ *       ours ends ours and leaves focus to it. opener: the control focus goes back to (default: what has focus — a browser that
+ *       does not focus a clicked button, Safari, would otherwise return focus to the field before it).
+ *   searchList({ label, placeholder, filter, items, status, onActive, onChoose, max })  -> { node, input, select, refresh(), active() }
+ *       a search box that owns one flat listbox (combobox / listbox / option roles; ↓ ↑ move the active option without leaving the
+ *       box, Home / End once an option is active, Enter chooses it, a click chooses it; the active row scrolled into view; one
+ *       polite live line, 300 ms after typing stops). items(query, filterValue) -> [{ id, section, node, name }] (section: a
+ *       heading drawn before the first item of each section, role presentation; name: the option's accessible name);
+ *       filter: { label, options: [[value, text]], value } = a native <select> beside the box; status(shown, total) -> the line;
+ *       max (default 50) = the rows drawn; onChoose(item, again) — again = the item was already the chosen one
+ *   pickButton({ id, label, text, sub, onOpen })  -> { node, button, set(text, sub) }   the closed state of a chooser: a button
+ *       in the theme's own field look (ppt.fieldLook: its select's background, borders, radius, height) with a chevron, the
+ *       quiet line under it; where the look cannot be read reliably, the value as text and a plain "Change…" button. id = the
+ *       button's id; the value itself is the caller's (a form option keeps it in its own input)
+ * ⚠ LIMITATIONS: LuCI has one modal, so a stacked dialog hides the one under it; the focus trap follows DOM order (a positive
+ *   tabindex is not honoured); onClose runs for a close of ours and for an outside ui.hideModal(), not when LuCI's own modal
+ *   replaced ours; searchList's text folding is NFD + combining marks, so a letter with no decomposition (ø, ł) matches only
+ *   itself; fieldLook reads ONE select per theme, so a theme that styles a select by its id or its parent's id is not followed.
+ */
+function injectCtlStyle() {
+	ppt.css('gpa-ctl', [
+		/* the dialog's own actions row (was the Connection page's .gpc-modal-actions) and its width */
+		'.gpa-dlg-actions { display:flex; flex-wrap:wrap; gap:.5em; justify-content:flex-end; margin-top:1em }',
+		'.modal.gpa-dlg-wide { width:min(60em, 96vw) !important; max-width:96vw !important }',
+		'.gpa-sl-bar { display:flex; flex-wrap:wrap; gap:.5em; align-items:center }',
+		'.gpa-sl-box { position:relative; flex:1 1 16em; min-width:0 }',
+		'.gpa-sl-box > .gpa-icon { position:absolute; left:.6em; top:50%; margin-top:-9px; width:18px; height:18px; opacity:.65; pointer-events:none }',
+		'.gpa-sl-box > input { width:100% !important; max-width:none !important; box-sizing:border-box; padding-left:2.2em !important }',
+		'.gpa-sl-bar > select { flex:0 1 15em; min-width:0; max-width:100% }',
+		'.gpa-sl-count { margin:.45em 0 .35em; font-size:90%; color:var(--pp-muted-fg, #666) }',
+		'.gpa-sl-list { max-height:min(42vh, 24em); overflow-y:auto; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); ' +
+			'border-radius:8px; padding:.2em 0; overscroll-behavior:contain }',
+		'.gpa-sl-sec { padding:.6em .85em .2em; font-size:80%; font-weight:700; letter-spacing:.04em; text-transform:uppercase; ' +
+			'color:var(--pp-muted-fg, #666) }',
+		'.gpa-sl-opt { padding:.45em .85em .45em calc(.85em - 3px); cursor:pointer; border-left:3px solid transparent; line-height:1.35 }',
+		'.gpa-sl-opt.gpa-sl-act { background:transparent; background:color-mix(in srgb, var(--primary-color-high, #1976d2) 9%, transparent); ' +
+			'outline:1px dotted var(--pp-muted-fg, #666); outline-offset:-2px }',
+		'.gpa-sl-opt[aria-selected="true"] { border-left-color:var(--primary-color-high, #1976d2); ' +
+			'background:transparent; background:color-mix(in srgb, var(--primary-color-high, #1976d2) 14%, transparent) }',
+		'.gpa-sl-opt[aria-selected="true"] .gpa-muted, .gpa-sl-opt.gpa-sl-act .gpa-muted { color:inherit }',
+		'.gpa-sl-empty { padding:.8em .85em; line-height:1.45 }',
+		/* the picker: the theme's own select look where it reads (the --pp-field-* of ppt.fieldLook on the node), else plain */
+		'.gpa-pick { display:flex; flex-direction:column; gap:.3em; min-width:0; max-width:100% }',
+		'.gpa-pick > .gpa-pick-btn { display:flex; align-items:center; gap:.5em; width:100%; max-width:34em; box-sizing:border-box; ' +
+			'min-height:var(--pp-field-h, 2.3em); height:auto; margin:0; text-align:left; cursor:pointer; font:inherit; ' +
+			'font-size:var(--pp-field-fs, inherit); line-height:1.3; text-transform:none; letter-spacing:normal; box-shadow:none; word-break:normal; ' +
+			'padding:var(--pp-field-pad, .35em .6em); color:var(--pp-field-fg, inherit); background:var(--pp-field-bg, transparent); ' +
+			'background-image:none; border-width:var(--pp-field-bw, 1px); border-style:var(--pp-field-bs, solid); ' +
+			'border-color:var(--pp-field-bc, currentColor); border-radius:var(--pp-field-r, 4px) }',
+		'.gpa-pick > .gpa-pick-btn > .gpa-pick-text { flex:1 1 auto; min-width:0; white-space:normal; overflow-wrap:anywhere }',
+		'.gpa-pick > .gpa-pick-btn > .gpa-icon { width:16px; height:16px; opacity:.75 }',
+		'.gpa-pick > .gpa-pick-btn:focus-visible { outline:2px solid var(--primary-color-high, #1976d2); outline-offset:2px }',
+		'.gpa-pick-row { display:flex; flex-wrap:wrap; gap:.5em; align-items:center }',
+		'.gpa-pick-row > .gpa-pick-text { font-weight:600; overflow-wrap:anywhere }',
+		'.gpa-pick-sub { font-size:90%; color:var(--pp-muted-fg, #666) }',
+		'.gpa-chips { display:flex; flex-wrap:wrap; gap:.35em; align-items:center }',
+		'.gpa-chips .gpa-risk { font-size:80% }',
+		/* W1234: announce()'s region (read, never seen), undoLine(), trialBar()'s rows */
+		'.gpa-sr { position:absolute !important; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); ' +
+			'clip-path:inset(50%); white-space:nowrap; border:0 }',
+		'.gpa-undo { display:flex; flex-wrap:wrap; align-items:center; gap:.4em .8em; padding:.45em .8em; margin:.4em 0; border-radius:10px; ' +
+			'border:1px dashed var(--border-color-medium, rgba(127,127,127,.45)) }',
+		'.gpa-undo > span { min-width:0; overflow-wrap:anywhere }',
+		'.gpa-trial-acts { display:flex; flex-wrap:wrap; gap:.6em; margin-top:.6em }',
+		/* min-width:0 + overflow-wrap: a long option name (uci:gpon.onu.omcc_version) ran past the card's edge (W1251, 2026-11-12) */
+		'.gpa-trial-list { margin:.3em 0 .3em 1.2em; padding:0; min-width:0 } .gpa-trial-list li { color:inherit; display:list-item; overflow-wrap:anywhere } ' +
+			'.gpa-trial-list code { overflow-wrap:anywhere; word-break:break-word; white-space:normal }'
+	], injectAssistStyle);
+}
+
+function chip(st, ic, text) {
+	injectAssistStyle();
+	return E('span', { 'class': 'gpa-risk gpa-s-' + (st || 'info') }, [ icon(ic || STATE_ICON[st] || 'info', 16), text ]);
+}
+
+function evidenceChips(ev, o) {
+	const e = ev || {}, quiet = !!(o && o.quiet), lines = +e.lines || 0, out = [];
+	if (e.match === 'model') {
+		if (quiet)
+			out.push(chip('ok', 'check', _('Confirmed')));
+		else {
+			const from = Array.isArray(e.from) && e.from.length ? e.from : [ 'firmware' ];
+			if (from.indexOf('firmware') >= 0)
+				out.push(chip('ok', 'check', _('Confirmed from its firmware')));
+			if (from.indexOf('recording') >= 0)
+				out.push(chip('ok', 'check', _('Confirmed from a recording')));
+		}
+	}
+	else if (e.match === 'maker')
+		out.push(chip('info', 'info', _('From the maker\'s firmware')));
+	else if (e.match === 'provisional' && !quiet)
+		out.push(chip('warn', 'alert', _('Not yet confirmed on a line')));
+	if (e.local)
+		out.push(chip('info', 'stick', _('Made on this module')));
+	if (lines >= 1)
+		out.push(chip('ok', 'globe', N_(lines, 'Works on %d line', 'Works on %d lines').format(lines)));
+	if (quiet && e.match === 'provisional' && lines < 1 && !e.local)
+		out.push(E('span', { 'class': 'gpa-muted gpa-small' }, [ _('Not yet confirmed') ]));
+	return out;
+}
+
+function foldText(s) {
+	let t = String(s == null ? '' : s);
+	try { t = t.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* (no normalize: the text as it is) */ }
+	t = t.toLowerCase();
+	return { text: t, tight: t.replace(/[^0-9a-zÀ-￿]+/g, '') };
+}
+
+/* --- dialog */
+let dlgTop = null, dlgSeq = 0, dlgObs = null;
+const TABBABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
+	'textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+function dlgOverlay() { return document.getElementById('modal_overlay'); }
+function dlgBox() { const ov = dlgOverlay(); return ov ? ov.querySelector(':scope > .modal') : null; }
+
+function dlgTabbable(box) {
+	return Array.prototype.filter.call(box.querySelectorAll(TABBABLE), function(e) {
+		return !e.closest('[hidden]') && e.getClientRects().length > 0;
+	});
+}
+
+function dlgTrap(ev) {
+	if (ev.key !== 'Tab' || !dlgTop)
+		return;
+	const box = dlgBox();
+	if (!box)
+		return;
+	const t = dlgTabbable(box), a = document.activeElement;
+	if (!t.length) {
+		ev.preventDefault();
+		box.focus();
+		return;
+	}
+	if (ev.shiftKey && (a === t[0] || !box.contains(a) || a === box)) {
+		ev.preventDefault();
+		t[t.length - 1].focus();
+	}
+	else if (!ev.shiftKey && (a === t[t.length - 1] || !box.contains(a))) {
+		ev.preventDefault();
+		t[0].focus();
+	}
+}
+
+function dlgGiveBack(el) {
+	if (el && el.isConnected && typeof el.focus === 'function')
+		try { el.focus(); } catch (e) { /* (an element that cannot take focus now) */ }
+}
+
+/* the watcher of an open dialog of ours: LuCI's overlay hidden from anywhere, or its content replaced by a modal not of ours */
+function dlgWatch(on) {
+	const ov = dlgOverlay();
+	if (!on) {
+		if (dlgObs) {
+			dlgObs.disconnect();
+			dlgObs = null;
+		}
+		if (ov)
+			ov.removeEventListener('keydown', dlgTrap, true);
+		return;
+	}
+	if (dlgObs || !ov)
+		return;
+	ov.addEventListener('keydown', dlgTrap, true);
+	dlgObs = new MutationObserver(function() {
+		const top = dlgTop;
+		if (!top) {
+			dlgWatch(false);
+			return;
+		}
+		if (!document.body.classList.contains('modal-overlay-active'))
+			dlgEnd(top, true);
+		else if (!top.head || !top.head.isConnected)
+			dlgEnd(top, false);
+	});
+	dlgObs.observe(document.body, { attributes: true, attributeFilter: [ 'class' ] });
+	const box = dlgBox();
+	if (box)
+		dlgObs.observe(box, { childList: true });
+}
+
+/* every dialog of the stack ends (an outside hideModal, or LuCI's own modal over ours); focus back to the first opener when ours */
+function dlgEnd(top, focus) {
+	let r = top, root = top;
+	dlgTop = null;
+	dlgWatch(false);
+	for (; r; r = r.parent) {
+		if (!r.closed) {
+			r.closed = true;
+			if (r.o.onClose)
+				r.o.onClose();
+		}
+		root = r;
+	}
+	if (focus)
+		dlgGiveBack(root.opener);
+}
+
+function dlgShow(rec, focusEl) {
+	const dlg = ui.showModal(rec.title, rec.kids, ...rec.cls);
+	rec.node = dlg;
+	rec.head = dlg.firstElementChild;
+	if (rec.head)
+		rec.head.id = rec.id;
+	dlg.setAttribute('aria-labelledby', rec.id);
+	dlg.setAttribute('tabindex', '-1');
+	dlgTop = rec;
+	dlgWatch(true);
+	const field = rec.kids.length ? dlg.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])') : null;
+	const cancel = rec.btns.filter(function(b) { return b.cancel; })[0];
+	const t = (focusEl && focusEl.isConnected && focusEl) || rec.o.focus || field || (cancel && cancel.node) || (rec.btns[0] && rec.btns[0].node) || dlg;
+	dlgGiveBack(t);
+	if (document.activeElement !== t)
+		dlgGiveBack(dlg);
+}
+
+function dlgClose(rec) {
+	if (rec.closed)
+		return;
+	rec.closed = true;
+	if (dlgTop === rec) {
+		if (rec.parent && !rec.parent.closed) {
+			dlgShow(rec.parent, rec.opener);   /* (the opener is in the parent's nodes: connected again once it is drawn) */
+		}
+		else {
+			dlgTop = null;
+			dlgWatch(false);
+			ui.hideModal();
+			dlgGiveBack(rec.opener);
+		}
+	}
+	if (rec.o.onClose)
+		rec.o.onClose();
+}
+
+function dialog(o) {
+	injectCtlStyle();
+	o = o || {};
+	const prev = (dlgTop && !dlgTop.closed) ? dlgTop : null;
+	const act = document.activeElement, ov = dlgOverlay();
+	const rec = { o: o, id: 'gpa-dlg' + (++dlgSeq), title: o.title == null ? '' : o.title, closed: false, parent: null, opener: null,
+		head: null, node: null, btns: [], cls: o.wide ? [ 'gpa-dlg-wide' ] : [] };
+	if (prev && o.stack) {
+		rec.parent = prev;
+		rec.opener = o.opener || ((act && act !== document.body) ? act : null);
+	}
+	else if (prev) {
+		rec.parent = prev.parent;
+		rec.opener = prev.opener;
+		prev.closed = true;
+	}
+	else
+		rec.opener = o.opener || ((act && act !== document.body && !(ov && ov.contains(act))) ? act : null);
+	const handle = {
+		node: null,
+		close: function() { dlgClose(rec); },
+		busy: function(on) {
+			if (rec.node)
+				rec.node.setAttribute('aria-busy', on ? 'true' : 'false');
+			rec.btns.forEach(function(b) { b.node.disabled = !!on || !!b.a.disabled; });
+		}
+	};
+	const acts = (o.actions || []).filter(function(a) { return a; });
+	const sorted = acts.filter(function(a) { return a.cancel; }).concat(acts.filter(function(a) { return !a.cancel; }));
+	const row = [];
+	sorted.forEach(function(a, i) {
+		const b = E('button', { 'type': 'button', 'class': 'btn' + (a.icon ? ' gpa-btn' : '') + (a.cls ? ' ' + a.cls : ''),
+			'disabled': a.disabled ? '' : null,
+			'click': function(ev) {
+				if (a.cancel) {
+					dlgClose(rec);
+					if (a.fn)
+						a.fn(handle, ev);
+					return;
+				}
+				if (a.fn)
+					return a.fn(handle, ev);
+			} }, a.icon ? [ icon(a.icon, 18), a.label ] : [ a.label ]);
+		rec.btns.push({ node: b, a: a, cancel: !!a.cancel });
+		if (i)
+			row.push(' ');
+		row.push(b);
+	});
+	const body = (o.body == null) ? [] : Array.isArray(o.body) ? o.body.filter(function(x) { return x != null && x !== ''; }) : [ o.body ];
+	rec.kids = row.length ? body.concat([ E('div', { 'class': 'right gpa-dlg-actions' }, row) ]) : body;
+	dlgShow(rec, null);
+	handle.node = rec.node;
+	return handle;
+}
+
+/* --- search list */
+let slSeq = 0;
+
+function searchList(o) {
+	injectCtlStyle();
+	o = o || {};
+	const uid = 'gpa-sl' + (++slSeq), max = o.max || 50;
+	const input = E('input', { 'type': 'search', 'class': 'cbi-input-text', 'id': uid + '-q', 'role': 'combobox',
+		'aria-autocomplete': 'list', 'aria-expanded': 'true', 'aria-controls': uid + '-lb', 'autocomplete': 'off', 'spellcheck': 'false',
+		'placeholder': o.placeholder || '', 'aria-label': o.placeholder || o.label || '' });
+	const select = o.filter ? E('select', { 'class': 'cbi-input-select', 'aria-label': o.filter.label || '' },
+		(o.filter.options || []).map(function(op) { return E('option', { 'value': op[0] }, [ op[1] ]); })) : null;
+	if (select && o.filter.value != null)
+		select.value = o.filter.value;
+	const count = E('div', { 'class': 'gpa-sl-count', 'aria-live': 'polite', 'id': uid + '-n' });
+	const list = E('div', { 'class': 'gpa-sl-list', 'role': 'listbox', 'id': uid + '-lb', 'aria-label': o.label || '' });
+	let items = [], act = -1, chosen = null, tCount = null, tRefresh = null;
+	const opts = function() { return list.querySelectorAll('[role="option"]'); };
+	const setActive = function(i, scroll) {
+		const os = opts();
+		os.forEach(function(n, k) { n.classList.toggle('gpa-sl-act', k === i); });
+		act = (i >= 0 && i < os.length) ? i : -1;
+		if (act >= 0) {
+			input.setAttribute('aria-activedescendant', os[act].id);
+			if (scroll !== false && os[act].scrollIntoView)
+				os[act].scrollIntoView({ block: 'nearest' });
+			if (o.onActive)
+				o.onActive(items[act]);
+		}
+		else
+			input.removeAttribute('aria-activedescendant');
+	};
+	const choose = function(i) {
+		const it = items[i];
+		if (!it)
+			return;
+		const again = chosen === it.id;
+		chosen = it.id;
+		opts().forEach(function(n, k) { n.setAttribute('aria-selected', k === i ? 'true' : 'false'); });
+		setActive(i);
+		if (o.onChoose)
+			o.onChoose(it, again);
+	};
+	const sayCount = function(shown, total) {
+		count.textContent = o.status ? o.status(shown, total) : '';
+	};
+	const refresh = function(now) {
+		const all = (o.items ? o.items(input.value, select ? select.value : null) : []) || [];
+		items = all.slice(0, max);
+		const kids = [];
+		let sec = null;
+		items.forEach(function(it, i) {
+			if (it.section && it.section !== sec) {
+				sec = it.section;
+				kids.push(E('div', { 'class': 'gpa-sl-sec', 'role': 'presentation' }, [ it.section ]));
+			}
+			const n = E('div', { 'class': 'gpa-sl-opt', 'role': 'option', 'id': uid + '-o' + i, 'aria-selected': it.id === chosen ? 'true' : 'false',
+				'aria-label': it.name || null, 'data-id': String(it.id),
+				'click': function() { choose(i); },
+				'mousedown': function(ev) { ev.preventDefault(); } }, [ it.node ]);
+			kids.push(n);
+		});
+		if (!items.length && o.empty)
+			kids.push(E('div', { 'class': 'gpa-sl-empty', 'role': 'presentation' }, [ o.empty(input.value) ]));
+		L.dom.content(list, kids);
+		act = -1;
+		input.removeAttribute('aria-activedescendant');
+		const ci = items.map(function(it) { return it.id; }).indexOf(chosen);
+		if (ci >= 0)
+			setActive(ci);
+		if (tCount)
+			window.clearTimeout(tCount);
+		tCount = null;
+		if (now)
+			sayCount(items.length, all.length);
+		else
+			tCount = window.setTimeout(function() { tCount = null; sayCount(items.length, all.length); }, 300);
+		return all.length;
+	};
+	input.addEventListener('input', function() {
+		if (tRefresh)
+			window.clearTimeout(tRefresh);
+		tRefresh = window.setTimeout(function() { tRefresh = null; refresh(false); }, 120);
+	});
+	input.addEventListener('keydown', function(ev) {
+		const n = opts().length;
+		let j = -2;
+		if (ev.key === 'ArrowDown') j = (act < 0) ? 0 : Math.min(n - 1, act + 1);
+		else if (ev.key === 'ArrowUp') j = (act <= 0) ? 0 : act - 1;
+		else if (ev.key === 'Home' && act >= 0) j = 0;
+		else if (ev.key === 'End' && act >= 0) j = n - 1;
+		else if (ev.key === 'Enter') {
+			ev.preventDefault();
+			if (tRefresh) {
+				window.clearTimeout(tRefresh);
+				tRefresh = null;
+				refresh(true);
+			}
+			if (act >= 0)
+				choose(act);
+			return;
+		}
+		if (j >= -1 && n) {
+			ev.preventDefault();
+			setActive(j);
+		}
+	});
+	if (select)
+		select.addEventListener('change', function() { refresh(true); });
+	const node = E('div', { 'class': 'gpa-sl' }, [
+		E('div', { 'class': 'gpa-sl-bar' }, [ E('div', { 'class': 'gpa-sl-box' }, [ icon('search', 18), input ]), select || '' ]),
+		count, list ]);
+	return { node: node, input: input, select: select, refresh: function() { return refresh(true); },
+		active: function() { return act >= 0 ? items[act] : null; },
+		choose: function(id) { const i = items.map(function(it) { return it.id; }).indexOf(id); if (i >= 0) choose(i); } };
+}
+
+/* --- picker button */
+function pickButton(o) {
+	injectCtlStyle();
+	o = o || {};
+	const look = ppt.fieldLook();
+	const text = E('span', { 'class': 'gpa-pick-text' });
+	const sub = E('div', { 'class': 'gpa-pick-sub' });
+	let button, node;
+	if (look.reliable) {
+		button = E('button', { 'type': 'button', 'class': 'gpa-pick-btn', 'id': o.id || null, 'aria-haspopup': 'dialog',
+			'click': function(ev) { ev.preventDefault(); if (o.onOpen) o.onOpen(button); } }, [ text, icon('chevron', 16) ]);
+		node = E('div', { 'class': 'gpa-pick' }, [ button, sub ]);
+		Object.keys(look.vars).forEach(function(k) { node.style.setProperty(k, look.vars[k]); });
+	}
+	else {
+		button = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral', 'id': o.id || null, 'aria-haspopup': 'dialog',
+			'click': function(ev) { ev.preventDefault(); if (o.onOpen) o.onOpen(button); } }, [ _('Change…') ]);
+		node = E('div', { 'class': 'gpa-pick gpa-pick-plain' }, [ E('div', { 'class': 'gpa-pick-row' }, [ text, button ]), sub ]);
+	}
+	const set = function(t, s) {
+		text.textContent = (t == null) ? '' : String(t);
+		L.dom.content(sub, (s == null || s === '') ? [] : [ s ]);
+		sub.style.display = (s == null || s === '') ? 'none' : '';
+		button.setAttribute('aria-label', (look.reliable ? '' : _('Change…') + ' ') + (o.label ? o.label + ': ' : '') + text.textContent);
+	};
+	set(o.text, o.sub);
+	return { node: node, button: button, set: set };
+}
+
+/* ------------------------------------------------------------------ trials, announcements, undo lines, settled calls (W1234,
+ * W1225 §4.1) — one home each:
+ *   trialOf(page, match)       -> { id, until, op } | null   the journal's OPEN experiment (omci.agent page's answer, or its
+ *                                `open`) in its trial, when match(op) claims it — default: the identity's (an imported profile,
+ *                                note "import x_…"; the ONT Profile page's try, note "the ONT profile page"; any change of
+ *                                gpon.onu.persona). until = the clock time it ends (revert_in_s from now; null = not known)
+ *   trialBar(t, o)             -> node   that experiment as ONE bar: until when and what then happens (o.held: the trial is kept
+ *                                if the line stays up — every trial of the profile; else it undoes itself unless kept), o.list
+ *                                (nodes: what it changed), "Keep now" / "Undo now" (omci.agent confirm / revert), then how it
+ *                                ended; o.title, o.onDone(verb, reply) — the page reads the journal again there
+ *   callAgentConfirm / callAgentRevert   omci.agent confirm / revert { args: [ id ] }
+ *   announce(text)             one polite live region per page (a screen reader hears "Added: …", "Removed: …")
+ *   undoLine(text, onUndo, ms) -> { node, cancel() }   a line that stands where an item was removed — "Removed: X · Undo" — for
+ *                                ms (default 8 s); Undo runs onUndo and takes the line away
+ *   latest(fn, ms)             -> ask(…args) -> Promise   a call made once input settles (ms after the last ask, default 800;
+ *                                at most one a second): only the NEWEST ask's promise settles, with fn's answer — an older one
+ *                                never does (its caller has a newer answer coming)
+ * ⚠ LIMITATIONS: the journal's open experiment does not say whether it keeps itself when the line holds (o.held is the caller's
+ *   word for its own trials); announce() speaks through ONE region, so two texts in the same tick read as the second. */
+const callAgentConfirm = rpc.declare({ object: 'omci.agent', method: 'confirm', params: [ 'args' ] });
+const callAgentRevert = rpc.declare({ object: 'omci.agent', method: 'revert', params: [ 'args' ] });
+const TRIAL_NOTE_PROFILE = 'the ONT profile page';   /* omci-utils-ng src/profile/profile.c cmd_try's --note */
+
+function identityTrial(op) {
+	return /^import /.test(String(op.note || '')) || op.note === TRIAL_NOTE_PROFILE ||
+		(Array.isArray(op.changes) && op.changes.some(function(c) { return c && c.target === 'uci:gpon.onu.persona'; }));
+}
+
+function trialOf(page, match) {
+	const op = (page && typeof page === 'object' && !('state' in page)) ? page.open : page;
+	if (!op || typeof op !== 'object' || op.state !== 'trial' || !(match || identityTrial)(op))
+		return null;
+	const n = +op.revert_in_s;
+	return { id: String(op.id == null ? '' : op.id), op: op,
+		until: (op.revert_in_s != null && op.revert_in_s !== '' && isFinite(n) && n >= 0) ? new Date(Date.now() + n * 1000) : null };
+}
+
+function hhmm(d) {
+	return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function trialBar(t, o) {
+	injectCtlStyle();
+	o = o || {};
+	const out = E('div', { 'class': 'gpa-trial-out', 'aria-live': 'polite' });
+	if (!t)
+		return E('div', { 'class': 'gpa-trial' });
+	const when = t.until ? (o.held ? _('On trial until %s: kept then if the line stays up, else undone.') : _('Undoes itself at %s unless kept.')).format(hhmm(t.until))
+		: (o.held ? _('On trial: kept if the line stays up, else undone.') : _('Undoes itself unless kept.'));
+	let btns = [];
+	const act = function(verb) {
+		btns.forEach(function(b) { b.disabled = true; });
+		return L.resolveDefault((verb === 'confirm' ? callAgentConfirm : callAgentRevert)([ t.id ]), null).then(function(r) {
+			const ok = !!(r && r.rc === 0);
+			if (ok)
+				L.dom.content(out, E('p', {}, [ verb === 'confirm' ? _('Kept.') : _('Undone.') ]));
+			else {
+				btns.forEach(function(b) { b.disabled = false; });
+				notify(false, _('The action on the trial failed: %s').format(String((r && (r.error || r.code)) || _('no answer'))));
+			}
+			if (o.onDone)
+				return o.onDone(verb, r);
+		});
+	};
+	btns = [ E('button', { 'type': 'button', 'class': 'btn gpa-btn cbi-button-positive', 'click': function() { return act('confirm'); } },
+			[ icon('check', 18), _('Keep now') ]),
+		E('button', { 'type': 'button', 'class': 'btn gpa-btn cbi-button-negative', 'click': function() { return act('revert'); } },
+			[ icon('undo', 18), _('Undo now') ]) ];
+	return E('div', { 'class': 'gpa-trial', 'data-trial': t.id }, [ notice('warn', [
+		E('p', {}, [ E('strong', {}, [ o.title || _('On trial') ]), ' ', when ]),
+		(o.list && o.list.length) ? E('ul', { 'class': 'gpa-trial-list' }, o.list) : '',
+		E('div', { 'class': 'gpa-trial-acts' }, btns), out ], { icon: 'flask' }) ]);
+}
+
+function announce(text) {
+	injectCtlStyle();
+	let r = document.getElementById('gpa-announce');
+	const host = document.getElementById('view') || document.body;
+	if (!r || !host.contains(r)) {
+		if (r)
+			r.remove();
+		r = E('div', { 'id': 'gpa-announce', 'class': 'gpa-sr', 'role': 'status', 'aria-live': 'polite' });
+		host.appendChild(r);
+	}
+	r.textContent = '';
+	window.setTimeout(function() { r.textContent = String(text == null ? '' : text); }, 30);
+}
+
+function undoLine(text, onUndo, ms) {
+	injectCtlStyle();
+	let timer = null;
+	const node = E('div', { 'class': 'gpa-undo', 'role': 'status' });
+	const cancel = function() {
+		if (timer)
+			window.clearTimeout(timer);
+		timer = null;
+		node.remove();
+	};
+	const btn = E('button', { 'type': 'button', 'class': 'btn gpa-btn cbi-button-neutral gpa-undo-btn', 'click': function() {
+		cancel();
+		if (onUndo)
+			onUndo();
+	} }, [ icon('undo', 16), _('Undo') ]);
+	L.dom.content(node, [ E('span', {}, [ text ]), btn ]);
+	timer = window.setTimeout(cancel, ms || 8000);
+	return { node: node, button: btn, cancel: cancel };
+}
+
+function latest(fn, ms) {
+	const wait = (ms == null) ? 800 : ms, GAP = 1000;
+	let timer = null, seq = 0, last = 0;
+	return function() {
+		const args = arguments, my = ++seq;
+		if (timer)
+			window.clearTimeout(timer);
+		return new Promise(function(resolve, reject) {
+			const fire = function() {
+				timer = null;
+				if (my !== seq)
+					return;
+				const since = Date.now() - last;
+				if (since < GAP) {
+					timer = window.setTimeout(fire, GAP - since);
+					return;
+				}
+				last = Date.now();
+				Promise.resolve().then(function() { return fn.apply(null, args); }).then(function(r) {
+					if (my === seq)
+						resolve(r);
+				}, function(e) {
+					if (my === seq)
+						reject(e);
+				});
+			};
+			timer = window.setTimeout(fire, wait);
+		});
+	};
+}
+
+/* ------------------------------------------------------------------ the route strip (W1227, ONU Configuration)
+ * The line from the operator to the router with the page's first three tabs placed on it where they act: Authentication on the
+ * fibre (the PLOAM state), What the OLT sees as the nameplate the module carries (the persona), Delivery as the services on the
+ * cable (the Service Map). Static once drawn; a stage is a button that opens its tab.
+ *   personaShort(persona)                    -> 'MEO FGW6' (a device's label before its bracket) | '{maker} ONT' | null
+ *   lineStages({ ploam, running, persona, brief, creds, expert, trial })  -> { stages: [3], hint, follow }   PURE (no DOM):
+ *       ploam = omcid_state's ploam_state (null: no reading) · running = omcid runs (profile_get's / omcid_state's running) · brief =
+ *       gpon_svg laneBrief(services) · creds = { password, loid } stored · trial = an imported profile on trial. Each stage
+ *       { id: basic | ident | vlan, label, state, caption, cap2, plate, lanes }; hint = { code, text, link } for the FIRST stage
+ *       that does not hold (null when all hold); follow = the line is not complete (registering, or registered with no service)
+ *   route({ label, simple, onStage })        -> { node, update(r), current(id) }   draws lineStages' answer; update() redraws it (a
+ *       stage whose state changed rings once — ringOnce); the first draw sweeps in once (transform / opacity, ≤ 1.3 s) unless
+ *       motion is reduced; watching(on) beats the first stage that does not hold while a follow read is due
+ *   openTab(root, name) · onTab(root, fn)    LuCI's own tab link clicked (its badges and the stored tab keep working) · fn(name) on
+ *       each tab switch (a capture listener for cbi-tab-active, which does not bubble); -> the open tab's name
+ *   followUntil(read, done, { delays, node })  -> { stop() }   read() after each delay in turn (default 3, 6, 12, 24, 48 s), at
+ *       most that many reads; stops at the first answer done() accepts, waits while the browser tab is hidden, and ends once
+ *       node has been in the document and left it (a page left in footstrap's router)
+ * ⚠ LIMITATIONS: the strip states the state AT THE READ (a registration that keeps dropping reads "accepted" between drops —
+ *   the Connection page judges ten minutes); captions wrap but are not measured, so a long translation makes the strip taller.
+ */
+function personaShort(pa) {
+	if (!pa || typeof pa !== 'object')
+		return null;
+	if (pa.name && (pa.label || pa.oem))
+		return String(pa.label || pa.oem).replace(/\s*\(.*$/, '');
+	const mk = (pa.stack && pa.stack.maker) || null;
+	return mk ? _('%s ONT', 'an ONT of that maker').format(String(mk)) : null;
+}
+
+/* LINE-STAGES BEGIN (pure: luci_live_check.py's route half runs it on a table of inputs) */
+function lineStages(d) {
+	d = d || {};
+	const p = (d.ploam == null || d.ploam === '' || isNaN(+d.ploam)) ? null : +d.ploam;
+	const pe = d.running ? (d.persona || null) : null;
+	const b = d.brief || null;
+	const st1 = (p === 5) ? 'ok' : (p === 7) ? 'err' : (p === null) ? 'unknown' : 'wait';
+	const cap1 = (p === 5) ? _('accepted') : (p === 7) ? _('refused') : (p === 3 || p === 4) ? _('registering…')
+		: (p === null) ? _('not checked') : _('no answer yet');
+	const creds = d.creds || {};
+	const s1 = { id: 'basic', label: _('Authentication'), state: st1, caption: cap1,
+		cap2: d.expert ? [ _('serial number', 'sent to the OLT') ].concat(creds.password ? [ _('password', 'sent to the OLT') ] : [],
+			creds.loid ? [ _('LOID', 'sent to the OLT') ] : []).join(' + ') : null };
+	const pres = function(id) {
+		const r = (pe && Array.isArray(pe.presented)) ? pe.presented.filter(function(x) { return x && x.id === id; })[0] : null;
+		return (r && r.value != null && r.value !== '') ? String(r.value) : null;
+	};
+	const mismatch = !!(pe && pe.base && pe.base.identity_match === false);
+	const st2 = !pe ? 'unknown' : mismatch ? 'warn' : d.trial ? 'info' : (st1 === 'ok') ? 'ok' : 'wait';
+	const ids = [ pres('vendor_id'), pres('equipment_id') ].filter(function(x) { return x; }).join(' · ');
+	const s2 = { id: 'ident', label: _('What the OLT sees'), state: st2,
+		plate: pe ? (personaShort(pe) || _('a generic ONT')) : null,
+		caption: !pe ? _('not checked') : (st2 === 'wait') ? _('Not reached yet') : (d.expert && ids) ? ids : null,
+		capWide: !!(pe && st2 !== 'wait' && d.expert && ids) };
+	let st3, cap3;
+	if (st1 !== 'ok' || !pe) { st3 = 'wait'; cap3 = _('Not reached yet'); }
+	else if (!b || !b.known) { st3 = 'unknown'; cap3 = _('not checked'); }
+	else if (!b.total) { st3 = 'wait'; cap3 = _('nothing yet'); }
+	else if (b.err && !b.held) { st3 = 'err'; cap3 = _('not reaching the router'); }
+	else if (b.err) { st3 = 'warn'; cap3 = _('partly delivered'); }
+	else if (b.unknown) { st3 = 'wait'; cap3 = _('not confirmed yet'); }
+	else { st3 = b.held ? 'ok' : 'info'; cap3 = b.text; }
+	const s3 = { id: 'vlan', label: _('Delivery'), state: st3, caption: cap3,
+		lanes: (b && pe && st1 === 'ok') ? b.lanes : [] };
+	let hint = null;
+	if (!d.running)
+		hint = { code: 'down', text: _('The module\'s GPON service is not running: nothing is sent to the OLT now.'), link: false };
+	else if (st1 === 'err')
+		hint = { code: 'refused', text: _('The OLT has switched this module off.'), link: true };
+	else if (st1 !== 'ok')
+		hint = { code: 'auth', text: _('The OLT has not accepted the module yet. The Authentication tab holds what the OLT checks.'), link: true };
+	else if (mismatch)
+		hint = { code: 'mismatch', text: _('The Vendor ID and Equipment ID are not those of the chosen model: the OLT may refuse the module.'), link: false };
+	else if (st3 === 'wait' && b && b.known && !b.total)
+		hint = { code: 'nosvc', text: _('The OLT has set up no service yet. What the OLT sees decides which services it sets up.'), link: true };
+	else if (st3 === 'err')
+		hint = { code: 'none', text: _('No service reaches the router'), link: true };
+	else if (st3 === 'warn')
+		hint = { code: 'some', text: N_(b.err, 'One service does not reach the router.', '%d services do not reach the router.').format(b.err), link: true };
+	return { stages: [ s1, s2, s3 ], hint: hint,
+		follow: st1 === 'wait' || (st1 === 'ok' && !!pe && !!b && b.known && !b.total) };
+}
+/* LINE-STAGES END */
+
+function injectRouteStyle() {
+	/* (no colour literal here: every colour is a theme token the adapter guarantees, tools/pp_theme.js) */
+	ppt.css('gpa-route', [
+		'.gpa-route { margin:.4em 0 1.1em; padding:.7em .8em .6em; border-radius:12px; border:1px solid var(--border-color-medium) }',
+		'.gpa-rt-row { display:grid; grid-template-columns:9fr 20fr 22fr 40fr 9fr; align-items:start }',
+		'.gpa-rt-end, .gpa-rt-st { display:flex; flex-direction:column; align-items:center; min-width:0; text-align:center }',
+		'.gpa-rt-st { background:none !important; border:0 !important; box-shadow:none !important; color:inherit !important; font:inherit; ' +
+			'cursor:pointer; padding:0 .25em .35em; margin:0; border-radius:10px; text-transform:none; letter-spacing:normal; height:auto; ' +
+			/* (footstrap gives every button word-break:break-all: "What the OLT s|ees" at 390 px) */
+			'word-break:normal; white-space:normal }',
+		'.gpa-rt-st:focus-visible { outline:2px solid var(--primary-color-high); outline-offset:2px }',
+		/* the track: 44 px, the line at its middle */
+		'.gpa-rt-trk { position:relative; width:100%; height:44px; display:flex; align-items:center; justify-content:center }',
+		'.gpa-rt-st > .gpa-rt-trk { width:calc(100% + .5em); margin:0 -.25em }',
+		'.gpa-rt-ln { position:absolute; top:50%; height:4px; margin-top:-2px; left:0; right:0; border-radius:2px; transform-origin:left center; ' +
+			'background:var(--primary-color-high) }',
+		'.gpa-rt-ln.gpa-rt-cable { height:2px; margin-top:-1px }',
+		'.gpa-rt-ln.gpa-rt-off { background:transparent; background:repeating-linear-gradient(90deg, var(--text-color-low) 0 6px, transparent 6px 11px); opacity:.7 }',
+		'.gpa-rt-end .gpa-rt-ln { left:50% } .gpa-rt-rtr .gpa-rt-ln { left:0; right:50% }',
+		'.gpa-rt-ic { position:relative; z-index:1; width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; ' +
+			'background:var(--background-color-high); border:1.5px solid var(--border-color-medium) }',
+		'.gpa-rt-ic .gpa-icon { width:20px; height:20px }',
+		'.gpa-rt-mark { position:relative; z-index:1; width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; ' +
+			'background:var(--gpa-c); color:var(--gpa-on) }',
+		'.gpa-s-wait .gpa-rt-mark, .gpa-s-unknown .gpa-rt-mark { background:var(--background-color-high); color:var(--gpa-c); border:2px dashed var(--gpa-c) }',
+		'.gpa-rt-mark .gpa-icon { width:19px; height:19px }',
+		'.gpa-rt-mark .gpa-glyph { right:-6px; bottom:-6px }',
+		/* the nameplate: the module behind it, offset */
+		'.gpa-rt-fig { position:relative; z-index:1; display:inline-block; max-width:calc(100% - 14px) }',
+		'.gpa-rt-body { position:absolute; left:7px; top:6px; right:-7px; bottom:-6px; border-radius:6px; ' +
+			'border:1.5px solid var(--border-color-medium); background:var(--background-color-medium, transparent) }',
+		'.gpa-rt-plate { position:relative; display:block; padding:.2em .7em; border-radius:6px; border:2px solid var(--gpa-c); ' +
+			'background:var(--background-color-high); font-weight:700; line-height:1.25; overflow-wrap:break-word; min-width:3.5em; min-height:1.25em }',
+		'.gpa-s-unknown .gpa-rt-plate { border-style:dashed }',
+		'.gpa-rt-s2 .gpa-rt-ln.gpa-rt-l { right:50% } .gpa-rt-s2 .gpa-rt-ln.gpa-rt-r { left:50% }',
+		/* the services on the cable: one bar per lane, in the lanes' own colours */
+		'.gpa-rt-lanes { position:absolute; left:0; right:0; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; gap:4px; z-index:1 }',
+		'.gpa-rt-lane { position:relative; height:4px; border-radius:2px; background:var(--lc); transform-origin:left center }',
+		'.gpa-rt-lane.lt-0 { --lc:var(--pp-lane-0) } .gpa-rt-lane.lt-1 { --lc:var(--pp-lane-1) } ' +
+			'.gpa-rt-lane.lt-2 { --lc:var(--pp-lane-2) } .gpa-rt-lane.lk-tv { --lc:var(--pp-lane-tv) }',
+		'.gpa-rt-lane.gpa-rt-cut { width:45%; background:transparent; background:repeating-linear-gradient(90deg, var(--lc) 0 7px, transparent 7px 11px) }',
+		'.gpa-rt-lane.gpa-rt-cut::after { content:""; position:absolute; right:-3px; top:-4px; width:4px; height:12px; border-radius:1px; background:var(--lc) }',
+		'.gpa-rt-more { position:absolute; right:0; top:2px; font-size:11px; font-weight:700; color:var(--pp-muted-fg) }',
+		/* the words under the track */
+		/* (the words take the stage's whole width and wrap at their spaces: centred shrink-to-fit items broke words mid-way at 390 px) */
+		'.gpa-rt-lb, .gpa-rt-cap, .gpa-rt-cap2, .gpa-rt-endl { align-self:stretch; text-align:center; overflow-wrap:break-word; min-width:0 }',
+		'.gpa-rt-lb { font-weight:600; line-height:1.25; margin-top:.25em }',
+		'.gpa-rt-st[aria-current="true"] .gpa-rt-lb { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:4px; ' +
+			'text-decoration-color:var(--gpa-c) }',
+		'.gpa-rt-cap { display:block; font-size:88%; line-height:1.3; color:var(--pp-muted-fg) }',
+		'.gpa-rt-cap .gpa-icon { display:inline-block; width:14px; height:14px; vertical-align:-2px; margin-right:.3em; color:var(--gpa-c) }',
+		'.gpa-s-ok .gpa-rt-cap .gpa-icon { color:var(--pp-ok-fg) } .gpa-s-warn .gpa-rt-cap .gpa-icon { color:var(--pp-warn-fg) } ' +
+			'.gpa-s-err .gpa-rt-cap .gpa-icon { color:var(--pp-err-fg) } .gpa-s-info .gpa-rt-cap .gpa-icon { color:var(--pp-info-fg) }',
+		'.gpa-rt-narrow { display:none }',
+		'.gpa-rt-cap2 { font-size:82%; line-height:1.3; color:var(--pp-muted-fg) }',
+		'.gpa-rt-endl { font-size:88%; line-height:1.25; margin-top:.25em; color:var(--pp-muted-fg) }',
+		'.gpa-rt-hint { display:flex; gap:.5em; align-items:flex-start; margin:.55em 0 0; line-height:1.45 }',
+		'.gpa-rt-hint > .gpa-icon { width:18px; height:18px; flex:none; margin-top:.1em }',
+		'.gpa-rt-hint a { color:inherit; text-decoration:underline; text-underline-offset:2px; font-weight:600; white-space:nowrap }',
+		'.gpa-rt-foot { margin:.35em 0 0; text-align:right; font-size:90% } .gpa-rt-foot a { color:inherit; text-decoration:underline; text-underline-offset:2px }',
+		/* the entrance sweep (once per page view; fill backwards: nothing stays in effect once it has run) */
+		'@keyframes gpa-rt-grow { from { transform:scaleX(0) } to { transform:scaleX(1) } }',
+		'@keyframes gpa-rt-set { from { opacity:0; transform:scale(.96) } to { opacity:1; transform:scale(1) } }',
+		'@keyframes gpa-rt-beat { 0%, 100% { opacity:1 } 50% { opacity:.35 } }',
+		'.gpa-rt-enter .gpa-rt-ln.gpa-rt-sw, .gpa-rt-enter .gpa-rt-lanes.gpa-rt-sw { animation:gpa-rt-grow .3s ease-out backwards; animation-delay:var(--gpa-d, 0s) }',
+		'.gpa-rt-enter .gpa-rt-fig.gpa-rt-sw, .gpa-rt-enter .gpa-rt-mark.gpa-rt-sw { animation:gpa-rt-set .3s ease-out backwards; animation-delay:var(--gpa-d, 0s) }',
+		'.gpa-rt-watch .gpa-rt-first .gpa-rt-cap .gpa-icon { animation:gpa-rt-beat 1.6s ease-in-out infinite }',
+		'@media (prefers-reduced-motion: reduce) { .gpa-route *, .gpa-route { animation:none !important } }',
+		/* a phone: the ends are icons, the expert-only lines go (they stay in each button's label) */
+		'@media (max-width: 640px) { .gpa-rt-row { grid-template-columns:28px minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr) 28px } ' +
+			'.gpa-rt-endl, .gpa-rt-wide { display:none } .gpa-rt-narrow { display:inline } .gpa-route { padding:.5em .35em .45em; margin-bottom:.8em } ' +
+			'.gpa-rt-trk { height:36px } .gpa-rt-ic, .gpa-rt-mark { width:28px; height:28px } .gpa-rt-plate { padding:.1em .4em; font-size:90% } ' +
+			'.gpa-rt-lb { font-size:85% } .gpa-rt-cap { font-size:80% } .gpa-rt-hint { font-size:90%; margin-top:.4em } .gpa-rt-foot { font-size:85% } }'
+	], injectAssistStyle);
+}
+
+function route(o) {
+	injectRouteStyle();
+	o = o || {};
+	const node = E('section', { 'class': 'gpa-route', 'role': 'group', 'aria-label': o.label || _('From the OLT to the router') });
+	let last = null, cur = null, drawn = false;
+	const btns = {};
+	const glyphOf = function(st) { return icon(STATE_ICON[st] || 'question', 14); };
+	const line = function(on, cls, i) {
+		return E('span', { 'class': 'gpa-rt-ln' + (cls ? ' ' + cls : '') + (on ? ' gpa-rt-sw' : ' gpa-rt-off'), 'style': on ? '--gpa-d:' + (i * 0.22) + 's' : null });
+	};
+	/* a stage carries the line on while it works or only warns (a warning is never a cut); the beat marks the first that is not working */
+	const holds = function(s) { return s.state === 'ok' || s.state === 'info' || s.state === 'warn'; };
+	const works = function(s) { return s.state === 'ok' || s.state === 'info'; };
+	const draw = function(r, prev) {
+		const S = r.stages, n = S.length;
+		const h = [ holds(S[0]), holds(S[1]), holds(S[2]) ];
+		const first = works(S[0]) ? (works(S[1]) ? (works(S[2]) ? -1 : 2) : 1) : 0;
+		const lbl = function(s, i) {
+			return _('Step %d of %d: %s — %s').format(i + 1, n, s.label, stateWord(s.state)) + (s.caption ? ' (' + s.caption + ')' : '') +
+				(s.cap2 ? ' (' + s.cap2 + ')' : '');
+		};
+		const words = function(s) {
+			return [ E('span', { 'class': 'gpa-rt-lb' }, [ s.label ]),
+				E('span', { 'class': 'gpa-rt-cap' }, [ glyphOf(s.state) ].concat(s.capWide
+					? [ E('span', { 'class': 'gpa-rt-wide' }, [ s.caption ]), E('span', { 'class': 'gpa-rt-narrow' }, [ stateWord(s.state) ]) ]
+					: [ E('span', {}, [ s.caption || stateWord(s.state) ]) ])),
+				s.cap2 ? E('span', { 'class': 'gpa-rt-cap2 gpa-rt-wide' }, [ s.cap2 ]) : '' ];
+		};
+		const stage = function(s, i, fig) {
+			const simpleLink = (s.id === 'vlan' && o.simple);
+			const attrs = { 'class': 'gpa-rt-st gpa-rt-s' + (i + 1) + ' gpa-s-' + s.state + (i === first ? ' gpa-rt-first' : ''),
+				'data-stage': s.id, 'aria-label': lbl(s, i),
+				'title': simpleLink ? _('Open the Connection page') : _('Opens the %s tab').format(s.label),
+				'aria-current': (cur === s.id) ? 'true' : null };
+			let b;
+			if (simpleLink) {
+				attrs.href = L.url('admin/gpon/connection');
+				b = E('a', attrs, [ E('span', { 'class': 'gpa-rt-trk' }, fig) ].concat(words(s)));
+				b.style.textDecoration = 'none';
+			}
+			else {
+				attrs.type = 'button';
+				attrs.click = function(ev) { if (o.onStage) o.onStage(s.id, ev); };
+				b = E('button', attrs, [ E('span', { 'class': 'gpa-rt-trk' }, fig) ].concat(words(s)));
+			}
+			btns[s.id] = b;
+			if (prev && prev.stages[i] && prev.stages[i].state !== s.state)
+				ringOnce(b.querySelector('.gpa-rt-cap'));
+			return b;
+		};
+		const s1 = stage(S[0], 0, [ line(h[0], null, 1),
+			E('span', { 'class': 'gpa-rt-mark' + (h[0] ? ' gpa-rt-sw' : ''), 'style': '--gpa-d:.3s' }, [ icon('key', 19),
+				E('span', { 'class': 'gpa-glyph' }, [ icon(STATE_ICON[S[0].state] || 'question', 13) ]) ]) ]);
+		const s2 = stage(S[1], 1, [ line(h[0], 'gpa-rt-l', 2), line(h[0] && h[1], 'gpa-rt-r gpa-rt-cable', 3),
+			E('span', { 'class': 'gpa-rt-fig' + (h[0] && h[1] ? ' gpa-rt-sw' : ''), 'style': '--gpa-d:.55s' }, [
+				E('span', { 'class': 'gpa-rt-body', 'aria-hidden': 'true' }),
+				E('span', { 'class': 'gpa-rt-plate' }, [ S[1].plate || '' ]) ]) ]);
+		const lanes = (S[2].lanes || []).slice(0, 4);
+		const more = (S[2].lanes || []).length - lanes.length;
+		const fig3 = lanes.length ? [ E('span', { 'class': 'gpa-rt-lanes' + (h[1] ? ' gpa-rt-sw' : ''), 'style': '--gpa-d:.8s' },
+			lanes.map(function(l) {
+				return E('span', { 'class': 'gpa-rt-lane ' + (l.kind === 'tv' ? 'lk-tv' : 'lt-' + (l.tone || 0)) + (l.cut ? ' gpa-rt-cut' : '') });
+			})), more > 0 ? E('span', { 'class': 'gpa-rt-more', 'aria-hidden': 'true' }, [ '+' + more ]) : '' ]
+			: [ line(false, 'gpa-rt-cable', 4) ];
+		const s3 = stage(S[2], 2, fig3);
+		const end = function(cls, ic, text, on, i) {
+			return E('div', { 'class': 'gpa-rt-end ' + cls, 'aria-hidden': 'true' }, [
+				E('span', { 'class': 'gpa-rt-trk' }, [ line(on, cls === 'gpa-rt-rtr' ? 'gpa-rt-cable' : null, i), E('span', { 'class': 'gpa-rt-ic' }, [ icon(ic, 20) ]) ]),
+				E('span', { 'class': 'gpa-rt-endl' }, [ text ]) ]);
+		};
+		const kids = [ E('div', { 'class': 'gpa-rt-row' }, [ end('gpa-rt-olt', 'building', _('The operator'), h[0], 0), s1, s2, s3,
+			end('gpa-rt-rtr', 'router', _('The router'), h[0] && h[1] && h[2], 5) ]) ];
+		const url = L.url('admin/gpon/connection');
+		if (r.hint)
+			kids.push(E('p', { 'class': 'gpa-rt-hint', 'role': 'note' }, [ icon('info', 18), E('span', {}, [ r.hint.text ].concat(
+				r.hint.link ? [ ' ', E('a', { 'href': url }, [ _('The Connection page says why ›') ]) ] : [])) ]));
+		else
+			kids.push(E('p', { 'class': 'gpa-rt-foot' }, [ E('a', { 'href': url }, [ _('The Connection page shows this live ›') ]) ]));
+		L.dom.content(node, kids);
+	};
+	return {
+		node: node,
+		update: function(r) {
+			if (!drawn && !ppt.reducedMotion())
+				node.classList.add('gpa-rt-enter');
+			else
+				node.classList.remove('gpa-rt-enter');
+			draw(r, drawn ? last : null);
+			drawn = true;
+			last = r;
+		},
+		current: function(id) {
+			cur = id;
+			Object.keys(btns).forEach(function(k) {
+				if (k === id) btns[k].setAttribute('aria-current', 'true');
+				else btns[k].removeAttribute('aria-current');
+			});
+		},
+		watching: function(on) { node.classList.toggle('gpa-rt-watch', !!on && !ppt.reducedMotion()); }
+	};
+}
+
+function openTab(root, name) {
+	const a = root ? root.querySelector('.cbi-tabmenu > li[data-tab="' + name + '"] > a') : null;
+	if (!a)
+		return false;
+	a.click();
+	const menu = a.closest('.cbi-tabmenu');
+	if (menu && menu.getBoundingClientRect().top < 0 && menu.scrollIntoView)
+		menu.scrollIntoView({ block: 'start' });
+	return true;
+}
+
+function onTab(root, fn) {
+	if (!root)
+		return null;
+	root.addEventListener('cbi-tab-active', function(ev) { fn(ev.detail && ev.detail.tab); }, true);
+	const li = root.querySelector('.cbi-tabmenu > li.cbi-tab[data-tab]');
+	return li ? li.getAttribute('data-tab') : null;
+}
+
+function followUntil(read, done, o) {
+	o = o || {};
+	const delays = (o.delays || [ 3000, 6000, 12000, 24000, 48000 ]).slice();
+	const node = o.node || null;
+	let timer = null, stopped = false, seen = false, unwait = null;
+	const gone = function() {
+		if (!node)
+			return false;
+		if (node.isConnected) {
+			seen = true;
+			return false;
+		}
+		return seen;
+	};
+	const stop = function() {
+		stopped = true;
+		if (timer)
+			window.clearTimeout(timer);
+		timer = null;
+		if (unwait)
+			unwait();
+		unwait = null;
+		if (o.onEnd)
+			o.onEnd();
+	};
+	const next = function() {
+		if (stopped)
+			return;
+		if (!delays.length)
+			return stop();
+		timer = window.setTimeout(fire, delays.shift());
+	};
+	const fire = function() {
+		timer = null;
+		if (stopped)
+			return;
+		if (gone())
+			return stop();
+		if (document.hidden) {
+			unwait = ppt.on(document, 'visibilitychange', function() {
+				if (document.hidden)
+					return;
+				if (unwait)
+					unwait();
+				unwait = null;
+				fire();
+			}, { node: node });
+			return;
+		}
+		Promise.resolve(read()).then(function(ans) {
+			if (stopped)
+				return;
+			if (gone() || done(ans))
+				return stop();
+			next();
+		}, function() { next(); });
+	};
+	gone();
+	next();
+	return { stop: stop };
+}
+
 function saveFile(name, data, mime) {
 	const blob = new Blob([ data ], { type: mime || 'application/octet-stream' });
 	const url = URL.createObjectURL(blob);
@@ -1844,7 +3036,20 @@ function saveFile(name, data, mime) {
 	window.setTimeout(function() { URL.revokeObjectURL(url); a.remove(); }, 1000);
 }
 
+/* W1230 — the profile builder's backend (W1225 §4.1): the draft's preview (omcid's own resolver: what the OLT would see), the
+ * draft tried through the journal, the profile in force kept, and the ledger of what the OLT asked (its blocks "from this line";
+ * connection.js declares its own copy until the page moves to this one). A draft is ONE object {"gpon.onu.OPTION": value |
+ * [rows] | ""}; a param left undefined is not sent (rpcd refuses a JSON null: gate 2kk) */
+const callProfilePreview = rpc.declare({ object: 'luci.gpon', method: 'profile_preview', params: [ 'set' ] });
+const callProfileTry = rpc.declare({ object: 'luci.gpon', method: 'profile_try', params: [ 'set', 'dry', 'i_understand' ], nobatch: true });
+const callProfileKeep = rpc.declare({ object: 'luci.gpon', method: 'profile_keep', params: [ 'label', 'replace' ], nobatch: true });
+const callOltAsked = rpc.declare({ object: 'luci.gpon', method: 'olt_asked' });
+
 return baseclass.extend({
+	callProfilePreview: callProfilePreview,
+	callProfileTry: callProfileTry,
+	callProfileKeep: callProfileKeep,
+	callOltAsked: callOltAsked,
 	callStatus: callStatus,
 	callInfo: callInfo,
 	board: board,
@@ -1863,7 +3068,14 @@ return baseclass.extend({
 	callSlotSwitch: callSlotSwitch,
 	callLoggerStatus: callLoggerStatus,
 	callServices: callServices,
+	callProfileGet: callProfileGet,
 	callOmcidState: callOmcidState,
+	callProfileLibrary: callProfileLibrary,
+	callProfileExport: callProfileExport,
+	callProfileImportPlan: callProfileImportPlan,
+	callProfileImportTry: callProfileImportTry,
+	callProfileRemove: callProfileRemove,
+	callAgentPage: callAgentPage,
 	callMibTemplates: callMibTemplates,
 	callLoggerControl: callLoggerControl,
 	callLoggerPack: callLoggerPack,
@@ -1874,6 +3086,7 @@ return baseclass.extend({
 	reregDone: reregDone,
 	ruleFires: ruleFires,
 	restartReasons: restartReasons,
+	optionName: optionName,
 	rebootAfter: rebootAfter,
 	applyNoticeContent: applyNoticeContent,
 	pendingEffects: pendingEffects,
@@ -1897,7 +3110,6 @@ return baseclass.extend({
 	ponBadge: ponBadge,
 	slotReasonText: slotReasonText,
 	slotKindText: slotKindText,
-	linkText: linkText,
 	secret: secret,
 	rebootText: rebootText,
 	oltText: oltText,
@@ -1926,5 +3138,29 @@ return baseclass.extend({
 	modeSwitch: modeSwitch,
 	expertNote: expertNote,
 	saveFile: saveFile,
-	mibLink: mibLink
+	adviceSentence: adviceSentence,
+	adviceItem: adviceItem,
+	mibLink: mibLink,
+	chip: chip,
+	evidenceChips: evidenceChips,
+	foldText: foldText,
+	dialog: dialog,
+	searchList: searchList,
+	pickButton: pickButton,
+	trialOf: trialOf,
+	trialBar: trialBar,
+	callAgentConfirm: callAgentConfirm,
+	callAgentRevert: callAgentRevert,
+	announce: announce,
+	undoLine: undoLine,
+	latest: latest,
+	rowParse: rowParse,
+	rowFormat: rowFormat,
+	rowWords: rowWords,
+	personaShort: personaShort,
+	lineStages: lineStages,
+	route: route,
+	openTab: openTab,
+	onTab: onTab,
+	followUntil: followUntil
 });

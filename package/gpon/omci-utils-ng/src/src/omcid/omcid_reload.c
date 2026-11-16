@@ -4,6 +4,7 @@
  * W762's — IMPL_CONFIG_ONU §11.9). */
 #include "omcid_reload.h"
 #include "omcid_persona.h"     /* W1153: the device in force, by name */
+#include "omcid_profile.h"     /* W1189: the resolved profile's keys (what a change of it moves) */
 #include "omcid_alarm.h"       /* omcid_notify_enable: notifications off while the MIB is rebuilt, as at a start */
 #include "omcid_mcc.h"         /* omci_mcc_reinit: the multicast core's start-up step of a new process */
 #include "omcid_swimage.h"     /* OMCID_SWDL_* */
@@ -59,11 +60,25 @@ static bool sdiff(const char *a, const char *b) { return !str_eq(a ? a : "", b ?
 
 /* TASKS #621: the identity omcid sets (struct omcid_ident), compared BY EFFECT — attribute by attribute — and each changed
  * one named by the options among its inputs whose text changed (else by its first input: the effect moved with an
- * input of another key). A key whose change moves nothing (an
- * ident_pad with no identity set, an omcid_version while mod_omcid is off) re-registers nothing. */
+ * input of another key — W1189: the base's, when the base moved: `persona`). A key whose change moves nothing (an
+ * ident_pad with no identity set) re-registers nothing. */
 struct ikey { const char *name; u32 off; };
 /* the option name as a LITERAL (port_scoping/scripts/gpon_keys_check.py K4 reads the plan's names; t_rl_plan the reports) */
 #define IK(s, f) { s, (u32)__builtin_offsetof(struct omcid_cfg, f) }
+/* W1189 (R3): a value moved and no option of its own changed — a layer under the owner's gave it and THAT layer moved. The
+ * option of the profile to name: the base's (the option, or the identity choosing another device), else the stack's, else
+ * the fact rows' (a held OMCC version the owner's row applies). NULL = no layer's option changed */
+static const char *prof_moved(const struct omcid_cfg *a, const struct omcid_cfg *b)
+{
+	if (sdiff(a->persona_opt, b->persona_opt) ||
+	    sdiff(a->prof.base ? a->prof.base->name : NULL, b->prof.base ? b->prof.base->name : NULL))
+		return "persona";
+	if (sdiff(a->persona_stack, b->persona_stack))
+		return "persona_stack";   /* reload-mutant:value_stack */
+	if (sdiff(a->persona_rows[OMNG_PROW_FACT], b->persona_rows[OMNG_PROW_FACT]))
+		return "persona_fact";
+	return NULL;
+}
 static void why(struct omcid_rl_plan *p, const struct omcid_cfg *a, const struct omcid_cfg *b, const struct ikey *k, u32 n)
 {
 	bool any = false;
@@ -72,8 +87,11 @@ static void why(struct omcid_rl_plan *p, const struct omcid_cfg *a, const struct
 			omcid_rl_add(p, k[i].name);
 			any = true;
 		}
-	if (!any && n)
-		omcid_rl_add(p, k[0].name);
+	/* the effect moved with no input of its own changing: the layer that gives the value moved, else the first */
+	if (!any && n) {
+		const char *m = prof_moved(a, b);
+		omcid_rl_add(p, m ? m : k[0].name);
+	}
 }
 
 static void ident_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const struct omcid_cfg *b)
@@ -85,8 +103,8 @@ static void ident_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const
 	static const struct ikey K_ME6[] = { IK("cp_hw_ver_sync", cp_hw_ver_sync), IK("ont_version", ont_version),
 					     IK("vendor_id", vendor_id), IK("equipment_id", equipment_id),
 					     IK("ident_pad", ident_pad) };
-	static const struct ikey K_SW[] = { IK("mod_omcid", mod_omcid), IK("omcid_version", omcid_version),
-					    IK("omcid_version2", omcid_version2), IK("ident_pad", ident_pad) };
+	static const struct ikey K_SW[] = { IK("omcid_version", omcid_version), IK("omcid_version2", omcid_version2),
+					    IK("ident_pad", ident_pad) };
 	const struct omcid_ident *x = &a->id, *y = &b->id;
 	bool ven, eq;
 	ven = x->vendor_src != y->vendor_src ||
@@ -101,8 +119,12 @@ static void ident_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const
 		why(p, a, b, K_VER, ARRAY_LEN(K_VER));
 	if (x->tm != y->tm)
 		why(p, a, b, K_TM, ARRAY_LEN(K_TM));
-	if (x->omcc != y->omcc)   /* TASKS #687: the OMCC version a persona presents (ONU2-G attr 2) */
-		omcid_rl_add(p, "omcc_version");
+	if (x->omcc != y->omcc) {
+		/* TASKS #687: the OMCC version a layer of the profile presents (ONU2-G attr 2; R3): the owner's option coming or
+		 * going, else the layer that moved */
+		const char *m = a->omcc_src != b->omcc_src ? NULL : prof_moved(a, b);
+		omcid_rl_add(p, m ? m : "omcc_version");
+	}
 	if (x->me6 != y->me6 || x->me6_version_set != y->me6_version_set || x->me6_all != y->me6_all ||
 	    (y->me6_version_set && memcmp(x->me6_version, y->me6_version, sizeof x->me6_version)) ||
 	    (y->me6_all && (memcmp(x->me6_a_version, y->me6_a_version, sizeof x->me6_a_version) ||
@@ -114,6 +136,23 @@ static void ident_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const
 			why(p, a, b, K_SW, ARRAY_LEN(K_SW));
 			break;
 		}
+}
+
+/* the template a configuration runs, by EFFECT. OMCID-FIX(own template by its text) — W1230: a base's OWN template (its persona
+ * word "persona:<name>", omcid_persona.h) is the device's TEXT, and no transform runs over it (omcid_config.c R4), so two bases
+ * with the same text build the same MIB: a kept copy of the device in force (the profile builder's Keep, `omng profile import`:
+ * the same template under the name x_…) is no template change. Measured before (omcid_test_resolve.c t_persona_resolve_export,
+ * the export installed and chosen with the import plan's writes): every template device re-registered for `persona` with an
+ * equal profile key. Every other template by its path, as before */
+static bool tmpl_moved(const struct omcid_cfg *a, const struct omcid_opts *ao, const struct omcid_cfg *b,
+		       const struct omcid_opts *bo)
+{
+	const struct omcid_persona *x = a->prof.base, *y = b->prof.base;
+	if (!sdiff(ao->mib_path, bo->mib_path))
+		return false;
+	return !(a->prof.shape_device && b->prof.shape_device && x && y && x->mib && y->mib &&   /* reload-mutant:own_template */
+		 x->mib_len == y->mib_len && !memcmp(x->mib, y->mib, x->mib_len) && ao->mib_path && bo->mib_path &&
+		 str_eq(ao->mib_path, a->tmpl) && str_eq(bo->mib_path, b->tmpl));
 }
 
 static u32 swdl_mode(const struct omcid_cfg *c)
@@ -132,11 +171,9 @@ void omcid_rl_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const str
 	/* the MIB template and its structural transforms (omcid.sh Phase 1 / 7b.2 decisions, omcid_config.c): by EFFECT — a
 	 * key whose change moves nothing (uni_type under an explicit mib_file) re-registers nothing */
 	{
-		bool tmpl = sdiff(ao->mib_path, bo->mib_path), prx = xa->prx126 != xb->prx126, slot = xa->slot != xb->slot;
+		bool tmpl = tmpl_moved(a, ao, b, bo), prx = xa->prx126 != xb->prx126, slot = xa->slot != xb->slot;
 		u32 n0 = p->n;
 		if (tmpl) {
-			if (sdiff(a->mib_env, b->mib_env))
-				omcid_rl_add(p, "mib_file (U-Boot)");
 			if (sdiff(a->mib_uci, b->mib_uci))
 				omcid_rl_add(p, "mib_file");
 			if (sdiff(a->uni_type, b->uni_type))
@@ -150,32 +187,90 @@ void omcid_rl_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const str
 		}
 		if (slot && sdiff(a->pon_slot, b->pon_slot))
 			omcid_rl_add(p, "pon_slot");
-		/* (TASKS #687: a persona that came or went moved the template with the identity keys, which name it below) */
-		if ((tmpl || prx || slot) && p->n == n0 && a->persona == b->persona)
-			omcid_rl_add(p, "mib_file");   /* the effect moved with no key changing (a template file appeared) */
+		/* (TASKS #687: a base that came or went moved the template with the keys that chose it, which the profile's plan
+		 * below names) */
+		if ((tmpl || prx || slot) && p->n == n0)   /* the effect moved with no key of its own changing: the base gave it */
+			omcid_rl_add(p, sdiff(a->persona_opt, b->persona_opt) || sdiff(a->prof.rereg_key, b->prof.rereg_key) ? "persona" :
+				     "mib_file");
 		/* W866 (TASKS #633 MT1): the IP host config data instances added (omcid_config.h "ip_hosts"), by effect — 1, unset
 		 * and an ignored text all add none */
 		if (xa->ip_hosts != xb->ip_hosts)
 			omcid_rl_add(p, "ip_hosts");
 	}
 	ident_plan(p, a, b);
-	/* W1091 (TASKS #695): the persona library changed — the shipped file, or the owner's / an agent's overlay: what the OLT
-	 * is answered by may have changed, so the line re-registers and the OLT asks again (a library whose files are unchanged is
-	 * the same one: omcid_library.h) */
-	if (a->from_uci && b->from_uci && a->lib != b->lib)
-		omcid_rl_add(p, "persona");
-	/* W1153: the owner's choice (gpon.onu.persona) moved the device in force — by effect, as the identity: a choice that keeps
-	 * the device (auto -> the device the identity already names) re-registers nothing. Compared by name (a reloaded library
-	 * holds the same device at another address) */
-	if (a->from_uci && b->from_uci && sdiff(a->persona_opt, b->persona_opt) &&
-	    sdiff(a->persona ? a->persona->name : NULL, b->persona ? b->persona->name : NULL))
-		omcid_rl_add(p, "persona");
-	/* ... a NEW name the library does not have is answered as refused (the start's rule: the automatic choice runs) */
-	if (b->persona_bad && (!a->persona_bad || sdiff(a->persona_opt, b->persona_opt))) {
-		char why[160];
-		snprintf(why, sizeof why, "'%s' is not a device of the persona library: the identity chooses the device",
-			 b->persona_opt);
-		omcid_rl_refuse(p, "persona", why);
+	/* W1189 (TASKS #734, omcid_profile.h): THE PROFILE IN FORCE, by effect — what the OLT sees of it is two keys of the
+	 * resolved profile. rereg_key moved = the base, the stack, the shape, the answer rule or an answer fact the OLT must
+	 * re-read to see changed: the line re-registers, named by every option of the profile whose text changed (none: the
+	 * library's files did — the shipped file, a local profile installed / changed / removed: `persona`). A change that
+	 * resolves to the same profile (auto -> the device the identity already names; a local profile installed and not in
+	 * force; a row that is "the same as the base") re-registers nothing. LIVE: the owner's answer rows (the fixed answers
+	 * answer the next request) and the Dying Gasp rule (read at the next reboot of ours) */
+	if (a->from_uci && b->from_uci) {
+		static const struct { const char *name; u32 off; } K[] = {
+			IK("persona", persona_opt), IK("persona_stack", persona_stack), IK("persona_accept", persona_accept),
+			IK("persona_quirk", persona_rows[OMNG_PROW_QUIRK]), IK("persona_attr", persona_rows[OMNG_PROW_ATTR]),
+			IK("persona_class", persona_rows[OMNG_PROW_CLASS]), IK("persona_fact", persona_rows[OMNG_PROW_FACT]),
+		};
+		static const struct { const char *name; enum omng_prow_kind kind; } ROWS[] = {
+			{ "persona_quirk", OMNG_PROW_QUIRK }, { "persona_answer", OMNG_PROW_ANSWER }, { "persona_attr", OMNG_PROW_ATTR },
+			{ "persona_class", OMNG_PROW_CLASS }, { "persona_fact", OMNG_PROW_FACT },
+		};
+		const struct omcid_profile *pa = &a->prof, *pb = &b->prof;
+		if (sdiff(pa->rereg_key, pb->rereg_key)) {   /* reload-mutant:profile_rereg */
+			bool named = false;   /* (not the plan's count: a name a value's move already gave is not added twice) */
+			for (u32 i = 0; i < ARRAY_LEN(K); i++)
+				if (sdiff((const char *)a + K[i].off, (const char *)b + K[i].off)) {
+					omcid_rl_add(p, K[i].name);
+					named = true;
+				}
+			if (!named)
+				omcid_rl_add(p, "persona");
+		}
+		if (sdiff(pa->answer_key, pb->answer_key))   /* reload-mutant:profile_live */
+			live_add(p, sdiff(a->persona_rows[OMNG_PROW_ANSWER], b->persona_rows[OMNG_PROW_ANSWER]) ? "persona_answer" :
+				 "persona");
+		if (pa->dying_gasp != pb->dying_gasp)
+			live_add(p, sdiff(a->persona_dying_gasp, b->persona_dying_gasp) ? "persona_dying_gasp" : "persona");
+		/* a NEW text the profile refuses is answered as refused, naming it and what runs instead (the start's rule: it never
+		 * costs another value) */
+		if (pb->base_bad && (!pa->base_bad || sdiff(a->persona_opt, b->persona_opt))) {
+			char why[160];
+			snprintf(why, sizeof why, "'%s' is not a device of the persona library: the identity chooses the device",
+				 b->persona_opt);
+			omcid_rl_refuse(p, "persona", why);
+		}
+		if (pb->stack_bad && (!pa->stack_bad || sdiff(a->persona_stack, b->persona_stack))) {
+			char why[160];
+			snprintf(why, sizeof why, "'%s' is not a stack of the persona library: the device or the serial chooses the stack",
+				 b->persona_stack);
+			omcid_rl_refuse(p, "persona_stack", why);
+		}
+		if (b->persona_accept[0] && pb->accept_from != OMCID_BY_OWNER && sdiff(a->persona_accept, b->persona_accept)) {
+			char why[160];
+			snprintf(why, sizeof why, "'%s' is not default, strict or promiscuous: the device's answer rule is used",
+				 b->persona_accept);
+			omcid_rl_refuse(p, "persona_accept", why);
+		}
+		if (b->persona_dying_gasp[0] && pb->dying_gasp_from != OMCID_BY_OWNER &&
+		    sdiff(a->persona_dying_gasp, b->persona_dying_gasp)) {
+			char why[160];
+			snprintf(why, sizeof why, "'%s' is not 0 or 1: the device's rule is used", b->persona_dying_gasp);
+			omcid_rl_refuse(p, "persona_dying_gasp", why);
+		}
+		for (u32 k = 0; k < ARRAY_LEN(ROWS); k++) {
+			const struct omcid_prof_rows *l = &pb->rows[ROWS[k].kind];
+			u32 bad = 0;
+			if (!sdiff(a->persona_rows[ROWS[k].kind], b->persona_rows[ROWS[k].kind]))
+				continue;
+			for (u32 i = 0; i < l->n; i++)
+				bad += l->state[i] == OMCID_CS_REFUSED;
+			if (bad || l->over) {
+				char why[160];
+				snprintf(why, sizeof why, "%u of its rows %s refused (the status names each): the other rows apply",
+					 (unsigned)(bad + (l->over ? 1u : 0u)), bad + (l->over ? 1u : 0u) == 1u ? "is" : "are");
+				omcid_rl_refuse(p, ROWS[k].name, why);
+			}
+		}
 	}
 	/* -o / -i / -g as parsed (the values omcid runs with) */
 	/* W1036: a NEW text the registry refuses is answered as refused, naming it and what runs instead (omcid_config.c
@@ -194,8 +289,10 @@ void omcid_rl_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const str
 	}
 	if (ao->omcc != bo->omcc)
 		omcid_rl_add(p, "omcc_version");
-	if (ao->iop_mask != bo->iop_mask)
-		omcid_rl_add(p, sdiff(a->iop_env, b->iop_env) ? "omci_iop_mask (U-Boot)" : "omci_iop_mask");
+	if (ao->iop_mask != bo->iop_mask) {   /* (R3: the base's mask, where the option gives none) */
+		const char *m = sdiff(a->iop_uci, b->iop_uci) ? NULL : prof_moved(a, b);
+		omcid_rl_add(p, m ? m : "omci_iop_mask");
+	}
 	if (ao->lct_port != bo->lct_port)
 		omcid_rl_add(p, "network.lct.device");
 	/* ME 7's download mode (read at start until #620; applied inside the re-registration: the event start's test-mode row,

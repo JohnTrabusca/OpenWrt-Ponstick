@@ -297,7 +297,7 @@ static int oc_odi(int fd)
 			oc_dbg(OC_ERR, "OPTIC_RECONFIG execution FAILED\n");
 			return e;
 		}
-		struct optic_cal_lines l = { og_err, og_out, false, { 0, 0, 0 }, false, NULL, 0 };
+		struct optic_cal_lines l = { og_err, og_out, false, { 0, 0, 0 }, false, NULL, 0, NULL };
 		int vn = 0;
 		e = og_sanitize(&l.calibrated, &vn, l.ver);
 		if (e == 0) e = optic_cal_apply_ex(fd, &l);

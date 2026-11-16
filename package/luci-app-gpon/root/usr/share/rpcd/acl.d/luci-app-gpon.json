@@ -15,7 +15,8 @@
 				"omci.agent": [ "page" ],
 				"system": [ "board" ],
 				"luci.gpon": [ "status", "info", "goi", "slot", "identity", "logger_status", "apply_caps", "key_forms", "omcid_state",
-					"assist_get", "services", "tv", "trace_get", "trace_pcap", "assist_presets",
+					"assist_get", "services", "tv", "olt_asked", "trace_get", "trace_pcap",
+					"profile_get", "profile_library", "profile_export", "profile_import_plan", "profile_preview",
 					"uboot_state", "uboot_value", "live_get", "inventory_get", "events_get",
 					"software_get", "qos_hw_get", "qos_prov_get",
 					"slot_inspect", "uboot_inspect", "proc_top", "mib_get", "mib_templates", "goi_decode", "light_limits", "mac_table",
@@ -34,7 +35,8 @@
 					"assist_apply", "assist_undo", "guard_set",
 					"uboot_apply", "uboot_undo", "ui_mode_set", "mib_refresh", "clock_sync", "olt_fw_forget", "olt_fw_image_delete",
 					"unit_env_reset", "unit_env_reset_cancel", "unit_env_calgate_download", "unit_env_calgate_verify",
-					"unit_env_envtest", "flash_test_start", "flash_copy_start", "flash_layout_start" ]
+					"unit_env_envtest", "flash_test_start", "flash_copy_start", "flash_layout_start",
+					"profile_import_try", "profile_remove", "profile_try", "profile_keep" ]
 			},
 			"cgi-io": [ "upload" ],
 			"file": {

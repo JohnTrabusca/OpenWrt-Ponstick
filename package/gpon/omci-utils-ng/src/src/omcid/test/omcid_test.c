@@ -9,6 +9,8 @@
 #include "omcid_test.h"
 #include "omcid_equip.h"   /* OMCID_IOC_GTC_SERIAL_NUMBER_GET (ME 268 validate reads ONU-G through its getters) */
 #include "omcid_library.h" /* W1091: the persona library the tests run with */
+#include "omcid_profile.h" /* W1189: the tests' profile in force */
+#include "omcid_config.h"
 #include "base/base.h"
 #include <string.h>
 #include <stdlib.h>   /* getenv: OMCID_TEST_ONLY */
@@ -1162,22 +1164,106 @@ long omcid_test_lib_read(void *user, const char *path, char *buf, u32 cap)
 	return (long)n;
 }
 
-const char *omcid_test_lib_dir(void)
+const char *omcid_test_lib_file(void)
 {
-	const char *d = getenv("OMCID_TEST_LIBRARY_DIR");
-	return d && *d ? d : "src/presets";
+	const char *d = getenv("OMCID_TEST_LIBRARY");
+	return d && *d ? d : "build/personas.json";
+}
+
+const char *omcid_test_lib_tmpl(void)
+{
+	const char *d = getenv("OMCID_TEST_TEMPLATES");
+	return d && *d ? d : "src/presets/persona/";
 }
 
 static const struct omcid_library *g_test_lib;
 const struct omcid_library *omcid_test_library(void) { return g_test_lib; }
 
+/* omcid_test_lib_load's reader: the text at TEST_LIB_MEM, every other path through the test's reader (or the disk) */
+#define TEST_LIB_MEM "<test library text>"
+static struct { const char *text; omcid_lib_read_fn rd; omcid_lib_list_fn ls; } g_tl;
+static long tl_read(void *user, const char *path, char *buf, u32 cap)
+{
+	size_t n;
+	if (!g_tl.text || strcmp(path, TEST_LIB_MEM))
+		return g_tl.rd ? g_tl.rd(user, path, buf, cap) : omcid_test_lib_read(user, path, buf, cap);
+	n = strlen(g_tl.text);
+	if (n >= cap)
+		return -EFBIG;
+	memcpy(buf, g_tl.text, n + 1);
+	return (long)n;
+}
+static long tl_list(void *user, const char *dir, char *names, u32 cap)
+{
+	return g_tl.ls(user, dir, names, cap);
+}
+
+const struct omcid_library *omcid_test_lib_load(const char *text, const char *local_dir, omcid_lib_read_fn rd,
+						omcid_lib_list_fn ls)
+{
+	const struct omcid_library *l;
+	g_tl.text = text;
+	g_tl.rd = rd;
+	g_tl.ls = ls;
+	l = omcid_library_refresh(text ? TEST_LIB_MEM : omcid_test_lib_file(), omcid_test_lib_tmpl(), local_dir, tl_read,
+				  ls ? tl_list : NULL, NULL);
+	memset(&g_tl, 0, sizeof g_tl);
+	return l;
+}
+
+void omcid_test_lib_base(void)
+{
+	const struct omcid_library *l = omcid_test_lib_load(NULL, NULL, NULL, NULL);
+	if (l != g_test_lib)
+		expect(false, "library: the tests' library is the cached one again (its inputs unchanged)");
+}
+
+void omcid_test_lib_sweep(void)
+{
+	const struct omcid_library *live[1] = { g_test_lib };
+	omcid_test_lib_base();
+	omcid_library_keep(live, 1);
+}
+
+/* W1189: the tests' profile in force (omcid_test.h) */
+static const struct omcid_persona *g_test_dev, *g_test_stk;
+static struct omcid_prof_opts g_test_own;
+static void test_profile_set(void)
+{
+	struct omcid_profile p;
+	omcid_profile_of(&p, g_test_dev, g_test_stk, false, &g_test_own);
+	omcid_profile_set(&p);
+}
+void omcid_test_rows_set(int kind, const char *text)
+{
+	if (kind >= 0 && kind < 5)
+		g_test_own.rows[kind] = text;
+	test_profile_set();
+}
+void omcid_test_persona_set(const struct omcid_persona *d)
+{
+	g_test_dev = d;
+	test_profile_set();
+}
+void omcid_test_stack_set(const struct omcid_persona *s)
+{
+	g_test_stk = s;
+	test_profile_set();
+}
+void omcid_test_persona_render(const struct omcid_rb_ops *rb)
+{
+	static struct omcid_cfg c;
+	static const struct omcid_opts o = { .omcc = 160 };
+	omcid_cfg_resolve(&c, OMCID_OPT_P, NULL);   /* a start from the command line: nothing read */
+	if (omcid_profile_get())
+		c.prof = *omcid_profile_get();
+	omcid_profile_render(rb, &c, &o, false);
+}
+
 static void test_library_load(void)
 {
-	char ship[256], tmpl[256];
-	snprintf(ship, sizeof ship, "%s/personas.json", omcid_test_lib_dir());
-	snprintf(tmpl, sizeof tmpl, "%s/persona/", omcid_test_lib_dir());
-	g_test_lib = omcid_library_refresh(ship, tmpl, NULL, omcid_test_lib_read, NULL);
-	expect(g_test_lib && g_test_lib->loaded, "library: the shipped persona library loads with THE loader (src/presets)");
+	g_test_lib = omcid_library_refresh(omcid_test_lib_file(), omcid_test_lib_tmpl(), NULL, omcid_test_lib_read, NULL, NULL);
+	expect(g_test_lib && g_test_lib->loaded, "library: the shipped persona library loads with THE loader (build/personas.json)");
 	if (g_test_lib && !g_test_lib->loaded)
 		SAY("  library: %s\n", g_test_lib->error);
 }

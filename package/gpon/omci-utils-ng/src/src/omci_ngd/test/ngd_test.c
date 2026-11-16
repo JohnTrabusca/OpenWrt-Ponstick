@@ -241,7 +241,7 @@ static void t_omci_parse(const char *max, u32 maxlen)
 	       "parse: the maximal omci_stats.json reads back (16 errors, every counter 2^32-1)");
 	/* a real page: counters, an AR+AK message (arak[3]: the renderer shows sums only), a ring of 20 records (wrapped) */
 	memset(&pg, 0, sizeof pg);
-	pg.created_s = 11; pg.attaches = 2; pg.short_msg = 3; pg.other_dev = 4; pg.send_fail = 5; pg.post_fail = 6;
+	pg.created_s = 11; pg.attaches = 2; pg.short_msg = 3; pg.other_dev = 4; pg.send_fail = 5;
 	pg.mib_reset = 7; pg.mib_reset_last_s = 80; pg.mib_upload = 9; pg.mib_upload_last_s = 90;
 	for (i = 0; i < 2; i++) {
 		pg.dir[i].last_s = 100 + i;
@@ -260,7 +260,7 @@ static void t_omci_parse(const char *max, u32 maxlen)
 	omng_env_close(&sb, 1, 2);
 	expect(ngd_omci_parse(b, sb.len, &out, scratch, sizeof scratch) == 0, "parse: a page's document reads back");
 	expect(out.created_s == 11 && out.attaches == 2 && out.short_msg == 3 && out.other_dev == 4 && out.send_fail == 5 &&
-	       out.post_fail == 6 && out.mib_reset == 7 && out.mib_reset_last_s == 80 && out.mib_upload == 9 &&
+	       out.mib_reset == 7 && out.mib_reset_last_s == 80 && out.mib_upload == 9 &&
 	       out.mib_upload_last_s == 90 && out.dir[1].last_s == 101 && out.dir[1].extended == 3 && out.dir[1].action[8] == 31 &&
 	       out.dir[0].result[15] == 1 && out.me[12][0] == 52 && out.me[3][3] == 43,
 	       "parse: every counter where it was (ME slots, both directions, the stamps)");
@@ -276,30 +276,24 @@ static void t_omci_parse(const char *max, u32 maxlen)
 	ngd_omci_json(&sb, &out, errs, n, NULL);
 	omng_env_close(&sb, 1, 2);
 	expect(!strcmp(b, b2), "parse: the counters it read render the same document");
-	/* refused whole: a counter the renderer would not write (a derived sum edited), present false, no section, cut, escape */
+	/* refused whole: a counter the renderer would not write (a derived sum edited), no section, cut, escape */
 	p = strstr(b2, "\"messages\":");
 	expect(p && (p[11] = p[11] == '9' ? '8' : '9', ngd_omci_parse(b2, sb.len, &out2, scratch, sizeof scratch) == -1),
 	       "parse: a derived sum that does not match its counters -> refused");
 	p = strstr(b, "\"actions\":[");
 	expect(p && (p[11] = p[11] == '0' ? '1' : '0', ngd_omci_parse(b, sb.len, &out2, scratch, sizeof scratch) == -1),
 	       "parse: an action count that does not match `messages` -> refused");
-	sb_init(&sb, b, NGD_JSON_CAP);
-	omng_env_open(&sb, "omci_stats", "omci-utils-ng omcid 1", 77);
-	sb_puts(&sb, ",\"omci_stats\":");
-	ngd_omci_json(&sb, NULL, NULL, 0, NULL);
-	omng_env_close(&sb, 1, 2);
-	expect(ngd_omci_parse(b, sb.len, &out2, scratch, sizeof scratch) == -1, "parse: page.present false -> refused");
 	expect(ngd_omci_parse("{\"x\":1}", 7, &out2, scratch, sizeof scratch) == -1, "parse: no omci_stats section -> refused");
 	expect(ngd_omci_parse(max, maxlen / 2u, &out2, scratch, sizeof scratch) == -1, "parse: a cut document -> refused");
 	expect(ngd_omci_parse(max, maxlen, &out2, scratch, 64) == -1, "parse: a scratch too small to prove it -> refused");
-	strlcpy(b, "{\"omci_stats\":{\"page\":{\"pre\\\"sent\":true}}}", sizeof b);
+	strlcpy(b, "{\"omci_stats\":{\"page\":{\"crea\\\"ted_s\":1}}}", sizeof b);
 	expect(ngd_omci_parse(b, (u32)strlen(b), &out2, scratch, sizeof scratch) == -1, "parse: an escape -> refused");
 	strlcpy(b, "{\"omci_stats\":{\"page\":{\"created_s\":99999999999}}}", sizeof b);
 	expect(ngd_omci_parse(b, (u32)strlen(b), &out2, scratch, sizeof scratch) == -1, "parse: a number over 2^32-1 -> refused");
 }
 
-/* ngd.json body (the envelope tail is omng_publish's): shape, neutral keys, bounds, and nothing secret; and the `omci` object's
- * renderer, ngd_omci_json — since TASKS #632 N2.7 OUR omcid's omci_stats.json section (src/omcid/omcid_sys_stats.c) */
+/* ngd.json body (the envelope tail is omng_publish's): shape, bounds, and nothing secret — W1224: no member written as a
+ * constant; and the counters' renderer, ngd_omci_json — OUR omcid's omci_stats.json section (src/omcid/omcid_sys_stats.c) */
 static void t_json(void)
 {
 	static struct omio_stats pg;
@@ -324,14 +318,15 @@ static void t_json(void)
 	       "json envelope head");
 	expect(!has(b, "uptime_s") && !has(b, "updated_s"), "json body has no envelope times");
 	expect(has(b, "\"olt\":{\"known\":true,\"hex\":\"48015443\",\"ascii\":\"H.TC\",\"vendor_id\":\"H\\\\x01TC\","
-		      "\"equipment_id\":\"EQ\\\"1\\\\x5c\",\"olt_version\":null,"), "json olt hex + printable ascii + OLT-G identity");
-	/* W1023: the parse of the retired options (iopmask, mock_mibs) is gone — the v1 keys at their neutral value */
-	expect(has(b, "\"cfg\":{\"seq\":0,\"iopmask\":false,\"mib_customized\":false,\"mod_omcid\":false,\"trace\":false,"
-		      "\"mock_classes\":0},\"trace\":{"), "json cfg: every key neutral (W1023: no reader of a retired option)");
-	expect(has(b, "\"state\":{\"fired\":false,\"last_seq\":0,\"last_pid\":0,\"instances\":0,\"resets\":0,\"olts\":0,"
-		      "\"spawns\":0,\"spawn_fail\":0,\"bad\":0,\"write_fail\":0,\"last_reset_s\":0,\"fallback\":\"waiting\","
-		      "\"fallback_needs\":[]},\"olt\":{"),
-	       "json: every v1 state key; the recipe cycle's mirror neutral (TASKS #632 N2.7: omcid.json recipe_cycle is the source)");
+		      "\"equipment_id\":\"EQ\\\"1\\\\x5c\",\"olt_version\":null}"), "json olt hex + printable ascii + OLT-G identity");
+	/* W1224: the members written as constants are gone — cfg, the recipe cycle's and the datagrams' state keys, olt.override_*,
+	 * the neutral counters `omci`, olt_remote, the engine, the five unsubscribed event counters */
+	expect(!has(b, "\"cfg\"") && !has(b, "\"fired\"") && !has(b, "\"fallback") && !has(b, "\"override_") && !has(b, "\"omci\":") &&
+	       !has(b, "\"olt_remote\"") && !has(b, "\"engine\"") && !has(b, "\"spawn") && !has(b, "\"write_fail\"") &&
+	       !has(b, "\"last_seq\"") && !has(b, "\"provisioned\"") && !has(b, "\"policy_loaded\""),
+	       "json: no member written as a constant (W1224)");
+	expect(has(b, "\"state\":{\"last_pid\":0,\"instances\":0,\"resets\":0,\"olts\":0,\"last_reset_s\":0},\"olt\":{"),
+	       "json: the state this daemon observes");
 	s.instances = 3;
 	s.last_pid = 900;
 	s.resets = 2;
@@ -339,49 +334,35 @@ static void t_json(void)
 	s.last_reset_s = 77;
 	sb_init(&sb, b, sizeof b);
 	ngd_json_body(&sb, &in);
-	expect(has(b, "\"state\":{\"fired\":false,\"last_seq\":0,\"last_pid\":900,\"instances\":3,\"resets\":2,\"olts\":5,"
-		      "\"spawns\":0,\"spawn_fail\":0,\"bad\":0,\"write_fail\":0,\"last_reset_s\":77,"),
-	       "json: what this daemon observes stays real (pid, instances, resets, olts, last_reset_s)");
-	/* TASKS #672: gpon.onu.olt_vendor is retired — the v1 keys stay, neutral */
-	expect(has(b, "\"olt_version\":null,\"override_hex\":null,\"override_ignored\":false},\"cfg\":{"), "json: no override");
-	sb_init(&sb, b, sizeof b);
-	ngd_json_body(&sb, &in);
-	/* TASKS #632 N2.7: the `omci` keys stay, with the values of "no stats page" (the counters are omcid's omci_stats.json) */
-	expect(has(b, "\"omci\":{\"page\":{\"present\":false,\"created_s\":0,\"attaches\":0},\"down\":{\"messages\":0,") &&
-	       has(b, "\"other\":{\"create\":0,\"delete\":0,\"set\":0,\"err\":0}},\"last_errors\":[],\"refused\":null},"
-		      "\"olt_remote\":null,\"ubus\":{\"connected\":false,"),
-	       "json: omci neutral (no page), olt_remote null, then the ubus section");
+	expect(has(b, "\"state\":{\"last_pid\":900,\"instances\":3,\"resets\":2,\"olts\":5,\"last_reset_s\":77},"),
+	       "json: what this daemon observes (pid, instances, resets, olts, last_reset_s)");
+	expect(has(b, "\"olt_version\":null},\"trace\":{"), "json: olt, then trace");
 	expect(has(b, "\"ubus\":{\"connected\":false,\"subscribed\":false,\"connects\":0,\"lost\":0,\"timeouts\":0,\"objects\":0,"
-		      "\"removed\":0,\"bad\":0,\"events\":{\"mib_reset\":0,\"olt_identity\":0,\"provisioned\":0,\"refused\":0,\"stall\":0,"
-		      "\"recipe_run\":0,\"policy_loaded\":0}},\"engine\":{\"enabled\":false,"),
-	       "json: the ubus section (TASKS #632 N2.7) before the engine (TASKS #672: deleted, the object of an engine that is off)");
-	expect(has(b, "\"engine\":{\"enabled\":false,\"running\":false,\"pending\":\"\",\"last_trigger\":\"\",\"starts\":0,") &&
-	       has(b, "\"triggers\":{\"provisioned\":0,\"olt\":0,\"refusals\":0,\"stall\":0,\"recipe\":0,\"config\":0,\"o5\":0,"
-		      "\"due\":0},\"suppressed\":{") && has(b, "\"watching\":false,\"state\":\"off\"}}"),
-	       "json: the engine's v1 keys stay, neutral (STATUS_SCHEMA §2 rule 4)");
+		      "\"removed\":0,\"bad\":0,\"events\":{\"mib_reset\":0,\"olt_identity\":0}}}") && b[sb.len - 1] == '}',
+	       "json: the ubus section (TASKS #632 N2.7) closes the document: the two events subscribed");
 	ub.up = ub.subscribed = true;
 	ub.connects = 2;
 	ub.lost = 1;
-	ub.events[3] = 9;
+	ub.events[1] = 9;
 	in.ub = &ub;
 	sb_init(&sb, b, sizeof b);
 	ngd_json_body(&sb, &in);
-	expect(has(b, "\"ubus\":{\"connected\":true,\"subscribed\":true,\"connects\":2,\"lost\":1,") && has(b, "\"refused\":9,"),
+	expect(has(b, "\"ubus\":{\"connected\":true,\"subscribed\":true,\"connects\":2,\"lost\":1,") && has(b, "\"olt_identity\":9}"),
 	       "json: the ubus counters");
-	expect(has(b, "\"mock_classes\":0},\"trace\":{\"present\":false,\"records\":0,\"enabled\":false},\"omci\":{"),
-	       "json: trace section between cfg and omci, absent log = present false");
+	expect(has(b, "},\"trace\":{\"present\":false,\"records\":0,\"enabled\":false},\"ubus\":{"),
+	       "json: trace section between olt and ubus, absent log = present false");
 	in.trace_present = 1;
 	in.trace_records = 812;
 	in.trace_enabled = 1;
 	sb_init(&sb, b, sizeof b);
 	ngd_json_body(&sb, &in);
-	expect(has(b, "\"trace\":{\"present\":true,\"records\":812,\"enabled\":true},\"omci\":{"),
+	expect(has(b, "\"trace\":{\"present\":true,\"records\":812,\"enabled\":true},\"ubus\":{"),
 	       "json: trace section of a log (TASKS #486 P1, N2.6)");
 	s.have_olt = s.have_equip = 0;
 	sb_init(&sb, b, sizeof b);
 	ngd_json_body(&sb, &in);
 	expect(has(b, "\"olt\":{\"known\":false,\"hex\":\"\",\"ascii\":\"\",\"vendor_id\":null,\"equipment_id\":null,"
-		      "\"olt_version\":null,\"override_hex\":null,\"override_ignored\":false}"), "json olt unknown: identity null");
+		      "\"olt_version\":null}"), "json olt unknown: identity null");
 
 	/* ngd_omci_json: the page decoded (omci_stats.json's section) */
 	pg.dir[OMIO_DIR_DOWN].action[8] = 3;
@@ -391,11 +372,11 @@ static void t_json(void)
 	pg.dir[OMIO_DIR_UP].result[9] = 4;
 	pg.me[7][OMIO_ME_SET] = 3;                        /* slot 7 = class 171 */
 	pg.me[0][OMIO_ME_ERR] = 1;
-	pg.post_fail = 7;
+	pg.send_fail = 7;
 	static const struct ngd_err errs[2] = { { OMIO_DIR_UP, 84, 1, 4, 3, 1234 }, { OMIO_DIR_DOWN, 65535, 2, 8, 15, 1 } };
 	sb_init(&sb, b, sizeof b);
 	ngd_omci_json(&sb, &pg, errs, 2, NULL);
-	expect(sb_ok(&sb) && str_startswith(b, "{\"page\":{\"present\":true,") && b[sb.len - 1] == '}', "omci object: an object");
+	expect(sb_ok(&sb) && str_startswith(b, "{\"page\":{\"created_s\":0,") && b[sb.len - 1] == '}', "omci object: an object");
 	expect(has(b, "\"down\":{\"messages\":3,\"last_s\":0,\"ar\":3,\"ak\":0,") &&
 	       has(b, "\"actions\":[0,0,0,0,0,0,0,0,3,0,"), "omci: down decoded");
 	expect(has(b, "\"errors\":5,") && has(b, "\"results\":[2,0,0,1,0,0,0,0,0,4,0,0,0,0,0,0]"), "omci: up results / errors");
@@ -404,7 +385,8 @@ static void t_json(void)
 	expect(has(b, "\"last_errors\":[{\"direction\":\"up\",\"class\":84,\"instance\":1,\"action\":4,\"result\":3,\"clock_s\":1234},"
 		      "{\"direction\":\"down\",\"class\":65535,\"instance\":2,\"action\":8,\"result\":15,\"clock_s\":1}],"
 		      "\"refused\":null}"), "omci: error ring in the order given, then the tally (none given = null)");
-	expect(has(b, "\"send_fail\":0,\"post_fail\":7,"), "omci: post_fail");
+	expect(has(b, "\"send_fail\":7,\"mib\":{") && !has(b, "post_fail") && !has(b, "present"),
+	       "omci: send_fail, then mib (W1224: no post_fail, no page.present)");
 	/* the largest documents: ngd.json (every counter at 2^32-1, the ubus object at its longest) and the omci object
 	 * with a maximal ring and tally (omci_stats.json's section) each fit NGD_JSON_CAP with the envelope */
 	memset(&s, 0xff, sizeof s);

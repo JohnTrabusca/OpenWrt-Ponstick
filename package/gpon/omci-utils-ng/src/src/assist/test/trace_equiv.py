@@ -35,6 +35,22 @@ fixtures' tolerant spellings (IMPL §2.3) are not omci_trace's — their message
 """
 import argparse, concurrent.futures, glob, hashlib, json, os, shutil, subprocess, sys
 
+
+def _qemu_target_dir():
+    """omci-utils-ng/tools (qemu_target.py), walking up from this file: a COPY of it under build/scratch finds it too (W1257)"""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while True:
+        for t in ("tools", "omci-utils-ng/tools"):
+            if os.path.isfile(os.path.join(d, t, "qemu_target.py")):
+                return os.path.join(d, t)
+        if d == os.path.dirname(d):
+            sys.exit("BROKEN PROBE: no tools/qemu_target.py above " + os.path.realpath(__file__))
+        d = os.path.dirname(d)
+
+
+sys.path.insert(0, _qemu_target_dir())
+import qemu_target  # noqa: E402  (the image's library path under a qemu prefix — Arch's /lib is x86, 2026-11-11)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 QEMU = shutil.which("qemu-mips-static")
 TYPES_AK_ONLY = (16, 17)          # Alarm, AVC: neither AR nor AK
@@ -51,7 +67,7 @@ class Run:
 
     def ucode(self, script, args, timeout=900):
         e = dict(self.env, OMCI_ASSIST_LIB=self.a.lib)
-        p = subprocess.run([QEMU, "-cpu", "34Kf", "-L", self.a.rootfs, os.path.join(self.a.rootfs, "usr/bin/ucode"), "-L",
+        p = subprocess.run([QEMU, "-cpu", "34Kf", "-L", self.a.rootfs] + qemu_target.args(self.a.rootfs) + [os.path.join(self.a.rootfs, "usr/bin/ucode"), "-L",
                             os.path.join(self.a.rootfs, "usr/lib/ucode"), script] + list(args),
                            capture_output=True, text=True, timeout=timeout, env=e)
         return p.returncode, p.stdout, p.stderr

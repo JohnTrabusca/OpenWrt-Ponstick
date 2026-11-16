@@ -132,7 +132,7 @@ static void cred_inputs(struct co_cred_in *in)
 		 * at every boot until W922, so the env alone said "LOID not set" and never saw a change; an absent / blank / refused option is
 		 * the env, as before (no record changes for a unit without a configured LOID) */
 		u8 src = OMNG_LOID_ENV;
-		if (co_uci_get_raw(OMNG_LOID_KEY(i), g_cfgraw, sizeof g_cfgraw) == 0)
+		if (co_uci_get(OMNG_LOID_KEY(i), g_cfgraw, sizeof g_cfgraw) == 0)
 			src = omng_loid_config(g_cfgraw, OMNG_LOID_LEN(i), g_loid[i]);
 		explicit_bzero(g_cfgraw, sizeof g_cfgraw);
 		if (src == OMNG_LOID_CONFIG) {

@@ -141,13 +141,6 @@ char co_mtd_slot_char(const char *text, size_t len);
  * also took the label "los" for the level "lo". */
 bool co_gpio_driven_low(const char *direction, const char *value, const char *active_low);
 
-/* get_bak_config(): the value recorded for `key` in /tmp/config.orig (`uci show` output). First line (after
- * shell_trim) that starts with "<key>=". FIX (IMPL §3 F10): the value is unquoted with uci's own show syntax —
- * 'a'\''b' is a'b and a list 'a' 'b' is "a b" (what `uci get` prints) — where stock stripped the first quote and cut
- * at the last one; an unquoted value (old uci show) is taken as is; a malformed quoted value falls back to stock's
- * rule. No 127-byte truncation. Returns true if the key was found (out may still be ""). */
-bool co_uci_show_lookup(const char *text, size_t len, const char *key, char *out, size_t cap);
-
 /* Line iterator over a buffer: returns the next line start (NULL at the end) and its length (without '\n'). */
 const char *co_next_line(const char *text, size_t len, const char *cur, size_t *llen);
 

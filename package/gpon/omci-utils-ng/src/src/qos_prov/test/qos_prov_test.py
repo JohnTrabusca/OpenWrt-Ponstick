@@ -428,6 +428,8 @@ NO_PROVISIONING = {
                                           '(TASKS #626)',
     '2026-10-24_daniil_friend_cn': 'a CTC OLT that read the LOID, wrote its verdict (ME 65530 attribute 4) and deactivated the ONU '
                                    'every ~10 s with no MIB reset — the unit had no LOID set (TASKS #656)',
+    '2026-11-08_r679_anime4000_oltstick': 'the same OLT-in-SFP on r679: 120 Get ONU-G (each answered) and 2 ANI-G alarms, 11 O5 '
+                                          'entries / 10 losses in 6 min, no MIB reset (TASKS #626)',
 }
 
 

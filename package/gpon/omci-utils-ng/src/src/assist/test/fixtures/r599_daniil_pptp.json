@@ -2687,23 +2687,6 @@
    "uploads": 1
   }
  },
- "ngd_state": {
-  "bad": 0,
-  "fallback": "fired",
-  "fallback_needs": [
-   "uvlan"
-  ],
-  "fired": false,
-  "instances": 1,
-  "last_pid": 1500,
-  "last_reset_s": 51,
-  "last_seq": 1,
-  "olts": 0,
-  "resets": 1,
-  "spawn_fail": 0,
-  "spawns": 1,
-  "write_fail": 0
- },
  "source": [
   "port_scoping/tester_logs/2026-10-01_r599_tester2_pptp/0240.scrubbed.txt",
   "port_scoping/tester_logs/2026-10-01_r599_tester2_pptp/run-omci_trace.scrubbed.txt"

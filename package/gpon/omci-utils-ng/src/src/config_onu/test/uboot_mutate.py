@@ -40,6 +40,11 @@ MUTANTS = [
     ("ignore_errors", C, "\n\tif (cu_errors(&fs)) {\n\t\tsay(\"refused: the new values fail validation\");\n\t\tfor",
      "\n\tif (0) {\n\t\tsay(\"refused: the new values fail validation\");\n\t\tfor", ["refuse_sf_erase", "refuse_mks_small", "undo_refused_kept"]),
     ("no_mks_small", U, '\t\t\tif (mks < sf->kernel) fnd_slot(out, CU_ERROR, "mks_small", s);\n', "", ["refuse_mks_small"]),
+    # W1186: max_kernel_size read the way U-Boot reads it — its 0x form accepted (a tester's bring-up was refused), 0X not
+    ("mks_no_0x", U, "\tif (s[0] == '0' && s[1] == 'x' && hex_digit(s[2]) >= 0) s += 2;", "",
+     ["set_mks_0x", "sf_fast_mks_0x"]),
+    ("mks_any_case_x", U, "\tif (s[0] == '0' && s[1] == 'x' && hex_digit(s[2]) >= 0) s += 2;",
+     "\tif (s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && hex_digit(s[2]) >= 0) s += 2;", ["refuse_mks_0X"]),
     ("no_undo_file", C, "\t\tint w = io_replace_file(UNDO_FILE, ub, sb.len, 0600);", "\t\tint w = 0;",
      ["set_one", "undo_roundtrip", "undo_multi"]),
     ("undo_file_0644", C, "io_replace_file(UNDO_FILE, ub, sb.len, 0600)", "io_replace_file(UNDO_FILE, ub, sb.len, 0644)", ["set_one"]),

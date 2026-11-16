@@ -5,13 +5,13 @@ test/uboot_test.c reads (no JSON parser in C), plus synthetic slot images for th
 
 usage: uboot_vec.py <uboot_vectors.json> <out.txt>     (images go to <out.txt>.d/)
 Line format (one record per line, values escaped: \\\\ = backslash, \\n = newline):
-  case NAME · env N=V · fact slot S present ok size kernel kind(o|s|e|b|-) · fact identical 1|0|- · fact mib V|- ·
-  fact iop V|- · dflash [TOK…] · dmisc [TOK…] · daddip S 0|1 · dset N=V · ddel N · xparse flash|misc 1|0 [TOK…] ·
+  case NAME · env N=V · fact slot S present ok size kernel kind(o|s|e|b|-) · fact identical 1|0|- · dflash [TOK…] · dmisc [TOK…] · daddip S 0|1 · dset N=V · ddel N · xparse flash|misc 1|0 [TOK…] ·
   xparse addip A0 A1 · xdiff N=V · xdiffdel N · xfind LEVEL CODE[:ARG] · xexpand S TEXT · end
   batch NAME · btext ESCAPED · bok 1|0 · bitem N=V | N · end
   allow NAME 0|1|2|3 · base ENVNAME HASH (followed by that env's env lines and "endbase")
   sf NAME · (env and fact lines as in a case) · smode fast|fast-only|stock · cok 1|0 · cwhy TEXT · cdiff N=V · cdiffdel N ·
   end      (W735: the C-only "sf" section, config_onu uboot_sf's composer)
+  hex V|- TEXT     (W1186: the "uboot_hex" section — cu_uboot_hex(TEXT) = V, decimal, or refused "-"; TEXT escaped, to the end)
   slotimg PATH SIZE ok kind kernel reason NAME
 A token or value holding whitespace where the format cannot carry it is refused here (BROKEN VECTOR, rc 2).
 """
@@ -141,8 +141,6 @@ def main():
         for s, sl in enumerate(f["slots"]):
             L.append("fact slot %d %d %d %d %d %s" % (s, sl["present"], sl["ok"], sl["size"], sl["kernel"], KIND[sl.get("kind")]))
         L.append("fact identical %s" % {True: "1", False: "0", None: "-"}[f.get("identical")])
-        L.append("fact mib %s" % (esc(f["luci"]["mib_file"]) if f["luci"].get("mib_file") is not None else "-"))
-        L.append("fact iop %s" % (esc(f["luci"]["omci_iop_mask"]) if f["luci"].get("omci_iop_mask") is not None else "-"))
         if "flashargs" in d:
             L.append(" ".join(["dflash"] + [tok(t) for t in d["flashargs"]]))
         if "addmisc" in d:
@@ -190,10 +188,18 @@ def main():
         for k, v in c.get("diff", {}).items():
             L.append("cdiffdel %s" % k if v is None else "cdiff %s=%s" % (k, esc(v)))
         L.append("end")
+    hx = doc.get("uboot_hex")
+    if not hx:
+        raise SystemExit("uboot_vec: BROKEN VECTOR: no uboot_hex section (W1186)")
+    for v in hx:
+        if not isinstance(v.get("s"), str) or not (v.get("v") is None or isinstance(v["v"], int)) or not v.get("why"):
+            raise SystemExit("uboot_vec: BROKEN VECTOR: uboot_hex row %r (s string, v int or null, why)" % (v,))
+        L.append("hex %s %s" % ("-" if v["v"] is None else "%d" % v["v"], esc(v["s"])))
     for p, ok, kind, kernel, reason, name, size in slot_images(out + ".d"):
         L.append("slotimg %s %d %d %s %d %s %s" % (p, size, ok, kind, kernel, reason or "-", esc(name) if name else "-"))
     open(out, "w").write("\n".join(L) + "\n")
-    print("uboot_vec: %d cases, %d batches, %d sf cases -> %s" % (len(doc["cases"]), len(doc["batches"]), len(ck["cases"]), out))
+    print("uboot_vec: %d cases, %d batches, %d sf cases, %d hex -> %s" % (len(doc["cases"]), len(doc["batches"]), len(ck["cases"]),
+                                                                       len(hx), out))
 
 
 if __name__ == "__main__":

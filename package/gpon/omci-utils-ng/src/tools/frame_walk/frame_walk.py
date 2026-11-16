@@ -15,6 +15,9 @@ downstream on every non-OMCI GEM with a DS row: the same shapes — and walks ea
         (split horizon, flood-disable bits) -> egress tagging filter -> tp: p-mapper -> GEM(s) / GEM / LAN -> US GEM ext-VLAN
   down: DS GEM ext-VLAN -> each bridge port the DS row names -> ingress filter -> membership -> flood set -> egress filter
         -> LAN egress (or multicast-egress) ext-VLAN -> LAN port
+  igmp: (TASKS #740) the router's IGMP joins, an upstream class of their own (DA kind `igmp`, IPv4 shapes) where the line has
+        multicast: LAN multicast-ingress set (H-MC-INGRESS) instead of the plain ingress set, then as `up`; never in SERVICES or
+        FINDINGS (those read the `bc` classes) — an --expect `up` row with "da": "igmp" asserts it
 Each class gets its destinations with the tags as they leave (more than one GEM path = duplication; none = dropped, with the step).
 Then a SERVICES view (per GEM: the LAN-side frames reaching it upstream, what it delivers downstream) and FINDINGS (duplicate
 upstream, an unreachable ext-VLAN rule, a LAN VID with no return path, a stranded GEM, a void LAN entry).
@@ -88,6 +91,11 @@ HYP = {
     "H-MC-EGRESS": ("a frame from a multicast GEM leaves a LAN port through the LAN row's multicast-egress set when enabled",
                     "INFERENCE: field names (W642 §1.6 ext_vlan_mc_enable_egress / index)", "the plain egress set",
                     "mc_egress", "mc", "plain"),
+    "H-MC-INGRESS": ("an IGMP / MLD frame from a LAN port (a join) takes the LAN row's multicast-ingress set when enabled, in "
+                     "place of the plain ingress set (TASKS #740)",
+                     "INFERENCE: field names (W642 §1.6 ext_vlan_mc_enable_ingress / index); stock2 programs the profile's "
+                     "upstream IGMP tag control (G.988 9.3.27 attr 5) there (omcid_api_mcast.c omci_api_mcast_ext_vlan_set)",
+                     "the plain ingress set", "mc_ingress", "mc", "plain"),
     "H-FLOOD-DISABLE": ("uuc/umc_flood_disable on a bridge port stop the flooding of unknown unicast / multicast that ENTERS "
                         "the bridge through that port (the vendor sets umc on the multicast GEM's own port)",
                         "INFERENCE from field names (W962 §2 item 4), CALIBRATED on counters (W963 §4.2: sudo's multicast "
@@ -491,12 +499,20 @@ class Model:
         used, notes, steps, drops = {"H-ENTRY"}, set(), [], []
         lan = self.lans[L]
         fr = fr0
-        if lan.get("ingress"):
-            fr, s = self.ext_apply(lan["ingress"]["index"], fr, sem, used)
-            s["stage"] = "lan %d ingress" % L
+        iset, iname = lan.get("ingress"), "ingress"
+        if da == "igmp" and lan.get("mc_ingress"):
+            # TASKS #740: a join meets the multicast-ingress set (H-MC-INGRESS) — the profile's IGMP tag control
+            used.add("H-MC-INGRESS")
+            if sem["mc_ingress"] == "mc":
+                iset, iname = lan["mc_ingress"], "mc_ingress"
+        if da == "igmp":
+            da = "bc"      # (a join is flooded like any multicast control frame: no learning, no unknown-MC bit)
+        if iset:
+            fr, s = self.ext_apply(iset["index"], fr, sem, used)
+            s["stage"] = "lan %d %s" % (L, iname)
             steps.append(s)
             if fr is None:
-                return self._res([], [("lan%d" % L, "LAN %d ingress ext-VLAN discards" % L)], steps, used, notes)
+                return self._res([], [("lan%d" % L, "LAN %d %s ext-VLAN discards" % (L, iname))], steps, used, notes)
         iw = lan["interworking"]
         if iw.get("option"):
             notes.add("interworking_option=1: what interworking_index names is UNDETERMINABLE (W962 §2 item 2)")
@@ -628,6 +644,13 @@ def run(st, base=None, sensitivity=True, probe_vids=()):
         for fr in classes:
             for da in das_for(None):
                 jobs.append(("up", L, None, fr, da))
+    # TASKS #740: the router's IGMP joins (IPv4 frames, DA kind "igmp") on every LAN port, where the line has multicast (an MC
+    # GEM, or a LAN row with a multicast ext-VLAN set) — what reaches the OLT for them, through H-MC-INGRESS
+    if any(g.get("is_mc") for g in m.gems) or any(l.get("mc_ingress") or l.get("mc_egress") for l in m.lans.values()):
+        for L in sorted(m.lans):
+            for fr in classes:
+                if fr["eth"] in ("any", "ipoe"):
+                    jobs.append(("up", L, None, fr, "igmp"))
     for g in sorted(m.gems, key=lambda x: x["id"]):
         if g.get("ds") is None:
             continue
@@ -664,7 +687,8 @@ def run(st, base=None, sensitivity=True, probe_vids=()):
             for st0 in base["steps"]:
                 if "row" in st0 and st0.get("stage", "").endswith("ingress"):
                     lan_rule = (st0["set"], st0["row"])
-        lr, lwhy = m.learned(base) if dirn == "up" or not g.get("is_mc") else (None, "multicast: no learning")
+        lr, lwhy = m.learned(base) if (dirn == "up" and da != "igmp") or (dirn == "down" and not g.get("is_mc")) else \
+            (None, "multicast: no learning")
         groups = sorted({(d["bp"]) for d in base["dests"] if d["to"] == "gem"})
         out_classes.append({
             "dir": dirn, "src": ("lan %d" % L) if dirn == "up" else ("gem %d" % g["id"]),

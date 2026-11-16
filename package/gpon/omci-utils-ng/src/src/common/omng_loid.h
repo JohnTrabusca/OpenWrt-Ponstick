@@ -10,19 +10,19 @@
  *   omcid       src/omcid/omcid_config.c (the identity's cred_src / cred: ONU-G attributes 10 / 11, ME 65530)
  *   config_onu  src/config_onu/co_cred_sys.c cred_inputs (the record /etc/omci-ng/cred_change.state, its log line, its document)
  *
- * THE RULE, per credential i (0 the LOID, 1 the LOID password), on the option's RAW text (`uci -q get`: present, possibly ""):
- *   trimmed as config_onu reads it (co_trim: blanks, tabs, CR, LF at either end) — blank -> OMNG_LOID_ENV (config_onu writes
+ * THE RULE, per credential i (0 the LOID, 1 the LOID password), on the option's text as the readers return it (present,
+ *   possibly ""), TRIMMED already: a blank at either end is no part of a value (gpon_keys.h BLANKS) and the readers drop it —
+ *   config_onu's co_uci_get (co_sys.c uci_get_v), omcid's uget (omcid_config.c); W1165 (TASKS #747) moved the trim there from
+ *   here, where it was a second one on omcid's path — blank -> OMNG_LOID_ENV (config_onu writes
  *   nothing for it: update_sfp_i2c `if (nv[0])`, so the env holds what the boot uses); a byte >= 0x80 among its first
  *   OMNG_LOID_LEN(i) bytes -> OMNG_LOID_REFUSED, the env too (sfp_i2c set_field counts that write as a clear,
  *   sfp_loid_has_value, and -g mirrors nothing); else OMNG_LOID_CONFIG with `out` = those first OMNG_LOID_LEN(i) bytes (24 / 12:
  *   the A2 fields LOID 191..214, LOID password 215..226), cut at a newline (stock2's env read, sscanf "%64[^\n]"), NUL-terminated.
  * An ABSENT option is the env, like a blank one (the caller does not call this).
  *
- * PURE (no syscall): host tests include it as is. co_trim is config_onu's (src/config_onu/co_pure.c), which both programs link. */
+ * PURE (no syscall): host tests include it as is. */
 #ifndef OMNG_LOID_H
 #define OMNG_LOID_H
-
-#include "../config_onu/co_pure.h"
 
 enum { OMNG_LOID_ENV = 0, OMNG_LOID_CONFIG = 1, OMNG_LOID_REFUSED = 2 };   /* where credential i comes from */
 #define OMNG_LOID_MAX 24                                                     /* the longer field: out holds MAX + 1 */
@@ -30,11 +30,10 @@ enum { OMNG_LOID_ENV = 0, OMNG_LOID_CONFIG = 1, OMNG_LOID_REFUSED = 2 };   /* wh
 #define OMNG_LOID_KEY(i) ((i) ? "gpon.onu.omci_lpwd" : "gpon.onu.omci_loid")
 #define OMNG_LOID_ENVNAME(i) ((i) ? "omci_lpwd" : "omci_loid")
 
-/* raw is trimmed IN PLACE; out (>= OMNG_LOID_MAX + 1 bytes) is written only for OMNG_LOID_CONFIG */
-static inline unsigned char omng_loid_config(char *raw, unsigned len, char *out)
+/* raw = the TRIMMED text; out (>= OMNG_LOID_MAX + 1 bytes) is written only for OMNG_LOID_CONFIG */
+static inline unsigned char omng_loid_config(const char *raw, unsigned len, char *out)
 {
 	unsigned n = 0, i;
-	co_trim(raw);
 	if (!raw[0])
 		return OMNG_LOID_ENV;
 	while (n < len && raw[n]) {

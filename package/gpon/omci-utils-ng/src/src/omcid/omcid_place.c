@@ -17,6 +17,7 @@
 #include "omcid.h"
 #include "omcid_uni.h"   /* the VEIP -> LAN map */
 #include "omcid_mcast.h" /* W995 (G1): the multicast handlers' own state (the subscriber's LAN, the ACL rows) */
+#include "omcid_mcc.h"   /* TASKS #740: the joins' client VID back to the OLT's (omci_mcc_tv_cvid_set) */
 #include "omcid_vlan.h"  /* W998 (G5): the ME 84 forward operation's table (omcid_tf_op_mask) */
 #include "omcid_equip.h" /* ... and the OMCC version's bit that picks it */
 #include "omcid_persona.h" /* TASKS #687: a persona's router point; TASKS #696: the default policy's store (R5) */
@@ -55,7 +56,8 @@ void omcid_place_reset(void)
 	g_map.mgmt_delivered = -1;
 	g_map.ut.vid = OMCID_PL_VID_NULL;
 	g_map.ut.pcp = -1;
-	g_map.untag_st.carried = g_map.mgmt_st.carried = -1;
+	g_map.untag_st.carried = g_map.mgmt_st.carried = g_map.tv_st.carried = g_map.tv_can.carried = -1;
+	g_map.tv_join = g_map.tv_now = OMCID_PL_VID_NULL;
 	for (u32 i = 0; i < OMCID_INTENT_TR_MAX; i++)
 		g_map.tr_st[i].carried = -1;
 }
@@ -153,6 +155,12 @@ static struct {
 	u8  lan_rule;
 	bool has_p171, p171_local;
 	u16 p171;
+	/* TASKS #730 (2) (W1160): the OLT's (G.988-valid) ME 78 that runs P's VLAN handling and holds P's LAN slot, when the owner's
+	 * uvlan / tvlan are merged into its table (OMCID-FIX(me78 merge), omcid_me_vlan.c): its instance, P's LAN, the rows */
+	bool has_m78;
+	u16 m78;
+	u32 m78_lan, nm78;
+	u8  m78_rows[OMCID_INTENT_TR_MAX + 1][16];
 	u32 nrow;                          /* P's rows as they will be (the OLT's, then the overlay's in place) */
 	u8  row[PL_ROWS][16];
 	u8  row_rule[PL_ROWS];
@@ -997,6 +1005,9 @@ static void place_route_ev(void)
 /* ---- W1090 (TASKS #692): what P's rows do to one router frame ---- */
 static bool port_takes(u16 me47, u16 t);
 static bool port_takes_v(u16 me47, s32 t);
+static bool m78_holds(const u8 *row);
+static bool m78_in_force(void);
+static s32 olt_side(const struct omcid_vid_map *m);
 static u8 filter_of(u16 me47, u16 *vid, u8 max, bool *has);
 static bool rows_take(u16 vid, bool olt);
 static bool port_filter(u16 me47, u16 *v, u8 *n, u16 *mask, u8 *fl);
@@ -1162,7 +1173,58 @@ static void place_untag_choice(const struct omcid_intent *in)
 			 "the OLT's VLANs reach the router as it sent them");
 }
 
+/* TASKS #717 (W1187): the owner's rows this compile placed on P's ME 171 — the ME 171 program puts them first both ways and
+ * drops every other downstream rule keyed on a VID they own (omcid_me_vlan.c OMCID-FIX(owner delivery first)), asked by every
+ * program of that ME (omcid_place_owner_rows); g_own_done = what the last realisation synced (own_realise) */
+_Static_assert(OMCID_EV_OWN_MAX == OMCID_INTENT_TR_MAX + 1u, "the uvlan row and every tvlan row");
+static struct { bool valid; u32 gen; u16 inst; u32 n; u8 rows[OMCID_EV_OWN_MAX][16]; } g_own, g_own_done;
+
+u32 omcid_place_owner_rows(const struct mib *mib, u16 inst, u8 (*rows)[16], u32 max)
+{
+	u32 n;
+	if (!g_own.valid || !mib || mib->gen != g_own.gen || inst != g_own.inst)
+		return 0;
+	n = g_own.n < max ? g_own.n : max;
+	memcpy(rows, g_own.rows, n * 16u);
+	return n;
+}
+
+static void own_row(const u8 *row)
+{
+	for (u32 i = 0; i < g_own.n; i++)
+		if (!omcid_ev_row_key_cmp(g_own.rows[i], row)) {   /* a later row of the same filter replaces it, as on the ME */
+			memcpy(g_own.rows[i], row, 16);
+			return;
+		}
+	if (g_own.n < OMCID_EV_OWN_MAX)
+		memcpy(g_own.rows[g_own.n++], row, 16);
+}
+
+/* after the overlay's realisation: the ME 171 that holds the owner's rows now (and the one that held them before, when it
+ * changed) programmed with them first — no write where it already is */
+static void own_realise(struct omci_ctx *ctx, struct mib *mib)
+{
+	if (g_own_done.valid && g_own_done.gen == mib->gen && (!g_own.valid || g_own_done.inst != g_own.inst))
+		omcid_ev_owner_sync(ctx, g_own_done.inst);
+	if (g_own.valid)
+		omcid_ev_owner_sync(ctx, g_own.inst);
+	g_own_done = g_own;
+}
+
 /* R7: the intent's rows at P (a LOCAL ME 171 at P when the OLT made none) */
+/* TASKS #730 (2): one owner's row into the ME 78 merge — a later row with the same filter replaces an earlier one (the VLAN
+ * group's own merge rule, omcid_ev_row_key_cmp), as on a ME 171 */
+static void m78_row(const u8 *row)
+{
+	for (u32 i = 0; i < M.nm78; i++)
+		if (!omcid_ev_row_key_cmp(M.m78_rows[i], row)) {
+			memcpy(M.m78_rows[i], row, 16);
+			return;
+		}
+	if (M.nm78 < OMCID_INTENT_TR_MAX + 1)
+		memcpy(M.m78_rows[M.nm78++], row, 16);
+}
+
 static void place_intent_rows(const struct omcid_intent *in)
 {
 	u8 row[16];
@@ -1170,6 +1232,26 @@ static void place_intent_rows(const struct omcid_intent *in)
 		return;
 	if (!M.has_p171) {
 		u16 id;
+		/* TASKS #730 (2) (W1160): the OLT's ME 78 holds P's LAN slot (its handler bound it there — by its association, or its
+		 * own id under association 0, G.988's implicit one) with G.988's modes (attrs 1 / 3: 0-2 / 0-1, what its handler
+		 * realises): the owner's rows join ITS table — one table, the OLT's operation and the owner's rows (omcid_me_vlan.c
+		 * OMCID-FIX(me78 merge)); no ME 171 of the module's beside it */
+		{
+			u32 lan = 0, key = 0;
+			struct me *t78;
+			if (p_lan(&lan) && omcid_ev_lan_held(lan, &key) && key / 65536u == 78u &&
+			    (t78 = olt_find(M.mib, 78, (u16)(key % 65536u))) != NULL && olt_num(t78, 1) <= 2 && olt_num(t78, 3) <= 1) {
+				M.has_m78 = true;
+				M.m78 = t78->instance;
+				M.m78_lan = lan;
+				if (in->has_untag && omcid_place_row_untag(&in->untag, row))
+					m78_row(row);
+				for (u32 i = 0; i < in->n_tr && i < OMCID_INTENT_TR_MAX; i++)
+					if (omcid_place_row_tvlan(&in->tr[i], row))
+						m78_row(row);
+				return;
+			}
+		}
 		/* the OLT runs the router point's VLAN operation with the older ME 78 (G.988 9.3.12; association 10 = PPTP UNI, 11 =
 		 * VEIP, 3 = a bridge port): the LAN's ext-VLAN is its (Micallan 10-28's Huawei OLT) — a ME 171 beside it would take
 		 * the LAN's ext-VLAN slot from it. Its rows stand; the intent's are not placed, and said */
@@ -1228,10 +1310,15 @@ static void place_intent_rows(const struct omcid_intent *in)
 		for (u32 d = 0; d < 3; d++)
 			row_model(pl_defaults[d], 0);
 	}
+	g_own.valid = true;   /* W1187: the program of M.p171 puts these rows first (omcid_place_owner_rows) */
+	g_own.gen = M.mib->gen;
+	g_own.inst = M.p171;
+	g_own.n = 0;
 	if (in->has_untag && omcid_place_row_untag(&in->untag, row)) {
 		if (!row_held(row))
 			want_row(7, M.p171, row, "uvlan");
 		row_model(row, 7);
+		own_row(row);
 		g_map.untag_placed = true;
 	}
 	for (u32 i = 0; i < in->n_tr && i < OMCID_INTENT_TR_MAX; i++)
@@ -1241,6 +1328,7 @@ static void place_intent_rows(const struct omcid_intent *in)
 			if (!row_held(row))
 				want_row(7, M.p171, row, note);
 			row_model(row, 7);
+			own_row(row);
 			g_map.tr_placed |= (u16)(1u << i);
 		}
 }
@@ -2121,8 +2209,31 @@ static u8 svc_vids_78(struct omcid_pl_svc *s, const struct pl_port *p, const str
 	s8 pcp = (s8)(tci >> 13);
 	u8 n;
 	bool any;
+	bool ou = false;   /* TASKS #730 (2): the owner's PVID merged: the router's untagged frames are the owner's */
 	if (us > 2 || ds > 1)
 		return 0;   /* not a mode the handler realises (the validate refuses it) */
+	/* TASKS #730 (2): the owner's rows at the head of the ME 78's table — their pairs first, R7 */
+	if (M.has_m78 && M.m78 == t78->instance && m78_in_force()) {
+		const struct omcid_intent *in = &g_map.intent;
+		u8 r[16];
+		if (in->has_untag && port_takes_v(p->me, olt_side(&in->untag)) && port_takes_v(M.lan_me, olt_side(&in->untag))) {
+			if (us_too)
+				svc_vid(s->us, &s->nus, OMCID_PL_VID_UNTAGGED, olt_side(&in->untag), 0);
+			svc_vid(s->ds, &s->nds, OMCID_PL_VID_UNTAGGED, olt_side(&in->untag), -1);
+			s->rules |= 1u << 6;
+		}
+		ou = in->has_untag;
+		for (u32 i = 0; i < in->n_tr && i < OMCID_INTENT_TR_MAX; i++) {
+			s32 ov = olt_side(&in->tr[i]);
+			if (!omcid_place_row_tvlan(&in->tr[i], r) || !m78_holds(r) || !port_takes_v(p->me, ov) ||
+			    !port_takes_v(M.lan_me, ov))
+				continue;
+			if (us_too)
+				svc_vid(s->us, &s->nus, (s32)in->tr[i].from_vid, ov, in->tr[i].to_pcp < 8 ? in->tr[i].to_pcp : -1);
+			svc_vid(s->ds, &s->nds, (s32)in->tr[i].from_vid, ov, -1);
+			s->rules |= 1u << 6;
+		}
+	}
 	if (!us_too || us == 0) {
 		/* what reaches the port unchanged (a broadcast port downstream: its frames before the strip) */
 		any = cand_vids(p, v, &n);
@@ -2136,7 +2247,7 @@ static u8 svc_vids_78(struct omcid_pl_svc *s, const struct pl_port *p, const str
 				svc_vid(s->us, &s->nus, v[i], v[i], -1);
 			svc_vid(s->ds, &s->nds, ds ? OMCID_PL_VID_UNTAGGED : (s32)v[i], v[i], -1);
 		}
-		if (port_takes_untagged(p->me) && port_takes_untagged(M.lan_me)) {
+		if (!ou && port_takes_untagged(p->me) && port_takes_untagged(M.lan_me)) {
 			if (us_too)
 				svc_vid(s->us, &s->nus, OMCID_PL_VID_UNTAGGED, OMCID_PL_VID_UNTAGGED, -1);
 			svc_vid(s->ds, &s->nds, OMCID_PL_VID_UNTAGGED, OMCID_PL_VID_UNTAGGED, -1);
@@ -2145,7 +2256,8 @@ static u8 svc_vids_78(struct omcid_pl_svc *s, const struct pl_port *p, const str
 	}
 	if (!port_takes(p->me, V) || !port_takes(M.lan_me, V))
 		return 0;
-	svc_vid(s->us, &s->nus, OMCID_PL_VID_UNTAGGED, V, pcp);
+	if (!ou)
+		svc_vid(s->us, &s->nus, OMCID_PL_VID_UNTAGGED, V, pcp);
 	if (us == 1)
 		svc_vid(s->us, &s->nus, OMCID_PL_VID_ANY, V, pcp);
 	svc_vid(s->ds, &s->nds, ds ? OMCID_PL_VID_UNTAGGED : (s32)V, V, -1);
@@ -2318,6 +2430,500 @@ static const char *mc_proto(u8 v, char *b, u32 n)
 	return b;
 }
 
+/* W995 (G1): the router's multicast subscriber (the ME 310 of the router's bridge port, G.988 9.3.28: its instance is the bridge
+ * port's) into *sub (NULL = none) and its profile — the first package row's profile pointer, else attribute 2: msc_update's
+ * choice (ME 309, else 65531; NULL = none) */
+static struct me *mc_sub_prof(struct me **sub)
+{
+	const struct omci_msc_inst *mi;
+	struct me *prof;
+	u16 pid;
+	*sub = M.has_lan ? olt_find(M.mib, 310, M.lan_me) : NULL;
+	if (!*sub)
+		return NULL;
+	mi = omci_mcast_msc((*sub)->instance);
+	pid = mi && mi->n ? get_be16(mi->pkg[0] + 10) : (u16)olt_num(*sub, 2);
+	if ((prof = mib_me_find(M.mib, 309, pid)) == NULL)
+		prof = mib_me_find(M.mib, 65531, pid);
+	return prof;
+}
+
+/* the profile's IGMP version, its tag controls as msc_update reads them (G.988 9.3.27 attrs 4 / 5 / 16; a ZTE ME 65282 of its
+ * instance zeroes the downstream control) and its dynamic ACL's rows */
+static void mc_prof_read(const struct me *prof, struct omcid_pl_igmp *g)
+{
+	bool ext = prof->class_id != 309;
+	const u8 *pd = prof->data, *t = pd + (ext ? EMOP_D_DS_TCI : MOP_D_DS_TCI);
+	g->version = pd[MOP_D_VERSION];
+	g->us_ctrl = pd[MOP_D_US_CTRL];
+	g->us_tci = get_be16(pd + MOP_D_US_TCI);
+	g->zte = mib_me_find(M.mib, 65282, prof->instance) != NULL;
+	g->ds_ctrl = g->zte ? 0 : t[0];
+	g->ds_tci = g->zte ? 0 : get_be16(t + 1);
+	if (!ext) {
+		const struct omci_mop_inst *in = omci_mcast_mop(prof->instance);
+		g->groups = in ? in->nd : 0;
+	} else {
+		const struct omci_emop_inst *in = omci_mcast_emop(prof->instance);
+		g->groups = in ? in->nd : 0;
+	}
+}
+
+static void mc_vid_add(s32 *v, u8 *n, u8 max, s32 x)
+{
+	for (u8 i = 0; i < *n; i++)
+		if (v[i] == x)
+			return;
+	if (*n < max)
+		v[(*n)++] = x;
+}
+
+/* the VIDs a multicast service's frames come from the OLT with: its profile's dynamic ACL rows (0 = an untagged flow), then
+ * its multicast port's ME 84; none = every VID (OMCID_PL_VID_ANY). At most max, each once, in that order */
+static u8 mc_ani_vids(const struct me *prof, const struct pl_port *p, s32 *v, u8 max)
+{
+	u8 n = 0;
+	if (prof && prof->class_id == 309) {
+		const struct omci_mop_inst *in = omci_mcast_mop(prof->instance);
+		for (u32 i = 0; in && i < in->nd; i++)
+			if (in->d[i].have[0]) {
+				u16 x = get_be16(in->d[i].part[0] + 4) & 0x0fffu;
+				mc_vid_add(v, &n, max, x ? (s32)x : OMCID_PL_VID_UNTAGGED);
+			}
+	} else if (prof) {
+		const struct omci_emop_inst *in = omci_mcast_emop(prof->instance);
+		for (u32 i = 0; in && i < in->nd; i++) {
+			u16 x = get_be16(in->d[i].part[0] + 4) & 0x0fffu;
+			mc_vid_add(v, &n, max, x ? (s32)x : OMCID_PL_VID_UNTAGGED);
+		}
+	}
+	if (p) {
+		u16 f[12];
+		bool has;
+		u8 k = filter_of(p->me, f, 12, &has);
+		for (u8 i = 0; i < k; i++)
+			mc_vid_add(v, &n, max, f[i]);
+	}
+	if (!n)
+		mc_vid_add(v, &n, max, OMCID_PL_VID_ANY);
+	return n;
+}
+
+/* ---- TASKS #740 (W1160): R7's TV ARM — the owner's TV delivery (gpon.onu.mc_vlan). The user (2026-11-07): the TV gets the
+ * owner's choice like every other service, BOTH directions together — the downstream multicast tag at the router port AND the
+ * router's joins back on the tag the OLT's multicast profile expects, else the picture arrives and no channel starts — refused
+ * with its reason where it cannot be done.
+ * WHERE: the LAN port's multicast ext-VLAN pair (stock2's omci_api_mcast_ext_vlan_set: the egress set for the downstream
+ * multicast frames, the ingress set for the upstream IGMP / MLD frames), which the router's multicast subscriber (ME 310) and
+ * its profile (ME 309 / 65531 attrs 4 / 5 / 16) program — the module realises the owner's controls there in place of the
+ * profile's (omcid_place_mc_tags, asked by msc_update); the profile and every OLT read of it keep the OLT's values.
+ * WHAT (each rule a plain consequence of G.988 9.3.27's controls and of what the port's sets do, nothing per line): S = the VIDs
+ * the TV comes from the OLT with (mc_ani_vids); R = what the router gets as the OLT set it (its downstream control on S; control
+ * 0 leaves the multicast egress set off, so P's plain VLAN handling decides — plain_ds); J = what the joins leave the port's
+ * ingress stage as in the OLT's design (its upstream control on a join tagged R — the router joins on the VLAN it gets the TV
+ * on, INFERENCE; control 0 leaves the multicast ingress set off, so P's plain handling AS REALISED decides — plain_us: MEO's
+ * router VLAN 12 stays 12 at P, R6's per-GEM rule sends 724). While the choice is in force BOTH multicast sets are ON — a
+ * control 0 would hand the frames to P's plain handling, which the owner's tag does not fit (frame_walk H-MC-INGRESS /
+ * H-MC-EGRESS: a set ON is met in place of the plain one):
+ *   downstream to X: untagged = control 1 (strip the outer tag: a no-op on an untagged frame); VID T = control 4 (replace the
+ *     VID; an untagged frame gets the tag, the template's first rule as controls 2-3 — stock2's bytes);
+ *   upstream from X to J: J untagged = OMCID_MC_US_STRIP (ours: G.988 has no control that removes a tag; a no-op on an untagged
+ *     join); J one tag (VID j) — X untagged 1 (add j, the OLT's priority when its design fixes one, else 0), X tagged 2 (the
+ *     OLT's TCI) when its design fixes a priority, else 3 (replace the VID: the router's priority kept).
+ * REFUSED (not in force, local.tv.reason): no TV reaching the router's port (no_tv) · no subscriber with a profile there
+ * (no_mc_profile: the TV then crosses as the router port's VLAN rules let it — there is no IGMP tag control to change; DATA:
+ * Wacke's, Daniil's, tester2's corpus lines) · a ZTE ME 65282 (zte_tags) · J not known (join_vlan_unknown: the OLT passes the
+ * joins as sent and names no single VLAN for its TV) · J double-tagged (two_tags) · an OLT control past G.988's (olt_control).
+ * The joins' client VID (the service package rows' VID UNI) is matched as R (omci_mcc_tv_cvid_set). ---- */
+enum { TV_UNTAG = 1, TV_ONE, TV_MANY, TV_UNKNOWN, TV_TWO };
+struct tv_tag { u8 kind; u16 vid; s8 pcp; };   /* pcp -1 = the router's own (kept) */
+
+static struct { bool valid; u32 gen; u16 sub; u8 us_ctrl, ds_ctrl; u16 us_tci, ds_tci; } g_tv;   /* what msc_update is told */
+
+bool omcid_place_mc_tags(const struct mib *mib, u16 sub, u8 *us_ctrl, u16 *us_tci, u8 *ds_ctrl, u16 *ds_tci)
+{
+	if (!g_tv.valid || !mib || mib->gen != g_tv.gen || sub != g_tv.sub)
+		return false;
+	*us_ctrl = g_tv.us_ctrl;
+	*us_tci = g_tv.us_tci;
+	*ds_ctrl = g_tv.ds_ctrl;
+	*ds_tci = g_tv.ds_tci;
+	return true;
+}
+
+static void tv_why(const char *reason, const char *fmt, ...) ATTR_PRINTF(2, 3);
+static void tv_why(const char *reason, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(g_map.tv_st.why, sizeof g_map.tv_st.why, fmt, ap);
+	va_end(ap);
+	g_map.tv_st.reason = reason;
+}
+
+/* the checks' verdict for the router's port, a choice set or not (g_map.tv_can: tv.json `choosable`): false + the reason a
+ * choice would be refused with, in plain words without "not in force" (the setting's own state says that) */
+static bool tv_cannot(const char *reason, const char *fmt, ...) ATTR_PRINTF(2, 3);
+static bool tv_cannot(const char *reason, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(g_map.tv_can.why, sizeof g_map.tv_can.why, fmt, ap);
+	va_end(ap);
+	g_map.tv_can.reason = reason;
+	g_map.tv_can_ok = false;
+	return false;
+}
+
+/* S, the VIDs the TV comes with, as one tag shape: every VID (or none named) = unknown; untagged only; one VID only; several */
+static struct tv_tag tv_shape(const s32 *v, u8 n)
+{
+	struct tv_tag t = { TV_UNKNOWN, 0, -1 };
+	bool untag = false, many = false;
+	u8 ntag = 0;
+	for (u8 i = 0; i < n; i++) {
+		if (v[i] == OMCID_PL_VID_ANY || v[i] < OMCID_PL_VID_UNTAGGED)
+			return t;
+		if (v[i] == OMCID_PL_VID_UNTAGGED)
+			untag = true;
+		else if (!ntag++)
+			t.vid = (u16)v[i];
+		else if ((u16)v[i] != t.vid)
+			many = true;
+	}
+	t.kind = many || (untag && ntag) ? TV_MANY : untag ? TV_UNTAG : ntag ? TV_ONE : TV_UNKNOWN;
+	return t;
+}
+
+/* "untagged" / "on VLAN N" */
+static void tv_words(s32 v, char *b, u32 n)
+{
+	if (v == OMCID_PL_VID_UNTAGGED)
+		snprintf(b, n, "untagged");
+	else
+		snprintf(b, n, "on VLAN %d", (int)v);
+}
+
+/* P's PLAIN VLAN handling as it is REALISED (no multicast set in the way): P's ME 171 rows as the compile leaves them (M.row: the
+ * OLT's, with R6's kept rows — MEO 10-28's 12 stays 12 at P and its mapper's per-GEM rule sends 724, the W1160 corpus walk — R8's
+ * and the owner's), the ME 78, or none (frames unchanged); held by another ME = not known. What a join meets today without the
+ * choice is the reference "as before" */
+enum { TV_PLAIN_NONE = 0, TV_PLAIN_ROWS, TV_PLAIN_78, TV_PLAIN_OTHER };
+static u8 tv_plain(const struct me **t78)
+{
+	struct me *t = NULL;
+	u32 held = 0;
+	u8 pv;
+	*t78 = NULL;
+	if (M.has_p171)
+		return TV_PLAIN_ROWS;
+	pv = M.has_lan ? p_vlan_op(&t, &held) : PV_OTHER;
+	*t78 = t;
+	return pv == PV_NONE ? TV_PLAIN_NONE : pv == PV_78 && t ? TV_PLAIN_78 : TV_PLAIN_OTHER;
+}
+
+static struct tv_tag tv_of_out(s32 o, struct tv_tag in)
+{
+	if (o == PL_OUT_UNTAGGED)
+		return (struct tv_tag){ TV_UNTAG, 0, -1 };
+	if (o >= 0)
+		return (struct tv_tag){ TV_ONE, (u16)o, in.kind == TV_ONE ? in.pcp : (s8)0 };
+	return (struct tv_tag){ TV_UNKNOWN, 0, -1 };
+}
+
+/* upstream: what a join tagged t (an IPv4 frame) leaves P's plain VLAN handling as */
+static struct tv_tag plain_us(struct tv_tag t)
+{
+	const struct me *t78;
+	u8 k = tv_plain(&t78);
+	if (t.kind != TV_UNTAG && t.kind != TV_ONE)
+		return (struct tv_tag){ TV_UNKNOWN, 0, -1 };
+	if (k == TV_PLAIN_NONE)
+		return t;
+	if (k == TV_PLAIN_ROWS) {
+		s32 v = t.kind == TV_UNTAG ? OMCID_PL_VID_UNTAGGED : (s32)t.vid;
+		return tv_of_out(row_out(row_take(v, 1), v), t);
+	}
+	if (k == TV_PLAIN_78) {   /* G.988 9.3.12 attr 1 as its handler realises it: 1 every frame tagged the TCI, 2 a tag added */
+		u8 m = (u8)olt_num(t78, 1);
+		u16 tci = (u16)olt_num(t78, 2);
+		if (m == 0)
+			return t;
+		if (m == 1 || t.kind == TV_UNTAG)
+			return (struct tv_tag){ TV_ONE, tci & 0x0fffu, (s8)(tci >> 13) };
+		return (struct tv_tag){ TV_TWO, 0, -1 };
+	}
+	return (struct tv_tag){ TV_UNKNOWN, 0, -1 };
+}
+
+/* downstream: what the router gets for TV frames of shape S through P's plain VLAN handling — a ME 171's inverse (the router
+ * VID whose upstream row sends S's VID; none = S unchanged, INFERENCE: the default rows pass), a ME 78's downstream mode */
+static struct tv_tag plain_ds(struct tv_tag S)
+{
+	const struct me *t78;
+	u8 k = tv_plain(&t78);
+	if (k == TV_PLAIN_78)
+		return olt_num(t78, 3) == 1 ? (struct tv_tag){ TV_UNTAG, 0, -1 } : S;
+	if (k == TV_PLAIN_OTHER)
+		return (struct tv_tag){ TV_UNKNOWN, 0, -1 };
+	if (k == TV_PLAIN_ROWS && S.kind == TV_ONE) {
+		for (u32 r = 0; r < M.nrow; r++) {
+			struct omcid_ev_fields f;
+			s32 v;
+			omcid_ev_row_decode(M.row[r], &f);
+			if (f.f_o_prio != 15)
+				continue;
+			v = f.f_i_prio == 15 ? OMCID_PL_VID_UNTAGGED : (f.f_i_prio == 14 || f.f_i_vid >= 4096) ? -9 : (s32)f.f_i_vid;
+			if (v == -9)
+				continue;
+			if (row_out((int)r, v) == (s32)S.vid)
+				return v == OMCID_PL_VID_UNTAGGED ? (struct tv_tag){ TV_UNTAG, 0, -1 } : (struct tv_tag){ TV_ONE, (u16)v, -1 };
+		}
+	}
+	return S;
+}
+
+/* THE CHECKS, one function for both readers (TASKS #740 follow-up, W1160): with a choice they decide whether it can be placed;
+ * without one they are the DRY evaluation tv.json `choosable` reports, so the page offers the choice only where it can be put in
+ * force. Reads only (no driver request, no store); -> true + the subscriber, its LAN, the profile's controls and S / R / J
+ * (g_map.tv_now = R, what the router gets now as the OLT set it); false = g_map.tv_can says why */
+struct tv_eval { struct me *sub; const struct omci_msc_inst *mi; struct omcid_pl_igmp g; struct tv_tag S, R, J; };
+static bool tv_check(struct tv_eval *e)
+{
+	struct me *prof;
+	const struct pl_port *mp = NULL;
+	s32 v[OMCID_PL_VIDS];
+	u8 n;
+	memset(e, 0, sizeof *e);
+	for (u32 i = 0; i < M.nport && !mp; i++)
+		if (M.port[i].tp == 6 && M.has_lan && M.port[i].bridge == M.lan_bridge && !omcid_overlay_is_local(47, M.port[i].me))
+			mp = &M.port[i];
+	if (!mp)
+		return tv_cannot(OMCID_PL_R_NO_TV, "the OLT has set up no TV (multicast) service that reaches the router's port");
+	prof = mc_sub_prof(&e->sub);
+	e->mi = e->sub ? omci_mcast_msc(e->sub->instance) : NULL;
+	if (!e->sub || !prof || !e->mi || e->mi->lan < 0)
+		return tv_cannot(OMCID_PL_R_NO_MC_PROFILE, "the OLT set up no multicast profile for the router's port, so the module has "
+				 "no TV tag handling to change; the TV crosses as the router port's VLAN rules let it");
+	mc_prof_read(prof, &e->g);
+	if (e->g.zte)
+		return tv_cannot(OMCID_PL_R_ZTE_TAGS, "the OLT sets the TV's tags towards the router itself (ZTE ME 65282 0x%04x)",
+				 (unsigned)prof->instance);
+	if (e->g.ds_ctrl > 7 || e->g.us_ctrl > 3)
+		return tv_cannot(OMCID_PL_R_OLT_CONTROL, "the OLT's multicast profile (ME %u 0x%04x) names a tag control the module does "
+				 "not carry out", (unsigned)prof->class_id, (unsigned)prof->instance);
+	n = mc_ani_vids(prof, mp, v, OMCID_PL_VIDS);
+	e->S = tv_shape(v, n);
+	/* R: the router's side as the OLT set it — its downstream control (G1b: 5-7 realised as 2-4); control 0 leaves the multicast
+	 * egress set off, so the TV frames meet P's plain VLAN handling (frame_walk H-MC-EGRESS) */
+	if (e->g.ds_ctrl == 1)
+		e->R = (struct tv_tag){ TV_UNTAG, 0, -1 };
+	else if (e->g.ds_ctrl >= 2)
+		e->R = (struct tv_tag){ TV_ONE, e->g.ds_tci & 0x0fffu, -1 };
+	else
+		e->R = plain_ds(e->S);
+	g_map.tv_now = e->R.kind == TV_UNTAG ? OMCID_PL_VID_UNTAGGED : e->R.kind == TV_ONE ? (s32)e->R.vid : OMCID_PL_VID_NULL;
+	/* J: the joins as the OLT's design has them leave the module — its upstream control on a join tagged R (the multicast
+	 * ingress set, in place of P's plain one: H-MC-INGRESS); control 0 leaves that set off, so the joins meet P's plain VLAN
+	 * handling (MEO 10-28: the router's VLAN 12 leaves on 724 through P's own row) */
+	{
+		const struct omcid_pl_igmp *g = &e->g;
+		const struct tv_tag R = e->R;
+		if (g->us_ctrl == 1)
+			e->J = R.kind == TV_UNTAG ? (struct tv_tag){ TV_ONE, g->us_tci & 0x0fffu, (s8)(g->us_tci >> 13) } :
+			       R.kind == TV_ONE ? (struct tv_tag){ TV_TWO, 0, -1 } : (struct tv_tag){ TV_UNKNOWN, 0, -1 };
+		else if (g->us_ctrl == 2)
+			e->J = (struct tv_tag){ TV_ONE, g->us_tci & 0x0fffu, (s8)(g->us_tci >> 13) };
+		else if (g->us_ctrl == 3)
+			e->J = (struct tv_tag){ TV_ONE, g->us_tci & 0x0fffu, R.kind == TV_UNTAG ? (s8)(g->us_tci >> 13) : (s8)-1 };
+		else
+			e->J = plain_us(R);
+	}
+	if (e->J.kind == TV_TWO)
+		return tv_cannot(OMCID_PL_R_TWO_TAGS, "the OLT expects the router's channel requests with two tags, which the module "
+				 "cannot add");
+	if (e->J.kind != TV_UNTAG && e->J.kind != TV_ONE)
+		return tv_cannot(OMCID_PL_R_JOIN_VLAN_UNKNOWN, "the module cannot tell which VLAN the OLT expects the router's channel "
+				 "requests on (it names no single VLAN for its TV, or the router port's VLAN handling does not carry them)");
+	g_map.tv_can_ok = true;
+	snprintf(g_map.tv_can.why, sizeof g_map.tv_can.why, "the module can deliver the TV untagged or on a VLAN of the owner's "
+		 "choice, its channel requests going back as the OLT expects them");
+	g_map.tv_can.reason = NULL;
+	return true;
+}
+
+/* R7's TV arm: the checks always (the dry evaluation); with a choice, its controls — or its refusal, the checks' reason */
+static void place_tv(const struct omcid_intent *in)
+{
+	struct tv_eval e;
+	struct tv_tag J, R;
+	u8 us, ds;
+	u16 utci = 0, dtci = 0;
+	bool ok = tv_check(&e);
+	g_map.tv_join = OMCID_PL_VID_NULL;
+	if (!in->has_mc)
+		return;
+	if (!ok) {
+		tv_why(g_map.tv_can.reason, "not in force: %s", g_map.tv_can.why);
+		return;
+	}
+	J = e.J;
+	R = e.R;
+	/* downstream to X — the multicast egress set always ON while the choice is in force (a control 0 would hand the frames
+	 * to P's plain VLAN handling): strip (a no-op on an untagged frame), or replace the VID (an untagged frame gets the tag) */
+	if (in->mc_untag) {
+		ds = 1;
+	} else {
+		ds = 4;
+		dtci = (u16)(((e.g.ds_ctrl >= 2 ? (u32)(e.g.ds_tci >> 13) : 0u) << 13) | in->mc_vid);
+	}
+	/* upstream from X to J — the multicast ingress set always ON likewise: J untagged = strip (ours; a no-op on an untagged
+	 * join); J one tag = add it (X untagged), the OLT's TCI (a priority the OLT's design fixes), else replace the VID */
+	if (J.kind == TV_UNTAG) {
+		us = OMCID_MC_US_STRIP;
+	} else if (in->mc_untag) {
+		us = 1;
+		utci = (u16)(((J.pcp >= 0 ? (u32)J.pcp : 0u) << 13) | J.vid);
+	} else if (J.pcp >= 0) {
+		us = 2;
+		utci = (u16)(((u32)J.pcp << 13) | J.vid);
+	} else {
+		us = 3;
+		utci = J.vid;
+	}
+	g_map.tv_want = true;
+	g_map.tv_sub = e.sub->instance;
+	g_map.tv_us_ctrl = us;
+	g_map.tv_us_tci = utci;
+	g_map.tv_ds_ctrl = ds;
+	g_map.tv_ds_tci = dtci;
+	g_map.tv_join = J.kind == TV_UNTAG ? OMCID_PL_VID_UNTAGGED : (s32)J.vid;
+	/* the joins' client VID back to R (the package rows' VID UNI; 4096 = untagged, the exception header's) */
+	omci_mcc_tv_cvid_set(R.kind == TV_UNTAG || R.kind == TV_ONE, (u8)e.mi->lan, in->mc_untag ? 4096u : in->mc_vid,
+			     R.kind == TV_ONE ? R.vid : 4096u);
+}
+
+/* after the overlay's realisation: the router's subscriber programmed with what place_tv named (or, the choice gone, its
+ * profile's own controls again) — its update run once more only when what it holds differs; then judged in force */
+static void tv_realise(struct omci_ctx *ctx, struct mib *mib, const struct omcid_intent *in)
+{
+	const struct omci_msc_inst *mi;
+	bool was = g_tv.valid;
+	u16 old_sub = g_tv.sub;
+	if (g_map.tv_want) {
+		g_tv.valid = true;
+		g_tv.gen = mib->gen;
+		g_tv.sub = g_map.tv_sub;
+		g_tv.us_ctrl = g_map.tv_us_ctrl;
+		g_tv.us_tci = g_map.tv_us_tci;
+		g_tv.ds_ctrl = g_map.tv_ds_ctrl;
+		g_tv.ds_tci = g_map.tv_ds_tci;
+	} else {
+		memset(&g_tv, 0, sizeof g_tv);
+		omci_mcc_tv_cvid_set(false, 0, 0, 0);
+	}
+	/* the choice gone (or moved): the subscriber it was on takes its profile's controls back */
+	if (was && (!g_tv.valid || old_sub != g_tv.sub)) {
+		mi = omci_mcast_msc(old_sub);
+		if (mi && mi->owner)
+			(void)omci_mcast_msc_retag(ctx, mib, old_sub);
+	}
+	if (!g_tv.valid)
+		return;
+	mi = omci_mcast_msc(g_tv.sub);
+	if (mi && (!mi->tags || !mi->owner || mi->rc != 0 || mi->us_ctrl != g_tv.us_ctrl || mi->us_tci != g_tv.us_tci ||
+		   mi->ds_ctrl != g_tv.ds_ctrl || mi->ds_tci != g_tv.ds_tci)) {
+		u8 prev = omcid_mib_origin(mib, OMCID_ORIGIN_POLICY);
+		(void)omci_mcast_msc_retag(ctx, mib, g_tv.sub);
+		omcid_mib_origin(mib, prev);
+	}
+	mi = omci_mcast_msc(g_tv.sub);
+	g_map.tv_placed = mi && mi->tags && mi->owner && mi->rc == 0 && mi->us_ctrl == g_tv.us_ctrl && mi->us_tci == g_tv.us_tci &&
+			  mi->ds_ctrl == g_tv.ds_ctrl && mi->ds_tci == g_tv.ds_tci;
+	if (g_map.tv_placed) {
+		char xw[24], jw[24];
+		tv_words(in->mc_untag ? OMCID_PL_VID_UNTAGGED : (s32)in->mc_vid, xw, sizeof xw);
+		tv_words(g_map.tv_join, jw, sizeof jw);
+		tv_why(OMCID_PL_R_IN_FORCE, "in force: the router gets the TV %s; its channel requests leave the module %s, as the OLT "
+		       "expects them", xw, jw);
+	} else {
+		tv_why(OMCID_PL_R_WRITE_FAILED, "not in force: the module could not write the TV's tag handling on the router's port");
+	}
+}
+
+/* ---- TASKS #730 (2) (W1160): R7's ME 78 ARM — where the OLT runs P's VLAN handling with a G.988-valid ME 78 (it holds P's LAN
+ * slot, so a ME 171 of the module's cannot take it), the owner's uvlan / tvlan rows join the ME 78's OWN table at its head
+ * (omcid_me_vlan.c OMCID-FIX(me78 merge)): one table carrying the OLT's operation exactly as its handler builds it, and the
+ * owner's rows for what they name. The compile names the rows (place_intent_rows -> M.m78_rows); vtocd_update asks for them
+ * (omcid_place_me78_rows) and m78_realise re-runs it when they changed. An ME 78 with modes outside G.988 (Huawei's 15 / 15) is
+ * never in the MIB realised (W1147: stored only), so the owner's rows go to a ME 171 of the module's as on a line with none ---- */
+static struct { bool valid; u32 gen; u16 inst; u32 lan, n; u8 rows[OMCID_INTENT_TR_MAX + 1][16]; } g_m78, g_m78_done;
+
+bool omcid_place_me78_rows(const struct mib *mib, u16 inst, u8 (*rows)[16], u32 max, u32 *n, u32 *lan)
+{
+	*n = 0;
+	if (!g_m78.valid || !mib || mib->gen != g_m78.gen || inst != g_m78.inst)
+		return false;
+	for (u32 i = 0; i < g_m78.n && i < max; i++)
+		memcpy(rows[i], g_m78.rows[i], 16);
+	*n = g_m78.n < max ? g_m78.n : max;
+	*lan = g_m78.lan;
+	return true;
+}
+
+static void m78_refresh(struct omci_ctx *ctx, struct mib *mib, u16 inst)
+{
+	struct me *t = mib_me_find(mib, 78, inst);
+	if (t) {
+		u8 prev = omcid_mib_origin(mib, OMCID_ORIGIN_POLICY);
+		if (omcid_me_refresh(ctx, mib, t) != OMCI_MR_OK)
+			conflict(7, "ME 78 0x%04x could not take the owner's VLAN rows: its update was refused", (unsigned)inst);
+		omcid_mib_origin(mib, prev);
+	}
+}
+
+/* after the overlay's realisation: the ME 78 holds the rows this compile named (or, none named any more, its own operation
+ * alone again); its update re-run only when they changed */
+static void m78_realise(struct omci_ctx *ctx, struct mib *mib)
+{
+	bool was = g_m78_done.valid && g_m78_done.gen == mib->gen;
+	u16 old = g_m78_done.inst;
+	u32 nr = 0;
+	int rc = 0;
+	memset(&g_m78, 0, sizeof g_m78);
+	if (M.has_m78 && M.nm78) {
+		g_m78.valid = true;
+		g_m78.gen = mib->gen;
+		g_m78.inst = M.m78;
+		g_m78.lan = M.m78_lan;
+		g_m78.n = M.nm78;
+		memcpy(g_m78.rows, M.m78_rows, sizeof g_m78.rows);
+	}
+	if (was && (!g_m78.valid || old != g_m78.inst))
+		m78_refresh(ctx, mib, old);   /* the merge gone from that ME 78: its own operation alone */
+	if (g_m78.valid && (!was || old != g_m78.inst || g_m78_done.n != g_m78.n ||
+			    memcmp(g_m78_done.rows, g_m78.rows, g_m78.n * 16u) || !omcid_me78_merged(g_m78.inst, &nr, &rc) || rc))
+		m78_refresh(ctx, mib, g_m78.inst);
+	g_m78_done = g_m78;
+}
+
+/* the merge holds this row (as named: a later pair with the same filter replaced it otherwise) */
+static bool m78_holds(const u8 *row)
+{
+	for (u32 i = 0; i < M.nm78; i++)
+		if (!memcmp(M.m78_rows[i], row, 16))
+			return true;
+	return false;
+}
+
+/* in force: the ME 78 holds the merge with every row named, written */
+static bool m78_in_force(void)
+{
+	u32 nr = 0;
+	int rc = -1;
+	return M.has_m78 && g_m78.valid && omcid_me78_merged(M.m78, &nr, &rc) && rc == 0 && nr == g_m78.n;
+}
+
 /* W995 (G1): a multicast service. The subscriber is the ME 310 of the router's bridge port (G.988 9.3.28: its instance is the
  * bridge port's); its profile, the first package row's profile pointer, else attr 2 — msc_update's choice. Downstream: the ANI
  * VIDs of the dynamic access control list (0 = an untagged flow) and of the multicast port's ME 84 (none = every VID), each
@@ -2327,56 +2933,25 @@ static const char *mc_proto(u8 v, char *b, u32 n)
 static void mc_describe(struct omcid_pl_svc *s, const struct pl_port *p)
 {
 	struct omcid_pl_igmp *g = &s->igmp;
-	struct me *sub = M.has_lan ? olt_find(M.mib, 310, M.lan_me) : NULL, *prof = NULL;
-	const struct omci_msc_inst *mi = NULL;
+	struct me *sub = NULL, *prof = mc_sub_prof(&sub);
+	const struct omci_msc_inst *mi = sub ? omci_mcast_msc(sub->instance) : NULL;
 	char pr[8];
-	u16 pid;
 	if (sub) {
-		mi = omci_mcast_msc(sub->instance);
 		g->has_sub = true;
 		g->sub = sub->instance;
-		pid = mi && mi->n ? get_be16(mi->pkg[0] + 10) : (u16)olt_num(sub, 2);
-		if ((prof = mib_me_find(M.mib, 309, pid)) == NULL)
-			prof = mib_me_find(M.mib, 65531, pid);
 	}
 	if (prof) {
-		bool ext = prof->class_id != 309;
-		const u8 *pd = prof->data, *t = pd + (ext ? EMOP_D_DS_TCI : MOP_D_DS_TCI);
 		g->has_prof = true;
 		g->prof_cls = prof->class_id;
 		g->prof_inst = prof->instance;
-		g->version = pd[MOP_D_VERSION];
-		g->us_ctrl = pd[MOP_D_US_CTRL];
-		g->us_tci = get_be16(pd + MOP_D_US_TCI);
-		g->zte = mib_me_find(M.mib, 65282, prof->instance) != NULL;
-		g->ds_ctrl = g->zte ? 0 : t[0];
-		g->ds_tci = g->zte ? 0 : get_be16(t + 1);
-		if (!ext) {
-			const struct omci_mop_inst *in = omci_mcast_mop(prof->instance);
-			for (u32 i = 0; in && i < in->nd; i++)
-				if (in->d[i].have[0]) {
-					u16 v = get_be16(in->d[i].part[0] + 4) & 0x0fffu;
-					svc_vid(s->ds, &s->nds, OMCID_PL_VID_NULL, v ? (s32)v : OMCID_PL_VID_UNTAGGED, -1);
-				}
-			g->groups = in ? in->nd : 0;
-		} else {
-			const struct omci_emop_inst *in = omci_mcast_emop(prof->instance);
-			for (u32 i = 0; in && i < in->nd; i++) {
-				u16 v = get_be16(in->d[i].part[0] + 4) & 0x0fffu;
-				svc_vid(s->ds, &s->nds, OMCID_PL_VID_NULL, v ? (s32)v : OMCID_PL_VID_UNTAGGED, -1);
-			}
-			g->groups = in ? in->nd : 0;
-		}
+		mc_prof_read(prof, g);
 	}
-	if (p) {
-		u16 v[12];
-		bool has;
-		u8 n = filter_of(p->me, v, 12, &has);
+	{
+		s32 v[OMCID_PL_VIDS];
+		u8 n = mc_ani_vids(prof, p, v, OMCID_PL_VIDS);
 		for (u8 i = 0; i < n; i++)
 			svc_vid(s->ds, &s->nds, OMCID_PL_VID_NULL, v[i], -1);
 	}
-	if (!s->nds)
-		svc_vid(s->ds, &s->nds, OMCID_PL_VID_NULL, OMCID_PL_VID_ANY, -1);
 	/* (no subscriber on a port of P's bridge: no profile sets a downstream control — the frames leave as the OLT sends them,
 	 * control 0's; a port elsewhere, or on no bridge, reaches no router side at all) */
 	for (u8 i = 0; i < s->nds; i++)
@@ -2396,6 +2971,16 @@ static void mc_describe(struct omcid_pl_svc *s, const struct pl_port *p)
 		svc_vid(s->us, &s->nus, OMCID_PL_VID_ANY,
 			g->us_ctrl == 0 ? OMCID_PL_VID_ANY : g->us_ctrl <= 3 ? (s32)(g->us_tci & 0x0fffu) : OMCID_PL_VID_NULL,
 			(g->us_ctrl == 1 || g->us_ctrl == 2) ? (s8)(g->us_tci >> 13) : -1);
+	/* TASKS #740 (W1160): the owner's TV delivery in force on this subscriber — the pairs are what the module realises (R7) */
+	if (g_map.tv_placed && sub && sub->instance == g_map.tv_sub && p && M.has_lan && p->bridge == M.lan_bridge) {
+		s32 rv = g_map.intent.mc_untag ? OMCID_PL_VID_UNTAGGED : (s32)g_map.intent.mc_vid;
+		for (u8 i = 0; i < s->nds; i++)
+			s->ds[i].router_vid = mc_ds_router(g_map.tv_ds_ctrl, g_map.tv_ds_tci, s->ds[i].olt_vid);
+		s->nus = 0;
+		svc_vid(s->us, &s->nus, rv, g_map.tv_join,
+			(g_map.tv_us_ctrl == 1 || g_map.tv_us_ctrl == 2) ? (s8)(g_map.tv_us_tci >> 13) : -1);
+		s->rules |= 1u << 6;
+	}
 	/* delivered */
 	if (!p) {
 		s->delivered = "unknown";
@@ -2740,16 +3325,174 @@ static void svc_host(struct omcid_pl_svc *s, const struct pl_port *p)
 	}
 }
 
-/* TASKS #717 (W1123): the service's `delivery` — the operator VID an owner's choice keys on (P's bridge only: the owner's
- * uvlan / tvlan act at P; the service's one VID, which no other unicast service of the bridge takes), what the router gets in
- * force and whose rule gave it (R7's row: the owner's; anything else: the engine's) */
-static void svc_delivery(struct omcid_pl_svc *s, const struct pl_port *p, bool yes)
+/* ---- TASKS #717 (W1187): WHAT THE ROUTER RECEIVES — the router point's VLAN handling walked as the GPE matches it ----
+ * The walk reads the actions P's table program issues (omcid_ev_walk: recorded, never written — the same builder that programs
+ * the driver), first match (non-default rules in row order, then the defaults: frame_walk H-EXT-ORDER, DATA W966 for two
+ * non-default rules). It is the one judge of an owner's setting being in force (local_judge) and of a service's delivery
+ * (svc_delivery): until W1187 both were read off the rows WRITTEN, and a row of the owner's that a row of the OLT's shadowed
+ * downstream was reported "in force" (kytech, 2026-11-09). */
+#define PL_OUT_UNKNOWN (-4)   /* no state to walk (another ME holds P's slot, P not mapped yet, a ME 78 rule not the owner's) */
+static s32 p_walk1(u8 ds, s32 v, u8 pcp, u8 ety)
+{
+	struct omcid_ev_frame f, o;
+	struct me *t78;
+	u32 held;
+	int r;
+	memset(&f, 0, sizeof f);
+	f.ety = ety;
+	if (v >= 0) {
+		f.ntags = 1;
+		f.vid[0] = (u16)v;
+		f.pcp[0] = pcp;
+	}
+	if (M.has_m78) {
+		r = omcid_ev_walk_rows(M.ctx, (const u8 (*)[16])M.m78_rows, M.nm78, ds, &f, &o);
+		if (r == 0)
+			return PL_OUT_UNKNOWN;   /* the ME 78's own operation: its builder's sets are not walked */
+	} else if (M.has_p171) {
+		r = omcid_ev_walk(M.ctx, M.p171, ds, &f, &o);
+	} else {
+		if (p_vlan_op(&t78, &held) != PV_NONE)
+			return PL_OUT_UNKNOWN;
+		return v;                    /* no VLAN operation at P: frames cross it unchanged */
+	}
+	if (r == -1)
+		return PL_OUT_DISCARD;
+	if (r < 0)
+		return r == -3 ? PL_OUT_UNKNOWN : PL_OUT_OTHER;
+	if (o.ntags == 0)
+		return PL_OUT_UNTAGGED;
+	if (o.ntags == 1)
+		return ds && o.vid[0] == 0 ? PL_OUT_UNTAGGED : (s32)o.vid[0];   /* (downstream VID 0: priority-tagged = untagged) */
+	return PL_OUT_OTHER;
+}
+
+/* what P does to frame form v (a VID with priority pcp, or PL_OUT_UNTAGGED): ds 1 an OLT frame towards the router (what the
+ * router RECEIVES), 0 the router's frame towards the OLT -> a VID, PL_OUT_UNTAGGED, PL_OUT_DISCARD, PL_OUT_OTHER (two tags out,
+ * a treatment the walk cannot follow, IPoE and PPPoE treated apart), PL_OUT_UNKNOWN */
+static s32 p_walk(u8 ds, s32 v, s8 pcp)
+{
+	u8 p = pcp >= 0 && pcp < 8 ? (u8)pcp : 0;
+	s32 a = p_walk1(ds, v, p, 1), b = p_walk1(ds, v, p, 2);
+	return a == b ? a : PL_OUT_OTHER;
+}
+
+/* the router side `r` of a setting is what the walk gives (downstream a priority tag is the router's untagged) */
+static bool form_is(s32 got, s32 r, u8 ds)
+{
+	return got == r || (ds && got == PL_OUT_UNTAGGED && r == 0);
+}
+
+/* an owner's setting for operator VLAN `olt` (a VID, or PL_OUT_UNTAGGED) giving the router form `r` with priorities rp / op:
+ * 1 the router receives `olt` as `r` and its `r` frames reach `olt` · 0 not (*rx / *tx what the walk gives) · -1 unknown */
+static int owner_delivers(s32 r, s8 rp, s32 olt, s8 op, s32 *rx, s32 *tx)
+{
+	*rx = p_walk(1, olt, op);
+	*tx = p_walk(0, r, rp);
+	if (*rx == PL_OUT_UNKNOWN || *tx == PL_OUT_UNKNOWN)
+		return -1;
+	return form_is(*rx, r, 1) && *tx == olt;
+}
+
+/* the owner's setting IN FORCE (local_judge's verdict) for operator VID v: true + *r the router form it gives, *rp / *op the
+ * router-side and OLT-side priorities local_judge walked it with (received()) */
+static bool owner_for(const struct omcid_intent *in, s32 v, s32 *r, s8 *rp, s8 *op)
+{
+	if (in->has_untag && g_map.untag_placed && in->untag.to_pcp != 15 && (s32)in->untag.to_vid == v) {
+		*r = OMCID_PL_VID_UNTAGGED;
+		*rp = -1;
+		*op = in->untag.to_pcp;
+		return true;
+	}
+	for (u32 i = 0; i < in->n_tr && i < OMCID_INTENT_TR_MAX; i++)
+		if ((g_map.tr_placed & (1u << i)) && in->tr[i].to_pcp != 15 && (s32)in->tr[i].to_vid == v) {
+			*r = in->tr[i].from_vid;
+			*rp = in->tr[i].from_pcp;
+			*op = in->tr[i].to_pcp;
+			return true;
+		}
+	return false;
+}
+
+/* TASKS #717 (W1123): the operator VID an owner's choice keys on (P's bridge only: the owner's uvlan / tvlan act at P; the
+ * service's one VID, which no other unicast service of the bridge takes) */
+static void svc_olt_vid(struct omcid_pl_svc *s, const struct pl_port *p)
 {
 	s->d_olt_vid = OMCID_PL_VID_NULL;
 	if (p && M.has_lan && p->bridge == M.lan_bridge && !s->mc && !strcmp(s->role, "unicast") && !s->plan.any &&
 	    s->plan.nvids == 1 && !other_takes(p, s->plan.vids[0]))
 		s->d_olt_vid = s->plan.vids[0];
-	s->d_by = (s->rules & (1u << 6)) ? "owner" : "engine";
+}
+
+/* TASKS #717 (W1200, the r680 review's M1): the form the router RECEIVES operator VID V in, each frame walked with the priority it
+ * carries. The OLT's frames of V: with each explicit priority the treatment of V's pairs gives towards the OLT (stock2's
+ * downstream inverse of such a treatment keys on the VID AND that priority, omcid_api_vlan.c ev_map) — none explicit: priority 0.
+ * The router's frames in the walked form: with the router-side priority each pair giving that form filters on (none: 0). Every
+ * sample must give the same form and the router's frames in it must reach V, else PL_OUT_UNKNOWN. (W1187 walked priority 0
+ * only: a router-VLAN-10 -> 835 priority-5 row read "tagged 835" while the router received VLAN 10.) */
+static s32 svc_walk(const struct omcid_pl_svc *s)
+{
+	s32 v = s->d_olt_vid, rx = PL_OUT_UNKNOWN;
+	bool down = false, up = false;
+	for (u8 k = 0; k < s->nus; k++) {
+		s32 one;
+		if (s->us[k].olt_vid != v || s->us[k].pcp < 0 || s->us[k].pcp > 7)
+			continue;
+		one = p_walk(1, v, s->us[k].pcp);   /* the OLT's frame of V with the priority this pair sends it */
+		if (down && one != rx)
+			return PL_OUT_UNKNOWN;
+		rx = one;
+		down = true;
+	}
+	if (!down)
+		rx = p_walk(1, v, -1);
+	if (rx < 0 && rx != PL_OUT_UNTAGGED)
+		return PL_OUT_UNKNOWN;
+	for (u8 k = 0; k < s->nus; k++) {
+		if (s->us[k].olt_vid != v || s->us[k].router_vid != rx)
+			continue;
+		if (p_walk(0, rx, s->us[k].rpcp) != v)   /* the router's frame with the priority this pair takes */
+			return PL_OUT_UNKNOWN;
+		up = true;
+	}
+	return up || p_walk(0, rx, -1) == v ? rx : PL_OUT_UNKNOWN;
+}
+
+/* TASKS #717 (W1123, W1187, W1200): the service's `delivery` — what the router gets in force and whose rule gave it. For a
+ * service with one operator VID V (d_olt_vid) it is WALKED (W1187): the form the router RECEIVES V in, when its frames in that
+ * form reach V (svc_walk; an owner's setting in force for V walked with its own priorities, as local_judge found it in force —
+ * the map's "in force" and the delivery are one walk) — router.vid, choice (untagged / tagged / vlan) and by (owner: an
+ * owner's setting for V is in force, local_judge); the downstream pairs of V keep only that form when it is the owner's (the
+ * program drops the others). Otherwise (no single VID, no state to walk, an asymmetric walk, samples that disagree) W1123's
+ * reading of the pairs */
+static void svc_delivery(struct omcid_pl_svc *s, bool yes, const struct omcid_intent *in)
+{
+	s32 own = OMCID_PL_VID_NULL;
+	s8 orp = -1, oop = -1;
+	bool mine = s->d_olt_vid >= 0 && owner_for(in, s->d_olt_vid, &own, &orp, &oop);
+	s->d_by = (s->d_olt_vid >= 0 ? mine : (s->rules & (1u << 6)) != 0) ? "owner" : "engine";
+	if (yes && s->d_olt_vid >= 0 && strcmp(s->delivered, "unknown")) {
+		s32 rx = PL_OUT_UNKNOWN, orx, otx;
+		if (!mine)
+			rx = svc_walk(s);
+		else if (owner_delivers(own, orp, s->d_olt_vid, oop, &orx, &otx) == 1)
+			rx = orx;
+		if (rx >= 0 || rx == PL_OUT_UNTAGGED) {
+			if (s->r_vid != rx)
+				s->r_pcp = -1;
+			s->r_vid = rx;
+			s->d_choice = rx == PL_OUT_UNTAGGED ? "untagged" : rx == s->d_olt_vid ? "tagged" : "vlan";
+			s->d_by = mine && form_is(rx, own, 1) ? "owner" : "engine";
+			if (mine) {   /* the downstream pairs of V: the owner's form alone (the program dropped the others) */
+				u8 k = 0;
+				for (u8 j = 0; j < s->nds; j++)
+					if (s->ds[j].olt_vid != s->d_olt_vid || s->ds[j].router_vid == own)
+						s->ds[k++] = s->ds[j];
+				s->nds = k;
+			}
+			return;
+		}
+	}
 	if (!strcmp(s->delivered, "unknown")) {
 		s->d_choice = NULL;
 	} else if (!yes || s->r_vid == OMCID_PL_VID_NULL) {
@@ -2779,6 +3522,8 @@ static void svc_columns(const struct omcid_intent *in)
 		struct omcid_pl_svc *s = &g_map.svc[i];
 		const struct pl_port *p;
 		bool yes, host;
+		s32 own;
+		s8 orp, oop;
 		s->r_vid = OMCID_PL_VID_NULL;
 		s->r_pcp = -1;
 		if (s->video) {   /* W1090: an RF video UNI — no bridge, no VLAN: the point it names, a TV service, not delivered */
@@ -2858,6 +3603,7 @@ static void svc_columns(const struct omcid_intent *in)
 		}
 		if (yes && s->host.passed)
 			s->rules |= 1u << 7;   /* R8's IP-host arm admits its VLAN at the router's port */
+		svc_olt_vid(s, p);
 		/* the decision and, not delivered, the reason */
 		if (s->stored) {
 			s->decision = "stored_only";
@@ -2886,15 +3632,15 @@ static void svc_columns(const struct omcid_intent *in)
 				s->reason = "no_vlan_match";
 		} else if (M.lan_rule == 5 && s->bridge == M.lan_bridge) {
 			s->decision = "routed";
-		} else if (s->rules & (1u << 6)) {
-			s->decision = "owner_override";
+		} else if (s->d_olt_vid >= 0 ? owner_for(in, s->d_olt_vid, &own, &orp, &oop) : (s->rules & (1u << 6)) != 0) {
+			s->decision = "owner_override";   /* (W1187: for a service of one VID, an owner's setting for it IN FORCE) */
 		} else {
 			bool tr = (s->rules & (1u << 5)) != 0;
 			for (u8 k = 0; k < s->nus && !tr; k++)
 				tr = s->us[k].router_vid != s->us[k].olt_vid;
 			s->decision = tr ? "translated" : "passed";
 		}
-		svc_delivery(s, p, yes);
+		svc_delivery(s, yes, in);
 	}
 	if (!internet && nuni == 1 && only) {
 		only->purpose = "internet";
@@ -3063,6 +3809,38 @@ static void judge_carried(struct omcid_pl_local *st, s32 ov, u16 p171)
 	}
 }
 
+/* W1187: a walk's result in words */
+static const char *walk_words(s32 v, char *b, u32 n)
+{
+	if (v == PL_OUT_DISCARD)
+		snprintf(b, n, "nothing (dropped)");
+	else if (v == PL_OUT_OTHER)
+		snprintf(b, n, "another form");
+	else if (v == PL_OUT_UNTAGGED)
+		snprintf(b, n, "untagged");
+	else
+		snprintf(b, n, "VLAN %d", (int)v);
+	return b;
+}
+
+/* W1187: a setting WRITTEN is in force only where the walk of the sets its table's program leaves (first match, as the GPE)
+ * says the router RECEIVES its operator VLAN `olt` in its form `r`, and the router's frames in that form reach `olt`. false =
+ * not (the why into st, reason not_received); true = it does, or the walk cannot tell (no state to walk: W1010's reading) */
+static bool received(struct omcid_pl_local *st, s32 r, s8 rp, s32 olt, s8 op)
+{
+	char a[24], b[24], c[24];
+	s32 rx, tx;
+	if (owner_delivers(r, rp, olt, op, &rx, &tx) != 0)
+		return true;
+	if (!form_is(rx, r, 1))
+		st_why(st, OMCID_PL_R_NOT_RECEIVED, "not in force: the router receives %s as %s, not %s (another rule for it comes "
+		       "first)", vid_words(olt, a, sizeof a), walk_words(rx, b, sizeof b), walk_words(r, c, sizeof c));
+	else
+		st_why(st, OMCID_PL_R_NOT_RECEIVED, "not in force: the router's %s frames reach the OLT as %s, not %s",
+		       walk_words(r, a, sizeof a), walk_words(tx, b, sizeof b), vid_words(olt, c, sizeof c));
+	return false;
+}
+
 /* the OLT side of a mapping: the VID it sends (OMCID_PL_VID_UNTAGGED for "u") */
 static s32 olt_side(const struct omcid_vid_map *m)
 {
@@ -3072,23 +3850,32 @@ static s32 olt_side(const struct omcid_vid_map *m)
 static void local_judge(const struct omcid_intent *in)
 {
 	u8 row[16];
+	bool m78 = m78_in_force();   /* TASKS #730 (2): the rows are in force in the ME 78's table */
 	if (in->has_untag) {
-		g_map.untag_placed = M.has_p171 && omcid_place_row_untag(&in->untag, row) && row_in_force(M.p171, row);
-		if (g_map.untag_placed)
-			judge_carried(&g_map.untag_st, olt_side(&in->untag), M.p171);
+		g_map.untag_placed = (M.has_p171 && omcid_place_row_untag(&in->untag, row) && row_in_force(M.p171, row)) ||
+				     (M.has_m78 && m78);
+		if (g_map.untag_placed && !received(&g_map.untag_st, OMCID_PL_VID_UNTAGGED, -1, olt_side(&in->untag),
+						   in->untag.to_pcp))
+			g_map.untag_placed = false;
+		else if (g_map.untag_placed)
+			judge_carried(&g_map.untag_st, olt_side(&in->untag), M.has_m78 ? M.m78 : M.p171);
 		else if (!g_map.untag_st.why[0])
 			st_why(&g_map.untag_st, OMCID_PL_R_WRITE_FAILED, "not in force: the module could not write the rule on "
-				 "the router port's VLAN handling (ME 171 0x%04x)", (unsigned)M.p171);
+				 "the router port's VLAN handling (ME %u 0x%04x)", M.has_m78 ? 78u : 171u,
+				 (unsigned)(M.has_m78 ? M.m78 : M.p171));
 	}
 	for (u32 i = 0; i < in->n_tr && i < OMCID_INTENT_TR_MAX; i++) {
 		struct omcid_pl_local *st = &g_map.tr_st[i];
-		bool on = M.has_p171 && omcid_place_row_tvlan(&in->tr[i], row) && row_in_force(M.p171, row);
+		bool on = (M.has_p171 && omcid_place_row_tvlan(&in->tr[i], row) && row_in_force(M.p171, row)) ||
+			  (M.has_m78 && m78 && omcid_place_row_tvlan(&in->tr[i], row) && m78_holds(row));
+		if (on && !received(st, in->tr[i].from_vid, in->tr[i].from_pcp, olt_side(&in->tr[i]), in->tr[i].to_pcp))
+			on = false;
 		if (on)
 			g_map.tr_placed |= (u16)(1u << i);
 		else
 			g_map.tr_placed &= (u16)~(1u << i);
 		if (on) {
-			judge_carried(st, olt_side(&in->tr[i]), M.p171);
+			judge_carried(st, olt_side(&in->tr[i]), M.has_m78 ? M.m78 : M.p171);
 			continue;
 		}
 		if (st->why[0])
@@ -3104,7 +3891,7 @@ static void local_judge(const struct omcid_intent *in)
 		}
 		if (!st->why[0])
 			st_why(st, OMCID_PL_R_WRITE_FAILED, "not in force: the module could not write the rule on the router port's VLAN "
-				 "handling (ME 171 0x%04x)", (unsigned)M.p171);
+				 "handling (ME %u 0x%04x)", M.has_m78 ? 78u : 171u, (unsigned)(M.has_m78 ? M.m78 : M.p171));
 	}
 	if (in->mgmt_vid) {
 		if (!g_map.mgmt_placed) {
@@ -3166,6 +3953,8 @@ void omcid_place_forget(void)
 {
 	memset(&g_dec, 0, sizeof g_dec);
 	memset(&g_bound, 0, sizeof g_bound);
+	memset(&g_own, 0, sizeof g_own);        /* W1187: (a MIB rebuilt: every ME 171 of the old one is gone with it) */
+	memset(&g_own_done, 0, sizeof g_own_done);
 }
 
 bool omcid_place_lan_owner(struct omci_ctx *ctx, u16 bp_inst)
@@ -3291,6 +4080,7 @@ int omcid_place_compile(struct omci_ctx *ctx, const struct omcid_intent *in, u32
 	omcid_place_reset();
 	g_map.intent = *in;
 	g_want.n = 0;
+	memset(&g_own, 0, sizeof g_own);   /* W1187: named again by place_intent_rows (none: the programs are stock2's) */
 	(void)omcid_bridge_pmapper_resolve(ctx, mib);
 	model_read(mib);
 	M.ctx = ctx;
@@ -3314,11 +4104,13 @@ int omcid_place_compile(struct omci_ctx *ctx, const struct omcid_intent *in, u32
 		place_r6();
 		place_pass(in);                   /* R8: after the untagged row (its VID is not passed) and R6 (a port it binds is not) */
 		note_r5();
+		place_tv(in);                     /* TASKS #740: R7's TV arm — last: it reads P's rows as every rule left them (R6's kept
+						   * rows: what a join meets), adds none; realised after the overlay (tv_realise) */
 	} else {
 		/* W1108 F2: the document's untagged.why is a string in every state (the schema's `str`) — the plain reason here too */
 		snprintf(g_map.ut.why, sizeof g_map.ut.why, "%s", M.has_p ? "the OLT has set up no bridge yet" :
 			 "the MIB file in use has no Ethernet UNI or VEIP for the router");
-		if (in->has_untag || in->n_tr || in->mgmt_vid) {
+		if (in->has_untag || in->n_tr || in->mgmt_vid || in->has_mc) {
 			conflict(7, "%s: the local intent waits for the OLT's bridge", M.has_p ? "no MAC bridge yet" :
 				 "no router point (no PPTP UNI or VEIP in the MIB)");
 			intent_why(in, M.has_p ? OMCID_PL_R_NO_BRIDGE : OMCID_PL_R_NO_ROUTER_POINT, "%s", M.has_p ?
@@ -3328,6 +4120,13 @@ int omcid_place_compile(struct omci_ctx *ctx, const struct omcid_intent *in, u32
 				 "waiting: the OLT has set up no bridge yet" :
 				 "not in force: the MIB file in use has no Ethernet UNI or VEIP for the router");
 		}
+		if (in->has_mc)
+			tv_why(M.has_p ? OMCID_PL_R_NO_BRIDGE : OMCID_PL_R_NO_ROUTER_POINT, "%s", M.has_p ?
+			       "waiting: the OLT has set up no bridge yet" :
+			       "not in force: the MIB file in use has no Ethernet UNI or VEIP for the router");
+		/* (the TV checks' own dry verdict says so too — tv.json `choosable`) */
+		(void)tv_cannot(M.has_p ? OMCID_PL_R_NO_BRIDGE : OMCID_PL_R_NO_ROUTER_POINT, "%s", M.has_p ?
+				"the OLT has set up no bridge yet" : "the MIB file in use has no Ethernet UNI or VEIP for the router");
 	}
 	/* the choice R1 answers for from here (the realisation below asks it for every UNI-side port it writes) */
 	{
@@ -3365,6 +4164,9 @@ int omcid_place_compile(struct omci_ctx *ctx, const struct omcid_intent *in, u32
 			omcid_mib_origin(mib, prev);
 		}
 	}
+	m78_realise(ctx, mib);      /* TASKS #730 (2): the owner's rows in the ME 78's own table (or out of it) */
+	own_realise(ctx, mib);      /* TASKS #717 (W1187): the owner's rows first in P's ME 171 program (or no longer) */
+	tv_realise(ctx, mib, in);   /* TASKS #740: the router's subscriber with the owner's TV controls (or its profile's back) */
 	g_map.compiled = true;
 	g_map.mib_gen = mib->gen;
 	g_map.compiled_ms = now_ms;

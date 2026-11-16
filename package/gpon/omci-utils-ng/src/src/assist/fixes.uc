@@ -25,15 +25,17 @@
 //                     nor is one the OLT cannot see (O1).
 //                     (TASKS #672: a finding with several alternative fixes — `fixes[]`, `choice`, switching — went with the
 //                     VLAN split and the emulated items; every finding offers one fix.)
-//                     trial  -> TASKS #697: a REMEDY of the closed table (diagnose.uc find_remedy, finding omci.remedy_<row>): its persona
-//                               overlay tried through the agent API's journal (apply_remedy below) — the trial reverts by itself
-//                               unless the line then holds; recorded in the state file's `remedies` (a row once a day)
+//                     trial  -> TASKS #697: a REMEDY of the closed table (diagnose.uc find_remedy, finding omci.remedy_<row>): its
+//                               option changes (`uci:gpon.onu.…`, W1189) tried through the agent API's journal (apply_remedy below)
+//                               — the trial reverts by itself unless the line then holds; recorded in the state file's
+//                               `remedies` (a row once a day)
 //   undo(id, opts)    restores exactly what apply changed: every UCI option back to its recorded previous value (absent stays
 //                     absent; a remedy: its experiment reverted through the journal, undo_remedy) —
 //                     absent). Refused when the user changed an option since (opts.force overrides). A tier-2 undo is
 //                     recorded as an attempt, never refused: the owner taking back a change from the page or the command line
 //                     is the owner's own action, like LuCI's Save & Apply (no cool-down).
-//   explain(id, doc)  the finding and what its fix would change, for `omci_assist explain`.
+//   explain(id, doc, root)  the finding and what its fix would change, for `omci_assist explain` (root: the sandbox prefix —
+//                     a remedy's changes are read from its table there).
 // opts: { root, values: {option: text}, i_understand, force, doc, trace, no_trace, ubus } (ubus: the caller's
 //         connection — rpcd's —, else this process opens its own)
 // Every result: { ok, id, code, error?, warning?, … } — `code` is stable (CODES.md "fix results"); `error` is English, and
@@ -79,17 +81,20 @@ function sh(cmd, secs) {
 // a writer that is not C). W1026: the assistant's asks are judged here too — the copy of the checks this file carried (VALIDATE)
 // had drifted from the module (the PVID refused VLAN 0, a serial's vendor code had to be letters). Every [cfg, sec, opt, value]
 // goes in ONE batch, KEY=VALUE lines on stdin (never argv: a credential), so a related option given in the batch (ploam_password's
-// format) is judged with it. -> { refused: { 'cfg.sec.opt': why }, unknown: { … }, error } — `unknown` = an option without a row
-// in the registry; `error` = the validator could not run. A credential's value is never in a reason (gk_check names it only).
+// format) is judged with it. A LIST value (an array) goes as one KEY=ITEM line per item (W1189 package K: gk_check judges a list
+// option per item). -> { refused: { 'cfg.sec.opt': why }, unknown: { … }, error } — `unknown` = an option without a row in the
+// registry; `error` = the validator could not run. A credential's value is never in a reason (gk_check names it only).
 function key_check(P, pairs) {
 	const out = { refused: {}, unknown: {}, error: null }, lines = [];
 	for (let p in pairs) {
-		const k = p[0] + '.' + p[1] + '.' + p[2], v = (p[3] == null) ? '' : (type(p[3]) == 'array') ? join(',', p[3]) : '' + p[3];
-		if (index(v, '\n') >= 0) {
-			out.refused[k] = 'a value holds a line break';
-			continue;
+		const k = p[0] + '.' + p[1] + '.' + p[2];
+		for (let v in (type(p[3]) == 'array') ? map(p[3], (x) => '' + x) : [ (p[3] == null) ? '' : '' + p[3] ]) {
+			if (index(v, '\n') >= 0) {
+				out.refused[k] = 'a value holds a line break';
+				continue;
+			}
+			push(lines, k + '=' + v + '\n');
 		}
-		push(lines, k + '=' + v + '\n');
 	}
 	if (!length(lines))
 		return out;
@@ -674,6 +679,20 @@ function apply_uci(P, st, id, f, fix, pairs, opts) {
 		changes: map(changes, (c) => ({ option: sprintf('%s.%s.%s', c[0], c[1], c[2]), from: shown(c[2], c[3]), to: shown(c[2], c[4]) })) };
 }
 
+// W1189 (TASKS #734, §1.8 the ONE picker) + W1232 (W1228 §4 C3): a device of the library chosen for an identity ask
+// (values.persona = its name) FILLS NOTHING — an empty label option presents that device's own value (W1189 R3), so the label
+// fields the caller left empty are not required and not written; a typed value is the owner's own and wins. Until W1232 its
+// label values (library.json) were copied into the empty fields as the owner's, so they stayed "set here" when the model was
+// changed later — ONU Configuration's picker never stored them. Automatic (`auto`) or no device: the labels stay required (they
+// are the match keys). The name itself is judged by THE option validator with the rest (gpon.onu.persona: the installed
+// library's names). -> true when the values name a device
+const LABEL_FIELDS = { vendor_id: true, equipment_id: true, ont_version: true, omcid_version: true, omcid_version2: true };
+function model_named(fix, vals) {
+	const name = vals.persona;
+	return type(fix.device_fields) == 'array' && index(fix.device_fields, 'persona') >= 0 && type(name) == 'string' &&
+		trim(name) != '' && trim(name) != 'auto';
+}
+
 function apply_locked(P, id, opts) {
 	bus_use(opts);
 	const st = D.read_state(P);
@@ -699,28 +718,23 @@ function apply_locked(P, id, opts) {
 		const vals = opts.values ?? {};
 		const optional = {};
 		for (let k in (fix.optional ?? [])) optional[k] = true;
-		// fix.preset (E1, AF4): the fields a preset carries besides the asked ones — optional, never asked
-		for (let k in (fix.preset ?? [])) optional[k] = true;
-		let swver = false;
-		for (let k in [ ...fix.ask, ...(fix.preset ?? []) ]) {
+		// fix.device_fields (W1189 §1.8): the fields a device of the library chosen for the ask carries besides the asked ones —
+		// optional, never asked; with a device named in `persona` every label field left empty is not changed (model_named)
+		for (let k in (fix.device_fields ?? [])) optional[k] = true;
+		const named = model_named(fix, vals);
+		for (let k in [ ...fix.ask, ...(fix.device_fields ?? []) ]) {
 			const v = vals[k];
-			if ((v == null || v === '') && optional[k])
+			if ((v == null || v === '') && (optional[k] || (named && LABEL_FIELDS[k])))
 				continue;                           // an optional field left empty: not changed
 			if (type(v) != 'string' || v == '')
 				return refuse(id, 'needs-values', sprintf('this fix needs a value for %s', k), { ask: fix.ask });
 			push(typed, [ k, v ]);
 			push(pairs, [ 'gpon', 'onu', k, (k == 'ploam_password') ? ploam_in_notation(P, v) : v ]);
-			// P5 item 3: the software version is sent only with "Custom Software Version" on (the image's rule); the same
-			// switch for image 1's (E1)
-			if (k == 'omcid_version' || k == 'omcid_version2')
-				swver = true;
 		}
 		// every typed value through THE option validator, in one batch (the first refused one, in the ask's order, is named)
 		const bad = length(typed) ? ask_refusal(P, typed) : null;
 		if (bad)
 			return bad.option ? refuse(id, 'bad-value', bad.error, { option: bad.option }) : refuse(id, 'internal', bad.error);
-		if (swver)
-			push(pairs, [ 'gpon', 'onu', 'mod_omcid', '1' ]);
 		// W_sn_same (2026-10-15): every value the person typed is the one the unit already holds (a serial number entered
 		// again): nothing is written, no attempt is counted (the provider sees nothing), nothing is recorded to undo
 		if (length(pairs) && unchanged(P, pairs))
@@ -795,8 +809,9 @@ function undo_locked(P, id, opts) {
 
 // ---------------------------------------------------------------------------------------------- the remedy trials
 // TASKS #697 (W1096; OMCI_ENGINE_DECISIONS_2026-11-03 Q11): a remedy (diagnose.uc find_remedy — a row of the closed table,
-// offered only on a failing line, never over an owner value) is a persona OVERLAY tried through the agent API's journal: THE trial
-// mechanism — the old overlay saved, the change made, the revert timer judging it and keeping it only if the line then holds
+// offered only on a failing line, never over an owner value) is a list of gpon.onu option changes (W1189 §2 G1: `uci:` in the
+// agent's change syntax — the persona overlay is gone) tried through the agent API's journal: THE trial mechanism — the old
+// values saved, the changes made, the revert timer judging them and keeping them only if the line then holds
 // (--keep-if-held), and every revert path a trial has (the timer, a crash, an unannounced reboot). Its budget is THE attempt rule
 // above: the journal's try calls attempt_gate (automated: the cool-down holds it; i_understand passes a limit, as for every fix).
 // The assistant runs agent.uc ITSELF, as the system's other users of the journal do (the revert timer, the boot step, the switch
@@ -839,16 +854,12 @@ function apply_remedy(P, id, opts) {
 	const fix = f.fix;
 	if (fix.kind != 'trial' || type(fix.remedy) != 'string')
 		return refuse(id, 'bad-fix', 'this finding\'s fix is not a remedy trial');
-	// the row's overlay, from the table (the finding names the row only)
+	// the row's changes, from the table (the finding names the row only); the journal keeps the old values itself
 	const T = D.remedy_table(P, null);
 	const row = filter(T.rows, (r) => r.id == fix.remedy && r.active)[0];
 	if (!row)
 		return refuse(id, 'unknown-id', 'the remedy table has no active row ' + fix.remedy + (T.error ? ': ' + T.error : ''));
-	// the overlay the trial reads (RAM: the journal keeps the text it writes, and the old one, itself)
-	const dir = P.run + '/remedy', file = dir + '/' + fix.remedy + '.json';
-	if (!mkdir_p(dir) || !write_atomic(file, sprintf('%J\n', row.remedy.overlay), 0644))
-		return refuse(id, 'write-failed', 'cannot write ' + file);
-	const words = [ 'try', 'persona:' + file, '--keep-if-held', '--revert-after', '' + fix.revert_after_s,
+	const words = [ 'try', ...row.remedy.changes, '--keep-if-held', '--revert-after', '' + fix.revert_after_s,
 		'--note', 'remedy ' + fix.remedy ];
 	if (opts.i_understand)
 		push(words, '--i-understand');
@@ -866,7 +877,7 @@ function apply_remedy(P, id, opts) {
 	logline(P, sprintf('remedy %s: trial %s started', fix.remedy, r.id));
 	return { ok: true, id: id, code: 'trial', mode: 'trial', tier: 2, effect: 'reregister', experiment: r.id,
 		revert_in_s: (type(r.trial) == 'object') ? r.trial.revert_in_s : null, attempts_24h: r.attempts_24h, warning: r.warning,
-		changes: [ { option: 'persona overlay', from: null, to: 'remedy ' + fix.remedy } ] };
+		changes: map(row.remedy.changes, (c) => ({ option: c, from: null, to: 'remedy ' + fix.remedy })) };
 }
 
 function undo_remedy(P, id, opts) {
@@ -881,8 +892,9 @@ function undo_remedy(P, id, opts) {
 	if (!a.r || !a.r.ok)
 		return remedy_refusal(id, a, 'revert');
 	logline(P, sprintf('remedy %s: trial %s reverted', rid, rec.experiment));
+	const row = filter(D.remedy_table(P, null).rows, (r) => r.id == rid)[0];
 	return { ok: true, id: id, code: 'undone', effect: 'reregister', experiment: rec.experiment, warning: a.r.warning ?? null,
-		changes: [ { option: 'persona overlay', from: 'remedy ' + rid, to: null } ] };
+		changes: map(row ? row.remedy.changes : [], (c) => ({ option: c, from: 'remedy ' + rid, to: null })) };
 }
 
 function apply(id, opts) {
@@ -936,7 +948,7 @@ function undo(id, opts) {
 	return res;
 }
 
-function explain(id, doc) {
+function explain(id, doc, root) {
 	const f = find(doc, id);
 	if (!f)
 		return null;
@@ -948,17 +960,19 @@ function explain(id, doc) {
 		for (let p in fix.uci)
 			push(out.changes, uci_text(p));
 	else if (fix.kind == 'ask') {
-		for (let k in fix.ask) {
+		for (let k in fix.ask)
 			push(out.changes, sprintf('set gpon.onu.%s = <value>%s', k, index(fix.optional ?? [], k) >= 0 ? ' (optional)' : ''));
-			if (k == 'omcid_version')
-				push(out.changes, 'set gpon.onu.mod_omcid = 1 (with a software version)');
-		}
-		for (let k in (fix.preset ?? []))
-			push(out.changes, sprintf('set gpon.onu.%s = <the preset\'s value> (only from a preset that carries it)', k));
+		for (let k in (fix.device_fields ?? []))
+			push(out.changes, (k == 'persona') ? 'set gpon.onu.persona = <a device of the library> (optional: --set persona=NAME; ' +
+				'a value left empty then presents that device\'s)' : sprintf('set gpon.onu.%s = <value> (optional)', k));
 	}
-	else if (fix.kind == 'trial')
-		push(out.changes, sprintf('try the persona overlay of remedy %s (the remedy table\'s row) for %d s: kept only if the line '
-			+ 'then holds', fix.remedy, fix.revert_after_s));
+	else if (fix.kind == 'trial') {
+		const T = D.remedy_table(D.paths(root ?? getenv('OMCI_ASSIST_ROOT') ?? ''), null);
+		const row = filter(T.rows, (r) => r.id == fix.remedy)[0];
+		for (let c in (row ? row.remedy.changes : []))
+			push(out.changes, sprintf('try %s (remedy %s) for %d s: kept only if the line then holds', c, fix.remedy,
+				fix.revert_after_s));
+	}
 	return out;
 }
 

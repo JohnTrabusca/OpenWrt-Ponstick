@@ -8,12 +8,19 @@
  *    its own validator
  * V  per kind: the values a reader takes are accepted, the ones it would refuse are refused, with a plain reason naming the
  *    option — the W1020 / W1022 cases among them (rogue repeat 4, uvlan banana / 99999, a 17th tvlan pair)
+ * L  (W1189) the stack option against the installed library's stacks, and `omcid --library-names`' answer read into both lists
+ *    (devices and stacks) — or, for any answer it cannot read whole, into none
+ * P  (W1189) the five row lists: every item through THE row grammar (src/common/omng_prof_rows.h), one space between items (a C
+ *    reader's view of a list), the item count, the form for programs (prow:KIND:MAX[:WORDS]) and the format in words; the
+ *    retired gpon.onu.mod_omcid unknown to the registry
  * S  a credential's refusal never carries its value (the PLOAM password)
  * D  (with SHIPPED_CONFIG_DIR = gpon-stack-config's files/etc/config) every option of the shipped configuration that has a row
  *    passes the validator, and every row with a bring-up default has that value in the shipped file
  * rc 0 pass · 1 a check failed · 2 usage / a file missing. */
 #include "../../common/gpon_keys.h"
+#include "../../common/omng_prof_rows.h"
 #include "base/base.h"
+#include "str/str.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,7 +85,7 @@ static void registry(void)
 		snprintf(t, sizeof t, "R %s: a meaning", f->key);
 		check(f->meaning && strlen(f->meaning) > 10, t);
 		{
-			char sp[160];   /* W1025: the form a program reads (`config_onu keys`, LuCI's validators) — one per row, no tab */
+			char sp[1024];  /* W1025: the form a program reads (`config_onu keys`, LuCI's validators) — one per row, no tab */
 			gk_form_spec(f, sp, sizeof sp);
 			snprintf(t, sizeof t, "R %s: a form spec for programs (\"%s\")", f->key, sp);
 			check(sp[0] && !strchr(sp, '\t') && !strchr(sp, ' '), t);
@@ -97,6 +104,193 @@ static void registry(void)
 	check(gk_check("gpon.onu.no_such_option", "1", NULL, NULL, why, sizeof why) == GK_UNKNOWN && strstr(why, "registry"),
 	      "R an unknown option is UNKNOWN, said");
 	check(gk_check("gpon.ploam.ploam_timeout_1", "", NULL, NULL, why, sizeof why) == GK_OK, "R empty = the default: accepted");
+}
+
+/* W1189 §1.3 / §2 G9: the stack option (GKF_PSTACK) and `omcid --library-names` (gk_library_names_set: both lists at once) */
+static void library(void)
+{
+	char sp[512], fm[512];
+	check(gk_library_names_set(NULL) == false && !gk_persona_devices() && !gk_persona_stacks(), "L no answer: none known");
+	accept("gpon.onu.persona_stack", "");
+	refuse("gpon.onu.persona_stack", "huawei", "no persona library could be read");
+	gk_form_spec(gk_form("gpon.onu.persona_stack"), sp, sizeof sp);
+	check(!strcmp(sp, "pstack:"), "L no library -> the form pstack: (only empty)");
+	check(gk_library_names_set("d fgw6\ns huawei\nd x_myont\ns broadcom\nd zte_f601\ns cig"),
+	      "L the loader's answer: devices and stacks, interleaved");
+	check(gk_persona_devices() && !strcmp(gk_persona_devices(), "fgw6|x_myont|zte_f601") && gk_persona_stacks() &&
+	      !strcmp(gk_persona_stacks(), "huawei|broadcom|cig"), "L the two lists, each in the loader's order");
+	accept("gpon.onu.persona", "x_myont");
+	accept("gpon.onu.persona_stack", "broadcom");
+	accept("gpon.onu.persona_stack", "");
+	refuse("gpon.onu.persona_stack", "ptin", "a stack of the persona library: huawei, broadcom, cig");
+	refuse("gpon.onu.persona_stack", "fgw6", NULL);
+	refuse("gpon.onu.persona_stack", "auto", NULL);
+	refuse("gpon.onu.persona_stack", "Huawei", NULL);
+	refuse("gpon.onu.persona_stack", "huawei ", NULL);
+	refuse("gpon.onu.persona", "huawei", NULL);
+	gk_form_spec(gk_form("gpon.onu.persona_stack"), sp, sizeof sp);
+	check(!strcmp(sp, "pstack:huawei|broadcom|cig"), "L the form names the library's stacks");
+	gk_form_spec(gk_form("gpon.onu.persona"), sp, sizeof sp);
+	check(!strcmp(sp, "enum:auto|generic|fgw6|x_myont|zte_f601"), "L the device form names the local profile too");
+	gk_format_text(gk_form("gpon.onu.persona_stack"), fm, sizeof fm);
+	check(strstr(fm, "huawei, broadcom, cig") != NULL, "L the stack format in words names them");
+	check(gk_library_names_set("d fgw6\n") && gk_persona_stacks() && !gk_persona_stacks()[0],
+	      "L a trailing newline is no line; a library with no stack is an empty list");
+	refuse("gpon.onu.persona_stack", "huawei", "has no stack");
+	/* a line of another shape, a name the rule refuses, a list that does not fit: NOTHING kept (never half a library) */
+	static const char *const bad[] = { "d fgw6\nx huawei", "d fgw6\ns", "d  fgw6", "dfgw6", "d Fgw6", "s auto", "d fgw6\n\ns cig",
+					   "d a_name_of_twenty_five_chr", "d fgw6\r\ns cig", "d fgw6 extra" };
+	for (u32 i = 0; i < ARRAY_LEN(bad); i++) {
+		char t[160];
+		(void)gk_library_names_set("d keep\ns keep");
+		snprintf(t, sizeof t, "L a bad answer (case %u) is refused and both lists cleared", i);
+		check(!gk_library_names_set(bad[i]) && !gk_persona_devices() && !gk_persona_stacks(), t);
+	}
+	{
+		static char big[GK_LIBRARY_NAMES_MAX * 2];
+		strbuf sb;
+		sb_init(&sb, big, sizeof big);
+		for (u32 i = 0; i < 210; i++)
+			sb_printf(&sb, "d dev_%020u\n", i);
+		check(sb_ok(&sb) && !gk_library_names_set(big) && !gk_persona_devices(), "L more devices than the list holds: refused");
+		sb_init(&sb, big, sizeof big);
+		for (u32 i = 0; i < 196; i++)
+			sb_printf(&sb, "d dev_%020u\n", i);
+		for (u32 i = 0; i < 64; i++)
+			sb_printf(&sb, "s stk_%020u\n", i);
+		check(sb_ok(&sb) && sb.len <= GK_LIBRARY_NAMES_MAX && gk_library_names_set(big),
+		      "L the library's caps (196 devices, 64 stacks of 24 characters) fit the lists and the answer buffer");
+	}
+	(void)gk_library_names_set(NULL);
+}
+
+static bool prow_eq(const struct omng_prow *a, const struct omng_prow *b)
+{
+	return a->kind == b->kind && a->on == b->on && a->any_inst == b->any_inst && a->action == b->action &&
+	       a->result == b->result && a->attr == b->attr && a->access == b->access && a->word == b->word &&
+	       a->scope == b->scope && a->cls == b->cls && a->inst == b->inst;
+}
+
+/* W1189 §1.3: the five row lists (GKF_PROW) — every item through THE row grammar (omng_prof_rows.h), the item count, the
+ * one-space form of a C reader, the form for programs and the format in words */
+static void rows(void)
+{
+	static const struct { const char *key, *kind; unsigned max; } L[] = {
+		{ "gpon.onu.persona_quirk", "quirk", 16 }, { "gpon.onu.persona_answer", "answer", 32 },
+		{ "gpon.onu.persona_attr", "attr", 32 }, { "gpon.onu.persona_class", "class", 32 }, { "gpon.onu.persona_fact", "fact", 16 } };
+	const char *q0 = omng_prow_quirk_words()[0], *f0 = omng_prow_fact_words()[0];
+	char v[4096], t[256], sp[1024], fm[1024];
+	for (u32 i = 0; i < ARRAY_LEN(L); i++) {
+		const struct gpon_key_form *f = gk_form(L[i].key);
+		snprintf(t, sizeof t, "P %s: a row list of kind %s, at most %u", L[i].key, L[i].kind, L[i].max);
+		check(f && f->kind == GKF_PROW && f->arg && !strcmp(f->arg, L[i].kind) && gk_list_max(f) == L[i].max, t);
+		gk_form_spec(f, sp, sizeof sp);
+		snprintf(t, sizeof t, "prow:%s:%u", L[i].kind, L[i].max);
+		check(!strncmp(sp, t, strlen(t)) && (sp[strlen(t)] == 0 || sp[strlen(t)] == ':'), "P the form is prow:KIND:MAX[:WORDS]");
+		gk_format_text(f, fm, sizeof fm);
+		snprintf(t, sizeof t, "up to %u items", L[i].max);
+		check(strstr(fm, t) != NULL, "P the format in words names the most items");
+	}
+	/* the words a row may name: the form carries the grammar's own tables, '|' separated */
+	{
+		char want[1024];
+		strbuf sb;
+		sb_init(&sb, want, sizeof want);
+		sb_puts(&sb, "prow:quirk:16:");
+		for (const char *const *w = omng_prow_quirk_words(); *w; w++)
+			sb_printf(&sb, "%s%s", w == omng_prow_quirk_words() ? "" : "|", *w);
+		gk_form_spec(gk_form("gpon.onu.persona_quirk"), sp, sizeof sp);
+		check(sb_ok(&sb) && !strcmp(sp, want), "P the quirk form lists the grammar's quirk words");
+		gk_form_spec(gk_form("gpon.onu.persona_answer"), sp, sizeof sp);
+		check(!strcmp(sp, "prow:answer:32:create|delete|set|get|get_next|get_current_data|set_table|test"),
+		      "P the answer form lists the eight actions, the ledger's spelling (get_current_data)");
+		gk_form_spec(gk_form("gpon.onu.persona_attr"), sp, sizeof sp);
+		check(!strcmp(sp, "prow:attr:32"), "P the attr form: no words");
+		gk_form_spec(gk_form("gpon.onu.persona_class"), sp, sizeof sp);
+		check(!strcmp(sp, "prow:class:32"), "P the class form: no words");
+	}
+	/* one item per kind */
+	snprintf(v, sizeof v, "+%s", q0);
+	accept("gpon.onu.persona_quirk", v);
+	snprintf(v, sizeof v, "-%s", q0);
+	accept("gpon.onu.persona_quirk", v);
+	refuse("gpon.onu.persona_quirk", q0, "the row");
+	refuse("gpon.onu.persona_quirk", "+no_such_quirk", "+no_such_quirk");
+	refuse("gpon.onu.persona_quirk", "+cp_version_onu_g", "the row");   /* W1189 §2 G8: retired with the loader's word */
+	accept("gpon.onu.persona_answer", "257.get=0");
+	accept("gpon.onu.persona_answer", "65535.get_current_data.65535=9");
+	accept("gpon.onu.persona_answer", "171.create.1=6");
+	refuse("gpon.onu.persona_answer", "257.get=8", "the row");
+	refuse("gpon.onu.persona_answer", "65536.get=0", "the row");
+	refuse("gpon.onu.persona_answer", "257.get_current=0", "the row");   /* the loader's old spelling: one vocabulary now */
+	refuse("gpon.onu.persona_answer", "257.mib_upload=0", "the row");
+	refuse("gpon.onu.persona_answer", "257.get.65536=0", "the row");
+	refuse("gpon.onu.persona_answer", "257.get=", "the row");
+	/* W1208: /MASK — the request's attribute mask, 0x0001-0xffff, only where the request carries one */
+	accept("gpon.onu.persona_answer", "281.set/0x0080=0");
+	accept("gpon.onu.persona_answer", "256.set.0/0x0400=2");
+	refuse("gpon.onu.persona_answer", "281.set/0x0000=0", "MASK");
+	refuse("gpon.onu.persona_answer", "281.set/0x10000=0", "MASK");
+	refuse("gpon.onu.persona_answer", "281.set/128=0", "MASK");
+	refuse("gpon.onu.persona_answer", "281.create/0x0080=0", "only for a request that carries one");
+	accept("gpon.onu.persona_attr", "84.1=rw");
+	accept("gpon.onu.persona_attr", "84.16=absent");
+	refuse("gpon.onu.persona_attr", "84.17=r", "the row");
+	refuse("gpon.onu.persona_attr", "84.0=r", "the row");
+	refuse("gpon.onu.persona_attr", "84.1=w", "the row");
+	accept("gpon.onu.persona_class", "350=absent");
+	accept("gpon.onu.persona_class", "65535=present");
+	refuse("gpon.onu.persona_class", "350=rw", "the row");
+	snprintf(v, sizeof v, "+device.%s", f0);
+	accept("gpon.onu.persona_fact", v);
+	snprintf(v, sizeof v, "-stack.%s", f0);
+	accept("gpon.onu.persona_fact", v);
+	snprintf(v, sizeof v, "+model.%s", f0);
+	refuse("gpon.onu.persona_fact", v, "the row");
+	refuse("gpon.onu.persona_fact", "+device.no_such_fact", "the row");
+	/* a C reader's view of a list: items joined by ONE space */
+	snprintf(v, sizeof v, "+%s -%s", q0, q0);
+	accept("gpon.onu.persona_quirk", v);
+	accept("gpon.onu.persona_answer", "257.get=0 256.set.0=0 7.get=0");
+	refuse("gpon.onu.persona_answer", "257.get=0  7.get=0", "one space (an empty item)");
+	refuse("gpon.onu.persona_answer", " 257.get=0", "one space");
+	refuse("gpon.onu.persona_answer", "257.get=0 ", "one space");
+	refuse("gpon.onu.persona_answer", "257.get=0\t7.get=0", "one space");
+	refuse("gpon.onu.persona_answer", "257.get=0 7.get=X", "\"7.get=X\"");
+	/* the item count: at most hi, the count named */
+	{
+		strbuf sb;
+		sb_init(&sb, v, sizeof v);
+		for (u32 i = 0; i < 32; i++)
+			sb_printf(&sb, "%s%u.get=0", i ? " " : "", 1000 + i);
+		accept("gpon.onu.persona_answer", v);
+		check(gk_list_items(v) == 32, "P 32 items counted");
+		sb_printf(&sb, " 2000.get=0");
+		refuse("gpon.onu.persona_answer", v, "33 rows, at most 32");
+		sb_init(&sb, v, sizeof v);
+		for (u32 i = 0; i < 17; i++)
+			sb_printf(&sb, "%s%c%s", i ? " " : "", i % 2 ? '-' : '+', q0);
+		refuse("gpon.onu.persona_quirk", v, "17 rows, at most 16");
+	}
+	check(gk_list_items("") == 0 && gk_list_items("a") == 1 && gk_list_items("a b c") == 3, "P items counted per word");
+	check(gk_list_max(gk_form("gpon.onu.uni_type")) == 0 && gk_list_max(NULL) == 0, "P an option that is no list: 0");
+	/* parse(format(r)) == r over the accepted items above (the grammar's own promise, read through the validator's kinds) */
+	{
+		static const struct { enum omng_prow_kind k; const char *s; } R[] = {
+			{ OMNG_PROW_ANSWER, "00257.get=0" }, { OMNG_PROW_ANSWER, "171.create.1=6" }, { OMNG_PROW_ATTR, "84.16=absent" },
+			{ OMNG_PROW_CLASS, "350=absent" } };
+		for (u32 i = 0; i < ARRAY_LEN(R); i++) {
+			struct omng_prow a, b;
+			char out[96];
+			memset(&a, 0, sizeof a);
+			memset(&b, 0, sizeof b);
+			bool ok = omng_prow_parse(R[i].k, R[i].s, &a, NULL, 0);
+			omng_prow_format(&a, out, sizeof out);
+			ok = ok && omng_prow_parse(R[i].k, out, &b, NULL, 0) && prow_eq(&a, &b);
+			snprintf(t, sizeof t, "P parse(format(\"%s\")) == parse(\"%s\") (format \"%s\")", R[i].s, R[i].s, out);
+			check(ok, t);
+		}
+	}
 }
 
 static void vectors(void)
@@ -170,7 +364,7 @@ static void vectors(void)
 	accept("gpon.onu.pon_slot", "0x0e");
 	refuse("gpon.onu.pon_slot", "0x100", "from 0 to 255");
 	/* W1153: gpon.onu.persona — auto and generic always; a device name only from the list the program set (the INSTALLED
-	 * library: omcid's loaded one, config_onu's from `omcid --persona-devices`); no list = no device name */
+	 * library: omcid's loaded one, config_onu's from `omcid --library-names`); no list = no device name */
 	{
 		char sp[256], fm[320];
 		check(gk_persona_devices_set(NULL) && gk_persona_devices() == NULL, "V persona: no library known");
@@ -204,6 +398,21 @@ static void vectors(void)
 		check(gk_persona_devices_set(""), "V persona: an empty library (no device) is a list");
 		refuse("gpon.onu.persona", "fgw6", NULL);
 		(void)gk_persona_devices_set(NULL);
+	}
+	library();
+	rows();
+	{
+		/* W1189 §2 G4: gpon.onu.mod_omcid is retired — no row, no form (a writer is told the registry does not know it) */
+		char why[320];
+		check(gk_form("gpon.onu.mod_omcid") == NULL &&
+		      gk_check("gpon.onu.mod_omcid", "1", NULL, NULL, why, sizeof why) == GK_UNKNOWN,
+		      "V mod_omcid: retired, unknown to the registry");
+		accept("gpon.onu.persona_accept", "strict");
+		accept("gpon.onu.persona_accept", "promiscuous");
+		accept("gpon.onu.persona_accept", "default");
+		refuse("gpon.onu.persona_accept", "lenient", "default, strict, promiscuous");
+		accept("gpon.onu.persona_dying_gasp", "0");
+		refuse("gpon.onu.persona_dying_gasp", "true", "one of: 0, 1");
 	}
 	{
 		unsigned v = 99;

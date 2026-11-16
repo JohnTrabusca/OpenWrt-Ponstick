@@ -13,9 +13,11 @@
  *
  * ⚠ THIS MODULE IS INDEPENDENT OF mod_onu AND mod_optic. It imports ZERO `onu_*`/`optic_*` symbols,
  *   and — measured — it does NOT share their error-code conventions. See SFP_I2C_ERR_* below.
- * ⚠ THE MODULE TAKES NO LOCK ANYWHERE. Its `unlocked_ioctl` is literally unlocked: the oracle has no
- *   spin_lock/mutex/down/up import at all. Races over the shared region (between the two minors, or
- *   between a Linux-side ioctl and the EEPROM engine) exist in stock and are NOT ours to fix. Do not add a lock.
+ * ⚠ THE ORACLE TAKES NO LOCK ANYWHERE: its `unlocked_ioctl` is literally unlocked, with no
+ *   spin_lock/mutex/down/up import at all. Ours takes ONE, io_buf_lock, around each ioctl's use of the
+ *   global io_buf (copy-in, handler, copy-out — #FAITHFUL-FIX(sfp_i2c io_buf lock), DEVIATIONS §C,
+ *   drv_sfp_i2c.c). Races over the shared REGION (between the two minors, or between a Linux-side ioctl
+ *   and the EEPROM engine) exist in stock and stay: no lock is shared with the engine.
  */
 
 #ifndef _DRV_SFP_I2C_H

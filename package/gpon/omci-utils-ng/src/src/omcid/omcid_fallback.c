@@ -18,7 +18,7 @@ const struct omcid_model_class *omcid_model_find(u16 class_id)
 	u32 lo = 0, hi = omcid_model_nclasses;
 	/* OMCID-FIX(dyn pwr a4 layout): at OMCC 0xA4 / 0xB4 a class with a later layout answers with it (8.19.3's selector
 	 * 0x76240 picks its record the same way); every other version keeps stock2's */
-	if (omcid_omcc_a4())
+	if (omcid_omcc_a4() || (class_id == 336 && omcid_dyn_pwr_later()))   /* TASKS #736: a template device's layout too */
 		for (u32 i = 0; i < omcid_model_a4_n; i++)
 			if (omcid_model_a4[i].class_id == class_id)
 				return &omcid_model_a4[i];

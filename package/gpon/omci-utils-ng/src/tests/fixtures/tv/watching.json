@@ -1,6 +1,7 @@
 {
  "_source": {
-  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-11-06_r677_sudo_nokia (corpus_run.py prepare --labels head at e20130f2, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), then the members W1150 moved out of the document (delivered / delivery / ds / us, traffic state / arrived / forwarded / since_s: the Service Map keeps them) deleted and pid nulled. SYNTHETIC on top (no recording holds the router's joins: the replay feeds OMCI only): two IGMPv3 INCLUDE channels the router joined — 224.0.39.7 from 198.51.100.10 / .11 and 224.0.39.12 from 198.51.100.10 (RFC 5737 documentation sources), the router as 100.64.12.34 — inside the OLT's ACL rows (each 6,630,000 B/s: ME 311 cur_bw the largest, 2 joins); the counts a 10-s window of two SD-like channels reaching the router while the fibre carries ~12.9 Mbit/s (INFERENCE-shaped numbers, not a measurement)."
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-11-06_r677_sudo_nokia (corpus_run.py prepare --labels head at e20130f2, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), then the members W1150 moved out of the document (delivered / delivery / ds / us, traffic state / arrived / forwarded / since_s: the Service Map keeps them) deleted and pid nulled. SYNTHETIC on top (no recording holds the router's joins: the replay feeds OMCI only): two IGMPv3 INCLUDE channels the router joined — 224.0.39.7 from 198.51.100.10 / .11 and 224.0.39.12 from 198.51.100.10 (RFC 5737 documentation sources), the router as 100.64.12.34 — inside the OLT's ACL rows (each 6,630,000 B/s: ME 311 cur_bw the largest, 2 joins); the counts a 10-s window of two SD-like channels reaching the router while the fibre carries ~12.9 Mbit/s (INFERENCE-shaped numbers, not a measurement). W1170 (TASKS #750): moved to the document's new shape — `watching.channels[]` became `groups[]` with each group's `tv` / `not_tv` (the omcid_tv.c rule), `channels` the TV ones; `igmp` gained `malformed_why` / `malformed_type` / `own`: the replay's `malformed` count was the harness's own kernel frames on its dummy exc (a replay at 6a5ee544 of the r678 sessions writes `malformed` 0 and `own` 3 / 7 for the same frames), so it moved to `own`. SYNTHETIC on top (W1170): the router's own ff02::16 (MLDv2 routers, from fe80::1) beside the two channels — held by the core, NOT a TV channel (link_local): total 3, channels 2.",
+  "choosable": "W1160 (TASKS #740 follow-up): `choosable` as OUR omcid wrote it at the end of corpus_run.py's replay of 2026-11-06_r677_sudo_nokia at 173e4085 (the dry evaluation of the TV choice; no setting)"
  },
  "tool": "tv",
  "v": 1,
@@ -8,6 +9,16 @@
  "mib_gen": 1,
  "present": true,
  "why": "the OLT set up 1 multicast service",
+ "choice": null,
+ "choosable": {
+  "ok": true,
+  "reason": null,
+  "why": "the module can deliver the TV untagged or on a VLAN of the owner's choice, its channel requests going back as the OLT expects them",
+  "now": {
+   "untagged": true,
+   "vid": null
+  }
+ },
  "services": [
   {
    "service": "bp:0x110a",
@@ -390,11 +401,13 @@
  "services_total": 1,
  "watching": {
   "source": "router",
-  "channels": [
+  "groups": [
    {
     "port": 0,
     "vid": null,
     "group": "224.0.39.7",
+    "tv": true,
+    "not_tv": null,
     "mode": "include",
     "sources": [
      "198.51.100.10",
@@ -415,6 +428,8 @@
     "port": 0,
     "vid": null,
     "group": "224.0.39.12",
+    "tv": true,
+    "not_tv": null,
     "mode": "include",
     "sources": [
      "198.51.100.10"
@@ -429,9 +444,29 @@
     "report_s": 876214,
     "expires_s": null,
     "static": false
+   },
+   {
+    "port": 0,
+    "vid": null,
+    "group": "ff02::16",
+    "tv": false,
+    "not_tv": "link_local",
+    "mode": "exclude",
+    "sources": [],
+    "sources_total": 0,
+    "clients": [
+     "fe80::1"
+    ],
+    "clients_total": 1,
+    "imputed_bw": null,
+    "since_s": 874454,
+    "report_s": 874454,
+    "expires_s": null,
+    "static": false
    }
   ],
-  "total": 2
+  "total": 3,
+  "channels": 2
  },
  "igmp": {
   "source": "module",
@@ -441,6 +476,17 @@
   "rate_dropped": 0,
   "refused": 0,
   "malformed": 0,
+  "malformed_why": {
+   "exception": 0,
+   "tagging": 0,
+   "checksum": 0,
+   "not_igmp": 0,
+   "short": 0,
+   "type": 0,
+   "direction": 0
+  },
+  "malformed_type": null,
+  "own": 0,
   "failed": 0
  },
  "updated_s": 876254

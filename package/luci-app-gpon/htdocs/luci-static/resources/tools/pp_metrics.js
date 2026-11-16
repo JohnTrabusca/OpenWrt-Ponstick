@@ -166,7 +166,7 @@ def('soc.die_c100', { label: _('Chip temperature'), desc: _('Temperature inside 
 def('optic.vcc_mv', { label: _('Supply voltage'), desc: _('The 3.3 V supply the router gives the module.'),
 	unit: 'V', scale: 1000, dec: 2, kind: 'gauge', colour: 5, axis: 'volt',
 	bands: { window: true, loErr: 3.0, loWarn: 3.135, hiWarn: 3.465, hiErr: 3.6 } });
-/* lanpsg 0: the MODE (§15: the resolved lane speed is not measurable), the words of tools/gpon.js linkText() */
+/* lanpsg 0: the MODE (§15: the resolved lane speed is not measurable), its words (Off / Link Down / the speed) */
 def('uni.link', { label: _('Link to the router'), desc: _('The state of the module\'s electrical link to the router.'),
 	fmt: 'enum', enums: { 0: _('Off'), 1: _('Link Down'), 2: '10M', 3: '100M', 4: '1000M', 5: '2500M' }, kind: 'state', colour: 5,
 	axis: 'link', min: 0, max: 5, bands: { states: { 0: 'warn', 1: 'err' }, other: 'ok' } });

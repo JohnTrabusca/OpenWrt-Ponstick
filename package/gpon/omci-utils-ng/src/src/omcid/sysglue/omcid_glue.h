@@ -27,6 +27,10 @@
 /* `uci -q get <path>` in-process: the value (a list: its items joined by one space, the CLI's output), a section's type
  * for "pkg.section"; >= 0 = the length written to out (NUL-terminated, cut to cap - 1), < 0 = no such option / section. */
 long omcid_glue_uci_get(const char *path, char *out, uint32_t cap);
+/* W1230: a BATCH of reads (one configuration resolve): between begin and end every omcid_glue_uci_get shares one context —
+ * each package loaded once, the values of one moment of its file; nested calls count, the outermost end frees it */
+void omcid_glue_uci_batch_begin(void);
+void omcid_glue_uci_batch_end(void);
 /* (TASKS #675: omcid writes nothing to the UCI store — the OLT's IP-host addressing goes to netifd, below) */
 /* TASKS #620: /etc/config/<pkg> loads (0) or not (-1) — a reload refuses an unreadable gpon file */
 int  omcid_glue_uci_pkg_ok(const char *pkg);

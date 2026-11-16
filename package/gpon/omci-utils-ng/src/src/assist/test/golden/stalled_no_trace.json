@@ -20,8 +20,8 @@
     }
    ],
    "facts": {
+    "devices": null,
     "identity_reads": null,
-    "presets": false,
     "recording": false
    },
    "fix": {
@@ -31,6 +31,10 @@
      "ont_version",
      "omcid_version"
     ],
+    "device_fields": [
+     "persona",
+     "omcid_version2"
+    ],
     "effect": "reregister",
     "kind": "ask",
     "label": "Enter the details of the operator's device",
@@ -38,11 +42,6 @@
     "observe_first": false,
     "optional": [
      "omcid_version"
-    ],
-    "preset": [
-     "omcc_version",
-     "uni_type",
-     "omcid_version2"
     ],
     "risk": "needs_info",
     "tier": 2,

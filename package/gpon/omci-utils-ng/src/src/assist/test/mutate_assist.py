@@ -90,12 +90,17 @@ MUTANTS = [
      "scenarios"),
     ("rem-inactive-offered", "diagnose.uc", "\t\tif (!r.active || !rm_matches(r.signature, S))", "\t\tif (!rm_matches(r.signature, S))",
      "scenarios"),
-    ("rem-overlay-replaced", "diagnose.uc", "\tif (inp.overlay_present)\n\t\treturn 'overlay';", "\tif (false)\n\t\treturn 'overlay';",
+    # W1189: a row is never offered over an option the owner set (rem_owner_value, rem_owner_rows, rem_owner_persona); `auto` is
+    # gpon.onu.persona's default, no owner's value (rem_owner_persona_auto)
+    ("rem-owner-value-ignored", "diagnose.uc", "\t\t\treturn 'owner_value';", "\t\t\tcontinue;", "scenarios"),
+    ("rem-owner-persona-auto-counted", "diagnose.uc", "!(opt == 'persona' && trim('' + v) == 'auto')", "true", "scenarios"),
+    # W1189: the table's fence on a change — gpon.onu option changes only (rem_bad_change), never a credential (rem_credential),
+    # format 2 only (rem_old_format)
+    ("rem-change-unchecked", "diagnose.uc", "\t\tif (!x)\n\t\t\treturn sprintf('%s: remedy.changes: \"%s\" is not",
+     "\t\tif (false)\n\t\t\treturn sprintf('%s: remedy.changes: \"%s\" is not", "scenarios"),
+    ("rem-credential-allowed", "diagnose.uc", "\t\tif (REMEDY_NEVER[x.opt])", "\t\tif (false)", "scenarios"),
+    ("rem-format1-accepted", "diagnose.uc", "t.format != 2 || type(t.rows)", "(t.format != 2 && t.format != 1) || type(t.rows)",
      "scenarios"),
-    ("rem-owner-value-ignored", "diagnose.uc", "\t\t\t\treturn 'owner_value';", "\t\t\t\tcontinue;", "scenarios"),
-    # W1153: a remedy overlay's `use` over the owner's gpon.onu.persona
-    ("rem-owner-persona-ignored", "diagnose.uc", "\t    inp.gpon.persona != 'auto')\n\t\treturn 'owner_value';",
-     "\t    inp.gpon.persona != 'auto')\n\t\t;", "scenarios"),
     ("rem-trial-open-ignored", "diagnose.uc", "\tif (inp.trial_open)\n\t\treturn 'trial_open';", "\tif (false)\n\t\treturn 'trial_open';",
      "scenarios"),
     ("rem-tried-ignored", "diagnose.uc", "\t\treturn 'tried';", "\t\treturn null;", "scenarios"),
@@ -109,7 +114,8 @@ MUTANTS = [
     ("rem-refused-writes-ignored", "diagnose.uc", "&& S.dl.refused_writes >= sig.refused_writes;", ";", "scenarios"),
     ("rem-not-failing-shown", "diagnose.uc", "...((rem.table.error || rem.signals.reset_loop || rem.signals.deactivations) ?",
      "...(true ?", "scenarios"),
-    ("rem-trial-no-keep", "fixes.uc", "'persona:' + file, '--keep-if-held', ", "'persona:' + file, ", "fixes"),
+    ("rem-trial-no-keep", "fixes.uc", "...row.remedy.changes, '--keep-if-held', ", "...row.remedy.changes, ", "fixes"),
+    ("rem-trial-first-change-only", "fixes.uc", "[ 'try', ...row.remedy.changes,", "[ 'try', row.remedy.changes[0],", "fixes"),
     ("rem-trial-unrecorded", "fixes.uc", "\t\tst.remedies[fix.remedy] = { time_s: time(), experiment: r.id };\n", "", "fixes"),
     ("rem-ack-dropped", "fixes.uc", "\tif (opts.i_understand)\n\t\tpush(words, '--i-understand');", "", "fixes"),
     ("rem-limit-masked", "fixes.uc", "(r.code == 'attempt-limit') ? 'attempt-limit' :", "", "fixes"),
@@ -221,7 +227,7 @@ MUTANTS = [
      "bus_call(P, 'service', 'event', { type: 'none', data: { package: p } })", "fixes"),
     # ---- W1026: the asks are judged by THE option validator (config_onu key_check, the registry's gk_check), never a copy
     ("fix-validator-skipped", "fixes.uc", "\t\tconst bad = length(typed) ? ask_refusal(P, typed) : null;", "\t\tconst bad = null;", "fixes"),
-    ("fix-validator-preset-skipped", "fixes.uc", "\t\t\tpush(typed, [ k, v ]);\n\t\t\tpush(pairs, [ 'gpon', 'onu', k,",
+    ("fix-validator-device-skipped", "fixes.uc", "\t\t\tpush(typed, [ k, v ]);\n\t\t\tpush(pairs, [ 'gpon', 'onu', k,",
      "\t\t\tif (index(fix.ask, k) >= 0) push(typed, [ k, v ]);\n\t\t\tpush(pairs, [ 'gpon', 'onu', k,", "fixes"),
     ("fix-validator-refusal-ignored", "fixes.uc", "\t\tif (r.refused[k])\n\t\t\treturn { option: x[0], error: r.refused[k] };",
      "\t\tif (false)\n\t\t\treturn { option: x[0], error: r.refused[k] };", "fixes"),
@@ -233,13 +239,16 @@ MUTANTS = [
     # ---- TASKS #486 P5: the software version in the identity ask
     ("p5-ident-no-software-version", "diagnose.uc", "ask: [ 'vendor_id', 'equipment_id', 'ont_version', 'omcid_version' ]",
      "ask: [ 'vendor_id', 'equipment_id', 'ont_version' ]", "scenarios"),
-    ("p5-ident-no-mod-omcid", "fixes.uc", "\t\t\tpush(pairs, [ 'gpon', 'onu', 'mod_omcid', '1' ]);", "\t\t\t;", "fixes"),
-    ("p5-optional-ignored", "fixes.uc", "if ((v == null || v === '') && optional[k])", "if (false)", "fixes"),
-    # ---- E1 (W669, harvest AF4): a preset's other fields are taken with the identity
-    ("e1-preset-ignored", "fixes.uc", "for (let k in [ ...fix.ask, ...(fix.preset ?? []) ]) {", "for (let k in [ ...fix.ask ]) {", "fixes"),
-    ("e1-preset-v2-not-offered", "diagnose.uc", "preset: [ 'omcc_version', 'uni_type', 'omcid_version2' ],",
-     "preset: [ 'omcc_version', 'uni_type' ],", "fixes"),
-    ("e1-preset-v2-no-mod-omcid", "fixes.uc", "k == 'omcid_version' || k == 'omcid_version2'", "k == 'omcid_version'", "fixes"),
+    ("p5-optional-ignored", "fixes.uc", "if ((v == null || v === '') && (optional[k] || (named && LABEL_FIELDS[k])))", "if (false)", "fixes"),
+    # ---- W1189 (§1.8, the ONE picker): a device of the library chosen for the identity is written as gpon.onu.persona alone (W1232: no label values)
+    ("device-fields-ignored", "fixes.uc", "for (let k in [ ...fix.ask, ...(fix.device_fields ?? []) ]) {", "for (let k in [ ...fix.ask ]) {",
+     "fixes"),
+    ("device-fields-not-offered", "diagnose.uc", "device_fields: [ 'persona', 'omcid_version2' ],", "device_fields: [ 'omcid_version2' ],",
+     "fixes"),
+    # W1232 (W1228 §4 C3): a device named fills nothing, and its empty labels are accepted; Automatic names none
+    ("model-named-labels-required", "fixes.uc", "(optional[k] || (named && LABEL_FIELDS[k]))", "optional[k]", "fixes"),
+    ("model-auto-names-one", "fixes.uc", "trim(name) != '' && trim(name) != 'auto';", "trim(name) != '';", "fixes"),
+    ("device-count-dropped", "diagnose.uc", "devices: library_devices(inp) }", "devices: null }", "fixes"),
     # ---- the integration round (BENCH_r585 wording): blocked writes per kind, the ring's held count
     ("int-guard-count-lost", "diagnose.uc", "\t\tby[k].count++;", "\t\tby[k].count = 1;", "scenarios"),
     ("int-guard-kind-calibration", "diagnose.uc", "if (w[1] == 'goi_config') return 'calibration';", "if (w[1] == 'goi_config') return 'other';",
@@ -286,12 +295,10 @@ MUTANTS = [
     ("refusal-served-ignored", "diagnose.uc", "if (ctx.served && (e.direction == null", "if ((e.direction == null", "scenarios"),
     ("refusal-stage-ignores-meaning", "diagnose.uc", "const harmless = (e) => explain_refusal(e, rctx).harmless || (IDENTITY_CLASSES['' + e.class] && e.result != RES.unknown_me);\n\tconst absorbed", "const harmless = (e) => false || (IDENTITY_CLASSES['' + e.class] && e.result != RES.unknown_me);\n\tconst absorbed", "scenarios"),
     ("refusal-order", "diagnose.uc", "|| (a.n - b.n));", "|| (b.n - a.n));", "scenarios"),
-    # ---- TASKS #632 N2.7: the counters are omcid's omci_stats.json; ngd.json's only from an omci_ngd before N2.7
-    ("n27-stats-not-read", "diagnose.uc", "\tif (o)\n\t\treturn o.s;\n", "\tif (false)\n\t\treturn o.s;\n", "scenarios"),
-    ("n27-ngd-neutral-read", "diagnose.uc", "if (inp.omci_stats || !n || type(n.s.ubus) == 'object')\n\t\treturn null;",
-     "if (!n)\n\t\treturn null;", "scenarios"),
-    ("n27-stats-missing-silent", "diagnose.uc", "\t\telse if (inp.ngd && type(inp.ngd.s.ubus) == 'object')\n\t\t\tpush(inp.missing, 'omci_stats');",
-     "\t\telse if (false)\n\t\t\tpush(inp.missing, 'omci_stats');", "scenarios"),
+    # ---- TASKS #632 N2.7: the counters are omcid's omci_stats.json (the one source since W1224)
+    ("n27-stats-not-read", "diagnose.uc", "\treturn o ? o.s : null;\n", "\treturn null;\n", "scenarios"),
+    ("n27-stats-missing-silent", "diagnose.uc", "\t\telse\n\t\t\tpush(inp.missing, 'omci_stats');",
+     "\t\telse\n\t\t\t;", "scenarios"),
     # ---- TASKS #592 (W768): the verdict is the SET-UP's (omci_ngd's tally), and a performance-monitoring refusal is harmless
     ("w768-verdict-from-ring", "diagnose.uc", "const errs = setup_errors(inp) ?? answers;", "const errs = answers;", "scenarios"),
     ("w768-tally-not-read", "diagnose.uc", "if (type(tl) != 'object' || type(tl.items) != 'array')\n\t\treturn null;",
@@ -323,10 +330,15 @@ MUTANTS = [
     ("w784-mgmt-vlan-severity", "diagnose.uc", "finding('mgmt.vlan_local', 'info'", "finding('mgmt.vlan_local', 'warn'", "scenarios"),
     # ---- E5 FD13 (W685): the identity the OLT read vs the settings
     ("fd13-since-ignored", "diagnose.uc", "type(r.t) == 'int' &&\n\t\t\t    r.t >= since &&", "type(r.t) == 'int' &&\n\t\t\t    true &&", "scenarios"),
-    ("fd13-no-custom-compared", "diagnose.uc", "\t\t\tif (g.mod_omcid != '1') continue;\n", "", "scenarios"),
+    # W1189: compared with what omcid PRESENTS (persona.presented[]) — a module-sourced row (value null) is not compared, a device's
+    # value is (scenarios fd13_no_custom, fd13_device, fd13_no_omcid)
+    ("fd13-module-compared", "diagnose.uc", "const val = row ? row.value : null;", "const val = row ? (row.value ?? 'X') : null;",
+     "scenarios"),
+    ("fd13-wrong-row", "diagnose.uc", "(r) => type(r) == 'object' && r.id == w.id)[0];", "(r) => type(r) == 'object' && r.id == w.field)[0];",
+     "scenarios"),
+    ("fd13-from-dropped", "diagnose.uc", "seq: b.seq, from: b.from }", "seq: b.seq, from: null }", "scenarios"),
     ("fd13-oldest-read", "diagnose.uc", "(rd == null || r.seq > rd.seq)", "(rd == null)", "scenarios"),
     ("fd13-padding-counts", "diagnose.uc", "if (ident_trim(sent) == ident_trim(ident_decode(val))) continue;", "if (sent == ident_decode(val)) continue;", "scenarios"),
-    ("fd13-image1-own-option-ignored", "diagnose.uc", "if (w.inst == 1 && trim(g.omcid_version2 ?? '') == '') opt = 'omcid_version';", "if (w.inst == 1) opt = 'omcid_version';", "scenarios"),
     ("fd13-upload-ignored", "diagnose.uc", "if (dir == 'up' && (ty == ACT.get || ty == ACT.mib_upload_next) && (res == null || res == 0)) {", "if (dir == 'up' && ty == ACT.get && (res == null || res == 0)) {", "scenarios"),
     # ---- TASKS #642 (W873): classes below 65280 that collide are keyed to the OLT's maker (kb.json olt_keyed_classes)
     ("w873-kb-250-unkeyed", "kb.json", '    { "from": 250, "to": 250, "src": "DATA: three MEs', '    { "from": 1250, "to": 1250, "src": "DATA: three MEs',
@@ -356,17 +368,17 @@ MUTANTS = [
     # ---- TASKS #583: omcid does not answer — the finding, and rpcd's back-off keeping it up
     # ---- TASKS #687 (W1064): the owner is told when omcid answers the OLT as an OEM device (scenario persona)
     ("persona-finding-dropped", "diagnose.uc",
-     "\tif (type(p) != 'object' || type(p.name) != 'string' || p.name == '' || p.template === false)\n\t\treturn;",
+     "\tif (!p || type(p.name) != 'string' || p.name == '' || dig(p, 'shape', 'from') != 'device')\n\t\treturn;",
      "\tif (true)\n\t\treturn;", "scenarios"),
-    # ---- W1079: an ANSWER persona (template false) says nothing (scenario answer_persona); a resource refusal warns, naming the
-    # item (scenarios refused, refused_stale)
-    ("persona-answer-said", "diagnose.uc", "p.name == '' || p.template === false)", "p.name == '')", "scenarios"),
+    # ---- W1079: an ANSWER persona (its own MIB) says nothing (scenario answer_persona); W1189 (R4): nor a template device whose
+    # template a named one replaced (persona_named_template); a resource refusal warns, naming the item (refused, refused_stale)
+    ("persona-answer-said", "diagnose.uc", "p.name == '' || dig(p, 'shape', 'from') != 'device')", "p.name == '')", "scenarios"),
     ("refused-finding-dropped", "diagnose.uc", "\tif (!n)\n\t\treturn;\n\tpush(out, finding('omcid.refused'",
      "\tif (true)\n\t\treturn;\n\tpush(out, finding('omcid.refused'", "scenarios"),
     ("refused-stale-read", "diagnose.uc", "\t\tif (lr != null && type(r.last_s) == 'int' && r.last_s < lr) continue;",
      "\t\tif (false) continue;", "scenarios"),
     ("accepted-probes-as-settings", "diagnose.uc",
-     "\tfor (let r in req) if (r.action == 'get' || r.action == 'get_next' || r.action == 'get_current' || r.action == 'test') asked += r.count;",
+     "\tfor (let r in req) if (r.action == 'get' || r.action == 'get_next' || r.action == 'get_current_data' || r.action == 'get_current' ||\n\t\t\t       r.action == 'test') asked += r.count;",
      "", "scenarios"),
     ("refused-cause-dropped", "diagnose.uc", "REFUSED_CAUSE[i.cause] ?? 'it could not be carried out'",
      "'it could not be carried out'", "scenarios"),
@@ -388,7 +400,7 @@ MUTANTS = [
      "const cards = doc.findings, quiet", "cli"),
     # ---- TASKS #689 (W1066): the owner is told what omcid's default policy answered done without doing (scenario accepted)
     ("accepted-finding-dropped", "diagnose.uc",
-     "\tif (type(p) != 'object' || p.accept != 'default' || type(p.accepted_unapplied) != 'int' || p.accepted_unapplied < 1)\n\t\treturn;",
+     "\tif (!p || p.accept != 'default' || type(p.accepted_unapplied) != 'int' || p.accepted_unapplied < 1)\n\t\treturn;",
      "\tif (true)\n\t\treturn;", "scenarios"),
     ("accepted-under-persona", "diagnose.uc", "p.accept != 'default' || type(p.accepted_unapplied)", "type(p.accepted_unapplied)",
      "scenarios"),
@@ -403,26 +415,65 @@ MUTANTS = [
     ("w1071-persona-record-read", "diagnose.uc", "\tif (type(p) != 'object' || p.accept != 'default' || type(p.accepted) != 'array')",
      "\tif (type(p) != 'object' || type(p.accepted) != 'array')", "scenarios"),
     ("w1101-stage-counts-stored", "diagnose.uc", "\tconst all = errs;", "\tconst all = [ ...errs, ...stored ];", "scenarios"),
-    ("w1101-cost-ignored", "diagnose.uc", "\t\tif (x.role == 'broadcast' || x.delivered != 'no' || x.absent_uni !== true) continue;",
+    ("w1101-cost-ignored", "diagnose.uc",
+     "\t\tif (x.role == 'broadcast' || x.delivered != 'no' || x.absent_uni !== true || dup[x.id]) continue;",
      "\t\tif (x.role == 'broadcast') continue;", "scenarios"),
+    # ---- W1180 (TASKS #754): a service placed nowhere is a loss only with a VLAN no delivered service carries, or frames on its
+    # own GEM ports; otherwise svc.absent_uni_duplicate (scenarios w1180_anime4000_isp*)
+    ("w1180-dup-is-a-cost", "diagnose.uc", " || x.absent_uni !== true || dup[x.id]) continue;",
+     " || x.absent_uni !== true) continue;", "scenarios"),
+    ("w1180-dup-frames-ignored", "diagnose.uc",
+     "\t\tif (type(t) != 'object' || t.state != 'not_seen' || t.reason != null)\n\t\t\tcontinue;",
+     "\t\tif (false)\n\t\t\tcontinue;", "scenarios"),
+    ("w1180-dup-seen-counts", "diagnose.uc", "t.state != 'not_seen' || t.reason != null)",
+     "t.state == 'unknown' || t.reason != null)", "scenarios"),
+    ("w1180-dup-vlans-ignored", "diagnose.uc", "\t\t\tif (!length(d) || (up && !length(u))) { ok = false; break; }",
+     "\t\t\tif (false) { ok = false; break; }", "scenarios"),
+    ("w1180-dup-upstream-ignored", "diagnose.uc", "\t\t\tif (!length(d) || (up && !length(u))) { ok = false; break; }",
+     "\t\t\tif (!length(d)) { ok = false; break; }", "scenarios"),
+    ("w1180-dup-carrier-undelivered", "diagnose.uc", "\t\tif (x.role == 'unicast' && x.delivered == 'yes' && x.absent_uni !== true) {",
+     "\t\tif (x.role == 'unicast' && x.absent_uni !== true) {", "scenarios"),
+    ("w1180-dup-any-filter", "diagnose.uc",
+     "\t\tif (type(p) != 'object' || p.any !== false || type(p.vids) != 'array' || !length(p.vids) ||",
+     "\t\tif (type(p) != 'object' || type(p.vids) != 'array' ||", "scenarios"),
+    ("w1180-routed-dup-left", "diagnose.uc", "x.absent_uni === true && !dup[x.id]));", "x.absent_uni === true));", "scenarios"),
+    ("w1180-dup-info-silent", "diagnose.uc", "\t\tif (n)\n\t\t\tpush(out, finding('svc.absent_uni_duplicate'",
+     "\t\tif (false)\n\t\t\tpush(out, finding('svc.absent_uni_duplicate'", "scenarios"),
     ("w1101-cost-any-point", "diagnose.uc", "\t\t\t    !want(pt['class'], pt.inst)) continue;", "\t\t\t    false) continue;", "scenarios"),
     ("w1101-cost-old-map-none", "diagnose.uc", "\t\tif (type(x.plan) == 'object') {\n\t\t\tconst pt = x.plan.point;",
      "\t\tif (true) {\n\t\t\tconst pt = dig(x, 'plan', 'point');", "scenarios"),
-    ("w1101-cost-ignored-option", "diagnose.uc",
-     "\tif (option && type(p) == 'object' && type(p.ignored) == 'array' && index(p.ignored, option) >= 0)\n\t\treturn [];",
-     "\tif (false)\n\t\treturn [];", "scenarios"),
+    # W1189 (R4): the fix's option parameterises the MIB in force only by omcid.json persona `shape`; W1232 (W1228 §4 C2): where it
+    # does not, the finding stays with no setting change and names what decides (scenarios veip_pointer_stored_ignored / _unused /
+    # _named / _module_mib, veip_pointer_model, uni_type_model / _template, ip_hosts_model); the values in force are the shape's
+    # (uni_type_shape_pptp, ip_hosts_shape)
+    ("shape-module-mib-not-read", "diagnose.uc", "(sh.from == 'owner' || type(sh.ip_hosts) == 'int');", "(sh.from == 'owner');",
+     "scenarios"),
+    ("shape-value-ignored", "diagnose.uc", "return (sh && index(keys(sh), opt) >= 0) ? { v: sh[opt] } : null;", "return null;",
+     "scenarios"),
+    ("shape-decider-template-as-model", "diagnose.uc", "== 'owner') ? 'template' : 'model';", "== 'none') ? 'template' : 'model';",
+     "scenarios"),
+    ("shape-uni-not-read-offers", "diagnose.uc", "ev, ut_by ? null : { tier: 2, kind: 'uci',", "ev, { tier: 2, kind: 'uci',", "scenarios"),
+    ("shape-uni-not-read-kind", "diagnose.uc", "(rpc == 329) ? 'veip' : 'pptp';", "'veip';", "scenarios"),
+    ("shape-slot-not-read-offers", "diagnose.uc", "slot_by ? null : { tier: 2, kind: 'uci', label_code: 'fix.set_slot'",
+     "{ tier: 2, kind: 'uci', label_code: 'fix.set_slot'", "scenarios"),
+    ("shape-slot-current-raw", "diagnose.uc", "const slot_cur = slot_now ? ((type(slot_now.v) == 'int') ? slot_now.v : null) :",
+     "const slot_cur = false ? null :", "scenarios"),
+    ("shape-ip-decider-unsaid", "diagnose.uc", "(ip_by ? ' ' + DECIDED_TEXT[ip_by] : '')", "('')", "scenarios"),
+    ("shape-unused-ignored", "diagnose.uc", "\t\tif (type(u) == 'object' && u.uci == 'gpon.onu.' + opt)", "\t\tif (false)", "scenarios"),
+    ("shape-owner-takes-none", "diagnose.uc", "const SHAPE_OWNER_TAKES = { pon_slot: true, ip_hosts: true };",
+     "const SHAPE_OWNER_TAKES = {};", "scenarios"),
     ("w1101-instance-stored-always", "diagnose.uc", "\t\tif (!length(lost)) { x.stored = 0; x.vps = 0; }", "\t\t;", "scenarios"),
-    ("w1101-instance-slot-any", "diagnose.uc", "(c == 11 || c == 329) && (i & 0xff) == 1 && (i >> 8) == slot,",
-     "(c == 11 || c == 329),", "scenarios"),
+    ("w1101-instance-slot-any", "diagnose.uc", "(c == 11 || c == 329) && (i & 0xff) == 1 && (i >> 8) == slot)",
+     "(c == 11 || c == 329))", "scenarios"),
     ("w1101-uni-stored-always", "diagnose.uc", "\tif (!length(lost)) stored = 0;", "\t;", "scenarios"),
-    ("w1101-uni-kind-any", "diagnose.uc", "stored_cost(inp, (c) => c == (want == 'veip' ? 329 : 11), 'uni_type')",
-     "stored_cost(inp, (c) => true, 'uni_type')", "scenarios"),
+    ("w1101-uni-kind-any", "diagnose.uc", "stored_cost(inp, (c) => c == (want == 'veip' ? 329 : 11))",
+     "stored_cost(inp, (c) => true)", "scenarios"),
     ("w1101-lost-evidence-dropped", "diagnose.uc", "\tif (length(lost))\n\t\tpush(ev, ev_lost(lost));\n\tpush(out, finding('me.uni_type_'",
      "\tpush(out, finding('me.uni_type_'", "scenarios"),
     # ---- TASKS #696 (W1089): me.uni_type stays silent when omcid routed the services of that kind of port (uni_type_routed*)
     ("w1089-routed-ignored", "diagnose.uc", "\tif (routed_kind(inp, want)) return;", "\t;", "scenarios"),
     ("w1089-routed-absent-ignored", "diagnose.uc",
-     "\treturn !length(filter(map_services(inp, false), (x) => x.role == 'unicast' && x.absent_uni === true));",
+     "\treturn !length(filter(map_services(inp, false), (x) => x.role == 'unicast' && x.absent_uni === true && !dup[x.id]));",
      "\treturn true;", "scenarios"),
     ("w1071-uni-stored-done", "diagnose.uc", "\t\tif (res === 0 && stored_at(st, r.cls, r.inst, ACT.create)) stored++;",
      "\t\tif (false) stored++;", "scenarios"),
@@ -449,8 +500,22 @@ MUTANTS = [
     ('w1101-oem-classes-any-mode', "diagnose.uc", "\tif (o.accept == 'default' && o.classes && probe", "\tif (o.classes && probe", 'scenarios'),
     ('w1101-oem-classes-none-needed', "diagnose.uc", "\tif (o.accept == 'default' && o.classes && probe", "\tif (o.accept == 'default' && probe",
      'scenarios'),
-    ('w1101-oem-rows-ignored', "diagnose.uc", "\t\t\t\treturn 'row';", "\t\t\t\t;", 'scenarios'),
-    ('w1101-oem-row-any-action', "diagnose.uc", "r['class'] == e.class && index(r.actions, a) >= 0 &&", "r['class'] == e.class &&", 'scenarios'),
+    ('w1101-oem-rows-ignored', "diagnose.uc", "\t\t\treturn 'row';", "\t\t\t;", 'scenarios'),
+    ('w1101-oem-row-any-action', "diagnose.uc",
+     "r['class'] == e.class && length(filter(r.actions, (w) => STORED_ACT[w] != null && STORED_ACT[w] == e.action)) &&",
+     "r['class'] == e.class &&", 'scenarios'),
+    # W1189: the stock ONT's facts are version 2's facts[] — only an APPLIED one (onu3g_not_applied); a fixed answer is its
+    # refusal too, for its instance only (zte_247_fixed, zte_247_fixed_other_inst)
+    ('oem-unapplied-fact-read', "diagnose.uc", "\t\tif (type(f) != 'object' || f.applied !== true) continue;",
+     "\t\tif (type(f) != 'object') continue;", 'scenarios'),
+    ('oem-fixed-answers-ignored', "diagnose.uc", "\t\t\t\telse if (f.kind == 'fixed_answers' &&", "\t\t\t\telse if (false &&", 'scenarios'),
+    ('oem-fixed-instance-ignored', "diagnose.uc", "(r.instance == null || r.instance === e.instance)", "true", 'scenarios'),
+    # ---- W1189 (TASKS #759): the router advice is SHOWN, each row said; an unknown kind counted, never guessed
+    ('advice-dropped', "diagnose.uc", "\tfind_router_advice(inp, findings);", "\t;", 'scenarios'),
+    ('advice-unknown-uncounted', "diagnose.uc", "if (!t) { unknown++; continue; }", "if (!t) { continue; }", 'scenarios'),
+    ('advice-optional-unsaid', "diagnose.uc", "(it.required ? '' : ' It may not be needed.')", "''", 'scenarios'),
+    ('advice-provisional-unsaid', "diagnose.uc", "((it.evidence == 'provisional') ? ' This is not yet confirmed.' : '')", "''",
+     'scenarios'),
     ('w1101-unknown-class-why-own', "diagnose.uc", "(p_accept == 'strict') ? 'own' : 'other'", "'other'", 'scenarios'),
     # W1135 (TASKS #726 A2): the device the answers copy is NAMED (the persona's label, else the stack's maker) — scenarios
     # onu3g_alcl / onu3g_stack
@@ -482,9 +547,9 @@ MUTANTS = [
      "\tif (true)\n\t\tfor (let e in errs) {", 'scenarios'),
     ('w774-ip-hosts-inst', "diagnose.uc", '|| e.class != 134 || type(e.instance) != \'int\' || e.instance < 1) continue;', '|| e.class != 134 || type(e.instance) != \'int\' || e.instance < 99) continue;', 'scenarios'),
     # ---- W866 (TASKS #633 MT1): the offer of gpon.onu.ip_hosts
-    ('w866-ip-hosts-no-offer', "diagnose.uc", "\t\t\t(ip_want > ip_now) ? { tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts'", "\t\t\t(false) ? { tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts'", 'scenarios'),
+    ('w866-ip-hosts-no-offer', "diagnose.uc", "\t\t\t(ip_offer != null) ? { tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts'", "\t\t\t(false) ? { tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts'", 'scenarios'),
     ('w866-ip-hosts-no-cap', "diagnose.uc", "ip_want = (ip_max + 1 > IP_HOSTS_MAX) ? IP_HOSTS_MAX : ip_max + 1;", "ip_want = ip_max + 1;", 'scenarios'),
-    ('w866-ip-hosts-ignore-setting', "diagnose.uc", "const ip_now = ip_hosts_setting(gpon.ip_hosts),", "const ip_now = 1,", 'scenarios'),
+    ('w866-ip-hosts-ignore-setting', "diagnose.uc", ": ip_hosts_setting(gpon.ip_hosts);", ": 1;", 'scenarios'),
     ('w866-ip-hosts-tier1', "diagnose.uc", "{ tier: 2, kind: 'uci', label_code: 'fix.set_ip_hosts'", "{ tier: 0, kind: 'uci', label_code: 'fix.set_ip_hosts'", 'scenarios'),
     # ---- W773 §4.8 (#599): the upstream burst-preamble budget finding (us.header_clip)
     ('w773-header-clip-cap', "diagnose.uc", '\tif (bits <= 1024) return;', '\tif (bits <= 9999) return;', 'scenarios'),
