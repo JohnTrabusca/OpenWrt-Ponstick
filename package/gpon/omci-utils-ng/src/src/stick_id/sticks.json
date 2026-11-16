@@ -14,7 +14,8 @@
         {
           "name": "Alcatel-Lucent G-010S-P",
           "eeprom": "chip",
-          "vendor": "ALCL"
+          "vendor": "ALCL",
+          "a0_pn": "G010SP"
         },
         {
           "name": "FS GPON-ONU-34-20BI",
@@ -70,7 +71,8 @@
         {
           "name": "Nokia G-010S-A",
           "eeprom": "chip",
-          "vendor": "ALCL"
+          "vendor": "ALCL",
+          "a0_pn": "G010SA"
         }
       ],
       "uboot_sha256": [
@@ -180,5 +182,5 @@
     }
   ],
   "ouis_src": "DATA (STICK_IDENTIFICATION.md §1.5): ethaddr is USER class — changed by users and cloning guides (the live unit's is U-Boot's default), so the maker of the MAC prefix is shown, never weighed",
-  "models_src": "DATA (STICK_IDENTIFICATION.md §1.4): `eeprom` = what each model's EEPROM is — the MA5671A and the FS stick emulate A0h (every log of ours, five testers' and the FS tester's: `no hardware EEPROM at i2c-0 0x50`), the G-010S-P boot log shows the emulated A0h off beside its chip (`EEPROM[0]@0xFF`), the G-010S-A's own scripts move A0h off (a physical A0h by design); the Zyxel's is not measured (`unknown` = consistent with either). The detector's `fits` = the board's models whose EEPROM matches the measured one; W1169: models[].vendor = the vendor id (kb.json) of the model's maker, the one `model` matches against the maker verdict (FS has no GPON vendor code: null)"
+  "models_src": "DATA (STICK_IDENTIFICATION.md §1.4): `eeprom` = what each model's EEPROM is — the MA5671A and the FS stick emulate A0h (every log of ours, five testers' and the FS tester's: `no hardware EEPROM at i2c-0 0x50`), the G-010S-P boot log shows the emulated A0h off beside its chip (`EEPROM[0]@0xFF`), the G-010S-A's own scripts move A0h off (a physical A0h by design); the Zyxel's is not measured (`unknown` = consistent with either). The detector's `fits` = the board's models whose EEPROM matches the measured one; W1169: models[].vendor = the vendor id (kb.json) of the model's maker, the one `model` matches against the maker verdict (FS has no GPON vendor code: null). models[].a0_pn = the normalized part number read from that model's physical EEPROM (DATA: Wacke's G-010S-P A0h, vendor ALCATELLUCENT / part G010SP; the G-010S-A part-number mapping is INFERENCE from its model name until a chip dump confirms it)"
 }

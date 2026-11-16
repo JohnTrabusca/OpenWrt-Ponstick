@@ -77,6 +77,9 @@ def check_shape(d):
             bad.append('%s: models must be 1..4 {name, eeprom chip|emulated|unknown}' % i)
         if any(isinstance(m, dict) and m.get('vendor') is not None and not isinstance(m['vendor'], str) for m in ms):
             bad.append('%s: a model vendor must be a vendor id or null' % i)
+        if any(m.get('a0_pn') is not None and (not isinstance(m['a0_pn'], str) or not re.match(r'^[A-Z0-9]+$', m['a0_pn']))
+               for m in ms):
+            bad.append('%s: a0_pn must be normalized upper-case letters/digits' % i)
         sh = b.get('uboot_sha256', [])
         if len(sh) > 4 or any(not isinstance(h, str) or not HEX64.match(h) for h in sh):
             bad.append('%s: uboot_sha256 must be 0..4 lowercase 64-hex' % i)
@@ -238,8 +241,14 @@ def check_user(d):
 
 
 def check_maps(d):
-    bad, seen_m, seen_h = [], {}, {}
+    bad, seen_m, seen_h, seen_pn = [], {}, {}, {}
     for b in d.get('boards', []):
+        for m in b.get('models', []):
+            pn = m.get('a0_pn')
+            if pn in seen_pn:
+                bad.append('models %s and %s share the physical EEPROM part number %s' % (seen_pn[pn], m.get('name'), pn))
+            if pn is not None:
+                seen_pn[pn] = m.get('name')
         for m in b.get('mtdparts_k', []):
             t = tuple(m)
             if t in seen_m:
@@ -312,6 +321,8 @@ def selftest(d, kb):
     x = copy.deepcopy(d); x['boards'][0]['src'] = 'measured once'; cases.append(('shape', x))
     x = copy.deepcopy(d); x['boards'][1]['mtdparts_k'] = copy.deepcopy(x['boards'][0]['mtdparts_k']); cases.append(('maps', x))
     x = copy.deepcopy(d); x['ouis'][0]['oui'] = 'e8:68:19'; cases.append(('shape', x))
+    x = copy.deepcopy(d); x['boards'][0]['models'][0]['a0_pn'] = 'G010SP'; cases.append(('maps', x))
+    x = copy.deepcopy(d); x['boards'][0]['models'][1]['a0_pn'] = 'g-010s-p'; cases.append(('shape', x))
     # W1178: the bring-up rows (each planted on the cig row)
     cig = [k for k, b in enumerate(d['boards']) if b.get('bringup')]
     if cig:

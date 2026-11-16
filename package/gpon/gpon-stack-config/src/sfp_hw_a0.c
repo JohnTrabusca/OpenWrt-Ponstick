@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <stdint.h>
 #include <string.h>
@@ -79,7 +80,57 @@ static uint8_t i2c_read_byte(int ack) {
 struct sfp_ctrl { uint32_t rc; uint32_t len; void *pdata; };
 struct sfp_buf { uint8_t cnt[2]; uint8_t start[2]; uint8_t data[640]; uint8_t pad[4]; };
 
-int main(int argc, char **argv) {
+static int a0_valid(const uint8_t *a0)
+{
+    uint8_t base = 0, ext = 0;
+    for (int i = 0; i < 63; i++) base += a0[i];
+    for (int i = 64; i < 95; i++) ext += a0[i];
+    return a0[0] == 0x03 && a0[1] == 0x04 && base == a0[63] && ext == a0[95];
+}
+
+static int read_a0(uint8_t *a0)
+{
+    i2c_start();
+    if (!i2c_write_byte(0xa0) || !i2c_write_byte(0x00)) {
+        i2c_stop();
+        return -1;
+    }
+    i2c_start();
+    if (!i2c_write_byte(0xa1)) {
+        i2c_stop();
+        return -1;
+    }
+    for (int i = 0; i < 128; i++) a0[i] = i2c_read_byte(i < 127);
+    i2c_stop();
+    return 0;
+}
+
+static void identity_text(char *out, const uint8_t *a0, int len)
+{
+    int n = 0;
+    for (int i = 0; i < len; i++) {
+        uint8_t c = a0[i];
+        if (c == 0 || c == 0xff) break;
+        out[n++] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
+    }
+    while (n && out[n - 1] == ' ') n--;
+    out[n] = 0;
+}
+
+static void export_identity(const uint8_t *a0)
+{
+    char vendor[17], pn[17];
+    identity_text(vendor, a0 + 20, 16);
+    identity_text(pn, a0 + 40, 16);
+    mkdir("/var/run", 0755);
+    mkdir("/var/run/omci-ng", 0755);
+    FILE *f = fopen("/var/run/omci-ng/sfp_hw_a0.id", "w");
+    if (!f) return;
+    fprintf(f, "vendor=%s\npart_number=%s\n", vendor, pn);
+    fclose(f);
+}
+
+int main(void) {
     int fd = open("/dev/mem", O_RDWR | O_SYNC);
     if (fd < 0) return 1;
 
@@ -98,32 +149,16 @@ int main(int argc, char **argv) {
         usleep(100);
     }
 
-    uint8_t a0[128] = { 0 };
-
-    i2c_start();
-    if (!i2c_write_byte(0xa0) || !i2c_write_byte(0x00)) {
-        i2c_stop();
-        munmap(ptr, PAGE_SIZE);
-        close(fd);
-        return 2;
+    uint8_t a0[128];
+    int valid = 0;
+    for (int attempt = 0; attempt < 5 && !valid; attempt++) {
+        memset(a0, 0, sizeof(a0));
+        if (read_a0(a0) == 0) valid = a0_valid(a0);
+        if (!valid) usleep(20000);
     }
-    i2c_start();
-    if (!i2c_write_byte(0xa1)) {
-        i2c_stop();
-        munmap(ptr, PAGE_SIZE);
-        close(fd);
-        return 3;
-    }
-    for (int i = 0; i < 128; i++) {
-        a0[i] = i2c_read_byte(i < 127);
-    }
-    i2c_stop();
     munmap(ptr, PAGE_SIZE);
     close(fd);
-
-    if (a0[0] != 0x03 && a0[1] != 0x04 && memcmp(a0, "\x00\x00\x00", 3) == 0) {
-        return 4;
-    }
+    if (!valid) return 4;
 
     int sfp_fd = open("/dev/sfp_eeprom0", O_RDWR);
     if (sfp_fd < 0) return 5;
@@ -140,5 +175,6 @@ int main(int argc, char **argv) {
         return 6;
     }
     close(sfp_fd);
+    export_identity(a0);
     return 0;
 }

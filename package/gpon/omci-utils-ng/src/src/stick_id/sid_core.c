@@ -3,6 +3,7 @@
 #include "sid.h"
 #include "omng_status.h"
 #include "sfp_img.h"
+#include <stdio.h>
 #include <string.h>
 
 #include "sticks_gen.h"
@@ -239,6 +240,38 @@ static s32 json_a0(const char *j, u32 n)
 	return -1;
 }
 
+/* one printable string directly inside sfp_i2c.json's identity object; escapes and nested content are not identity text */
+static bool json_identity_text(const char *j, u32 n, const char *name, char *out, u32 cap)
+{
+	static const char object[] = "\"identity\":";
+	char key[40];
+	if (!j || snprintf(key, sizeof key, "\"%s\":", name) >= (int)sizeof key) return false;
+	for (u32 i = 0; i + sizeof object - 1 < n; i++) {
+		if (memcmp(j + i, object, sizeof object - 1)) continue;
+		u32 end = i + sizeof object - 1;
+		while (end < n && j[end] != '}') end++;
+		if (end == n) return false;
+		u32 kl = (u32)strlen(key);
+		for (u32 p = i + sizeof object - 1; p + kl < end; p++) {
+			if (memcmp(j + p, key, kl)) continue;
+			p += kl;
+			while (p < end && j[p] == ' ') p++;
+			if (p == end || j[p++] != '"') return false;
+			u32 k = 0;
+			while (p < end && j[p] != '"') {
+				unsigned char c = (unsigned char)j[p++];
+				if (c < 0x20 || c >= 0x7f || c == '\\' || k + 1 >= cap) return false;
+				out[k++] = (char)c;
+			}
+			if (p == end || !k) return false;
+			out[k] = 0;
+			return true;
+		}
+		return false;
+	}
+	return false;
+}
+
 static void eval_eeprom(const struct sid_in *in, struct sid_out *o)
 {
 	eval_record(in, o);
@@ -273,6 +306,11 @@ static void eval_eeprom(const struct sid_in *in, struct sid_out *o)
 	else if (o->rec_a0 == 0x50 || o->json_a0 == 0x50) o->safety = "collision";
 	else if (o->rec_a0 >= 0x80 || o->json_a0 >= 0x80) o->safety = "ok";
 	else o->safety = "unknown";
+	if (str_eq(o->eeprom_verdict, "chip")) {
+		(void)json_identity_text(in->sfp_json, in->sfp_json_len, "vendor", o->physical_vendor, sizeof o->physical_vendor);
+		o->physical_identity = json_identity_text(in->sfp_json, in->sfp_json_len, "part_number",
+							 o->physical_pn, sizeof o->physical_pn);
+	}
 }
 
 /* ------------------------------------------------------------------------------------------------ maker */
@@ -403,7 +441,7 @@ static void eval_user(const struct sid_in *in, struct sid_out *o)
 	o->preboot_class = v ? "other" : "absent";
 	for (u32 i = 0; v && i < SID_NPREBOOT; i++)
 		if (eqn(v, vl, SID_PREBOOT[i].value)) { o->preboot_class = SID_PREBOOT[i].id; break; }
-	/* the EEPROM text of the env's stored A0h image (what `sfp_i2c -d yes` loads; the chip's own text is never read) */
+	/* the USER-class text of the env's stored emulated A0h image; the physical chip's identity is parsed separately above */
 	o->eeprom_text = false;
 	v = sid_env_get(in, "sfp_a0_low_128", &vl);
 	if (v && vl < 2048) {
@@ -435,6 +473,45 @@ static bool dt_model_has(const struct sid_in *in, const char *s)
 	for (u32 j = 0; j + ml <= in->dt_model_len; j++)
 		if (!memcmp(in->dt_model + j, s, ml)) return true;
 	return false;
+}
+
+static int a0_pn_char(char c)
+{
+	if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+	return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : -1;
+}
+
+static bool a0_pn_equal(const char *a, const char *b)
+{
+	for (;;) {
+		int ca, cb;
+		do { ca = a0_pn_char(*a++); } while (ca < 0 && a[-1]);
+		do { cb = a0_pn_char(*b++); } while (cb < 0 && b[-1]);
+		if (ca != cb) return false;
+		if (ca < 0) return true;
+	}
+}
+
+/* the physical EEPROM's exact part number outranks the maker heuristic, but never resolves a conflicting board silently */
+static void eval_physical_model(struct sid_out *o)
+{
+	if (!o->physical_identity) return;
+	int hb = -1, hm = -1;
+	u32 hits = 0;
+	for (u32 b = 0; b < SID_NBOARDS; b++)
+		for (u32 m = 0; m < SID_BOARDS[b].nmodels; m++)
+			if (SID_BOARDS[b].model_a0_pn[m] && a0_pn_equal(o->physical_pn, SID_BOARDS[b].model_a0_pn[m])) {
+				hb = (int)b;
+				hm = (int)m;
+				hits++;
+			}
+	if (hits != 1) return;
+	if (o->board_row >= 0 && o->board_row != hb) {
+		sid_error(o, "eeprom_identity_board_conflict");
+		return;
+	}
+	o->model = SID_BOARDS[hb].models[hm];
+	o->model_basis = "eeprom_identity";
 }
 
 void sid_eval(const struct sid_in *in, struct sid_out *o)
@@ -485,6 +562,7 @@ void sid_eval(const struct sid_in *in, struct sid_out *o)
 			o->model_basis = "eeprom";
 		}
 	}
+	eval_physical_model(o);
 }
 
 const char *sid_chipless_model(const struct sid_out *o)
@@ -642,6 +720,16 @@ void sid_render_json(const struct sid_in *in, const struct sid_out *o, const str
 			if ((u32)o->rec_acks >> k & 1) sb_printf(sb, "%s\"0x%02X\"", n++ ? "," : "", 0x50u + k);
 		sb_putc(sb, ']');
 	}
+	sb_puts(sb, ",\"identity\":");
+	if (!o->physical_identity)
+		sb_puts(sb, "null");
+	else {
+		sb_puts(sb, "{\"vendor\":");
+		jstr(sb, o->physical_vendor[0] ? o->physical_vendor : NULL);
+		sb_puts(sb, ",\"part_number\":");
+		jstr(sb, o->physical_pn);
+		sb_putc(sb, '}');
+	}
 	sb_puts(sb, "},\"safety\":");
 	jstr(sb, o->safety);
 	/* maker */
@@ -735,9 +823,12 @@ void sid_render_text(const struct sid_in *in, const struct sid_out *o, strbuf *s
 			  SID_BOARDS[o->map_row].name);
 	else
 		sb_puts(sb, "an unknown FALC ON stick (neither U-Boot nor the flash map is one we know)\n");
-	if (o->model)                                       /* W1169 */
-		sb_printf(sb, "Model:   %s - %s\n", o->model, str_eq(o->model_basis, "maker") ?
-			  "the board's model whose maker the factory marks name" : "the only model of this board its EEPROM fits");
+	if (o->model) {
+		const char *why = str_eq(o->model_basis, "eeprom_identity") ? "the physical EEPROM's part number" :
+				  str_eq(o->model_basis, "maker") ? "the board's model whose maker the factory marks name" :
+				  "the only model of this board its EEPROM fits";
+		sb_printf(sb, "Model:   %s - %s\n", o->model, why);
+	}
 	sb_puts(sb, "EEPROM:  ");
 	if (str_eq(o->eeprom_verdict, "chip")) sb_puts(sb, "a physical EEPROM chip on the module");
 	else if (str_eq(o->probe, "other")) {

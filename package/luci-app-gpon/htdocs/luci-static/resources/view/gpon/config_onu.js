@@ -1111,9 +1111,7 @@ return view.extend({
 			(sfpDoc.eeprom_addr && sfpDoc.eeprom_addr[0] === 255) ||
 			(stickModel.indexOf('Alcatel') >= 0 || stickModel.indexOf('G-010S-P') >= 0 || stickModel.indexOf('G-010S-A') >= 0) ||
 			(boardData.hostname === 'Alcatel-Lucent' || boardData.hostname === 'NOKIA');
-		const a0Addr = Array.isArray(sfpDoc.eeprom_addr) ? sfpDoc.eeprom_addr[0] : null;
-		const a0ByChip = (typeof a0Addr === 'number') ? a0Addr >= 0x80 : eepromVerdict === 'chip';
-		const a0Now = a0ByChip ? null : (sfpDoc.identity || null);
+		const a0Now = sfpDoc.identity || null;
 		const a0Orig = sfpDoc.identity_original || null;
 		const a0Apply = (eff('sfp_eeprom.default.a0_vendor_name') === 'live')
 			? _('Saved into the module immediately; the router reads the new value the next time it reads the module (unplug and re-insert it, or restart the router\'s SFP port).')

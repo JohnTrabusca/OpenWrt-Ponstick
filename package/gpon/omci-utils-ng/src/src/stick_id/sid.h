@@ -22,12 +22,13 @@
  *           firmware read the same: say so)
  *   safety  a chip present AND our emulated A0h at 0x50 = both answer the host at one address (STICK_IDENTIFICATION.md §4.1;
  *           W842 switches A0h off when the probe finds a chip, so this should never be seen — reported if it is)
- *   model   W1169 (TASKS #749): the ONE name to call this unit by — the board's model that fits the EEPROM verdict AND the maker's
- *           vendor (sticks.json models[].vendor), else the only model that fits, else none (the board's name stands); its basis
- *           says which (maker / eeprom). The agent's issue draft and LuCI name the unit by it; `built_for` stays the device
- *           tree's model, a fact about this firmware image, never about the board
- * USER-class values (anyone can set them: the nSerial vendor code, the MAC's OUI, the EEPROM text, image names, preboot) are
- * SHOWN in `user_set` and never move a verdict. Only a vendor code or an OUI ever leaves a serial or a MAC (D12/D38).
+ *   model   W1169 (TASKS #749): the ONE name to call this unit by — an exact part number in a physical EEPROM (models[].a0_pn),
+ *           else the board's model that fits the EEPROM verdict AND the maker's vendor, else the only fit. Its basis says which
+ *           (eeprom_identity / maker / eeprom). A part number that names another board is reported as a conflict, not applied.
+ *           `built_for` stays the device tree's model, a fact about this firmware image, never about the board.
+ * USER-class values (anyone can set them: the nSerial vendor code, the MAC's OUI, an emulated EEPROM's text, image names,
+ * preboot) are SHOWN in `user_set` and never move a verdict. The physical chip's mirrored vendor / part number is separate
+ * hardware evidence and is used only when the EEPROM verdict is chip. Only a vendor code or an OUI ever leaves a serial or MAC.
  *
  * PURE tier (no system call): the host tests build it with ASan/UBSan. Inputs are byte runs the caller read; nothing is kept
  * beyond the caller's buffers. */
@@ -56,6 +57,7 @@ struct sid_board_row {
 	const char *models[SID_MAX_MODELS];
 	const char *model_eeprom[SID_MAX_MODELS];   /* chip | emulated | unknown (consistent with either) */
 	const char *model_vendor[SID_MAX_MODELS];   /* W1169: the maker's vendor id (kb.json), NULL = none known */
+	const char *model_a0_pn[SID_MAX_MODELS];    /* the physical EEPROM's normalized part number, NULL = not registered */
 	u32 nmodels;
 	const char *sha[SID_MAX_SHA];
 	u32 nsha;
@@ -137,7 +139,7 @@ struct sid_out {
 	u32 mtdparts_len;
 	bool built_for_differs;            /* the DT model names none of the matched row's models */
 	const char *model;                 /* W1169: the model to call this unit by (a row's models[] entry), NULL none */
-	const char *model_basis;           /* maker (it fits, and its vendor is the maker's) | eeprom (the only fit) | NULL */
+	const char *model_basis;           /* eeprom_identity (the physical part number) | maker | eeprom (the only fit) | NULL */
 	/* eeprom */
 	const char *eeprom_verdict;        /* chip | emulated | undetermined | not_measured */
 	const char *eeprom_basis;          /* boot_probe | a0_address | none */
@@ -146,6 +148,8 @@ struct sid_out {
 	s32 rec_a0;                        /* the A0h address the record says -d yes left, -1 unknown */
 	s32 json_a0;                       /* sfp_i2c.json eeprom_addr[0], -1 unknown */
 	s32 rec_acks;                      /* W1169: the record's acks= (bit n = 0x50 + n answered on i2c-0), -1 absent (r678 form) */
+	bool physical_identity;            /* the mirrored physical A0h named a part number; never taken from an emulated A0h */
+	char physical_vendor[17], physical_pn[17];
 	/* safety */
 	const char *safety;                /* ok | collision | unknown (a chip with our A0h address unknown, or an undetermined
 					    * EEPROM beside our A0h) | not_applicable */

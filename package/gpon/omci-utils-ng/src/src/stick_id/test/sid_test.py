@@ -168,8 +168,13 @@ def tree(work, name, cmdline=None, model=MODEL_OURS, boot=BOOT, rec=None, sfp=No
     return r
 
 
-def sfp_json(a0, a2=81):
-    return ('{"schema":"omci-ng/1","tool":"sfp_i2c","version":"x","pid":1,"sfp_i2c":{\n  "status_period_s": 5,\n'
+def sfp_json(a0, a2=81, identity=None):
+    ident = ''
+    if identity is not None:
+        vendor, pn = identity
+        ident = ('  "identity": { "vendor": "%s", "part_number": "%s" },\n' % (vendor, pn))
+    return ('{"schema":"omci-ng/1","tool":"sfp_i2c","version":"x","pid":1,"sfp_i2c":{\n' + ident +
+            '  "status_period_s": 5,\n'
             '  "eeprom_addr": [%d, %d], "processing": true}, "uptime_s": 1, "updated_s": 2}\n' % (a0, a2))
 
 
@@ -312,6 +317,22 @@ def g_maker(R):
     check("user.g010sp_shown", s["user_set"]["nserial_vendor"] == "ALCL" and s["user_set"]["mac_oui"] == "00:06:B5" and
           s["user_set"]["mac_oui_name"] == "Source Photonics" and s["user_set"]["preboot"] == "g010sp" and
           s["user_set"]["eeprom_vendor"] is None, s.get("user_set"))
+    d = scen(R, "g010sp_physical_identity", env={}, rec=BOOT + " chip a0=255 acks=00\n",
+             sfp=sfp_json(255, identity=("ALCATELLUCENT", "G010SP")))
+    s = S(d)
+    check("model.physical_identity_without_uboot", s["board"]["verdict"] == "unknown" and
+          s["board"]["model"] == "Alcatel-Lucent G-010S-P" and s["board"]["model_basis"] == "eeprom_identity" and
+          s["eeprom"]["identity"] == {"vendor": "ALCATELLUCENT", "part_number": "G010SP"}, s)
+    d = scen(R, "emulated_identity_not_evidence", env=env_base(sfp_a0_low_128=a0_image("ALCATELLUCENT", "G010SP")),
+             cmdline=SPS_MAP, rec=BOOT + " none a0=80 acks=00\n", sfp=sfp_json(80, identity=("ALCATELLUCENT", "G010SP")))
+    s = S(d)
+    check("model.emulated_identity_ignored", s["board"]["model"] is None and s["eeprom"]["identity"] is None and
+          "eeprom_identity_board_conflict" not in s["errors"], s)
+    d = scen(R, "physical_identity_board_conflict", uboot="tw", env={}, cmdline=TW_MAP, rec=BOOT + " chip a0=255 acks=00\n",
+             sfp=sfp_json(255, identity=("ALCATELLUCENT", "G-010S-P")))
+    s = S(d)
+    check("model.physical_identity_conflict_kept", s["board"]["id"] == "tw" and s["board"]["model"] == "Zyxel PMG3000-D20B" and
+          s["board"]["model_basis"] == "eeprom" and "eeprom_identity_board_conflict" in s["errors"], s)
     d = scen(R, "ma5671a_user_loid", env=env_base(gSerial="HWTC" + CAN["gserial"], omci_loid=CAN["loid"], omci_lpwd=CAN["lpwd"],
                                                     sfp_a0_low_128=a0_image()), **sps)
     check("maker.user_loid_not_a_mark", maker(d) == ("probably", "HWTC", ["gserial"]), maker(d))
