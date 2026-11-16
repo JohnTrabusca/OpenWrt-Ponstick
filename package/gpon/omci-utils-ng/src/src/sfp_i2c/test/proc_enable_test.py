@@ -97,6 +97,8 @@ BOOTID = "mkdir -p $R/proc/sys/kernel/random; echo %s > $R/proc/sys/kernel/rando
 MUTANTS = [
     # name, old, new, the scenarios that must FAIL
     ("no_a0_off", "present = a0_chip();", "present = 0 ? a0_chip() : 0;", ("chip_enable", "chip_was_on")),   # = stock2
+    ("no_board_fallback", "const char *why = src == A0S_AUTO && present == -1 ? a0_board_chip() : NULL;",
+     "const char *why = NULL;", ("board_chip",)),
     ("no_reprobe", "if ((!known || was == 0x50) && check_hw_eeprom() != 0) {",
      "if (0 && (!known || was == 0x50) && check_hw_eeprom() != 0) {", ("self_echo",)),
     ("no_P_exempt", "if (m == 0 && a0_off()) continue;", "if (m == 0 && 0 && a0_off()) continue;", ("chip_enable",)),
@@ -148,6 +150,8 @@ SPS_BOARD = ("cp %s $R/dev/mtd0; echo 'console=ttyLTQ0 mtdparts=sflash:256k(uboo
              "> $R/proc/cmdline" % shlex.quote(UBOOT_DUMP))
 HUAWEI = ("envset gSerial HWTC1A2B3C4D; envset swlog_0 '2018-07-09 09:08:16 Software successfully upgraded. Source version: "
           "V8R017C00S201. Target version: V8R017C00S207'")
+G010SP = ('envset sfp_a2_info "$(img a2 sn=FAKE00000001 mode=2 pw=pw34567890)"; '
+          'envset gSerial ZTEG12345678; envset omci_version 3FE56853BOPD09')
 SRC = "uciset sfp_eeprom.default.a0_source=%s"
 BOARD_FILES = ("dev/mtd0", "proc/cmdline")
 # W1244: a G-010S-A (the CIG row: every model has a chip) — its U-Boot is a tester's private dump, named by SID_CIG_UBOOT only
@@ -264,6 +268,7 @@ def run_all(a, binary, keep, verbose):
             ("self_echo", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "s"),
                            ("test", ["-d", "yes"], I2C % "s")]),
             ("nochip_same", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "2")]),
+            ("board_chip", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], G010SP + "; " + I2C % "2")]),
             # W1169 (TASKS #749)
             ("lc_chip", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "l")]),
             ("c24lc16", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "6")]),
@@ -397,6 +402,11 @@ def run_all(a, binary, keep, verbose):
            "(errno at 0x50: 6, 0x51-0x57: 6 6 6 6 6 6 6)" in r["syslog"],
            "no chip (the MA5671A): one addr_set(0, 0x50), A0h loaded — as before; 0x50-0x57 read, only reads; record: none a0=80 "
            "acks=00; the line names each address's errno, 0x50's included (ENXIO 6)", r)
+
+    r = res["board_chip"]
+    report("board_chip", r and addr_sets(r) == ["ff"] and not a0_loads(r) and a1_loads(r) and inst0_addr(r) == 0xFF and
+           r["rc"] == 0 and rec_is(r, "chip", 255, "00") and "physical EEPROM (G-010S-P): emulated A0h disabled" in r["syslog"],
+           "a G-010S-P whose probe failed: the board still keeps the emulated A0h off; record: chip a0=255 acks=00", r)
 
     # W1169 (TASKS #749)
     r = res["lc_chip"]
