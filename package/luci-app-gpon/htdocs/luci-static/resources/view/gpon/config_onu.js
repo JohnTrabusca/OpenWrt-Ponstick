@@ -251,8 +251,10 @@ return view.extend({
 			L.resolveDefault(network.getNetwork('mgmt'), null),   /* #604: the managed mgmt interface, to show its live address */
 			L.resolveDefault(gpon.callServices(), null),               /* W1010: whether each local VLAN setting is in force */
 			gpon.loadKeyForms(),                                        /* W1025: the registry's forms every field validates by */
-			L.resolveDefault(gpon.callOmcidState(), null),              /* TASKS #699 (W1100 W5/W6): the persona omcid answers as */
-			gpon.stickId(),
+			L.resolveDefault(gpon.callProfileGet(), null),              /* W1189: what the OLT sees — omcid.json persona, version 2 */
+			L.resolveDefault(gpon.callOmcidState(), null),              /* W1227: the PLOAM state (the route strip's Authentication) */
+			L.resolveDefault(gpon.callAgentPage(), null),               /* W1206: an imported profile on trial (the journal's open one) */
+			sfpJson.then(function(j) { return (j && j.sfp_i2c && Array.isArray(j.sfp_i2c.eeprom_addr)) ? null : gpon.stickId(); }),
 			gpon.board()
 		]);
 	},
@@ -1103,14 +1105,15 @@ return view.extend({
 		 * Under each field: what the router reads now and the value before the first change (sfp_i2c.json identity /
 		 * identity_original). Validation = the backend's sfp_a0v_parse. */
 		const sfpDoc = (data[3] && data[3].sfp_i2c) || {};
-		const stickIdRes = data[9] || null;
-		const boardData = data[10] || {};
+		const stickIdRes = data[10] || null;
+		const boardData = data[11] || {};
 		const stickModel = gpon.stickModel(stickIdRes, boardData) || '';
 		const eepromVerdict = gpon.stickEeprom(stickIdRes);
 		const isPhysical = (eepromVerdict === 'chip') ||
 			(sfpDoc.eeprom_addr && sfpDoc.eeprom_addr[0] === 255) ||
 			(stickModel.indexOf('Alcatel') >= 0 || stickModel.indexOf('G-010S-P') >= 0 || stickModel.indexOf('G-010S-A') >= 0) ||
 			(boardData.hostname === 'Alcatel-Lucent' || boardData.hostname === 'NOKIA');
+		const a0ByChip = isPhysical;
 		const a0Now = sfpDoc.identity || null;
 		const a0Orig = sfpDoc.identity_original || null;
 		const a0Apply = (eff('sfp_eeprom.default.a0_vendor_name') === 'live')
@@ -1118,8 +1121,6 @@ return view.extend({
 			: _('This module\'s sfp_i2c does not apply these fields.');
 		const a0Keep = _('Empty keeps what the module presents now. Clearing a field does not bring back the original: type the original value to go back.');
 		const a0Desc = function(key) {
-			if (a0ByChip)
-				return null;
 			if (!a0Now)
 				return _('What the router reads now is unknown: the sfp_i2c daemon has not read the module yet.');
 			const now = a0Now[key];
