@@ -217,6 +217,42 @@
 		};
 	};
 
+	lan_xpcs1: lan_xpcs1@1a842000 {
+		compatible = "intel,xpcs";
+		reg = <0x1a842000 0x400>;
+		reg-names = "xpcs_reg";
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SHARED 25 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "xpcs_irq";
+		phys = <&cb0phy1>;
+		phy-names = "phy";
+		resets = <&rcu 0x10 15>;
+		reset-names = "xpcs_reset";
+		xpcs-name = "lan_xpcs1";
+		xpcs-mode = <0>; /* 0 - 10G_KR, 1 - 10G_XAUI, 2 - 1G_XAUI, 3 - 2P5G_GMII */
+		xpcs-conn = <0>; /* 0 - SFP, 1 - PHY */
+		xpcs-conntype = "SFP";
+		power-save = <1>;
+		link_poll_interval = <3>;
+		xpcs_mode_cfg_seq = <3 0 2 1>;
+		/* PRX126 SFP+ RX EQ Settings */
+		xpcs-afe_en = <0x0>, <0x0>, <0x0>, <0x0>;
+		xpcs-dfe_en = <0x1>, <0x0>, <0x1>, <0x1>;
+		xpcs-cont_adapt_en = <0x1>, <0x1>, <0x1>, <0x1>;
+		xpcs-rx_attn_lvl = <0x7>, <0x7>, <0x7>, <0x7>;
+		xpcs-rx_ctle_boost = <0x0>, <0x0>, <0x0>, <0x0>;
+		xpcs-rx_ctle_pole = <0x6>, <0x6>, <0x6>, <0x6>;
+		xpcs-rx_vga2_gain = <0x5>, <0x5>, <0x5>, <0x5>;
+		xpcs-rx_vga1_gain = <0x5>, <0x5>, <0x5>, <0x5>;
+		/* PRX126 SFP+ TX EQ Settings */
+		xpcs-tx_eq_pre = <0x0>, <0x0>, <0x0>, <0x0>;
+		xpcs-tx_eq_post = <0x0>, <0x0>, <0x1>, <0x1>;
+		xpcs-tx_eq_main = <0x28>, <0x28>, <0xC>, <0xC>;
+		xpcs-tx_iboost_lvl = <0xF>, <0xF>, <0xF>, <0xF>;
+		xpcs-tx_vboost_lvl = <0x5>, <0x5>, <0x5>, <0x5>;
+		xpcs-tx_vboost_en = <0x1>, <0x1>, <0x1>, <0x1>;
+	};
+
 	/*
 	 * Cadence QSPI with the Winbond W25N01GV SPI-NAND. Its AHB window is in
 	 * the "TOP IO" space at 0xb0000000; indirect transfers trigger at

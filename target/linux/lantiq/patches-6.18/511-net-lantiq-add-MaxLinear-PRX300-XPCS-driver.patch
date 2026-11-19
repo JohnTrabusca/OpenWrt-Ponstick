@@ -1,0 +1,4386 @@
+--- a/drivers/net/ethernet/Kconfig
++++ b/drivers/net/ethernet/Kconfig
+@@ -117,6 +117,14 @@
+ 	help
+ 	  Support for the PMAC of the Gigabit switch (GSWIP) inside the
+ 	  Lantiq / Intel VRX200 VDSL SoC
++
++config INTEL_XPCS
++	tristate "Intel / MaxLinear PRX300 XPCS SerDes driver"
++	depends on SOC_GRX500
++	select GENERIC_PHY
++	help
++	  Support for the 10G/2.5G/1G XPCS PCS/PMA controller inside the
++	  Intel / MaxLinear PRX300 SoC.
+ 
+ source "drivers/net/ethernet/adi/Kconfig"
+ source "drivers/net/ethernet/litex/Kconfig"
+--- a/drivers/net/ethernet/Makefile
++++ b/drivers/net/ethernet/Makefile
+@@ -56,6 +56,7 @@
+ obj-$(CONFIG_KORINA) += korina.o
+ obj-$(CONFIG_LANTIQ_ETOP) += lantiq_etop.o
+ obj-$(CONFIG_LANTIQ_XRX200) += lantiq_xrx200.o
++obj-$(CONFIG_INTEL_XPCS) += lantiq/xpcs/
+ obj-$(CONFIG_NET_VENDOR_LITEX) += litex/
+ obj-$(CONFIG_NET_VENDOR_MARVELL) += marvell/
+ obj-$(CONFIG_NET_VENDOR_MEDIATEK) += mediatek/
+--- /dev/null
++++ b/drivers/net/ethernet/lantiq/xpcs/Makefile
+@@ -0,0 +1,8 @@
++#
++# Makefile for XPCS
++#
++
++obj-$(CONFIG_INTEL_XPCS) += ixpcs.o
++
++ixpcs-objs += xpcs.o
++ixpcs-objs += xpcs_sysfs.o
+--- /dev/null
++++ b/drivers/net/ethernet/lantiq/xpcs/xpcs.h
+@@ -0,0 +1,982 @@
++#ifndef _XPCS_H_
++#define _XPCS_H_
++
++#include <linux/types.h>
++#include <linux/ethtool.h>
++#include <linux/platform_device.h>
++#include <linux/workqueue.h>
++
++#define XPCS_SUCCESS 0
++#define XPCS_FAILURE -1
++
++#define XPCS_DEV_NAME "intel_xpcs"
++
++#define WAN_XPCS_BASE_ADD 0x18C42000
++#define XPCS0_BASE_ADD 0x1A342000
++#define XPCS1_BASE_ADD 0x1A842000
++
++/* XPCS register offsets */
++#define PMA_CTRL1 0x40000
++#define PMA_STS1 0x40004
++#define PMA_DEV1 0x40008
++#define PMA_DEV2 0x4000C
++#define PMA_SPD_ABL 0x40010
++#define PMA_DEV_PKG1 0x40014
++#define PMA_DEV_PKG2 0x40018
++#define PMA_CTRL2 0x4001C
++#define PMA_STS2 0x40020
++#define PMA_TXDIS 0x40024
++#define PMA_RXSIG_DET 0x40028
++#define PMA_EXT_ABL 0x4002C
++#define PMA_PKG1 0x40038
++#define PMA_PKG2 0x4003C
++#define PMA_KR_PMD_CTRL 0x40258
++#define PMA_KR_PMD_STS 0x4025C
++#define PMA_KR_LP_CEU 0x40260
++#define PMA_KR_LP_CESTS 0x40264
++#define PMA_KR_LD_CEU 0x40268
++#define PMA_KR_LD_CESTS 0x4026C
++#define PMA_KX_CTRL 0x40280
++#define PMA_KX_STS 0x40284
++#define PMA_KR_ABL 0x402A8
++#define PMA_KR_CTRL 0x402AC
++#define PMA_KR_CORR_BLK1 0x402B0
++#define PMA_KR_CORR_BLK2 0x402B4
++#define PMA_KR_UCORR_BLK1 0x402B8
++#define PMA_KR_UCORR_BLK2 0x402BC
++#define PMA_TS_PMA_ABL 0x41C20
++#define PMA_TS_TMAX_L 0x41C24
++#define PMA_TS_TMAX_U 0x41C28
++#define PMA_TS_TMIN_L 0x41C2C
++#define PMA_TS_TMIN_U 0x41C30
++#define PMA_TS_RMAX_L 0x41C34
++#define PMA_TS_RMAX_U 0x41C38
++#define PMA_TS_RMIN_L 0x41C3C
++#define PMA_TS_RMIN_U 0x41C40
++
++/* Gen5 12G */
++#define PMA_DIG_CTRL1 0x60000
++#define PMA_KRTR_PRBS_C0 0x6000C
++#define PMA_KRTR_PRBS_C1 0x60010
++#define PMA_KRTR_PRBS_C2 0x60014
++#define PMA_KRTR_TR_C0 0x60018
++#define PMA_KRTR_TR_C1 0x6001C
++#define PMA_KRTR_TR_C2 0x60020
++#define PMA_KRTR_RXEQ 0x60024
++#define PMA_KRTR_TXEQ_S 0x6002C
++#define PMA_KRTR_TXEQ_CFF 0x60030
++#define PMA_PHY_TXEQ_S 0x60034
++#define PMA_DIG_STS 0x60040
++#define PMA_RX_LSTS 0x60080
++#define PMA_TX_GENCTRL0 0x600C0
++#define PMA_TX_GENCTRL1 0x600C4
++#define PMA_TX_GENCTRL2 0x600C8
++#define PMA_TX_BOOST_CTRL 0x600CC
++#define PMA_TX_RATE_CTRL 0x600D0
++#define PMA_TX_PS_CTRL 0x600D4
++#define PMA_TX_EQ_C0 0x600D8
++#define PMA_TX_EQ_C1 0x600DC
++#define PMA_TX_EQ_C2 0x600E0
++#define PMA_TX_EQ_C3 0x600E4
++#define PMA_EQ_INIT_CTRL0 0x600E8
++#define PMA_EQ_INIT_CTRL1 0x600EC
++#define PMA_TX_STS 0x60100
++#define PMA_RX_GENCTRL0 0x60140
++#define PMA_RX_GENCTRL1 0x60144
++#define PMA_RX_GENCTRL2 0x60148
++#define PMA_RX_GENCTRL3 0x6014C
++#define PMA_RX_RATE_CTRL 0x60150
++#define PMA_RX_PS_CTRL 0x60154
++#define PMA_RX_CDR_CTRL 0x60158
++#define PMA_RX_ATTN_CTRL 0x6015C
++#define PMA_RX_EQ_CTRL0 0x60160
++#define PMA_RX_EQ_CTRL1 0x60164
++#define PMA_RX_EQ_CTRL2 0x60168
++#define PMA_RX_EQ_CTRL3 0x6016C
++#define PMA_RX_EQ_CTRL4 0x60170
++#define PMA_AFE_DFE_EN_CTRL 0x60174
++#define PMA_DFE_TAP_CTRL0 0x60178
++#define PMA_DFE_TAP_CTRL1 0x6017C
++#define PMA_RX_STS 0x60180
++#define PMA_MPLL_CMN_CTRL 0x601C0
++#define PMA_MPLLA_C0 0x601C4
++#define PMA_MPLLA_C1 0x601C8
++#define PMA_MPLLA_C2 0x601CC
++#define PMA_MPLLB_C0 0x601D0
++#define PMA_MPLLB_C1 0x601D4
++#define PMA_MPLLB_C2 0x601D8
++#define PMA_MPLLA_C3 0x601DC
++#define PMA_MPLLB_C3 0x601E0
++#define PMA_MISC_C0 0x60240
++#define PMA_REF_CLK_CTRL 0x60244
++#define PMA_VCO_CAL_LD0 0x60248
++#define PMA_VCO_CAL_LD1 0x6024C
++#define PMA_VCO_CAL_LD2 0x60250
++#define PMA_VCO_CAL_LD3 0x60254
++#define PMA_VCO_CAL_REF0 0x60258
++#define PMA_VCO_CAL_REF1 0x6025C
++#define PMA_MISC_STS 0x60260
++#define PMA_MISC_CTRL1 0x60264
++#define PMA_EEE_CTRL 0x60268
++#define PMA_SRAM 0x6026C
++#define PMA_SNPS_CR_CTRL 0x60280
++#define PMA_SNPS_CR_ADDR 0x60284
++#define PMA_SNPS_CR_DATA 0x60288
++
++/* PCS */
++#define PCS_CTRL1 0xC0000
++#define PCS_STS1 0xC0004
++#define PCS_DEV1 0xC0008
++#define PCS_DEV2 0xC000C
++#define PCS_SPD_ABL 0xC0010
++#define PCS_DEV_PKG1 0xC0014
++#define PCS_DEV_PKG2 0xC0018
++#define PCS_CTRL2 0xC001C
++#define PCS_STS2 0xC0020
++#define PCS_PKG1 0xC0038
++#define PCS_PKG2 0xC003C
++#define PCS_EEE_ABL 0xC0050
++#define PCS_EEE_WKERR 0xC0058
++#define PCS_LSTS 0xC0060
++#define PCS_TCTRL 0xC0064
++#define PCS_KR_STS1 0xC0080
++#define PCS_KR_STS2 0xC0084
++#define PCS_TP_A0 0xC0088
++#define PCS_TP_A1 0xC008C
++#define PCS_TP_A2 0xC0090
++#define PCS_TP_A3 0xC0094
++#define PCS_TP_B0 0xC0098
++#define PCS_TP_B1 0xC009C
++#define PCS_TP_B2 0xC00A0
++#define PCS_TP_B3 0xC00A4
++#define PCS_TP_CTRL 0xC00A8
++#define PCS_TP_ERRCR 0xC00AC
++#define PCS_TS_PCS_ABL 0xC1C20
++#define PCS_TS_TMAX_L 0xC1C24
++#define PCS_TS_TMAX_U 0xC1C28
++#define PCS_TS_TMIN_L 0xC1C2C
++#define PCS_TS_TMIN_U 0xC1C30
++#define PCS_TS_RMAX_L 0xC1C34
++#define PCS_TS_RMAX_U 0xC1C38
++#define PCS_TS_RMIN_L 0xC1C3C
++#define PCS_TS_RMIN_U 0xC1C40
++#define PCS_DIG_CTRL1 0xE0000
++#define PCS_DIG_CTRL2 0xE0004
++#define PCS_DIG_ERRCNT_SEL 0xE0008
++#define PCS_XAUI_CTRL 0xE0010
++#define PCS_DBG_CTRL 0xE0014
++#define PCS_EEE_MCTRL0 0xE0018
++#define PCS_KR_CTRL 0xE001C
++#define PCS_EEE_TXTIMER 0xE0020
++#define PCS_EEE_RXTIMER 0xE0024
++#define PCS_EEE_MCTRL1 0xE002C
++#define PCS_DIG_STS 0xE0040
++#define PCS_ICG_ERRCNT1 0xE0044
++#define PCS_ICG_ERRCNT2 0xE0048
++#define PCS_DSKW_ERRCTR 0xE004C
++#define PCS_TPM_ERRCTR 0xE0050
++#define PCS_GPIO 0xE0054
++
++/* Auto Negotiation */
++#define AN_CTRL 0x1C0000
++#define AN_STS 0x1C0004
++#define AN_DEV_ID1 0x1C0008
++#define AN_DEV_ID2 0x1C000C
++#define AN_DEV_PKG1 0x1C0014
++#define AN_DEV_PKG2 0x1C0018
++#define AN_PKG1 0x1C0038
++#define AN_PKG2 0x1C003C
++#define AN_ADV1 0x1C0040
++#define AN_ADV2 0x1C0044
++#define AN_ADV3 0x1C0048
++#define AN_LP_ABL1 0x1C004C
++#define AN_LP_ABL2 0x1C0050
++#define AN_LP_ABL3 0x1C0054
++#define AN_XNP_TX1 0x1C0058
++#define AN_XNP_TX2 0x1C005C
++#define AN_XNP_TX3 0x1C0060
++#define AN_LP_XNP_ABL1 0x1C0064
++#define AN_LP_XNP_ABL2 0x1C0068
++#define AN_LP_XNP_ABL3 0x1C006C
++#define AN_COMP_STS 0x1C00C0
++#define AN_EEE_ABL 0x1C00F0
++#define AN_EEE_LP_ABL 0x1C00F4
++#define AN_DIG_CTRL 0x1E0000
++#define AN_INTR_MSK 0x1E0004
++#define AN_INTR 0x1E0008
++#define AN_KR_MODE_CTRL 0x1E000C
++#define AN_TIMER_CTRL0 0x1E0010
++#define AN_TIMER_CTRL1 0x1E0014
++
++/* MII 0,1,2,3 */
++#define MII_CTRL(idx) (0x680000 + ((idx)*0x40000))
++#define MII_STS(idx) (0x680000 + ((idx)*0x40000))
++#define MII_DEV_ID1(idx) (0x680000 + ((idx)*0x40000))
++#define MII_DEV_ID2(idx) (0x680000 + ((idx)*0x40000))
++#define MII_AN_ADV(idx) (0x680000 + ((idx)*0x40000))
++#define MII_LP_BABL(idx) (0x680000 + ((idx)*0x40000))
++#define MII_EXPN(idx) (0x680000 + ((idx)*0x40000))
++#define MII_EXT_STS(idx) (0x680000 + ((idx)*0x40000))
++#define MII_DIG_CTRL1(idx) (0x680000 + ((idx)*0x40000))
++#define MII_AN_CTRL(idx) (0x680000 + ((idx)*0x40000))
++#define MII_AN_INTR_STS(idx) (0x680000 + ((idx)*0x40000))
++#define MII_DBG_CTRL(idx) (0x680000 + ((idx)*0x40000))
++#define MII_LINK_TIMER_CTRL(idx) (0x680000 + ((idx)*0x40000))
++#define MII_DIG_STS(idx) (0x680000 + ((idx)*0x40000))
++#define MII_ICG_ERRCNT1(idx) (0x680000 + ((idx)*0x40000))
++#define MII_DIG_ERRCNT_SEL(idx) (0x680000 + ((idx)*0x40000))
++
++/* MMD */
++#define MMD_PMA_ID1 0x780000
++#define MMD_PMA_ID2 0x780004
++#define MMD_DEV_ID1 0x780008
++#define MMD_DEV_ID2 0x78000C
++#define MMD_PCS_ID1 0x780010
++#define MMD_PCS_ID2 0x780014
++#define MMD_AN_ID1 0x780018
++#define MMD_AN_ID2 0x78001C
++#define MMD_STS 0x780020
++#define MMD_CTRL 0x780024
++#define MMD_PKGID1 0x780038
++#define MMD_PKGID2 0x78003C
++
++#define SR_MII_CTRL 0x7C0000
++#define SR_MII_STS 0x7C0004
++#define SR_MII_DEV_ID1 0x7C0008
++#define SR_MII_DEV_ID2 0x7C000C
++#define SR_MII_AN_ADV 0x7C0010
++#define SR_MII_LP_BABL 0x7C0014
++#define SR_MII_EXPN 0x7C0018
++#define SR_MII_EXT_STS 0x7C003C
++#define VR_MII_DIG_CTRL1 0x7E0000
++#define VR_MII_AN_CTRL 0x7E0004
++#define VR_MII_AN_INTR_STS 0x7E0008
++#define VR_MII_LINK_TIMER_CTRL 0x7E0028
++
++#define AN_CTRL_AN_EN_POS 12
++#define AN_CTRL_AN_EN_WIDTH 1
++#define AN_CTRL_RSTRT_AN_POS 9
++#define AN_CTRL_RSTRT_AN_WIDTH 1
++
++#define AN_INTR_AN_INT_CMPLT_POS 0
++#define AN_INTR_AN_INT_CMPLT_WIDTH 1
++#define AN_INTR_AN_INC_LINK_POS 1
++#define AN_INTR_AN_INC_LINK_WIDTH 1
++#define AN_INTR_AN_PG_RCV_POS 2
++#define AN_INTR_AN_PG_RCV_WIDTH 1
++
++#define AN_STS_LP_AN_ABL_POS 0
++#define AN_STS_LP_AN_ABL_WIDTH 1
++#define AN_STS_AN_LS_POS 2
++#define AN_STS_AN_LS_WIDTH 1
++#define AN_STS_AN_ABL_POS 3
++#define AN_STS_AN_ABL_WIDTH 1
++#define AN_STS_AN_RF_POS 4
++#define AN_STS_AN_RF_WIDTH 1
++#define AN_STS_ANC_POS 5
++#define AN_STS_ANC_WIDTH 1
++#define AN_STS_PR_POS 6
++#define AN_STS_PR_WIDTH 1
++#define AN_STS_PR_POS 6
++#define AN_STS_PR_WIDTH 1
++#define AN_STS_EXT_NP_STS_POS 7
++#define AN_STS_EXT_NP_STS_WIDTH 1
++#define AN_STS_PDF_POS 9
++#define AN_STS_PDF_WIDTH 1
++
++#define AN_TIMER_CTRL1_INHBT_OR_WAIT_TIME_POS 0
++#define AN_TIMER_CTRL1_INHBT_OR_WAIT_TIME_WIDTH 16
++
++#define AN_DIG_CTRL_CL73_TMR_OVR_RIDE_POS 3
++#define AN_DIG_CTRL_CL73_TMR_OVR_RIDE_WIDTH 1
++
++#define SR_MII_STS_LINK_STS_POS 2
++#define SR_MII_STS_LINK_STS_WIDTH 1
++
++#define SR_MII_CTRL_SS13_POS 13
++#define SR_MII_CTRL_SS13_WIDTH 1
++#define SR_MII_CTRL_SS6_POS 6
++#define SR_MII_CTRL_SS6_WIDTH 1
++#define SR_MII_CTRL_SS5_POS 5
++#define SR_MII_CTRL_SS5_WIDTH 1
++#define SR_MII_CTRL_DUPLEX_MODE_POS 8
++#define SR_MII_CTRL_DUPLEX_MODE_WIDTH 1
++#define SR_MII_CTRL_RESTART_ANEG_POS 9
++#define SR_MII_CTRL_RESTART_ANEG_WIDTH 1
++#define SR_MII_CTRL_AN_ENABLE_POS 12
++#define SR_MII_CTRL_AN_ENABLE_WIDTH 1
++
++#define SR_MII_AN_ADV_FD_POS 5
++#define SR_MII_AN_ADV_FD_WIDTH 1
++#define SR_MII_AN_ADV_HD_POS 6
++#define SR_MII_AN_ADV_HD_WIDTH 1
++#define SR_MII_AN_ADV_PAUSE_POS 7
++#define SR_MII_AN_ADV_PAUSE_WIDTH 2
++#define SR_MII_AN_ADV_RF_POS 12
++#define SR_MII_AN_ADV_RF_WIDTH 2
++#define SR_MII_AN_ADV_NP_POS 15
++#define SR_MII_AN_ADV_NP_WIDTH 1
++
++#define VR_MII_AN_CTRL_PCS_MODE_POS 1
++#define VR_MII_AN_CTRL_PCS_MODE_WIDTH 2
++#define VR_MII_AN_CTRL_TX_CONFIG_POS 3
++#define VR_MII_AN_CTRL_TX_CONFIG_WIDTH 1
++#define VR_MII_AN_CTRL_MII_CONTROL_POS 8
++#define VR_MII_AN_CTRL_MII_CONTROL_WIDTH 1
++#define VR_MII_AN_CTRL_MII_AN_INTR_EN_POS 0
++#define VR_MII_AN_CTRL_MII_AN_INTR_EN_WIDTH 1
++#define VR_MII_AN_CTRL_SGMII_LINK_STS_POS 4
++#define VR_MII_AN_CTRL_SGMII_LINK_STS_WIDTH 1
++
++#define VR_MII_DIG_CTRL1_PHY_MODE_CTRL_POS 0
++#define VR_MII_DIG_CTRL1_PHY_MODE_CTRL_WIDTH 1
++#define VR_MII_DIG_CTRL1_MAC_AUTO_SW_POS 9
++#define VR_MII_DIG_CTRL1_MAC_AUTO_SW_WIDTH 1
++#define VR_MII_DIG_CTRL1_EN_2_5G_MODE_POS 2
++#define VR_MII_DIG_CTRL1_EN_2_5G_MODE_WIDTH 1
++#define VR_MII_DIG_CTRL1_CL37_TMR_OVR_RIDE_POS 3
++#define VR_MII_DIG_CTRL1_CL37_TMR_OVR_RIDE_WIDTH 1
++
++#define PMA_KR_PMD_CTRL_TR_EN_POS 1
++#define PMA_KR_PMD_CTRL_TR_EN_WIDTH 1
++#define PMA_KR_PMD_CTRL_RS_TR_POS 0
++#define PMA_KR_PMD_CTRL_RS_TR_WIDTH 1
++
++#define PMA_MPLL_CMN_CTRL_MPLLB_SEL_3_1_POS 5
++#define PMA_MPLL_CMN_CTRL_MPLLB_SEL_3_1_WIDTH 3
++#define PMA_MPLL_CMN_CTRL_MPLLB_SEL_0_POS 4
++#define PMA_MPLL_CMN_CTRL_MPLLB_SEL_0_WIDTH 1
++
++#define PMA_CTRL1_SS13_POS 13
++#define PMA_CTRL1_SS13_WIDTH 1
++
++#define PMA_MPLLA_C0_MPLLA_MULTIPLIER_POS 0
++#define PMA_MPLLA_C0_MPLLA_MULTIPLIER_WIDTH 8
++
++#define PMA_MPLLB_C0_MPLLB_MULTIPLIER_POS 0
++#define PMA_MPLLB_C0_MPLLB_MULTIPLIER_WIDTH 8
++
++#define PMA_MPLLA_C3_MPLLA_BANDWIDTH_POS 0
++#define PMA_MPLLA_C3_MPLLA_BANDWIDTH_WIDTH 11
++
++#define PMA_MPLLB_C3_MPLLB_BANDWIDTH_POS 0
++#define PMA_MPLLB_C3_MPLLB_BANDWIDTH_WIDTH 11
++
++#define PMA_VCO_CAL_LD0_VCO_LD_VAL_0_POS 0
++#define PMA_VCO_CAL_LD0_VCO_LD_VAL_0_WIDTH 13
++#define PMA_VCO_CAL_LD1_VCO_LD_VAL_1_POS 0
++#define PMA_VCO_CAL_LD1_VCO_LD_VAL_1_WIDTH 13
++#define PMA_VCO_CAL_LD2_VCO_LD_VAL_2_POS 0
++#define PMA_VCO_CAL_LD2_VCO_LD_VAL_2_WIDTH 13
++#define PMA_VCO_CAL_LD3_VCO_LD_VAL_3_POS 0
++#define PMA_VCO_CAL_LD3_VCO_LD_VAL_3_WIDTH 13
++
++#define PMA_VCO_CAL_REF0_VCO_REF_LD_0_POS 0
++#define PMA_VCO_CAL_REF0_VCO_REF_LD_0_WIDTH 6
++#define PMA_VCO_CAL_REF0_VCO_REF_LD_1_POS 8
++#define PMA_VCO_CAL_REF0_VCO_REF_LD_1_WIDTH 6
++#define PMA_VCO_CAL_REF1_VCO_REF_LD_2_POS 0
++#define PMA_VCO_CAL_REF1_VCO_REF_LD_2_WIDTH 6
++#define PMA_VCO_CAL_REF1_VCO_REF_LD_3_POS 8
++#define PMA_VCO_CAL_REF1_VCO_REF_LD_3_WIDTH 6
++
++#define PMA_AFE_DFE_EN_CTRL_AFE_EN_0_POS 0
++#define PMA_AFE_DFE_EN_CTRL_AFE_EN_0_WIDTH 1
++#define PMA_AFE_DFE_EN_CTRL_AFE_EN_3_1_POS 1
++#define PMA_AFE_DFE_EN_CTRL_AFE_EN_3_1_WIDTH 3
++
++#define PMA_AFE_DFE_EN_CTRL_DFE_EN_0_POS 4
++#define PMA_AFE_DFE_EN_CTRL_DFE_EN_0_WIDTH 1
++#define PMA_AFE_DFE_EN_CTRL_DFE_EN_3_1_POS 5
++#define PMA_AFE_DFE_EN_CTRL_DFE_EN_3_1_WIDTH 3
++
++#define PMA_RX_EQ_CTRL4_CONT_ADAPT_0_POS 0
++#define PMA_RX_EQ_CTRL4_CONT_ADAPT_0_WIDTH 1
++#define PMA_RX_EQ_CTRL4_CONT_ADAPT_3_1_POS 1
++#define PMA_RX_EQ_CTRL4_CONT_ADAPT_3_1_WIDTH 3
++
++#define PMA_TX_RATE_CTRL_TX_RATE_0_POS 0
++#define PMA_TX_RATE_CTRL_TX_RATE_0_WIDTH 3
++#define PMA_TX_RATE_CTRL_TX_RATE_1_POS 4
++#define PMA_TX_RATE_CTRL_TX_RATE_1_WIDTH 3
++#define PMA_TX_RATE_CTRL_TX_RATE_2_POS 8
++#define PMA_TX_RATE_CTRL_TX_RATE_2_WIDTH 3
++#define PMA_TX_RATE_CTRL_TX_RATE_3_POS 12
++#define PMA_TX_RATE_CTRL_TX_RATE_3_WIDTH 3
++
++#define PMA_RX_RATE_CTRL_RX_RATE_0_POS 0
++#define PMA_RX_RATE_CTRL_RX_RATE_0_WIDTH 2
++#define PMA_RX_RATE_CTRL_RX_RATE_1_POS 4
++#define PMA_RX_RATE_CTRL_RX_RATE_1_WIDTH 2
++#define PMA_RX_RATE_CTRL_RX_RATE_2_POS 8
++#define PMA_RX_RATE_CTRL_RX_RATE_2_WIDTH 2
++#define PMA_RX_RATE_CTRL_RX_RATE_3_POS 12
++#define PMA_RX_RATE_CTRL_RX_RATE_3_WIDTH 2
++
++#define PMA_RX_GENCTRL1_RX_DIV16P5_CLK_EN_POS 12
++#define PMA_RX_GENCTRL1_RX_DIV16P5_CLK_EN_WIDTH 4
++
++#define PMA_TX_GENCTRL1_VBOOST_EN_0_POS 4
++#define PMA_TX_GENCTRL1_VBOOST_EN_0_WIDTH 1
++#define PMA_TX_GENCTRL1_VBOOST_LVL_POS 8
++#define PMA_TX_GENCTRL1_VBOOST_LVL_WIDTH 3
++
++#define PMA_TX_GENCTRL2_TX_WIDTH_0_POS 8
++#define PMA_TX_GENCTRL2_TX_WIDTH_0_WIDTH 2
++#define PMA_TX_GENCTRL2_TX_WIDTH_1_POS 10
++#define PMA_TX_GENCTRL2_TX_WIDTH_1_WIDTH 2
++#define PMA_TX_GENCTRL2_TX_WIDTH_2_POS 12
++#define PMA_TX_GENCTRL2_TX_WIDTH_2_WIDTH 2
++#define PMA_TX_GENCTRL2_TX_WIDTH_3_POS 14
++#define PMA_TX_GENCTRL2_TX_WIDTH_3_WIDTH 2
++
++#define PMA_RX_GENCTRL2_RX_WIDTH_0_POS 8
++#define PMA_RX_GENCTRL2_RX_WIDTH_0_WIDTH 2
++#define PMA_RX_GENCTRL2_RX_WIDTH_1_POS 10
++#define PMA_RX_GENCTRL2_RX_WIDTH_1_WIDTH 2
++#define PMA_RX_GENCTRL2_RX_WIDTH_2_POS 12
++#define PMA_RX_GENCTRL2_RX_WIDTH_2_WIDTH 2
++#define PMA_RX_GENCTRL2_RX_WIDTH_3_POS 14
++#define PMA_RX_GENCTRL2_RX_WIDTH_3_WIDTH 2
++
++#define PMA_MPLLA_C2_MPLLA_DIV16P5_CLK_EN_POS 10
++#define PMA_MPLLA_C2_MPLLA_DIV16P5_CLK_EN_WIDTH 1
++#define PMA_MPLLA_C2_MPLLA_DIV10_CLK_EN_POS 9
++#define PMA_MPLLA_C2_MPLLA_DIV10_CLK_EN_WIDTH 1
++#define PMA_MPLLA_C2_MPLLA_DIV8_CLK_EN_POS 8
++#define PMA_MPLLA_C2_MPLLA_DIV8_CLK_EN_WIDTH 1
++#define PMA_MPLLA_C2_MPLLA_DIV_CLK_EN_POS 7
++#define PMA_MPLLA_C2_MPLLA_DIV_CLK_EN_WIDTH 1
++
++#define PMA_MPLLB_C2_MPLLB_DIV_CLK_EN_POS 7
++#define PMA_MPLLB_C2_MPLLB_DIV_CLK_EN_WIDTH 1
++#define PMA_MPLLB_C2_MPLLB_DIV10_CLK_EN_POS 9
++#define PMA_MPLLB_C2_MPLLB_DIV10_CLK_EN_WIDTH 1
++#define PMA_MPLLB_C2_MPLLB_DIV8_CLK_EN_POS 8
++#define PMA_MPLLB_C2_MPLLB_DIV8_CLK_EN_WIDTH 1
++
++#define PMA_TX_EQ_C0_TX_EQ_MAIN_POS 8
++#define PMA_TX_EQ_C0_TX_EQ_MAIN_WIDTH 6
++#define PMA_TX_EQ_C0_TX_EQ_PRE_POS 0
++#define PMA_TX_EQ_C0_TX_EQ_PRE_WIDTH 6
++
++#define PMA_TX_EQ_C1_TX_EQ_POST_POS 0
++#define PMA_TX_EQ_C1_TX_EQ_POST_WIDTH 6
++#define PMA_TX_EQ_C1_TX_EQ_OVR_RIDE_POS 6
++#define PMA_TX_EQ_C1_TX_EQ_OVR_RIDE_WIDTH 1
++
++#define PMA_MISC_C0_RX_VREF_CTRL_POS 8
++#define PMA_MISC_C0_RX_VREF_CTRL_WIDTH 5
++#define PMA_MISC_C0_CR_PARA_SEL_POS 14
++#define PMA_MISC_C0_CR_PARA_SEL_WIDTH 1
++
++#define PMA_REF_CLK_CTRL_REF_USE_PAD_POS 1
++#define PMA_REF_CLK_CTRL_REF_USE_PAD_WIDTH 1
++
++#define PMA_CTRL2_PMA_TYPE_POS 0
++#define PMA_CTRL2_PMA_TYPE_WIDTH 4
++
++#define PMA_TX_BOOST_CTRL_TX0_IBOOST_POS 0
++#define PMA_TX_BOOST_CTRL_TX0_IBOOST_WIDTH 4
++#define PMA_TX_BOOST_CTRL_TX1_IBOOST_POS 4
++#define PMA_TX_BOOST_CTRL_TX1_IBOOST_WIDTH 4
++#define PMA_TX_BOOST_CTRL_TX2_IBOOST_POS 8
++#define PMA_TX_BOOST_CTRL_TX2_IBOOST_WIDTH 4
++#define PMA_TX_BOOST_CTRL_TX3_IBOOST_POS 12
++#define PMA_TX_BOOST_CTRL_TX3_IBOOST_WIDTH 4
++
++#define PMA_TX_STS_TX_ACK_0_POS 0
++#define PMA_TX_STS_TX_ACK_0_WIDTH 1
++#define PMA_TX_STS_DETRX_RSLT_0_POS 4
++#define PMA_TX_STS_DETRX_RSLT_0_WIDTH 1
++
++#define PMA_TX_PS_CTRL_TX0_PSTATE_POS 0
++#define PMA_TX_PS_CTRL_TX0_PSTATE_WIDTH 3
++
++#define PMA_STS1_RLU_POS 2
++#define PMA_STS1_RLU_WIDTH 1
++
++#define PMA_STS2_RF_POS 10
++#define PMA_STS2_RF_WIDTH 1
++#define PMA_STS2_TF_POS 11
++#define PMA_STS2_TF_WIDTH 1
++
++#define PMA_KR_PMD_STS_RCV_STS_POS 0
++#define PMA_KR_PMD_STS_RCV_STS_WIDTH 1
++#define PMA_KR_PMD_STS_FRM_LCK_POS 1
++#define PMA_KR_PMD_STS_FRM_LCK_WIDTH 1
++#define PMA_KR_PMD_STS_SU_PR_DTD_POS 2
++#define PMA_KR_PMD_STS_SU_PR_DTD_WIDTH 1
++#define PMA_KR_PMD_STS_TR_FAIL_POS 3
++#define PMA_KR_PMD_STS_TR_FAIL_WIDTH 1
++
++#define PMA_KR_LP_CEU_LP_INIT_POS 12
++#define PMA_KR_LP_CEU_LP_INIT_WIDTH 1
++#define PMA_KR_LP_CEU_LP_PRST_POS 13
++#define PMA_KR_LP_CEU_LP_PRST_WIDTH 1
++
++#define PMA_KR_LP_CESTS_LP_RR_POS 15
++#define PMA_KR_LP_CESTS_LP_RR_WIDTH 1
++
++#define PMA_KR_LD_CEU_LD_INIT_POS 12
++#define PMA_KR_LD_CEU_LD_INIT_WIDTH 1
++#define PMA_KR_LD_CEU_LD_PRST_POS 13
++#define PMA_KR_LD_CEU_LD_PRST_WIDTH 1
++#define PMA_KR_LD_CESTS_LD_RR_POS 15
++#define PMA_KR_LD_CESTS_LD_RR_WIDTH 1
++
++#define PCS_STS1_RLU_POS 2
++#define PCS_STS1_RLU_WIDTH 1
++#define PCS_STS2_RF_POS 10
++#define PCS_STS2_RF_WIDTH 1
++#define PCS_STS2_TF_POS 11
++#define PCS_STS2_TF_WIDTH 1
++#define PCS_STS2_CAP_EN_POS 0
++#define PCS_STS2_CAP_EN_WIDTH 1
++#define PCS_STS2_CAP_10_1GC_POS 1
++#define PCS_STS2_CAP_10_1GC_WIDTH 1
++#define PCS_STS2_CAP_10GBW_POS 2
++#define PCS_STS2_CAP_10GBW_WIDTH 1
++#define PCS_STS2_CAP_10GBT_POS 3
++#define PCS_STS2_CAP_10GBT_WIDTH 1
++#define PCS_STS2_DS_POS 14
++#define PCS_STS2_DS_WIDTH 2
++
++#define PCS_DIG_CTRL1_VR_RST_POS 15
++#define PCS_DIG_CTRL1_VR_RST_WIDTH 1
++#define PCS_DIG_CTRL1_CL37_BP_POS 12
++#define PCS_DIG_CTRL1_CL37_BP_WIDTH 1
++#define PCS_DIG_CTRL1_EN_2_5G_MODE_POS 2
++#define PCS_DIG_CTRL1_EN_2_5G_MODE_WIDTH 1
++#define PCS_DIG_CTRL1_BYP_PWRUP_POS 1
++#define PCS_DIG_CTRL1_BYP_PWRUP_WIDTH 1
++
++#define PCS_CTRL1_RST_POS 15
++#define PCS_CTRL1_RST_WIDTH 1
++
++#define PCS_XAUI_CTRL_XAUI_MODE_POS 0
++#define PCS_XAUI_CTRL_XAUI_MODE_WIDTH 1
++
++#define PCS_CTRL1_SS13_POS 13
++#define PCS_CTRL1_SS13_WIDTH 1
++
++#define PCS_CTRL2_PCS_TYPE_SEL_POS 0
++#define PCS_CTRL2_PCS_TYPE_SEL_WIDTH 2
++
++#define PCS_DIG_STS_PSEQ_STATE_POS 2
++#define PCS_DIG_STS_PSEQ_STATE_WIDTH 3
++
++#define PMA_RX_EQ_CTRL0_CTLE_BOOST_0_POS 0
++#define PMA_RX_EQ_CTRL0_CTLE_BOOST_0_WIDTH 4
++#define PMA_RX_EQ_CTRL0_CTLE_POLE_0_POS 5
++#define PMA_RX_EQ_CTRL0_CTLE_POLE_0_WIDTH 3
++#define PMA_RX_EQ_CTRL0_VGA2_GAIN_0_POS 8
++#define PMA_RX_EQ_CTRL0_VGA2_GAIN_0_WIDTH 4
++#define PMA_RX_EQ_CTRL0_VGA1_GAIN_0_POS 12
++#define PMA_RX_EQ_CTRL0_VGA1_GAIN_0_WIDTH 4
++
++/* Test Pattern */
++#define PCS_TP_CTRL_TP_SEL_POS 1
++#define PCS_TP_CTRL_TP_SEL_WIDTH 1
++#define PCS_TP_CTRL_RTP_EN_POS 2
++#define PCS_TP_CTRL_RTP_EN_WIDTH 1
++#define PCS_TP_CTRL_TTP_EN_POS 3
++#define PCS_TP_CTRL_TTP_EN_WIDTH 1
++#define PCS_TP_CTRL_PRBS31T_EN_POS 4
++#define PCS_TP_CTRL_PRBS31T_EN_WIDTH 1
++#define PCS_TP_CTRL_PRBS31R_EN_POS 5
++#define PCS_TP_CTRL_PRBS31R_EN_WIDTH 1
++#define PCS_TP_CTRL_PRBS9T_EN_POS 6
++#define PCS_TP_CTRL_PRBS9T_EN_WIDTH 1
++#define PCS_KR_CTRL_PRBS9RXEN_POS 7
++#define PCS_KR_CTRL_PRBS9RXEN_WIDTH 7
++
++/* Tx Tx to Rx Loopback */
++#define PMA_CTRL1_LB_POS 0
++#define PMA_CTRL1_LB_WIDTH 1
++/* Rx to Tx Loopback */
++#define PCS_DIG_CTRL1_R2TLBE_POS 14
++#define PCS_DIG_CTRL1_R2TLBE_WIDTH 1
++/* Square wave period */
++#define PCS_KR_CTRL_NVAL_SEL_POS 4
++#define PCS_KR_CTRL_NVAL_SEL_WIDTH 3
++/* PCS Error Block Counter */
++#define PCS_KR_STS2_ERR_BLK_POS 0
++#define PCS_KR_STS2_ERR_BLK_WIDTH 8
++/*PCS Bit Error Rate Counter */
++#define PCS_KR_STS2_BER_CNT_POS 8
++#define PCS_KR_STS2_BER_CNT_WIDTH 6
++/* PCS Latched High Bit Error */
++#define PCS_KR_STS2_LAT_HBER_POS 14
++#define PCS_KR_STS2_LAT_HBER_WIDTH 1
++/* Latched Block Lock */
++#define PCS_KR_STS2_LAT_BL_POS 15
++#define PCS_KR_STS2_LAT_BL_WIDTH 1
++
++enum {
++	BACKPL_ETH_PCS = 0,
++	OTHER_PCS_CONFIG = 1
++};
++
++enum {
++	TENG_KR_MODE = 0,
++	TENG_XAUI_MODE,
++	ONEG_XAUI_MODE,
++	TWOP5G_SGMII_MODE,
++	MAX_XPCS_MODE,
++};
++
++enum {
++	LANE_1 = 1,
++	LANE_2,
++	LANE_3,
++	LANE_4,
++	LANE_MAX,
++};
++
++enum {
++	CONN_TYPE_ANEG_DIS = 0,
++	CONN_TYPE_ANEG_MAC = 1,
++	CONN_TYPE_ANEG_PHY = 2,
++	CONN_TYPE_ANEG_BX = 3,
++	CONN_TYPE_MAX,
++};
++
++enum {
++	PMA_TYPE_10G_BASE_CX4 = 0,
++	PMA_TYPE_10G_BASE_EW,
++	PMA_TYPE_10G_BASE_LW,
++	PMA_TYPE_10G_BASE_SW,
++	PMA_TYPE_10G_BASE_LX4,
++	PMA_TYPE_10G_BASE_ER,
++	PMA_TYPE_10G_BASE_LR,
++	PMA_TYPE_10G_BASE_SR,
++	PMA_TYPE_10G_BASE_LRM,
++	PMA_TYPE_10G_BASE_T,
++	PMA_TYPE_10G_BASE_KX4,
++	PMA_TYPE_10G_BASE_KR,
++	PMA_TYPE_1G_BASE_T,
++	PMA_TYPE_1G_BASE_KX,
++	PMA_TYPE_100_BASE_TX,
++	PMA_TYPE_10_BASE_T
++};
++
++enum {
++	PCS_TYPE_10G_BASE_R = 0,
++	PCS_TYPE_10G_BASE_X,
++	PCS_TYPE_10G_BASE_W,
++	PCS_TYPE_RESERVED,
++};
++
++struct xpcs_prv_data;
++
++/* 10G XAUI Mode Switching */
++struct xpcs_mode_cfg {
++	u32 id;
++	u32 pma_type;
++	u32 pcs_type;
++	u32 xaui_mode;
++	u32 lane;
++	u32 mplla_mult;
++	u32 mplla_bw;
++	u32 mpllb_mult;
++	u32 mpllb_bw;
++	u32 vco_ld_val[4];
++	u32 vco_ref_ld[4];
++	u32 afe_en_31;
++	u32 dfe_en_31;
++	u32 cont_adapt31;
++	u32 tx_rate[4];
++	u32 rx_rate[4];
++	u32 tx_width[4];
++	u32 rx_width[4];
++	u32 mplla_div165_clk_en;
++	u32 mplla_div10_clk_en;
++	u32 mplla_div8_clk_en;
++	u32 mplla_div_clk_en;
++	u32 mpllb_div_clk_en;
++	u32 mpllb_div10_clk_en;
++	u32 mpllb_div8_clk_en;
++	u32 rx_div165_clk_en;
++	u32 tx_eq_ovrride;
++	u32 los_thr;
++	u32 rx_vref_ctrl;
++	u32 ref_clk_ctrl;
++	u32 tx_iboost[4];
++	int (*set_mode)(struct xpcs_prv_data *);
++};
++
++/* RX EQ XPCS Serdes Default ettings */
++#define XPCS_TENG_KR_AFE_EN 0x1
++#define XPCS_TENG_XAUI_AFE_EN 0x1
++#define XPCS_ONEG_AFE_EN 0x0
++#define XPCS_TWOP5G_AFE_EN 0x0
++
++#define XPCS_TENG_KR_DFE_EN 0x1
++#define XPCS_TENG_XAUI_DFE_EN 0x1
++#define XPCS_ONEG_DFE_EN 0x0
++#define XPCS_TWOP5G_DFE_EN 0x0
++
++#define XPCS_TENG_KR_CONT_ADAPT_0 0x1
++#define XPCS_TENG_XAUI_CONT_ADAPT_0 0x1
++#define XPCS_ONEG_CONT_ADAPT_0 0x0
++#define XPCS_TWOP5G_CONT_ADAPT_0 0x0
++
++#define XPCS_TENG_KR_PMA_RX_ATTN_CTRL 0x7
++#define XPCS_TENG_XAUI_PMA_RX_ATTN_CTRL 0x7
++#define XPCS_ONEG_PMA_RX_ATTN_CTRL 0x7
++#define XPCS_TWOP5G_PMA_RX_ATTN_CTRL 0x7
++
++#define XPCS_TENG_KR_PMA_RX_CTLE_BOOST_0 0xA
++#define XPCS_TENG_XAUI_PMA_RX_CTLE_BOOST_0 0xA
++#define XPCS_ONEG_PMA_RX_CTLE_BOOST_0 0x6
++#define XPCS_TWOP5G_PMA_RX_CTLE_BOOST_0 0x6
++
++#define XPCS_TENG_KR_PMA_RX_EQ_CTRL0 0x4
++#define XPCS_TENG_XAUI_PMA_RX_EQ_CTRL0 0x4
++#define XPCS_TWOP5G_PMA_RX_EQ_CTRL0 0x0
++#define XPCS_ONEG_PMA_RX_EQ_CTRL0 0x0
++
++#define XPCS_TENG_KR_PMA_RX_VGA2_GAIN_0 0x7
++#define XPCS_TENG_XAUI_PMA_RX_VGA2_GAIN_0 0x7
++#define XPCS_TWOP5G_PMA_RX_VGA2_GAIN_0 0x7
++#define XPCS_ONEG_PMA_RX_VGA2_GAIN_0 0x7
++
++#define XPCS_TENG_KR_PMA_RX_VGA1_GAIN_0 0x7
++#define XPCS_TENG_XAUI_PMA_RX_VGA1_GAIN_0 0x7
++#define XPCS_TWOP5G_PMA_RX_VGA1_GAIN_0 0x7
++#define XPCS_ONEG_PMA_RX_VGA1_GAIN_0 0x7
++
++#define XPCS_TENG_KR_PMA_TX_EQ_MAIN 0x24
++#define XPCS_TENG_XAUI_PMA_TX_EQ_MAIN 0x24
++#define XPCS_TWOP5G_PMA_TX_EQ_MAIN 0X13
++#define XPCS_ONEG_PMA_TX_EQ_MAIN 0x10
++
++#define XPCS_TENG_KR_PMA_TX_EQ_PRE 0x10
++#define XPCS_TENG_XAUI_PMA_TX_EQ_PRE 0x10
++#define XPCS_TWOP5G_PMA_TX_EQ_PRE 0X4
++#define XPCS_ONEG_PMA_TX_EQ_PRE 0x4
++
++#define XPCS_TENG_KR_PMA_TX_EQ_POST 0x0
++#define XPCS_TENG_XAUI_PMA_TX_EQ_POST 0x0
++#define XPCS_TWOP5G_PMA_TX_EQ_POST 0X4
++#define XPCS_ONEG_PMA_TX_EQ_POST 0x4
++
++#define XPCS_TENG_KR_PMA_TX_EQ_IBOOST_LVL 0xF
++#define XPCS_TENG_XAUI_PMA_TX_EQ_IBOOST_LVL 0xF
++#define XPCS_TWOP5G_PMA_TX_EQ_IBOOST_LVL 0xF
++#define XPCS_ONEG_PMA_TX_EQ_IBOOST_LVL 0xF
++
++#define XPCS_TENG_KR_PMA_TX_EQ_VBOOST_LVL 0x5
++#define XPCS_TENG_XAUI_PMA_TX_EQ_VBOOST_LVL 0x5
++#define XPCS_TWOP5G_PMA_TX_EQ_VBOOST_LVL 0x5
++#define XPCS_ONEG_PMA_TX_EQ_VBOOST_LVL 0x5
++
++#define XPCS_TENG_KR_PMA_TX_EQ_VBOOST_EN 0x1
++#define XPCS_TENG_XAUI_PMA_TX_EQ_VBOOST_EN 0x1
++#define XPCS_TWOP5G_PMA_TX_EQ_VBOOST_EN 0x1
++#define XPCS_ONEG_PMA_TX_EQ_VBOOST_EN 0x1
++
++struct xpcs_serdes_cfg {
++	/* TX/RX EQ XPCS Serdes configurable settings
++	 * related to the transmission line loss
++	 * on the PCB board design,
++	 * Switching beetween speeds require new serdes
++	 * configurable settings, the required values can be
++	 * supplied as device properties in array format
++	 * Entry sequence is 10GbE KR, 10GbE XAUI, 1GbE and 2.5GbE.
++	 */
++	u32 afe_en[MAX_XPCS_MODE];
++	u32 dfe_en[MAX_XPCS_MODE];
++	u32 cont_adapt0[MAX_XPCS_MODE];
++	u32 rx_attn_lvl[MAX_XPCS_MODE];
++	u32 rx_ctle_boost[MAX_XPCS_MODE];
++	u32 rx_ctle_pole[MAX_XPCS_MODE];
++	u32 rx_vga2_gain[MAX_XPCS_MODE];
++	u32 rx_vga1_gain[MAX_XPCS_MODE];
++	u32 tx_eq_main[MAX_XPCS_MODE];
++	u32 tx_eq_pre[MAX_XPCS_MODE];
++	u32 tx_eq_post[MAX_XPCS_MODE];
++	u32 tx_iboost_lvl[MAX_XPCS_MODE];
++	u32 tx_vboost_lvl[MAX_XPCS_MODE];
++	u32 tx_vboost_en[MAX_XPCS_MODE];
++	/* Phy Rx auto adapt */
++	bool no_phy_rx_auto_adapt;
++};
++
++struct xpcs_ops {
++	int (*ethtool_ksettings_get)(struct device *dev,
++				     struct ethtool_link_ksettings *cmd);
++	int (*ethtool_ksettings_set)(struct device *dev,
++				     const struct ethtool_link_ksettings *cmd);
++	int (*power_off)(struct device *dev);
++	int (*power_on)(struct device *dev);
++};
++
++struct xpcs_prv_data {
++	u32 id;
++	u32 num_resources;
++
++	/* XPCS registers for indirect accessing */
++	void __iomem *addr_base;
++
++	struct device *dev;
++	struct phy *phy;
++
++	struct xpcs_ops ops;
++
++	/* XPCS Interface Name */
++	const char *name;
++
++	int state;
++
++	/* XPCS Mode 10G, 1G, 2.5G */
++	u32 mode;
++
++	/* IRQ number */
++	u32 irq_num;
++
++	/* PCS Mode */
++	u32 pcs_mode;
++
++	u32 speed;
++	u32 duplex;
++
++	u32 mpllb;
++
++	/* ANEG mode
++	 * 0 - disable
++	 * 1 - CL37 enabled and configured in SGMII MAC Side
++	 * 2 - CL37 enabled and configured in SGMII PHY Side
++	 * 3 - CL37 enabled (BaseX mode)
++	 */
++	u32 cl37;
++
++	/* ANEG mode
++	 * 0 - disable
++	 * 1 - CL73 enable
++	 */
++	u32 cl73;
++
++	/* Power save mode 0 - Normal Mode, 1 - power save mode */
++	u8 power_save;
++
++	struct reset_control *xpcs_rst;
++
++	/* mac_idx where xpcs is connected */
++	u32 mac_idx;
++
++	/* XPCS Mode Switching */
++	struct xpcs_mode_cfg *mode_cfg;
++
++	/* Scheduled link poll workitem */
++	struct workqueue_struct *link_poll;
++	/* Delayable work to queue */
++	struct delayed_work link_change_work;
++	/* link cfg sequence */
++	u32 link_change_seq[MAX_XPCS_MODE];
++	/* Current state of the XPCS link mode */
++	u32 link_mode;
++	/* jiffies to wait before queueing */
++	unsigned int poll_interval;
++
++	/* Serdes configurable data */
++	void *serdes_cfg;
++
++	unsigned int link, old_link;
++};
++
++#define xpcs_r32(reg) readl(reg)
++#define xpcs_w32(val, reg) writel(val, reg)
++
++static inline u32 XPCS_RGRD(struct xpcs_prv_data *pdata, u32 reg)
++{
++	u32 reg_val;
++	u32 shift_addr;
++
++	void __iomem *addr_reg =
++		(void __iomem *)((u32)pdata->addr_base + (0xFF << 2));
++	void __iomem *data_reg =
++		(void __iomem *)((u32)pdata->addr_base | (reg & 0x000003FF));
++
++	shift_addr = (u32)(((reg >> 2) & 0x001FFF00) >> 8);
++
++	xpcs_w32(shift_addr, addr_reg);
++	reg_val = xpcs_r32(data_reg);
++
++	/* Dummy register read */
++	xpcs_w32(shift_addr, addr_reg);
++	reg_val = xpcs_r32(data_reg);
++
++	return reg_val;
++}
++
++static inline void XPCS_RGWR(struct xpcs_prv_data *pdata, u32 reg, u32 val)
++{
++	u32 shift_addr;
++	u32 reg_val;
++	void __iomem *addr_reg =
++		(void __iomem *)((u32)pdata->addr_base + (0xFF << 2));
++	void __iomem *data_reg =
++		(void __iomem *)((u32)pdata->addr_base | (reg & 0x000003FF));
++
++	shift_addr = (u32)(((reg >> 2) & 0x001FFF00) >> 8);
++
++	xpcs_w32(shift_addr, addr_reg);
++	xpcs_w32(val, data_reg);
++
++	/* Dummy register read */
++	xpcs_w32(shift_addr, addr_reg);
++	reg_val = xpcs_r32(data_reg);
++}
++
++#define GET_N_BITS(reg, pos, n) \
++	(((reg) >> (pos)) & ((0x1 << (n)) - 1))
++
++#define SET_N_BITS(reg, pos, n, val)                              \
++	do {                                                      \
++		(reg) &= ~(((0x1 << (n)) - 1) << (pos));          \
++		(reg) |= (((val) & ((0x1 << (n)) - 1)) << (pos)); \
++	} while (0)
++
++#define XPCS_GET_VAL(var, reg, field)   \
++	GET_N_BITS((var),               \
++		   reg##_##field##_POS, \
++		   reg##_##field##_WIDTH)
++
++#define XPCS_SET_VAL(var, reg, field, val) \
++	SET_N_BITS((var),                  \
++		   reg##_##field##_POS,    \
++		   reg##_##field##_WIDTH, (val))
++
++#define XPCS_RGRD_VAL(pdata, reg, field)  \
++	GET_N_BITS(XPCS_RGRD(pdata, reg), \
++		   reg##_##field##_POS,   \
++		   reg##_##field##_WIDTH)
++
++#define XPCS_RGWR_VAL(pdata, reg, field, _val)             \
++	do {                                               \
++		u32 reg_val = XPCS_RGRD(pdata, reg);       \
++		SET_N_BITS(reg_val,                        \
++			   reg##_##field##_POS,            \
++			   reg##_##field##_WIDTH, (_val)); \
++		XPCS_RGWR(pdata, reg, reg_val);            \
++	} while (0)
++
++void xpcs_disable_an(struct xpcs_prv_data *pdata);
++void xpcs_cl37_an(struct xpcs_prv_data *pdata);
++int xpcs_reinit(struct device *dev, u32 mode);
++int xpcs_sysfs_init(struct xpcs_prv_data *priv);
++
++static inline struct xpcs_ops *xpcs_pdev_ops(struct platform_device *pdev)
++{
++	struct xpcs_prv_data *pdata;
++
++	if (!pdev)
++		return ERR_PTR(-EINVAL);
++
++	pdata = platform_get_drvdata(pdev);
++	return &pdata->ops;
++}
++
++#endif
+--- /dev/null
++++ b/drivers/net/ethernet/lantiq/xpcs/xpcs.c
+@@ -0,0 +1,1885 @@
++/*
++ * Intel XPCS driver
++ *
++ * Copyright (C) 2018 Intel, Corp.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 2 of the License.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/slab.h>
++#include <linux/delay.h>
++#include <linux/err.h>
++#include <linux/of.h>
++#include <linux/phy/phy.h>
++#include <linux/reset.h>
++#include "xpcs.h"
++#include <linux/netdevice.h>
++
++#define MAX_BUSY_RETRY 2000
++#define XPCS_IRQ_NAME "xpcs_irq"
++#define XPCS_RES_NAME "xpcs_reg"
++#define XPCS_MOD_NAME "xpcs-name"
++#define XPCS_CL73 "xpcs-cl73"
++#define XPCS_CL37 "xpcs-cl37"
++#define XPCS_CONN_TYPE "xpcs-conn"
++#define XPCS_MODE_NAME "xpcs-mode"
++#define XPCS_RESET_NAME "xpcs_reset"
++#define POWER_SAVE_MODE "power-save"
++#define XPCS_MAC_IDX "mac_idx"
++#define XPCS_NO_PHY_RX_AUTO_ADAPT "xpcs-no-phy-rx-auto-adapt"
++#define XPCS_AFE_EN "xpcs-afe_en"
++#define XPCS_DFE_EN "xpcs-dfe_en"
++#define XPCS_ADAPT_EN "xpcs-cont_adapt_en"
++#define XPCS_RX_ATTN_LVL "xpcs-rx_attn_lvl"
++#define XPCS_CTLE_BOOTS "xpcs-rx_ctle_boost"
++#define XPCS_CTLE_POLE "xpcs-rx_ctle_pole"
++#define XPCS_VGA2_GAIN "xpcs-rx_vga2_gain"
++#define XPCS_VGA1_GAIN "xpcs-rx_vga1_gain"
++#define XPCS_TX_EQ_PRE "xpcs-tx_eq_pre"
++#define XPCS_TX_EQ_POST "xpcs-tx_eq_post"
++#define XPCS_TX_EQ_MAIN "xpcs-tx_eq_main"
++#define XPCS_TX_IBOOST_LVL "xpcs-tx_iboost_lvl"
++#define XPCS_TX_VBOOST_LVL "xpcs-tx_vboost_lvl"
++#define XPCS_TX_VBOOST_EN "xpcs-tx_vboost_en"
++#define LINK_POLL_TIME "link_poll_interval"
++#define LINK_MODE_CFG "xpcs_mode_cfg_seq"
++
++static void xpcs_cl73_an(struct xpcs_prv_data *pdata);
++static void xpcs_cl72_startup(struct xpcs_prv_data *pdata);
++static int xpcs_vs_reset(struct xpcs_prv_data *pdata);
++static int xpcs_oneg_xaui_mode(struct xpcs_prv_data *pdata);
++static int xpcs_teng_xaui_mode(struct xpcs_prv_data *pdata);
++static int xpcs_teng_kr_mode(struct xpcs_prv_data *pdata);
++static int xpcs_2p5g_sgmii_mode(struct xpcs_prv_data *pdata);
++static void xpcs_link_poll_work(struct work_struct *work);
++static int xpcs_synphy_reset_sts(struct xpcs_prv_data *pdata);
++
++static const u32 xpcs_serdes_afe_en[] = {
++	XPCS_TENG_KR_AFE_EN,
++	XPCS_TENG_XAUI_AFE_EN,
++	XPCS_ONEG_AFE_EN,
++	XPCS_TWOP5G_AFE_EN,
++};
++
++static const u32 xpcs_serdes_dfe_en[] = {
++	XPCS_TENG_KR_DFE_EN,
++	XPCS_TENG_XAUI_DFE_EN,
++	XPCS_ONEG_DFE_EN,
++	XPCS_TWOP5G_DFE_EN,
++};
++
++static const u32 xpcs_serdes_cont_adapt_0[] = {
++	XPCS_TENG_KR_CONT_ADAPT_0,
++	XPCS_TENG_XAUI_CONT_ADAPT_0,
++	XPCS_ONEG_CONT_ADAPT_0,
++	XPCS_TWOP5G_CONT_ADAPT_0,
++};
++
++static const u32 xpcs_serdes_rx_attn_ctrl[] = {
++	XPCS_TENG_KR_PMA_RX_ATTN_CTRL,
++	XPCS_TENG_XAUI_PMA_RX_ATTN_CTRL,
++	XPCS_ONEG_PMA_RX_ATTN_CTRL,
++	XPCS_TWOP5G_PMA_RX_ATTN_CTRL,
++};
++
++static const u32 xpcs_serdes_ctrl_boost_0[] = {
++	XPCS_TENG_KR_PMA_RX_CTLE_BOOST_0,
++	XPCS_TENG_XAUI_PMA_RX_CTLE_BOOST_0,
++	XPCS_ONEG_PMA_RX_CTLE_BOOST_0,
++	XPCS_TWOP5G_PMA_RX_CTLE_BOOST_0,
++};
++
++static const u32 xpcs_serdes_ctrl_pole_0[] = {
++	XPCS_TENG_KR_PMA_RX_EQ_CTRL0,
++	XPCS_TENG_XAUI_PMA_RX_EQ_CTRL0,
++	XPCS_TWOP5G_PMA_RX_EQ_CTRL0,
++	XPCS_ONEG_PMA_RX_EQ_CTRL0,
++};
++
++static const u32 xpcs_serdes_vga2_gain_0[] = {
++	XPCS_TENG_KR_PMA_RX_VGA2_GAIN_0,
++	XPCS_TENG_XAUI_PMA_RX_VGA2_GAIN_0,
++	XPCS_TWOP5G_PMA_RX_VGA2_GAIN_0,
++	XPCS_ONEG_PMA_RX_VGA2_GAIN_0,
++};
++
++static const u32 xpcs_serdes_vga1_gain_0[] = {
++	XPCS_TENG_KR_PMA_RX_VGA1_GAIN_0,
++	XPCS_TENG_XAUI_PMA_RX_VGA1_GAIN_0,
++	XPCS_TWOP5G_PMA_RX_VGA1_GAIN_0,
++	XPCS_ONEG_PMA_RX_VGA1_GAIN_0,
++};
++
++static const u32 xpcs_serdes_tx_eq_main[] = {
++	XPCS_TENG_KR_PMA_TX_EQ_MAIN,
++	XPCS_TENG_XAUI_PMA_TX_EQ_MAIN,
++	XPCS_TWOP5G_PMA_TX_EQ_MAIN,
++	XPCS_ONEG_PMA_TX_EQ_MAIN,
++};
++
++static const u32 xpcs_serdes_tx_eq_pre[] = {
++	XPCS_TENG_KR_PMA_TX_EQ_PRE,
++	XPCS_TENG_XAUI_PMA_TX_EQ_PRE,
++	XPCS_TWOP5G_PMA_TX_EQ_PRE,
++	XPCS_ONEG_PMA_TX_EQ_PRE,
++};
++
++static const u32 xpcs_serdes_tx_eq_post[] = {
++	XPCS_TENG_KR_PMA_TX_EQ_POST,
++	XPCS_TENG_XAUI_PMA_TX_EQ_POST,
++	XPCS_TWOP5G_PMA_TX_EQ_POST,
++	XPCS_ONEG_PMA_TX_EQ_POST,
++};
++
++static const u32 xpcs_serdes_tx_iboost_lvl[] = {
++	XPCS_TENG_KR_PMA_TX_EQ_IBOOST_LVL,
++	XPCS_TENG_XAUI_PMA_TX_EQ_IBOOST_LVL,
++	XPCS_TWOP5G_PMA_TX_EQ_IBOOST_LVL,
++	XPCS_ONEG_PMA_TX_EQ_IBOOST_LVL,
++};
++
++static const u32 xpcs_serdes_tx_vboost_lvl[] = {
++	XPCS_TENG_KR_PMA_TX_EQ_VBOOST_LVL,
++	XPCS_TENG_XAUI_PMA_TX_EQ_VBOOST_LVL,
++	XPCS_TWOP5G_PMA_TX_EQ_VBOOST_LVL,
++	XPCS_ONEG_PMA_TX_EQ_VBOOST_LVL,
++};
++
++static const u32 xpcs_serdes_vboost_en[] = {
++	XPCS_TENG_KR_PMA_TX_EQ_VBOOST_EN,
++	XPCS_TENG_XAUI_PMA_TX_EQ_VBOOST_EN,
++	XPCS_TWOP5G_PMA_TX_EQ_VBOOST_EN,
++	XPCS_ONEG_PMA_TX_EQ_VBOOST_EN,
++};
++
++struct xpcs_mode_cfg mode_cfg[MAX_XPCS_MODE] = {
++	{
++		.id = TENG_KR_MODE,
++		.pma_type = PMA_TYPE_10G_BASE_KR,
++		.pcs_type = PCS_TYPE_10G_BASE_R,
++		.lane = LANE_1,
++		.mplla_mult = 0x21,
++		.mplla_bw = 0x7B,
++		.vco_ld_val[0] = 0x549,
++		.vco_ref_ld[0] = 0x29,
++		.tx_rate[0] = 0,
++		.rx_rate[0] = 0,
++		.tx_width[0] = 2, /* 2'b10 - 16 bit */
++		.rx_width[0] = 2, /* 2'b10 - 16 bit */
++		.mplla_div165_clk_en = 1,
++		.mplla_div10_clk_en = 0,
++		.mplla_div8_clk_en = 1,
++		.tx_eq_ovrride = 1,
++		.ref_clk_ctrl = 0x171,
++		.los_thr = 4,
++		.rx_vref_ctrl = 0,
++		.tx_iboost[0] = 0xF,
++		.set_mode = xpcs_teng_kr_mode,
++	},
++	{
++		.id = TENG_XAUI_MODE,
++		.pma_type = PMA_TYPE_10G_BASE_KR,
++		.pcs_type = PCS_TYPE_10G_BASE_X,
++		.lane = LANE_1,
++		.mplla_mult = 0x28,
++		.mplla_bw = 0x56,
++		.mpllb_mult = 0x28,
++		.mpllb_bw = 0x56,
++		.vco_ld_val[0] = 0x0550,
++		.vco_ref_ld[0] = 0x22,
++		.afe_en_31 = 0,
++		.dfe_en_31 = 0,
++		.tx_rate[0] = 2, /* 2'b10 */
++		.rx_rate[0] = 2, /* 2'b10 */
++		.tx_width[0] = 1,
++		.rx_width[0] = 1,
++		.mplla_div165_clk_en = 0,
++		.mplla_div10_clk_en = 0,
++		.mplla_div8_clk_en = 0,
++		.mpllb_div_clk_en = 0,
++		.mpllb_div10_clk_en = 1,
++		.mpllb_div8_clk_en = 0,
++		.tx_eq_ovrride = 1,
++		.ref_clk_ctrl = 0x171,
++		.los_thr = 1,
++		.rx_vref_ctrl = 0xF, /* Setting BIT12:8 = 5'd15 */
++		.tx_iboost[0] = 0xF,
++		.set_mode = xpcs_teng_xaui_mode,
++	},
++	{
++		.id = ONEG_XAUI_MODE,
++		.pma_type = PMA_TYPE_1G_BASE_KX,
++		.pcs_type = PCS_TYPE_10G_BASE_X,
++		.lane = LANE_1,
++		.mplla_mult = 0x20,
++		.mplla_bw = 0x6E,
++		.vco_ld_val[0] = 0x0540,
++		.vco_ref_ld[0] = 0x002a,
++		.tx_rate[0] = 3,
++		.rx_rate[0] = 3,
++		.tx_width[0] = 1, /* 2'b01 - 10 bit */
++		.rx_width[0] = 1, /* 2'b01 - 10 bit */
++		.mplla_div165_clk_en = 0,
++		.mplla_div10_clk_en = 1,
++		.mplla_div8_clk_en = 0,
++		.tx_eq_ovrride = 1,
++		.ref_clk_ctrl = 0x1F1,
++		.los_thr = 4,
++		.rx_vref_ctrl = 0xF, /* Setting BIT12:8 = 5'd15 */
++		.tx_iboost[0] = 0xF,
++		.set_mode = xpcs_oneg_xaui_mode,
++	},
++	{
++		.id = TWOP5G_SGMII_MODE,
++		.pma_type = PMA_TYPE_1G_BASE_KX,
++		.pcs_type = PCS_TYPE_10G_BASE_X,
++		.lane = LANE_1,
++		.mplla_mult = 0x28,
++		.mplla_bw = 0x56,
++		.mpllb_mult = 0x28,
++		.mpllb_bw = 0x56,
++		.vco_ld_val[0] = 0x550,
++		.vco_ref_ld[0] = 0x22,
++		.vco_ld_val[1] = 0x550,
++		.afe_en_31 = 0,
++		.dfe_en_31 = 0,
++		.cont_adapt31 = 0,
++		.tx_rate[0] = 2, /* 3'b010 : baud/4 */
++		.rx_rate[0] = 2, /* 2'b10 : baud/4 */
++		.tx_width[0] = 1, /* 2'b01: 10-bit; 2'b11: 20-bit */
++		.rx_width[0] = 1, /* 2'b01: 10-bit; 2'b11: 20-bit */
++		.mplla_div165_clk_en = 0,
++		.mplla_div10_clk_en = 1,
++		.mplla_div8_clk_en = 0,
++		.mplla_div_clk_en = 0,
++		.mpllb_div_clk_en = 0,
++		.mpllb_div10_clk_en = 1,
++		.mpllb_div8_clk_en = 0,
++		.rx_div165_clk_en = 0,
++		.tx_eq_ovrride = 1,
++		.ref_clk_ctrl = 0x1F1,
++		.los_thr = 1,
++		.rx_vref_ctrl = 0xF, /* Setting BIT12:8 = 5'd15 */
++		.tx_iboost[0] = 0xF,
++		.set_mode = xpcs_2p5g_sgmii_mode,
++	},
++};
++
++static const char *mode_to_speed(u32 mode)
++{
++	switch (mode) {
++	case ONEG_XAUI_MODE:
++		return "1Gbps";
++	case TWOP5G_SGMII_MODE:
++		return "2.5Gbps";
++	case TENG_KR_MODE:
++	case TENG_XAUI_MODE:
++		return "10Gbps";
++	default:
++		return "Unknown";
++	}
++}
++
++static void xpcs_print_status(struct xpcs_prv_data *pdata)
++{
++	if (pdata->link)
++		dev_dbg(pdata->dev, "Link is Up - %s/%s\n",
++			mode_to_speed(pdata->mode),
++			pdata->duplex == DUPLEX_FULL ? "Full" : "Half");
++	else
++		dev_dbg(pdata->dev, "Link is Down\n");
++}
++
++static int xpcs_rxtx_stable(struct xpcs_prv_data *pdata)
++{
++	int i = 0;
++	u32 pseq_state = 0;
++
++	do {
++		pseq_state = XPCS_RGRD_VAL(pdata, PCS_DIG_STS, PSEQ_STATE);
++
++		if (pseq_state == 4) {
++			if (pdata->mode == TENG_KR_MODE)
++				pr_debug("%s: Tx/Rx stable (Power_Good State) Speed: 10G\n",
++					 pdata->name);
++			else if (pdata->mode == ONEG_XAUI_MODE)
++				pr_debug("%s: Tx/Rx stable (Power_Good State) Speed: 1G\n",
++					 pdata->name);
++			else if (pdata->mode == TWOP5G_SGMII_MODE)
++				pr_debug("%s: Tx/Rx stable (Power_Good State) Speed: 2.5G\n",
++					 pdata->name);
++
++			break;
++		}
++
++		usleep_range(10, 20);
++	} while (i++ < MAX_BUSY_RETRY);
++
++	if (i >= MAX_BUSY_RETRY) {
++		dev_info(pdata->dev, "%s: TX/RX Stable TIMEOUT\n",
++			 pdata->name);
++		return -1;
++	}
++
++	return XPCS_SUCCESS;
++}
++
++static int xpcs_byp_pwrupseq(struct xpcs_prv_data *pdata)
++{
++	int ret = XPCS_SUCCESS;
++
++	XPCS_RGWR_VAL(pdata, PCS_DIG_CTRL1, BYP_PWRUP, 1);
++
++	ret = xpcs_vs_reset(pdata);
++
++	ret = xpcs_rxtx_stable(pdata);
++
++	return ret;
++}
++
++static int xpcs_enable_pwrupseq(struct xpcs_prv_data *pdata)
++{
++	int ret = XPCS_SUCCESS;
++
++	XPCS_RGWR_VAL(pdata, PCS_DIG_CTRL1, BYP_PWRUP, 0);
++
++	ret = xpcs_vs_reset(pdata);
++
++	/* This Synopsys PHY reset is selfcleared when PSEQ_STATE
++	 * is equal to 3'b100, that is, Tx/Rx clocks are stable and in
++	 * Power_Good state.
++	 */
++	if (xpcs_synphy_reset_sts(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	return ret;
++}
++
++/* 10G Mode */
++static int xpcs_teng_mode(struct xpcs_prv_data *pdata)
++{
++	u32 pma_ctrl = XPCS_RGRD(pdata, PMA_CTRL1);
++	u32 pcs_ctrl = XPCS_RGRD(pdata, PCS_CTRL1);
++
++	if (pdata->pcs_mode == BACKPL_ETH_PCS) {
++		XPCS_SET_VAL(pma_ctrl, PMA_CTRL1, SS13, 1);
++		XPCS_RGWR(pdata, PMA_CTRL1, pma_ctrl);
++	} else {
++		XPCS_SET_VAL(pcs_ctrl, PCS_CTRL1, SS13, 1);
++		XPCS_RGWR(pdata, PCS_CTRL1, pcs_ctrl);
++	}
++
++	return XPCS_SUCCESS;
++}
++
++/* 1G Mode */
++static int xpcs_oneg_mode(struct xpcs_prv_data *pdata)
++{
++	u32 pma_ctrl = XPCS_RGRD(pdata, PMA_CTRL1);
++	u32 pcs_ctrl = XPCS_RGRD(pdata, PCS_CTRL1);
++
++	if (pdata->pcs_mode == BACKPL_ETH_PCS) {
++		XPCS_SET_VAL(pma_ctrl, PMA_CTRL1, SS13, 0);
++		XPCS_RGWR(pdata, PMA_CTRL1, pma_ctrl);
++	} else {
++		XPCS_SET_VAL(pcs_ctrl, PCS_CTRL1, SS13, 0);
++		XPCS_RGWR(pdata, PCS_CTRL1, pcs_ctrl);
++	}
++
++	return XPCS_SUCCESS;
++}
++
++/* 2.5G Mode */
++static int xpcs_2p5g_mode(struct xpcs_prv_data *pdata)
++{
++	u32 pma_ctrl = XPCS_RGRD(pdata, PMA_CTRL1);
++	u32 pcs_ctrl = XPCS_RGRD(pdata, PCS_CTRL1);
++
++	if (pdata->pcs_mode == BACKPL_ETH_PCS) {
++		XPCS_SET_VAL(pma_ctrl, PMA_CTRL1, SS13, 0);
++		XPCS_RGWR(pdata, PMA_CTRL1, pma_ctrl);
++		XPCS_SET_VAL(pcs_ctrl, PCS_CTRL1, SS13, 0);
++		XPCS_RGWR(pdata, PCS_CTRL1, pcs_ctrl);
++	}
++
++	return XPCS_SUCCESS;
++}
++
++/* XPCS Vendor Specific Soft Reset
++ * When the host sets this bit, the CSR block triggers the software reset
++ * process in which all internal blocks are reset, except the Management
++ * Interface block and CSR block.
++ * When this bit is set, it also resets the PHY.
++ * This bit is self cleared
++ */
++static int xpcs_vs_reset(struct xpcs_prv_data *pdata)
++{
++	u32 reset = 0;
++	u32 idx = 0;
++
++	XPCS_RGWR_VAL(pdata, PCS_DIG_CTRL1, VR_RST, 1);
++
++	do {
++		reset = XPCS_RGRD_VAL(pdata, PCS_DIG_CTRL1, VR_RST);
++
++		if (reset == 0)
++			break;
++
++		idx++;
++
++		/* To put a small delay and make sure previous operations
++		 * are complete
++		 */
++		usleep_range(100, 200);
++	} while (idx <= MAX_BUSY_RETRY);
++
++	if (idx > MAX_BUSY_RETRY) {
++		dev_info(pdata->dev,
++			 "%s: XPCS Vendor Specific Soft Reset %d times\n",
++			 pdata->name, MAX_BUSY_RETRY);
++		return XPCS_FAILURE;
++	}
++
++	return XPCS_SUCCESS;
++}
++
++static int xpcs_synphy_reset_sts(struct xpcs_prv_data *pdata)
++{
++	u32 reset = 0;
++	u32 idx = 0;
++
++	/* Make sure synopys phy is out of reset */
++	do {
++		reset = XPCS_RGRD_VAL(pdata, PCS_CTRL1, RST);
++
++		if (reset == 0)
++			break;
++
++		idx++;
++
++		/* To put a small delay and make sure previous operations
++		 * are complete
++		 */
++		usleep_range(10, 20);
++	} while (idx <= MAX_BUSY_RETRY);
++
++	if (idx > MAX_BUSY_RETRY) {
++		dev_info(pdata->dev,
++			 "%s: Synopsys Phy reset check reached %d times\n",
++			 pdata->name, MAX_BUSY_RETRY);
++		return XPCS_FAILURE;
++	}
++
++	return XPCS_SUCCESS;
++}
++
++static void xpcs_cfg_table(struct xpcs_prv_data *pdata)
++{
++	struct xpcs_serdes_cfg *serdes_cfg = pdata->serdes_cfg;
++	u32 mplla_ctrl2 = 0;
++	u32 tx_eq0, tx_eq1;
++	u32 val = 0, i = 0;
++
++	if (pdata->mpllb) {
++		XPCS_RGWR_VAL(pdata, PMA_MPLLB_C0, MPLLB_MULTIPLIER,
++			      pdata->mode_cfg->mpllb_mult);
++
++		XPCS_RGWR_VAL(pdata, PMA_MPLLB_C3, MPLLB_BANDWIDTH,
++			      pdata->mode_cfg->mpllb_bw);
++	} else {
++		XPCS_RGWR_VAL(pdata, PMA_MPLLA_C0, MPLLA_MULTIPLIER,
++			      pdata->mode_cfg->mplla_mult);
++
++		XPCS_RGWR_VAL(pdata, PMA_MPLLA_C3, MPLLA_BANDWIDTH,
++			      pdata->mode_cfg->mplla_bw);
++	}
++
++	/* In Power save mode below setting will save 10mW of Power */
++	if (pdata->power_save) {
++		for (i = 0; i < LANE_MAX - 1; i++)
++			pdata->mode_cfg->tx_iboost[i] = 0xB;
++	}
++
++	switch (pdata->mode_cfg->lane) {
++	case LANE_4:
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_LD3, VCO_LD_VAL_3,
++			      pdata->mode_cfg->vco_ld_val[3]);
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_REF1, VCO_REF_LD_3,
++			      pdata->mode_cfg->vco_ref_ld[3]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_RATE_CTRL, TX_RATE_3,
++			      pdata->mode_cfg->tx_rate[3]);
++		XPCS_RGWR_VAL(pdata, PMA_RX_RATE_CTRL, RX_RATE_3,
++			      pdata->mode_cfg->rx_rate[3]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_GENCTRL2, TX_WIDTH_3,
++			      pdata->mode_cfg->tx_width[3]);
++		XPCS_RGWR_VAL(pdata, PMA_RX_GENCTRL2, RX_WIDTH_3,
++			      pdata->mode_cfg->rx_width[3]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_BOOST_CTRL, TX3_IBOOST,
++			      pdata->mode_cfg->tx_iboost[3]);
++		fallthrough;
++	case LANE_3:
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_LD2, VCO_LD_VAL_2,
++			      pdata->mode_cfg->vco_ld_val[2]);
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_REF1, VCO_REF_LD_2,
++			      pdata->mode_cfg->vco_ref_ld[2]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_RATE_CTRL, TX_RATE_2,
++			      pdata->mode_cfg->tx_rate[2]);
++		XPCS_RGWR_VAL(pdata, PMA_RX_RATE_CTRL, RX_RATE_2,
++			      pdata->mode_cfg->rx_rate[2]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_GENCTRL2, TX_WIDTH_2,
++			      pdata->mode_cfg->tx_width[2]);
++		XPCS_RGWR_VAL(pdata, PMA_RX_GENCTRL2, RX_WIDTH_2,
++			      pdata->mode_cfg->rx_width[2]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_BOOST_CTRL, TX2_IBOOST,
++			      pdata->mode_cfg->tx_iboost[2]);
++		fallthrough;
++	case LANE_2:
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_LD1, VCO_LD_VAL_1,
++			      pdata->mode_cfg->vco_ld_val[1]);
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_REF0, VCO_REF_LD_1,
++			      pdata->mode_cfg->vco_ref_ld[1]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_RATE_CTRL, TX_RATE_1,
++			      pdata->mode_cfg->tx_rate[1]);
++		XPCS_RGWR_VAL(pdata, PMA_RX_RATE_CTRL, RX_RATE_1,
++			      pdata->mode_cfg->rx_rate[1]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_GENCTRL2, TX_WIDTH_1,
++			      pdata->mode_cfg->tx_width[1]);
++		XPCS_RGWR_VAL(pdata, PMA_RX_GENCTRL2, RX_WIDTH_1,
++			      pdata->mode_cfg->rx_width[1]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_BOOST_CTRL, TX1_IBOOST,
++			      pdata->mode_cfg->tx_iboost[1]);
++		fallthrough;
++	case LANE_1:
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_LD0, VCO_LD_VAL_0,
++			      pdata->mode_cfg->vco_ld_val[0]);
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_REF0, VCO_REF_LD_0,
++			      pdata->mode_cfg->vco_ref_ld[0]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_RATE_CTRL, TX_RATE_0,
++			      pdata->mode_cfg->tx_rate[0]);
++		XPCS_RGWR_VAL(pdata, PMA_RX_RATE_CTRL, RX_RATE_0,
++			      pdata->mode_cfg->rx_rate[0]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_GENCTRL2, TX_WIDTH_0,
++			      pdata->mode_cfg->tx_width[0]);
++		XPCS_RGWR_VAL(pdata, PMA_RX_GENCTRL2, RX_WIDTH_0,
++			      pdata->mode_cfg->rx_width[0]);
++		XPCS_RGWR_VAL(pdata, PMA_TX_BOOST_CTRL, TX0_IBOOST,
++			      serdes_cfg->tx_iboost_lvl[pdata->mode]);
++
++		break;
++
++	default:
++		break;
++	}
++
++	val = XPCS_RGRD(pdata, PMA_AFE_DFE_EN_CTRL);
++
++	XPCS_SET_VAL(val, PMA_AFE_DFE_EN_CTRL, AFE_EN_0,
++		     serdes_cfg->afe_en[pdata->mode]);
++	XPCS_SET_VAL(val, PMA_AFE_DFE_EN_CTRL, AFE_EN_3_1,
++		     pdata->mode_cfg->afe_en_31);
++	XPCS_SET_VAL(val, PMA_AFE_DFE_EN_CTRL, DFE_EN_0,
++		     serdes_cfg->dfe_en[pdata->mode]);
++	XPCS_SET_VAL(val, PMA_AFE_DFE_EN_CTRL, DFE_EN_3_1,
++		     pdata->mode_cfg->dfe_en_31);
++
++	XPCS_RGWR(pdata, PMA_AFE_DFE_EN_CTRL, val);
++
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL4, CONT_ADAPT_0,
++		      serdes_cfg->cont_adapt0[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL4, CONT_ADAPT_3_1,
++		      pdata->mode_cfg->cont_adapt31);
++
++	if (pdata->mpllb) {
++		mplla_ctrl2 = XPCS_RGRD(pdata, PMA_MPLLB_C2);
++
++		XPCS_SET_VAL(mplla_ctrl2, PMA_MPLLB_C2, MPLLB_DIV_CLK_EN,
++			     pdata->mode_cfg->mpllb_div_clk_en);
++		XPCS_SET_VAL(mplla_ctrl2, PMA_MPLLB_C2, MPLLB_DIV10_CLK_EN,
++			     pdata->mode_cfg->mpllb_div10_clk_en);
++		XPCS_SET_VAL(mplla_ctrl2, PMA_MPLLB_C2, MPLLB_DIV8_CLK_EN,
++			     pdata->mode_cfg->mpllb_div8_clk_en);
++
++		XPCS_RGWR(pdata, PMA_MPLLB_C2, mplla_ctrl2);
++
++		XPCS_RGWR_VAL(pdata, PMA_VCO_CAL_LD1, VCO_LD_VAL_1,
++			      pdata->mode_cfg->vco_ld_val[1]);
++	} else {
++		mplla_ctrl2 = XPCS_RGRD(pdata, PMA_MPLLA_C2);
++
++		XPCS_SET_VAL(mplla_ctrl2, PMA_MPLLA_C2, MPLLA_DIV16P5_CLK_EN,
++			     pdata->mode_cfg->mplla_div165_clk_en);
++		XPCS_SET_VAL(mplla_ctrl2, PMA_MPLLA_C2, MPLLA_DIV10_CLK_EN,
++			     pdata->mode_cfg->mplla_div10_clk_en);
++		XPCS_SET_VAL(mplla_ctrl2, PMA_MPLLA_C2, MPLLA_DIV8_CLK_EN,
++			     pdata->mode_cfg->mplla_div8_clk_en);
++		XPCS_SET_VAL(mplla_ctrl2, PMA_MPLLA_C2, MPLLA_DIV_CLK_EN,
++			     pdata->mode_cfg->mplla_div_clk_en);
++
++		XPCS_RGWR(pdata, PMA_MPLLA_C2, mplla_ctrl2);
++	}
++
++	tx_eq0 = XPCS_RGRD(pdata, PMA_TX_EQ_C0);
++
++	XPCS_SET_VAL(tx_eq0, PMA_TX_EQ_C0, TX_EQ_MAIN,
++		     serdes_cfg->tx_eq_main[pdata->mode]);
++	XPCS_SET_VAL(tx_eq0, PMA_TX_EQ_C0, TX_EQ_PRE,
++		     serdes_cfg->tx_eq_pre[pdata->mode]);
++
++	XPCS_RGWR(pdata, PMA_TX_EQ_C0, tx_eq0);
++
++	tx_eq1 = XPCS_RGRD(pdata, PMA_TX_EQ_C1);
++
++	XPCS_SET_VAL(tx_eq1, PMA_TX_EQ_C1, TX_EQ_POST,
++		     serdes_cfg->tx_eq_post[pdata->mode]);
++	XPCS_SET_VAL(tx_eq1, PMA_TX_EQ_C1, TX_EQ_OVR_RIDE,
++		     pdata->mode_cfg->tx_eq_ovrride);
++
++	XPCS_RGWR(pdata, PMA_TX_EQ_C1, tx_eq1);
++
++	/* Tx Voltage Boost Maximum level,
++	 * maximum achievable Tx swing in the PHY
++	 */
++	XPCS_RGWR_VAL(pdata, PMA_TX_GENCTRL1, VBOOST_EN_0, 1);
++
++	XPCS_RGWR_VAL(pdata, PMA_TX_GENCTRL1, VBOOST_LVL,
++		      serdes_cfg->tx_vboost_lvl[pdata->mode]);
++}
++
++/* Switch to 10G XAUI Mode in 12G gen5 PHY */
++static int xpcs_teng_xaui_mode(struct xpcs_prv_data *pdata)
++{
++	struct xpcs_serdes_cfg *serdes_cfg = pdata->serdes_cfg;
++
++	pdata->mpllb = 0;
++
++	if (xpcs_byp_pwrupseq(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	/* Use internal clock */
++	XPCS_RGWR_VAL(pdata, PMA_REF_CLK_CTRL, REF_USE_PAD, 0);
++
++	/* Setting SS13 bit PMA side */
++	xpcs_teng_mode(pdata);
++
++	XPCS_RGWR_VAL(pdata, PCS_XAUI_CTRL, XAUI_MODE, 0);
++
++	XPCS_RGWR_VAL(pdata, PCS_CTRL2, PCS_TYPE_SEL,
++		      pdata->mode_cfg->pcs_type);
++
++	/* Setting SS13 bit of PCS side */
++	XPCS_RGWR_VAL(pdata, PCS_CTRL1, SS13, 1);
++
++	/* Select MPLLB for XAUI/10GBASE-KX4
++	 * When this bit is set, PHY selects MPLLB to generate
++	 * Tx analog clocks on lane 0
++	 */
++	XPCS_RGWR_VAL(pdata, PMA_MPLL_CMN_CTRL, MPLLB_SEL_3_1, 0);
++	XPCS_RGWR_VAL(pdata, PMA_MPLL_CMN_CTRL, MPLLB_SEL_0, 0);
++
++	xpcs_cfg_table(pdata);
++
++	/* PHY LOS threshold register */
++	XPCS_RGWR(pdata, PMA_RX_GENCTRL3, pdata->mode_cfg->los_thr);
++
++	/* PHY RX attenuation */
++	XPCS_RGWR(pdata, PMA_RX_ATTN_CTRL,
++		  serdes_cfg->rx_attn_lvl[pdata->mode]);
++
++	/* PHY ctle_pole and boost and gain register */
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, CTLE_BOOST_0,
++		      serdes_cfg->rx_ctle_boost[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, CTLE_POLE_0,
++		      serdes_cfg->rx_ctle_pole[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, VGA2_GAIN_0,
++		      serdes_cfg->rx_vga2_gain[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, VGA1_GAIN_0,
++		      serdes_cfg->rx_vga1_gain[pdata->mode]);
++
++	/* Rx Biasing Current Control for Rx analog front end */
++	XPCS_RGWR_VAL(pdata, PMA_MISC_C0, RX_VREF_CTRL,
++		      pdata->mode_cfg->rx_vref_ctrl);
++
++	/* Link Up and Down, No Configuration reset */
++	if (xpcs_vs_reset(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	if (pdata->cl73 == CONN_TYPE_ANEG_DIS) {
++		xpcs_disable_an(pdata);
++	} else {
++		xpcs_cl73_an(pdata);
++	}
++
++	return XPCS_SUCCESS;
++}
++
++/* Switch to 10G KR Mode in 12G gen5 PHY */
++static int xpcs_teng_kr_mode(struct xpcs_prv_data *pdata)
++{
++	struct xpcs_serdes_cfg *serdes_cfg = pdata->serdes_cfg;
++
++	pdata->mpllb = 0;
++
++	if (xpcs_byp_pwrupseq(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	/* Use internal clock */
++	XPCS_RGWR_VAL(pdata, PMA_REF_CLK_CTRL, REF_USE_PAD, 0);
++
++	/* Setting SS13 bit PMA side */
++	xpcs_teng_mode(pdata);
++
++	if (xpcs_enable_pwrupseq(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	XPCS_RGWR_VAL(pdata, PCS_CTRL2, PCS_TYPE_SEL,
++		      pdata->mode_cfg->pcs_type);
++
++	/* 10GBASE-KR PMA or PMD type */
++	XPCS_RGWR_VAL(pdata, PMA_CTRL2, PMA_TYPE,
++		      pdata->mode_cfg->pma_type);
++
++	xpcs_cfg_table(pdata);
++
++	/* PHY LOS threshold register */
++	XPCS_RGWR(pdata, PMA_RX_GENCTRL3, pdata->mode_cfg->los_thr);
++
++	/* PHY RX attenuation level register */
++	XPCS_RGWR(pdata, PMA_RX_ATTN_CTRL,
++		  serdes_cfg->rx_attn_lvl[pdata->mode]);
++
++	/* PHY ctle_pole and boost and gain register */
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, CTLE_BOOST_0,
++		      serdes_cfg->rx_ctle_boost[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, CTLE_POLE_0,
++		      serdes_cfg->rx_ctle_pole[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, VGA2_GAIN_0,
++		      serdes_cfg->rx_vga2_gain[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, VGA1_GAIN_0,
++		      serdes_cfg->rx_vga1_gain[pdata->mode]);
++
++	XPCS_RGWR(pdata, PMA_REF_CLK_CTRL, pdata->mode_cfg->ref_clk_ctrl);
++
++	/* Link Up and Down, No Configuration reset */
++	if (xpcs_vs_reset(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	/* If connected to SFP module CL73 Auto-negotiation need to be
++	 * disabled
++	 */
++	if (pdata->cl73 == CONN_TYPE_ANEG_DIS) {
++		xpcs_disable_an(pdata);
++	} else {
++		xpcs_cl73_an(pdata);
++	}
++
++	return XPCS_SUCCESS;
++}
++
++/*
++ * Speed     mode  SS6 SS13
++ * 1000 Mbps SGMII 1   0
++ * 100 Mbps  SGMII 0   1
++ * 10 Mbps   SGMII 0   0
++ */
++/* 1G XAUI Mode */
++static int xpcs_oneg_xaui_mode(struct xpcs_prv_data *pdata)
++{
++	struct xpcs_serdes_cfg *serdes_cfg = pdata->serdes_cfg;
++	u32 spd;
++
++	pdata->mpllb = 0;
++
++	if (xpcs_byp_pwrupseq(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	/* Use internal clock */
++	XPCS_RGWR_VAL(pdata, PMA_REF_CLK_CTRL, REF_USE_PAD, 0);
++
++	xpcs_oneg_mode(pdata);
++
++	if (xpcs_enable_pwrupseq(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	/* Set to XAUI mode */
++	XPCS_RGWR_VAL(pdata, PCS_XAUI_CTRL, XAUI_MODE, 0);
++
++	/* When this field is written with 2'b00, the KR
++	 * speed mode is selected. When this field is written with a value other
++	 * than 2'b00, the KR speed mode is de-selected and non-KR speed
++	 * mode (KX4 or KX) is selected
++	 */
++	XPCS_RGWR_VAL(pdata, PCS_CTRL2, PCS_TYPE_SEL,
++		      pdata->mode_cfg->pcs_type);
++
++	/* PMA_TYPE_1G_BASE_KX */
++	XPCS_RGWR_VAL(pdata, PMA_CTRL2, PMA_TYPE,
++		      pdata->mode_cfg->pma_type);
++
++	/* Ensure 2.5G mode is disabled */
++	XPCS_RGWR_VAL(pdata, VR_MII_DIG_CTRL1, EN_2_5G_MODE, 0);
++
++	/* Full duplex by default */
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, DUPLEX_MODE, 1);
++
++	/* 1Gbps SGMII Mode or speed for Non-ANEG mode */
++	/* 0 - 10M, 1 - 100M, 2 - 1G */
++	spd = 2;
++	if (pdata->cl37 == CONN_TYPE_ANEG_DIS) {
++		if (pdata->speed == SPEED_10)
++			spd = 0;
++		else if (pdata->speed == SPEED_100)
++			spd = 1;
++	}
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS13, spd & BIT(0));
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS6, (spd >> 1) & BIT(0));
++
++	xpcs_cfg_table(pdata);
++
++	/* PHY LOS threshold register */
++	XPCS_RGWR(pdata, PMA_RX_GENCTRL3, pdata->mode_cfg->los_thr);
++
++	/* PHY RX attenuation level register */
++	XPCS_RGWR(pdata, PMA_RX_ATTN_CTRL,
++		  serdes_cfg->rx_attn_lvl[pdata->mode]);
++
++	/* PHY ctle_pole and boost and gain register */
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, CTLE_BOOST_0,
++		      serdes_cfg->rx_ctle_boost[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, CTLE_POLE_0,
++		      serdes_cfg->rx_ctle_pole[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, VGA2_GAIN_0,
++		      serdes_cfg->rx_vga2_gain[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, VGA1_GAIN_0,
++		      serdes_cfg->rx_vga1_gain[pdata->mode]);
++
++	/* Rx Biasing Current Control for Rx analog front end */
++	XPCS_RGWR_VAL(pdata, PMA_MISC_C0, RX_VREF_CTRL,
++		      pdata->mode_cfg->rx_vref_ctrl);
++
++	XPCS_RGWR(pdata, PMA_REF_CLK_CTRL, pdata->mode_cfg->ref_clk_ctrl);
++
++	/* Link Up and Down, No Configuration reset */
++	if (xpcs_vs_reset(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	if (pdata->cl37 == CONN_TYPE_ANEG_DIS) {
++		xpcs_disable_an(pdata);
++	} else {
++		/* Enable Clause 37 Auto-negotiation */
++		xpcs_cl37_an(pdata);
++	}
++
++	return XPCS_SUCCESS;
++}
++
++/* 2.5G SGMII Mode */
++static int xpcs_2p5g_sgmii_mode(struct xpcs_prv_data *pdata)
++{
++	struct xpcs_serdes_cfg *serdes_cfg = pdata->serdes_cfg;
++
++	if (!strcmp(pdata->name, "wan_xpcs"))
++		pdata->mpllb = 0;
++	else
++		pdata->mpllb = 1;
++
++	if (xpcs_byp_pwrupseq(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	/* Use internal clock */
++	XPCS_RGWR_VAL(pdata, PMA_REF_CLK_CTRL, REF_USE_PAD, 0);
++
++	xpcs_2p5g_mode(pdata);
++
++	if (xpcs_enable_pwrupseq(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	/* XAUI Mode to 0 to disable RXAUI Mode */
++	XPCS_RGWR_VAL(pdata, PCS_XAUI_CTRL, XAUI_MODE, 0);
++
++	/* Set PCS_Type=1 to disable KR Mode */
++	XPCS_RGWR_VAL(pdata, PCS_CTRL2, PCS_TYPE_SEL,
++		      pdata->mode_cfg->pcs_type);
++
++	/* Set 1GBASE-KX PCS Type */
++	XPCS_RGWR_VAL(pdata, PMA_CTRL2, PMA_TYPE,
++		      pdata->mode_cfg->pma_type);
++
++	/* 2.5G GMII Mode operation for 1000BaseX PCS Configuration */
++	XPCS_RGWR_VAL(pdata, VR_MII_DIG_CTRL1, EN_2_5G_MODE, 1);
++
++	/* Full duplex by default */
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, DUPLEX_MODE, 1);
++
++	/* SGMII Mode */
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS13, 0);
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS6, 1);
++
++	if (pdata->mpllb) {
++		/* Select MPLLB for XAUI/10GBASE-KX4 */
++		XPCS_RGWR_VAL(pdata, PMA_MPLL_CMN_CTRL, MPLLB_SEL_3_1, 0);
++		XPCS_RGWR_VAL(pdata, PMA_MPLL_CMN_CTRL, MPLLB_SEL_0, 1);
++	} else {
++		/* De-Select MPLLB for XAUI/10GBASE-KX4 */
++		XPCS_RGWR_VAL(pdata, PMA_MPLL_CMN_CTRL, MPLLB_SEL_3_1, 0);
++		XPCS_RGWR_VAL(pdata, PMA_MPLL_CMN_CTRL, MPLLB_SEL_0, 0);
++	}
++
++	xpcs_cfg_table(pdata);
++
++	/* Receiver Divide by 16.5 output clock on lane 0 */
++	XPCS_RGWR_VAL(pdata, PMA_RX_GENCTRL1, RX_DIV16P5_CLK_EN,
++		      pdata->mode_cfg->rx_div165_clk_en);
++
++	/* PHY LOS threshold register */
++	XPCS_RGWR(pdata, PMA_RX_GENCTRL3, pdata->mode_cfg->los_thr);
++
++	/* PHY RX attenuation level register */
++	XPCS_RGWR(pdata, PMA_RX_ATTN_CTRL,
++		  serdes_cfg->rx_attn_lvl[pdata->mode]);
++
++	/* PHY ctle_pole and boost and gain register */
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, CTLE_BOOST_0,
++		      serdes_cfg->rx_ctle_boost[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, CTLE_POLE_0,
++		      serdes_cfg->rx_ctle_pole[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, VGA2_GAIN_0,
++		      serdes_cfg->rx_vga2_gain[pdata->mode]);
++	XPCS_RGWR_VAL(pdata, PMA_RX_EQ_CTRL0, VGA1_GAIN_0,
++		      serdes_cfg->rx_vga1_gain[pdata->mode]);
++
++	/* Rx Biasing Current Control for Rx analog front end */
++	XPCS_RGWR_VAL(pdata, PMA_MISC_C0, RX_VREF_CTRL,
++		      pdata->mode_cfg->rx_vref_ctrl);
++
++	/* Select CR Para Port This bit select the interface for accessing
++	 * PHY registers: * 0 -JTAG * 1 -CR parallel port This bit should be
++	 * changed only after disabling 'jtag_tck'to PHY.
++	 */
++	XPCS_RGWR_VAL(pdata, PMA_MISC_C0, CR_PARA_SEL, 1);
++
++	XPCS_RGWR(pdata, PMA_REF_CLK_CTRL, pdata->mode_cfg->ref_clk_ctrl);
++
++	/* Link Up and Down, No Configuration reset */
++	if (xpcs_vs_reset(pdata) != XPCS_SUCCESS)
++		return XPCS_FAILURE;
++
++	if (pdata->cl37 == CONN_TYPE_ANEG_DIS) {
++		xpcs_disable_an(pdata);
++	} else {
++		/* Enable Clause 37 Auto-negotiation */
++		xpcs_cl37_an(pdata);
++	}
++
++	return XPCS_SUCCESS;
++}
++
++void xpcs_disable_an(struct xpcs_prv_data *pdata)
++{
++	/* Disable CL73 Autoneg */
++	XPCS_RGWR_VAL(pdata, AN_CTRL, AN_EN, 0);
++	/* Disable Backplane CL37 Autonegotiation */
++	XPCS_RGWR_VAL(pdata, PCS_DIG_CTRL1, CL37_BP, 0);
++	/* Disable CL37 Autoneg */
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, AN_ENABLE, 0);
++	/* Disable Auto Speed Mode Change after CL37 AN */
++	XPCS_RGWR_VAL(pdata, VR_MII_DIG_CTRL1, MAC_AUTO_SW, 0);
++	/* Reset MII Ctrl register */
++	XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, PCS_MODE, 0);
++	XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, TX_CONFIG, 0);
++	XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, MII_AN_INTR_EN, 0);
++}
++
++/* Programming seq to enable Clause 37 Autonegotiation */
++void xpcs_cl37_an(struct xpcs_prv_data *pdata)
++{
++	/* Disable CL73 Autoneg */
++	XPCS_RGWR_VAL(pdata, AN_CTRL, AN_EN, 0);
++
++	/* Enable Backplane CL37 Autonegotiation */
++	XPCS_RGWR_VAL(pdata, PCS_DIG_CTRL1, CL37_BP, 1);
++
++	/* Disable CL37 Autoneg */
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, AN_ENABLE, 0);
++
++	if (pdata->cl37 == CONN_TYPE_ANEG_BX)
++		/* PCS_Mode = 0 1000/2500-BaseX Mode */
++		XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, PCS_MODE, 0);
++	else
++		/* PCS_Mode = 2 SGMII Mode */
++		XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, PCS_MODE, 2);
++
++	/* Enables the generation of Clause 37 autonegotiation complete
++	 * interrupt output
++	 */
++	XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, MII_AN_INTR_EN, 1);
++
++	XPCS_RGWR_VAL(pdata, VR_MII_DIG_CTRL1, MAC_AUTO_SW, 0);
++
++	if (pdata->cl37 == CONN_TYPE_ANEG_PHY) {
++		/* PHY Side SGMII */
++		XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, TX_CONFIG, 1);
++		/* Autonegotiation will advertise the values programmed to:
++		 * SGMII_LINK_STS of VR_MII_AN_CTRL, SS13, SS6 of SR_MII_CTRL
++		 * and FD of SR_MII_AN_ADV
++		 */
++		XPCS_RGWR_VAL(pdata, VR_MII_DIG_CTRL1, PHY_MODE_CTRL, 0);
++		/* Enable SGMII Link */
++		XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, SGMII_LINK_STS, 1);
++		/* SR_MII_AN_ADV must be written after Link Status and
++		 * Link Speed according to Synopsis Notes
++		 */
++		/* 1 Full Duplex, 0 Half Duplex */
++		XPCS_RGWR_VAL(pdata, SR_MII_AN_ADV, FD, 1);
++		XPCS_RGWR_VAL(pdata, SR_MII_AN_ADV, HD, 0);
++		XPCS_RGWR_VAL(pdata, SR_MII_AN_ADV, RF, 0);
++		XPCS_RGWR_VAL(pdata, SR_MII_AN_ADV, PAUSE, 0);
++	} else if (pdata->cl37 == CONN_TYPE_ANEG_MAC) {
++		/* MAC Side SGMII */
++		XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, TX_CONFIG, 0);
++		/* Enable SGMII Link */
++		XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, SGMII_LINK_STS, 1);
++		/* MAC side SGMII Automatic Speed Mode Change after CL37 AN,
++		 * xpcs automatically  switches to the negotiated
++		 * SGMII/USXGMII/QSGMII(port0) speed, SGMII get ANEG Config
++		 * from PHY about the link state change after the completion
++		 * of Clause 37 auto-negotiation between PHY and Link Partner
++		 */
++		XPCS_RGWR_VAL(pdata, VR_MII_DIG_CTRL1, MAC_AUTO_SW, 1);
++	} else {
++		/* 1 Full Duplex, 0 Half Duplex */
++		XPCS_RGWR_VAL(pdata, SR_MII_AN_ADV, FD, 1);
++		XPCS_RGWR_VAL(pdata, SR_MII_AN_ADV, HD, 0);
++		XPCS_RGWR_VAL(pdata, SR_MII_AN_ADV, RF, 0);
++		XPCS_RGWR_VAL(pdata, SR_MII_AN_ADV, PAUSE, 0);
++	}
++
++	/* 4-BIT MII Interface */
++	XPCS_RGWR_VAL(pdata, VR_MII_AN_CTRL, MII_CONTROL, 0);
++
++	/* 2.5G Mode */
++	if (pdata->mode == TWOP5G_SGMII_MODE) {
++		if (pdata->cl37 == CONN_TYPE_ANEG_BX)
++			/* Link timer runs for 10 ms in BaseX mode */
++			XPCS_RGWR(pdata, VR_MII_LINK_TIMER_CTRL, 0x2FAF);
++		else
++			/* Link timer runs for 1.6 ms in SGMII mode */
++			XPCS_RGWR(pdata, VR_MII_LINK_TIMER_CTRL, 0x07A1);
++
++		/* If this bit is set, the value programmed to
++		 * VR MII MMD Link Timer Control Register will be used to
++		 * compute the duration of Link Timer.
++		 */
++		XPCS_RGWR_VAL(pdata, VR_MII_DIG_CTRL1, CL37_TMR_OVR_RIDE, 1);
++	}
++
++	/* Enable CL37 Autoneg */
++	XPCS_RGWR_VAL(pdata, SR_MII_CTRL, AN_ENABLE, 1);
++}
++
++/* Programming seq to enable Clause 73 Autonegotiation */
++static void xpcs_cl73_an(struct xpcs_prv_data *pdata)
++{
++	/* Enable Autoneg */
++	XPCS_RGWR_VAL(pdata, AN_CTRL, AN_EN, 1);
++
++	/* Link Fail Inhibit/Autoneg Wait Timer Value for
++	 * Clause 73 autonegotiation.
++	 */
++	XPCS_RGWR_VAL(pdata, AN_TIMER_CTRL1, INHBT_OR_WAIT_TIME, 0xF);
++
++	/* Over-Ride Control for Clause 73 Auto-negotiation Timers. */
++	XPCS_RGWR_VAL(pdata, AN_DIG_CTRL, CL73_TMR_OVR_RIDE, 1);
++
++	/* Enable the AN Complete Interrupt, An Incompatible Link
++	 * Interrupt, An page received Interrupt enable
++	 */
++	XPCS_RGWR(pdata, AN_INTR_MSK, 7);
++
++	/* Restart Autoneg */
++	XPCS_RGWR_VAL(pdata, AN_CTRL, RSTRT_AN, 1);
++
++	/* Start Training */
++	xpcs_cl72_startup(pdata);
++}
++
++/* If this bit is set before or during Clause 73 auto-negotiation, the
++ * training starts after all pages have been exchanged during Clause
++ * 73 auto-negotiation.
++ */
++static void xpcs_cl72_startup(struct xpcs_prv_data *pdata)
++{
++	/* Enable the 10G-Base-KR start up protocol */
++	XPCS_RGWR_VAL(pdata, PMA_KR_PMD_CTRL, TR_EN, 1);
++}
++
++static int xpcs_get_serdes_cfg(struct xpcs_prv_data *pdata)
++{
++	struct xpcs_serdes_cfg *serdes_cfg;
++	int ret;
++
++	serdes_cfg = devm_kzalloc(pdata->dev, sizeof(*serdes_cfg), GFP_KERNEL);
++	if (!serdes_cfg)
++		return -ENOMEM;
++
++	if (device_property_present(pdata->dev, XPCS_AFE_EN)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_AFE_EN,
++						     serdes_cfg->afe_en,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_AFE_EN);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->afe_en, xpcs_serdes_afe_en,
++		       sizeof(serdes_cfg->afe_en));
++	}
++
++	if (device_property_present(pdata->dev, XPCS_DFE_EN)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_DFE_EN,
++						     serdes_cfg->dfe_en,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_DFE_EN);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->dfe_en, xpcs_serdes_dfe_en,
++		       sizeof(serdes_cfg->dfe_en));
++	}
++	if (device_property_present(pdata->dev, XPCS_ADAPT_EN)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_ADAPT_EN,
++						     serdes_cfg->cont_adapt0,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_ADAPT_EN);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->cont_adapt0, xpcs_serdes_cont_adapt_0,
++		       sizeof(serdes_cfg->cont_adapt0));
++	}
++	if (device_property_present(pdata->dev, XPCS_RX_ATTN_LVL)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_RX_ATTN_LVL,
++						     serdes_cfg->rx_attn_lvl,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_RX_ATTN_LVL);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->rx_attn_lvl, xpcs_serdes_rx_attn_ctrl,
++		       sizeof(serdes_cfg->rx_attn_lvl));
++	}
++	if (device_property_present(pdata->dev, XPCS_CTLE_BOOTS)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_CTLE_BOOTS,
++						     serdes_cfg->rx_ctle_boost,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_CTLE_BOOTS);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->rx_ctle_boost, xpcs_serdes_ctrl_boost_0,
++		       sizeof(serdes_cfg->rx_ctle_boost));
++	}
++	if (device_property_present(pdata->dev, XPCS_CTLE_POLE)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_CTLE_POLE,
++						     serdes_cfg->rx_ctle_pole,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_CTLE_POLE);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->rx_ctle_pole, xpcs_serdes_ctrl_pole_0,
++		       sizeof(serdes_cfg->rx_ctle_pole));
++	}
++	if (device_property_present(pdata->dev, XPCS_VGA2_GAIN)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_VGA2_GAIN,
++						     serdes_cfg->rx_vga2_gain,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_VGA2_GAIN);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->rx_vga2_gain, xpcs_serdes_vga2_gain_0,
++		       sizeof(serdes_cfg->rx_vga2_gain));
++	}
++	if (device_property_present(pdata->dev, XPCS_VGA1_GAIN)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_VGA1_GAIN,
++						     serdes_cfg->rx_vga1_gain,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_VGA1_GAIN);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->rx_vga1_gain, xpcs_serdes_vga1_gain_0,
++		       sizeof(serdes_cfg->rx_vga1_gain));
++	}
++	if (device_property_present(pdata->dev, XPCS_TX_EQ_PRE)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_TX_EQ_PRE,
++						     serdes_cfg->tx_eq_pre,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_TX_EQ_PRE);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->tx_eq_pre, xpcs_serdes_tx_eq_pre,
++		       sizeof(serdes_cfg->tx_eq_pre));
++	}
++	if (device_property_present(pdata->dev, XPCS_TX_EQ_POST)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_TX_EQ_POST,
++						     serdes_cfg->tx_eq_post,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_TX_EQ_POST);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->tx_eq_post, xpcs_serdes_tx_eq_post,
++		       sizeof(serdes_cfg->tx_eq_post));
++	}
++	if (device_property_present(pdata->dev, XPCS_TX_EQ_MAIN)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_TX_EQ_MAIN,
++						     serdes_cfg->tx_eq_main,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_TX_EQ_MAIN);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->tx_eq_main, xpcs_serdes_tx_eq_main,
++		       sizeof(serdes_cfg->tx_eq_main));
++	}
++	if (device_property_present(pdata->dev, XPCS_TX_IBOOST_LVL)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_TX_IBOOST_LVL,
++						     serdes_cfg->tx_iboost_lvl,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_TX_IBOOST_LVL);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->tx_iboost_lvl, xpcs_serdes_tx_iboost_lvl,
++		       sizeof(serdes_cfg->tx_iboost_lvl));
++	}
++	if (device_property_present(pdata->dev, XPCS_TX_VBOOST_LVL)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_TX_VBOOST_LVL,
++						     serdes_cfg->tx_vboost_lvl,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_TX_VBOOST_LVL);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->tx_vboost_lvl, xpcs_serdes_tx_vboost_lvl,
++		       sizeof(serdes_cfg->tx_vboost_lvl));
++	}
++	if (device_property_present(pdata->dev, XPCS_TX_VBOOST_EN)) {
++		ret = device_property_read_u32_array(pdata->dev,
++						     XPCS_TX_VBOOST_EN,
++						     serdes_cfg->tx_vboost_en,
++						     MAX_XPCS_MODE);
++		if (ret) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				XPCS_TX_VBOOST_EN);
++			return ret;
++		}
++	} else {
++		memcpy(serdes_cfg->tx_vboost_en, xpcs_serdes_vboost_en,
++		       sizeof(serdes_cfg->tx_vboost_en));
++	}
++	serdes_cfg->no_phy_rx_auto_adapt = of_property_read_bool(pdata->dev->of_node,
++								 XPCS_NO_PHY_RX_AUTO_ADAPT);
++
++	pdata->serdes_cfg = serdes_cfg;
++
++	return 0;
++}
++
++static struct xpcs_mode_cfg *xpcs_get_cfg(u32 mode)
++{
++	int i = 0;
++
++	for (i = 0; i < MAX_XPCS_MODE; i++) {
++		if (mode_cfg[i].id == mode)
++			return &mode_cfg[i];
++	}
++
++	return NULL;
++}
++
++static int xpcs_init(struct xpcs_prv_data *pdata)
++{
++	int ret = XPCS_SUCCESS;
++
++	pdata->pcs_mode = BACKPL_ETH_PCS;
++
++	pdata->mode_cfg = xpcs_get_cfg(pdata->mode);
++	if (!pdata->mode_cfg) {
++		dev_err(pdata->dev, "XPCS Init: Invalid Mode!\n");
++		return -EINVAL;
++	}
++
++	ret = pdata->mode_cfg->set_mode(pdata);
++
++	if (ret != XPCS_SUCCESS)
++		dev_info(pdata->dev, "%s: %d :: Failed ::\n",
++			 pdata->name, pdata->mode);
++
++	return ret;
++}
++
++#ifdef CONFIG_OF
++static int xpcs_parse_dts(struct platform_device *pdev,
++			  struct xpcs_prv_data **pdata)
++{
++	struct device *dev = &pdev->dev;
++	u32 prop = 0;
++
++	(*pdata) = devm_kzalloc(dev, sizeof(**pdata), GFP_KERNEL);
++
++	if (!(*pdata))
++		return -ENOMEM;
++
++	/* Retrieve the xpcs name */
++	if (device_property_read_string(dev, XPCS_MOD_NAME, &(*pdata)->name)) {
++		dev_err(dev, "Xpcs name: cannot get property\n");
++		return -EINVAL;
++	}
++
++	/* Retrieve the xpcs mode */
++	if (!device_property_read_u32(dev, XPCS_MODE_NAME, &prop)) {
++		(*pdata)->mode = prop;
++
++		if ((*pdata)->mode >= MAX_XPCS_MODE) {
++			dev_err(dev, "Xpcs mode: %u is invalid\n",
++				(*pdata)->mode);
++			return -EINVAL;
++		}
++	} else {
++		dev_err(dev, "Xpcs mode: cannot get property\n");
++		return -EINVAL;
++	}
++
++	/* Retrieve the connection type */
++	if (!device_property_read_u32(dev, XPCS_CONN_TYPE, &prop)) {
++		if (prop >= CONN_TYPE_MAX) {
++			dev_err(dev, "Xpcs conntype: %u is invalid\n", prop);
++			return -EINVAL;
++		}
++		(*pdata)->cl73 = prop;
++		(*pdata)->cl37 = prop;
++	}
++
++	if (!device_property_read_u32(dev, XPCS_CL73, &prop)) {
++		if (prop >= CONN_TYPE_MAX) {
++			dev_err(dev, "Xpcs CL73: %u is invalid\n", prop);
++			return -EINVAL;
++		}
++		(*pdata)->cl73 = prop;
++	}
++
++	if (!device_property_read_u32(dev, XPCS_CL37, &prop)) {
++		if (prop >= CONN_TYPE_MAX) {
++			dev_err(dev, "Xpcs CL73: %u is invalid\n", prop);
++			return -EINVAL;
++		}
++		(*pdata)->cl37 = prop;
++	}
++
++	if (!device_property_read_u32(dev, POWER_SAVE_MODE, &prop)) {
++		(*pdata)->power_save = prop;
++	} else {
++		dev_err(dev, "Xpcs conn: cannot get property\n");
++		return -EINVAL;
++	}
++
++	platform_set_drvdata(pdev, (void *)(*pdata));
++
++	return XPCS_SUCCESS;
++}
++
++#else
++static int xpcs_parse_dts(struct platform_device *pdev,
++			  struct xpcs_prv_data *pdata,
++			  struct resource *res)
++{
++	return -1;
++}
++#endif
++
++static int xpcs_reset(struct device *dev)
++{
++	int err;
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++
++	err = reset_control_assert(pdata->xpcs_rst);
++	if (err)
++		return err;
++	udelay(1);
++	err = reset_control_deassert(pdata->xpcs_rst);
++	if (err)
++		return err;
++
++	return 0;
++}
++
++static int xpcs_power_off(struct device *dev)
++{
++	struct xpcs_prv_data *pdata;
++	struct phy *phy;
++
++	if (!dev)
++		return -ENODEV;
++	dev_dbg(dev, "%s\n", __func__);
++	pdata = dev_get_drvdata(dev);
++	phy = pdata->phy;
++	if (!phy) {
++		dev_err(dev, "XPCS Power Off: Cannot get phy!\n");
++		return -EINVAL;
++	}
++	if (!pdata->state)
++		return 0;
++
++	pdata->state = 0;
++
++	/* Xpcs reset assert */
++	reset_control_assert(pdata->xpcs_rst);
++
++	/* RCU reset PHY */
++	phy_power_off(phy);
++
++	/* Exit PHY */
++	phy_exit(phy);
++
++	return 0;
++}
++
++static int xpcs_power_on(struct device *dev)
++{
++	struct xpcs_prv_data *pdata;
++	struct xpcs_serdes_cfg *serdes_cfg;
++	struct phy *phy;
++	int ret = 0;
++
++	if (!dev)
++		return -ENODEV;
++	dev_dbg(dev, "%s\n", __func__);
++	pdata = dev_get_drvdata(dev);
++	serdes_cfg = pdata->serdes_cfg;
++	phy = pdata->phy;
++	if (!phy) {
++		dev_err(dev, "XPCS Power On: Cannot get phy!\n");
++		return -EINVAL;
++	}
++	if (pdata->state)
++		return 0;
++
++	/* Init PHY */
++	ret = phy_init(phy);
++
++	if (ret < 0) {
++		dev_dbg(dev, "phy_init err %s.\n", pdata->name);
++		return ret;
++	}
++
++	/* Power ON PHY */
++	phy_power_on(phy);
++
++	/* Xpcs reset deassert */
++	reset_control_deassert(pdata->xpcs_rst);
++
++	/* Power ON XPCS */
++	ret = xpcs_init(pdata);
++
++	if (ret < 0) {
++		dev_dbg(dev, "xpcs_init err %s.\n", pdata->name);
++		return ret;
++	}
++
++	pdata->state = 1;
++
++	if (!serdes_cfg->no_phy_rx_auto_adapt)
++		ret = phy_calibrate(phy);
++
++	return ret;
++}
++
++int xpcs_reinit(struct device *dev, u32 mode)
++{
++	struct xpcs_prv_data *pdata;
++	int ret;
++
++	if (!dev)
++		return -ENODEV;
++	pdata = dev_get_drvdata(dev);
++	ret = xpcs_power_off(dev);
++	if (ret)
++		return ret;
++
++	/* Change mode to new mode */
++	pdata->mode = mode;
++
++	ret = xpcs_power_on(dev);
++
++	return ret;
++}
++
++static int xpcs_ethtool_ksettings_get(struct device *dev,
++				      struct ethtool_link_ksettings *cmd)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++
++	if (!pdata) {
++		dev_err(dev, "XPCS is not initialized\n");
++		return -ENODEV;
++	}
++
++	ethtool_link_ksettings_zero_link_mode(cmd, supported);
++	ethtool_link_ksettings_zero_link_mode(cmd, advertising);
++	ethtool_link_ksettings_zero_link_mode(cmd, lp_advertising);
++
++	ethtool_link_ksettings_add_link_mode(cmd, supported, 1000baseX_Full);
++	ethtool_link_ksettings_add_link_mode(cmd, supported, 10000baseKR_Full);
++	ethtool_link_ksettings_add_link_mode(cmd, supported, 2500baseX_Full);
++
++	if (pdata->mode == TENG_KR_MODE)
++		cmd->base.speed = SPEED_10000;
++	else if (pdata->mode == ONEG_XAUI_MODE)
++		cmd->base.speed = SPEED_1000;
++	else if (pdata->mode == TWOP5G_SGMII_MODE)
++		cmd->base.speed = SPEED_2500;
++	/* USXGMII support only FULL duplex */
++	cmd->base.duplex = DUPLEX_FULL;
++	return 0;
++}
++
++static int xpcs_ethtool_ksettings_set(struct device *dev,
++				      const struct ethtool_link_ksettings *cmd)
++{
++	u32 speed = cmd->base.speed;
++	u32 mode;
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++
++	if (!pdata) {
++		dev_err(dev, "XPCS is not initialized\n");
++		return -1;
++	}
++
++	/* Ignore settings with speed = 0, which can happen if settings were get
++	 * before a valid interface speed was detected and then applied back.
++	 */
++	if (speed == 0)
++		return 0;
++
++	if (speed != SPEED_10000 &&
++	    speed != SPEED_1000 &&
++	    speed != SPEED_100 &&
++	    speed != SPEED_10 &&
++	    speed != SPEED_2500) {
++		dev_err(dev, "XPCS invalid speed %d\n", speed);
++		return -EINVAL;
++	}
++
++	if (speed == SPEED_1000 || speed == SPEED_100 || speed == SPEED_10)
++		mode = ONEG_XAUI_MODE;
++	else if (speed == SPEED_10000)
++		mode = TENG_KR_MODE;
++	else if (speed == SPEED_2500)
++		mode = TWOP5G_SGMII_MODE;
++	else
++		return -EINVAL;
++
++	/* Restart Xpcs & PHY if mode or speed changes */
++	if (mode != pdata->mode || speed != pdata->speed) {
++		pdata->speed = speed;
++		xpcs_reinit(pdata->dev, mode);
++	}
++
++	return 0;
++}
++
++static void xpcs_get_link_sts(struct xpcs_prv_data *pdata)
++{
++	int ret;
++
++	switch (pdata->mode) {
++	case TENG_KR_MODE:
++	case ONEG_XAUI_MODE:
++		ret = XPCS_RGRD(pdata, PCS_STS1);
++		ret = XPCS_RGRD(pdata, PCS_STS1);
++		break;
++
++	case TWOP5G_SGMII_MODE:
++		/* FIXME: On SFP platform Sometimes PC_STS1 shows
++	 * wrong link status for 2.5G Link partner.
++	 */
++		ret = XPCS_RGRD(pdata, SR_MII_STS);
++		ret = XPCS_RGRD(pdata, SR_MII_STS);
++		break;
++
++	default:
++		return;
++	}
++
++	if (ret < 0)
++		return;
++	if (ret & 0x0004)
++		pdata->link = 1;
++}
++
++/* Poll the link state and reconfigure serdes */
++static void xpcs_link_poll_work(struct work_struct *work)
++{
++	struct xpcs_prv_data *pdata = container_of(work, struct xpcs_prv_data,
++						   link_change_work.work);
++	u32 mode = 0;
++
++	/* Since the device can be in the wrong mode when a link is
++	 * (re-)established (SFP connected after the interface is
++	 * up), the link status may report no link. If there
++	 * is no link, try switching modes and checking the status
++	 * again
++	 */
++	pdata->link = 0;
++	xpcs_get_link_sts(pdata);
++
++	if (pdata->link) {
++		pdata->link_mode = 0;
++	} else {
++		if (pdata->link_mode > (MAX_XPCS_MODE - 1))
++			pdata->link_mode = 0;
++		mode = pdata->link_change_seq[pdata->link_mode];
++		xpcs_reinit(pdata->dev, mode);
++		pdata->link_mode++;
++	}
++
++	if (pdata->old_link != pdata->link) {
++		pdata->old_link = pdata->link;
++		xpcs_print_status(pdata);
++	}
++
++	/* Reschedule work for every poll interval */
++	queue_delayed_work(pdata->link_poll,
++			   &pdata->link_change_work,
++			   (HZ * pdata->poll_interval));
++}
++
++static int dynamic_link_detection(struct xpcs_prv_data *pdata)
++{
++	int err;
++
++	if (device_property_present(pdata->dev, LINK_MODE_CFG)) {
++		err = device_property_read_u32_array(pdata->dev,
++						     LINK_MODE_CFG,
++						     pdata->link_change_seq,
++						     MAX_XPCS_MODE);
++		if (err) {
++			dev_err(pdata->dev, "invalid %s property\n",
++				LINK_MODE_CFG);
++			return err;
++		}
++		err = device_property_read_u32(pdata->dev, LINK_POLL_TIME,
++					       &pdata->poll_interval);
++		if (err) {
++			dev_warn(pdata->dev, "using default poll interval\n");
++			pdata->poll_interval = 2;
++		}
++		pdata->link_poll =
++			create_singlethread_workqueue("xpcs_dynamic_link");
++		if (!pdata->link_poll) {
++			dev_err(pdata->dev, "Cannot create link change workqueue\n");
++			return -ENOMEM;
++		}
++
++		INIT_DELAYED_WORK(&pdata->link_change_work,
++				  xpcs_link_poll_work);
++		queue_delayed_work(pdata->link_poll,
++				   &pdata->link_change_work, (15 * HZ));
++	}
++
++	return 0;
++}
++
++static int xpcs_probe(struct platform_device *pdev)
++{
++	struct resource *res;
++	struct device *dev = &pdev->dev;
++	int ret = XPCS_SUCCESS;
++	struct xpcs_prv_data *pdata;
++	struct xpcs_serdes_cfg *serdes_cfg;
++
++	if (dev->of_node) {
++		if (xpcs_parse_dts(pdev, &pdata) != XPCS_SUCCESS) {
++			dev_dbg(dev, "xpcs dt parse failed!\n");
++			return -EINVAL;
++		}
++	} else { /* Read private data from end point */
++		pdata = dev_get_drvdata(dev);
++
++		if (!pdata) {
++			dev_dbg(dev,
++				"Get private data from end point failed!\n");
++			return -EINVAL;
++		}
++	}
++
++	pdata->id = pdev->id;
++	pdata->dev = dev;
++
++	pdata->ops.ethtool_ksettings_get = xpcs_ethtool_ksettings_get;
++	pdata->ops.ethtool_ksettings_set = xpcs_ethtool_ksettings_set;
++	pdata->ops.power_off = xpcs_power_off;
++	pdata->ops.power_on = xpcs_power_on;
++
++	pdata->irq_num = platform_get_irq_byname(pdev, XPCS_IRQ_NAME);
++
++	if (pdata->irq_num <= 0) {
++		dev_dbg(dev, "Cannot get xpcs irq !!\n");
++		return -ENODEV;
++	}
++
++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, XPCS_RES_NAME);
++
++	if (!res) {
++		dev_err(dev, "Failed to get %s iomem res!\n", XPCS_RES_NAME);
++		return -ENOENT;
++	}
++
++	dev_dbg(dev, "%s iomem: %pr !\n", res->name, res);
++
++	pdata->phy = devm_phy_get(&pdev->dev, "phy");
++
++	if (IS_ERR(pdata->phy)) {
++		dev_dbg(dev, "No phy for %s\n", pdata->name);
++		return PTR_ERR(pdata->phy);
++	}
++
++	ret = phy_init(pdata->phy);
++
++	if (ret < 0) {
++		dev_dbg(dev, "phy_init err %s.\n", pdata->name);
++		return ret;
++	}
++
++	phy_power_on(pdata->phy);
++
++	pdata->addr_base = devm_ioremap_resource(dev, res);
++
++	if (IS_ERR(pdata->addr_base)) {
++		dev_err(dev, "Failed to ioremap resource: %pr !\n", res);
++		return -EINVAL;
++	}
++
++	pdata->xpcs_rst = devm_reset_control_get(dev, XPCS_RESET_NAME);
++
++	if (IS_ERR(pdata->xpcs_rst))
++		return PTR_ERR(pdata->xpcs_rst);
++
++	if (xpcs_reset(dev)) {
++		dev_err(dev, "Failed to do %s reset:\n", pdata->name);
++		return -EINVAL;
++	}
++
++	ret = xpcs_get_serdes_cfg(pdata);
++	if (ret)
++		return ret;
++
++	serdes_cfg = pdata->serdes_cfg;
++
++	/* Initialize XPCS */
++	if (xpcs_init(pdata)) {
++		dev_err(dev, "%s Initialization Failed!!\n", pdata->name);
++		return -EINVAL;
++	}
++
++	pdata->state = 1;
++
++	if (xpcs_sysfs_init(pdata)) {
++		dev_dbg(dev, "%s: sysfs init failed!\n", pdata->name);
++		return -EINVAL;
++	}
++
++	/* Schedule the link poll task if link is dynmically configurable*/
++	ret = dynamic_link_detection(pdata);
++	if (ret)
++		return ret;
++
++	/* Phy calibrate for RX Signal Adaption */
++	if (!serdes_cfg->no_phy_rx_auto_adapt)
++		ret = phy_calibrate(pdata->phy);
++
++	dev_info(dev, "%s initialized (mode=%u)\n", pdata->name, pdata->mode);
++
++	return XPCS_SUCCESS;
++}
++
++static void xpcs_release(struct platform_device *pdev)
++{
++	struct xpcs_prv_data *priv = platform_get_drvdata(pdev);
++
++	if (!IS_ERR(priv->phy)) {
++		phy_power_off(priv->phy);
++		phy_exit(priv->phy);
++	}
++}
++
++static const struct of_device_id intel_xpcs_dev_match[] = {
++	{ .compatible = "intel,xpcs" },
++	{},
++};
++MODULE_DEVICE_TABLE(of, intel_xpcs_dev_match);
++
++static struct platform_driver intel_xpcs_driver = {
++	.probe = xpcs_probe,
++	.remove = xpcs_release,
++	.driver = {
++		.name = XPCS_DEV_NAME,
++		.of_match_table = of_match_ptr(intel_xpcs_dev_match),
++	}
++};
++
++module_platform_driver(intel_xpcs_driver);
++
++MODULE_AUTHOR("Joby Thampan");
++MODULE_DESCRIPTION("Intel XPCS Device driver");
++MODULE_LICENSE("GPL v2");
+--- /dev/null
++++ b/drivers/net/ethernet/lantiq/xpcs/xpcs_sysfs.c
+@@ -0,0 +1,1472 @@
++/*
++ * Intel XPCS SysFs
++ *
++ * Copyright (C) 2018 Intel, Corp.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 2 of the License.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++#include <linux/device.h>
++#include "xpcs.h"
++
++static ssize_t
++xpcs_linksts_show(struct device *dev,
++		  struct device_attribute *attr, char *buf)
++{
++	struct xpcs_prv_data *pdata;
++	int off = 0;
++	u32 val;
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off = sprintf(buf + off, "\n%s: LINK Status\n", pdata->name);
++	off += sprintf(buf + off, "\n");
++
++	off += sprintf(buf + off, "\nPMA Tx status\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_TX_STS, TX_ACK_0);
++	off += sprintf(buf + off, "\tTX_ACK_0:                            %s\n",
++		       val ? "Tx Acknowledge on Lane 0" :
++			     "Tx NOT Acknowledge on Lane 0");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_TX_STS, DETRX_RSLT_0);
++	off += sprintf(buf + off, "\tRx Detection Result on lane 0:       %s\n",
++		       val ? "Rx Detected on Lane 0" :
++			     "Rx NOT Detected on Lane 0");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_TX_PS_CTRL, TX0_PSTATE);
++	off += sprintf(buf + off,
++		       "\tTX0_PSTATE:                          %08x\n",
++		       val);
++
++	off += sprintf(buf + off, "\nPMA Rx status\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_STS1, RLU);
++	off += sprintf(buf + off, "\tPMA_STS:                             %s\n",
++		       val ? "LINK UP" : "LINK DOWN");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_STS2, RF);
++	off += sprintf(buf + off, "\tPMA_STATUS2 RF:                      %s\n",
++		       val ? "Rx Fault" : "Rx No Fault");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_PMD_STS, RCV_STS);
++	off += sprintf(buf + off, "\tPMA_KR_PMD_STS RCV_STS:              %s\n",
++		       val ? "Received trained and ready to receive data" :
++			     "Rx training");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_PMD_STS, FRM_LCK);
++	off += sprintf(buf + off, "\tPMA_KR_PMD_STS FRM_LCK:              %s\n",
++		       val ? "Training frame delineation detected" :
++			     "Training frame delineation not detected");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_PMD_STS, SU_PR_DTD);
++	off += sprintf(buf + off, "\tPMA_KR_PMD_STS SU_PR_DTD:            %s\n",
++		       val ? "Start-up protocol in progress" :
++			     "Start-up protocol complete");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_PMD_STS, TR_FAIL);
++	off += sprintf(buf + off, "\tPMA_KR_PMD_STS TR_FAIL:              %s\n",
++		       val ? "Training is completed with failure" :
++			     "Training is not yet complete");
++
++	off += sprintf(buf + off, "\n10GBASE-KR LP coeff Update\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_LP_CEU, LP_INIT);
++	off += sprintf(buf + off, "\tPMA_KR_PMD_STS LP_INIT:              %s\n",
++		       val ? "Init the local device tx filter coeff" :
++			     "Normal operation");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_LP_CEU, LP_PRST);
++	off += sprintf(buf + off, "\tPMA_KR_PMD_STS LP_PRST:              %s\n",
++		       val ? "LD Pre-initialize coeffs" :
++			     "Normal operation");
++
++	off += sprintf(buf + off, "\n10GBASE-KR LP coeff Status\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_LP_CESTS, LP_RR);
++	off += sprintf(buf + off, "\tPMA_KR_LP_CESTS LP_RR:               %s\n",
++		       val ?
++			       "The LP rx has determined that the training is complete, and it is ready to receive data." :
++			       "The LP rx is requesting that the training should be continued.");
++
++	off += sprintf(buf + off,
++		       "\n10GBASE-KR LD coeff Update Local Device requests to Link Partner.\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_LD_CEU, LD_INIT);
++	off += sprintf(buf + off, "\tPMA_KR_LD_CEU LD_INIT:               %s\n",
++		       val ? "Init the link partner tx filter coeff" :
++			     "Normal operation");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_LD_CEU, LD_PRST);
++	off += sprintf(buf + off, "\tPMA_KR_LD_CEU PRST:                  %s\n",
++		       val ? "LP Pre-initialize coeffs" :
++			     "Normal operation");
++
++	off += sprintf(buf + off, "\n10GBASE-KR LD coeff Status\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_KR_LD_CESTS, LD_RR);
++	off += sprintf(buf + off, "\tPMA_KR_LD_CESTS RR:                  %s\n",
++		       val ?
++			       "The LD rx has determined that the training is complete, and it is ready to receive data." :
++			       "The LD rx is requesting that the training should be continued.");
++
++	off += sprintf(buf + off, "\nAutonegotiation Status Register\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, LP_AN_ABL);
++	off += sprintf(buf + off, "\tLP AN Ability:                       %s\n",
++		       val ? "LP able to participate in AN" :
++			     "LP unable to participate in AN");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, AN_LS);
++	off += sprintf(buf + off, "\tAN Link Status:                      %s\n",
++		       val ? "CL73 AN complete and determined a valid link" :
++			     "CL73 not complete and no valid link");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, AN_ABL);
++	off += sprintf(buf + off, "\tLD AN Ability:                       %s\n",
++		       val ? "LD supports CL73 AN" :
++			     "LD does not support CL73 AN");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, AN_RF);
++	off += sprintf(buf + off, "\tAN Remote Fault:                     %s\n",
++		       val ? "AN process detected a remote fault" :
++			     "No fault detected");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, ANC);
++	off += sprintf(buf + off, "\tAN Complete:                         %s\n",
++		       val ? "AN completes" :
++			     "AN not complete");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, PR);
++	off += sprintf(buf + off, "\tPage Received:                       %s\n",
++		       val ?
++			       "Page is received and the corresponding Link Code Word is stored " :
++			       "No page received");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, PDF);
++	off += sprintf(buf + off, "\tParallel Detection Fault in CL73 :   %s\n",
++		       val ? "Parallel detection fault detected " :
++			     "No fault detected");
++
++	off += sprintf(buf + off, "\nPCS Rx Status\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_STS1, RLU);
++	off += sprintf(buf + off, "\tPCS_STS:                             %s\n",
++		       val ? "LINK UP" : "LINK DOWN");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_STS2, RF);
++	off += sprintf(buf + off, "\tPCS_STATUS2 RF:                      %s\n",
++		       val ? "Rx Fault" : "Rx No Fault");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_STS2, TF);
++	off += sprintf(buf + off, "\tPCS_STATUS2 TF:                      %s\n",
++		       val ? "Tx Fault" : "Tx No Fault");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_STS2, CAP_EN);
++	off += sprintf(buf + off, "\tCAP_EN:                              %s\n",
++		       val ? "10GBASE-R Capable" : "10GBASE-R Not Capable");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_STS2, CAP_10_1GC);
++	off += sprintf(buf + off, "\tCAP_10_1GC:                          %s\n",
++		       val ? "10GBASE-X Capable" : "10GBASE-X Not Capable");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_STS2, CAP_10GBW);
++	off += sprintf(buf + off, "\tCAP_10GBW:                           %s\n",
++		       val ? "10GBASE-W Capable" : "10GBASE-W Not Capable");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_STS2, CAP_10GBT);
++	off += sprintf(buf + off, "\tCAP_10GBT:                           %s\n",
++		       val ? "10GBASE-T Capable" : "10GBASE-T Not Capable");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_STS2, DS);
++	off += sprintf(buf + off, "\tDS:                                  %s\n",
++		       (val == 2) ?
++			       "MMD is present and responding to this reg addr" :
++			       "MMD is not present or not functioning properly");
++
++	val = XPCS_RGRD(pdata, PCS_KR_STS2);
++	off += sprintf(buf + off,
++		       "\tPCS_KR_STS2 :                        %08X\n", val);
++
++	val = XPCS_RGRD_VAL(pdata, PCS_CTRL2, PCS_TYPE_SEL);
++
++	if (val == 0) {
++		off += sprintf(buf + off,
++			       "\tPCS_TYPE_SEL:                        %s\n",
++			       "10GBASE-R PCS Type");
++	} else if (val == 1) {
++		off += sprintf(buf + off,
++			       "\tPCS_TYPE_SEL:                        %s\n",
++			       "10GBASE-X PCS Type");
++	} else if (val == 2) {
++		off += sprintf(buf + off,
++			       "\tPCS_TYPE_SEL:                        %s\n",
++			       "10GBASE-W PCS Type");
++	} else {
++		off += sprintf(buf + off,
++			       "\tPCS_TYPE_SEL:                        %s\n",
++			       "Reserved");
++	}
++
++	off += sprintf(buf + off, "\nMII Status\n");
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, SR_MII_STS, LINK_STS);
++	off += sprintf(buf + off, "\t1000BASE-X mode Rx:                  %s\n",
++		       val ? "LINK UP" : "LINK DOWN");
++
++	val = XPCS_RGRD_VAL(pdata, VR_MII_AN_CTRL, SGMII_LINK_STS);
++	off += sprintf(buf + off, "\tSGMII/QSGMII/USXGMII mode Port0 Rx:  %s\n",
++		       val ? "LINK UP" : "LINK DOWN");
++
++	return off;
++}
++
++static DEVICE_ATTR_RO(xpcs_linksts);
++
++static ssize_t
++xpcs_cl73_info_show(struct device *dev,
++		    struct device_attribute *attr, char *buf)
++{
++	struct xpcs_prv_data *pdata;
++	int off = 0;
++	u32 val;
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off = sprintf(buf + off, "\n%s: CL 73 Status\n", pdata->name);
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, AN_INTR, AN_INT_CMPLT);
++	off += sprintf(buf + off, "AN_INT_COMPL:                          %s\n",
++		       val ? "SET" : "NOT_SET");
++
++	val = XPCS_RGRD_VAL(pdata, AN_INTR, AN_INC_LINK);
++	off += sprintf(buf + off, "AN_INC_LINK:                           %s\n",
++		       val ? "SET" : "NOT_SET");
++
++	val = XPCS_RGRD_VAL(pdata, AN_INTR, AN_PG_RCV);
++	off += sprintf(buf + off, "AN_PG_RCV:                             %s\n",
++		       val ? "SET" : "NOT_SET");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, LP_AN_ABL);
++	off += sprintf(buf + off, "AN_STS:                                %s\n",
++		       val ? "LP able to participate in AN" :
++			     "LP unable to participate in AN");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, AN_LS);
++	off += sprintf(buf + off, "AN_STS:                                %s\n",
++		       val ? "CL73 AN complete and determined a valid link" :
++			     "CL73 not complete and no valid link");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, AN_ABL);
++	off += sprintf(buf + off, "AN_STS:                                %s\n",
++		       val ? "LD supports CL73 AN" :
++			     "LD does not support CL73 AN");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, AN_RF);
++	off += sprintf(buf + off, "AN_STS:                                %s\n",
++		       val ? "AN process detected a remote fault" :
++			     "No fault detected");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, ANC);
++	off += sprintf(buf + off, "AN_STS:                                %s\n",
++		       val ? "AN completes" :
++			     "AN not complete");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, PR);
++	off += sprintf(buf + off, "AN_STS:                                %s\n",
++		       val ? "Parallel detection fault detected " :
++			     "No fault detected");
++
++	val = XPCS_RGRD_VAL(pdata, AN_STS, PDF);
++	off += sprintf(buf + off, "AN_STS:                                %s\n",
++		       val ? "Parallel detection fault detected " :
++			     "No fault detected");
++
++	return off;
++}
++
++static DEVICE_ATTR_RO(xpcs_cl73_info);
++
++static ssize_t
++xpcs_table_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	struct xpcs_prv_data *pdata;
++	int off = 0;
++	u32 val;
++	u32 mplla_ctrl2 = 0, mpllb_ctrl2 = 0, afe_dfe_ctrl;
++	u32 tx_eq0, tx_eq1;
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off = sprintf(buf + off, "\n%s: Table Show\n", pdata->name);
++	off += sprintf(buf + off, "\n");
++
++	off += sprintf(buf + off, "ID:                            %d\n",
++		       pdata->mode_cfg->id);
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PMA_MPLL_CMN_CTRL, MPLLB_SEL_3_1);
++	off += sprintf(buf + off, "MPLLB_SEL_3_1:                 %x\n", val);
++
++	val = XPCS_RGRD_VAL(pdata, PMA_MPLL_CMN_CTRL, MPLLB_SEL_0);
++	off += sprintf(buf + off, "MPLLB_SEL_0:                   %x\n", val);
++
++	val = XPCS_RGRD_VAL(pdata, PMA_MPLLA_C0, MPLLA_MULTIPLIER);
++	off += sprintf(buf + off, "MPLLA_MULTIPLIER:              %x\n", val);
++
++	val = XPCS_RGRD_VAL(pdata, PMA_MPLLA_C3, MPLLA_BANDWIDTH);
++	off += sprintf(buf + off, "MPLLA_BANDWIDTH:               %x\n", val);
++
++	val = XPCS_RGRD_VAL(pdata, PMA_MPLLB_C0, MPLLB_MULTIPLIER);
++	off += sprintf(buf + off, "MPLLB_MULTIPLIER:              %x\n", val);
++
++	val = XPCS_RGRD_VAL(pdata, PMA_MPLLB_C3, MPLLB_BANDWIDTH);
++	off += sprintf(buf + off, "MPLLB_BANDWIDTH:               %x\n", val);
++
++	switch (pdata->mode_cfg->lane) {
++	case LANE_4:
++		val = XPCS_RGRD_VAL(pdata, PMA_VCO_CAL_LD3, VCO_LD_VAL_3);
++		off += sprintf(buf + off, "VCO_LD_VAL_3:                  %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_VCO_CAL_REF1, VCO_REF_LD_3);
++		off += sprintf(buf + off, "VCO_REF_LD_3:                  %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_TX_RATE_CTRL, TX_RATE_3);
++		off += sprintf(buf + off, "TX_RATE_3:                     %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_RX_RATE_CTRL, RX_RATE_3);
++		off += sprintf(buf + off, "RX_RATE_3:                     %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_TX_GENCTRL2, TX_WIDTH_3);
++		off += sprintf(buf + off, "TX_WIDTH_3:                    %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_RX_GENCTRL2, RX_WIDTH_3);
++		off += sprintf(buf + off, "RX_WIDTH_3:                    %x\n",
++			       val);
++		fallthrough;
++	case LANE_3:
++		val = XPCS_RGRD_VAL(pdata, PMA_VCO_CAL_LD2, VCO_LD_VAL_2);
++		off += sprintf(buf + off, "VCO_LD_VAL_2:                  %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_VCO_CAL_REF1, VCO_REF_LD_2);
++		off += sprintf(buf + off, "VCO_REF_LD_2:                  %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_TX_RATE_CTRL, TX_RATE_2);
++		off += sprintf(buf + off, "TX_RATE_2:                     %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_RX_RATE_CTRL, RX_RATE_2);
++		off += sprintf(buf + off, "RX_RATE_2:                     %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_TX_GENCTRL2, TX_WIDTH_2);
++		off += sprintf(buf + off, "TX_WIDTH_2:                    %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_RX_GENCTRL2, RX_WIDTH_2);
++		off += sprintf(buf + off, "RX_WIDTH_2:                    %x\n",
++			       val);
++		fallthrough;
++	case LANE_2:
++		val = XPCS_RGRD_VAL(pdata, PMA_VCO_CAL_LD1, VCO_LD_VAL_1);
++		off += sprintf(buf + off, "VCO_LD_VAL_1:                  %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_VCO_CAL_REF0, VCO_REF_LD_1);
++		off += sprintf(buf + off, "VCO_REF_LD_1:                  %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_TX_RATE_CTRL, TX_RATE_1);
++		off += sprintf(buf + off, "TX_RATE_1:                     %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_RX_RATE_CTRL, RX_RATE_1);
++		off += sprintf(buf + off, "RX_RATE_1:                     %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_TX_GENCTRL2, TX_WIDTH_1);
++		off += sprintf(buf + off, "TX_WIDTH_1:                    %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_RX_GENCTRL2, RX_WIDTH_1);
++		off += sprintf(buf + off, "RX_WIDTH_1:                    %x\n",
++			       val);
++		fallthrough;
++	case LANE_1:
++		val = XPCS_RGRD_VAL(pdata, PMA_VCO_CAL_LD0, VCO_LD_VAL_0);
++		off += sprintf(buf + off, "VCO_LD_VAL_0:                  %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_VCO_CAL_REF0, VCO_REF_LD_0);
++		off += sprintf(buf + off, "VCO_REF_LD_0:                  %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_TX_RATE_CTRL, TX_RATE_0);
++		off += sprintf(buf + off, "TX_RATE_0:                     %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_RX_RATE_CTRL, RX_RATE_0);
++		off += sprintf(buf + off, "RX_RATE_0:                     %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_TX_GENCTRL2, TX_WIDTH_0);
++		off += sprintf(buf + off, "TX_WIDTH_0:                    %x\n",
++			       val);
++
++		val = XPCS_RGRD_VAL(pdata, PMA_RX_GENCTRL2, RX_WIDTH_0);
++		off += sprintf(buf + off, "RX_WIDTH_0:                    %x\n",
++			       val);
++
++		break;
++
++	default:
++		break;
++	}
++
++	afe_dfe_ctrl = XPCS_RGRD(pdata, PMA_AFE_DFE_EN_CTRL);
++
++	val = XPCS_GET_VAL(val, PMA_AFE_DFE_EN_CTRL, AFE_EN_0);
++	off += sprintf(buf + off, "AFE_EN_0:                      %x\n", val);
++
++	val = XPCS_GET_VAL(val, PMA_AFE_DFE_EN_CTRL, AFE_EN_3_1);
++	off += sprintf(buf + off, "AFE_EN_3_1:                    %x\n", val);
++
++	val = XPCS_GET_VAL(val, PMA_AFE_DFE_EN_CTRL, DFE_EN_0);
++	off += sprintf(buf + off, "DFE_EN_0:                      %x\n", val);
++
++	val = XPCS_GET_VAL(val, PMA_AFE_DFE_EN_CTRL, DFE_EN_3_1);
++	off += sprintf(buf + off, "DFE_EN_3_1:                    %x\n", val);
++
++	val = XPCS_RGRD_VAL(pdata, PMA_RX_EQ_CTRL4, CONT_ADAPT_0);
++	off += sprintf(buf + off, "CONT_ADAPT_0:                  %x\n", val);
++
++	val = XPCS_RGRD_VAL(pdata, PMA_RX_EQ_CTRL4, CONT_ADAPT_3_1);
++	off += sprintf(buf + off, "CONT_ADAPT_3_1:                %x\n", val);
++
++	mplla_ctrl2 = XPCS_RGRD(pdata, PMA_MPLLA_C2);
++
++	val = XPCS_GET_VAL(mplla_ctrl2, PMA_MPLLA_C2, MPLLA_DIV16P5_CLK_EN);
++	off += sprintf(buf + off, "MPLLA_DIV16P5_CLK_EN:          %x\n", val);
++
++	val = XPCS_GET_VAL(mplla_ctrl2, PMA_MPLLA_C2, MPLLA_DIV10_CLK_EN);
++	off += sprintf(buf + off, "MPLLA_DIV10_CLK_EN:            %x\n", val);
++
++	val = XPCS_GET_VAL(mplla_ctrl2, PMA_MPLLA_C2, MPLLA_DIV8_CLK_EN);
++	off += sprintf(buf + off, "MPLLA_DIV8_CLK_EN:             %x\n", val);
++
++	mpllb_ctrl2 = XPCS_RGRD(pdata, PMA_MPLLB_C2);
++
++	val = XPCS_GET_VAL(mpllb_ctrl2, PMA_MPLLB_C2, MPLLB_DIV10_CLK_EN);
++	off += sprintf(buf + off, "MPLLB_DIV10_CLK_EN:            %x\n", val);
++
++	val = XPCS_GET_VAL(mpllb_ctrl2, PMA_MPLLB_C2, MPLLB_DIV8_CLK_EN);
++	off += sprintf(buf + off, "MPLLB_DIV8_CLK_EN:             %x\n", val);
++
++	tx_eq0 = XPCS_RGRD(pdata, PMA_TX_EQ_C0);
++
++	val = XPCS_GET_VAL(tx_eq0, PMA_TX_EQ_C0, TX_EQ_MAIN);
++	off += sprintf(buf + off, "TX_EQ_MAIN:                    %x\n", val);
++
++	val = XPCS_GET_VAL(tx_eq0, PMA_TX_EQ_C0, TX_EQ_PRE);
++	off += sprintf(buf + off, "TX_EQ_PRE:                     %x\n", val);
++
++	tx_eq1 = XPCS_RGRD(pdata, PMA_TX_EQ_C1);
++
++	val = XPCS_GET_VAL(tx_eq1, PMA_TX_EQ_C1, TX_EQ_POST);
++	off += sprintf(buf + off, "TX_EQ_POST:                    %x\n", val);
++
++	val = XPCS_GET_VAL(tx_eq1, PMA_TX_EQ_C1, TX_EQ_OVR_RIDE);
++	off += sprintf(buf + off, "TX_EQ_OVR_RIDE:                %x\n", val);
++
++	return off;
++}
++
++static DEVICE_ATTR_RO(xpcs_table);
++
++static const char *const xpcs_status_strings[] = {
++	"Wait for Ack High 0",
++	"Wait for Ack Low 0",
++	"Wait for Ack High 1",
++	"Wait for Ack Low 1",
++	"Tx/Rx Stable (Power_Good state)",
++	"Power Save state",
++	"Power Down state",
++};
++
++static ssize_t xpcs_status_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct xpcs_prv_data *pdata;
++	int off = 0;
++	u32 val = 0;
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off = sprintf(buf + off, "\n%s: RX/TX Stable Status\n", pdata->name);
++	off += sprintf(buf + off, "\n");
++
++	val = XPCS_RGRD_VAL(pdata, PCS_DIG_STS, PSEQ_STATE);
++
++	if (val < ARRAY_SIZE(xpcs_status_strings))
++		off += sprintf(buf + off, "\tStatus:		      %s\n",
++			       xpcs_status_strings[val]);
++	else
++		off += sprintf(buf + off, "\tStatus:		      %s\n",
++			       "Unknown/Invalid Status");
++
++	return off;
++}
++static DEVICE_ATTR_RO(xpcs_status);
++
++static ssize_t reg_show(struct device *dev, struct device_attribute *attr,
++			char *buf)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	int off = 0;
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off += sprintf(buf + off, "Usage:\n");
++	off += sprintf(buf + off, "    read:  echo <addr> > reg\n");
++	off += sprintf(buf + off, "    write: echo <addr> <value> > reg\n");
++	off += sprintf(buf + off, "  notes: all parameters are HEX format\n");
++
++	return off;
++}
++
++static ssize_t reg_store(struct device *dev,
++			 struct device_attribute *attr,
++			 const char *buf, size_t count)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	u32 val = 0;
++	unsigned long reg_val, reg_off;
++	int err;
++	char *token;
++	char *b = (char *)&buf[0];
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++
++	if (count >= 4 && strncasecmp(buf, "help", 4) == 0) {
++		pr_info("Usage:\n");
++		pr_info("    help:  echo help > reg\n");
++		pr_info("    read:  echo <addr> > reg\n");
++		pr_info("    write: echo <addr> <value> > reg\n");
++		return count;
++	}
++
++	token = strsep(&b, " ");
++	if (!token)
++		return count;
++	err = kstrtoul(token, 16, &reg_off);
++	if (err) {
++		pr_err("incorrect XPCS register offset: %s\n", token);
++		return count;
++	}
++	token = strsep(&b, " ");
++	if (token) {
++		err = kstrtoul(token, 16, &reg_val);
++		if (err) {
++			pr_err("incorrect value: %s\n", token);
++			return count;
++		}
++		pr_info("%s: write off %08x val %08x\n", pdata->name,
++			(u32)reg_off, (u32)reg_val);
++		XPCS_RGWR(pdata, reg_off, reg_val);
++	}
++	val = XPCS_RGRD(pdata, reg_off);
++	pr_info("%s: read off %08x val %08x\n",
++		pdata->name, (u32)reg_off, val);
++	return count;
++}
++static DEVICE_ATTR_RW(reg);
++
++static ssize_t rxeq_show(struct device *dev, struct device_attribute *attr,
++			 char *buf)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	struct xpcs_serdes_cfg *pserdes = pdata->serdes_cfg;
++	int off = 0;
++	u32 val;
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off += sprintf(buf + off, "Register:\n");
++	val = XPCS_RGRD(pdata, PMA_RX_EQ_CTRL0);
++	off += sprintf(buf + off, "  vga1_gain:  %d\n", (val >> 12) & 0x0F);
++	off += sprintf(buf + off, "  vga2_gain:  %d\n", (val >> 8) & 0x0F);
++	off += sprintf(buf + off, "  ctle_pole:  %d\n", (val >> 5) & 0x07);
++	off += sprintf(buf + off, "  ctle_boost: %d\n", val & 0x1F);
++	val = XPCS_RGRD(pdata, PMA_RX_ATTN_CTRL);
++	off += sprintf(buf + off, "  attn_lvl:   %d\n", val & 0x0F);
++
++	off += sprintf(buf + off, "Configure:\n");
++	off += sprintf(buf + off, "  vga1_gain:  %d\n", pserdes->rx_vga1_gain[pdata->mode]);
++	off += sprintf(buf + off, "  vga2_gain:  %d\n", pserdes->rx_vga2_gain[pdata->mode]);
++	off += sprintf(buf + off, "  ctle_pole:  %d\n", pserdes->rx_ctle_pole[pdata->mode]);
++	off += sprintf(buf + off, "  ctle_boost: %d\n", pserdes->rx_ctle_boost[pdata->mode]);
++	off += sprintf(buf + off, "  attn_lvl:   %d\n", pserdes->rx_attn_lvl[pdata->mode]);
++
++	off += sprintf(buf + off, "Calibration: %d\n", pserdes->no_phy_rx_auto_adapt ^ 0x01);
++
++	return off;
++}
++
++static ssize_t rxeq_store(struct device *dev, struct device_attribute *attr,
++			  const char *buf, size_t count)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	struct xpcs_serdes_cfg *pserdes = pdata->serdes_cfg;
++	char lbuf[256];
++	size_t n, len;
++	u32 val;
++
++	if (!pdata->state) {
++		pr_err("\n%s: power off\n", pdata->name);
++		return count;
++	}
++
++	len = min(count, sizeof(lbuf) - 1);
++	memcpy(lbuf, buf, len);
++	lbuf[len] = 0;
++
++	for (n = 0; n < len && lbuf[n] > ' '; n++)
++		;
++	lbuf[n] = 0;
++	for (; n < len && lbuf[n] <= ' '; n++)
++		;
++
++	if (n >= len) {
++		pr_err("echo <param> <val> > rxeq\n");
++		return count;
++	}
++
++	val = simple_strtoull(&lbuf[n], NULL, 0);
++	if (strncasecmp(lbuf, "vga1_gain", n) == 0)
++		pserdes->rx_vga1_gain[pdata->mode] = val;
++	else if (strncasecmp(lbuf, "vga2_gain", n) == 0)
++		pserdes->rx_vga2_gain[pdata->mode] = val;
++	else if (strncasecmp(lbuf, "ctle_pole", n) == 0)
++		pserdes->rx_ctle_pole[pdata->mode] = val;
++	else if (strncasecmp(lbuf, "ctle_boost", n) == 0)
++		pserdes->rx_ctle_boost[pdata->mode] = val;
++	else if (strncasecmp(lbuf, "attn_lvl", n) == 0)
++		pserdes->rx_attn_lvl[pdata->mode] = val;
++	else if (strncasecmp(lbuf, "rx_cali", n) == 0 || strncasecmp(lbuf, "Calibration", n) == 0)
++		pserdes->no_phy_rx_auto_adapt = val ? 0 : 1;
++	else {
++		pr_err("valid param:\n");
++		pr_err("  vga1_gain\n");
++		pr_err("  vga2_gain\n");
++		pr_err("  ctle_pole\n");
++		pr_err("  ctle_boost\n");
++		pr_err("  att_lvl\n");
++		pr_err("  rx_cali\n");
++		pr_err("input:\n");
++		pr_err("  \"%s\"\n", lbuf);
++	}
++
++	return count;
++}
++static DEVICE_ATTR_RW(rxeq);
++
++static ssize_t txeq_show(struct device *dev, struct device_attribute *attr,
++			 char *buf)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	struct xpcs_serdes_cfg *pserdes = pdata->serdes_cfg;
++	int off = 0;
++	u32 val;
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off += sprintf(buf + off, "Register:\n");
++	val = XPCS_RGRD(pdata, PMA_TX_EQ_C0);
++	off += sprintf(buf + off, "  main:    %d\n", XPCS_GET_VAL(val, PMA_TX_EQ_C0, TX_EQ_MAIN));
++	off += sprintf(buf + off, "  pre:     %d\n", XPCS_GET_VAL(val, PMA_TX_EQ_C0, TX_EQ_PRE));
++	val = XPCS_RGRD(pdata, PMA_TX_EQ_C1);
++	off += sprintf(buf + off, "  post:    %d\n", XPCS_GET_VAL(val, PMA_TX_EQ_C1, TX_EQ_POST));
++	off += sprintf(buf + off, "  ovrride: %d\n", XPCS_GET_VAL(val, PMA_TX_EQ_C1, TX_EQ_OVR_RIDE));
++
++	off += sprintf(buf + off, "Configure:\n");
++	off += sprintf(buf + off, "  main:    %d\n", pserdes->tx_eq_main[pdata->mode]);
++	off += sprintf(buf + off, "  pre:     %d\n", pserdes->tx_eq_pre[pdata->mode]);
++	off += sprintf(buf + off, "  post:    %d\n", pserdes->tx_eq_post[pdata->mode]);
++	off += sprintf(buf + off, "  ovrride: %d\n", pdata->mode_cfg->tx_eq_ovrride);
++
++	return off;
++}
++
++static ssize_t txeq_store(struct device *dev, struct device_attribute *attr,
++			  const char *buf, size_t count)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	struct xpcs_serdes_cfg *pserdes = pdata->serdes_cfg;
++	char lbuf[256];
++	size_t n, len;
++	u32 val;
++
++	if (!pdata->state) {
++		pr_err("\n%s: power off\n", pdata->name);
++		return count;
++	}
++
++	len = min(count, sizeof(lbuf) - 1);
++	memcpy(lbuf, buf, len);
++	lbuf[len] = 0;
++
++	for (n = 0; n < len && lbuf[n] > ' '; n++)
++		;
++	lbuf[n] = 0;
++	for (; n < len && lbuf[n] <= ' '; n++)
++		;
++
++	if (n >= len) {
++		pr_err("echo <param> <val> > rxeq\n");
++		return count;
++	}
++
++	val = simple_strtoull(&lbuf[n], NULL, 0);
++	if (strncasecmp(lbuf, "main", n) == 0)
++		pserdes->tx_eq_main[pdata->mode] = val;
++	else if (strncasecmp(lbuf, "pre", n) == 0)
++		pserdes->tx_eq_pre[pdata->mode] = val;
++	else if (strncasecmp(lbuf, "post", n) == 0)
++		pserdes->tx_eq_post[pdata->mode] = val;
++	else if (strncasecmp(lbuf, "ovrride", n) == 0)
++		pdata->mode_cfg->tx_eq_ovrride = val;
++	else {
++		pr_err("valid param:\n");
++		pr_err("  main\n");
++		pr_err("  pre\n");
++		pr_err("  post\n");
++		pr_err("  ovrride\n");
++		pr_err("input:\n");
++		pr_err("  \"%s\"\n", lbuf);
++	}
++
++	return count;
++}
++static DEVICE_ATTR_RW(txeq);
++
++static ssize_t mode_show(struct device *dev, struct device_attribute *attr,
++			 char *buf)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	int off = 0;
++	const char *mode_name[] = { "10G_KR", "10G_XAUI", "1G_SGMII", "2.5G_SGMII" };
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off += sprintf(buf, "%s\n", mode_name[pdata->mode_cfg->id]);
++
++	return off;
++}
++
++static ssize_t mode_store(struct device *dev, struct device_attribute *attr,
++			  const char *buf, size_t count)
++{
++	const char *mode_name[] = { "10G_KR", "10G_XAUI", "1G_SGMII", "2.5G_SGMII" };
++	char lbuf[256];
++	size_t n, len;
++
++	len = min(count, sizeof(lbuf) - 1);
++	for (n = 0; n < len && buf[n] > ' '; n++)
++		lbuf[n] = buf[n];
++	lbuf[n] = 0;
++	len = n;
++
++	for (n = 0; n < ARRAY_SIZE(mode_name); n++) {
++		if (strncasecmp(lbuf, mode_name[n], len))
++			continue;
++		xpcs_reinit(dev, n);
++		return count;
++	}
++	if (n >= ARRAY_SIZE(mode_name)) {
++		pr_err("valid modes:\n");
++		for (n = 0; n < ARRAY_SIZE(mode_name); n++)
++			pr_err("  %s\n", mode_name[n]);
++		pr_err("input:\n");
++		pr_err("  \"%s\"\n", lbuf);
++	}
++
++	return count;
++}
++static DEVICE_ATTR_RW(mode);
++
++static ssize_t cl37_show(struct device *dev, struct device_attribute *attr,
++			 char *buf)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	const char *an_name[] = { "disable", "SGMII MAC Side", "SGMII PHY Side", "1000/2500-BaseX" };
++	const struct {
++		const char *name;
++		u32 addr;
++	} cl37_regs[] = {
++		{ "SR_AN_CTRL", AN_CTRL },
++		{ "SR_MII_CTRL", SR_MII_CTRL },
++		{ "SR_MII_AN_ADV", SR_MII_AN_ADV },
++		{ "SR_MII_LP_BABL", SR_MII_LP_BABL },
++		{ "SR_MII_EXPN", SR_MII_EXPN },
++		{ "VR_MII_DIG_CTRL1", VR_MII_DIG_CTRL1 },
++		{ "VR_MII_AN_CTRL", VR_MII_AN_CTRL },
++		{ "VR_MII_AN_INTR_STS", VR_MII_AN_INTR_STS },
++		{ "VR_MII_LINK_TIMER_CTRL", VR_MII_LINK_TIMER_CTRL },
++	};
++	ssize_t off = 0, i;
++	u32 mode, phy_side, val;
++	const char *str1, *str2, *str3;
++	const char *linksts = NULL;
++
++	pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	off += sprintf(buf, "xpcs-cl37: %u, %s\n", pdata->cl37,
++		       an_name[pdata->cl37]);
++
++	off += sprintf(buf + off, "CL37 Registers:\n");
++	for (i = 0; i < ARRAY_SIZE(cl37_regs); i++)
++		off += sprintf(buf + off, "  %22s (0x%06x) - 0x%04x\n",
++			       cl37_regs[i].name, cl37_regs[i].addr,
++			       XPCS_RGRD(pdata, cl37_regs[i].addr) & 0xFFFF);
++
++	off += sprintf(buf + off, "CL37 Status:\n");
++	str1 = XPCS_RGRD_VAL(pdata, AN_CTRL, AN_EN) ? "enabled" : "disabled";
++	off += sprintf(buf + off, "  CL73              - %s\n", str1);
++	str1 = XPCS_RGRD_VAL(pdata, PCS_DIG_CTRL1, CL37_BP) ? "enabled" : "disabled";
++	off += sprintf(buf + off, "  CL37 in backplane - %s\n", str1);
++	str1 = XPCS_RGRD_VAL(pdata, SR_MII_CTRL, AN_ENABLE) ? "enabled" : "disabled";
++	off += sprintf(buf + off, "  CL37              - %s\n", str1);
++
++	phy_side = XPCS_RGRD_VAL(pdata, VR_MII_AN_CTRL, TX_CONFIG);
++	mode = XPCS_RGRD_VAL(pdata, VR_MII_AN_CTRL, PCS_MODE);
++	switch (mode) {
++	case 0:
++		off += sprintf(buf + off, "  ANEG Mode         - BaseX\n");
++		off += sprintf(buf + off, "    Advertised    15 Next Page %u\n",
++			       XPCS_RGRD_VAL(pdata, SR_MII_AN_ADV, NP));
++		val = XPCS_RGRD_VAL(pdata, SR_MII_AN_ADV, RF);
++		switch (val) {
++		case 0:
++			linksts = "No Error";
++			break;
++		case 1:
++			linksts = "Offline";
++			break;
++		case 2:
++			linksts = "Link Failure";
++			break;
++		case 3:
++			linksts = "ANEG Error";
++			break;
++		default:
++			linksts = "Unkown";
++		}
++		off += sprintf(buf + off, "               12~13 %s (%u)\n",
++			       linksts, val);
++		val = XPCS_RGRD_VAL(pdata, SR_MII_AN_ADV, PAUSE);
++		switch (val) {
++		case 0:
++			str1 = "No Pause";
++			break;
++		case 1:
++			str1 = "Asymmetric Pause towards the link partner";
++			break;
++		case 2:
++			str1 = "Symmetric Pause";
++			break;
++		case 3:
++			str1 = "Symmetric Pause and Asymmetric Pause towards the local device";
++			break;
++		default:
++			str1 = "Unkown";
++		}
++		off += sprintf(buf + off, "                 7~8 %s (%u)\n",
++			       str1, val);
++		if (XPCS_RGRD_VAL(pdata, SR_MII_AN_ADV, HD))
++			str1 = "Supported";
++		else
++			str1 = "Not Supported";
++		off += sprintf(buf + off, "                   6 Half Duplex %s\n",
++			       str1);
++		if (XPCS_RGRD_VAL(pdata, SR_MII_AN_ADV, FD))
++			str1 = "Supported";
++		else
++			str1 = "Not Supported";
++		off += sprintf(buf + off, "                   5 Full Duplex %s\n",
++			       str1);
++		break;
++	case 2:
++	case 3:
++		str1 = mode == 2 ? "SGMII" : "QSGMII";
++		str2 = phy_side ? "PHY" : "MAC";
++		off += sprintf(buf + off, "  ANEG Mode         - %s %s Side\n",
++			       str1, str2);
++		if (!phy_side) {
++			off += sprintf(buf + off, "    Advertised Word 0x4001\n");
++			break;
++		}
++		if (XPCS_RGRD_VAL(pdata, VR_MII_DIG_CTRL1, PHY_MODE_CTRL)) {
++			off += sprintf(buf + off, "    Advertised    15 xpcs_sgmii_link_sts_i\n");
++			off += sprintf(buf + off, "                  14 1\n");
++			off += sprintf(buf + off, "                  12 xpcs_sgmii_full_duplex_i\n");
++			off += sprintf(buf + off, "               10~11 xpcs_sgmii_link_speed_i[1:0]\n");
++			off += sprintf(buf + off, "                   0 1\n");
++			break;
++		}
++		val = XPCS_RGRD_VAL(pdata, VR_MII_AN_CTRL, SGMII_LINK_STS);
++		linksts = val ? "Link Up" : "Link Down";
++		off += sprintf(buf + off, "    Advertised    15 %s (%u)\n",
++			       linksts, val);
++		off += sprintf(buf + off, "                  14 1\n");
++		val = XPCS_RGRD_VAL(pdata, SR_MII_AN_ADV, FD);
++		str1 = val ? "Full Duplex" : "Half Duplex";
++		off += sprintf(buf + off, "                  12 %s (%u)\n",
++			       str1, val);
++		val = XPCS_RGRD_VAL(pdata, SR_MII_CTRL, SS6) << 1;
++		val |= XPCS_RGRD_VAL(pdata, SR_MII_CTRL, SS13);
++		switch (val) {
++		case 0:
++			str1 = "10Mbps";
++			break;
++		case 1:
++			str1 = "100Mbps";
++			break;
++		case 2:
++			str1 = "1000Mbps";
++			break;
++		default:
++			str1 = "Unknown";
++		}
++		off += sprintf(buf + off, "               10~11 %s (%u)\n",
++			       str1, val);
++		off += sprintf(buf + off, "                   0 1\n");
++		break;
++	default:
++		off += sprintf(buf + off, "  ANEG Mode         - Unknown (%u)\n",
++			       mode);
++	}
++
++	if (XPCS_RGRD_VAL(pdata, VR_MII_DIG_CTRL1, CL37_TMR_OVR_RIDE)) {
++		val = XPCS_RGRD(pdata, VR_MII_LINK_TIMER_CTRL) & 0xFFFF;
++		off += sprintf(buf + off, "  Link Timer        - 0x%04x\n", val);
++	} else
++		off += sprintf(buf + off, "  Link Timer        - default\n");
++	str1 = XPCS_RGRD_VAL(pdata, VR_MII_AN_CTRL, MII_CONTROL) ? "8-bit GMII Mode" : "4-bit MII Mode";
++	off += sprintf(buf + off, "  MII (100/10Mbps)  - %s\n", str1);
++	str1 = XPCS_RGRD_VAL(pdata, VR_MII_AN_CTRL, MII_AN_INTR_EN) ? "enabled" : "disabled";
++	off += sprintf(buf + off, "  ANEG Complete Int - %s\n", str1);
++	str1 = XPCS_RGRD_VAL(pdata, VR_MII_AN_CTRL, MII_AN_INTR_EN) ? "enabled" : "disabled";
++
++	val = XPCS_RGRD(pdata, VR_MII_AN_INTR_STS) & 0xFFFF;
++	XPCS_RGWR(pdata, VR_MII_AN_INTR_STS, val & ~1);
++	str1 = (val & BIT(0)) ? "completed" : "not completed";
++	off += sprintf(buf + off, "  ANEG Result       - %s\n", str1);
++	str1 = (val & BIT(4)) ? "link up" : "link down";
++	off += sprintf(buf + off, "                      %s\n", str1);
++	str2 = (val & BIT(1)) ? "full duplex" : "half duplex";
++	off += sprintf(buf + off, "                      %s\n", str2);
++	switch ((val >> 2) & 0x03) {
++	case 0:
++		str3 = "10Mbps";
++		break;
++	case 1:
++		str3 = "100Mbps";
++		break;
++	case 2:
++		str3 = "1000Mbps";
++		break;
++	default:
++		str3 = "unknown speed (3)";
++	}
++	off += sprintf(buf + off, "                      %s\n", str3);
++
++	if (XPCS_RGRD_VAL(pdata, VR_MII_DIG_CTRL1, PHY_MODE_CTRL)) {
++		off += sprintf(buf + off, "  Setting aft. ANEG - input signals\n");
++		off += sprintf(buf + off, "                      xpcs_sgmii_link_sts_i\n");
++		off += sprintf(buf + off, "                      xpcs_sgmii_full_duplex_i\n");
++		off += sprintf(buf + off, "                      xpcs_sgmii_link_speed_i[1:0]\n");
++	} else if (XPCS_RGRD_VAL(pdata, VR_MII_DIG_CTRL1, MAC_AUTO_SW)) {
++		off += sprintf(buf + off, "  Setting aft. ANEG - ANEG result\n");
++		off += sprintf(buf + off, "                      %s\n", str1);
++		off += sprintf(buf + off, "                      %s\n", str2);
++		off += sprintf(buf + off, "                      %s\n", str3);
++	} else {
++		off += sprintf(buf + off, "  Setting aft. ANEG - MII Settings\n");
++
++		off += sprintf(buf + off, "                      %s\n", linksts);
++		str1 = XPCS_RGRD_VAL(pdata, SR_MII_CTRL, DUPLEX_MODE) ? "full duplex" : "half duplex";
++		off += sprintf(buf + off, "                      %s\n", str1);
++		val = XPCS_RGRD_VAL(pdata, SR_MII_CTRL, SS6) << 1;
++		val |= XPCS_RGRD_VAL(pdata, SR_MII_CTRL, SS13);
++		switch (val) {
++		case 0:
++			str1 = "10Mbps";
++			break;
++		case 1:
++			str1 = "100Mbps";
++			break;
++		case 2:
++			str1 = "1000Mbps";
++			break;
++		default:
++			str1 = "Unknown";
++		}
++		off += sprintf(buf + off, "                      %s\n", str1);
++	}
++
++	return off;
++}
++
++static void cl37_help(void)
++{
++	pr_info("Usage:\n");
++	pr_info("  echo <cmd> [mac|phy] [speed <10|100|1000|2500>] > cl37\n");
++	pr_info("  cmd: help    - this page\n");
++	pr_info("       disable - disable CL37\n");
++	pr_info("       sgmii   - enable SGMII ANEG, take parameters MAC, PHY, speed\n");
++	pr_info("       basex   - enable 1000/2500-BaseX ANEG\n");
++	pr_info("       restart - restart ANEG\n");
++}
++
++static ssize_t cl37_store(struct device *dev, struct device_attribute *attr,
++			  const char *buf, size_t count)
++{
++	const char *ct = " \t\n";
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	char lbuf[256];
++	size_t len;
++	char *p, *token;
++
++	len = min(count, sizeof(lbuf) - 1);
++	memcpy(lbuf, buf, len);
++	lbuf[len] = '\0';
++
++	p = lbuf;
++	token = strsep(&p, ct);
++	if (!token) {
++		cl37_help();
++		return count;
++	}
++
++	len = strlen(token);
++	if (strncasecmp(token, "disable", min_t(size_t, len, 7UL)) == 0) {
++		pdata->cl37 = CONN_TYPE_ANEG_DIS;
++		if (pdata->mode == TWOP5G_SGMII_MODE)
++			pdata->speed = SPEED_2500;
++		else
++			pdata->speed = SPEED_1000;
++		XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS13, 0);
++		XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS6, 1);
++		xpcs_disable_an(pdata);
++		pr_info("Disable Clause 37\n");
++	} else if (strncasecmp(token, "sgmii", min_t(size_t, len, 5UL)) == 0) {
++		u32 set_phy = 0, set_speed = 0;
++		u32 speed = 2;
++
++		for (token = strsep(&p, ct); token; token = strsep(&p, ct)) {
++			len = strlen(token);
++			if (!len)
++				continue;
++
++			if (set_speed) {
++				switch (simple_strtoull(token, NULL, 0)) {
++				case 10:
++					speed = 0;
++					break;
++				case 100:
++					speed = 1;
++					break;
++				default:
++					break;
++				}
++				set_speed = 0;
++				continue;
++			}
++
++			if (strncasecmp(token, "PHY", min_t(size_t, len, 3UL)) == 0)
++				set_phy = 1;
++			else if (strncasecmp(token, "speed", min_t(size_t, len, 5UL)) == 0)
++				set_speed = 1;
++		}
++
++		pdata->cl37 = set_phy ? CONN_TYPE_ANEG_PHY : CONN_TYPE_ANEG_MAC;
++		switch (speed) {
++		case 0:
++			pdata->speed = SPEED_10;
++			break;
++		case 1:
++			pdata->speed = SPEED_100;
++			break;
++		default:
++			pdata->speed = pdata->mode == TWOP5G_SGMII_MODE ?
++					       SPEED_2500 :
++					       SPEED_1000;
++		}
++		XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS13, speed & BIT(0));
++		XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS6, (speed >> 1) & BIT(0));
++		xpcs_cl37_an(pdata);
++		if (set_phy)
++			pr_info("Enable Clause 37, SGMII PHY Side ANEG\n");
++		else
++			pr_info("Enable Clause 37, SGMII MAC Side ANEG\n");
++	} else if (strncasecmp(token, "basex", min_t(size_t, len, 5UL)) == 0) {
++		pdata->cl37 = CONN_TYPE_ANEG_BX;
++		if (pdata->mode == TWOP5G_SGMII_MODE)
++			pdata->speed = SPEED_2500;
++		else
++			pdata->speed = SPEED_1000;
++		XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS13, 0);
++		XPCS_RGWR_VAL(pdata, SR_MII_CTRL, SS6, 1);
++		xpcs_cl37_an(pdata);
++		pr_info("Enable Clause 37, 1000/2500-BaseX ANEG\n");
++	} else if (strncasecmp(token, "restart", min_t(size_t, len, 7UL)) == 0 || strncasecmp(token, "reaneg", min_t(size_t, len, 6UL)) == 0) {
++		XPCS_RGWR_VAL(pdata, SR_MII_CTRL, RESTART_ANEG, 1);
++	} else
++		cl37_help();
++
++	return count;
++}
++static DEVICE_ATTR_RW(cl37);
++
++static void serdes_tx_test_pattern_cfg_get(struct xpcs_prv_data *pdata)
++{
++	int val;
++
++	val = XPCS_RGRD(pdata, PCS_TP_CTRL) & 0xFFFF;
++	if (val & 0xA)
++		pr_info("\tTX bert mode = BERT_SQUAREWAVE_TX");
++	else if (val & 0x10)
++		pr_info("\tTX bert mode = BERT_PRBS31_TX");
++	else if (val & 0x40)
++		pr_info("\tTX bert mode = BERT_PRBS9_TX");
++	else
++		pr_info("\tTX bert mode = BERT_TX_MODE_DISABLE");
++}
++
++static void serdes_rx_test_pattern_cfg_get(struct xpcs_prv_data *pdata)
++{
++	int val;
++
++	val = XPCS_RGRD(pdata, PCS_TP_CTRL) & 0xFFFF;
++	if (val & 0x20)
++		pr_info("\tTX bert mode = BERT_PRBS31_RX");
++	val = XPCS_RGRD(pdata, PCS_KR_CTRL) & 0xFFFF;
++	if (val & 0x80)
++		pr_info("\tTX bert mode = BERT_PRBS9_TX");
++}
++
++static void serdes_rx_bit_error_get(struct xpcs_prv_data *pdata)
++{
++	int val;
++
++	val = XPCS_RGRD(pdata, PCS_TP_ERRCR);
++	pr_info("tp_error_cnt	= 0x%x\n", val);
++	val = XPCS_RGRD(pdata, PCS_KR_STS2);
++	val = XPCS_RGRD_VAL(pdata, PCS_KR_STS2, ERR_BLK);
++	pr_info("error_block_count	= 0x%x\n", val);
++	val = XPCS_RGRD_VAL(pdata, PCS_KR_STS2, BER_CNT);
++	pr_info("bit_error_rate_counter	=0x%x\n", val);
++	val = XPCS_RGRD_VAL(pdata, PCS_KR_STS2, LAT_HBER);
++	pr_info("latched_high_bit_err_rate	=0x%x\n", val);
++	val = XPCS_RGRD_VAL(pdata, PCS_KR_STS2, LAT_BL);
++	pr_info("latched_block_lock	=0x%x\n", val);
++}
++
++static ssize_t bert_show(struct device *dev, struct device_attribute *attr,
++			 char *buf)
++{
++	ssize_t off = 0;
++	const char *str;
++	int val;
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++
++	if (!pdata->state)
++		return sprintf(buf, "\n%s: power off\n", pdata->name);
++
++	str = XPCS_RGRD_VAL(pdata, PCS_TP_CTRL, TP_SEL) ?
++		      "enabled" :
++		      "disabled";
++	off += sprintf(buf + off, "\tTx_test_pattern:	%s\n",
++		       str);
++	str = XPCS_RGRD_VAL(pdata, PCS_TP_CTRL, RTP_EN) ?
++		      "enabled" :
++		      "disabled";
++	off += sprintf(buf + off, "\tRx_test_pattern:	%s\n",
++		       str);
++	str = XPCS_RGRD_VAL(pdata, PCS_DIG_CTRL1, R2TLBE) ? "enabled" : "disabled";
++	off += sprintf(buf + off, "\tRemote loopback:	%s\n",
++		       str);
++	str = XPCS_RGRD_VAL(pdata, PMA_CTRL1, LB) ?
++		      "enabled" :
++		      "disabled";
++	off += sprintf(buf + off, "\tLocal loopback:	%s\n",
++		       str);
++	val = XPCS_RGRD(pdata, PCS_TP_CTRL) & 0xFFFF;
++	if (val & 0xA)
++		off += sprintf(buf + off, "\tTX BERT MODE: %s\n",
++			       "\tBERT_SQUAREWAVE_TX");
++	else if (val & 0x10)
++		off += sprintf(buf + off, "\tTX BERT MODE: %s\n",
++			       "\tBERT_PRBS31_TX");
++	else if (val & 0x40)
++		off += sprintf(buf + off, "\tTX BERT MODE: %s\n",
++			       "\tBERT_PRBS39_TX");
++	else
++		off += sprintf(buf + off, "\tTX BERT MODE: %s\n",
++			       "\tBERT_TX_MODE_DISABLE");
++	val = XPCS_RGRD(pdata, PCS_TP_CTRL) & 0xFFFF;
++	if (val & 0x20)
++		off += sprintf(buf + off, "\tRX BERT MODE: %s\n",
++			       "\tBERT_PRBS31_RX");
++	val = XPCS_RGRD(pdata, PCS_KR_CTRL) & 0xFFFF;
++	if (val & 0x80)
++		off += sprintf(buf + off, "\tRX BERT MODE: %s\n",
++			       "\tBERT_PRBS9_RX");
++	return off;
++}
++
++static void bert_help(void)
++{
++	pr_info("Usage:\n");
++	pr_info("  echo <cmd>  > bert\n");
++	pr_info("	 cmd:\n");
++	pr_info("       tx_test_pattern_enable:		Enable Tx pattern\n");
++	pr_info("       tx_test_pattern_disable:	Disable Tx test pattern\n");
++	pr_info("       rx_test_pattern_enable:		Enable Rx test pattern\n");
++	pr_info("       rx_test_pattern_disable:	Disable Rx test pattern\n");
++	pr_info("       remote_loop_enable:			Enable parallel Rx to Tx loop\n");
++	pr_info("       remote_loop_disable:		Disable parallel Rx to Tx loop\n");
++	pr_info("       local_loop_enable:			Enable serial Rx to Tx loop\n");
++	pr_info("       local_loop_disable:			Disable serial Rx to Tx loop\n");
++	pr_info("       tx_test_pattern_cfg_set:	Define the pattern to be sent (PRBS/fixed pattern)\n");
++	pr_info("       tx_test_pattern_cfg_get:	Get Tx BERT mode\n");
++	pr_info("       rx_test_pattern_cfg_set:	Define the pattern to be received (PRBS/fixed pattern)\n");
++	pr_info("       rx_test_pattern_cfg_get:	Get Rx BERT mode\n");
++	pr_info("       rx_bit_error_counter_get:	Read the bit error counter,clear-on-read\n");
++}
++
++struct bert_cmd {
++	const char *name;
++	int val;
++};
++
++static struct bert_cmd bert_cmd_tbl[] = {
++	{ "tx_test_pattern_enable", 0 },
++	{ "tx_test_pattern_disable", 1 },
++	{ "rx_test_pattern_enable", 2 },
++	{ "rx_test_pattern_disable", 3 },
++	{ "remote_loop_enable", 4 },
++	{ "remote_loop_disable", 5 },
++	{ "local_loop_enable", 6 },
++	{ "local_loop_disable", 7 },
++	{ "tx_test_pattern_cfg_set", 8 },
++	{ "tx_test_pattern_cfg_get", 9 },
++	{ "rx_test_pattern_cfg_set", 10 },
++	{ "rx_test_pattern_cfg_get", 11 },
++	{ "rx_bit_error_counter_get", 12 },
++};
++
++static int bert_cmd_idx_get(const char *name)
++{
++	struct bert_cmd *p;
++
++	for (p = bert_cmd_tbl; p->name; p++) {
++		if (strncasecmp(p->name, name, strlen(name)) == 0)
++			return p->val;
++	}
++
++	return -EINVAL;
++}
++
++static ssize_t bert_store(struct device *dev, struct device_attribute *attr,
++			  const char *buf, size_t count)
++{
++	struct xpcs_prv_data *pdata = dev_get_drvdata(dev);
++	char lbuf[256];
++	size_t len;
++	char *p, *token;
++	const char *ct = " \t\n";
++	int index;
++
++	len = min(count, sizeof(lbuf) - 1);
++	memcpy(lbuf, buf, len);
++	lbuf[len] = '\0';
++
++	p = lbuf;
++	token = strsep(&p, ct);
++	if (!token) {
++		bert_help();
++		return count;
++	}
++	len = strlen(token);
++	index = bert_cmd_idx_get(token);
++	switch (index) {
++	case 0:
++		XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, TP_SEL, 1);
++		break;
++	case 1:
++		XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, TP_SEL, 0);
++		break;
++	case 2:
++		XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, RTP_EN, 1);
++		break;
++	case 3:
++		XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, RTP_EN, 0);
++		break;
++	case 4:
++		XPCS_RGWR_VAL(pdata, PCS_DIG_CTRL1, R2TLBE, 1);
++		break;
++	case 5:
++		XPCS_RGWR_VAL(pdata, PCS_DIG_CTRL1, R2TLBE, 0);
++		break;
++	case 6:
++		XPCS_RGWR_VAL(pdata, PMA_CTRL1, LB, 1);
++		break;
++	case 7:
++		XPCS_RGWR_VAL(pdata, PMA_CTRL1, LB, 0);
++		break;
++	case 8:
++		for (token = strsep(&p, ct); token; token = strsep(&p, ct)) {
++			len = strlen(token);
++			if (!len)
++				continue;
++			if (strncasecmp(token, "square",
++					min_t(size_t, len, 6UL)) == 0) {
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, TTP_EN, 1);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL,
++					      PRBS31T_EN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, PRBS9T_EN, 0);
++			} else if (strncasecmp(token, "PRBS31",
++					       min_t(size_t, len, 6UL)) == 0) {
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, TTP_EN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, TP_SEL, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, PRBS9T_EN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL,
++					      PRBS31T_EN, 1);
++			} else if (strncasecmp(token, "PRBS9",
++					       min_t(size_t, len, 5UL)) == 0) {
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, TTP_EN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, TP_SEL, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL,
++					      PRBS31T_EN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, PRBS9T_EN, 1);
++			} else if (strncasecmp(token, "RANDOM",
++					       min_t(size_t, len, 6UL)) == 0)
++				pr_info("WARN: random mode not supported");
++		}
++		break;
++	case 9:
++		serdes_tx_test_pattern_cfg_get(pdata);
++		break;
++	case 10:
++		for (token = strsep(&p, ct); token; token = strsep(&p, ct)) {
++			len = strlen(token);
++			if (!len)
++				continue;
++			if (strncasecmp(token, "PRBS31",
++					min_t(size_t, len, 6UL)) == 0) {
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, RTP_EN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_KR_CTRL, PRBS9RXEN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL,
++					      PRBS31R_EN, 1);
++
++			} else if (strncasecmp(token, "PRBS9",
++					       min_t(size_t, len, 5UL)) == 0) {
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL, RTP_EN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_TP_CTRL,
++					      PRBS31R_EN, 0);
++				XPCS_RGWR_VAL(pdata, PCS_KR_CTRL, PRBS9RXEN, 1);
++			} else if (strncasecmp(token, "RANDOM",
++					       min_t(size_t, len, 6UL)) == 0) {
++				pr_info("random not supported");
++			}
++		}
++		break;
++	case 11:
++		serdes_rx_test_pattern_cfg_get(pdata);
++		break;
++	case 12:
++		serdes_rx_bit_error_get(pdata);
++		break;
++	default:
++		bert_help();
++		break;
++	}
++
++	return count;
++}
++
++static DEVICE_ATTR_RW(bert);
++
++static struct attribute *xpcs_attrs[] = {
++	&dev_attr_xpcs_cl73_info.attr,
++	&dev_attr_xpcs_status.attr,
++	&dev_attr_xpcs_table.attr,
++	&dev_attr_xpcs_linksts.attr,
++	&dev_attr_reg.attr,
++	&dev_attr_rxeq.attr,
++	&dev_attr_txeq.attr,
++	&dev_attr_mode.attr,
++	&dev_attr_cl37.attr,
++	&dev_attr_bert.attr,
++	NULL,
++};
++
++ATTRIBUTE_GROUPS(xpcs);
++
++int xpcs_sysfs_init(struct xpcs_prv_data *priv)
++{
++	return sysfs_create_groups(&priv->dev->kobj, xpcs_groups);
++}
