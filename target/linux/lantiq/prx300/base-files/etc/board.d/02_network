@@ -1,0 +1,21 @@
+#
+# Copyright (C) 2026 OpenWrt.org
+#
+
+. /lib/functions/uci-defaults.sh
+. /lib/functions/system.sh
+
+board_config_update
+
+board=$(board_name)
+
+case "$board" in
+maxlinear,prx126-sfp-pon|\
+*)
+	ucidef_set_interface_lan 'eth0_0'
+	;;
+esac
+
+board_config_flush
+
+exit 0
