@@ -7,6 +7,7 @@
  */
 /dts-v1/;
 
+#include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/interrupt-controller/mips-gic.h>
 
@@ -24,6 +25,7 @@
 
 	aliases {
 		serial0 = &asc0;
+		i2c0 = &i2c_gpio;
 	};
 
 	/*
@@ -119,6 +121,23 @@
 			reg = <0x100000 0x80000>;
 		};
 
+		gpio0: gpio@300000 {
+			gpio-controller;
+			#gpio-cells = <2>;
+			reg = <0x300000 0x80>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 172 IRQ_TYPE_LEVEL_HIGH>;
+			ngpios = <32>;
+			gpio-ranges = <&pinctrl 0 0 32>;
+		};
+
+		pinctrl: pinctrl@310000 {
+			compatible = "intel,prx300-pinctrl", "intel,lgm-io";
+			reg = <0x310000 0x10000>;
+		};
+
 		/* ASC0: its "freq" input is ssx4 (FDV 486, BG 102 at 115200 baud = 200 MHz) */
 		asc0: serial@380000 {
 			compatible = "lantiq,asc";
@@ -131,6 +150,26 @@
 			clock-names = "freq", "asc";
 		};
 	};
+	i2c_gpio: i2c-gpio {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpio0 27 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpio0 26 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* Optical WAN transceiver EEPROM (A0h / A2h) */
+		eeprom@50 {
+			compatible = "atmel,24c02";
+			reg = <0x50>;
+		};
+
+		eeprom@51 {
+			compatible = "atmel,24c02";
+			reg = <0x51>;
+		};
+	};
+
 	/*
 	 * Cadence QSPI with the Winbond W25N01GV SPI-NAND. Its AHB window is in
 	 * the "TOP IO" space at 0xb0000000; indirect transfers trigger at
@@ -142,7 +181,7 @@
 		interrupt-parent = <&gic>;
 		interrupts = <GIC_SHARED 110 IRQ_TYPE_EDGE_RISING>;
 		clocks = <&qspiclk>;
-		cdns,fifo-depth = <128>;
+		cdns,fifo-depth = <256>;
 		cdns,fifo-width = <4>;
 		cdns,trigger-address = <0>;
 		#address-cells = <1>;

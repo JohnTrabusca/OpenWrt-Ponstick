@@ -1,0 +1,18 @@
+From: OpenWrt PRX300 Port <dev@openwrt.org>
+Subject: [PATCH] pinctrl: equilibrium: allow building on Lantiq GRX500/PRX300
+
+The MaxLinear PRX300 SoC uses the same Intel Equilibrium pinmux and GPIO
+controller IP (identical register layout) as Intel Lightning Mountain (LGM).
+Allow enabling PINCTRL_EQUILIBRIUM on SOC_GRX500.
+
+--- a/drivers/pinctrl/Kconfig
++++ b/drivers/pinctrl/Kconfig
+@@ -230,7 +230,7 @@ config PINCTRL_DENVERTON
+ config PINCTRL_EQUILIBRIUM
+ 	tristate "Generic pinctrl and GPIO driver for Intel Lightning Mountain SoC"
+ 	depends on OF && HAS_IOMEM
+-	depends on X86 || COMPILE_TEST
++	depends on X86 || SOC_GRX500 || COMPILE_TEST
+ 	select PINMUX
+ 	select PINCONF
+ 	select GPIOLIB
