@@ -27,6 +27,11 @@
 	aliases {
 		serial0 = &asc0;
 		i2c0 = &i2c_gpio;
+		dma0 = &dma0;
+		dma1 = &dma1tx;
+		dma2 = &dma1rx;
+		dma3 = &dma2tx;
+		dma4 = &dma2rx;
 		combophy0 = &combophy0;
 	};
 
@@ -158,6 +163,96 @@
 				     <GIC_SHARED 106 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cgu0 PRX300_CLK_SSX4>, <&cgu0 PRX300_GCLK_URT0>;
 			clock-names = "freq", "asc";
+		};
+
+		dma0: dma@e00000 {
+			compatible = "lantiq,dma0-grx500", "lantiq,dma-xway";
+			reg = <0xe00000 0x100000>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 64 IRQ_TYPE_LEVEL_HIGH>;
+			lantiq,desc-num = <16>;
+			lantiq,dma-burst = <2>;
+			lantiq,dma-polling-cnt = <4>;
+			lantiq,dma-drb = <0>;
+			lantiq,budget = <20>;
+			clocks = <&cgu0 PRX300_GCLK_DMA0>;
+		};
+	};
+
+	bus@18000000 {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0x0 0x18000000 0x2000000>;
+
+		dma1tx: dma@200000 {
+			compatible = "lantiq,dma-grx500";
+			reg = <0x200000 0x10000>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 65 IRQ_TYPE_LEVEL_HIGH>;
+			lantiq,dma-pkt-arb = <2>;
+			lantiq,dma-burst = <16>;
+			lantiq,dma-polling-cnt = <6>;
+			lantiq,dma-chan-fc = <1>;
+			lantiq,dma-desc-fod = <1>;
+			lantiq,dma-desc-in-sram = <0>;
+			lantiq,dma-byte-en = <1>;
+			lantiq,dma-orrc = <8>;
+			lantiq,dma-txendi = <1>;
+			lantiq,dma-rxendi = <1>;
+			lantiq,budget = <20>;
+		};
+
+		dma1rx: dma@300000 {
+			compatible = "lantiq,dma-grx500";
+			reg = <0x300000 0x10000>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 66 IRQ_TYPE_LEVEL_HIGH>;
+			lantiq,dma-pkt-arb = <2>;
+			lantiq,dma-burst = <16>;
+			lantiq,dma-polling-cnt = <6>;
+			lantiq,dma-chan-fc = <0>;
+			lantiq,dma-desc-fod = <1>;
+			lantiq,dma-desc-in-sram = <0>;
+			lantiq,dma-byte-en = <0>;
+			lantiq,dma-txendi = <1>;
+			lantiq,dma-rxendi = <1>;
+			lantiq,budget = <20>;
+		};
+
+		dma2tx: dma@500000 {
+			compatible = "lantiq,dma-grx500";
+			reg = <0x500000 0x100000>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 67 IRQ_TYPE_LEVEL_HIGH>;
+			lantiq,dma-pkt-arb = <2>;
+			lantiq,dma-burst = <16>;
+			lantiq,dma-polling-cnt = <6>;
+			lantiq,dma-chan-fc = <1>;
+			lantiq,dma-desc-fod = <1>;
+			lantiq,dma-desc-in-sram = <0>;
+			lantiq,dma-byte-en = <1>;
+			lantiq,dma-txendi = <1>;
+			lantiq,dma-rxendi = <1>;
+			lantiq,dma-orrc = <8>;
+			lantiq,budget = <20>;
+		};
+
+		dma2rx: dma@600000 {
+			compatible = "lantiq,dma-grx500";
+			reg = <0x600000 0x100000>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 68 IRQ_TYPE_LEVEL_HIGH>;
+			lantiq,dma-pkt-arb = <2>;
+			lantiq,dma-burst = <16>;
+			lantiq,dma-polling-cnt = <6>;
+			lantiq,dma-chan-fc = <0>;
+			lantiq,dma-desc-fod = <1>;
+			lantiq,dma-desc-in-sram = <0>;
+			lantiq,dma-byte-en = <1>;
+			lantiq,dma-txendi = <1>;
+			lantiq,dma-rxendi = <1>;
+			lantiq,budget = <20>;
 		};
 	};
 	i2c_gpio: i2c-gpio {
