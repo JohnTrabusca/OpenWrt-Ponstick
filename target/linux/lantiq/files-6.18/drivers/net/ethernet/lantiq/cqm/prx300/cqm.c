@@ -3626,7 +3626,9 @@ static irqreturn_t cqm_isr(int irq, void *dev_id)
 static int cqm_interrupt_init(void)
 {
 	int ret = 0;
+#ifdef CONFIG_SMP
 	struct cpumask cpumask;
+#endif
 
 	ret = devm_request_irq(cqm_ctrl->dev, cqm_ctrl->cbm_irq[0], cqm_isr, 0,
 			       "cbm_eqm", NULL);
@@ -3643,15 +3645,15 @@ static int cqm_interrupt_init(void)
 			LOGF_KLOG_ERROR("Can not get IRQ - %d", ret);
 			return ret;
 		}
+		set_intr_to_line(1, 4);
+#ifdef CONFIG_SMP
 		/* Set the Affinity to VPE0 */
 		cpumask.bits[0] = 0x1;
 		ret = irq_set_affinity(cqm_ctrl->cbm_irq[1], &cpumask);
-		if (ret) {
+		if (ret)
 			dev_err(cqm_ctrl->dev, "Can not set affinity for IRQ - %d",
 				cqm_ctrl->cbm_irq[1]);
-		} else {
-			set_intr_to_line(1, 4);
-		}
+#endif
 	}
 
 	if (cqm_ctrl->cbm_irq[2]) {
@@ -3661,15 +3663,15 @@ static int cqm_interrupt_init(void)
 			LOGF_KLOG_ERROR("Can not get IRQ - %d", ret);
 			return ret;
 		}
+		set_intr_to_line(2, 5);
+#ifdef CONFIG_SMP
 		/* Set the Affinity to VPE1 */
 		cpumask.bits[0] = 0x2;
 		ret = irq_set_affinity(cqm_ctrl->cbm_irq[2], &cpumask);
-		if (ret) {
+		if (ret)
 			dev_err(cqm_ctrl->dev, "Can not set affinity for IRQ - %d",
 				cqm_ctrl->cbm_irq[2]);
-		} else {
-			set_intr_to_line(2, 5);
-		}
+#endif
 	}
 
 	if (cqm_ctrl->cbm_irq[3]) {
@@ -3679,15 +3681,15 @@ static int cqm_interrupt_init(void)
 			dev_err(cqm_ctrl->dev, "Can not get IRQ - %d", ret);
 			return ret;
 		}
+		set_intr_to_line(3, 6);
+#ifdef CONFIG_SMP
 		/* Set the Affinity to VPE2 */
 		cpumask.bits[0] = 0x4;
 		ret = irq_set_affinity(cqm_ctrl->cbm_irq[3], &cpumask);
-		if (ret) {
+		if (ret)
 			dev_err(cqm_ctrl->dev, "Can not set affinity for IRQ - %d",
 				cqm_ctrl->cbm_irq[3]);
-		} else {
-			set_intr_to_line(3, 6);
-		}
+#endif
 	}
 	if (cqm_ctrl->cbm_irq[4]) {
 		ret = devm_request_irq(cqm_ctrl->dev, cqm_ctrl->cbm_irq[4],
@@ -3696,16 +3698,16 @@ static int cqm_interrupt_init(void)
 			dev_err(cqm_ctrl->dev, "Can not get IRQ - %d", ret);
 			return ret;
 		}
+		set_intr_to_line(4, 7);
+#ifdef CONFIG_SMP
 		/* Set the Affinity to VPE3 */
 		cpumask.bits[0] = 0x8;
 		ret = irq_set_affinity(cqm_ctrl->cbm_irq[4], &cpumask);
-		if (ret) {
+		if (ret)
 			dev_err(cqm_ctrl->dev,
 				"Can not set affinity for IRQ - %d",
 				cqm_ctrl->cbm_irq[4]);
-		} else {
-			set_intr_to_line(4, 7);
-		}
+#endif
 	}
 
 	return ret;

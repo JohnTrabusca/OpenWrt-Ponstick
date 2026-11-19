@@ -1,0 +1,26 @@
+--- a/net/core/skbuff.c
++++ b/net/core/skbuff.c
+@@ -91,6 +91,10 @@
+ #include <linux/indirect_call_wrapper.h>
+ #include <linux/textsearch.h>
+ 
++#ifdef CONFIG_LTQ_CBM
++#include <net/lantiq_cbm_api.h>
++#endif
++
+ #include "dev.h"
+ #include "devmem.h"
+ #include "netmem_priv.h"
+@@ -1077,6 +1081,12 @@ static void skb_free_head(struct sk_buff
+ 			return;
+ 		skb_free_frag(head);
+ 	} else {
++#ifdef CONFIG_LTQ_CBM
++		if (check_ptr_validation(head) == 1) {
++			cbm_buffer_free(smp_processor_id(), head, 0);
++			return;
++		}
++#endif
+ 		skb_kfree_head(head, skb_end_offset(skb));
+ 	}
+ }

@@ -11,6 +11,15 @@ config PRX300_CQM
 	help
 	  CQM driver for PRX300 platform.
 
+config XBAR_LE
+	bool "Crossbar Word Level Little Endian Support in Big Endian CPU"
+	depends on SOC_GRX500 && CPU_BIG_ENDIAN
+	default y
+	help
+	  PRX300 (Falcon Mountain) uses a little-endian crossbar with a
+	  big-endian MIPS CPU, so 4-DW DMA descriptors are stored in
+	  dw0/dw1/dw2/dw3 order rather than swapped 64-bit pairs.
+
 config CBM_LS_ENABLE
 	tristate "CBM loadspreader"
 	depends on PRX300_CQM

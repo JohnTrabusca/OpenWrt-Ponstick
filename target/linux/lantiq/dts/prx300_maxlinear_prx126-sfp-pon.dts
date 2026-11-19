@@ -272,6 +272,31 @@
 				rxfifo_err_thresh = <2>;
 			};
 
+			gsw_mac1: gsw_mac@1 {
+				status = "okay";
+				#address-cells = <1>;
+				#size-cells = <1>;
+				compatible = "intel,gsw_mac";
+				num_resources = <2>;
+				reg = <0x40000 0x2000 0x42000 0x3000>;
+				ranges = <0x0 0x00040000 0x00002000
+					  0x1 0x00042000 0x00003000>;
+				interrupt-parent = <&gic>;
+				interrupts = <GIC_SHARED 45 IRQ_TYPE_LEVEL_HIGH>;
+				speed = <10000>;
+				phy-mode = "xgmii";
+				clocks = <&cgu0 PRX300_CLK_PTP>;
+				clock-names = "ptp_clk";
+				clock-frequency = <500000000>;
+				ext-ref-time = <1>;
+				ts-ig-corr = <(-107)>;
+				ts-eg-corr = <89>;
+				macsec = <0>;
+				phy-type = "ethernet";
+				mac_idx = <3>;
+				rxfifo_err_thresh = <2>;
+			};
+
 			gsw_mac2: gsw_mac@2 {
 				status = "okay";
 				#address-cells = <1>;
