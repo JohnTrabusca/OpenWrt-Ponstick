@@ -27,6 +27,7 @@
 	aliases {
 		serial0 = &asc0;
 		i2c0 = &i2c_gpio;
+		combophy0 = &combophy0;
 	};
 
 	/*
@@ -111,8 +112,15 @@
 		ranges = <0x0 0x16000000 0x2000000>;
 
 		rcu: reset-controller@100000 {
-			compatible = "lantiq,rcu-grx500", "syscon";
+			compatible = "lantiq,rcu-grx500", "intel,rcu-lgm", "syscon";
 			reg = <0x100000 0x80000>;
+			#reset-cells = <2>;
+			intel,global-reset = <0x10 30>;
+		};
+
+		sysconf: chiptop@180000 {
+			compatible = "lantiq,chiptop-grx500", "syscon", "simple-mfd";
+			reg = <0x180000 0x1000>;
 		};
 
 		cgu0: cgu@200000 {
@@ -169,6 +177,43 @@
 		eeprom@51 {
 			compatible = "atmel,24c02";
 			reg = <0x51>;
+		};
+	};
+
+	combophy0: combophy@0 {
+		compatible = "intel,combophy-prx300", "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		reg = <0x1a300000 0x600000>;
+		ranges = <0x0 0x1a300000 0x541000>;
+
+		resets = <&rcu 0x10 18>;
+		reset-names = "phy";
+		intel,syscon = <&sysconf>;
+
+		cb0phy0: cb0phy@0 {
+			compatible = "intel,combo-phy";
+			#phy-cells = <0>;
+			status = "disabled";
+			reg = <0x0 0x40000>, <0x40000 0x1000>;
+			reg-names = "cr", "pcie";
+			clocks = <&cgu0 PRX300_CLK_CBPHY>, <&cgu0 PRX300_GCLK_CBPHY0>;
+			clock-names = "freq", "phy";
+			resets = <&rcu 0x10 12>;
+			reset-names = "phy";
+		};
+
+		cb0phy1: cb0phy@1 {
+			compatible = "intel,combo-phy";
+			#phy-cells = <0>;
+			status = "okay";
+			intel,mode = <1>; /* 0-pcie, 1-xpcs */
+			reg = <0x500000 0x40000>, <0x540000 0x1000>;
+			reg-names = "cr", "pcie";
+			clocks = <&cgu0 PRX300_CLK_CBPHY>, <&cgu0 PRX300_GCLK_CBPHY1>;
+			clock-names = "freq", "phy";
+			resets = <&rcu 0x10 13>;
+			reset-names = "phy";
 		};
 	};
 
