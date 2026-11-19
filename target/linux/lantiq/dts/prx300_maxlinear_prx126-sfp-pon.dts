@@ -7,6 +7,7 @@
  */
 /dts-v1/;
 
+#include <dt-bindings/clock/intel,prx300-clk.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/interrupt-controller/mips-gic.h>
@@ -51,27 +52,20 @@
 		};
 	};
 
-	/* the CGU's rates as the vendor kernel reports them (clk_summary) */
+	/* 40 MHz reference oscillator feeding the CGU PLLs */
+	osc: clock-osc {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <40000000>;
+		clock-output-names = "osc";
+	};
+
+	/* early CPU clock for plat_time_init() before CGU platform probe */
 	cpuclk: clock-cpu {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
 		clock-frequency = <400000000>;
-		clock-output-names = "cpu";
-	};
-
-	ssx4clk: clock-ssx4 {
-		compatible = "fixed-clock";
-		#clock-cells = <0>;
-		clock-frequency = <200000000>;
-		clock-output-names = "ssx4";
-	};
-
-	/* PLL0A / 4, the QSPI controller's reference */
-	qspiclk: clock-qspi {
-		compatible = "fixed-clock";
-		#clock-cells = <0>;
-		clock-frequency = <200000000>;
-		clock-output-names = "qspi";
+		clock-output-names = "earlycpu";
 	};
 
 	/* CPU 0's GIC local watchdog timer, counting the CPU clock; U-Boot starts it */
@@ -121,6 +115,14 @@
 			reg = <0x100000 0x80000>;
 		};
 
+		cgu0: cgu@200000 {
+			compatible = "intel,cgu-prx300", "syscon";
+			reg = <0x200000 0x810>;
+			#clock-cells = <1>;
+			clocks = <&osc>;
+			clock-names = "osc";
+		};
+
 		gpio0: gpio@300000 {
 			gpio-controller;
 			#gpio-cells = <2>;
@@ -146,7 +148,7 @@
 			interrupts = <GIC_SHARED 103 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SHARED 105 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SHARED 106 IRQ_TYPE_LEVEL_HIGH>;
-			clocks = <&ssx4clk>, <&ssx4clk>;
+			clocks = <&cgu0 PRX300_CLK_SSX4>, <&cgu0 PRX300_GCLK_URT0>;
 			clock-names = "freq", "asc";
 		};
 	};
@@ -180,7 +182,7 @@
 		reg = <0x19300000 0x1000>, <0xb0000000 0x1000>;
 		interrupt-parent = <&gic>;
 		interrupts = <GIC_SHARED 110 IRQ_TYPE_EDGE_RISING>;
-		clocks = <&qspiclk>;
+		clocks = <&cgu0 PRX300_CLK_QSPI>;
 		cdns,fifo-depth = <256>;
 		cdns,fifo-width = <4>;
 		cdns,trigger-address = <0>;
