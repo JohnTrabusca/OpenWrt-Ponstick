@@ -33,7 +33,21 @@
 		dma2 = &dma1rx;
 		dma3 = &dma2tx;
 		dma4 = &dma2rx;
+		qos0 = &qos0;
 		combophy0 = &combophy0;
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		linux,cma@26400000 {
+			reg = <0x26400000 0x1c00000>;
+			compatible = "shared-dma-pool";
+			reusable;
+			linux,cma-default;
+		};
 	};
 
 	/*
@@ -334,6 +348,92 @@
 			lantiq,dma-txendi = <1>;
 			lantiq,dma-rxendi = <1>;
 			lantiq,budget = <20>;
+		};
+
+		ppv4: ppv4@800000 {
+			compatible = "intel,ppv4", "simple-mfd";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clock-frequency-mhz = <500>;
+			clocks = <&cgu0 PRX300_CLK_NGI>, <&cgu0 PRX300_GCLK_PP>;
+			clock-names = "freq", "ppv4";
+			ranges = <0x0 0x800000 0xb60000>;
+
+			bm: bm@300000 {
+				status = "okay";
+				compatible = "intel,ppv4-bm";
+				reg-names = "reg-config", "reg-ram", "bmgr-pop-push";
+				reg = <0x300000 0x10000>, <0x310000 0x10000>,
+				      <0x3c0000 0x800>;
+				bmgr-pop-push-hw = <0x400000>;
+				max-policies = <8>;
+				max-groups = <2>;
+				max-pools = <4>;
+				max-pools-in-policy = <4>;
+				pool-pop-hw-en = <0>;
+				pcu-fifo-sz = <0x400>;
+			};
+
+			qos0: qos@0 {
+				status = "okay";
+				compatible = "intel,ppv4-qos";
+				reg-names = "reg-wred", "reg-uc",
+					    "reg-wake-uc", "reg-mbx-to-uc",
+					    "reg-bm-base";
+				reg = <0x20000 0x2000>, <0x40000 0x8100>,
+				      <0x51008 0x4>, <0x50260 0x18>,
+				      <0x0 0x0>;
+				max-ports = <128>;
+				max-queues = <256>;
+				enhanced-wsp = <1>;
+				wred-prioritize-pop = <0>;
+				wred-total-resources = <0x4a200>;
+				wred-p-const = <512>;
+				wred-max-q-size = <0x3fffff>;
+				num-reserved-ports = <128>;
+				num-reserved-queues = <64>;
+				fw-sec-data-stack-dccm = <1>;
+				fw-sec-data-stack-dccm-offset = <0>;
+				fw-sec-data-stack-dccm-max-sz = <0x2000>;
+			};
+		};
+
+		cqm: cqm@a40000 {
+			status = "okay";
+			compatible = "intel,prx300-cqm";
+			reg = <0xa40000 0x10000>,   /* TX PUSH DQM */
+			      <0xf00000 0x100000>,  /* CQM DMA DESC */
+			      <0x1010000 0x10000>,  /* CQM */
+			      <0x1020000 0x4000>,   /* QIDT */
+			      <0x1060000 0x10000>,  /* LS */
+			      <0x1080000 0x20000>,  /* CQM ENQ */
+			      <0x10c0000 0x40000>,  /* CBM DEQ */
+			      <0x1140000 0x400>,    /* QID2EP_MAP */
+			      <0x1200000 0x100000>, /* FSQM */
+			      <0x1100000 0x1000>,   /* CQEM PIB */
+			      <0x1141000 0x100>;    /* CBM PON CNTR */
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 192 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SHARED 196 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SHARED 197 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SHARED 198 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SHARED 199 IRQ_TYPE_LEVEL_HIGH>;
+			resets = <&rcu 0x10 8>;
+			reset-names = "cqm";
+			clocks = <&cgu0 PRX300_CLK_NGI>, <&cgu0 PRX300_GCLK_CQEM>;
+			clock-names = "freq", "cbm";
+			intel,syscon = <&sysconf>;
+			/* Scaled for 256 MiB / CMA pool (16 MiB total across 4 pools) */
+			intel,bm-buff-num = <0x1000 0x100 0x1000 0x100>;
+			intel,bm-buff-size = <0x400 0x2800 0x400 0x2800>;
+			intel,bm-buff-num-a1 = <0x2000>;
+			intel,bm-buff-size-a1 = <0x1000>;
+			intel,bm-buff-split = <0x2 0x2>;
+			intel,re-insertion = <1>;
+
+			DQ0: cpu-port0 {
+				intel,deq-port = <0 2>;
+			};
 		};
 	};
 	i2c_gpio: i2c-gpio {

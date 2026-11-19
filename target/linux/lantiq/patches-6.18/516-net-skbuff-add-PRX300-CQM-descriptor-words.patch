@@ -1,0 +1,12 @@
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -1083,6 +1083,9 @@
+ 	__u16			transport_header;
+ 	__u16			network_header;
+ 	__u16			mac_header;
++#ifdef CONFIG_LTQ_CBM
++	__u32			DW0, DW1, DW2, DW3;
++#endif
+ 
+ #ifdef CONFIG_KCOV
+ 	u64			kcov_handle;

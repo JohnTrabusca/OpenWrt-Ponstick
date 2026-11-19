@@ -1,0 +1,18 @@
+config LTQ_CBM
+	bool "Central Buffer / Queue Manager Driver (CBM/CQM)"
+	depends on SOC_GRX500
+	help
+	  Enable CBM/CQM driver for PRX300/GRX500 SoCs.
+
+config PRX300_CQM
+	bool "PRX300 CQM support"
+	depends on LTQ_CBM
+	select OF_RESERVED_MEM
+	help
+	  CQM driver for PRX300 platform.
+
+config CBM_LS_ENABLE
+	tristate "CBM loadspreader"
+	depends on PRX300_CQM
+	help
+	  Enable CBM loadspreader.

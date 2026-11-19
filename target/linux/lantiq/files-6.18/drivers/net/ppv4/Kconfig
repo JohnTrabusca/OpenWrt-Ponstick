@@ -1,0 +1,28 @@
+config PPV4
+	tristate "Intel / MaxLinear Packet Processor V4"
+	depends on SOC_GRX500
+	help
+	  Packet Processor V4 Driver (Buffer Manager and QoS Manager on PRX300).
+
+config PPV4_LGM
+	bool "Packet Processor V4 for LGM"
+	depends on PPV4
+	help
+	  Packet Processor V4 Driver for LGM.
+
+config PPV4_UT
+	bool "Packet Processor V4 Unit test"
+	depends on PPV4
+	help
+	  Packet Processor V4 Driver Unit Test.
+
+config PPV4_HW_MOD_REGS_LOGS
+	bool "Enable logs prints when modifying hw modules registers"
+	depends on PPV4
+	help
+	  Enable register modification logging.
+
+config PPV4_HW_MOD_REGS_LOGS_EN
+	hex "Bitmap specifying which hw modules should be enabled"
+	depends on PPV4_HW_MOD_REGS_LOGS
+	default 0x0

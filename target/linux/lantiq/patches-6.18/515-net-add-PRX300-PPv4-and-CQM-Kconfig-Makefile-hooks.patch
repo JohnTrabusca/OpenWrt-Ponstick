@@ -1,0 +1,40 @@
+--- a/drivers/net/Kconfig
++++ b/drivers/net/Kconfig
+@@ -513,6 +513,7 @@
+ source "drivers/net/dsa/Kconfig"
+ 
+ source "drivers/net/ethernet/Kconfig"
++source "drivers/net/ppv4/Kconfig"
+ 
+ source "drivers/net/fddi/Kconfig"
+ 
+--- a/drivers/net/Makefile
++++ b/drivers/net/Makefile
+@@ -54,6 +54,7 @@
+ obj-y += dsa/
+ endif
+ obj-$(CONFIG_ETHERNET) += ethernet/
++obj-$(CONFIG_PPV4) += ppv4/
+ obj-$(CONFIG_FDDI) += fddi/
+ obj-$(CONFIG_HIPPI) += hippi/
+ obj-$(CONFIG_HAMRADIO) += hamradio/
+--- a/drivers/net/ethernet/Kconfig
++++ b/drivers/net/ethernet/Kconfig
+@@ -127,6 +127,7 @@
+ 	  Intel / MaxLinear PRX300 SoC.
+ 
+ source "drivers/net/ethernet/lantiq/switch-api/Kconfig"
++source "drivers/net/ethernet/lantiq/cqm/Kconfig"
+ 
+ source "drivers/net/ethernet/adi/Kconfig"
+ source "drivers/net/ethernet/litex/Kconfig"
+--- a/drivers/net/ethernet/Makefile
++++ b/drivers/net/ethernet/Makefile
+@@ -58,6 +58,7 @@
+ obj-$(CONFIG_LANTIQ_XRX200) += lantiq_xrx200.o
+ obj-$(CONFIG_INTEL_XPCS) += lantiq/xpcs/
+ obj-$(CONFIG_LTQ_ETHSW_API) += lantiq/switch-api/
++obj-$(CONFIG_LTQ_CBM) += lantiq/cqm/
+ obj-$(CONFIG_NET_VENDOR_LITEX) += litex/
+ obj-$(CONFIG_NET_VENDOR_MARVELL) += marvell/
+ obj-$(CONFIG_NET_VENDOR_MEDIATEK) += mediatek/
