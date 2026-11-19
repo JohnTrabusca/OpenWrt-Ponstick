@@ -1,0 +1,29 @@
+--- a/drivers/reset/reset-intel-gw.c
++++ b/drivers/reset/reset-intel-gw.c
+@@ -157,9 +157,25 @@
+ 				       unsigned long action, void *data)
+ {
+ 	struct intel_reset_data *reset_data;
++	u32 rst_req, req_bit, stat_bit;
+ 
+ 	reset_data = container_of(nb, struct intel_reset_data, restart_nb);
+-	intel_assert_device(&reset_data->rcdev, reset_data->reboot_id);
++
++	/*
++	 * PRX300 errata: GPHY must be put into reset/power-down before
++	 * asserting global SW reset, and restart runs in atomic context
++	 * so we must not call sleeping regmap_read_poll_timeout().
++	 */
++	if (of_machine_is_compatible("intel,prx300")) {
++		regmap_update_bits(reset_data->regmap, 0x10, BIT(29), BIT(29));
++		regmap_update_bits(reset_data->regmap, 0x48, BIT(27), BIT(27));
++		regmap_update_bits(reset_data->regmap, 0x48, BIT(28), BIT(28));
++	}
++
++	id_to_reg_and_bit_offsets(reset_data, reset_data->reboot_id,
++				  &rst_req, &req_bit, &stat_bit);
++	regmap_update_bits(reset_data->regmap, rst_req, BIT(req_bit),
++			   BIT(req_bit));
+ 
+ 	return NOTIFY_DONE;
+ }

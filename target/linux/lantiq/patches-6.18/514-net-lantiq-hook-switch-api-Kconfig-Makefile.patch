@@ -1,0 +1,21 @@
+--- a/drivers/net/ethernet/Kconfig
++++ b/drivers/net/ethernet/Kconfig
+@@ -125,6 +125,8 @@
+ 	help
+ 	  Support for the 10G/2.5G/1G XPCS PCS/PMA controller inside the
+ 	  Intel / MaxLinear PRX300 SoC.
++
++source "drivers/net/ethernet/lantiq/switch-api/Kconfig"
+ 
+ source "drivers/net/ethernet/adi/Kconfig"
+ source "drivers/net/ethernet/litex/Kconfig"
+--- a/drivers/net/ethernet/Makefile
++++ b/drivers/net/ethernet/Makefile
+@@ -57,6 +57,7 @@
+ obj-$(CONFIG_LANTIQ_ETOP) += lantiq_etop.o
+ obj-$(CONFIG_LANTIQ_XRX200) += lantiq_xrx200.o
+ obj-$(CONFIG_INTEL_XPCS) += lantiq/xpcs/
++obj-$(CONFIG_LTQ_ETHSW_API) += lantiq/switch-api/
+ obj-$(CONFIG_NET_VENDOR_LITEX) += litex/
+ obj-$(CONFIG_NET_VENDOR_MARVELL) += marvell/
+ obj-$(CONFIG_NET_VENDOR_MEDIATEK) += mediatek/

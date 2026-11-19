@@ -1,0 +1,45 @@
+#
+# Intel / MaxLinear PRX300/GRX500 GSWIP Switch API configuration
+#
+config LTQ_ETHSW_API
+	tristate "Lantiq / MaxLinear Ethernet Switch API"
+	depends on SOC_GRX500
+	help
+	  Support for Lantiq / MaxLinear GSWIP 3.1 Ethernet Switch API.
+
+menu "LTQ_GSW_API_OPTIONS"
+	depends on LTQ_ETHSW_API
+
+config LTQ_8021X
+	bool "Support LTQ ETHSW 802.1X Switch API"
+	default y
+
+config LTQ_MULTICAST
+	bool "Support LTQ ETHSW MULTICAST Switch API"
+	default y
+
+config LTQ_QOS
+	bool "Support LTQ ETHSW QOS Switch API"
+	default y
+
+config LTQ_STP
+	bool "Support LTQ ETHSW STP Switch API"
+	default y
+
+config LTQ_VLAN
+	bool "Support LTQ ETHSW VLAN Switch API"
+	default y
+
+config LTQ_WOL
+	bool "Support LTQ ETHSW WOL Switch API"
+	default y
+
+config LTQ_PMAC
+	bool "Support LTQ ETHSW PMAC Switch API"
+	default y
+
+config LTQ_RMON
+	bool "Support LTQ ETHSW RMON Switch API"
+	default y
+
+endmenu

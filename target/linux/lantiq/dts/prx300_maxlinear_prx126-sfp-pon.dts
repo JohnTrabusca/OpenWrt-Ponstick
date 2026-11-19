@@ -11,6 +11,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/interrupt-controller/mips-gic.h>
+#include <dt-bindings/net/intel,gswss.h>
 
 / {
 	#address-cells = <1>;
@@ -218,6 +219,86 @@
 			lantiq,dma-txendi = <1>;
 			lantiq,dma-rxendi = <1>;
 			lantiq,budget = <20>;
+		};
+
+		gsw: gswitch@400000 {
+			#address-cells = <1>;
+			#size-cells = <1>;
+			compatible = "intel,gswdev";
+			reg = <0x400000 0x100000>;
+			ranges = <0x0 0x00400000 0x00100000>;
+			intel,gsw-devid = <0>;
+			resets = <&rcu 0x10 21>;
+			reset-names = "gswip";
+			intel,aux0-trigger = <INTEL_GSWSS_AUX_TRIG_PONPPS>;
+			intel,aux1-trigger = <INTEL_GSWSS_AUX_TRIG_PONPPS>;
+			intel,ref-time = <INTEL_GSWSS_REFTIME_XGMAC2>;
+
+			gsw_mac0: gsw_mac@0 {
+				status = "okay";
+				#address-cells = <1>;
+				#size-cells = <1>;
+				compatible = "intel,gsw_mac";
+				num_resources = <2>;
+				reg = <0x40000 0x2000 0x42000 0x3000>;
+				ranges = <0x0 0x00040000 0x00002000
+					  0x1 0x00042000 0x00003000>;
+				interrupt-parent = <&gic>;
+				interrupts = <GIC_SHARED 45 IRQ_TYPE_LEVEL_HIGH>;
+				speed = <10000>;
+				phy-mode = "xgmii";
+				clocks = <&cgu0 PRX300_CLK_PTP>;
+				clock-names = "ptp_clk";
+				clock-frequency = <500000000>;
+				ext-ref-time = <0>;
+				macsec = <0>;
+				phy-type = "ethernet";
+				mac_idx = <2>;
+				rxfifo_err_thresh = <2>;
+			};
+
+			gsw_mac2: gsw_mac@2 {
+				status = "okay";
+				#address-cells = <1>;
+				#size-cells = <1>;
+				compatible = "intel,gsw_mac";
+				num_resources = <2>;
+				reg = <0x40000 0x2000 0x42000 0x3000>;
+				ranges = <0x0 0x00040000 0x00002000
+					  0x1 0x00042000 0x00003000>;
+				interrupt-parent = <&gic>;
+				interrupts = <GIC_SHARED 45 IRQ_TYPE_LEVEL_HIGH>;
+				speed = <10000>;
+				phy-mode = "xgmii";
+				clocks = <&cgu0 PRX300_CLK_PTP>;
+				clock-names = "ptp_clk";
+				clock-frequency = <500000000>;
+				ext-ref-time = <1>;
+				ts-ig-corr = <(-107)>;
+				ts-eg-corr = <89>;
+				macsec = <0>;
+				phy-type = "ethernet";
+				mac_idx = <4>;
+				rxfifo_err_thresh = <2>;
+				xpcs = <&lan_xpcs1>;
+			};
+
+			gsw_core: gsw_core@0 {
+				#address-cells = <1>;
+				#size-cells = <1>;
+				compatible = "intel,gsw_core";
+				num_resources = <1>;
+				reg = <0x50000 0x4000>;
+				ranges = <0x0 0x00050000 0x00004000>;
+				interrupt-parent = <&gic>;
+				interrupts = <GIC_SHARED 48 IRQ_TYPE_LEVEL_HIGH>;
+				clocks = <&cgu0 PRX300_CLK_SW>, <&cgu0 PRX300_GCLK_SWITCH>;
+				clock-names = "freq", "gate";
+				gsw_mode = <1>; /* 1 - 10G short cut */
+				intel,gsw-globalpce-rules = <64>;
+				intel,gsw-aging-timeout = <30>;
+				intel,gsw-devid = <0>;
+			};
 		};
 
 		dma2tx: dma@500000 {
