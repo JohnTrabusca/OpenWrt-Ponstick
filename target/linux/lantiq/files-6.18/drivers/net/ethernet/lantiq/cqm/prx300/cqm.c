@@ -46,6 +46,9 @@ static struct pp_bmgr_policy_params p_param[CQM_PRX300_NUM_BM_POOLS];
 
 LIST_HEAD(pmac_mapping_list);
 static struct cqm_ctrl *cqm_ctrl;
+static bool g_cqm_ready;
+bool cqm_is_ready(void) { return g_cqm_ready; }
+EXPORT_SYMBOL(cqm_is_ready);
 
 static s32 cqm_dma_port_enable(s32 cqm_port_id, u32 flags, s32 type);
 static s32 cqm_dq_dma_chan_init(s32 cqm_port_id, u32 flags);
@@ -5191,6 +5194,7 @@ static int cqm_prx300_probe(struct platform_device *pdev)
 		}
 	}
 	cqm_debugfs_init(cqm_ctrl);
+	g_cqm_ready = true;
 	dev_info(cqm_ctrl->dev, "CBM: Init Done !!\n");
 	for_each_online_cpu (i)
 		init_cqm_deq_cpu_port(i, 0);

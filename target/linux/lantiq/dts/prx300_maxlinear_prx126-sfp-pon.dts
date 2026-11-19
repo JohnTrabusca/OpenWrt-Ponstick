@@ -12,6 +12,7 @@
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/interrupt-controller/mips-gic.h>
 #include <dt-bindings/net/intel,gswss.h>
+#include <dt-bindings/net/lantiq,prx300-eth.h>
 
 / {
 	#address-cells = <1>;
@@ -433,6 +434,36 @@
 
 			DQ0: cpu-port0 {
 				intel,deq-port = <0 2>;
+			};
+		};
+
+		eth: eth@a00000 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "lantiq,prx300-eth";
+			lantiq,eth-rx-csum-offload = <1>;
+			lantiq,eth-switch-mode = <0>;
+
+			lan1: interface@1 {
+				compatible = "lantiq,xrx500-pdi";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				reg = <1>;
+				intel,dp-dev-port = <4>;
+				intel,dp-port-id = <4>;
+				mac = <&gsw_mac2>;
+				intel,lct-en = <1>;
+				intel,extra-subif = <4>;
+				mxl,bridge-domain = <UNI_BR_DOMAIN_UC>, <UNI_BR_DOMAIN_UC>,
+						    <UNI_BR_DOMAIN_MC>, <UNI_BR_DOMAIN_BC1>,
+						    <UNI_BR_DOMAIN_US>;
+
+				ethernet@1 {
+					compatible = "lantiq,xrx500-pdi-port";
+					reg = <2>;
+					phy-mode = "rgmii";
+					avm,shared-deq-port;
+				};
 			};
 		};
 	};
