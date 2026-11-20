@@ -829,6 +829,11 @@ int mib_lct_create(struct omci_ctx *ctx, struct mib *m)
 	for (me = mib_me_next(m, 11, NULL); me; me = mib_me_next(m, 11, me))
 		if ((me->instance & 0xffu) == (u8)(i + 1))
 			inst = me->instance;
+	if (inst < 0) {
+		for (me = mib_me_next(m, 329, NULL); me; me = mib_me_next(m, 329, me))
+			if ((me->instance & 0xffu) == (u8)(i + 1))
+				inst = me->instance;
+	}
 	if (inst < 0)
 		return -1;
 	(void)mib_me_create_ex(ctx, m, 83, (u16)inst, OMCID_MECREATE_ACTIVE, NULL, &err);
