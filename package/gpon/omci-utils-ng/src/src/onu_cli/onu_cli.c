@@ -35,6 +35,7 @@
 #include "gpon/gpon.h"
 #include "gpon/prx300.h"
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -255,7 +256,7 @@ static int parse_options(int argc, char **argv)
 static int prx300_onu_cli(int argc, char **argv)
 {
 	if (argc < 2 || strcmp(argv[1], "help") == 0) {
-		dprintf(1, "errorcode=0 commands: ploamsg lanpsg ddm\n");
+		dprintf(1, "errorcode=0 commands: ploamsg lanpsg ddm mbox\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "ploamsg") == 0) {
@@ -270,10 +271,19 @@ static int prx300_onu_cli(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "lanpsg") == 0) {
 		bool up = false;
-		u32 sp = 0;
+		u32 sp = 0, ls = 0;
 		prx300_lan_status(&up, &sp);
+		if (up) {
+			if (sp >= 10000u) ls = 6u;
+			else if (sp >= 5000u) ls = 7u;
+			else if (sp >= 2500u) ls = 5u;
+			else if (sp >= 1000u) ls = 4u;
+			else if (sp >= 100u) ls = 2u;
+			else ls = 1u;
+		}
 		if (!g_silence)
-			dprintf(1, "errorcode=0 port_enable=1 link_status=%u speed=%u\n", up ? 1u : 0u, sp);
+			dprintf(1, "errorcode=0 port_enable=1 link_status=%u phy_duplex=%u speed=%u\n",
+				ls, up ? 1u : 0u, sp);
 		return 0;
 	}
 	if (strcmp(argv[1], "ddm") == 0) {
@@ -286,6 +296,20 @@ static int prx300_onu_cli(int argc, char **argv)
 			dprintf(1, "errorcode=0 temp_c100=%d vcc_mv=%u bias_ua=%u tx_nw=%u rx_nw=%u tx_en=%u rx_los=%u\n",
 				ddm.temp_c100, ddm.vcc_mv, ddm.bias_ua, ddm.tx_nw, ddm.rx_nw,
 				ddm.tx_enabled ? 1u : 0u, ddm.rx_los ? 1u : 0u);
+		return 0;
+	}
+	if (strcmp(argv[1], "mbox") == 0 && argc >= 3) {
+		u16 cmd = (u16)strtoul(argv[2], NULL, 0);
+		u8 rep[128];
+		int n = prx300_mbox_send(cmd, PRX300_MBOX_D_READ, NULL, 0, rep, sizeof rep);
+		if (n < 0) {
+			dprintf(1, "errorcode=%d\n", n);
+			return -1;
+		}
+		dprintf(1, "errorcode=0 len=%d data=", n);
+		for (int i = 0; i < n; i++)
+			dprintf(1, "%02x", rep[i]);
+		dprintf(1, "\n");
 		return 0;
 	}
 	dprintf(1, "errorcode=-1 unsupported_on_prx300=%s\n", argv[1]);

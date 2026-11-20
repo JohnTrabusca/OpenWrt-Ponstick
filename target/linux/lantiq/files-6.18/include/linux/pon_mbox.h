@@ -21,6 +21,10 @@ enum pon_mode {
 #define PONFW_RANDOM_NUM_CMD_ID		0x0006
 #define PONFW_PLOAM_STATE_CMD_ID	0x0011
 #define PONFW_HW_VERSION_CMD_ID		0x001b
+#define PONFW_GEM_PORT_CMD_ID		0x2060
+#define PONFW_ALLOC_ID_CMD_ID		0x2062
+#define PONFW_GEM_PORT_REMOVE_CMD_ID	0x2064
+#define PONFW_ALLOC_ID_READ_CMD_ID	0x206b
 
 /* Generic Netlink family & attributes (compatible with pon-mbox-drv) */
 #define PON_MBOX_GENL_NAME	"pon_mbox"
