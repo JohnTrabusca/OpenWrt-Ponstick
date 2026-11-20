@@ -1,0 +1,26 @@
+Class ID    = 278 (Traffic scheduler)
+Instance ID = 65346
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 T-CONT ptr                    2b PTR  R----------
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 1 Traffic scheduler ptr         2b PTR  R----------
+   0xff43 (65347)
+-------------------------------------------------------------------------------
+ 2 Policy                        1b ENUM R----------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 3 Priority/weight               1b UINT RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0

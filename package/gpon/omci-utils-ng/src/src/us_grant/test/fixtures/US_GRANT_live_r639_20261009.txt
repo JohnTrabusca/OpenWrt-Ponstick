@@ -1,0 +1,642 @@
+# #593 live upstream-grant capture, live unit r639 on the MEO fibre, 2026-10-09 ~23:3x (read-only: /proc/driver/onu/octrlg each ~1 s via ./stick-ro).
+# idle baseline (household traffic present), then a speedtest.net run: user-reported upload 401 Mbit/s. No identity values.
+## idle
+ 
+T 3372.24
+ctrl           = 0x00000001
+txttcnt        = 0x032d0980
+txticnt        = 0x599b504c
+txtcnt         = 0xbc60a2fc
+txtbcntl       = 0xf8f6a677
+T 3373.25
+ctrl           = 0x00000001
+txttcnt        = 0x032d48f6
+txticnt        = 0x59b71dc5
+txtcnt         = 0xbe963a20
+txtbcntl       = 0xfa9f2be4
+T 3374.27
+ctrl           = 0x00000001
+txttcnt        = 0x032d8864
+txticnt        = 0x59d7b1d5
+txtcnt         = 0xc0e39ad2
+txtbcntl       = 0xfc47bb75
+T 3375.29
+ctrl           = 0x00000001
+txttcnt        = 0x032dc7de
+txticnt        = 0x59ecf643
+txtcnt         = 0xc2522172
+txtbcntl       = 0xfd4a9316
+T 3376.30
+ctrl           = 0x00000001
+txttcnt        = 0x032e0750
+txticnt        = 0x5a06bf27
+txtcnt         = 0xc4b794bd
+txtbcntl       = 0xff2ce1fc
+T 3377.32
+ctrl           = 0x00000001
+txttcnt        = 0x032e46c9
+txticnt        = 0x5a1e1c5e
+txtcnt         = 0xc6abd992
+txtbcntl       = 0x00aa9a2a
+T 3378.33
+ctrl           = 0x00000001
+txttcnt        = 0x032e8649
+txticnt        = 0x5a375ec9
+txtcnt         = 0xc810d456
+txtbcntl       = 0x01900ab4
+T 3379.35
+ctrl           = 0x00000001
+txttcnt        = 0x032ec5bb
+txticnt        = 0x5a556d22
+txtcnt         = 0xc98d451c
+txtbcntl       = 0x0274f2e6
+T 3380.36
+ctrl           = 0x00000001
+txttcnt        = 0x032f0523
+txticnt        = 0x5a7e8b0e
+txtcnt         = 0xcb9729af
+txtbcntl       = 0x03af9def
+T 3381.38
+ctrl           = 0x00000001
+txttcnt        = 0x032f448e
+txticnt        = 0x5a946452
+txtcnt         = 0xcc8e3d98
+txtbcntl       = 0x0438b430
+T 3382.39
+ctrl           = 0x00000001
+txttcnt        = 0x032f8400
+txticnt        = 0x5ab05770
+txtcnt         = 0xce4e3d2a
+txtbcntl       = 0x056b7a5d
+## speedtest
+ 
+T 3407.45
+ctrl           = 0x00000001
+txttcnt        = 0x0335a1c6
+txticnt        = 0x5bfe3c84
+txtcnt         = 0xe3d0eb19
+txtbcntl       = 0x14519057
+T 3408.46
+ctrl           = 0x00000001
+txttcnt        = 0x0335e13c
+txticnt        = 0x5c0679c0
+txtcnt         = 0xe43cb70a
+txtbcntl       = 0x14936cb3
+T 3409.48
+ctrl           = 0x00000001
+txttcnt        = 0x033620e6
+txticnt        = 0x5c0f3aad
+txtcnt         = 0xe489e1f1
+txtbcntl       = 0x14b43a8f
+T 3410.50
+ctrl           = 0x00000001
+txttcnt        = 0x03366072
+txticnt        = 0x5c191623
+txtcnt         = 0xe5080285
+txtbcntl       = 0x1500a446
+T 3411.51
+ctrl           = 0x00000001
+txttcnt        = 0x03369fec
+txticnt        = 0x5c235f27
+txtcnt         = 0xe5745c28
+txtbcntl       = 0x15392c3d
+T 3412.53
+ctrl           = 0x00000001
+txttcnt        = 0x0336df68
+txticnt        = 0x5c3140a1
+txtcnt         = 0xe6592aa8
+txtbcntl       = 0x15d7b8ed
+T 3413.55
+ctrl           = 0x00000001
+txttcnt        = 0x03371ee8
+txticnt        = 0x5c408881
+txtcnt         = 0xe736d1b2
+txtbcntl       = 0x1667f460
+T 3414.56
+ctrl           = 0x00000001
+txttcnt        = 0x03375e52
+txticnt        = 0x5c503497
+txtcnt         = 0xe7ee8fc9
+txtbcntl       = 0x16d07cd0
+T 3415.58
+ctrl           = 0x00000001
+txttcnt        = 0x03379dca
+txticnt        = 0x5c56d409
+txtcnt         = 0xe831cb3b
+txtbcntl       = 0x16f2270c
+T 3416.59
+ctrl           = 0x00000001
+txttcnt        = 0x0337dd46
+txticnt        = 0x5c61d311
+txtcnt         = 0xe8e1b6f5
+txtbcntl       = 0x176a3710
+T 3417.61
+ctrl           = 0x00000001
+txttcnt        = 0x03381cc2
+txticnt        = 0x5c6b9f49
+txtcnt         = 0xe984e401
+txtbcntl       = 0x17dbcbbc
+T 3418.62
+ctrl           = 0x00000001
+txttcnt        = 0x03385c3b
+txticnt        = 0x5c7a5859
+txtcnt         = 0xea474def
+txtbcntl       = 0x1850609a
+T 3419.64
+ctrl           = 0x00000001
+txttcnt        = 0x03389bae
+txticnt        = 0x5c91cc86
+txtcnt         = 0xeb52cc94
+txtbcntl       = 0x18e0bb6b
+T 3420.66
+ctrl           = 0x00000001
+txttcnt        = 0x0338db28
+txticnt        = 0x5c9f29b4
+txtcnt         = 0xec6ef1dc
+txtbcntl       = 0x19b3d8a4
+T 3421.67
+ctrl           = 0x00000001
+txttcnt        = 0x03391aa4
+txticnt        = 0x5cac7126
+txtcnt         = 0xed47559e
+txtbcntl       = 0x1a43e3d9
+T 3422.69
+ctrl           = 0x00000001
+txttcnt        = 0x03395a1e
+txticnt        = 0x5cb511da
+txtcnt         = 0xee016763
+txtbcntl       = 0x1acce25f
+T 3423.70
+ctrl           = 0x00000001
+txttcnt        = 0x03399996
+txticnt        = 0x5cc172f5
+txtcnt         = 0xef10ce52
+txtbcntl       = 0x1b984af2
+T 3424.72
+ctrl           = 0x00000001
+txttcnt        = 0x0339d90e
+txticnt        = 0x5cd6e07d
+txtcnt         = 0xf023a391
+txtbcntl       = 0x1c3a610a
+T 3425.73
+ctrl           = 0x00000001
+txttcnt        = 0x033a1878
+txticnt        = 0x5ce59078
+txtcnt         = 0xf11b803c
+txtbcntl       = 0x1ce2dff1
+T 3426.75
+ctrl           = 0x00000001
+txttcnt        = 0x033a57ec
+txticnt        = 0x5cf02765
+txtcnt         = 0xf1d9abdc
+txtbcntl       = 0x1d662d8d
+T 3427.76
+ctrl           = 0x00000001
+txttcnt        = 0x033a976c
+txticnt        = 0x5cfc7699
+txtcnt         = 0xf2d15ad0
+txtbcntl       = 0x1e1a5128
+T 3428.78
+ctrl           = 0x00000001
+txttcnt        = 0x033ad6f6
+txticnt        = 0x5d07808e
+txtcnt         = 0xf3bbcab5
+txtbcntl       = 0x1ec78f35
+T 3429.80
+ctrl           = 0x00000001
+txttcnt        = 0x033b1672
+txticnt        = 0x5d1152bf
+txtcnt         = 0xf4700ef6
+txtbcntl       = 0x1f44dbcc
+T 3430.81
+ctrl           = 0x00000001
+txttcnt        = 0x033b55ec
+txticnt        = 0x5d20b2f1
+txtcnt         = 0xf5997808
+txtbcntl       = 0x201b4b2b
+T 3431.83
+ctrl           = 0x00000001
+txttcnt        = 0x033b955c
+txticnt        = 0x5d2ff7e0
+txtcnt         = 0xf6c3f38e
+txtbcntl       = 0x20f342aa
+T 3432.84
+ctrl           = 0x00000001
+txttcnt        = 0x033bd4da
+txticnt        = 0x5d3c67e0
+txtcnt         = 0xf7c58450
+txtbcntl       = 0x21b08995
+T 3433.86
+ctrl           = 0x00000001
+txttcnt        = 0x033c144f
+txticnt        = 0x5d41713b
+txtcnt         = 0xf8860ae6
+txtbcntl       = 0x22570010
+T 3434.88
+ctrl           = 0x00000001
+txttcnt        = 0x033c53ca
+txticnt        = 0x5d4478ca
+txtcnt         = 0xfb0afe26
+txtbcntl       = 0x24c9f491
+T 3435.89
+ctrl           = 0x00000001
+txttcnt        = 0x033c9344
+txticnt        = 0x5d4674a9
+txtcnt         = 0xfeddac24
+txtbcntl       = 0x288ebb95
+T 3436.91
+ctrl           = 0x00000001
+txttcnt        = 0x033cd2b2
+txticnt        = 0x5d4e6da8
+txtcnt         = 0x02ae1114
+txtbcntl       = 0x2c335ecf
+T 3437.92
+ctrl           = 0x00000001
+txttcnt        = 0x033d1221
+txticnt        = 0x5d620e74
+txtcnt         = 0x06802fa1
+txtbcntl       = 0x2f9fad07
+T 3438.94
+ctrl           = 0x00000001
+txttcnt        = 0x033d5191
+txticnt        = 0x5d75546e
+txtcnt         = 0x0a51d3b9
+txtbcntl       = 0x330d5274
+T 3439.95
+ctrl           = 0x00000001
+txttcnt        = 0x033d9106
+txticnt        = 0x5d8a0a1f
+txtcnt         = 0x0e22fd52
+txtbcntl       = 0x3673491f
+T 3440.97
+ctrl           = 0x00000001
+txttcnt        = 0x033dd079
+txticnt        = 0x5d9cc7f7
+txtcnt         = 0x11f00e1d
+txtbcntl       = 0x39df0b58
+T 3441.98
+ctrl           = 0x00000001
+txttcnt        = 0x033e0fee
+txticnt        = 0x5dadf141
+txtcnt         = 0x15af3562
+txtbcntl       = 0x3d44c893
+T 3443.00
+ctrl           = 0x00000001
+txttcnt        = 0x033e4f5e
+txticnt        = 0x5dc1dd23
+txtcnt         = 0x19813c78
+txtbcntl       = 0x40af95cd
+T 3444.01
+ctrl           = 0x00000001
+txttcnt        = 0x033e8ed4
+txticnt        = 0x5dd56f95
+txtcnt         = 0x1d53562a
+txtbcntl       = 0x441c3be9
+T 3445.03
+ctrl           = 0x00000001
+txttcnt        = 0x033ece51
+txticnt        = 0x5de9352a
+txtcnt         = 0x21259cce
+txtbcntl       = 0x4787f1f5
+T 3446.05
+ctrl           = 0x00000001
+txttcnt        = 0x033f0dca
+txticnt        = 0x5dfb781e
+txtcnt         = 0x24e8b604
+txtbcntl       = 0x4aec1df5
+T 3447.06
+ctrl           = 0x00000001
+txttcnt        = 0x033f4d47
+txticnt        = 0x5e0f03c9
+txtcnt         = 0x28bae8ce
+txtbcntl       = 0x4e58d579
+T 3448.08
+ctrl           = 0x00000001
+txttcnt        = 0x033f8cc2
+txticnt        = 0x5e241576
+txtcnt         = 0x2c8d9f2c
+txtbcntl       = 0x51be6076
+T 3449.09
+ctrl           = 0x00000001
+txttcnt        = 0x033fcc3a
+txticnt        = 0x5e388263
+txtcnt         = 0x305fa0c4
+txtbcntl       = 0x552674fe
+T 3450.11
+ctrl           = 0x00000001
+txttcnt        = 0x03400bb4
+txticnt        = 0x5e52a075
+txtcnt         = 0x32c7f0ae
+txtbcntl       = 0x5709d85e
+T 3451.12
+ctrl           = 0x00000001
+txttcnt        = 0x03404b28
+txticnt        = 0x5e70c564
+txtcnt         = 0x33cb7c98
+txtbcntl       = 0x5775db3f
+T 3452.14
+ctrl           = 0x00000001
+txttcnt        = 0x03408ab2
+txticnt        = 0x5e7b9669
+txtcnt         = 0x342c61f5
+txtbcntl       = 0x57a06443
+T 3453.16
+ctrl           = 0x00000001
+txttcnt        = 0x0340ca30
+txticnt        = 0x5e868373
+txtcnt         = 0x34893f28
+txtbcntl       = 0x57c63803
+T 3454.17
+ctrl           = 0x00000001
+txttcnt        = 0x0341099e
+txticnt        = 0x5e8dc06f
+txtcnt         = 0x34cdc4c3
+txtbcntl       = 0x57e627bf
+T 3455.19
+ctrl           = 0x00000001
+txttcnt        = 0x0341491e
+txticnt        = 0x5e94dedd
+txtcnt         = 0x350ff461
+txtbcntl       = 0x580485db
+T 3456.20
+ctrl           = 0x00000001
+txttcnt        = 0x03418896
+txticnt        = 0x5e9a1aef
+txtcnt         = 0x353bc345
+txtbcntl       = 0x58161b4b
+T 3457.22
+ctrl           = 0x00000001
+txttcnt        = 0x0341c808
+txticnt        = 0x5ea3eecb
+txtcnt         = 0x3589c62d
+txtbcntl       = 0x5832a5b5
+T 3458.23
+ctrl           = 0x00000001
+txttcnt        = 0x0342077a
+txticnt        = 0x5eac2b9a
+txtcnt         = 0x35caec88
+txtbcntl       = 0x584a4d5c
+T 3459.25
+ctrl           = 0x00000001
+txttcnt        = 0x034246f2
+txticnt        = 0x5eb85973
+txtcnt         = 0x363682a9
+txtbcntl       = 0x58787a0a
+T 3460.26
+ctrl           = 0x00000001
+txttcnt        = 0x0342866a
+txticnt        = 0x5ec1dcf8
+txtcnt         = 0x369ee4c1
+txtbcntl       = 0x58b0a9d7
+T 3461.28
+ctrl           = 0x00000001
+txttcnt        = 0x0342c5f4
+txticnt        = 0x5eca01ba
+txtcnt         = 0x36da95ba
+txtbcntl       = 0x58c32cfb
+T 3462.30
+ctrl           = 0x00000001
+txttcnt        = 0x0343056a
+txticnt        = 0x5ed5a2c0
+txtcnt         = 0x3744bd47
+txtbcntl       = 0x58f2c15b
+T 3463.31
+ctrl           = 0x00000001
+txttcnt        = 0x034344e8
+txticnt        = 0x5ee03e6c
+txtcnt         = 0x379aa5a6
+txtbcntl       = 0x591340d8
+T 3464.33
+ctrl           = 0x00000001
+txttcnt        = 0x03438454
+txticnt        = 0x5ef19e58
+txtcnt         = 0x38273d92
+txtbcntl       = 0x59489954
+T 3465.34
+ctrl           = 0x00000001
+txttcnt        = 0x0343c3be
+txticnt        = 0x5f042569
+txtcnt         = 0x38b1f40b
+txtbcntl       = 0x597656d9
+T 3466.36
+ctrl           = 0x00000001
+txttcnt        = 0x0344032c
+txticnt        = 0x5f0f3963
+txtcnt         = 0x3923ee4e
+txtbcntl       = 0x59b0795d
+T 3467.37
+ctrl           = 0x00000001
+txttcnt        = 0x034442a2
+txticnt        = 0x5f1b2913
+txtcnt         = 0x3994d205
+txtbcntl       = 0x59e55955
+T 3468.39
+ctrl           = 0x00000001
+txttcnt        = 0x03448214
+txticnt        = 0x5f2b43df
+txtcnt         = 0x3a23ca1b
+txtbcntl       = 0x5a23652f
+T 3469.40
+ctrl           = 0x00000001
+txttcnt        = 0x0344c1a0
+txticnt        = 0x5f392091
+txtcnt         = 0x3a93b168
+txtbcntl       = 0x5a4d9693
+T 3470.43
+ctrl           = 0x00000001
+txttcnt        = 0x03450156
+txticnt        = 0x5f48c051
+txtcnt         = 0x3b15d703
+txtbcntl       = 0x5a814411
+T 3471.44
+ctrl           = 0x00000001
+txttcnt        = 0x034540bc
+txticnt        = 0x5f57d55c
+txtcnt         = 0x3b8ab294
+txtbcntl       = 0x5aaa738e
+T 3472.46
+ctrl           = 0x00000001
+txttcnt        = 0x03458030
+txticnt        = 0x5f686d1f
+txtcnt         = 0x3c1b69f8
+txtbcntl       = 0x5ae7ce63
+T 3473.47
+ctrl           = 0x00000001
+txttcnt        = 0x0345bfa0
+txticnt        = 0x5f7808ef
+txtcnt         = 0x3caf1306
+txtbcntl       = 0x5b2cfe82
+T 3474.49
+ctrl           = 0x00000001
+txttcnt        = 0x0345ff0e
+txticnt        = 0x5f8c30af
+txtcnt         = 0x3d58568b
+txtbcntl       = 0x5b70f329
+T 3475.50
+ctrl           = 0x00000001
+txttcnt        = 0x03463e7e
+txticnt        = 0x5f9d8b58
+txtcnt         = 0x3de0017b
+txtbcntl       = 0x5ba156a4
+T 3476.52
+ctrl           = 0x00000001
+txttcnt        = 0x03467dee
+txticnt        = 0x5fb1fa65
+txtcnt         = 0x3e874b05
+txtbcntl       = 0x5be2057c
+T 3477.53
+ctrl           = 0x00000001
+txttcnt        = 0x0346bd5e
+txticnt        = 0x5fc681bd
+txtcnt         = 0x3f29e836
+txtbcntl       = 0x5c1d924e
+T 3478.55
+ctrl           = 0x00000001
+txttcnt        = 0x0346fccc
+txticnt        = 0x5fe3bdb8
+txtcnt         = 0x40198bc2
+txtbcntl       = 0x5c7a793c
+T 3479.56
+ctrl           = 0x00000001
+txttcnt        = 0x03473c3a
+txticnt        = 0x6000edf0
+txtcnt         = 0x411e3695
+txtbcntl       = 0x5cec97e6
+T 3480.58
+ctrl           = 0x00000001
+txttcnt        = 0x03477bac
+txticnt        = 0x601af8c1
+txtcnt         = 0x41fb458a
+txtbcntl       = 0x5d46e2ec
+T 3481.59
+ctrl           = 0x00000001
+txttcnt        = 0x0347bb2e
+txticnt        = 0x602cb045
+txtcnt         = 0x4285fa3e
+txtbcntl       = 0x5d78a097
+T 3482.61
+ctrl           = 0x00000001
+txttcnt        = 0x0347faac
+txticnt        = 0x60429fae
+txtcnt         = 0x433585a4
+txtbcntl       = 0x5dba1a21
+T 3483.62
+ctrl           = 0x00000001
+txttcnt        = 0x03483a20
+txticnt        = 0x605a0002
+txtcnt         = 0x44057612
+txtbcntl       = 0x5e149a88
+T 3484.64
+ctrl           = 0x00000001
+txttcnt        = 0x03487994
+txticnt        = 0x606c48b9
+txtcnt         = 0x44b3f610
+txtbcntl       = 0x5e6731d4
+T 3485.65
+ctrl           = 0x00000001
+txttcnt        = 0x0348b90a
+txticnt        = 0x607c2448
+txtcnt         = 0x4547846d
+txtbcntl       = 0x5eab1cc9
+T 3486.67
+ctrl           = 0x00000001
+txttcnt        = 0x0348f882
+txticnt        = 0x608eefcc
+txtcnt         = 0x460abfd8
+txtbcntl       = 0x5f0fbb85
+T 3487.69
+ctrl           = 0x00000001
+txttcnt        = 0x0349380b
+txticnt        = 0x60a2ad8b
+txtcnt         = 0x46d992db
+txtbcntl       = 0x5f7b3c3c
+T 3488.70
+ctrl           = 0x00000001
+txttcnt        = 0x03497778
+txticnt        = 0x60b7d026
+txtcnt         = 0x47b5eb32
+txtbcntl       = 0x5fed4316
+T 3489.72
+ctrl           = 0x00000001
+txttcnt        = 0x0349b6f0
+txticnt        = 0x60c8ce22
+txtcnt         = 0x485f5def
+txtbcntl       = 0x604145de
+T 3490.73
+ctrl           = 0x00000001
+txttcnt        = 0x0349f66c
+txticnt        = 0x60da0d46
+txtcnt         = 0x492259fa
+txtbcntl       = 0x60ad6f87
+T 3491.75
+ctrl           = 0x00000001
+txttcnt        = 0x034a35f0
+txticnt        = 0x60ead05d
+txtcnt         = 0x49d574e2
+txtbcntl       = 0x610c434d
+T 3492.77
+ctrl           = 0x00000001
+txttcnt        = 0x034a757c
+txticnt        = 0x60fd392f
+txtcnt         = 0x4ab99352
+txtbcntl       = 0x619390d3
+T 3493.78
+ctrl           = 0x00000001
+txttcnt        = 0x034ab503
+txticnt        = 0x61112f85
+txtcnt         = 0x4ba8b6c9
+txtbcntl       = 0x621e37b4
+T 3494.80
+ctrl           = 0x00000001
+txttcnt        = 0x034af486
+txticnt        = 0x6126b2ec
+txtcnt         = 0x4c96cdc7
+txtbcntl       = 0x62a00f47
+T 3495.82
+ctrl           = 0x00000001
+txttcnt        = 0x034b3400
+txticnt        = 0x61383bfc
+txtcnt         = 0x4da45954
+txtbcntl       = 0x63551cf7
+T 3496.83
+ctrl           = 0x00000001
+txttcnt        = 0x034b737c
+txticnt        = 0x614ade6a
+txtcnt         = 0x4e99a1fa
+txtbcntl       = 0x63ec80d7
+T 3497.85
+ctrl           = 0x00000001
+txttcnt        = 0x034bb2f4
+txticnt        = 0x615b200a
+txtcnt         = 0x4f96f326
+txtbcntl       = 0x6497b8a7
+T 3498.86
+ctrl           = 0x00000001
+txttcnt        = 0x034bf26a
+txticnt        = 0x616b7b10
+txtcnt         = 0x50d3bea7
+txtbcntl       = 0x65818c37
+T 3499.88
+ctrl           = 0x00000001
+txttcnt        = 0x034c31da
+txticnt        = 0x617b5e24
+txtcnt         = 0x51ee64e1
+txtbcntl       = 0x664bc28f
+T 3500.89
+ctrl           = 0x00000001
+txttcnt        = 0x034c7152
+txticnt        = 0x618bd1d7
+txtcnt         = 0x53446dfa
+txtbcntl       = 0x674e4b45
+T 3501.91
+ctrl           = 0x00000001
+txttcnt        = 0x034cb0ce
+txticnt        = 0x619d6153
+txtcnt         = 0x548b0f3f
+txtbcntl       = 0x683bfc5d
+T 3502.92
+ctrl           = 0x00000001
+txttcnt        = 0x034cf04c
+txticnt        = 0x61ac24ac
+txtcnt         = 0x5614d7d2
+txtbcntl       = 0x697a7e9b

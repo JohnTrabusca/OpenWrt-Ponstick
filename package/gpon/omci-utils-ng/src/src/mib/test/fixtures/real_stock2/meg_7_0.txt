@@ -1,0 +1,27 @@
+Class ID    = 7 (Software image)
+Instance ID = 0
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 Version                      14b STR  R------P---
+   0x56 0x38 0x52 0x30 0x31 0x37 0x43 0x30 0x30 0x53 0x32 0x30 0x31 0x00 
+   V8R017C00S201\x00
+-------------------------------------------------------------------------------
+ 1 Is committed                  1b UINT R----------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 2 Is active                     1b UINT R----------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 3 Is valid                      1b UINT R----------
+   0x01 (1)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0

@@ -1,0 +1,27 @@
+#!/bin/sh
+# MA5671A port (user decision D20, 2026-09-26; TASKS #468 R3, W533): LuCI is served IN-PROCESS by uhttpd's ucode handler
+# (uhttpd-mod-ucode, selected in .config) instead of one ucode CGI process per request — the standard package, configured
+# exactly as luci-base configures it on a device.
+#
+# WHY A uci-defaults SCRIPT: luci-base's own postinst (feeds/luci/modules/luci-base/Makefile, Package/luci-base/postinst) adds
+#   this list entry when luci-base is installed ON A DEVICE, but it is guarded by `[ -z "${PKG_INSTROOT}" ]` + the device's
+#   /etc/config/uhttpd, so an image build never runs it and the image's /etc/config/uhttpd has no ucode_prefix. uci-defaults
+#   is how an image applies first-boot config: this runs at S10boot, before S50uhttpd reads the option.
+# THE BODY IS luci-base's postinst, verbatim, minus its `service uhttpd reload` (at boot uhttpd has not started yet).
+#   The test is the same substring test, so a unit whose uhttpd config already maps /cgi-bin/luci (to anything) is left
+#   alone; other ucode_prefix entries are kept (add_list appends). uci-defaults run again on the first boot after every
+#   sysupgrade, so a unit upgraded from an image without the entry (settings kept) gets it too — as luci-base's postinst
+#   re-runs on every on-device luci-base upgrade. /etc/init.d/uhttpd passes it to uhttpd only when
+#   /usr/lib/uhttpd_ucode.so exists (without the plugin LuCI stays a CGI) and only when the handler file exists.
+# CAVEAT (upstream's too): uhttpd compiles LuCI's dispatcher once, at start — after an on-device LuCI upgrade run
+#   `service uhttpd reload`. A sysupgrade reboots, so an image never meets it.
+# Proof and bench procedure: port_scoping/LUCI_UCODE_W533.md.
+
+if [ -f /etc/config/uhttpd ]; then
+	if ! uci -q get uhttpd.main.ucode_prefix | grep -sq /cgi-bin/luci; then
+		uci add_list uhttpd.main.ucode_prefix='/cgi-bin/luci=/usr/share/ucode/luci/uhttpd.uc'
+		uci commit uhttpd
+	fi
+fi
+
+exit 0

@@ -1,0 +1,396 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# gpon_config_migrate — THE table of what this image changes in the state an older image left: options retired, options
+# renamed, values moved (/etc/config/gpon, nmea, synce, sfp_eeprom, sfp_pins, pon_watch), the files of removed features
+# (/etc/config/omci_rules, /etc/config/omci, /etc/omci-ng/rules.d, /etc/omci-ng/olt_memory.json, the persona overlay and the
+# agent's answer table: row 7), /etc/config/gpon's mode (root-only: row 6), and the identity redesign's ONE-TIME row (row 8).
+# ONE table, two callers:
+#   /etc/uci-defaults/96_gpon_config_migrate   once per image: the first boot of an upgrade that kept the settings
+#   `omng unit_env restore`                    after it installed a backup's files — uci-defaults do not run again after a
+#                                              restore, and a backup made by an older image holds the old options and files
+# Every step below is one row of the table (W922, TASKS #657 D2 step 4; W927, TASKS #657 D3: the renames, and the three
+# migrations that were uci-defaults scripts of their own until then — 96_gpon_native_config, 96_gpon_olt_requests,
+# 98_gpon_six_pe — so a restored backup gets them too; W1133: the RETIRED table of row 1 and row 7, what removed features left).
+# Every row but row 8 acts on a state an older image left (an old name, a retired option or file, an old default), so the table
+# runs at every upgrade and restore; row 8 removes a value this image's own page may store as the owner's choice, so it runs
+# ONCE per unit (its record: ONCE_FILE).
+# Idempotent: a second run changes nothing (and commits nothing). Exit 0 always (a uci-defaults script that fails is kept and
+# run again at every boot). Never prints, logs or keeps a credential value: the log lines name options and files only. Each
+# step marks the configuration it changed (changed); the end commits exactly those.
+# NOT A CONVERTER (user 2026-10-29: no configuration migration while testers test): a retired option's value is never carried
+# into another option; its log line says what it did and, only where a current option does that same job, names that option.
+# The one exception is row 8 (user 2026-11-11): the 19.07 firmware's multicast VLAN, which this image does again.
+
+CHANGED=" "
+# the log lines: omng_say (/lib/functions/omng_say.sh, omci-utils-ng src/common/files) — one line on EVERY path, the kernel
+# log before logd starts (the uci-defaults run this table at S10, logd at S12: W1023, W1020 O2), logger once it runs
+. /lib/functions/omng_say.sh
+changed() {
+	case "$CHANGED" in *" $1 "*) ;; *) CHANGED="$CHANGED$1 " ;; esac
+}
+has() {
+	uci -q get "$1" >/dev/null
+}
+
+# ---- 1. options nothing reads any more (TASKS #620, DECISIONS D34; DEVIATIONS §G "Dead options removed from the shipped
+#         configuration and from upgraded ones"; 96_gpon_native_config until W927), and the OMCI log level keeps meaning what
+#         the page shows
+#   gpon.onu.mod_omci_log_level   a LuCI switch omcid never read (the page removed omci_log_level while it was off): when it
+#                                 is not '1', a stored omci_log_level was not the user's choice in force -> deleted (omcid's
+#                                 default 3 applies); the switch itself is deleted either way
+#   gpon.onu.omci_log_level 5..7  omcid's levels are 0..4 (omcid_dbg_level_set refuses >= 5, so 5..7 changed nothing while
+#                                 the page offered 1..7 as "1 = errors only … 7 = everything"): -> 0 ("everything", what
+#                                 the old scale's top meant)
+#   gpon.onu.mod_omcid            (W1189 §2 G4, the user 2026-11-10) the switch of the two software versions, retired: a version
+#                                 typed applies. Where the switch is set and not '1', a stored omcid_version / omcid_version2
+#                                 was never sent to the OLT -> deleted, one line each (it would start being sent). The switch
+#                                 itself is a RETIRED row. With no switch stored nothing is deleted: the old page wrote the
+#                                 switch with every version it stored, and a version a later image stores has no switch
+#   RETIRED  one row per option: `<config> <section> <option> <what it did>` — deleted where present, one log line each. The
+#            rows, by origin (W1133: every option an image from r600 on shipped or wrote, or a tester's kept configuration
+#            holds, that no reader of this image takes — DATA: the r600-r677 images' /etc/config, LuCI forms, uci-defaults and
+#            programs; gpon_keys.h's history; the tester reports' `uci show`):
+#     gpon.gtc.nDyingGasp{Enable,Hyst,Msg}   stock2's; no consumer (the bring-up's onu step writes the env nDyingGaspEnable 0)
+#     gpon.onu.omci_status          only stock2's omcid.sh wrote it, for a /tmp file nothing reads (DESIGN_NATIVE_CONFIG F11)
+#     gpon.onu.{dual_vlan,vlan_mapper_map,dual_vlan_mapper_list}   fed only /tmp/dual_vlan.conf, read by nothing (D21)
+#     gpon.onu.tai_utc_offset       read only by the dropped omci_sync_time.sh (D34)
+#     gpon.onu.hook_debug           read by nothing that acts on it (omci_ngd parsed it into a field no code reads)
+#     gpon.onu.mib_customized       stock2's identity switch (shipped by r604; config_onu's identity migration until W908)
+#     gpon.onu.override_commit      stock2's boot-slot switch (omcid.sh phase 7c, retired by TASKS #497; read until r653)
+#     gpon.onu.{omcidrestart,totalomcidtry}   another community firmware's omcid watchdog (monitomcid.sh); a tester's kept file
+#     gpon.onu.mod_omcc             the r603-r605 LuCI switch of omcc_version (gone since; omcc_version applies alone)
+#     gpon.onu.{iopmask,igmp_version,mtvlan,forceuvlan,forceme309,forcemerule,ds_split,lan_mode}
+#                                   the VLAN recipes (vlan_injector) — iopmask was their switch ("VLAN Rules (Interoperability
+#                                   Mode)" on the page; NOT omci_iop_mask, omcid's interoperability bits); iopmask '1' and
+#                                   igmp_version '3' were the shipped defaults until r666 (TASKS #672 Part 2); their mvlan and
+#                                   mvlansource are row 8's
+#     gpon.onu.{mock_mibs,olt_vendor}   the rules engine's (TASKS #672 Part 2)
+#     gpon.onu.{engine,engine_auto} the compatibility engine's switches (TASKS #672, W975; on by default on the page r611-r666)
+#     gpon.onu.mod_omcid            the switch of the software versions (W1189 §2 G4; the versions it held off: above)
+#     sfp_eeprom.default.{vendor_name,vendor_partno,vendor_rev,vendor_oui,serial_no,datecode,addr_eeprom_0,addr_eeprom_1}
+#                                   read only by sfp_eeprom.sh's commented-out vendor functions (the A0h fields are a0_*)
+#     pon_watch.main.slow_off_applied   the marker of r668-r670's 95_pon_watch_slow_off (gone with W1021)
+#   NEVER a row of gpon_keys.h, an option a shipped config carries, a name row 4 renames, a credential or a goi key:
+#   port_scoping/scripts/gpon_keys_check.py K9 fails it; src/config_onu/test/migrate_test.py T pins the block to its
+#   EXPECTED_RETIRED.
+RETIRED='
+gpon gtc nDyingGaspEnable a dying-gasp setting of the original firmware that no program used
+gpon gtc nDyingGaspHyst a dying-gasp setting of the original firmware that no program used
+gpon gtc nDyingGaspMsg a dying-gasp setting of the original firmware that no program used
+gpon onu omci_status the status file of the original firmware, which nothing read
+gpon onu dual_vlan a VLAN file of the original firmware, which nothing read
+gpon onu vlan_mapper_map a VLAN file of the original firmware, which nothing read
+gpon onu dual_vlan_mapper_list a VLAN file of the original firmware, which nothing read
+gpon onu tai_utc_offset the time offset of a removed time-sync script
+gpon onu hook_debug the debug switch of a removed part
+gpon onu mib_customized the identity switch of the original firmware; the identity settings apply without it
+gpon onu override_commit the boot-slot switch of the original firmware
+gpon onu omcidrestart the omcid watchdog of another firmware
+gpon onu totalomcidtry the omcid watchdog of another firmware
+gpon onu mod_omcc the switch of the OMCC version field; gpon.onu.omcc_version applies without it
+gpon onu iopmask the switch of the VLAN rules, a removed feature
+gpon onu igmp_version the IGMP version of the VLAN rules, a removed feature
+gpon onu mtvlan the N:1 VLAN translation of the VLAN rules, a removed feature
+gpon onu forceuvlan the forced untagged-VLAN rule of the VLAN rules, a removed feature; gpon.onu.uvlan applies without it
+gpon onu forceme309 the forced multicast profile of the VLAN rules, a removed feature
+gpon onu forcemerule the forced VLAN tagging rule of the VLAN rules, a removed feature
+gpon onu ds_split the downstream split of the VLAN rules, a removed feature
+gpon onu lan_mode the UNI type of the VLAN rules, a removed feature
+gpon onu mock_mibs the mock ME classes of the OMCI rules, a removed feature
+gpon onu olt_vendor the OLT maker the OMCI rules assumed, a removed feature
+gpon onu engine the switch of the automatic fixes, a removed feature
+gpon onu engine_auto the switch of the automatic watched answers, a removed feature
+gpon onu mod_omcid the switch of the software version fields; gpon.onu.omcid_version applies without it
+sfp_eeprom default vendor_name an EEPROM field no program used; sfp_eeprom.default.a0_vendor_name sets the vendor name
+sfp_eeprom default vendor_partno an EEPROM field no program used; sfp_eeprom.default.a0_vendor_pn sets the part number
+sfp_eeprom default vendor_rev an EEPROM field no program used; sfp_eeprom.default.a0_vendor_rev sets the revision
+sfp_eeprom default vendor_oui an EEPROM field no program used; sfp_eeprom.default.a0_vendor_oui sets the vendor OUI
+sfp_eeprom default serial_no an EEPROM field no program used; sfp_eeprom.default.a0_vendor_sn sets the serial number
+sfp_eeprom default datecode an EEPROM field no program used; sfp_eeprom.default.a0_date_code sets the date code
+sfp_eeprom default addr_eeprom_0 an EEPROM address no program used
+sfp_eeprom default addr_eeprom_1 an EEPROM address no program used
+pon_watch main slow_off_applied a one-time marker of an older update
+'
+retired() {
+	lvl=$(uci -q get gpon.onu.omci_log_level)
+	mod=$(uci -q get gpon.onu.mod_omci_log_level)
+	if [ -n "$lvl" ] && [ "$mod" != "1" ] && has gpon.onu.mod_omci_log_level; then
+		uci -q delete gpon.onu.omci_log_level && changed gpon
+		lvl=""
+	fi
+	if has gpon.onu.mod_omci_log_level; then
+		uci -q delete gpon.onu.mod_omci_log_level && changed gpon
+	fi
+	case "$lvl" in
+		5|6|7) uci -q set gpon.onu.omci_log_level='0' && changed gpon ;;
+	esac
+	sw=$(uci -q get gpon.onu.mod_omcid)
+	if has gpon.onu.mod_omcid && [ "$sw" != "1" ]; then
+		for o in omcid_version omcid_version2; do
+			has "gpon.onu.$o" || continue
+			uci -q delete "gpon.onu.$o" || continue
+			changed gpon
+			omng_say config_onu "Removed the setting gpon.onu.$o: it was stored while its switch was off, so the OLT never received it; enter it again to send it."
+		done
+	fi
+	while read -r cfg sec opt why; do
+		[ -n "$why" ] || continue
+		has "$cfg.$sec.$opt" || continue
+		uci -q delete "$cfg.$sec.$opt" || continue
+		changed "$cfg"
+		omng_say config_onu "Removed the setting $cfg.$sec.$opt, which this firmware does not read: $why."
+	done <<EOF
+$RETIRED
+EOF
+	return 0
+}
+
+# ---- 2. gpon.onu.olt_remote_debug (#CLONE-DELTA(olt_remote_debug retired), TASKS #622, DECISIONS D35, user 2026-10-15: "we
+#         should tell the OLT we are ok but never execute what the OLT wants. We log everything the OLT wants to do."; until
+#         W927 the uci-defaults 96_gpon_olt_requests): omcid answers ME 158 (ONU remote debug) itself, never runs the command
+#         and logs it (/var/run/omci-ng/olt_requests.json + syslog) — TASKS #600's switch means nothing any more. (gpon.onu.
+#         olt_fw_download, D36, is not added: absent means its default, 'pretend'.)
+olt_requests() {
+	v=$(uci -q get gpon.onu.olt_remote_debug) || return 0
+	uci -q delete gpon.onu.olt_remote_debug
+	changed gpon
+	[ "$v" = "1" ] && omng_say gpon "olt_remote_debug '1' removed: an OLT's remote-debug command (ME 158) is never run now; it is logged in /var/run/omci-ng/olt_requests.json"
+	return 0
+}
+
+# ---- 3. gpon.ploam.nPassword (W922, TASKS #657 D2 step 4) — stock2's store of the PLOAM password, read by the boot only when
+#   the U-Boot env held no nPassword. Retired: /etc/config/gpon's ONE store of the password is gpon.onu.ploam_password (+ _fmt);
+#   the vendor default ("0000000000", ten 0x30 bytes) is a constant in the one reader (config_onu, co_pure.h
+#   CO_PW_VENDOR_DEFAULT_WORDS). The value is DECODED (CLAUDE.md: the default is recognised by decoding it, never by a byte
+#   test) as the boot's `onu gtccs` took it — exactly ten words 0xH / 0xHH:
+#     the vendor default                                  deleted (the reader's constant is the same ten bytes)
+#     another password, and it was the one the boot used deleted after it moved to gpon.onu.ploam_password (hex notation:
+#       (no gpon.onu.ploam_password configured, no         the ten bytes as 20 digits, gpon.onu.ploam_password_fmt 'hex')
+#       U-Boot nPassword — each came first)
+#     another password the boot did not use               deleted (the configured one or the env's stays the one used)
+#     any other form (not ten 0xHH words)                 deleted: the boot's `onu gtccs` never took it, so it was no password
+#                                                         (one log line)
+#     an empty value                                      nothing (libuci's parser drops it: no reader ever saw it)
+npassword() {
+	v=$(uci -q get gpon.ploam.nPassword) || return 0     # absent: nothing to do (nothing committed)
+	set -f                                   # the value is split into words, never globbed (a '*' in it is a character)
+	hex=""
+	n=0
+	form=1
+	for w in $v; do
+		n=$((n + 1))
+		case "$w" in
+			0[xX][0-9a-fA-F]) hex="${hex}0${w#??}" ;;
+			0[xX][0-9a-fA-F][0-9a-fA-F]) hex="${hex}${w#??}" ;;
+			*) form=0 ;;
+		esac
+	done
+	set +f
+	[ "$n" -eq 10 ] || form=0
+	hex=$(echo "$hex" | tr 'A-F' 'a-f')
+	v=""
+	if [ "$form" = 0 ]; then
+		omng_say config_onu "The old option gpon.ploam.nPassword held no PLOAM password the module could use: removed."
+	elif [ "$hex" != "30303030303030303030" ]; then
+		cur=$(uci -q get gpon.onu.ploam_password)
+		env=$(/usr/sbin/fw_printenv -n nPassword 2>/dev/null)
+		if [ -z "$cur" ] && [ -z "$env" ]; then
+			# W927 (found by the vendor corpus): a file without the onu section (Zyxel's, the OEM images') lost the
+			# password here — `uci set` of an option fails without its section, and the delete below still ran
+			uci -q get gpon.onu >/dev/null || uci -q set gpon.onu=gpon
+			uci -q set gpon.onu.ploam_password="$hex"
+			uci -q set gpon.onu.ploam_password_fmt=hex
+			omng_say config_onu "The PLOAM password moved from the old option gpon.ploam.nPassword to gpon.onu.ploam_password."
+		fi
+		cur=""
+		env=""
+	fi
+	hex=""
+	uci -q delete gpon.ploam.nPassword
+	changed gpon
+}
+
+# ---- 4. THE RENAMES (W927, TASKS #657 D3; DEVIATIONS §G "7.5.1's own option names"): the options only this firmware reads —
+#   the bring-up hands each to one 7.5.1 driver verb (config_onu boot, src/config_onu/boot/cb_steps.c) — take the name of the
+#   parameter they become, from mod_onu's own CLI help (`strings -a mod_onu.ko`: gtc_cfg_set "rogue_msg_id_upstream_reset …
+#   ploam_timeout_2", gtc_init "dlos_enable … laser_en_start_ext", psm_cfg_set "enum psm mode", gpe_init "num_pe",
+#   gpe_tod_nmea_cfg_set "format", lan_synce_cfg_set "synce_mode, sgmii_squelch_enable"); uni_port_enable0..3 feed gpe_init's
+#   ictrll[i] AND octrll[i] (no one 7.5.1 name). NEVER a goi key, a U-Boot env name or gpon.onu.nSerial.
+#   One row: <config> <section> <old name> <new name>. Only the old name present -> renamed (value and place kept); both
+#   present -> the new name's value stays the one in force and the old option is deleted. Read by
+#   port_scoping/scripts/gpon_keys_check.py (K6: no reader may take an old name) and port_scoping/scripts/vie_native.py (D3).
+RENAMES='
+gpon ploam nT01 ploam_timeout_1
+gpon ploam nT02 ploam_timeout_2
+gpon ploam nRogueMsgIdUpstreamReset rogue_msg_id_upstream_reset
+gpon ploam nRogueMsgRepeatUpstreamReset rogue_msg_repeat_upstream_reset
+gpon ploam nRogueMsgIdDeviceReset rogue_msg_id_device_reset
+gpon ploam nRogueMsgRepeatDeviceReset rogue_msg_repeat_device_reset
+gpon ploam nRogueEnable rogue_msg_enable
+gpon gtc bDlosEnable dlos_enable
+gpon gtc bDlosInversion dlos_inversion
+gpon gtc nDlosWindowSize dlos_window_size
+gpon gtc nDlosTriggerThreshold dlos_trigger_threshold
+gpon gtc nLaserGap laser_gap
+gpon gtc nLaserOffset laser_offset
+gpon gtc nLaserEnEndExt laser_en_end_ext
+gpon gtc nLaserEnStartExt laser_en_start_ext
+gpon gtc ePower psm_mode
+gpon ethernet bUNI_PortEnable0 uni_port_enable0
+gpon ethernet bUNI_PortEnable1 uni_port_enable1
+gpon ethernet bUNI_PortEnable2 uni_port_enable2
+gpon ethernet bUNI_PortEnable3 uni_port_enable3
+gpon gpe nPeNumber num_pe
+nmea message nmea_format format
+synce ethernet nSyncE_Mode synce_mode
+synce ethernet bSyncE_SGMII_Squelch sgmii_squelch_enable
+'
+renames() {
+	done_list=""
+	while read -r cfg sec old new; do
+		[ -n "$new" ] || continue
+		has "$cfg.$sec.$old" || continue
+		if has "$cfg.$sec.$new"; then
+			uci -q delete "$cfg.$sec.$old"
+		else
+			uci -q rename "$cfg.$sec.$old=$new"
+		fi
+		changed "$cfg"
+		done_list="$done_list $cfg.$sec.$old"
+	done <<EOF
+$RENAMES
+EOF
+	[ -n "$done_list" ] && omng_say config_onu "Settings renamed to the names the GPON driver uses:$done_list."
+	done_list=""
+	return 0
+}
+
+# ---- 5. six packet engines (#CLONE-DELTA(six packet engines), TASKS #540, user 2026-10-03; 98_gpon_six_pe until W927): run
+#   all six packet engines of the GPE. The config file ships num_pe '6' (stock2: '4'); a kept configuration keeps the old
+#   value, so the vendor's untouched '4' moves to '6'. Any other value is the user's own choice and stays. After step 4: it
+#   reads the new name. `config_onu boot chain`'s onu step passes it to `onu gpei` (num_pe, 1..6).
+six_pe() {
+	[ "$(uci -q get gpon.gpe.num_pe)" = "4" ] || return 0
+	uci -q set gpon.gpe.num_pe='6'
+	changed gpon
+}
+
+# ---- 6. /etc/config/gpon is ROOT-ONLY, 0600 (W1038; omci-utils-ng STATUS_SCHEMA §1 "Modes": a file holding a credential): it
+#   holds gpon.onu.ploam_password and the LOID pair (omci_loid / omci_lpwd) once they are set, and the image has unprivileged
+#   users (dnsmasq, ntp, logd, ubus). The shipped file and an older image's kept one are 0644. Every reader runs as root (rpcd
+#   and LuCI's uci calls through it, config_onu, omcid, the logger). Once is enough: libuci's commit KEEPS the file's mode (uci
+#   file.c uci_file_commit: chmod(temp, st_mode) before the rename — measured with the image's uci in a box, W1038), so every
+#   later `uci commit` — rpcd's, config_onu's — leaves it 0600. This row runs at every image's first boot (a fresh flash, an
+#   upgrade, a factory reset) and after `omng unit_env restore` (a backup's tar brings its own mode). Changes no byte.
+private_mode() {
+	[ -f /etc/config/gpon ] && chmod 600 /etc/config/gpon
+	return 0
+}
+
+# ---- 7. what the removed features left (W1133): nothing in this image reads any of it, and a settings-kept upgrade carries it
+#   (base-files' keep.d keeps /etc/config/, omci-utils-ng's keeps /etc/omci-ng/), so without this row it stays for good.
+#   RETIRED_FILES   `<path> <what it held>`: /etc/config/omci_rules (the rules engine's switches, TASKS #672 Part 2, shipped
+#                   until r666), /etc/config/omci (stock2's omcid paths, gone with #618 — shipped until r653),
+#                   /etc/omci-ng/olt_memory.json (the Connection assistant's OLT memory, memory.uc, deleted by W974; r611-r666),
+#                   /etc/omci-ng/persona_overlay.json and /etc/omci-ng/agent_answers.json (W1189 §2 G1 / G2, the user 2026-11-10:
+#                   what an agent's trial left — `try persona:` / `try answer:`, r673-r680; their content is not converted, the
+#                   identity changes are gpon.onu options now)
+#   /etc/omci-ng/rules.d   what the rules engine read: every NAME.rules (the owner's, the Connection assistant's
+#                   60-assistant-*.rules) and the README it shipped (r600-r666); the directory goes only when that empties it
+#                   (a file of another kind is not this table's)
+#   sfp_pins        the `pin` sections named tx_fault and mod_def (W908: read by nothing since stock2; the shipped file lost them
+#                   with W911): the readers take the los and tx_disable sections BY NAME (co_knobs.c read_pins), so deleting
+#                   another section changes no pin
+#   One log line per file / section. Only the paths named here: never another file of /etc/config or /etc/omci-ng.
+RETIRED_FILES='
+/etc/config/omci_rules the switches of the OMCI rules, a removed feature
+/etc/config/omci the paths of the original OMCI daemon, which nothing read
+/etc/omci-ng/olt_memory.json what the Connection assistant remembered about the OLT, a removed feature
+/etc/omci-ng/persona_overlay.json the ONT model changes an agent tried, a removed format; such changes are settings of the ONU Configuration page now
+/etc/omci-ng/agent_answers.json the fixed answers an agent tried, a removed format; gpon.onu.persona_answer holds such answers now
+'
+leftovers() {
+	while read -r f why; do
+		[ -n "$why" ] || continue
+		[ -f "$f" ] || continue
+		rm -f "$f" && omng_say config_onu "Removed the file $f, which this firmware does not read: $why."
+	done <<EOF
+$RETIRED_FILES
+EOF
+	if [ -d /etc/omci-ng/rules.d ]; then
+		for f in /etc/omci-ng/rules.d/*.rules /etc/omci-ng/rules.d/README; do
+			[ -f "$f" ] || continue
+			rm -f "$f" && omng_say config_onu "Removed the file $f, which this firmware does not read: a rule file of the OMCI rules, a removed feature."
+		done
+		rmdir /etc/omci-ng/rules.d 2>/dev/null
+	fi
+	i=0
+	while [ "$i" -lt 64 ] && has "sfp_pins.@pin[$i]"; do
+		n=$(uci -q get "sfp_pins.@pin[$i].name")
+		case "$n" in
+			tx_fault|mod_def)
+				uci -q delete "sfp_pins.@pin[$i]" || return 0
+				changed sfp_pins
+				omng_say config_onu "Removed the sfp_pins entry $n, which this firmware does not read: a pin of the original firmware that no program used."
+				;;
+			*) i=$((i + 1)) ;;
+		esac
+	done
+	return 0
+}
+
+# ---- 8. the 19.07 firmware's multicast VLAN (user 2026-11-11: "mvlan mvlansource改成标准的名称，并在升级是自动转换"; "也采用 vlan
+#   转换的格式"): gpon.onu.mvlan (the VLAN the router got the operator's multicast on, the IPTV authentication VLAN) and
+#   gpon.onu.mvlansource (the operator's multicast VLAN) become ONE option in tvlan's form, router side first:
+#   gpon.onu.mcast_vlan 'mvlan:mvlansource', or 'mvlan' alone (every multicast VLAN). A mcast_vlan already set stays (this
+#   image's own choice). A value that is no VLAN 1-4094 is not carried (omcid would refuse it), and mvlansource without mvlan
+#   did nothing there (vlan_injector rewrote multicast only for mvlan). Both old options go; one log line either way.
+mcast_vlan() {
+	has gpon.onu.mvlan || has gpon.onu.mvlansource || return 0
+	mv=$(uci -q get gpon.onu.mvlan)
+	ms=$(uci -q get gpon.onu.mvlansource)
+	vlan_ok() {
+		case "$1" in ""|*[!0-9]*|0*) return 1 ;; esac
+		[ "$1" -le 4094 ]
+	}
+	new=""
+	if vlan_ok "$mv"; then
+		new=$mv
+		if [ -n "$ms" ]; then
+			if vlan_ok "$ms"; then new="$mv:$ms"; else new=""; fi
+		fi
+	fi
+	uci -q delete gpon.onu.mvlan
+	uci -q delete gpon.onu.mvlansource
+	changed gpon
+	if has gpon.onu.mcast_vlan; then
+		omng_say config_onu "Removed the settings gpon.onu.mvlan / mvlansource of an older firmware: gpon.onu.mcast_vlan is set already."
+	elif [ -n "$new" ]; then
+		uci -q set gpon.onu.mcast_vlan="$new"
+		omng_say config_onu "The multicast VLAN settings gpon.onu.mvlan / mvlansource are now gpon.onu.mcast_vlan '$new'."
+	else
+		omng_say config_onu "Removed the settings gpon.onu.mvlan / mvlansource of an older firmware: they held no multicast VLAN this firmware can use."
+	fi
+	return 0
+}
+
+mcast_vlan
+retired
+olt_requests
+npassword
+renames
+six_pe
+private_mode
+leftovers
+uni_default
+case "$CHANGED" in *" gpon "*) uci -q commit gpon || ONCE_NEW="" ;; esac
+case "$CHANGED" in *" sfp_eeprom "*) uci -q commit sfp_eeprom ;; esac
+case "$CHANGED" in *" sfp_pins "*) uci -q commit sfp_pins ;; esac
+case "$CHANGED" in *" nmea "*) uci -q commit nmea ;; esac
+case "$CHANGED" in *" synce "*) uci -q commit synce ;; esac
+case "$CHANGED" in *" pon_watch "*) uci -q commit pon_watch ;; esac
+for w in $ONCE_NEW; do
+	[ -d /etc/omci-ng ] || mkdir -p /etc/omci-ng || break
+	echo "$w" >> "$ONCE_FILE"
+done
+exit 0

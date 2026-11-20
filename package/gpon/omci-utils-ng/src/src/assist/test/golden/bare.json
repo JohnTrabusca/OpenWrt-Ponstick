@@ -1,0 +1,92 @@
+{
+ "applied_fixes": [],
+ "findings": [],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [
+   "ngd",
+   "events",
+   "monitor",
+   "sfp",
+   "omci_stats",
+   "service_map"
+  ],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": null,
+  "known": false,
+  "vendor_id": null,
+  "vendor_name": null,
+  "version": null
+ },
+ "recording": {
+  "available": false,
+  "held": null,
+  "reason": "no-ring",
+  "records": null
+ },
+ "refusals": [],
+ "stages": [
+  {
+   "code": "light.unknown",
+   "facts": {
+    "missing": [
+     "monitor",
+     "sfp"
+    ],
+    "not_running": [],
+    "programs": [
+     "monitor",
+     "sfp_i2c"
+    ]
+   },
+   "id": "light",
+   "state": "unknown",
+   "text": "The module cannot tell whether light arrives, because one of its status programs is not running."
+  },
+  {
+   "code": "reg.unknown",
+   "facts": {
+    "missing": [
+     "events",
+     "monitor"
+    ],
+    "not_running": [],
+    "programs": [
+     "omci_ngd",
+     "monitor"
+    ]
+   },
+   "id": "registered",
+   "state": "unknown",
+   "text": "The module cannot tell whether the OLT accepted it, because one of its status programs is not running."
+  },
+  {
+   "code": "omci.wait_reg",
+   "facts": {},
+   "id": "omci",
+   "state": "wait",
+   "text": "The OLT sends the configuration once the module is registered."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

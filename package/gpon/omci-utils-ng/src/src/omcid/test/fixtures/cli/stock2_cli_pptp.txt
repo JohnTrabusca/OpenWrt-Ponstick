@@ -1,0 +1,2028 @@
+### 61 6d656164672032203020310a6d6561646720323536203020310a b'meadg 2 0 1\nmeadg 256 0 1\n'
+errorcode=0 attr_data=00 
+errorcode=0 attr_data=53 50 47 41 
+
+### 26 6d65616467203220302031 b'meadg 2 0 1'
+errorcode=0 attr_data=00 
+
+### 26 0a0a2020200a6d656164672032203020310a b'\n\n   \nmeadg 2 0 1\n'
+errorcode=0 attr_data=00 
+
+### 26 2020206d6561646720202020322020203020202020312020200a b'   meadg    2   0    1   \n'
+errorcode=0 attr_data=00 
+
+### 26 6d656164670932093009310a b'meadg\t2\t0\t1\n'
+errorcode=0 attr_data=00 
+
+### 31 4d440a b'MD\n'
+errorcode=-1 (unknown command)
+
+### 26 6d616e616765645f656e746974795f617474725f646174615f6765742032203020310a b'managed_entity_attr_data_get 2 0 1\n'
+errorcode=0 attr_data=00 
+
+### 82 6d64202d2d68656c700a b'md --help\n'
+Long Form: mib_dump
+Short Form: md
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 82 6d64202f680a b'md /h\n'
+Long Form: mib_dump
+Short Form: md
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 82 6d64202d3f0a b'md -?\n'
+Long Form: mib_dump
+Short Form: md
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 82 6d642078202d680a b'md x -h\n'
+Long Form: mib_dump
+Short Form: md
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 5320 6d6420782d68202d680a b'md x-h -h\n'
+Found 112 Managed Entities in the MIB:
++----------+----------------+--------------------------------------------------
+| Class id |  Instance id   | Class name
++----------+----------------+--------------------------------------------------
+|        2 |     0 (0x0000) | ONU data
+|        5 |   384 (0x0180) | Cardholder
+|        5 | 65281 (0xff01) | Cardholder
+|        6 |   384 (0x0180) | Circuit pack
+|        6 | 65281 (0xff01) | Circuit pack
+|        7 |     0 (0x0000) | Software image
+|        7 |     1 (0x0001) | Software image
+|       11 |   257 (0x0101) | PPTP Ethernet UNI
+|       83 |   257 (0x0101) | PPTP LCT UNI (hidden)
+|      131 |     0 (0x0000) | OLT-G
+|      133 |     0 (0x0000) | ONU power shedding
+|      134 |     0 (0x0000) | IP host config data
+|      158 |     0 (0x0000) | ONU remote debug (hidden)
+|      160 |     0 (0x0000) | Equipment extension pkg
+|      256 |     0 (0x0000) | ONU-G
+|      257 |     0 (0x0000) | ONU2-G
+|      262 | 32768 (0x8000) | T-CONT
+|      262 | 32769 (0x8001) | T-CONT
+|      262 | 32770 (0x8002) | T-CONT
+|      262 | 32771 (0x8003) | T-CONT
+|      262 | 32772 (0x8004) | T-CONT
+|      262 | 32773 (0x8005) | T-CONT
+|      262 | 32774 (0x8006) | T-CONT
+|      262 | 32775 (0x8007) | T-CONT
+|      263 | 32769 (0x8001) | ANI-G
+|      264 |   257 (0x0101) | UNI-G
+|      277 |   128 (0x0080) | Priority queue
+|      277 |   129 (0x0081) | Priority queue
+|      277 |   130 (0x0082) | Priority queue
+|      277 |   131 (0x0083) | Priority queue
+|      277 |   132 (0x0084) | Priority queue
+|      277 |   133 (0x0085) | Priority queue
+|      277 |   134 (0x0086) | Priority queue
+|      277 |   135 (0x0087) | Priority queue
+|      277 | 32768 (0x8000) | Priority queue
+|      277 | 32769 (0x8001) | Priority queue
+|      277 | 32770 (0x8002) | Priority queue
+|      277 | 32771 (0x8003) | Priority queue
+|      277 | 32772 (0x8004) | Priority queue
+|      277 | 32773 (0x8005) | Priority queue
+|      277 | 32774 (0x8006) | Priority queue
+|      277 | 32775 (0x8007) | Priority queue
+|      277 | 32776 (0x8008) | Priority queue
+|      277 | 32777 (0x8009) | Priority queue
+|      277 | 32778 (0x800a) | Priority queue
+|      277 | 32779 (0x800b) | Priority queue
+|      277 | 32780 (0x800c) | Priority queue
+|      277 | 32781 (0x800d) | Priority queue
+|      277 | 32782 (0x800e) | Priority queue
+|      277 | 32783 (0x800f) | Priority queue
+|      277 | 32784 (0x8010) | Priority queue
+|      277 | 32785 (0x8011) | Priority queue
+|      277 | 32786 (0x8012) | Priority queue
+|      277 | 32787 (0x8013) | Priority queue
+|      277 | 32788 (0x8014) | Priority queue
+|      277 | 32789 (0x8015) | Priority queue
+|      277 | 32790 (0x8016) | Priority queue
+|      277 | 32791 (0x8017) | Priority queue
+|      277 | 32792 (0x8018) | Priority queue
+|      277 | 32793 (0x8019) | Priority queue
+|      277 | 32794 (0x801a) | Priority queue
+|      277 | 32795 (0x801b) | Priority queue
+|      277 | 32796 (0x801c) | Priority queue
+|      277 | 32797 (0x801d) | Priority queue
+|      277 | 32798 (0x801e) | Priority queue
+|      277 | 32799 (0x801f) | Priority queue
+|      277 | 32800 (0x8020) | Priority queue
+|      277 | 32801 (0x8021) | Priority queue
+|      277 | 32802 (0x8022) | Priority queue
+|      277 | 32803 (0x8023) | Priority queue
+|      277 | 32804 (0x8024) | Priority queue
+|      277 | 32805 (0x8025) | Priority queue
+|      277 | 32806 (0x8026) | Priority queue
+|      277 | 32807 (0x8027) | Priority queue
+|      277 | 32808 (0x8028) | Priority queue
+|      277 | 32809 (0x8029) | Priority queue
+|      277 | 32810 (0x802a) | Priority queue
+|      277 | 32811 (0x802b) | Priority queue
+|      277 | 32812 (0x802c) | Priority queue
+|      277 | 32813 (0x802d) | Priority queue
+|      277 | 32814 (0x802e) | Priority queue
+|      277 | 32815 (0x802f) | Priority queue
+|      277 | 32816 (0x8030) | Priority queue
+|      277 | 32817 (0x8031) | Priority queue
+|      277 | 32818 (0x8032) | Priority queue
+|      277 | 32819 (0x8033) | Priority queue
+|      277 | 32820 (0x8034) | Priority queue
+|      277 | 32821 (0x8035) | Priority queue
+|      277 | 32822 (0x8036) | Priority queue
+|      277 | 32823 (0x8037) | Priority queue
+|      277 | 32824 (0x8038) | Priority queue
+|      277 | 32825 (0x8039) | Priority queue
+|      277 | 32826 (0x803a) | Priority queue
+|      277 | 32827 (0x803b) | Priority queue
+|      277 | 32828 (0x803c) | Priority queue
+|      277 | 32829 (0x803d) | Priority queue
+|      277 | 32830 (0x803e) | Priority queue
+|      277 | 32831 (0x803f) | Priority queue
+|      278 | 65280 (0xff00) | Traffic scheduler
+|      278 | 65281 (0xff01) | Traffic scheduler
+|      278 | 65282 (0xff02) | Traffic scheduler
+|      278 | 65283 (0xff03) | Traffic scheduler
+|      278 | 65284 (0xff04) | Traffic scheduler
+|      278 | 65285 (0xff05) | Traffic scheduler
+|      278 | 65286 (0xff06) | Traffic scheduler
+|      278 | 65287 (0xff07) | Traffic scheduler
+|      278 | 65346 (0xff42) | Traffic scheduler
+|      278 | 65347 (0xff43) | Traffic scheduler
+|      297 |     0 (0x0000) | Port mapping pkg
+|      336 |     0 (0x0000) | ONU dyn pwr mngmt ctrl
+|    65529 |     0 (0x0000) | Capability
+|    65530 |     0 (0x0000) | LOID (hidden)
++----------+----------------+--------------------------------------------------
+errorcode=0
+
+### 222 6d65616467203220302031202d680a b'meadg 2 0 1 -h\n'
+Long Form: managed_entity_attr_data_get
+Short Form: meadg
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- unsigned int attr (1-16)
+
+Output Parameter
+- enum omci_error errorcode
+- uint8_t attr_data[58] (hex)
+
+
+### 82 6d642078202d2d68656c7020790a b'md x --help y\n'
+Long Form: mib_dump
+Short Form: md
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 82 6d64092d680a b'md\t-h\n'
+Long Form: mib_dump
+Short Form: md
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 82 6d642078092d680a b'md x\t-h\n'
+Long Form: mib_dump
+Short Form: md
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 31 78797a0a b'xyz\n'
+errorcode=-1 (unknown command)
+
+### 57 78797a203120320a6d656164672032203020310a b'xyz 1 2\nmeadg 2 0 1\n'
+errorcode=-1 (unknown command)
+errorcode=0 attr_data=00 
+
+### 35 6d6561646720323536203020310a b'meadg 256 0 1\n'
+errorcode=0 attr_data=53 50 47 41 
+
+### 65 6d6561646720323536203020320a b'meadg 256 0 2\n'
+errorcode=0 attr_data=43 43 34 2e 41 00 00 00 00 00 00 00 00 00 
+
+### 83 6d6561646720323537203020310a b'meadg 257 0 1\n'
+errorcode=0 attr_data=53 50 47 4d 41 43 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+
+### 65 6d656164672037203020310a b'meadg 7 0 1\n'
+errorcode=0 attr_data=56 38 52 30 31 37 43 30 30 53 32 30 31 00 
+
+### 65 6d656164672037203120310a b'meadg 7 1 1\n'
+errorcode=0 attr_data=36 42 41 31 38 39 36 53 50 45 32 43 30 35 
+
+### 35 6d6561646720313331203020310a b'meadg 131 0 1\n'
+errorcode=0 attr_data=20 20 20 20 
+
+### 14 6d65616467203435203120310a b'meadg 45 1 1\n'
+errorcode=-11
+
+### 26 6d656164672032203020310a b'meadg 2 0 1\n'
+errorcode=0 attr_data=00 
+
+### 26 6d65616467203078303030322030203078310a b'meadg 0x0002 0 0x1\n'
+errorcode=0 attr_data=00 
+
+### 13 6d6561646720616263203020310a b'meadg abc 0 1\n'
+errorcode=-8
+
+### 26 6d65616467203220302031206a756e6b0a b'meadg 2 0 1 junk\n'
+errorcode=0 attr_data=00 
+
+### 26 6d65616467203220302030310a b'meadg 2 0 01\n'
+errorcode=0 attr_data=00 
+
+### 13 6d65616467202d31203020310a b'meadg -1 0 1\n'
+errorcode=-8
+
+### 13 6d65616467203635353336203020310a b'meadg 65536 0 1\n'
+errorcode=-8
+
+### 13 6d65616467203220302031370a b'meadg 2 0 17\n'
+errorcode=-7
+
+### 13 6d656164672032203020300a b'meadg 2 0 0\n'
+errorcode=-7
+
+### 13 6d6561646720393939203020310a b'meadg 999 0 1\n'
+errorcode=-8
+
+### 14 6d65616467203131203520310a b'meadg 11 5 1\n'
+errorcode=-11
+
+### 14 6d656164672032353620302031300a b'meadg 256 0 10\n'
+errorcode=-14
+
+### 65 6d65616467203235362030203220323e2f6465762f6e756c6c0a b'meadg 256 0 2 2>/dev/null\n'
+errorcode=0 attr_data=43 43 34 2e 41 00 00 00 00 00 00 00 00 00 
+
+### 222 6d656164670a b'meadg\n'
+Long Form: managed_entity_attr_data_get
+Short Form: meadg
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- unsigned int attr (1-16)
+
+Output Parameter
+- enum omci_error errorcode
+- uint8_t attr_data[58] (hex)
+
+
+### 222 6d65616467203220300a b'meadg 2 0\n'
+Long Form: managed_entity_attr_data_get
+Short Form: meadg
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- unsigned int attr (1-16)
+
+Output Parameter
+- enum omci_error errorcode
+- uint8_t attr_data[58] (hex)
+
+
+### 584 6d6567203220300a b'meg 2 0\n'
+Class ID    = 2 (ONU data)
+Instance ID = 0
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 MIB data sync                 1b UINT RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 2092 6d65672032353620300a b'meg 256 0\n'
+Class ID    = 256 (ONU-G)
+Instance ID = 0
+Upload      = yes
+Alarms      = 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+              0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+-------------------------------------------------------------------------------
+ 0 Vendor id                     4b STR  R--A---P---
+   0x53 0x50 0x47 0x41 
+   SPGA
+-------------------------------------------------------------------------------
+ 1 Version                      14b STR  R--A---P---
+   0x43 0x43 0x34 0x2e 0x41 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   CC4.A\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 2 Serial number                 8b STR  R--A---P---
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 3 Traffic management opt        1b ENUM R----------
+   0x02 (2)
+-------------------------------------------------------------------------------
+ 4 VP/VC cc function option      1b UINT R---O------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 5 Battery backup                1b UINT RW-------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 6 Administrative state          1b UINT RW-------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 7 Operational state             1b UINT R--A-----E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 8 ONU survival time             1b UINT R--------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 1108 6d6567203720300a b'meg 7 0\n'
+Class ID    = 7 (Software image)
+Instance ID = 0
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 Version                      14b STR  R------P---
+   0x56 0x38 0x52 0x30 0x31 0x37 0x43 0x30 0x30 0x53 0x32 0x30 0x31 0x00 
+   V8R017C00S201\x00
+-------------------------------------------------------------------------------
+ 1 Is committed                  1b UINT R----------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 2 Is active                     1b UINT R----------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 3 Is valid                      1b UINT R----------
+   0x01 (1)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 1105 6d6567203720310a b'meg 7 1\n'
+Class ID    = 7 (Software image)
+Instance ID = 1
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 Version                      14b STR  R------P---
+   0x36 0x42 0x41 0x31 0x38 0x39 0x36 0x53 0x50 0x45 0x32 0x43 0x30 0x35 
+   6BA1896SPE2C05
+-------------------------------------------------------------------------------
+ 1 Is committed                  1b UINT R----------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 2 Is active                     1b UINT R----------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 3 Is valid                      1b UINT R----------
+   0x01 (1)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 2792 6d6567203131203235370a b'meg 11 257\n'
+Class ID    = 11 (PPTP Ethernet UNI)
+Instance ID = 257
+Upload      = yes
+Alarms      = 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+              0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+-------------------------------------------------------------------------------
+ 0 Expected type                 1b ENUM RW-------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 1 Sensed type                   1b ENUM R--A-------
+   0x2f (47)
+-------------------------------------------------------------------------------
+ 2 Auto detection config         1b ENUM RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 3 Ethernet loopback config      1b ENUM RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 4 Administrative state          1b UINT RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 5 Operational state             1b UINT R--AO----E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 6 Configuration ind             1b ENUM R--------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 7 Max frame size                2b UINT RW---------
+   0x07d0 (2000)
+-------------------------------------------------------------------------------
+ 8 DTE or DCE ind                1b ENUM RW-------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 9 Pause time                    2b UINT RW--O----E-
+   0xffff (65535)
+-------------------------------------------------------------------------------
+10 Bridged or IP ind             1b ENUM RW--O----E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+11 ARC                           1b UINT RW-AO------
+   0x00 (0)
+-------------------------------------------------------------------------------
+12 ARC interval                  1b UINT RW--O------
+   0x00 (0)
+-------------------------------------------------------------------------------
+13 PPPoE filter                  1b UINT RW--O------
+   0x00 (0)
+-------------------------------------------------------------------------------
+14 Power control                 1b UINT RW--O----E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 3660 6d65672031333420300a b'meg 134 0\n'
+Class ID    = 134 (IP host config data)
+Instance ID = 0
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 IP options                    1b BF   RW--------Y
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 1 MAC address                   6b STR  RW-----P---
+   0xac 0x9a 0x96 0x00 0x02 0x00 
+   \xAC\x9A\x96\x00\x02\x00
+-------------------------------------------------------------------------------
+ 2 ONT identifier               25b STR  RW-----P---
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 3 IP address                    4b STR  RW-----P---
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 4 Mask                          4b STR  RW-----P---
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 5 Gateway                       4b STR  RW-----P---
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 6 Primary DNS                   4b STR  RW-----P-E-
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 7 Secondary DNS                 4b STR  RW-----P-E-
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 8 Current address               4b STR  R--AO--P---
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 9 Current mask                  4b STR  R--AO--P---
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+10 Current gateway               4b STR  R--AO--P---
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+11 Current primary DNS           4b STR  R--AO--P-E-
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+12 Current secondary DNS         4b STR  R--AO--P-E-
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+13 Domain name                  25b STR  R--A---P-E-
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+14 Host name                    25b STR  R--A---P-E-
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 1314 6d65672031333120300a b'meg 131 0\n'
+Class ID    = 131 (OLT-G)
+Instance ID = 0
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 OLT vendor id                 4b STR  RW-----P---
+   0x20 0x20 0x20 0x20 
+       
+-------------------------------------------------------------------------------
+ 1 Equipment id                 20b STR  RW-----P---
+   0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 
+                       
+-------------------------------------------------------------------------------
+ 2 Version                      14b STR  RW-----P---
+   0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 
+                 
+-------------------------------------------------------------------------------
+ 3 Time of day information      14b STR  RW--O--P---
+   0x30 0x78 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 0x30 
+   0x000000000000
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 2921 6d65672036203338340a b'meg 6 384\n'
+Class ID    = 6 (Circuit pack)
+Instance ID = 384
+Upload      = yes
+Alarms      = 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+              0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+-------------------------------------------------------------------------------
+ 0 Type                          1b ENUM R-S--------
+   0xf9 (249)
+-------------------------------------------------------------------------------
+ 1 Number of ports               1b UINT R---O------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 2 Serial number                 8b STR  R------P---
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 3 Version                      14b STR  R------P---
+   0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 
+                 
+-------------------------------------------------------------------------------
+ 4 Vendor id                     4b STR  R---O--P---
+   0x53 0x50 0x47 0x41 
+   SPGA
+-------------------------------------------------------------------------------
+ 5 Administrative state          1b UINT RWS--------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 6 Operational state             1b UINT R--AO------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 7 Bridged or IP ind             1b ENUM RW--O----E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 8 Equipment id                 20b STR  R---O--P---
+   0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 0x20 
+                       
+-------------------------------------------------------------------------------
+ 9 Card configuration            1b UINT RWS------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+10 Total T-CONT buffer num       1b UINT R----------
+   0x00 (0)
+-------------------------------------------------------------------------------
+11 Total priority queue num      1b UINT R----------
+   0x00 (0)
+-------------------------------------------------------------------------------
+12 Total traffic sched num       1b UINT R----------
+   0x00 (0)
+-------------------------------------------------------------------------------
+13 Power shed override           4b UINT RW--O----E-
+   0x00000000 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 3049 6d656720323737203132380a b'meg 277 128\n'
+Class ID    = 277 (Priority queue)
+Instance ID = 128
+Upload      = yes
+Alarms      = 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+              0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+-------------------------------------------------------------------------------
+ 0 Queue config option           1b UINT R--------E-
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 1 Maximum queue size            2b UINT R----------
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 2 Allocated queue size          2b UINT RW---------
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 3 Discard-block cntr reset      2b UINT RW--O----E-
+   0xea60 (60000)
+-------------------------------------------------------------------------------
+ 4 Discarded-block thr           2b UINT RW--O----E-
+   0xffff (65535)
+-------------------------------------------------------------------------------
+ 5 Related port                  4b UINT RW---------
+   0x01010000 (16842752)
+-------------------------------------------------------------------------------
+ 6 Traffic scheduler ptr         2b PTR  RW---------
+   0xff42 (65346)
+-------------------------------------------------------------------------------
+ 7 Weight                        1b UINT RW---------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 8 Back pressure operation       2b UINT RW-------E-
+   0x0001 (1)
+-------------------------------------------------------------------------------
+ 9 Back pressure time            4b UINT RW-------E-
+   0x00000000 (0)
+-------------------------------------------------------------------------------
+10 Back pressure occur thr       2b UINT RW-------E-
+   0xffff (65535)
+-------------------------------------------------------------------------------
+11 Back pressure clear thr       2b UINT RW-------E-
+   0xffff (65535)
+-------------------------------------------------------------------------------
+12 Packet drop queue thr         8b STR  RW--O--P---
+   0x15 0x56 0x15 0x56 0x15 0x56 0x15 0x56 
+   \x15V\x15V\x15V\x15V
+-------------------------------------------------------------------------------
+13 Packet drop max_p             2b STR  RW--O--P---
+   0x00 0x00 
+   \x00\x00
+-------------------------------------------------------------------------------
+14 Queue drop w_q                1b UINT RW--O------
+   0x0f (15)
+-------------------------------------------------------------------------------
+15 Drop precedence marking       1b ENUM RW--O------
+   0x03 (3)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 1042 6d6567203237382036353238300a b'meg 278 65280\n'
+Class ID    = 278 (Traffic scheduler)
+Instance ID = 65280
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 T-CONT ptr                    2b PTR  R----------
+   0x8000 (32768)
+-------------------------------------------------------------------------------
+ 1 Traffic scheduler ptr         2b PTR  R----------
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 2 Policy                        1b ENUM R----------
+   0x02 (2)
+-------------------------------------------------------------------------------
+ 3 Priority/weight               1b UINT RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 295 6d65672039393920300a b'meg 999 0\n'
+errorcode=-8
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 296 6d656720313120350a b'meg 11 5\n'
+errorcode=-11
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 296 6d656720323536203020330a b'meg 256 0 3\n'
+errorcode=-14
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 2092 6d656720323536203020310a b'meg 256 0 1\n'
+Class ID    = 256 (ONU-G)
+Instance ID = 0
+Upload      = yes
+Alarms      = 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+              0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+-------------------------------------------------------------------------------
+ 0 Vendor id                     4b STR  R--A---P---
+   0x53 0x50 0x47 0x41 
+   SPGA
+-------------------------------------------------------------------------------
+ 1 Version                      14b STR  R--A---P---
+   0x43 0x43 0x34 0x2e 0x41 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   CC4.A\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 2 Serial number                 8b STR  R--A---P---
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 3 Traffic management opt        1b ENUM R----------
+   0x02 (2)
+-------------------------------------------------------------------------------
+ 4 VP/VC cc function option      1b UINT R---O------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 5 Battery backup                1b UINT RW-------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 6 Administrative state          1b UINT RW-------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 7 Operational state             1b UINT R--A-----E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 8 ONU survival time             1b UINT R--------E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 584 6d65672032203020780a b'meg 2 0 x\n'
+Class ID    = 2 (ONU data)
+Instance ID = 0
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 MIB data sync                 1b UINT RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 197 6d65670a b'meg\n'
+Long Form: managed_entity_get
+Short Form: meg
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- enum omci_pm_interval interval (optional)
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 197 6d656720320a b'meg 2\n'
+Long Form: managed_entity_get
+Short Form: meg
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- enum omci_pm_interval interval (optional)
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 5320 6d640a b'md\n'
+Found 112 Managed Entities in the MIB:
++----------+----------------+--------------------------------------------------
+| Class id |  Instance id   | Class name
++----------+----------------+--------------------------------------------------
+|        2 |     0 (0x0000) | ONU data
+|        5 |   384 (0x0180) | Cardholder
+|        5 | 65281 (0xff01) | Cardholder
+|        6 |   384 (0x0180) | Circuit pack
+|        6 | 65281 (0xff01) | Circuit pack
+|        7 |     0 (0x0000) | Software image
+|        7 |     1 (0x0001) | Software image
+|       11 |   257 (0x0101) | PPTP Ethernet UNI
+|       83 |   257 (0x0101) | PPTP LCT UNI (hidden)
+|      131 |     0 (0x0000) | OLT-G
+|      133 |     0 (0x0000) | ONU power shedding
+|      134 |     0 (0x0000) | IP host config data
+|      158 |     0 (0x0000) | ONU remote debug (hidden)
+|      160 |     0 (0x0000) | Equipment extension pkg
+|      256 |     0 (0x0000) | ONU-G
+|      257 |     0 (0x0000) | ONU2-G
+|      262 | 32768 (0x8000) | T-CONT
+|      262 | 32769 (0x8001) | T-CONT
+|      262 | 32770 (0x8002) | T-CONT
+|      262 | 32771 (0x8003) | T-CONT
+|      262 | 32772 (0x8004) | T-CONT
+|      262 | 32773 (0x8005) | T-CONT
+|      262 | 32774 (0x8006) | T-CONT
+|      262 | 32775 (0x8007) | T-CONT
+|      263 | 32769 (0x8001) | ANI-G
+|      264 |   257 (0x0101) | UNI-G
+|      277 |   128 (0x0080) | Priority queue
+|      277 |   129 (0x0081) | Priority queue
+|      277 |   130 (0x0082) | Priority queue
+|      277 |   131 (0x0083) | Priority queue
+|      277 |   132 (0x0084) | Priority queue
+|      277 |   133 (0x0085) | Priority queue
+|      277 |   134 (0x0086) | Priority queue
+|      277 |   135 (0x0087) | Priority queue
+|      277 | 32768 (0x8000) | Priority queue
+|      277 | 32769 (0x8001) | Priority queue
+|      277 | 32770 (0x8002) | Priority queue
+|      277 | 32771 (0x8003) | Priority queue
+|      277 | 32772 (0x8004) | Priority queue
+|      277 | 32773 (0x8005) | Priority queue
+|      277 | 32774 (0x8006) | Priority queue
+|      277 | 32775 (0x8007) | Priority queue
+|      277 | 32776 (0x8008) | Priority queue
+|      277 | 32777 (0x8009) | Priority queue
+|      277 | 32778 (0x800a) | Priority queue
+|      277 | 32779 (0x800b) | Priority queue
+|      277 | 32780 (0x800c) | Priority queue
+|      277 | 32781 (0x800d) | Priority queue
+|      277 | 32782 (0x800e) | Priority queue
+|      277 | 32783 (0x800f) | Priority queue
+|      277 | 32784 (0x8010) | Priority queue
+|      277 | 32785 (0x8011) | Priority queue
+|      277 | 32786 (0x8012) | Priority queue
+|      277 | 32787 (0x8013) | Priority queue
+|      277 | 32788 (0x8014) | Priority queue
+|      277 | 32789 (0x8015) | Priority queue
+|      277 | 32790 (0x8016) | Priority queue
+|      277 | 32791 (0x8017) | Priority queue
+|      277 | 32792 (0x8018) | Priority queue
+|      277 | 32793 (0x8019) | Priority queue
+|      277 | 32794 (0x801a) | Priority queue
+|      277 | 32795 (0x801b) | Priority queue
+|      277 | 32796 (0x801c) | Priority queue
+|      277 | 32797 (0x801d) | Priority queue
+|      277 | 32798 (0x801e) | Priority queue
+|      277 | 32799 (0x801f) | Priority queue
+|      277 | 32800 (0x8020) | Priority queue
+|      277 | 32801 (0x8021) | Priority queue
+|      277 | 32802 (0x8022) | Priority queue
+|      277 | 32803 (0x8023) | Priority queue
+|      277 | 32804 (0x8024) | Priority queue
+|      277 | 32805 (0x8025) | Priority queue
+|      277 | 32806 (0x8026) | Priority queue
+|      277 | 32807 (0x8027) | Priority queue
+|      277 | 32808 (0x8028) | Priority queue
+|      277 | 32809 (0x8029) | Priority queue
+|      277 | 32810 (0x802a) | Priority queue
+|      277 | 32811 (0x802b) | Priority queue
+|      277 | 32812 (0x802c) | Priority queue
+|      277 | 32813 (0x802d) | Priority queue
+|      277 | 32814 (0x802e) | Priority queue
+|      277 | 32815 (0x802f) | Priority queue
+|      277 | 32816 (0x8030) | Priority queue
+|      277 | 32817 (0x8031) | Priority queue
+|      277 | 32818 (0x8032) | Priority queue
+|      277 | 32819 (0x8033) | Priority queue
+|      277 | 32820 (0x8034) | Priority queue
+|      277 | 32821 (0x8035) | Priority queue
+|      277 | 32822 (0x8036) | Priority queue
+|      277 | 32823 (0x8037) | Priority queue
+|      277 | 32824 (0x8038) | Priority queue
+|      277 | 32825 (0x8039) | Priority queue
+|      277 | 32826 (0x803a) | Priority queue
+|      277 | 32827 (0x803b) | Priority queue
+|      277 | 32828 (0x803c) | Priority queue
+|      277 | 32829 (0x803d) | Priority queue
+|      277 | 32830 (0x803e) | Priority queue
+|      277 | 32831 (0x803f) | Priority queue
+|      278 | 65280 (0xff00) | Traffic scheduler
+|      278 | 65281 (0xff01) | Traffic scheduler
+|      278 | 65282 (0xff02) | Traffic scheduler
+|      278 | 65283 (0xff03) | Traffic scheduler
+|      278 | 65284 (0xff04) | Traffic scheduler
+|      278 | 65285 (0xff05) | Traffic scheduler
+|      278 | 65286 (0xff06) | Traffic scheduler
+|      278 | 65287 (0xff07) | Traffic scheduler
+|      278 | 65346 (0xff42) | Traffic scheduler
+|      278 | 65347 (0xff43) | Traffic scheduler
+|      297 |     0 (0x0000) | Port mapping pkg
+|      336 |     0 (0x0000) | ONU dyn pwr mngmt ctrl
+|    65529 |     0 (0x0000) | Capability
+|    65530 |     0 (0x0000) | LOID (hidden)
++----------+----------------+--------------------------------------------------
+errorcode=0
+
+### 5320 6d69625f64756d70207820790a b'mib_dump x y\n'
+Found 112 Managed Entities in the MIB:
++----------+----------------+--------------------------------------------------
+| Class id |  Instance id   | Class name
++----------+----------------+--------------------------------------------------
+|        2 |     0 (0x0000) | ONU data
+|        5 |   384 (0x0180) | Cardholder
+|        5 | 65281 (0xff01) | Cardholder
+|        6 |   384 (0x0180) | Circuit pack
+|        6 | 65281 (0xff01) | Circuit pack
+|        7 |     0 (0x0000) | Software image
+|        7 |     1 (0x0001) | Software image
+|       11 |   257 (0x0101) | PPTP Ethernet UNI
+|       83 |   257 (0x0101) | PPTP LCT UNI (hidden)
+|      131 |     0 (0x0000) | OLT-G
+|      133 |     0 (0x0000) | ONU power shedding
+|      134 |     0 (0x0000) | IP host config data
+|      158 |     0 (0x0000) | ONU remote debug (hidden)
+|      160 |     0 (0x0000) | Equipment extension pkg
+|      256 |     0 (0x0000) | ONU-G
+|      257 |     0 (0x0000) | ONU2-G
+|      262 | 32768 (0x8000) | T-CONT
+|      262 | 32769 (0x8001) | T-CONT
+|      262 | 32770 (0x8002) | T-CONT
+|      262 | 32771 (0x8003) | T-CONT
+|      262 | 32772 (0x8004) | T-CONT
+|      262 | 32773 (0x8005) | T-CONT
+|      262 | 32774 (0x8006) | T-CONT
+|      262 | 32775 (0x8007) | T-CONT
+|      263 | 32769 (0x8001) | ANI-G
+|      264 |   257 (0x0101) | UNI-G
+|      277 |   128 (0x0080) | Priority queue
+|      277 |   129 (0x0081) | Priority queue
+|      277 |   130 (0x0082) | Priority queue
+|      277 |   131 (0x0083) | Priority queue
+|      277 |   132 (0x0084) | Priority queue
+|      277 |   133 (0x0085) | Priority queue
+|      277 |   134 (0x0086) | Priority queue
+|      277 |   135 (0x0087) | Priority queue
+|      277 | 32768 (0x8000) | Priority queue
+|      277 | 32769 (0x8001) | Priority queue
+|      277 | 32770 (0x8002) | Priority queue
+|      277 | 32771 (0x8003) | Priority queue
+|      277 | 32772 (0x8004) | Priority queue
+|      277 | 32773 (0x8005) | Priority queue
+|      277 | 32774 (0x8006) | Priority queue
+|      277 | 32775 (0x8007) | Priority queue
+|      277 | 32776 (0x8008) | Priority queue
+|      277 | 32777 (0x8009) | Priority queue
+|      277 | 32778 (0x800a) | Priority queue
+|      277 | 32779 (0x800b) | Priority queue
+|      277 | 32780 (0x800c) | Priority queue
+|      277 | 32781 (0x800d) | Priority queue
+|      277 | 32782 (0x800e) | Priority queue
+|      277 | 32783 (0x800f) | Priority queue
+|      277 | 32784 (0x8010) | Priority queue
+|      277 | 32785 (0x8011) | Priority queue
+|      277 | 32786 (0x8012) | Priority queue
+|      277 | 32787 (0x8013) | Priority queue
+|      277 | 32788 (0x8014) | Priority queue
+|      277 | 32789 (0x8015) | Priority queue
+|      277 | 32790 (0x8016) | Priority queue
+|      277 | 32791 (0x8017) | Priority queue
+|      277 | 32792 (0x8018) | Priority queue
+|      277 | 32793 (0x8019) | Priority queue
+|      277 | 32794 (0x801a) | Priority queue
+|      277 | 32795 (0x801b) | Priority queue
+|      277 | 32796 (0x801c) | Priority queue
+|      277 | 32797 (0x801d) | Priority queue
+|      277 | 32798 (0x801e) | Priority queue
+|      277 | 32799 (0x801f) | Priority queue
+|      277 | 32800 (0x8020) | Priority queue
+|      277 | 32801 (0x8021) | Priority queue
+|      277 | 32802 (0x8022) | Priority queue
+|      277 | 32803 (0x8023) | Priority queue
+|      277 | 32804 (0x8024) | Priority queue
+|      277 | 32805 (0x8025) | Priority queue
+|      277 | 32806 (0x8026) | Priority queue
+|      277 | 32807 (0x8027) | Priority queue
+|      277 | 32808 (0x8028) | Priority queue
+|      277 | 32809 (0x8029) | Priority queue
+|      277 | 32810 (0x802a) | Priority queue
+|      277 | 32811 (0x802b) | Priority queue
+|      277 | 32812 (0x802c) | Priority queue
+|      277 | 32813 (0x802d) | Priority queue
+|      277 | 32814 (0x802e) | Priority queue
+|      277 | 32815 (0x802f) | Priority queue
+|      277 | 32816 (0x8030) | Priority queue
+|      277 | 32817 (0x8031) | Priority queue
+|      277 | 32818 (0x8032) | Priority queue
+|      277 | 32819 (0x8033) | Priority queue
+|      277 | 32820 (0x8034) | Priority queue
+|      277 | 32821 (0x8035) | Priority queue
+|      277 | 32822 (0x8036) | Priority queue
+|      277 | 32823 (0x8037) | Priority queue
+|      277 | 32824 (0x8038) | Priority queue
+|      277 | 32825 (0x8039) | Priority queue
+|      277 | 32826 (0x803a) | Priority queue
+|      277 | 32827 (0x803b) | Priority queue
+|      277 | 32828 (0x803c) | Priority queue
+|      277 | 32829 (0x803d) | Priority queue
+|      277 | 32830 (0x803e) | Priority queue
+|      277 | 32831 (0x803f) | Priority queue
+|      278 | 65280 (0xff00) | Traffic scheduler
+|      278 | 65281 (0xff01) | Traffic scheduler
+|      278 | 65282 (0xff02) | Traffic scheduler
+|      278 | 65283 (0xff03) | Traffic scheduler
+|      278 | 65284 (0xff04) | Traffic scheduler
+|      278 | 65285 (0xff05) | Traffic scheduler
+|      278 | 65286 (0xff06) | Traffic scheduler
+|      278 | 65287 (0xff07) | Traffic scheduler
+|      278 | 65346 (0xff42) | Traffic scheduler
+|      278 | 65347 (0xff43) | Traffic scheduler
+|      297 |     0 (0x0000) | Port mapping pkg
+|      336 |     0 (0x0000) | ONU dyn pwr mngmt ctrl
+|    65529 |     0 (0x0000) | Capability
+|    65530 |     0 (0x0000) | LOID (hidden)
++----------+----------------+--------------------------------------------------
+errorcode=0
+
+### 12 6d656320343520310a b'mec 45 1\n'
+errorcode=0
+
+### 14 6d656320343520310a b'mec 45 1\n'
+errorcode=-10
+
+### 12 6d656320343720312031203120312032353720302031203031203120310a b'mec 47 1 1 1 1 257 0 1 01 1 1\n'
+errorcode=0
+
+### 2404 6d656720343720310a b'meg 47 1\n'
+Class ID    = 47 (Bridge port config data)
+Instance ID = 1
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 Bridge id ptr                 2b PTR  RWS--------
+   0x0001 (1)
+-------------------------------------------------------------------------------
+ 1 Port num                      1b UINT RWS--------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 2 TP type                       1b ENUM RWS-------Y
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 3 TP ptr                        2b PTR  RWS--------
+   0x0101 (257)
+-------------------------------------------------------------------------------
+ 4 Port priority                 2b UINT RWS-O----E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 5 Port path cost                2b UINT RWS------E-
+   0x0001 (1)
+-------------------------------------------------------------------------------
+ 6 Port spanning tree ind        1b UINT RWS------E-
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 7 Encapsulation method          1b UINT RWS-O------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 8 LAN FCS ind                   1b UINT RWS-O------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 9 Port MAC address              6b STR  R---O--P-E-
+   0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+10 Outbound TD ptr               2b PTR  RW--O----E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+11 Inbound TD ptr                2b PTR  RW--O----E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+12 MAC learning depth            1b UINT RWS-O------
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 12 6d65616473203437203120332030310a b'meads 47 1 3 01\n'
+errorcode=0
+
+### 12 6d65616473203437203120342030312030310a b'meads 47 1 4 01 01\n'
+errorcode=0
+
+### 14 6d656164732034372031203420303130310a b'meads 47 1 4 0101\n'
+errorcode=-14
+
+### 14 6d65616473203437203120342030312030312030310a b'meads 47 1 4 01 01 01\n'
+errorcode=-14
+
+### 14 6d65616473203437203120312030302030350a b'meads 47 1 1 00 05\n'
+errorcode=-13
+
+### 12 6d65616473203437203120322066660a b'meads 47 1 2 ff\n'
+errorcode=0
+
+### 13 6d6561647320343720312039392030300a b'meads 47 1 99 00\n'
+errorcode=-7
+
+### 14 6d6561647320343720393920332030310a b'meads 47 99 3 01\n'
+errorcode=-11
+
+### 26 6d65616467203437203120330a b'meadg 47 1 3\n'
+errorcode=0 attr_data=01 
+
+### 29 6d65616467203437203120340a b'meadg 47 1 4\n'
+errorcode=0 attr_data=01 01 
+
+### 12 6d656320383420312030783030363420313620310a b'mec 84 1 0x0064 16 1\n'
+errorcode=0
+
+### 1103 6d656720383420310a b'meg 84 1\n'
+Class ID    = 84 (VLAN tagging filter data)
+Instance ID = 1
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 VLAN filter list             24b STR  RWS----P---
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 1 Forward operation             1b ENUM RWS--------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 2 Number of entries             1b UINT RWS--------
+   0x00 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 14 6d656320383420320a b'mec 84 2\n'
+errorcode=-11
+
+### 13 6d65632031373120310a b'mec 171 1\n'
+errorcode=-7
+
+### 12 6d65632039393920310a b'mec 999 1\n'
+errorcode=0
+
+### 14 6d656320343720332037370a b'mec 47 3 77\n'
+errorcode=-13
+
+### 12 726d722062332064642034342030612030302061622030302030312030322030312030312030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030300a b'rmr b3 dd 44 0a 00 ab 00 01 02 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n'
+errorcode=0
+
+#tx b3dd240a00ab0001000000000000000000000000000000000000000000000000000000000000000000000028
+### 12 726d722062332064652034382030612030302061622030302030312033382030302038312030302038312030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030300a b'rmr b3 de 48 0a 00 ab 00 01 38 00 81 00 81 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n'
+errorcode=0
+
+#tx b3de280a00ab0001000000000000000000000000000000000000000000000000000000000000000000000028
+### 12 726d722062332064662034382030612030302061622030302030312030342030302066382030302030302030302066382030302030302030302063302030662030302030302030302030662030302030302030302030302030302030302030302030302030302030302030302030302030302030302030302030300a b'rmr b3 df 48 0a 00 ab 00 01 04 00 f8 00 00 00 f8 00 00 00 c0 0f 00 00 00 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\n'
+errorcode=0
+
+#tx b3df280a00ab0001000000000000000000000000000000000000000000000000000000000000000000000028
+### 2090 6d65672031373120310a b'meg 171 1\n'
+Class ID    = 171 (Extended VLAN conf data)
+Instance ID = 1
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 Association type              1b ENUM RWS--------
+   0x02 (2)
+-------------------------------------------------------------------------------
+ 1 RX frame VLAN table max       2b UINT R----------
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 2 Input TPID                    2b UINT RW---------
+   0x8100 (33024)
+-------------------------------------------------------------------------------
+ 3 Output TPID                   2b UINT RW---------
+   0x8100 (33024)
+-------------------------------------------------------------------------------
+ 4 Downstream mode               1b ENUM RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 5 RX frame VLAN table          16b TBL  RW---UTP---
+   0xf8 0x00 0x00 0x00 0xf8 0x00 0x00 0x00 0xc0 0x0f 0x00 0x00 0x00 0x0f 0x00 0x00 
+   0xf8 0x00 0x00 0x00 0xe8 0x00 0x00 0x00 0x00 0x0f 0x00 0x00 0x00 0x0f 0x00 0x00 
+   0xe8 0x00 0x00 0x00 0xe8 0x00 0x00 0x00 0x00 0x0f 0x00 0x00 0x00 0x0f 0x00 0x00 
+   
+-------------------------------------------------------------------------------
+ 6 Associated ME ptr             2b PTR  RWS--------
+   0x0101 (257)
+-------------------------------------------------------------------------------
+ 7 DSCP to P-bit mapping        24b STR  RW--O--P---
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 71 6d6561646720313731203120360a b'meadg 171 1 6\n'
+errorcode=0 attr_data=f8 00 00 00 f8 00 00 00 c0 0f 00 00 00 0f 00 00 
+
+### 12 6d6561647320313731203120362066382030302030302030302066382030302030302030302030302030662038302030302030302030302030332032340a b'meads 171 1 6 f8 00 00 00 f8 00 00 00 00 0f 80 00 00 00 03 24\n'
+errorcode=0
+
+### 2090 6d65672031373120310a b'meg 171 1\n'
+Class ID    = 171 (Extended VLAN conf data)
+Instance ID = 1
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 Association type              1b ENUM RWS--------
+   0x02 (2)
+-------------------------------------------------------------------------------
+ 1 RX frame VLAN table max       2b UINT R----------
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 2 Input TPID                    2b UINT RW---------
+   0x8100 (33024)
+-------------------------------------------------------------------------------
+ 3 Output TPID                   2b UINT RW---------
+   0x8100 (33024)
+-------------------------------------------------------------------------------
+ 4 Downstream mode               1b ENUM RW---------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 5 RX frame VLAN table          16b TBL  RW---UTP---
+   0xf8 0x00 0x00 0x00 0xf8 0x00 0x00 0x00 0x00 0x0f 0x80 0x00 0x00 0x00 0x03 0x24 
+   0xf8 0x00 0x00 0x00 0xe8 0x00 0x00 0x00 0x00 0x0f 0x00 0x00 0x00 0x0f 0x00 0x00 
+   0xe8 0x00 0x00 0x00 0xe8 0x00 0x00 0x00 0x00 0x0f 0x00 0x00 0x00 0x0f 0x00 0x00 
+   
+-------------------------------------------------------------------------------
+ 6 Associated ME ptr             2b PTR  RWS--------
+   0x0101 (257)
+-------------------------------------------------------------------------------
+ 7 DSCP to P-bit mapping        24b STR  RW--O--P---
+   0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 26 6d656164672032203020310a b'meadg 2 0 1\n'
+errorcode=0 attr_data=03 
+
+### 12 6d656164732032203020312030350a b'meads 2 0 1 05\n'
+errorcode=0
+
+### 26 6d656164672032203020310a b'meadg 2 0 1\n'
+errorcode=0 attr_data=05 
+
+### 5800 6d640a b'md\n'
+Found 121 Managed Entities in the MIB:
++----------+----------------+--------------------------------------------------
+| Class id |  Instance id   | Class name
++----------+----------------+--------------------------------------------------
+|        2 |     0 (0x0000) | ONU data
+|        5 |   384 (0x0180) | Cardholder
+|        5 | 65281 (0xff01) | Cardholder
+|        6 |   384 (0x0180) | Circuit pack
+|        6 | 65281 (0xff01) | Circuit pack
+|        7 |     0 (0x0000) | Software image
+|        7 |     1 (0x0001) | Software image
+|       11 |   257 (0x0101) | PPTP Ethernet UNI
+|       45 |     1 (0x0001) | Bridge service profile
+|       46 |     1 (0x0001) | Bridge config data
+|       47 |     1 (0x0001) | Bridge port config data
+|       48 |     1 (0x0001) | Bridge port design data
+|       49 |     1 (0x0001) | Bridge port filter table
+|       50 |     1 (0x0001) | Bridge port table data
+|       79 |     1 (0x0001) | Bridge port filter pre
+|       83 |   257 (0x0101) | PPTP LCT UNI (hidden)
+|       84 |     1 (0x0001) | VLAN tagging filter data
+|      131 |     0 (0x0000) | OLT-G
+|      133 |     0 (0x0000) | ONU power shedding
+|      134 |     0 (0x0000) | IP host config data
+|      158 |     0 (0x0000) | ONU remote debug (hidden)
+|      160 |     0 (0x0000) | Equipment extension pkg
+|      171 |     1 (0x0001) | Extended VLAN conf data
+|      256 |     0 (0x0000) | ONU-G
+|      257 |     0 (0x0000) | ONU2-G
+|      262 | 32768 (0x8000) | T-CONT
+|      262 | 32769 (0x8001) | T-CONT
+|      262 | 32770 (0x8002) | T-CONT
+|      262 | 32771 (0x8003) | T-CONT
+|      262 | 32772 (0x8004) | T-CONT
+|      262 | 32773 (0x8005) | T-CONT
+|      262 | 32774 (0x8006) | T-CONT
+|      262 | 32775 (0x8007) | T-CONT
+|      263 | 32769 (0x8001) | ANI-G
+|      264 |   257 (0x0101) | UNI-G
+|      277 |   128 (0x0080) | Priority queue
+|      277 |   129 (0x0081) | Priority queue
+|      277 |   130 (0x0082) | Priority queue
+|      277 |   131 (0x0083) | Priority queue
+|      277 |   132 (0x0084) | Priority queue
+|      277 |   133 (0x0085) | Priority queue
+|      277 |   134 (0x0086) | Priority queue
+|      277 |   135 (0x0087) | Priority queue
+|      277 | 32768 (0x8000) | Priority queue
+|      277 | 32769 (0x8001) | Priority queue
+|      277 | 32770 (0x8002) | Priority queue
+|      277 | 32771 (0x8003) | Priority queue
+|      277 | 32772 (0x8004) | Priority queue
+|      277 | 32773 (0x8005) | Priority queue
+|      277 | 32774 (0x8006) | Priority queue
+|      277 | 32775 (0x8007) | Priority queue
+|      277 | 32776 (0x8008) | Priority queue
+|      277 | 32777 (0x8009) | Priority queue
+|      277 | 32778 (0x800a) | Priority queue
+|      277 | 32779 (0x800b) | Priority queue
+|      277 | 32780 (0x800c) | Priority queue
+|      277 | 32781 (0x800d) | Priority queue
+|      277 | 32782 (0x800e) | Priority queue
+|      277 | 32783 (0x800f) | Priority queue
+|      277 | 32784 (0x8010) | Priority queue
+|      277 | 32785 (0x8011) | Priority queue
+|      277 | 32786 (0x8012) | Priority queue
+|      277 | 32787 (0x8013) | Priority queue
+|      277 | 32788 (0x8014) | Priority queue
+|      277 | 32789 (0x8015) | Priority queue
+|      277 | 32790 (0x8016) | Priority queue
+|      277 | 32791 (0x8017) | Priority queue
+|      277 | 32792 (0x8018) | Priority queue
+|      277 | 32793 (0x8019) | Priority queue
+|      277 | 32794 (0x801a) | Priority queue
+|      277 | 32795 (0x801b) | Priority queue
+|      277 | 32796 (0x801c) | Priority queue
+|      277 | 32797 (0x801d) | Priority queue
+|      277 | 32798 (0x801e) | Priority queue
+|      277 | 32799 (0x801f) | Priority queue
+|      277 | 32800 (0x8020) | Priority queue
+|      277 | 32801 (0x8021) | Priority queue
+|      277 | 32802 (0x8022) | Priority queue
+|      277 | 32803 (0x8023) | Priority queue
+|      277 | 32804 (0x8024) | Priority queue
+|      277 | 32805 (0x8025) | Priority queue
+|      277 | 32806 (0x8026) | Priority queue
+|      277 | 32807 (0x8027) | Priority queue
+|      277 | 32808 (0x8028) | Priority queue
+|      277 | 32809 (0x8029) | Priority queue
+|      277 | 32810 (0x802a) | Priority queue
+|      277 | 32811 (0x802b) | Priority queue
+|      277 | 32812 (0x802c) | Priority queue
+|      277 | 32813 (0x802d) | Priority queue
+|      277 | 32814 (0x802e) | Priority queue
+|      277 | 32815 (0x802f) | Priority queue
+|      277 | 32816 (0x8030) | Priority queue
+|      277 | 32817 (0x8031) | Priority queue
+|      277 | 32818 (0x8032) | Priority queue
+|      277 | 32819 (0x8033) | Priority queue
+|      277 | 32820 (0x8034) | Priority queue
+|      277 | 32821 (0x8035) | Priority queue
+|      277 | 32822 (0x8036) | Priority queue
+|      277 | 32823 (0x8037) | Priority queue
+|      277 | 32824 (0x8038) | Priority queue
+|      277 | 32825 (0x8039) | Priority queue
+|      277 | 32826 (0x803a) | Priority queue
+|      277 | 32827 (0x803b) | Priority queue
+|      277 | 32828 (0x803c) | Priority queue
+|      277 | 32829 (0x803d) | Priority queue
+|      277 | 32830 (0x803e) | Priority queue
+|      277 | 32831 (0x803f) | Priority queue
+|      278 | 65280 (0xff00) | Traffic scheduler
+|      278 | 65281 (0xff01) | Traffic scheduler
+|      278 | 65282 (0xff02) | Traffic scheduler
+|      278 | 65283 (0xff03) | Traffic scheduler
+|      278 | 65284 (0xff04) | Traffic scheduler
+|      278 | 65285 (0xff05) | Traffic scheduler
+|      278 | 65286 (0xff06) | Traffic scheduler
+|      278 | 65287 (0xff07) | Traffic scheduler
+|      278 | 65346 (0xff42) | Traffic scheduler
+|      278 | 65347 (0xff43) | Traffic scheduler
+|      297 |     0 (0x0000) | Port mapping pkg
+|      336 |     0 (0x0000) | ONU dyn pwr mngmt ctrl
+|    65529 |     0 (0x0000) | Capability
+|    65530 |     0 (0x0000) | LOID (hidden)
++----------+----------------+--------------------------------------------------
+errorcode=0
+
+### 13 6d65642031373120310a b'med 171 1\n'
+errorcode=0 
+
+### 13 6d656420383420310a b'med 84 1\n'
+errorcode=0 
+
+### 13 6d656420343720310a b'med 47 1\n'
+errorcode=0 
+
+### 13 6d656420343520310a b'med 45 1\n'
+errorcode=0 
+
+### 5320 6d640a b'md\n'
+Found 112 Managed Entities in the MIB:
++----------+----------------+--------------------------------------------------
+| Class id |  Instance id   | Class name
++----------+----------------+--------------------------------------------------
+|        2 |     0 (0x0000) | ONU data
+|        5 |   384 (0x0180) | Cardholder
+|        5 | 65281 (0xff01) | Cardholder
+|        6 |   384 (0x0180) | Circuit pack
+|        6 | 65281 (0xff01) | Circuit pack
+|        7 |     0 (0x0000) | Software image
+|        7 |     1 (0x0001) | Software image
+|       11 |   257 (0x0101) | PPTP Ethernet UNI
+|       83 |   257 (0x0101) | PPTP LCT UNI (hidden)
+|      131 |     0 (0x0000) | OLT-G
+|      133 |     0 (0x0000) | ONU power shedding
+|      134 |     0 (0x0000) | IP host config data
+|      158 |     0 (0x0000) | ONU remote debug (hidden)
+|      160 |     0 (0x0000) | Equipment extension pkg
+|      256 |     0 (0x0000) | ONU-G
+|      257 |     0 (0x0000) | ONU2-G
+|      262 | 32768 (0x8000) | T-CONT
+|      262 | 32769 (0x8001) | T-CONT
+|      262 | 32770 (0x8002) | T-CONT
+|      262 | 32771 (0x8003) | T-CONT
+|      262 | 32772 (0x8004) | T-CONT
+|      262 | 32773 (0x8005) | T-CONT
+|      262 | 32774 (0x8006) | T-CONT
+|      262 | 32775 (0x8007) | T-CONT
+|      263 | 32769 (0x8001) | ANI-G
+|      264 |   257 (0x0101) | UNI-G
+|      277 |   128 (0x0080) | Priority queue
+|      277 |   129 (0x0081) | Priority queue
+|      277 |   130 (0x0082) | Priority queue
+|      277 |   131 (0x0083) | Priority queue
+|      277 |   132 (0x0084) | Priority queue
+|      277 |   133 (0x0085) | Priority queue
+|      277 |   134 (0x0086) | Priority queue
+|      277 |   135 (0x0087) | Priority queue
+|      277 | 32768 (0x8000) | Priority queue
+|      277 | 32769 (0x8001) | Priority queue
+|      277 | 32770 (0x8002) | Priority queue
+|      277 | 32771 (0x8003) | Priority queue
+|      277 | 32772 (0x8004) | Priority queue
+|      277 | 32773 (0x8005) | Priority queue
+|      277 | 32774 (0x8006) | Priority queue
+|      277 | 32775 (0x8007) | Priority queue
+|      277 | 32776 (0x8008) | Priority queue
+|      277 | 32777 (0x8009) | Priority queue
+|      277 | 32778 (0x800a) | Priority queue
+|      277 | 32779 (0x800b) | Priority queue
+|      277 | 32780 (0x800c) | Priority queue
+|      277 | 32781 (0x800d) | Priority queue
+|      277 | 32782 (0x800e) | Priority queue
+|      277 | 32783 (0x800f) | Priority queue
+|      277 | 32784 (0x8010) | Priority queue
+|      277 | 32785 (0x8011) | Priority queue
+|      277 | 32786 (0x8012) | Priority queue
+|      277 | 32787 (0x8013) | Priority queue
+|      277 | 32788 (0x8014) | Priority queue
+|      277 | 32789 (0x8015) | Priority queue
+|      277 | 32790 (0x8016) | Priority queue
+|      277 | 32791 (0x8017) | Priority queue
+|      277 | 32792 (0x8018) | Priority queue
+|      277 | 32793 (0x8019) | Priority queue
+|      277 | 32794 (0x801a) | Priority queue
+|      277 | 32795 (0x801b) | Priority queue
+|      277 | 32796 (0x801c) | Priority queue
+|      277 | 32797 (0x801d) | Priority queue
+|      277 | 32798 (0x801e) | Priority queue
+|      277 | 32799 (0x801f) | Priority queue
+|      277 | 32800 (0x8020) | Priority queue
+|      277 | 32801 (0x8021) | Priority queue
+|      277 | 32802 (0x8022) | Priority queue
+|      277 | 32803 (0x8023) | Priority queue
+|      277 | 32804 (0x8024) | Priority queue
+|      277 | 32805 (0x8025) | Priority queue
+|      277 | 32806 (0x8026) | Priority queue
+|      277 | 32807 (0x8027) | Priority queue
+|      277 | 32808 (0x8028) | Priority queue
+|      277 | 32809 (0x8029) | Priority queue
+|      277 | 32810 (0x802a) | Priority queue
+|      277 | 32811 (0x802b) | Priority queue
+|      277 | 32812 (0x802c) | Priority queue
+|      277 | 32813 (0x802d) | Priority queue
+|      277 | 32814 (0x802e) | Priority queue
+|      277 | 32815 (0x802f) | Priority queue
+|      277 | 32816 (0x8030) | Priority queue
+|      277 | 32817 (0x8031) | Priority queue
+|      277 | 32818 (0x8032) | Priority queue
+|      277 | 32819 (0x8033) | Priority queue
+|      277 | 32820 (0x8034) | Priority queue
+|      277 | 32821 (0x8035) | Priority queue
+|      277 | 32822 (0x8036) | Priority queue
+|      277 | 32823 (0x8037) | Priority queue
+|      277 | 32824 (0x8038) | Priority queue
+|      277 | 32825 (0x8039) | Priority queue
+|      277 | 32826 (0x803a) | Priority queue
+|      277 | 32827 (0x803b) | Priority queue
+|      277 | 32828 (0x803c) | Priority queue
+|      277 | 32829 (0x803d) | Priority queue
+|      277 | 32830 (0x803e) | Priority queue
+|      277 | 32831 (0x803f) | Priority queue
+|      278 | 65280 (0xff00) | Traffic scheduler
+|      278 | 65281 (0xff01) | Traffic scheduler
+|      278 | 65282 (0xff02) | Traffic scheduler
+|      278 | 65283 (0xff03) | Traffic scheduler
+|      278 | 65284 (0xff04) | Traffic scheduler
+|      278 | 65285 (0xff05) | Traffic scheduler
+|      278 | 65286 (0xff06) | Traffic scheduler
+|      278 | 65287 (0xff07) | Traffic scheduler
+|      278 | 65346 (0xff42) | Traffic scheduler
+|      278 | 65347 (0xff43) | Traffic scheduler
+|      297 |     0 (0x0000) | Port mapping pkg
+|      336 |     0 (0x0000) | ONU dyn pwr mngmt ctrl
+|    65529 |     0 (0x0000) | Capability
+|    65530 |     0 (0x0000) | LOID (hidden)
++----------+----------------+--------------------------------------------------
+errorcode=0
+
+### 12 6d6563203330392035203220302031203020302033320a b'mec 309 5 2 0 1 0 0 32\n'
+errorcode=0
+
+### 12 6d656164732033303920352031302030320a b'meads 309 5 10 02\n'
+errorcode=0
+
+### 12 6d656164732033303920352031322030302030302030302037640a b'meads 309 5 12 00 00 00 7d\n'
+errorcode=0
+
+### 32 6d656164672033303920352031360a b'meadg 309 5 16\n'
+errorcode=0 attr_data=00 00 00 
+
+### 14 6d656320333130203520302035203634203020310a b'mec 310 5 0 5 64 0 1\n'
+errorcode=-11
+
+### 14 6d656320333131203520300a b'mec 311 5 0\n'
+errorcode=-11
+
+### 2989 6d65672033303920350a b'meg 309 5\n'
+Class ID    = 309 (Multicast oper profile)
+Instance ID = 5
+Upload      = yes
+Alarms      = 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+              0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+-------------------------------------------------------------------------------
+ 0 IGMP version                  1b ENUM RWS--------
+   0x02 (2)
+-------------------------------------------------------------------------------
+ 1 IGMP function                 1b UINT RWS--------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 2 Immediate leave               1b UINT RWS--------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 3 Upstream IGMP TCI             2b UINT RWS-O------
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 4 Upstream IGMP tag ctrl        1b ENUM RWS-O------
+   0x00 (0)
+-------------------------------------------------------------------------------
+ 5 Upstream IGMP rate            4b UINT RWS-O------
+   0x00000020 (32)
+-------------------------------------------------------------------------------
+ 6 Dynamic ACL table            24b TBL  RW---UTP---
+   
+-------------------------------------------------------------------------------
+ 7 Static ACL table             24b TBL  RW---UTP---
+   
+-------------------------------------------------------------------------------
+ 8 Lost groups list table       10b TBL  R---OUTP---
+   
+-------------------------------------------------------------------------------
+ 9 Robustness                    1b UINT RWS-O----E-
+   0x02 (2)
+-------------------------------------------------------------------------------
+10 Querier IP address            4b STR  RWS-O--P-E-
+   0x00 0x00 0x00 0x00 
+   \x00\x00\x00\x00
+-------------------------------------------------------------------------------
+11 Query interval                4b UINT RWS-O----E-
+   0x0000007d (125)
+-------------------------------------------------------------------------------
+12 Query max response time       4b UINT RWS-O----E-
+   0x00000000 (0)
+-------------------------------------------------------------------------------
+13 Last member query int         4b UINT RW--O----E-
+   0x00000000 (0)
+-------------------------------------------------------------------------------
+14 Unauth. join req. beh.        1b UINT RW--O----E-
+   0x00 (0)
+-------------------------------------------------------------------------------
+15 Downstream IGMP/MC TCI        3b STR  RWS-O--P---
+   0x00 0x00 0x00 
+   \x00\x00\x00
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 296 6d65672033313020350a b'meg 310 5\n'
+errorcode=-11
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 15 6d65642033313120350a b'med 311 5\n'
+errorcode=-11 
+
+### 15 6d65642033313020350a b'med 310 5\n'
+errorcode=-11 
+
+### 13 6d65642033303920350a b'med 309 5\n'
+errorcode=0 
+
+### 12 6d656320333239203235372031203120300a b'mec 329 257 1 1 0\n'
+errorcode=0
+
+### 1557 6d656720333239203235370a b'meg 329 257\n'
+Class ID    = 329 (Virtual Eth i/f point)
+Instance ID = 257
+Upload      = yes
+Alarms      = 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+              0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+-------------------------------------------------------------------------------
+ 0 Administrative state          1b UINT RW---------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 1 Operational state             1b UINT R--AO----E-
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 2 Interdomain name             25b STR  RW--O--P-E-
+   0x30 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 
+   0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+-------------------------------------------------------------------------------
+ 3 TCP/UDP pointer               2b PTR  RW--O----E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+ 4 IANA assigned port            2b PTR  R--------E-
+   0x0000 (0)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0
+
+### 13 6d656420333239203235370a b'med 329 257\n'
+errorcode=0 
+
+### 26 6d656164672032203020310a b'meadg 2 0 1\n'
+errorcode=0 attr_data=05 
+
+### 13 6d656173203235362030203620310a b'meas 256 0 6 1\n'
+errorcode=0 
+
+#tx 0000100a01000000020000000000000000000000000000000000000000000000000000000000000100000028
+### 13 6d656173203235362030203620300a b'meas 256 0 6 0\n'
+errorcode=0 
+
+#tx 0000100a01000000000000000000000000000000000000000000000000000000000000000000000200000028
+### 15 6d656173203939392030203120310a b'meas 999 0 1 1\n'
+errorcode=-11 
+
+### 15 6d656173203235362039203120310a b'meas 256 9 1 1\n'
+errorcode=-11 
+
+### 14 6d65617320322030203120310a b'meas 2 0 1 1\n'
+errorcode=-3 
+
+### 13 6d6561732032353620302033303020310a b'meas 256 0 300 1\n'
+errorcode=0 
+
+#tx 0000100a01000000000000000008000000000000000000000000000000000000000000000000000300000028
+### 14 6d6561732032353620302032323420310a b'meas 256 0 224 1\n'
+errorcode=-2 
+
+### 217 6d65617320323536203020360a b'meas 256 0 6\n'
+Long Form: managed_entity_alarm_set
+Short Form: meas
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- unsigned int alarm
+- bool active 
+   false = 0
+   true = 1
+
+Output Parameter
+- enum omci_error error
+
+
+### 13 6d65617320313120323537203020310a b'meas 11 257 0 1\n'
+errorcode=0 
+
+#tx 0000100a000b0101800000000000000000000000000000000000000000000000000000000000000400000028
+### 13 6d65617320313120323537203020300a b'meas 11 257 0 0\n'
+errorcode=0 
+
+#tx 0000100a000b0101000000000000000000000000000000000000000000000000000000000000000500000028
+### 12 6d65616473203131203235372031322030310a b'meads 11 257 12 01\n'
+errorcode=0
+
+#tx 0000110a000b0101001001000000000000000000000000000000000000000000000000000000000000000028
+### 13 6d65617320313120323537203120310a b'meas 11 257 1 1\n'
+errorcode=0 
+
+#tx 0000110a000b0101001000000000000000000000000000000000000000000000000000000000000000000028
+### 13 6d65617320313120323537203120300a b'meas 11 257 1 0\n'
+errorcode=0 
+
+#tx 0000100a000b0101000000000000000000000000000000000000000000000000000000000000000600000028
+### 13 6d65617320323633203332373639203220310a b'meas 263 32769 2 1\n'
+errorcode=0 
+
+#tx 0000100a01078001200000000000000000000000000000000000000000000000000000000000000700000028
+### 13 6d65617320323633203332373639203220300a b'meas 263 32769 2 0\n'
+errorcode=0 
+
+#tx 0000100a01078001000000000000000000000000000000000000000000000000000000000000000800000028
+### 32 616374696f6e5f74696d656f75745f6765740a b'action_timeout_get\n'
+errorcode=0 action_timeout=900 
+
+### 32 61746720780a b'atg x\n'
+errorcode=0 action_timeout=900 
+
+### 132 6174730a b'ats\n'
+Long Form: action_timeout_set
+Short Form: ats
+
+Input Parameter
+- uint32_t action_timeout
+
+Output Parameter
+- enum omci_error error
+
+
+### 13 617473206162630a b'ats abc\n'
+errorcode=0 
+
+### 13 61747320343239343936373239350a b'ats 4294967295\n'
+errorcode=0 
+
+### 13 616374696f6e5f74696d656f75745f7365742031303030300a b'action_timeout_set 10000\n'
+errorcode=0 
+
+### 34 6174670a b'atg\n'
+errorcode=0 action_timeout=10000 
+
+### 13 617473203930300a b'ats 900\n'
+errorcode=0 
+
+### 19 6d73675f6e756d5f6765740a b'msg_num_get\n'
+errorcode=0 num=0 
+
+### 19 6d6e6720350a b'mng 5\n'
+errorcode=0 num=0 
+
+### 145 7261775f6d6573736167655f726563760a b'raw_message_recv\n'
+Long Form: raw_message_recv
+Short Form: rmr
+
+Input Parameter
+- uint8_t omci_msg msg[1-1976] (hex)
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 145 726d720a b'rmr\n'
+Long Form: raw_message_recv
+Short Form: rmr
+
+Input Parameter
+- uint8_t omci_msg msg[1-1976] (hex)
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 12 726d72207a7a0a b'rmr zz\n'
+errorcode=0
+
+### 87 6d6461202d680a b'mda -h\n'
+Long Form: mib_dump_all
+Short Form: mda
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 131 6d6563202d680a b'mec -h\n'
+Long Form: managed_entity_create
+Short Form: mec
+
+Input Parameter
+- char[1024] data
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 152 6d6564202d680a b'med -h\n'
+Long Form: managed_entity_delete
+Short Form: med
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+
+Output Parameter
+- enum omci_error error
+
+
+### 222 6d65616473202d680a b'meads -h\n'
+Long Form: managed_entity_attr_data_set
+Short Form: meads
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- unsigned int attr (1-16)
+- uint8_t attr_data[58] (hex)
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 217 6d656173202d680a b'meas -h\n'
+Long Form: managed_entity_alarm_set
+Short Form: meas
+
+Input Parameter
+- uint16_t class_id
+- uint16_t instance_id
+- unsigned int alarm
+- bool active 
+   false = 0
+   true = 1
+
+Output Parameter
+- enum omci_error error
+
+
+### 132 617473202d680a b'ats -h\n'
+Long Form: action_timeout_set
+Short Form: ats
+
+Input Parameter
+- uint32_t action_timeout
+
+Output Parameter
+- enum omci_error error
+
+
+### 115 617467202d680a b'atg -h\n'
+Long Form: action_timeout_get
+Short Form: atg
+
+Output Parameter
+- enum omci_error error
+- uint32_t action_timeout
+
+
+### 101 6d6e67202d680a b'mng -h\n'
+Long Form: msg_num_get
+Short Form: mng
+
+Output Parameter
+- enum omci_error error
+- unsigned int num
+
+
+### 145 726d72202d680a b'rmr -h\n'
+Long Form: raw_message_recv
+Short Form: rmr
+
+Input Parameter
+- uint8_t omci_msg msg[1-1976] (hex)
+
+Output Parameter
+- enum omci_error errorcode
+
+
+### 85 68656c70202d680a b'help -h\n'
+Long Form: Help
+Short Form: help
+
+Input Parameter
+
+Output Parameter
+- int errorcode
+
+

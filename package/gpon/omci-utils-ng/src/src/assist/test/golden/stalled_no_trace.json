@@ -1,0 +1,140 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "id.olt_checks_identity",
+   "detail": "Copy the maker, model and software version of the operator's own device into this module. Each attempt is visible to the OLT.",
+   "evidence": [
+    {
+     "code": "ev.stall",
+     "facts": {
+      "silence_s": 300
+     },
+     "text": "The OLT stopped sending configuration and has been silent for over a minute."
+    },
+    {
+     "code": "ev.no_recording",
+     "facts": {},
+     "text": "No recording of the messages is available, so this is a likely cause, not a certain one."
+    }
+   ],
+   "facts": {
+    "devices": null,
+    "identity_reads": null,
+    "recording": false
+   },
+   "fix": {
+    "ask": [
+     "vendor_id",
+     "equipment_id",
+     "ont_version",
+     "omcid_version"
+    ],
+    "device_fields": [
+     "persona",
+     "omcid_version2"
+    ],
+    "effect": "reregister",
+    "kind": "ask",
+    "label": "Enter the details of the operator's device",
+    "label_code": "fix.enter_identity",
+    "observe_first": false,
+    "optional": [
+     "omcid_version"
+    ],
+    "risk": "needs_info",
+    "tier": 2,
+    "tier_label": "Needs information from you"
+   },
+   "id": "id.olt_checks_identity",
+   "severity": "err",
+   "stage": "omci",
+   "text": "The OLT probably accepts only the make and model of the operator's own device."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "MA5800-X7",
+  "known": true,
+  "vendor_id": "HWTC",
+  "vendor_name": "Huawei",
+  "version": "V100R019"
+ },
+ "recording": {
+  "available": false,
+  "held": null,
+  "reason": "no-ring",
+  "records": null
+ },
+ "refusals": [],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.ok",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": true,
+    "since_s": 600,
+    "source": "events",
+    "state": 5
+   },
+   "id": "registered",
+   "state": "ok",
+   "text": "The OLT accepted this module."
+  },
+  {
+   "code": "omci.stalled",
+   "facts": {
+    "identity_reads": null,
+    "messages_down": 400,
+    "mib_uploads": 1,
+    "olt_known": true,
+    "recording": false,
+    "silence_s": 300,
+    "since_o5_s": 600
+   },
+   "id": "omci",
+   "state": "err",
+   "text": "The OLT read this module's identity and then stopped. It probably checks for the identity of the operator's own device."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

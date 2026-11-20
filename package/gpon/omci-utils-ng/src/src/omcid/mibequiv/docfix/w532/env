@@ -1,0 +1,3 @@
+ethaddr=<UNIT-MAC>
+omci_iop_mask=0x20
+nPassword=CANARYENVPW619

@@ -1,0 +1,26 @@
+{
+ "frames": [
+  {
+   "frame": "00014f0a0002000000000000000000000000000000000000000000000000000000000000000000000000002809127329",
+   "tci": 1,
+   "expect_reply": true,
+   "label": "MIBReset"
+  },
+  {
+   "frame": "01014b0a00020000010000000000000000000000000000000000000000000000000000000000000000000028af973ad8",
+   "tci": 257,
+   "expect_reply": true,
+   "label": "GetAllAlarms"
+  }
+ ],
+ "target": {
+  "label": "GetAllAlarms",
+  "act": 11,
+  "cls": 2,
+  "inst": 0,
+  "stock2_result": 0,
+  "ours_result": 0,
+  "reply_differs": false,
+  "ioctls_differ": true
+ }
+}

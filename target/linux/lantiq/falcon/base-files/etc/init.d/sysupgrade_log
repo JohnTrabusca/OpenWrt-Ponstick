@@ -1,0 +1,19 @@
+#!/bin/sh /etc/rc.common
+# The previous boot's sysupgrade messages -> /etc/sysupgrade.log (2026-11-11). lib/upgrade/platform.sh sends every message of
+# an upgrade, web or command line, both stages and mtd's own, to the kernel log as "sysupgrade: ..."; ramoops keeps the
+# kernel log across the warm reboot that ends it (a power cut loses it). This copies that boot's log from its first such line
+# to its end, the kernel's last messages included, onto the overlay of whichever slot booted now: the new firmware after an
+# upgrade, the previous one after a failed write. A previous boot without such a line leaves the file as it is.
+# START after done (95): the overlay is the flash one by then, also on a first boot.
+
+START=96
+
+boot() {
+	local src=/sys/fs/pstore/console-ramoops-0 dst=/etc/sysupgrade.log
+	grep -q '] sysupgrade: ' "$src" 2>/dev/null || return 0
+	{
+		. /etc/openwrt_release
+		echo "# the previous boot's sysupgrade messages, saved $(date '+%Y-%m-%d %H:%M:%S') by $DISTRIB_DESCRIPTION"
+		sed -n '/] sysupgrade: /,$p' "$src"
+	} > "$dst.new" && mv "$dst.new" "$dst"
+}

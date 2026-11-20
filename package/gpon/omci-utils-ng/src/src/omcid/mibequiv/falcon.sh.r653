@@ -1,0 +1,352 @@
+#!/bin/sh
+# Copyright (C) 2011 OpenWrt.org
+# Copyright (C) 2011 lantiq.com
+
+# #CLONE-DELTA(boot cost, W534 2026-09-26, TASKS #469): falcon_cut_f2 <var> <text> sets <var> to what
+#   `printf '%s\n' "<text>" | cut -f2 -d=` printed inside a command substitution — field 2 of the line split on '=' (a
+#   line with no '=' whole, cut's rule; trailing newlines stripped) — without the cut process. The vendor's
+#   `x=\`fw_printenv X 2>&- | cut -f2 -d=\`` becomes `x=$(fw_printenv X 2>&-); falcon_cut_f2 x "$x"`: one process instead
+#   of three (the pipeline's subshell, fw_printenv, cut). A text holding a newline (fw_printenv prints one line per
+#   variable; U-Boot never stores one) takes the vendor's cut. Proof: port_scoping/scripts/vendor_init_equiv.py (the
+#   scripts that call these helpers, env values with '=', none, several lines).
+falcon_cut_f2() {
+	case "$2" in
+	*"
+"*) eval "$1=\$(printf '%s\n' \"\$2\" | cut -f2 -d=)" ;;
+	*=*) set -- "$1" "${2#*=}"; eval "$1=\${2%%=*}" ;;
+	*) eval "$1=\$2" ;;
+	esac
+}
+
+falcon_board_name() {
+	local machine
+	local name
+
+	# take board name from cmdline
+	name=$(awk 'BEGIN{RS=" ";FS="="} /boardname/ {print $2}' /proc/cmdline)
+	[ -z "$name" ] && {
+		# if not defined, use cpuinfo
+		machine=$(awk 'BEGIN{FS="[ \t]+:[ \t]"} /machine/ {print $2}' /proc/cpuinfo)
+		[ -z "$machine" ] && {
+			# or directly the device tree
+			[ -e /proc/device-tree/model ] && {
+				machine=$(cat /proc/device-tree/model)
+			}
+		}
+		# use first word in lower case
+		name=$(echo $machine | awk '{print tolower($1);}')
+
+		# to stay backward compatible, these names must be upper case:
+		case "$name" in
+		mdu)
+			name="MDU"
+			;;
+		sfp)
+			name="SFP"
+			;;
+		esac
+	}
+
+	echo "$name"
+}
+
+# return the (board specific) number of lan ports
+falcon_get_number_of_lan_ports() {
+	local num="4"
+
+	case $(falcon_board_name) in
+	SFP|easy98010|easy98035*)
+		num="1"
+		;;
+	MDU2|MDU3|easy88384*|easy88388*)
+		num="1"
+		;;
+	MDU*|easy98021)
+		num="2"
+		;;
+	esac
+
+	echo $num
+}
+
+# return the (board specific) default interface used for "lct"
+falcon_default_lct_get() {
+	if [ -f "/etc/config/.hgu" ]; then
+		# HGU (lan, but no extra lct)
+		echo ""
+		return
+	fi
+
+	case $(falcon_board_name) in
+	CTTDP*|easy98020_CTTDP8|GFAST*)
+		echo "lctX"
+		return
+		;;
+	*)
+		if [ -f "/etc/config/.fttdp" ]; then
+			# FTTDP
+			echo "lct2"
+			return
+		fi
+		;;
+	esac
+
+	case $(falcon_get_number_of_lan_ports) in
+	1)
+		echo "lct0"
+		;;
+	2)
+		echo "lct1"
+		;;
+	*)
+		echo "lct3"
+		;;
+	esac
+}
+
+falcon_sgmii_mode() {
+	local retval="0"
+	local sgmii_mode
+	sgmii_mode=$(fw_printenv sgmii_mode 2>&-); falcon_cut_f2 sgmii_mode "$sgmii_mode"
+
+	case "$sgmii_mode" in
+	1|sgmii)
+		retval="1"
+		;;
+	2|sgmii_fast)
+		retval="2"
+		;;
+	3|serdes)
+		retval="3"
+		;;
+	4|serdes_noaneg)
+		retval="4"
+		;;
+	5|sgmii_fast_auto)
+		retval="5"
+		;;
+	esac
+	echo $retval
+}
+
+falcon_base_mac_get() {
+	local mac_env=$(awk 'BEGIN{RS=" ";FS="="} $1 == "ethaddr" {print $2}' /proc/cmdline)
+	local mac_addr=`echo $mac_env | grep -o -E '([[:xdigit:]]{1,2}:){5}[[:xdigit:]]{1,2}'`
+	if [ "${#mac_addr}" != "17" ]; then
+		mac_addr='ac:9a:96:00:00:00'
+	fi
+	echo $mac_addr
+}
+
+falcon_mac_get() {
+	local mac_offset
+	local macm
+	local off
+
+	case "$1" in
+	host)
+		mac_offset=0
+		;;
+	lan1)
+		mac_offset=1
+		;;
+	lct*|lan|lan0)
+		mac_offset=2
+		;;
+	wan)
+		mac_offset=3
+		;;
+	*)
+		mac_offset=-1
+		;;
+	esac
+
+	macm=`echo $(falcon_base_mac_get) | cut -f5 -d:`
+	if [ "$macm" == "ff" ] || [ "$macm" == "FF" ] || [ "$macm" == "fF" ] || [ "$macm" == "Ff" ] || [ "$macm" == "fe" ] || [ "$macm" == "FE" ] || [ "$macm" == "fE" ] || [ "$macm" == "Fe" ]; then
+		off=-
+	else
+		off=+
+	fi
+
+	[ $mac_offset -ge 0 ] && \
+		echo $(falcon_base_mac_get) | awk -v offs=$mac_offset 'BEGIN{FS=":"} {printf "%s:%s:%s:%s:%02x:%s\n", $1,$2,$3,$4,("0x"$5)'$off'offs,$6}'
+}
+
+falcon_oui_get() {
+	echo $(falcon_base_mac_get) | awk 'BEGIN{FS=":"} {printf "%s:%s:%s\n", $1,$2,$3}'
+}
+
+falcon_asc0_pin_mode() {
+	local retval="0"
+	local asc0_mode
+	asc0_mode=$(fw_printenv asc0 2>&-); falcon_cut_f2 asc0_mode "$asc0_mode"
+
+	case "$asc0_mode" in
+	0|1|2|3)
+		retval="$asc0_mode"
+		;;
+	esac
+	echo $retval
+}
+
+falcon_olt_type_get() {
+	local tmp
+	local olt_type
+
+	tmp=$(fw_printenv olt_type 2>&-); falcon_cut_f2 tmp "$tmp"
+	if [ -n "$tmp" ]; then
+		olt_type=$tmp
+	else
+		config_load gpon
+		config_get olt_type "default" "olt_type" 0
+	fi
+
+	echo $olt_type
+}
+
+falcon_ploam_emergency_stop_state_get() {
+	local retval="0"
+	local state
+	state=$(fw_printenv ploam_emergency_stop_state 2>&-); falcon_cut_f2 state "$state"
+
+	case "$state" in
+	0)
+		retval="0"
+		;;
+	1)
+		retval="1"
+		;;
+	esac
+	echo $retval
+}
+
+falcon_goi_calibrated_get() {
+	local retval="0"
+	local goi_calibrated
+	goi_calibrated=$(fw_printenv goi_calibrated 2>&-); falcon_cut_f2 goi_calibrated "$goi_calibrated"
+
+	case "$goi_calibrated" in
+	0)
+		retval="0"
+		;;
+	1)
+		retval="1"
+		;;
+	esac
+	echo $retval
+}
+
+falcon_committed_get() {
+	local image_proc=`cat /proc/mtd | grep image | cut -c 31`
+	local committed_image=`expr 1 - $image_proc`
+	echo image$committed_image
+}
+
+falcon_version_get() {
+	echo "Final_v2021_12_28_c2 / 2026.08.14"
+}
+
+falcon_vendor_get() {
+	#i2cvar=`$sfp_i2c -r | grep 00000010 | grep -c "48 55 41 57 45 49"`
+	envvar1=`fw_printenv gSerial | grep -c HWTC`
+	envvar2=`fw_printenv ver | grep -c 2015.04`
+	if [ "$envvar1" == "1" ]; then
+		vendorname="HUAWEI"
+	elif [ "$envvar2" == "1" ]; then
+		vendorname="Nokia"
+	else
+		vendorname="Alcatel-Lucent"
+	fi
+	echo $vendorname > /tmp/vendorname
+}
+
+falcon_model_get() {
+	falcon_vendor_get
+	vendorname=`cat /tmp/vendorname`
+	if [ "$vendorname" == "HUAWEI" ]; then
+		modelname="SmartAX MA5671A"
+	elif [ "$vendorname" == "Nokia" ]; then
+		modelname="G-010S-A"
+	else
+		modelname="G-010S-P"
+	fi
+	echo $modelname
+}
+
+falcon_isp_olt_type_get() {
+	olt_type=`cat /tmp/hook_olt_type`
+	if [ "$olt_type" == "48575443" ]; then
+		echo "HWTC ($olt_type)"
+	elif [ "$olt_type" == "414c434c" ]; then
+		echo "ALCL ($olt_type)"
+	elif [ "$olt_type" == "5a544547" ]; then
+		echo "ZTEG ($olt_type)"
+	else
+		echo "Other ($olt_type)"
+	fi
+}
+
+falcon_vlan_info_get() {
+	info1=`/opt/lantiq/bin/gtop -b -g 'GPE VLAN' | sed '1,5d' | cut -f 4 -d ';' | sed '/^[  ]*$/d'`
+	info2=`/opt/lantiq/bin/gtop -b -g 'GPE FID assignment' | sed '1,5d' | cut -f 2 -d ';' | sed '/^[  ]*$/d'`
+	vlaninfo=$(echo `echo -e "$info1\n$info2" | sed '/^[  ]*$/d' | sort -un | sed 's/$/&,/g'` | sed 's/ //g' | sed 's/.$//g')
+	echo $vlaninfo
+}
+
+falcon_rebootcause_get() {
+	cause=`cat /tmp/rebootcause 2>&-`
+	onu_cause=`/opt/lantiq/bin/onu onurg 32 0x1f20000c | cut -f 3 -d ' ' | cut -c 9`
+	case $onu_cause in
+		1)
+			rebootcause="Power-On Reset"
+		;;
+		2)
+			rebootcause="RST Pin"
+		;;
+		3)
+			rebootcause="Watchdog"
+		;;
+		4)
+			if [ -z "$cause" ] || [ "$cause" == "0" ]; then
+				rebootcause="Software"
+			elif [ "$cause" == "1" ]; then
+				rebootcause="Software, Non-O5 Reboottry"
+			elif [ "$cause" == "2" ]; then
+				rebootcause="Software, FIFO Overflow Reboottry"
+			elif [ "$cause" == "3" ]; then
+				rebootcause="Software, OMCID Restarttry"
+			elif [ "$cause" == "4" ]; then
+				rebootcause="Software, COP Error Reboottry"
+			fi
+		;;
+		5)
+			rebootcause="PLOAM message"
+		;;
+		6)
+			rebootcause="Unknown"
+	esac
+
+	echo $rebootcause
+}
+
+falcon_omcid_version_get() {
+	ver=`/opt/lantiq/bin/omcid -v | tail -n 1 | cut -c 18-75`
+	ver_o=`echo $ver | grep -c '6BA1896SPE2C05'`
+	if [ "$ver_o" == "1" ]; then
+		ver=6BA1896SPE2C05
+	fi
+	echo $ver
+}
+
+falcon_vlan_debug_get() {
+	me171=`/opt/lantiq/bin/omci_pipe md | grep "Extended VLAN conf data" | sed -n 's/\(0x\)/\1/p' | cut -f 3 -d '|' | cut -f 1 -d '(' | head -n 1 | sed s/[[:space:]]//g`
+
+	echo > /tmp/other_debug
+	/opt/lantiq/bin/omci_pipe md >> /tmp/other_debug
+	echo "################################################################################################################################################################" >> /tmp/other_debug
+	/opt/lantiq/bin/omci_pipe meg 171 $me171 >> /tmp/other_debug
+	echo "################################################################################################################################################################" >> /tmp/other_debug
+	/opt/lantiq/bin/omci_pipe mda >> /tmp/other_debug
+	echo "################################################################################################################################################################" >> /tmp/other_debug
+	/sbin/uci show gpon.onu >> /tmp/other_debug
+}

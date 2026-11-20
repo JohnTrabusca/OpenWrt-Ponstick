@@ -315,4 +315,5 @@ default_do_upgrade() {
 		get_image "$1" "$2" | mtd $MTD_ARGS write - "${PART_NAME:-image}"
 	fi
 	[ $? -ne 0 ] && exit 1
+	return 0
 }

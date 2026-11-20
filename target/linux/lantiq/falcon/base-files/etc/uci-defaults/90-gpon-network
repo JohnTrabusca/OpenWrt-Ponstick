@@ -1,0 +1,81 @@
+#!/bin/sh
+#
+# 90-gpon-network — what config_generate structurally cannot emit for this board.
+# #370 (2026-09-09). Runs at /etc/init.d/boot S10 (uci_apply_defaults), i.e. AFTER preinit's /bin/config_generate and BEFORE
+# the GPON bring-up (/etc/init.d/gpon, S21). Deleted after it runs.
+#
+# WHY A uci-defaults SCRIPT AND NOT board.d:
+#   board.d feeds /etc/board.json, and config_generate's generate_network() reads exactly seven
+#   keys out of it — device, macaddr, metric, protocol, ipaddr, netmask, vlan. Anything else in
+#   the json is DROPPED. The GPON programs read two options that are not in that set:
+#     * network.lct.macaddr  — `config_onu boot lan` (its lct step) -> onu lan_port_mac_cfg_set = the LAN_PORT row-0
+#                              mac_address, the unicast filter inbound frames are matched against.
+#                              Getting this wrong took inbound RX on lct0 to ZERO (r350).
+#                              config_generate puts a MAC on a separate `config device` section,
+#                              never on the interface, so it cannot produce this field.
+#     * network.host.macaddr — read by OUR omcid (the IP host ME, omcid_me_bridge.c) and config_onu.
+#   The lct interface's netdev is named by `device` alone (board.d: config_generate writes it); W911 (TASKS #658 D3) stopped
+#   writing the legacy `ifname 'lct0'` beside it — every reader takes `device` first, and the only reader of `ifname` alone was
+#   a vendor image's, which no supported path returns to.
+#
+# THE FIREWALL ZONES (W1005, 2026-10-30): the module's interfaces are named for the GPON programs (lct, host, host6, mgmt —
+#   not lan / wan / wan6), and firewall4's STOCK /etc/config/firewall (shipped untouched: no override) names lan / wan / wan6.
+#   OpenWrt's own way to put an interface in a zone is the zone's network list — what LuCI's Interfaces and Firewall pages read
+#   and write — so `omng config_onu fw_zones` lists lct in zone lan and host, host6 (+ mgmt) in zone wan, drops the stock
+#   entries naming interfaces this board has not got, and deletes the interface-side `option zone` images up to r669 wrote
+#   here (netifd's data.zone: fw4 honoured it, but the zones then named interfaces that do not exist and an owner assigning a
+#   zone in LuCI put an interface in two). ONE implementation (omci-utils-ng src/common/omng_fwzone.h: the table and its
+#   rules), three callers: this script — a FRESH image and a KEPT-SETTINGS upgrade alike, uci-defaults run at the first boot
+#   of every image — a configuration restore (unit_env), and config_onu's management-VLAN reconcile. Idempotent; an owner's
+#   zones, rules and interfaces are left as they are. Gate: port_scoping/scripts/gate_fw_zones.py (build_verify 2ku).
+#
+. /lib/functions.sh
+
+case "$(board_name)" in huawei,ma5671a|lantiq,falcon-sfp) ;; *) exit 0 ;; esac   # #541: both board names
+
+_mac() {			# echo a valid colon-form MAC or nothing
+	local m
+	# the unit's MAC for a netdev, derived from the U-Boot ethaddr on the kernel command line (src/common/omng_mac.h, the
+	# rule stock2's /lib/falcon.sh falcon_mac_get had: W908 — one implementation, in C; falcon.sh left the image, TASKS #658 D3)
+	m=$(/usr/sbin/omng config_onu mac "$1" 2>/dev/null)
+	case "$m" in
+		[0-9a-fA-F][0-9a-fA-F]:*:*:*:*:[0-9a-fA-F][0-9a-fA-F]) echo "$m" ;;
+	esac
+}
+
+lct_mac=$(_mac lct0)
+host_mac=$(_mac host)
+
+# No DHCP / RA service belongs on this board (2026-09-23, "remove all the bogus entries"): dnsmasq's package-default
+# /etc/config/dhcp ships `dhcp lan` + `dhcp wan` sections for networks that do not exist here (ours are lct / host), and
+# the lct port faces the HOST's network, where a DHCP server of ours must never answer. Deleting the two sections leaves
+# dnsmasq as the unit's own DNS resolver only — which is all it was doing. (W1005: kept as the one way rather than
+# `option ignore '1'` — the sections name interfaces this board has not got, so an ignored section would be one more stale
+# name; dnsmasq serves DHCP only on an interface a `config dhcp` section names, and the image has no odhcpd, so no section =
+# no DHCP, RA or DHCPv6 server on lct0. gate_fw_zones.py D proves it on the image's own dnsmasq init.)
+uci -q delete dhcp.lan
+uci -q delete dhcp.wan
+
+[ -n "$lct_mac" ]  && uci -q set network.lct.macaddr="$lct_mac"
+[ -n "$host_mac" ] && uci -q set network.host.macaddr="$host_mac"
+
+# Normalise the address to the plain dotted-quad + netmask form.
+# REASON (boot, not cosmetic): config_generate writes `list ipaddr '192.168.1.1/24'`, but
+# `config_onu boot lan` writes `option ipaddr <dotted quad>` + `option netmask` on ANY boot whose
+# cmdline carries ip= (the spare's U-Boot does: ip=192.168.1.10:...). Leaving the CIDR list would
+# give the same image two different shapes for the same field depending on the boot path, and
+# config_onu and the LuCI page (datatype ip4addr) both read it as a dotted quad.
+_ip=$(uci -q get network.lct.ipaddr)
+case "$_ip" in
+	*/*)
+		uci -q delete network.lct.ipaddr
+		uci -q set network.lct.ipaddr="${_ip%%/*}"
+		uci -q set network.lct.netmask='255.255.255.0'
+		;;
+esac
+
+# The firewall zones' network lists (above). It commits /etc/config/firewall and /etc/config/network itself — with the
+# network changes this script queued — and changes nothing when the lists already hold the module's interfaces.
+/usr/sbin/omng config_onu fw_zones >/dev/null 2>&1
+
+exit 0

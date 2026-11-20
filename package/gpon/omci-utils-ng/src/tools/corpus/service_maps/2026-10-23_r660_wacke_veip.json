@@ -1,0 +1,350 @@
+{
+ "about": "omcid's Service Map (var/run/omci-ng/service_map.json) at the session's end, without compiled_ms / mib_gen: the corpus gate's axis service_map",
+ "pinned_from": {
+  "commit": "0c430465",
+  "run": "/home/pedro/ma5671a_scratch_keep/agents/W995/base/run",
+  "why": "W995 G12: the Service Map axis pinned from 0c430465's omcid (the corpus gate's whole run, before any W995 map change)"
+ },
+ "service_map": {
+  "conflicts": [],
+  "lan": {
+   "bridge": 1,
+   "port": 61440,
+   "rule": "R3"
+  },
+  "local": {
+   "mgmt_delivered": true,
+   "mgmt_vid": 4015,
+   "tvlan": [
+    {
+     "olt_pcp": null,
+     "olt_vid": 47,
+     "placed": true,
+     "router_pcp": null,
+     "router_vid": 6
+    }
+   ],
+   "untag": null
+  },
+  "overlay": [
+   {
+    "attr": null,
+    "class": 47,
+    "inst": 61440,
+    "note": "the router point's bridge port (the OLT made none on a UNI-side point)",
+    "op": "local",
+    "rule": "R3"
+   },
+   {
+    "attr": null,
+    "class": 171,
+    "inst": 61440,
+    "note": "the router point's ext-VLAN (the OLT made none): uvlan / tvlan",
+    "op": "local",
+    "rule": "R7"
+   },
+   {
+    "attr": 3,
+    "class": 171,
+    "inst": 61440,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 4,
+    "class": 171,
+    "inst": 61440,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 5,
+    "class": 171,
+    "inst": 61440,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 6,
+    "class": 171,
+    "inst": 61440,
+    "note": "untagged frames discarded (vi_core.c's template)",
+    "op": "row",
+    "rule": "R7"
+   },
+   {
+    "attr": 6,
+    "class": 171,
+    "inst": 61440,
+    "note": "tvlan 1",
+    "op": "row",
+    "rule": "R7"
+   },
+   {
+    "attr": null,
+    "class": 47,
+    "inst": 61441,
+    "note": "mgmt_vlan: the IP host's bridge port (TP type 4 -> ME 134 0)",
+    "op": "local",
+    "rule": "R7"
+   },
+   {
+    "attr": null,
+    "class": 84,
+    "inst": 61441,
+    "note": "mgmt_vlan: the IP host port admits the VID on egress (forward operation",
+    "op": "local",
+    "rule": "R7"
+   },
+   {
+    "attr": 1,
+    "class": 84,
+    "inst": 61441,
+    "note": "mgmt_vlan: the filter list",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 2,
+    "class": 84,
+    "inst": 61441,
+    "note": "mgmt_vlan: forward operation 0x16",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 3,
+    "class": 84,
+    "inst": 61441,
+    "note": "mgmt_vlan: one entry",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": null,
+    "class": 171,
+    "inst": 61441,
+    "note": "mgmt_vlan: the IP host's ext-VLAN (association 3 -> ME 134 0)",
+    "op": "local",
+    "rule": "R7"
+   },
+   {
+    "attr": 3,
+    "class": 171,
+    "inst": 61441,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 4,
+    "class": 171,
+    "inst": 61441,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 5,
+    "class": 171,
+    "inst": 61441,
+    "note": "TPIDs and downstream mode as vi_core.c's template",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 6,
+    "class": 171,
+    "inst": 61441,
+    "note": "mgmt_vlan: the VID added upstream, removed downstream",
+    "op": "row",
+    "rule": "R7"
+   },
+   {
+    "attr": 1,
+    "class": 171,
+    "inst": 61441,
+    "note": "association type 3 (IP host)",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 7,
+    "class": 171,
+    "inst": 61441,
+    "note": "associated ME: IP host config data 0",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 1,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 2,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 4,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 5,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 6,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 7,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 8,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   },
+   {
+    "attr": 10,
+    "class": 79,
+    "inst": 61441,
+    "note": "mgmt_vlan: IPv4 broadcast and ARP forwarded, the rest filtered",
+    "op": "attr",
+    "rule": "R7"
+   }
+  ],
+  "router_point": {
+   "class": 329,
+   "inst": 257
+  },
+  "services": [
+   {
+    "ani": {
+     "class": 266,
+     "inst": 261,
+     "me47": 257,
+     "port_num": 1
+    },
+    "bridge": 1,
+    "delivered": "yes",
+    "ds": [
+     {
+      "olt_vid": 47,
+      "router_vid": 6
+     }
+    ],
+    "gem_ports": [
+     {
+      "ctp": 261,
+      "direction": "both",
+      "id": 261,
+      "pbits": [],
+      "queue": {
+       "inst": 32775,
+       "policy": "weighted",
+       "priority": 7,
+       "weight": 1
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 517,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     261
+    ],
+    "id": "bp:0x0101",
+    "mc": false,
+    "role": "unicast",
+    "rules": [],
+    "us": [
+     {
+      "olt_vid": 47,
+      "pcp": null,
+      "router_vid": 6
+     }
+    ],
+    "why": "reachable from the router point both ways"
+   },
+   {
+    "ani": {
+     "class": 281,
+     "inst": 4095,
+     "me47": 511,
+     "port_num": 31
+    },
+    "bridge": 1,
+    "delivered": "unknown",
+    "ds": [],
+    "gem_ports": [
+     {
+      "ctp": 4095,
+      "direction": "down",
+      "id": 4095,
+      "pbits": [],
+      "queue": {
+       "inst": 32775,
+       "policy": "weighted",
+       "priority": 7,
+       "weight": 1
+      },
+      "rate_down": null,
+      "rate_up": null,
+      "tcont": {
+       "alloc_id": 517,
+       "inst": 32768
+      }
+     }
+    ],
+    "gems": [
+     4095
+    ],
+    "id": "bp:0x01ff",
+    "mc": true,
+    "role": "multicast",
+    "rules": [],
+    "us": [],
+    "why": "multicast forwarding is not placed by R1-R7"
+   }
+  ],
+  "tconts": [],
+  "tool": "service_map",
+  "unknown": [],
+  "v": 1
+ },
+ "session": "2026-10-23_r660_wacke_veip"
+}

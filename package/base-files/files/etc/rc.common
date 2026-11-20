@@ -1,12 +1,49 @@
 #!/bin/sh
 # Copyright (C) 2006-2012 OpenWrt.org
 
+# Fast path for "<initscript> running" with no instance argument — the query procd itself runs after every
+# `service set` (procd service/service.c) and rpcd's `rc list` runs per procd script. It answers exactly what the
+# generic path below answers (procd_lock, then procd_running on the script's basename), without sourcing
+# functions.sh, jshn.sh, procd.sh and the script. Taken ONLY when the script's sole USE_PROCD line is the plain
+# declaration and the script never mentions service_running (a script that overrides it — the hook form used by
+# e.g. umdns, udebug — takes the generic path) nor runs `set -…` at top level (under set -e the generic path can exit
+# early), when the name needs no JSON escaping and does not start with '-', and without INIT_TRACE,
+# PROCD_DEBUG or IPKG_INSTROOT.
+if [ "$2" = running ] && [ $# -eq 2 ] && [ -z "$INIT_TRACE$PROCD_DEBUG$IPKG_INSTROOT" ] && [ -f "$1" ]; then
+	case "$1" in
+	*[!A-Za-z0-9._/-]*|*/) ;;
+	*/*)
+		if [ "$(grep -sF -e USE_PROCD -e service_running -e 'set -' "$1")" = "USE_PROCD=1" ]; then
+			__rc_n="${1##*/}"
+			__rc_b="$1"
+			[ -L "$1" ] && __rc_b="$(readlink "$1")"
+			__rc_b="${__rc_b##*/}"
+			case "$__rc_b" in
+			""|-*|*[!A-Za-z0-9._-]*) ;;
+			*)
+				flock -n 1000 &> /dev/null
+				if [ "$?" != "0" ]; then
+					exec 1000>"/var/lock/procd_${__rc_b}.lock"
+					flock 1000
+					if [ "$?" != "0" ]; then
+						logger "warning: procd flock for $__rc_b failed"
+					fi
+				fi
+				[ "$(ubus call service list "{ \"name\": \"$__rc_n\" }" | jsonfilter -l 1 -e "@['$__rc_n'].instances[*].running")" = "true" ]
+				exit
+			;;
+			esac
+		fi
+	;;
+	esac
+fi
+
 . $IPKG_INSTROOT/lib/functions.sh
 . $IPKG_INSTROOT/lib/functions/service.sh
 
 initscript=$1
 action=${2:-help}
-shift 2
+shift 2; __rc_basename() { if [ "$#" = 1 ]; then case "$1" in ""|*/|-*|*$'\n'*) ;; *) __rc_bn="${1##*/}"; return 0 ;; esac; fi; __rc_bn="$(basename "$@")"; }
 
 start() {
 	return 0
@@ -36,14 +73,14 @@ shutdown() {
 }
 
 disable() {
-	name="$(basename "${initscript}")"
+	__rc_basename "${initscript}"; name="$__rc_bn"
 	rm -f "$IPKG_INSTROOT"/etc/rc.d/S??$name
 	rm -f "$IPKG_INSTROOT"/etc/rc.d/K??$name
 }
 
 enable() {
 	err=1
-	name="$(basename "${initscript}")"
+	__rc_basename "${initscript}"; name="$__rc_bn"
 	[ "$START" ] && \
 		ln -sf "../init.d/$name" "$IPKG_INSTROOT/etc/rc.d/S${START}${name##S[0-9][0-9]}" && \
 		err=0
@@ -54,7 +91,7 @@ enable() {
 }
 
 enabled() {
-	name="$(basename "${initscript}")"
+	__rc_basename "${initscript}"; name="$__rc_bn"
 	name="${name##[SK][0-9][0-9]}"
 	{
 		[ -z "${START:-}" ] || [ -L "$IPKG_INSTROOT/etc/rc.d/S${START}$name" ]
@@ -73,7 +110,7 @@ extra_command() {
 	local cmd="$1"
 	local help="$2"
 
-	local extra="$(printf "%-16s%s" "${cmd}" "${help}")"
+	local extra="${cmd}"; [ "${#cmd}" -ge 16 ] || { extra="${cmd}                "; extra="${extra:0:16}"; }; extra="${extra}${help}"; while :; do case "$extra" in *$'\n') extra="${extra%?}" ;; *) break ;; esac; done
 	ALL_HELP="${ALL_HELP}\t${extra}\n"
 	ALL_COMMANDS="${ALL_COMMANDS} ${cmd}"
 }
@@ -103,7 +140,7 @@ service_triggers() {
 service_running() {
 	local instance="${1:-*}"
 
-	procd_running "$(basename $initscript)" "$instance"
+	__rc_basename $initscript || true; procd_running "$__rc_bn" "$instance"
 }
 
 ${INIT_TRACE:+set -x}
@@ -129,7 +166,7 @@ extra_command "enabled" "Check if service is started on boot"
 	rc_procd() {
 		local method="set"
 		[ -n "$2" ] && method="add"
-		procd_open_service "$(basename ${basescript:-$initscript})" "$initscript"
+		__rc_basename ${basescript:-$initscript} || true; procd_open_service "$__rc_bn" "$initscript"
 		"$@"
 		procd_close_service "$method"
 	}
@@ -148,7 +185,7 @@ extra_command "enabled" "Check if service is started on boot"
 
 	info() {
 		json_init
-		json_add_string name "$(basename ${basescript:-$initscript})"
+		__rc_basename ${basescript:-$initscript} || true; json_add_string name "$__rc_bn"
 		json_add_boolean verbose "1"
 		_procd_ubus_call list
 	}
@@ -156,7 +193,7 @@ extra_command "enabled" "Check if service is started on boot"
 	stop() {
 		procd_lock
 		stop_service "$@"
-		procd_kill "$(basename ${basescript:-$initscript})" "$1"
+		__rc_basename ${basescript:-$initscript} || true; procd_kill "$__rc_bn" "$1"
 		if eval "type service_stopped" 2>/dev/null >/dev/null; then
 			service_stopped
 		fi
@@ -179,7 +216,7 @@ extra_command "enabled" "Check if service is started on boot"
 		if eval "type status_service" 2>/dev/null >/dev/null; then
 			status_service "$@"
 		else
-			_procd_status "$(basename ${basescript:-$initscript})" "$1"
+			__rc_basename ${basescript:-$initscript} || true; _procd_status "$__rc_bn" "$1"
 		fi
 	}
 }

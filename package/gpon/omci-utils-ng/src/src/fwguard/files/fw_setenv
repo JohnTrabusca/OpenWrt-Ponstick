@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# omci-utils-ng OLT firmware guard (TASKS #485): omcid's `fw_setenv` — see common.sh. First in omcid's PATH only.
+# omcid's own form is `fw_setenv <name> <value>`; options (-s script, -c config, …) are never omcid's and pass through.
+REAL="${OMCI_NG_GUARD_USBIN:-/usr/sbin}/fw_setenv"
+case "$1" in -*|"") exec "$REAL" "$@" ;; esac
+. "${0%/*}/common.sh"
+if guard_on && guard_protected "$1"; then
+	name="$1"; shift
+	if [ "$name" != goi_config ]; then          # the calibration blob is never copied anywhere
+		mkdir -p "$GUARD_RUN" 2>/dev/null
+		{ [ -f "$GUARD_SHADOW" ] && grep -v "^$name=" "$GUARD_SHADOW"; echo "$name=$*"; } > "$GUARD_SHADOW.tmp" 2>/dev/null &&
+			mv -f "$GUARD_SHADOW.tmp" "$GUARD_SHADOW"
+	fi
+	guard_log "fw_setenv $name"
+	exit 0
+fi
+exec "$REAL" "$@"

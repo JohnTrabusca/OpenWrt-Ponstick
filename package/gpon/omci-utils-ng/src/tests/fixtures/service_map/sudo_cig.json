@@ -1,0 +1,468 @@
+{
+ "tool": "service_map",
+ "v": 1,
+ "pid": 1234,
+ "mib_gen": 1,
+ "compiled_ms": 158006259,
+ "router_point": {
+  "class": 11,
+  "inst": 257,
+  "source": "plan",
+  "held": false,
+  "why": "the OLT's services (1) are on bridge 0x0101, whose port 0x0101 is on this point",
+  "plan": [
+   {
+    "port": 257,
+    "bridge": 257,
+    "class": 11,
+    "inst": 257,
+    "present": true,
+    "services": 1
+   }
+  ]
+ },
+ "lan": {
+  "bridge": 257,
+  "port": 257,
+  "rule": "R1"
+ },
+ "untagged": {
+  "olt_vid": 100,
+  "pcp": null,
+  "source": "olt",
+  "why": "the OLT's own rule for untagged frames reaches a service: kept"
+ },
+ "service_check": {
+  "answers": 0,
+  "proto": null,
+  "reason": null,
+  "requests": 0,
+  "since_s": null,
+  "state": "off",
+  "vid": null,
+  "watch_on": false
+ },
+ "services": [
+  {
+   "id": "bp:0x1102",
+   "bridge": 257,
+   "ani": {
+    "me47": 4354,
+    "port_num": 2,
+    "class": 130,
+    "inst": 4354
+   },
+   "gems": [
+    268,
+    269,
+    270,
+    271
+   ],
+   "gem_ports": [
+    {
+     "id": 268,
+     "ctp": 268,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 259
+     },
+     "pbits": [
+      0,
+      4,
+      6,
+      7
+     ],
+     "queue": {
+      "inst": 32771,
+      "priority": 3,
+      "weight": 0,
+      "policy": "weighted"
+     },
+     "rate_up": null,
+     "rate_down": null
+    },
+    {
+     "id": 269,
+     "ctp": 269,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 259
+     },
+     "pbits": [
+      1,
+      2
+     ],
+     "queue": {
+      "inst": 32770,
+      "priority": 2,
+      "weight": 0,
+      "policy": "weighted"
+     },
+     "rate_up": null,
+     "rate_down": null
+    },
+    {
+     "id": 270,
+     "ctp": 270,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 259
+     },
+     "pbits": [
+      3
+     ],
+     "queue": {
+      "inst": 32769,
+      "priority": 1,
+      "weight": 0,
+      "policy": "weighted"
+     },
+     "rate_up": null,
+     "rate_down": null
+    },
+    {
+     "id": 271,
+     "ctp": 271,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 259
+     },
+     "pbits": [
+      5
+     ],
+     "queue": {
+      "inst": 32768,
+      "priority": 0,
+      "weight": 0,
+      "policy": "weighted"
+     },
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": false,
+   "us": [
+    {
+     "router_vid": 0,
+     "olt_vid": 100,
+     "pcp": null
+    },
+    {
+     "router_vid": 0,
+     "olt_vid": 100,
+     "pcp": null,
+     "ethertype": "ipv6"
+    },
+    {
+     "router_vid": 100,
+     "olt_vid": 100,
+     "pcp": null
+    },
+    {
+     "router_vid": "untagged",
+     "olt_vid": 100,
+     "pcp": null,
+     "ethertype": "ipv4"
+    },
+    {
+     "router_vid": "untagged",
+     "olt_vid": 100,
+     "pcp": null,
+     "ethertype": "pppoe"
+    },
+    {
+     "router_vid": "untagged",
+     "olt_vid": 100,
+     "pcp": null,
+     "ethertype": "arp"
+    },
+    {
+     "router_vid": "untagged",
+     "olt_vid": 100,
+     "pcp": null,
+     "ethertype": "ipv6"
+    },
+    {
+     "router_vid": "untagged",
+     "olt_vid": 100,
+     "pcp": 0
+    }
+   ],
+   "ds": [
+    {
+     "olt_vid": 100,
+     "router_vid": 0
+    },
+    {
+     "olt_vid": 100,
+     "router_vid": 100
+    },
+    {
+     "olt_vid": 100,
+     "router_vid": "untagged"
+    }
+   ],
+   "role": "unicast",
+   "delivered": "yes",
+   "why": "reachable from the router point both ways",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": null,
+   "traffic": null,
+   "stored": false,
+   "plan": {
+    "any": false,
+    "olt": [
+     {
+      "olt_vid": 100,
+      "router_vid": 0
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": 100
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": "untagged"
+     }
+    ],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": [
+     100
+    ]
+   },
+   "decision": "translated",
+   "reason": null,
+   "purpose": "internet",
+   "purpose_src": "olt_rule",
+   "router": {
+    "pcp": null,
+    "vid": "untagged"
+   },
+   "delivery": {
+    "choice": "untagged",
+    "by": "engine",
+    "olt_vid": 100
+   },
+   "ip_host": null
+  },
+  {
+   "id": "bp:0x110a",
+   "bridge": 257,
+   "ani": {
+    "me47": 4362,
+    "port_num": 10,
+    "class": 281,
+    "inst": 1
+   },
+   "gems": [
+    2047
+   ],
+   "gem_ports": [
+    {
+     "id": 2047,
+     "ctp": 2047,
+     "direction": "down",
+     "tcont": null,
+     "pbits": [],
+     "queue": null,
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": true,
+   "us": [
+    {
+     "router_vid": "any",
+     "olt_vid": "any",
+     "pcp": null
+    }
+   ],
+   "ds": [
+    {
+     "olt_vid": 99,
+     "router_vid": "untagged"
+    }
+   ],
+   "role": "multicast",
+   "delivered": "yes",
+   "why": "IGMPv3 (ME 309 0x0101); downstream: outer tag stripped",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": {
+    "subscriber": 257,
+    "profile": {
+     "class": 309,
+     "inst": 257
+    },
+    "version": 3,
+    "us_ctrl": 0,
+    "ds_ctrl": 1,
+    "groups": 446
+   },
+   "traffic": {
+    "state": "unknown",
+    "reason": "not_read",
+    "forwarded": null,
+    "arrived": null,
+    "sent": null,
+    "since_s": null,
+    "checked_s": null,
+    "channels": 0
+   },
+   "stored": false,
+   "plan": {
+    "any": true,
+    "olt": [
+     {
+      "olt_vid": 100,
+      "router_vid": 0
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": 100
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": "untagged"
+     }
+    ],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": []
+   },
+   "decision": "passed",
+   "reason": null,
+   "purpose": "tv",
+   "purpose_src": "multicast",
+   "router": {
+    "pcp": null,
+    "vid": "untagged"
+   },
+   "delivery": {
+    "choice": "untagged",
+    "by": "engine",
+    "olt_vid": null
+   },
+   "ip_host": null
+  },
+  {
+   "id": "bp:0x110b",
+   "bridge": 257,
+   "ani": {
+    "me47": 4363,
+    "port_num": 11,
+    "class": 266,
+    "inst": 2046
+   },
+   "gems": [
+    2046
+   ],
+   "gem_ports": [
+    {
+     "id": 2046,
+     "ctp": 2046,
+     "direction": "down",
+     "tcont": null,
+     "pbits": [],
+     "queue": null,
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": false,
+   "us": [],
+   "ds": [
+    {
+     "olt_vid": 100,
+     "router_vid": 0
+    },
+    {
+     "olt_vid": 100,
+     "router_vid": 100
+    },
+    {
+     "olt_vid": 100,
+     "router_vid": "untagged"
+    }
+   ],
+   "role": "broadcast",
+   "delivered": "yes",
+   "why": "downstream only (a broadcast GEM port): its filter admits the router point's VLANs listed",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": null,
+   "traffic": null,
+   "stored": false,
+   "plan": {
+    "any": false,
+    "olt": [
+     {
+      "olt_vid": 100,
+      "router_vid": 0
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": 100
+     },
+     {
+      "olt_vid": 100,
+      "router_vid": "untagged"
+     }
+    ],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": [
+     100
+    ]
+   },
+   "decision": "passed",
+   "reason": null,
+   "purpose": "unknown",
+   "purpose_src": null,
+   "router": {
+    "pcp": null,
+    "vid": 0
+   },
+   "delivery": {
+    "choice": "vlan",
+    "by": "engine",
+    "olt_vid": null
+   },
+   "ip_host": null
+  }
+ ],
+ "tconts": [],
+ "local": {
+  "untag": null,
+  "tvlan": [], "mcast": null,
+  "mgmt_vid": null,
+  "mgmt_delivered": null,
+  "mgmt_placed": null,
+  "mgmt_why": null,
+  "mgmt_reason": null,
+  "refused": []
+ },
+ "overlay": [],
+ "conflicts": [],
+ "unknown": [],
+ "_source": {
+  "what": "TASKS #672 (W998): the Service Map omcid's placement compile WROTE for sudo's CIG line (r660, 2026-10-24): priority-tagged (VID 0), VLAN 100 and untagged rows into VLAN 100, four of them filtered on the frame type (W998 G10: us[].ethertype ipv4 / pppoe / arp / ipv6), a multicast service (IGMPv3) and a broadcast port judged downstream — /var/run/omci-ng/service_map.json of the corpus gate's run of session 2026-10-24_r660_sudo_cig on f42d7fa6 (corpus_gate.py run, corpus_run.py, the session's recording cut at its last MIB reset). Regenerate it the same way when the compile's output changes. W1089 (TASKS #696): router_point's source / held / why / plan[] from the corpus gate's run of this session on 756ed71d (the rest as before). W1123 (TASKS #717): every service's delivery {choice, by, olt_vid} and ip_host from the corpus gate's run of this session on the W1123 build (the rest as before). TASKS #727 (W1136): services[].traffic added by hand with the value omcid's compile writes before the tick's first bridge-port read (a multicast service on a bridge port: unknown / not_read, its counts null, channels 0 — the corpus run's multicast core holds no group; an mc: service: unknown / no_bridge_port; null otherwise); the rest as before. W1180 (TASKS #754): each multicast service's `traffic.sent` (null: a bridge-port count has no upstream side) added as W1180's omcid writes it — `traffic` is run-time (corpus_run.py SERVICE_VOLATILE), so no re-run moves anything else.",
+  "personal_data": "none: ME / port / VID / GEM ids only (D12 'keep structure')"
+ },
+ "updated_s": 158006
+}

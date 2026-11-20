@@ -1,0 +1,173 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "fw.push_blocked",
+   "detail": "Nothing was written: the module keeps its software and its backup copy. No action is needed.",
+   "evidence": [
+    {
+     "code": "ev.guard_blocked",
+     "facts": {
+      "ago_s": 1691,
+      "count": 2,
+      "first_time_s": 1789999980,
+      "kind": "image_valid",
+      "last_time_s": 1789999990,
+      "time_s": 1789999990,
+      "what": "fw_setenv image0_is_valid"
+     },
+     "text": "Changing whether the backup copy may start \u2014 2 times, last 28 minutes ago."
+    },
+    {
+     "code": "ev.guard_blocked",
+     "facts": {
+      "ago_s": 1681,
+      "count": 1,
+      "first_time_s": 1790000000,
+      "kind": "image_write",
+      "last_time_s": 1790000000,
+      "time_s": 1790000000,
+      "what": "mtd write /tmp/image0.img /dev/mtd2"
+     },
+     "text": "Writing new software to the backup copy \u2014 28 minutes ago."
+    },
+    {
+     "code": "ev.guard_blocked",
+     "facts": {
+      "ago_s": 1680,
+      "count": 1,
+      "first_time_s": 1790000001,
+      "kind": "image_commit",
+      "last_time_s": 1790000001,
+      "time_s": 1790000001,
+      "what": "fw_setenv committed_image"
+     },
+     "text": "Making the new software the one that starts \u2014 28 minutes ago."
+    },
+    {
+     "code": "ev.guard_blocked",
+     "facts": {
+      "ago_s": 1679,
+      "count": 1,
+      "first_time_s": 1790000002,
+      "kind": "calibration",
+      "last_time_s": 1790000002,
+      "time_s": 1790000002,
+      "what": "fw_setenv goi_config"
+     },
+     "text": "Replacing the module's saved optical calibration \u2014 28 minutes ago."
+    }
+   ],
+   "facts": {
+    "count": 5,
+    "last_time_s": 1790000002
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "fw.push_blocked",
+   "severity": "info",
+   "stage": "omci",
+   "text": "The operator tried to install its own software on this module. The module blocked it."
+  }
+ ],
+ "guard": {
+  "blocked": [
+   {
+    "time_s": 1789999980,
+    "what": "fw_setenv image0_is_valid"
+   },
+   {
+    "time_s": 1789999990,
+    "what": "fw_setenv image0_is_valid"
+   },
+   {
+    "time_s": 1790000000,
+    "what": "mtd write /tmp/image0.img /dev/mtd2"
+   },
+   {
+    "time_s": 1790000001,
+    "what": "fw_setenv committed_image"
+   },
+   {
+    "time_s": 1790000002,
+    "what": "fw_setenv goi_config"
+   }
+  ],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [
+   "service_map"
+  ],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": null,
+  "known": false,
+  "vendor_id": null,
+  "vendor_name": null,
+  "version": null
+ },
+ "recording": {
+  "available": true,
+  "held": 5,
+  "reason": "not-registered",
+  "records": null
+ },
+ "refusals": [],
+ "stages": [
+  {
+   "code": "light.none",
+   "facts": {
+    "high_dbm": -8,
+    "los": true,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "monitor"
+   },
+   "id": "light",
+   "state": "err",
+   "text": "No light reaches the module. Check that the fibre is plugged in, clean and not sharply bent."
+  },
+  {
+   "code": "reg.wait_light",
+   "facts": {
+    "state": 1
+   },
+   "id": "registered",
+   "state": "wait",
+   "text": "Registration can only start once light reaches the module."
+  },
+  {
+   "code": "omci.wait_reg",
+   "facts": {},
+   "id": "omci",
+   "state": "wait",
+   "text": "The OLT sends the configuration once the module is registered."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

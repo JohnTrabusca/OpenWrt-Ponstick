@@ -1,0 +1,23 @@
+Class ID    = 262 (T-CONT)
+Instance ID = 32775
+Upload      = yes
+Alarms      = -
+-------------------------------------------------------------------------------
+ 0 Alloc-id                      2b UINT RW---------
+   0x00ff (255)
+-------------------------------------------------------------------------------
+ 1 Mode indicator                1b ENUM R----------
+   0x01 (1)
+-------------------------------------------------------------------------------
+ 2 Policy                        1b ENUM RW---------
+   0x02 (2)
+-------------------------------------------------------------------------------
+R - Readable          O - Not supported (optional)
+W - Writable          E - Excluded from MIB upload (template)
+S - set-by-create     T - Table
+A - Send AVC          V - Volatile
+U - No upload         P - No swap
+N - Not suported      Y - Partly supported
+N - No swap
+
+errorcode=0

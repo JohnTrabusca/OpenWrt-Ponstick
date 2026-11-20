@@ -1,0 +1,493 @@
+{
+ "_source": {
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-11-06_r677_sudo_nokia (corpus_run.py prepare --labels head at e20130f2, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), then the members W1150 moved out of the document (delivered / delivery / ds / us, traffic state / arrived / forwarded / since_s: the Service Map keeps them) deleted and pid nulled. SYNTHETIC on top (no recording holds the router's joins: the replay feeds OMCI only): two IGMPv3 INCLUDE channels the router joined — 224.0.39.7 from 198.51.100.10 / .11 and 224.0.39.12 from 198.51.100.10 (RFC 5737 documentation sources), the router as 100.64.12.34 — inside the OLT's ACL rows (each 6,630,000 B/s: ME 311 cur_bw the largest, 2 joins); the counts a 10-s window of two SD-like channels reaching the router while the fibre carries ~12.9 Mbit/s (INFERENCE-shaped numbers, not a measurement). W1170 (TASKS #750): moved to the document's new shape — `watching.channels[]` became `groups[]` with each group's `tv` / `not_tv` (the omcid_tv.c rule), `channels` the TV ones; `igmp` gained `malformed_why` / `malformed_type` / `own`: the replay's `malformed` count was the harness's own kernel frames on its dummy exc (a replay at 6a5ee544 of the r678 sessions writes `malformed` 0 and `own` 3 / 7 for the same frames), so it moved to `own`. SYNTHETIC on top (W1170): the router's own ff02::16 (MLDv2 routers, from fe80::1) beside the two channels — held by the core, NOT a TV channel (link_local): total 3, channels 2.",
+  "choosable": "W1160 (TASKS #740 follow-up): `choosable` as OUR omcid wrote it at the end of corpus_run.py's replay of 2026-11-06_r677_sudo_nokia at 173e4085 (the dry evaluation of the TV choice; no setting)"
+ },
+ "tool": "tv",
+ "v": 1,
+ "pid": null,
+ "mib_gen": 1,
+ "present": true,
+ "why": "the OLT set up 1 multicast service",
+ "choice": null,
+ "choosable": {
+  "ok": true,
+  "reason": null,
+  "why": "the module can deliver the TV untagged or on a VLAN of the owner's choice, its channel requests going back as the OLT expects them",
+  "now": {
+   "untagged": true,
+   "vid": null
+  }
+ },
+ "services": [
+  {
+   "service": "bp:0x110a",
+   "source": "olt",
+   "gems": [
+    2047
+   ],
+   "profile": {
+    "class": 309,
+    "inst": 257,
+    "version": 3,
+    "protocol": "IGMPv3",
+    "function": "snooping",
+    "immediate_leave": true,
+    "robustness": 2,
+    "querier": "88.88.88.88",
+    "query_interval_s": 125,
+    "max_response_ds": 100,
+    "last_member_ds": 0,
+    "unauth_join": "forward",
+    "up": {
+     "ctrl": 0,
+     "action": "as_sent",
+     "tci": 0,
+     "vid": null,
+     "pcp": null,
+     "rate_pps": 15
+    },
+    "down": {
+     "ctrl": 1,
+     "action": "strip_tag",
+     "realised": null,
+     "tci": 0,
+     "vid": null,
+     "pcp": null
+    }
+   },
+   "acl": [
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.1",
+     "last": "224.0.39.1",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.2",
+     "last": "224.0.39.2",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.3",
+     "last": "224.0.39.3",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.4",
+     "last": "224.0.39.4",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.6",
+     "last": "224.0.39.6",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.7",
+     "last": "224.0.39.7",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.8",
+     "last": "224.0.39.8",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.9",
+     "last": "224.0.39.9",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.14",
+     "last": "224.0.39.14",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.21",
+     "last": "224.0.39.21",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.50",
+     "last": "224.0.39.50",
+     "imputed_bw": 1785000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.51",
+     "last": "224.0.39.51",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.52",
+     "last": "224.0.39.52",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.53",
+     "last": "224.0.39.53",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.54",
+     "last": "224.0.39.54",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.55",
+     "last": "224.0.39.55",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.56",
+     "last": "224.0.39.56",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.57",
+     "last": "224.0.39.57",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.58",
+     "last": "224.0.39.58",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.59",
+     "last": "224.0.39.59",
+     "imputed_bw": 1785000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.60",
+     "last": "224.0.39.60",
+     "imputed_bw": 1976250
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.65",
+     "last": "224.0.39.65",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.66",
+     "last": "224.0.39.66",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.67",
+     "last": "224.0.39.67",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.68",
+     "last": "224.0.39.68",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.69",
+     "last": "224.0.39.69",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.70",
+     "last": "224.0.39.70",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.71",
+     "last": "224.0.39.71",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.72",
+     "last": "224.0.39.72",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.73",
+     "last": "224.0.39.73",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.74",
+     "last": "224.0.39.74",
+     "imputed_bw": 6630000
+    },
+    {
+     "list": "dynamic",
+     "gem": 2047,
+     "vid": 99,
+     "source": null,
+     "first": "224.0.39.75",
+     "last": "224.0.39.75",
+     "imputed_bw": 6630000
+    }
+   ],
+   "acl_total": 231,
+   "ranges": [],
+   "ranges_total": 0,
+   "subscriber": {
+    "inst": 257,
+    "max_groups": 22,
+    "max_bw": 25500000,
+    "enforce": true,
+    "lan": 0,
+    "packages": [
+     {
+      "vid": 100,
+      "max_groups": null,
+      "max_bw": null,
+      "profile": 257
+     },
+     {
+      "vid": 0,
+      "max_groups": null,
+      "max_bw": null,
+      "profile": 257
+     },
+     {
+      "vid": "untagged",
+      "max_groups": null,
+      "max_bw": null,
+      "profile": 257
+     }
+    ],
+    "packages_total": 3
+   },
+   "monitor": {
+    "source": "module",
+    "inst": 257,
+    "cur_bw": 6630000,
+    "joins": 2,
+    "bw_exceeded": 0
+   },
+   "traffic": {
+    "source": "measured",
+    "gem_rx_packets": 4718235,
+    "gem_rx_bytes": 6209198260,
+    "rx_kbps": 12890,
+    "rx_pps": 1224,
+    "lan": 0,
+    "to_router_packets": 2104311,
+    "to_router_pps": 612,
+    "window_s": 10,
+    "read_s": 876254
+   }
+  }
+ ],
+ "services_total": 1,
+ "watching": {
+  "source": "router",
+  "groups": [
+   {
+    "port": 0,
+    "vid": null,
+    "group": "224.0.39.7",
+    "tv": true,
+    "not_tv": null,
+    "mode": "include",
+    "sources": [
+     "198.51.100.10",
+     "198.51.100.11"
+    ],
+    "sources_total": 2,
+    "clients": [
+     "100.64.12.34"
+    ],
+    "clients_total": 1,
+    "imputed_bw": 6630000,
+    "since_s": 874454,
+    "report_s": 876214,
+    "expires_s": null,
+    "static": false
+   },
+   {
+    "port": 0,
+    "vid": null,
+    "group": "224.0.39.12",
+    "tv": true,
+    "not_tv": null,
+    "mode": "include",
+    "sources": [
+     "198.51.100.10"
+    ],
+    "sources_total": 1,
+    "clients": [
+     "100.64.12.34"
+    ],
+    "clients_total": 1,
+    "imputed_bw": 6630000,
+    "since_s": 875054,
+    "report_s": 876214,
+    "expires_s": null,
+    "static": false
+   },
+   {
+    "port": 0,
+    "vid": null,
+    "group": "ff02::16",
+    "tv": false,
+    "not_tv": "link_local",
+    "mode": "exclude",
+    "sources": [],
+    "sources_total": 0,
+    "clients": [
+     "fe80::1"
+    ],
+    "clients_total": 1,
+    "imputed_bw": null,
+    "since_s": 874454,
+    "report_s": 874454,
+    "expires_s": null,
+    "static": false
+   }
+  ],
+  "total": 3,
+  "channels": 2
+ },
+ "igmp": {
+  "source": "module",
+  "reports": 31,
+  "leaves": 1,
+  "queries": 15,
+  "rate_dropped": 0,
+  "refused": 0,
+  "malformed": 0,
+  "malformed_why": {
+   "exception": 0,
+   "tagging": 0,
+   "checksum": 0,
+   "not_igmp": 0,
+   "short": 0,
+   "type": 0,
+   "direction": 0
+  },
+  "malformed_type": null,
+  "own": 0,
+  "failed": 0
+ },
+ "updated_s": 876254
+}

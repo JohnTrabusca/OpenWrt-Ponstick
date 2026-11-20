@@ -1,0 +1,548 @@
+#!/bin/sh /etc/rc.common
+# Copyright (C) 2011 OpenWrt.org
+# Copyright (C) 2011 lantiq.com
+#
+# omcid.sh -- OMCI Daemon Init Script (init priority 85)
+#
+# Configures and launches the OMCI daemon (omcid) as a procd-managed service.
+# Responsible for:
+#   - Resolving the MIB file (env > UCI > auto-select by UNI type)
+#   - Patching MIB identity fields, slot, and hardware version via sed
+#   - Setting OMCC version, IOP mask, LCT interface, and log level
+#   - Validating the omcid binary and restoring/modding it as needed
+#
+# Dependencies:
+#   /opt/lantiq/bin/omcid          - OMCI daemon binary
+#   /opt/lantiq/bin/config_onu.sh  - Binary restore/mod helper
+#   /lib/falcon.sh                 - Board helpers
+#   /etc/mibs/*.ini                - MIB template files
+#   /etc/config/8311               - 8311 UCI config
+#
+# Boot flow position: START=33 (stock2: 85; #482 moved the chain after S20network), runs after onu.sh (24) and pin_cfg.sh (27).
+
+. $IPKG_INSTROOT/lib/falcon.sh
+
+START=33
+
+USE_PROCD=1
+
+OMCID_BIN=/opt/lantiq/bin/omcid
+
+# status_entry_create -- Initialise the OMCI status file with tracking sections.
+#   $1 : path to the status file (e.g. /tmp/omci_status)
+# Creates the file and populates UCI-style status sections for IP conflicts,
+# DHCP timeouts, and DNS errors that omcid will update at runtime.
+status_entry_create() {
+	local path=$1
+	local base=`basename $path`
+	local dir=`dirname $path`
+
+	touch $path
+
+	uci -c $dir set $base.ip_conflicts=status
+	uci -c $dir set $base.dhcp_timeouts=status
+	uci -c $dir set $base.dns_errors=status
+}
+
+# wait_for_jffs -- Block until the JFFS2 overlay is mounted.
+# Used during early boot to ensure writable storage is available before
+# touching config files.  Currently disabled (see start_service).
+wait_for_jffs() {
+	while ! grep overlayfs:/overlay /proc/self/mounts >/dev/null
+	do
+		sleep 1
+	done
+}
+
+# is_flash_boot -- Return true (0) if running from flash with an overlay FS.
+is_flash_boot() {
+	grep overlayfs /proc/self/mounts >/dev/null
+}
+
+# The stock ONT version -- 7b.3 (cp_hw_ver_sync) patches ME 6 only when the configured version differs from it.
+# (stock2 also kept STOCK_VENDOR_ID / STOCK_EQUIPMENT_ID here for its 7b.1 test; 7b.1 now compares with the template itself.)
+STOCK_ONT_VER="CC4.A"
+
+# ⭐ #CLONE-DELTA(pon_slot G.988 ids, TASKS #517, 2026-10-01): mib_slot_patch FILE SS -- move the template's slot-1 UNI to
+#    slot SS (two hex digits) in the MIB working copy FILE (Phase 7b.2). stock2's sed wrote the UNI cardholder / circuit pack
+#    as 0x<SS>01 (slot byte first), rewrote only port 01 of ME 11/264/329, left the downstream queues related to slot 1, and its
+#    264 pattern also caught the voice templates' POTS UNI-G 0x0601 (it became a second 0x0101, at slot 1 too). The id
+#    conventions, ITU-T G.988 (11/2022): §9.1.5 cardholder = 0x01 (integrated ONU) then the slot; §9.1.6 circuit pack = its
+#    cardholder's id; §9.5.1 PPTP / §9.5.5 VEIP = slot then port; §9.12.1 UNI-G = its PPTP's id; §9.2.10 a downstream
+#    priority queue's related port = slot, port, priority. So, per line (the `?`/`!` prefixes kept):
+#      ME 5, 6         0x<XX>01 -> 0x01<SS>         the UNI's cardholder / circuit pack (ANI 0x0180, POTS 0x0106 untouched)
+#      ME 11, 264, 329 0x01<PP> -> 0x<SS><PP>       every port of slot 1 (POTS UNI-G 0x06<PP> untouched)
+#      ME 65297, 65301, 65305, 65306 (the ALU templates' per-UNI MEs, ids = the PPTP ids): the same
+#      ME 277          related port (attribute 6) 0x01<PP><prio> -> 0x<SS><PP><prio>   (upstream 0x80.. untouched)
+#    At slot 01 the output equals stock2's except that 264 0x0601 stays. Test: port_scoping/scripts/mib_slot_check.py.
+mib_slot_patch() {
+	sed -i \
+		-e "s/^\([?! ]*5 \)0x[0-9a-fA-F][0-9a-fA-F]01\( .*\)\{0,1\}$/\10x01$2\2/" \
+		-e "s/^\([?! ]*6 \)0x[0-9a-fA-F][0-9a-fA-F]01\( .*\)\{0,1\}$/\10x01$2\2/" \
+		-e "s/^\([?! ]*11 \)0x01\([0-9a-fA-F][0-9a-fA-F]\( .*\)\{0,1\}\)$/\10x$2\2/" \
+		-e "s/^\([?! ]*264 \)0x01\([0-9a-fA-F][0-9a-fA-F]\( .*\)\{0,1\}\)$/\10x$2\2/" \
+		-e "s/^\([?! ]*329 \)0x01\([0-9a-fA-F][0-9a-fA-F]\( .*\)\{0,1\}\)$/\10x$2\2/" \
+		-e "s/^\([?! ]*65297 \)0x01\([0-9a-fA-F][0-9a-fA-F]\( .*\)\{0,1\}\)$/\10x$2\2/" \
+		-e "s/^\([?! ]*6530[156] \)0x01\([0-9a-fA-F][0-9a-fA-F]\( .*\)\{0,1\}\)$/\10x$2\2/" \
+		-e "s/^\([?! ]*277 \([^ ]* \)\{6\}\)0x01\([0-9a-fA-F]\{6\}\( .*\)\{0,1\}\)$/\10x$2\3/" \
+		"$1"
+}
+
+# ⭐ #CLONE-DELTA(veip_layout, TASKS #517, 2026-10-01): mib_veip_prx126 FILE -- gpon.onu.veip_layout=prx126 (Phase 7b.2): the
+#    VEIP's TCP/UDP pointer (ME 329 attribute 4) becomes 0xffff, the null pointer the 8311 WAS-110 VEIP MIB carries
+#    (the shape of 8311's prx300_1V_bell.ini / _32tcont.ini, NOT MaxLinear's base prx300_1V.ini which is VEIP 0x0101 ptr 0 like stock2 — W776); the template's is 0. The slot move to 14 is mib_slot_patch's.
+mib_veip_prx126() {
+	sed -i -e "s/^\([?! ]*329 [^ ]* [^ ]* [^ ]* [^ ]* \)[^ ]*/\10xffff/" "$1"
+}
+
+# ⭐ #CLONE-DELTA(MIB identity, 2026-10-15; DEVIATIONS §G "MIB identity"): the identity texts of /etc/config/gpon as MIB-file
+#    tokens. A uci value is decoded with the identity grammar of our image (DECISIONS D17, omci-utils-ng src/common/omng_ident.h:
+#    "\0" = a 0x00 byte, "\xHH" = any byte, every other byte itself), cut or 0x00-padded to the attribute's size, and written
+#    in the token grammar of omcid's MIB loader (omcid_mibfile.c, stock2 0x403ea0: "\0", "\s", "\xHH"; a space ends a token,
+#    '#' ends the line, a quote opens a quoted token, any other "\c" FAILS THE WHOLE LOAD): letters, digits and . - _ + : , / = @ ~
+#    stay themselves, 0x00 is "\0" (the templates' padding: "168D.A" -> "168D.A" + eight "\0" for the 14-byte version), every
+#    other byte "\xHH". So no configured text can split a token, cut the line or stop omcid's MIB load, and a value never
+#    becomes sed or awk program text (it arrives through ENVIRON). stock2's 7b.1 put the raw text into a sed replacement.
+#    tok(s, n, mib): mib = 1 decodes s as a template token instead (for the comparison). bs = the backslash to emit ("\\"
+#    into a file; "\\\\" when the token goes into a sed replacement, 7b.3).
+MIB_TOKEN_AWK='
+function hv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+function enc(v) {
+	if (v == 0) return bs "0"
+	if (v > 32 && v < 127 && index(SAFE, sprintf("%c", v)) > 0) return sprintf("%c", v)
+	return sprintf("%sx%02x", bs, v)
+}
+function tok(s, n, mib,    out, k, c, d) {
+	out = ""
+	k = 0
+	while (s != "" && k < n) {
+		c = substr(s, 1, 1)
+		d = substr(s, 2, 1)
+		if (c == "\\" && d == "0") {
+			out = out enc(0); s = substr(s, 3)
+		} else if (c == "\\" && d == "x" && hv(substr(s, 3, 1)) >= 0 && hv(substr(s, 4, 1)) >= 0) {
+			out = out enc(hv(substr(s, 3, 1)) * 16 + hv(substr(s, 4, 1))); s = substr(s, 5)
+		} else if (mib && c == "\\" && d == "s") {
+			out = out enc(32); s = substr(s, 3)
+		} else {
+			out = out enc(ord[c]); s = substr(s, 2)
+		}
+		k++
+	}
+	for (; k < n; k++)
+		out = out enc(0)
+	return out
+}
+function tok_init(i) {
+	SAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_+:,/=@~"
+	for (i = 1; i < 256; i++)
+		ord[sprintf("%c", i)] = i
+	if (bs == "")
+		bs = "\\"
+}
+'
+
+# ⭐ #CLONE-DELTA(MIB identity): mib_identity_patch FILE VENDOR VERSION EQUIPMENT -- print FILE with the ONU-G (256) vendor id
+#    (attribute 1, 4 bytes) and version (attribute 2, 14 bytes) and the ONU2-G (257) equipment id (attribute 1, 20 bytes)
+#    replaced by the configured values (Phase 7b.1). An empty value keeps the template's token; so does a value whose bytes
+#    equal the template's (cut / padded to the size), so the template's own text is kept byte for byte. Exit 0 = something
+#    changed, 1 = nothing did (or FILE is unreadable). Only lines written "256 0 …" / "257 0 …" (every shipped template).
+mib_identity_patch() {
+	OMNG_ID_VENDOR="$2" OMNG_ID_VERSION="$3" OMNG_ID_EQUIP="$4" awk "$MIB_TOKEN_AWK"'
+	function pick(v, t, n) {
+		if (v == "" || tok(v, n, 0) == tok(t, n, 1))
+			return t
+		changed = 1
+		return tok(v, n, 0)
+	}
+	BEGIN {
+		tok_init()
+		V = ENVIRON["OMNG_ID_VENDOR"]; R = ENVIRON["OMNG_ID_VERSION"]; E = ENVIRON["OMNG_ID_EQUIP"]
+	}
+	/^256 0 [^ ]+ [^ ]+/ {
+		match($0, /^256 0 [^ ]+ [^ ]+/)
+		split(substr($0, 7, RLENGTH - 6), a, " ")
+		$0 = "256 0 " pick(V, a[1], 4) " " pick(R, a[2], 14) substr($0, RLENGTH + 1)
+	}
+	/^257 0 [^ ]+/ {
+		match($0, /^257 0 [^ ]+/)
+		$0 = "257 0 " pick(E, substr($0, 7, RLENGTH - 6), 20) substr($0, RLENGTH + 1)
+	}
+	{ print }
+	END { exit (changed ? 0 : 1) }' "$1"
+}
+
+# start_service -- procd hook: resolve configuration and launch omcid.
+#
+# Configuration resolution phases:
+#   0. Failsafe     -- optional startup delay for recovery access
+#   1. MIB file     -- env > UCI > auto-select by UNI type
+#   2. OMCI status  -- status file path for runtime counters
+#   3. OMCC version -- protocol version (default 160 / 0xA0 baseline)
+#   4. LCT iface    -- map network.lct.ifname to omcid -g flag
+#   5. IOP mask     -- interop workaround bitmask (env > UCI > 0)
+#   6. Binary check -- validate omcid, restore/mod if needed
+#   7a. Log level   -- 1-7 (default 3)
+#   7b. MIB patch   -- identity, veip_layout + pon_slot, cp_hw_ver_sync, ME 158 (remote debug) via sed
+#   7c. (retired: #CLONE-DELTA(override_commit retired, TASKS #497) -- see the note at its old place below)
+#   8. Launch       -- procd-managed respawn with resolved parameters
+start_service() {
+	local mib_file
+	local omcc_version
+	local omci_status
+	local mib_file_env
+	local mib_file_uci
+	local omci_status_uci
+	local omcc_version_uci
+	local iop_mask_env
+	local iop_mask_uci
+	local omci_iop_mask
+	local lct=""
+	local uni_type
+	local vendor_id
+	local equipment_id
+	local ont_version
+	local omcid_valid
+	local failsafe_delay
+	local veip_layout
+	local veip_prx126=0
+
+	#is_flash_boot && wait_for_jffs
+
+	# --- Phase 0: Failsafe delay ---
+	# Delay omcid startup to give the user time to access the device
+	# before it registers on the PON (useful for recovery from bad OMCI config).
+	# ⭐ #CLONE-DELTA(user: #465 one omcid restart per Save & Apply, W518): a restart by `config_onu` (Save & Apply's
+	#    reload, "Restart omcid now", the monitor's FIFO-overflow action) sets OMNG_OMCID_RESTART=1 and does not sleep:
+	#    the delay is a boot-time recovery window, and a Save & Apply waits on this start.
+	failsafe_delay=$(uci -q get gpon.onu.failsafe_delay)
+	if [ -z "$OMNG_OMCID_RESTART" ] && [ -n "$failsafe_delay" ] && [ "$failsafe_delay" -gt 0 ] 2>/dev/null; then
+		logger -t "[omcid]" "Failsafe delay: waiting $failsafe_delay seconds before starting omcid ..."
+		sleep "$failsafe_delay"
+	fi
+
+	# ⭐ #CLONE-DELTA(user: #465 one omcid restart per Save & Apply, W518): record what this start reads
+	#    (/var/run/omci-ng/omcid_start; config_onu owns the key list: `config_onu apply_rules`), so `config_onu reload`
+	#    restarts omcid only when one of those inputs changed. Written BEFORE the reads below: a change committed while
+	#    omcid starts can cost one extra restart later, never a missed one. No LOID, password or serial goes in it.
+	[ -x /opt/lantiq/bin/config_onu ] && /opt/lantiq/bin/config_onu omcid_record
+
+	# ⭐ #CLONE-DELTA(boot cost, W532 2026-09-26, TASKS #469): /etc/config/gpon is read ONCE here (`config_load`, the OpenWrt idiom:
+	#    one `uci export`) and every gpon.onu value below comes from it, where stock2 ran one `uci -q get` per value — 16 uci
+	#    processes, each in a subshell, on omcid's critical path at boot and on every Save & Apply restart. Same values: both read
+	#    /etc/config/gpon plus the uncommitted /tmp/.uci delta, a list reads as its space-joined items either way, and every use
+	#    below treats unset and '' alike. After omcid_record (above), so the record still precedes the reads. NO_EXPORT keeps the
+	#    CONFIG_* variables out of the children's environment. Proof: vendor_init_equiv.py --script omcid.sh.
+	local NO_EXPORT=1
+	config_load gpon
+
+	# --- Phase 1: Resolve MIB file ---
+	# Priority: U-Boot env mib_file > UCI mib_file (if not "auto.ini") > auto
+	# Auto mode selects the stock template by UNI type (PPTP or VEIP). Phase 7b.1 patches the
+	# configured identity into whichever file was chosen (every mode, #CLONE-DELTA(MIB identity)).
+
+	mib_file_env=`fw_printenv mib_file 2>&- | cut -f 2 -d '='`
+	config_get mib_file_uci onu mib_file
+	config_get uni_type onu uni_type
+	config_get veip_layout onu veip_layout
+	config_get vendor_id onu vendor_id
+	config_get equipment_id onu equipment_id
+	config_get ont_version onu ont_version
+
+	if [ -f "/etc/mibs/$mib_file_env" ]; then
+		# Env points to a real file on disk -- use it directly
+		mib_file="/etc/mibs/$mib_file_env"
+	elif [ -n "$mib_file_uci" ] && [ "$mib_file_uci" != "auto.ini" ]; then
+		# UCI specifies a non-auto MIB file
+		mib_file="/etc/mibs/$mib_file_uci"
+	else
+		# Auto-select stock template by UNI type
+		if [ "$(echo "$uni_type" | tr 'A-Z' 'a-z')" = "veip" ]; then
+			mib_file="/etc/mibs/data_1v_8q.ini"
+			# ⭐ #CLONE-DELTA(veip_layout, TASKS #517): gpon.onu.veip_layout = stock (absent, or any other value: the
+			#    template as it is, VEIP 0x0101) | prx126 (the 8311 / PRX126 shape, applied in 7b.2: VEIP and its hidden
+			#    PPTP at 0x0e01, cardholder / circuit pack 0x010e, VEIP TCP/UDP pointer 0xffff). An explicit mib_file wins.
+			case "$veip_layout" in
+			[Pp][Rr][Xx]126) veip_prx126=1 ;;
+			esac
+		else
+			mib_file="/etc/mibs/data_1g_8q_us1280_ds512.ini"
+		fi
+	fi
+
+	# --- Phase 2: OMCI status file ---
+	config_get statustmp onu omci_status
+	if [ -n "$statustmp" ]; then
+		omci_status=$statustmp
+	else
+		omci_status="/tmp/omci_status"
+		uci set gpon.onu.omci_status=$omci_status
+		uci commit gpon.onu.omci_status
+	fi
+
+	status_entry_create "$omci_status"
+
+	# --- Phase 3: OMCC version ---
+	# Default OMCC_VERSION_DEFAULT (160 = 0xA0 = G.988 baseline message set)
+	config_get omcctmp onu omcc_version
+	if [ -n "$omcctmp" ]; then
+		omcc_version=$omcctmp
+	else
+		omcc_version=160
+	fi
+
+	# --- Phase 4: LCT (Local Craft Terminal) interface mapping ---
+	# Maps the UCI network.lct.ifname to an omcid -g<N> parameter.
+	# lctN -> -g(N+1), except lct8 -> -g9 (reserved for management).
+	# ⭐ #CLONE-DELTA(lct ifname fallback, 2026-09-26): read the modern `network.lct.device` first, then the legacy `ifname` —
+	#    netifd's precedence; LuCI's ifname migration dialog leaves only `device` (W526; same reason as lct.sh's
+	#    lct_mac_cfg_set). Without it omcid lost its -g LCT port argument.
+	case `uci -q get network.lct.device || uci -q get network.lct.ifname` in
+	lct0)
+		lct=-g1
+		;;
+	lct1)
+		lct=-g2
+		;;
+	lct2)
+		lct=-g3
+		;;
+	lct3)
+		lct=-g4
+		;;
+	lct8)
+		lct=-g9
+		;;
+	esac
+
+	# --- Phase 5: IOP (interoperability) mask ---
+	# Priority: U-Boot env > UCI > default (IOP_MASK_DEFAULT=0, no workarounds)
+	ioptmp1=`fw_printenv omci_iop_mask 2>&- | cut -f2 -d=`
+	config_get ioptmp2 onu omci_iop_mask
+	if [ -n "$ioptmp1" ]; then
+		omci_iop_mask=$ioptmp1
+	elif [ -n "$ioptmp2" ]; then
+		omci_iop_mask=$ioptmp2
+	else
+		omci_iop_mask=0
+	fi
+
+	logger -t "[omcid]" "Use OMCI mib file: $mib_file"
+
+	# --- Phase 6: Validate omcid binary ---
+	omcid_valid=$(${OMCID_BIN} -h | grep -c OMCI)
+	if [ "$omcid_valid" = "0" ]; then
+		logger -t "[omcid]" "ERROR: omcid binary is invalid."
+	fi
+
+	# --- Phase 7: Log level ---
+	# #CLONE-DELTA(log level range, 2026-10-15): omcid's levels are 0 (everything) … 3 (errors, default) … 4 (off); it ignores
+	#   5-7 (7.5.1: omci_dbg_level_set returns -2). stock2 accepted 1-7 here and refused 0, the most verbose level: 0 is now
+	#   accepted too; 5-7 still pass through as before (a stored legacy value behaves exactly as on stock2); anything else -> 3.
+	config_get omci_log_level onu omci_log_level
+
+	if [ -z "$omci_log_level" ] || [ "`echo $omci_log_level | grep -c '^[0-7]$'`" == "0" ]; then
+		omci_log_level=3
+	fi
+
+	config_get omci_log_to_console onu omci_log_to_console
+
+	if [ -n "$omci_log_to_console" ]; then
+		omci_log_path="/dev/console"
+	else
+		omci_log_path="/tmp/log/omcid_debug"
+	fi
+
+	# --- Phase 7b: MIB file patching ---
+	# All MIB modifications are applied here via sed on a working copy in
+	# /tmp, preserving the original templates on disk.
+	#
+	# Patches applied (in order):
+	#   1. Identity  -- vendor_id, ont_version (ME 256), equipment_id (ME 257)
+	#                   Every mode; only the fields whose bytes differ from the template's.
+	#   2. pon_slot  -- UNI slot: ME 5/6 0x01SS; ME 11, 264, 329 (+ ALU 65297/65301/65305/65306)
+	#                   0xSSPP; ME 277 downstream related port 0xSSPPqqqq (mib_slot_patch);
+	#                   veip_layout=prx126 first (VEIP TCP/UDP pointer 0xffff, slot 14 unless pon_slot)
+	#   3. cp_hw_ver_sync -- Circuit Pack version field in ME 6
+	#   4. olt_remote_debug -- ME 158 (ONU remote debug) removed unless '1' (7b.5)
+	#
+	# Each sed replaces only the target token(s) in the line, preserving
+	# all template-specific fields (ANI slot types, queue metrics, etc.).
+	local pon_slot
+	local cp_hw_ver_sync
+	local olt_remote_debug
+	local mib_patched=0
+
+	config_get pon_slot onu pon_slot
+	config_get cp_hw_ver_sync onu cp_hw_ver_sync
+	config_get olt_remote_debug onu olt_remote_debug
+
+	# --- 7b.1: Identity patching (every mode) ---
+	# ⭐ #CLONE-DELTA(MIB identity, 2026-10-15; DEVIATIONS §G "MIB identity"): stock2 guarded 7b.1 with need_identity_patch, which
+	#    it initialised 0 and never set, so the identity fields of LuCI never reached the MIB file omcid loads (found on the live
+	#    r652: gpon.onu.ont_version '168D.A', /tmp/omcid_mib.ini still "256 0 HWTC CC4.A\0…"). Now it runs whatever chose the file
+	#    (env, uci or auto): LuCI's identity fields are meant to be what the OLT receives (D17), and the omci-utils-ng rule that
+	#    writes ont_version into omcid's ONU-G answers (onu-g-version-image) does not look at the MIB file either. An empty value =
+	#    the template's own (D17: '' = omcid's default). The vendor / equipment id tokens are overwritten at ME creation by
+	#    omcid from the emulated EEPROM, where config_onu writes them (omcid_me_equip.c eeprom_id; stock2 0x420884 / 0x4218aa) --
+	#    patched anyway so the working copy says what omcid presents. Values reach the file only as safe tokens (MIB_TOKEN_AWK).
+	if [ -n "$vendor_id$ont_version$equipment_id" ]; then
+		if mib_identity_patch "$mib_file" "$vendor_id" "$ont_version" "$equipment_id" > /tmp/omcid_mib.ini; then
+			mib_file="/tmp/omcid_mib.ini"
+			mib_patched=1
+			logger -t "[omcid]" "Patching MIB identity: vendor=$vendor_id hw_ver=$ont_version equip=$equipment_id"
+		else
+			rm -f /tmp/omcid_mib.ini
+		fi
+	fi
+
+	# --- 7b.2: UNI slot patching (all modes) ---
+	# ⭐ #CLONE-DELTA(veip_layout + pon_slot G.988 ids, TASKS #517): the VEIP layout prx126 first sets the VEIP's TCP/UDP
+	#    pointer, then moves the UNI to gpon.onu.pon_slot if set, else to slot 14; the ids are mib_slot_patch's (above).
+	local mib_slot="$pon_slot"
+	if [ "$veip_prx126" = "1" ]; then
+		[ -z "$mib_slot" ] && mib_slot=14
+		logger -t "[omcid]" "Patching MIB: veip_layout=prx126 (VEIP TCP/UDP pointer 0xffff, slot $mib_slot)"
+
+		if [ "$mib_patched" = "0" ]; then
+			cp "$mib_file" /tmp/omcid_mib.ini
+			mib_file="/tmp/omcid_mib.ini"
+			mib_patched=1
+		fi
+
+		mib_veip_prx126 "$mib_file"
+	fi
+
+	if [ -n "$mib_slot" ]; then
+		local slot_hex
+		slot_hex=$(printf '%02x' "$mib_slot")
+		logger -t "[omcid]" "Patching MIB: pon_slot=$mib_slot (0x${slot_hex})"
+
+		if [ "$mib_patched" = "0" ]; then
+			cp "$mib_file" /tmp/omcid_mib.ini
+			mib_file="/tmp/omcid_mib.ini"
+			mib_patched=1
+		fi
+
+		mib_slot_patch "$mib_file" "$slot_hex"
+	fi
+
+	# --- 7b.3: Circuit Pack version sync (all modes) ---
+	if [ "$cp_hw_ver_sync" = "1" ] && [ -n "$ont_version" ] && [ "$ont_version" != "$STOCK_ONT_VER" ]; then
+		logger -t "[omcid]" "Patching MIB: syncing Circuit Pack version to ont_version=$ont_version"
+
+		if [ "$mib_patched" = "0" ]; then
+			cp "$mib_file" /tmp/omcid_mib.ini
+			mib_file="/tmp/omcid_mib.ini"
+			mib_patched=1
+		fi
+
+		# #CLONE-DELTA(MIB identity): the version as a safe MIB token (MIB_TOKEN_AWK), each backslash doubled for the sed
+		# replacement below. stock2 stripped every "\0" and pasted the raw text in: a space split the ME 6 line's tokens, a '#'
+		# cut it, a '&' or '\' changed the replacement, and "\xHH" reached omcid undecoded by the identity grammar. A plain
+		# version gives the same text as before (e.g. "V1.2" + ten "\0").
+		local padded_ver
+		padded_ver=$(OMNG_ID_VERSION="$ont_version" awk "$MIB_TOKEN_AWK"'
+			BEGIN { bs = "\\\\"; tok_init(); print tok(ENVIRON["OMNG_ID_VERSION"], 14, 0) }')
+
+		# Replace Version field (field 5 after class ID) in all ME 6 lines
+		sed -r \
+			"s#^(([!? ]*)?6(\s+(\"[^\"]*\"|[^\"][^ ]*)){4}\s+)(\"[^\"]*\"|[^\"][^ ]*)#\1${padded_ver}#g" \
+			-i "$mib_file"
+	fi
+
+	# --- 7b.5: ME 158 (ONU remote debug) ---
+	# ⭐ #CLONE-DELTA(olt_remote_debug, TASKS #600, DEVIATIONS §G, 2026-10-10): omcid runs every command an OLT writes into
+	#    ME 158's Command attribute (driver CLIs, anything else through popen) — a remote root shell for whoever controls the
+	#    OLT (W774 §1). Unless gpon.onu.olt_remote_debug is '1' (stock2's behaviour), the instance is removed from the MIB
+	#    omcid loads, so no request reaches that code. It was never uploaded (the class is hidden), so the OLT's view of the
+	#    MIB does not change; omci-utils-ng's shipped virtual ME g988-158 answers the OLT's requests "success" (nothing is
+	#    run, the reply table stays empty) and omci_ngd records the attempt for the Connection page.
+	if [ "$olt_remote_debug" != "1" ] && grep -qE '^[!? ]*158[[:space:]]' "$mib_file"; then
+		logger -t "[omcid]" "Patching MIB: ME 158 (ONU remote debug) removed (gpon.onu.olt_remote_debug is not 1)"
+
+		if [ "$mib_patched" = "0" ]; then
+			cp "$mib_file" /tmp/omcid_mib.ini
+			mib_file="/tmp/omcid_mib.ini"
+			mib_patched=1
+		fi
+
+		sed -E '/^[!? ]*158[[:space:]]/d' -i "$mib_file"
+	fi
+
+	# --- 7b.4: RETIRED -- #CLONE-DELTA(MIB identity, 2026-10-15) ---
+	# stock2 ran `ln -sf "$mib_file" /etc/mibs/auto.ini` here when 7b.1 had patched (dead with it: need_identity_patch was never
+	# set). It is NOT revived with 7b.1: it would rewrite /etc/mibs on the flash overlay at every omcid start (a JFFS2 write per
+	# boot and per Save & Apply restart) and point a file under /etc at a /tmp file that is gone after a reboot. Nothing needs it:
+	# uci mib_file 'auto.ini' means "auto-select" (Phase 1), and an env mib_file=auto.ini would only have opened the stale link.
+
+	# --- Phase 7c: RETIRED -- #CLONE-DELTA(override_commit retired, TASKS #497, 2026-10-07, DEVIATIONS §G) ---
+	# stock2 ran `/opt/lantiq/bin/fw_setenv committed_image 0|1` here at EVERY omcid start when gpon.onu.override_commit was
+	# A|B. That program does not exist in this image (fw_setenv is /usr/sbin's), so the option did nothing; LuCI never showed
+	# it; and working, it would rewrite U-Boot's committed_image behind the U-Boot page (config_onu uboot_set), the one writer
+	# of that variable. The option is gone (config_onu's apply_rules no longer declares it); a value left in an old
+	# /etc/config/gpon is ignored.
+
+	# --- Phase 7d: Dual-VLAN DS fix config ---
+	# Write /tmp/dual_vlan.conf if enabled. omcid reads this file at
+	# runtime during ME 171 ExtVLAN table programming to detect and resolve
+	# DS many-to-one collisions (multiple customer VIDs → same transport VID).
+	local dual_vlan
+	local dual_vlan_mapper_list
+	local vlan_mapper_map
+
+	config_get dual_vlan onu dual_vlan
+	rm -f /tmp/dual_vlan.conf
+
+	if [ "$dual_vlan" = "1" ]; then
+		config_get vlan_mapper_map onu vlan_mapper_map
+		config_get dual_vlan_mapper_list onu dual_vlan_mapper_list
+
+		if [ -n "$vlan_mapper_map" ]; then
+			# Explicit VID:mapper pairs — write one per line
+			logger -t "[omcid]" "Dual-VLAN: explicit map: $vlan_mapper_map"
+			echo "$vlan_mapper_map" | tr ',' '\n' | while read -r pair; do
+				local vid mapper
+				vid=${pair%%:*}
+				mapper=${pair#*:}
+				echo "${vid}:0x${mapper}"
+			done > /tmp/dual_vlan.conf
+		elif [ -n "$dual_vlan_mapper_list" ]; then
+			# Auto mode with mapper ME ID list
+			logger -t "[omcid]" "Dual-VLAN: auto with mappers: $dual_vlan_mapper_list"
+			echo "auto" > /tmp/dual_vlan.conf
+			echo "$dual_vlan_mapper_list" | tr ',' '\n' | while read -r id; do
+				echo "0x${id}"
+			done >> /tmp/dual_vlan.conf
+		else
+			# No mapper info — can't activate without mapper ME IDs
+			logger -t "[omcid]" "Dual-VLAN: enabled but no mapper IDs configured, feature inactive"
+		fi
+	fi
+
+	# --- Phase 8: Launch omcid under procd with auto-respawn ---
+	# omcid flags:
+	#   -d  log level    -p  MIB file       -o  OMCC version
+	#   -i  IOP mask     -g  LCT GEM port   -l  log output path
+	procd_open_instance
+	procd_set_param respawn
+	procd_set_param command ${OMCID_BIN} -d $omci_log_level -p $mib_file -o $omcc_version -i $omci_iop_mask $lct -l $omci_log_path
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	# #CLONE-DELTA(boot order: omcid priority, TASKS #482, 2026-09-28): omcid needs ~3.7 s from its start to enabling the LAN
+	# port, and procd runs the next rc.d scripts (dti, ocal, cron, uhttpd, ucitrack and their `running` checks) on the same
+	# single core meanwhile. A modest priority lets its start-up (and OMCI handling later) win the CPU; stock2: nice 0.
+	procd_set_param nice -5
+	# #CLONE-DELTA(OLT firmware guard, TASKS #485, 2026-09-28): omcid runs mtd / fw_setenv / fw_printenv by bare name (DATA:
+	# its strings); on an OLT software download it writes the image into the slot NOT running and commits it (stock2 removed
+	# only the reboot). This directory, first in omcid's PATH and nobody else's, keeps those writes off the flash and the
+	# U-Boot env while gpon.onu.olt_fw_guard is not '0' (omci-utils-ng src/fwguard/files/common.sh). stock2: procd's PATH.
+	procd_set_param env PATH=/usr/libexec/omci-ng/guard:/usr/sbin:/usr/bin:/sbin:/bin
+	procd_close_instance
+}
+
+reload_service() {
+	stop
+	/etc/init.d/optic.sh restart
+	start
+}

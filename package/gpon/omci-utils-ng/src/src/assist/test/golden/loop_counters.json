@@ -1,0 +1,352 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "omci.reset_loop",
+   "detail": "Each time, the OLT reads item 350, and the module answers that it does not have it. It is a Huawei-specific item. Download the message recording and send it with a report, so support for it can be added.",
+   "evidence": [
+    {
+     "code": "ev.reset_loop",
+     "facts": {
+      "resets": 8,
+      "source": "counters",
+      "window_s": 600
+     },
+     "text": "The OLT restarted the set-up 8 times in the last 10 minutes."
+    },
+    {
+     "code": "ev.reset_trigger",
+     "facts": {
+      "action": "get",
+      "answer": "unknown_me",
+      "answers": 342,
+      "basis": "refused_read",
+      "before_resets": null,
+      "class": 350,
+      "mask": null,
+      "sends": null
+     },
+     "text": "It came right before the newest restart, and the module refused it 342 times."
+    }
+   ],
+   "facts": {
+    "action": "get",
+    "answer": "unknown_me",
+    "answers": 342,
+    "attributes": [],
+    "basis": "refused_read",
+    "before_resets": null,
+    "check": [],
+    "class": 350,
+    "g988_name": null,
+    "instance": 0,
+    "mask": null,
+    "mib_resets": 177,
+    "owner": "Huawei",
+    "resets": 8,
+    "result": 4,
+    "sends": null,
+    "source": "counters",
+    "window_s": 600
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "omci.reset_loop",
+   "severity": "warn",
+   "stage": "omci",
+   "text": "The OLT keeps restarting this module's set-up because it rejects one of its answers."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [
+   "service_map"
+  ],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "MA5800-X7",
+  "known": true,
+  "vendor_id": "HWTC",
+  "vendor_name": "Huawei",
+  "version": "V100R019"
+ },
+ "recording": {
+  "available": true,
+  "held": null,
+  "reason": "not-registered",
+  "records": null
+ },
+ "refusals": [
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9988,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9988,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 373,
+   "clock_s": 9988,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9976,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9976,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 373,
+   "clock_s": 9976,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9964,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9964,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 373,
+   "clock_s": 9964,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9958,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9958,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 373,
+   "clock_s": 9958,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9946,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9946,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 373,
+   "clock_s": 9946,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 350,
+   "clock_s": 9940,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 4,
+   "source": "counters",
+   "text": "The module refused this request. The message recording has the details."
+  }
+ ],
+ "remedies": {
+  "matched": [],
+  "signals": {
+   "deactivations": 0,
+   "refused_writes": 0,
+   "reset_loop": true
+  },
+  "table": {
+   "active": 0,
+   "error": null,
+   "rows": 1
+  }
+ },
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.reset_loop",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 8,
+    "onu_id": 3,
+    "resets": 8,
+    "serial_sent": true,
+    "since_s": 0,
+    "source": "events",
+    "state": 3
+   },
+   "id": "registered",
+   "state": "err",
+   "text": "The OLT accepts this module, then keeps restarting its set-up. The finding below names the answer it rejects."
+  },
+  {
+   "code": "omci.wait_reg",
+   "facts": {},
+   "id": "omci",
+   "state": "wait",
+   "text": "The OLT sends the configuration once the module is registered."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

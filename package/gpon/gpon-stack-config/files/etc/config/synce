@@ -1,0 +1,5 @@
+config 'synce' 'ethernet'
+	option 'synce_mode' '1'	# 0: Dis  1: En
+	option 'sgmii_squelch_enable' '0'
+	# #CLONE-DELTA(7.5.1 option names) TASKS #657 D3: lan_synce_cfg_set's own parameter names (stock2: nSyncE_Mode,
+	# bSyncE_SGMII_Squelch)

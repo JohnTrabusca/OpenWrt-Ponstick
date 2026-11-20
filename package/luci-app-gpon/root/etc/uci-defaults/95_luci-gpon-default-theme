@@ -1,0 +1,10 @@
+#!/bin/sh
+# MA5671A port (user, 2026-09-24): Footstrap is the image's default LuCI theme. luci-theme-footstrap's own uci-defaults only
+# sets itself as the default when luci.main.mediaurlbase is UNSET, and luci-base ships it set to bootstrap, so it would never
+# win. uci-defaults run once (first boot / first install): a theme the user picks later in System -> Language and Style stays.
+[ -d /www/luci-static/footstrap ] || exit 0
+uci -q get luci.themes.Footstrap >/dev/null || uci set luci.themes.Footstrap=/luci-static/footstrap
+uci set luci.main.mediaurlbase=/luci-static/footstrap
+uci commit luci
+rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null
+exit 0

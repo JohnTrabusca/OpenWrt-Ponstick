@@ -1,0 +1,121 @@
+{
+ "tool": "tv",
+ "v": 1,
+ "pid": null,
+ "mib_gen": 1,
+ "present": true,
+ "why": "the OLT set up 1 multicast service",
+ "choice": null,
+ "choosable": {
+  "ok": false,
+  "reason": "no_tv",
+  "why": "the OLT has set up no TV (multicast) service that reaches the router's port",
+  "now": null
+ },
+ "services": [
+  {
+   "service": "mc:0x0001",
+   "source": "olt",
+   "gems": [
+    4095
+   ],
+   "profile": null,
+   "acl": [],
+   "acl_total": 0,
+   "ranges": [
+    {
+     "gem": 4095,
+     "first": "224.0.0.0",
+     "last": "239.255.255.255"
+    }
+   ],
+   "ranges_total": 1,
+   "subscriber": null,
+   "monitor": null,
+   "traffic": {
+    "source": "measured",
+    "gem_rx_packets": 0,
+    "gem_rx_bytes": 0,
+    "rx_kbps": null,
+    "rx_pps": null,
+    "lan": 0,
+    "to_router_packets": 0,
+    "to_router_pps": null,
+    "window_s": null,
+    "read_s": 969131
+   }
+  }
+ ],
+ "services_total": 1,
+ "watching": {
+  "source": "router",
+  "groups": [
+   {
+    "port": 0,
+    "vid": 3346,
+    "group": "ff02::2",
+    "tv": false,
+    "not_tv": "link_local",
+    "mode": "exclude",
+    "sources": [],
+    "sources_total": 0,
+    "clients": [
+     "::"
+    ],
+    "clients_total": 1,
+    "imputed_bw": null,
+    "since_s": 968623,
+    "report_s": 968623,
+    "expires_s": null,
+    "static": false
+   },
+   {
+    "port": 0,
+    "vid": 3346,
+    "group": "239.255.255.250",
+    "tv": false,
+    "not_tv": "protocol",
+    "mode": "exclude",
+    "sources": [],
+    "sources_total": 0,
+    "clients": [
+     "198.51.100.7",
+     "192.0.2.2"
+    ],
+    "clients_total": 2,
+    "imputed_bw": null,
+    "since_s": 968637,
+    "report_s": 968643,
+    "expires_s": null,
+    "static": false
+   }
+  ],
+  "total": 2,
+  "channels": 0
+ },
+ "igmp": {
+  "source": "module",
+  "reports": 3,
+  "leaves": 0,
+  "queries": 0,
+  "rate_dropped": 0,
+  "refused": 0,
+  "malformed": 0,
+  "malformed_why": {
+   "exception": 0,
+   "tagging": 0,
+   "checksum": 0,
+   "not_igmp": 0,
+   "short": 0,
+   "type": 0,
+   "direction": 0
+  },
+  "malformed_type": null,
+  "own": 3,
+  "failed": 0
+ },
+ "updated_s": 969131,
+ "_source": {
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/tv.json) at the end of corpus_run.py's replay of the session 2026-11-08_r678_laz (corpus_run.py prepare --labels head at 6a5ee544, run --image head; the session's recording cut at its last MIB reset, the fake driver's CHIP STATE), pid nulled: the OLT's one multicast service mc:0x0001 on GEM 4095, no ME 310 (profile and subscriber null: the router's joins unrestricted), the ME 281 range 224.0.0.0-239.255.255.255 — as his r678 report's own tv.json has it. `igmp` is the replay's (`own` 3: the harness's kernel frames on its dummy exc) with `reports` 3 for the joins below. SYNTHETIC on top (the replay feeds OMCI only): the two groups his report listed as \"channels\" on VLAN 3346 — ff02::2 from :: (an MLDv2 report during duplicate address detection) and 239.255.255.250 (SSDP) from two clients, RFC 5737 / documentation addresses for his — each held, NOT a TV channel (link_local / protocol), 0 channels (TASKS #750)."
+ }
+}

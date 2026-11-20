@@ -1,0 +1,13 @@
+# hand_iphost_pm.txt — the exec-diff feed for ME 135, IP host performance monitoring history data (G.988 9.4.2), W986: an
+# OLT-created PM ME on the template's IP host (ME 134 instance 0, in every shipped template), its current and previous interval
+# read, then deleted. Its counters come from /proc/net/snmp and /proc/net/netstat — the harness puts fixtures there
+# (src/omcid/test/fixtures/proc_net/). Until W986 OUR omcid had no counter source wired and answered every read of 135 with
+# "attribute failed"; stock2 answers them. Run: test-omcid-iphost (src/omcid/tool.mk).
+# TCI ACTION CLASS INSTANCE [CONTENT-HEX]   (actions: 4 Create, 6 Delete, 9 Get, 28 Get current data)
+0x7001  4  135 0x0000 0000  # Create: Threshold data 1/2 id 0
+0x7002 28  135 0x0000 3f00  # Get current data, attributes 3-8 (the six counters)
+0x7003  9  135 0x0000 3f00  # Get, attributes 3-8 (the previous interval)
+0x7004  9  135 0x0000 c000  # Get, attributes 1-2 (interval end time, threshold data id)
+0x7005 28  135 0x0000 2000  # Get current data, ICMP errors alone
+0x7006  6  135 0x0000       # Delete
+0x7007  9  135 0x0000 2000  # Get after the delete (unknown instance)

@@ -90,6 +90,10 @@ static char *tpl_uboot_args_part;
 static int buflen = 0;
 int quiet;
 int no_erase;
+/* MA5671A (W736 Q4, user 2026-10-08): the write target was erased whole by -e just before, so the write loop does not erase each block
+ * again (a kept-settings sysupgrade erased every written block twice: ~92 ms each on the spare's S25FL128S). The loop still walks the
+ * blocks — `e` is the offset the jffs2 append is placed at — it only skips the erase command. */
+int pre_erased;
 int mtdsize = 0;
 int erasesize = 0;
 int jffs2_skip_bytes=0;
@@ -330,7 +334,7 @@ mtd_unlock(const char *mtd)
 static int
 mtd_erase(const char *mtd)
 {
-	int fd;
+	int fd, failed = 0;
 	struct erase_info_user mtdEraseInfo;
 
 	if (quiet < 2)
@@ -352,12 +356,16 @@ mtd_erase(const char *mtd)
 				fprintf(stderr, "\nSkipping bad block at 0x%x   ", mtdEraseInfo.start);
 		} else {
 			ioctl(fd, MEMUNLOCK, &mtdEraseInfo);
-			if(ioctl(fd, MEMERASE, &mtdEraseInfo))
+			if(ioctl(fd, MEMERASE, &mtdEraseInfo)) {
 				fprintf(stderr, "Failed to erase block on %s at 0x%x\n", mtd, mtdEraseInfo.start);
+				failed = 1;
+			}
 		}
 	}
 
 	close(fd);
+	if (failed)
+		return -1;
 	return 0;
 
 }
@@ -679,7 +687,7 @@ resume:
 					continue;
 				}
 
-				if (mtd_erase_block(fd, e + part_offset) < 0) {
+				if (!pre_erased && mtd_erase_block(fd, e + part_offset) < 0) {
 					if (next) {
 						if (w < e) {
 							write(fd, buf + offset, e - w);
@@ -1066,7 +1074,9 @@ int main (int argc, char **argv)
 	unlocked = 0;
 	while (erase[i] != NULL) {
 		mtd_unlock(erase[i]);
-		mtd_erase(erase[i]);
+		/* pre_erased only for a write to exactly that partition (no "a:b" list, no offset) whose every block erased */
+		if (mtd_erase(erase[i]) == 0 && strcmp(erase[i], device) == 0 && cmd == CMD_WRITE && part_offset == 0)
+			pre_erased = 1;
 		if (strcmp(erase[i], device) == 0)
 			unlocked = 1;
 		i++;

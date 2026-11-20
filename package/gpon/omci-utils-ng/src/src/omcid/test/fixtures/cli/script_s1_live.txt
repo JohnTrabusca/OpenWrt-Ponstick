@@ -1,0 +1,13 @@
+# The XML dumps and lib_cli's quit, both daemons live (TASKS #375, coverage wave slice S1, 2026-10-15) — no golden file:
+# `mdx` is 178 KB and `cdx` 74 KB, and `quit` ends the daemon. Run from omci-utils-ng/:
+#   python3 src/omcid/test/cli_xdiff.py --ioctl --script src/omcid/test/fixtures/cli/script_s1_live.txt --ours build/mips/omcid_xdiff
+# EXPECTED: `mdx` differs only by stock2's repeated table close (OMCID-FIX(mdx table close), cli_xdiff's mdx rule).
+cdx
+class_dump_xml
+mdx
+meas 11 257 0 1
+mdx
+mib_dump_xml
+cda
+quit -h
+quit

@@ -1,0 +1,7 @@
+# gpon board file: cig — the Nokia G-010S-A (CIG) variant, installed by uci-defaults 98_gpon_board on that board
+# (/lib/functions/gpon_board.sh); a copy that still carries this line is refreshed from the image at every upgrade.
+config 'synce' 'ethernet'
+	option 'synce_mode' '255'	# 0: Dis  1: En; 255 = the default: the G-010S-A image leaves nSyncE_Mode empty, which lan.sh reads as 255
+	option 'sgmii_squelch_enable' '0'
+	# #CLONE-DELTA(7.5.1 option names) TASKS #657 D3: lan_synce_cfg_set's own parameter names (stock2: nSyncE_Mode,
+	# bSyncE_SGMII_Squelch)

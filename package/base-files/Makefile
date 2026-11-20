@@ -9,6 +9,7 @@
 include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/kernel.mk
 include $(INCLUDE_DIR)/version.mk
+PETERPON_LABEL ?= dev
 include $(INCLUDE_DIR)/feeds.mk
 
 PKG_NAME:=base-files
@@ -193,6 +194,11 @@ define Package/base-files/install
 		$(1)/etc/openwrt_release \
 		$(1)/etc/openwrt_version \
 		$(1)/usr/lib/os-release
+	# #CLONE-DELTA(release description) — Peter-Pon (TASKS #742, the user 2026-11-07): the release DESCRIPTION names the firmware — what the stock System card's
+	# Firmware Version, `ubus call system board` and the other-slot inspector show. ID, release, revision, feeds and image file
+	# names stay OpenWrt's (bless.sh exports PETERPON_LABEL; any other build says "dev").
+	$(SED) "s#^DISTRIB_DESCRIPTION='\(.*\)'#DISTRIB_DESCRIPTION='Peter-Pon $(PETERPON_LABEL) (\1)'#" $(1)/etc/openwrt_release
+	$(SED) 's#^PRETTY_NAME="\(.*\)"#PRETTY_NAME="Peter-Pon $(PETERPON_LABEL) (\1)"#' $(1)/usr/lib/os-release
 
 
 	$(SED) "s#%PATH%#$(TARGET_INIT_PATH)#g" \
@@ -258,8 +264,17 @@ endif
 
 ifneq ($(CONFIG_USE_APK),)
 	mkdir -p $(1)/etc/apk/repositories.d
+ifeq ($(CONFIG_TARGET_lantiq_falcon),y)
+	# MA5671A port (user 2026-10-14, DECISIONS D33 / TASKS #609): packages here are arch mips_34kc_16k (16 KiB pages); no
+	# OpenWrt feed carries that arch and this build publishes none, so the image ships NO default feed (no URL to fail on)
+	( echo '# No default package feed: this image runs 16 KiB pages and its packages use the architecture mips_34kc_16k,'; \
+	  echo '# which the OpenWrt feeds do not carry (their mips_24kc packages would crash here).'; \
+	  echo '# Build a package with this image'"'"'s SDK and install it with: apk add --allow-untrusted <file>.apk'; \
+	  echo '# or list a feed of your own in /etc/apk/repositories.d/customfeeds.list' ) > $(1)/etc/apk/repositories.d/distfeeds.list
+else
 	$(call FeedSourcesAppendAPK,$(1)/etc/apk/repositories.d/distfeeds.list)
 	$(VERSION_SED_SCRIPT) $(1)/etc/apk/repositories.d/distfeeds.list
+endif
 
 	rm -f $(1)/etc/uci-defaults/13_fix-group-user
 	rm -f $(1)/sbin/pkg_check

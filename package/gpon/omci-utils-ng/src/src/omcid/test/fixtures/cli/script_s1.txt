@@ -1,0 +1,136 @@
+# The command-pipe golden script 3 (TASKS #375, the whole-binary coverage wave, slice S1, 2026-10-15): the class and
+# attribute record getters, the class dumps, the debug levels, the versions, rms and lib_cli's what / quit usage. Same
+# set-up and regeneration as script_pptp.txt (--golden-out fixtures/cli/stock2_cli_s1.txt). Left out ON PURPOSE (each
+# measured, each an OMCID-FIX(cli uninit outputs) of ours): the error replies where stock2 prints an untouched stack word
+# (`cpg 3`, `meaog 256 17`, `measg 256 17`, `meavg 256 17`, `meapg 256 14`, `meaog 3 1`, `measg 3 1`) and `rms` of a frame
+# shorter than 4 bytes (stock2 reads byte 3 of its unset stack buffer: after an extended rms it SENT `rms 00 01 02` as a
+# 3-byte extended frame, errorcode=0 — measured 2026-10-15; ours: -1); `mdx` / `cdx` (178 / 74 KB: compared live
+# by cli_xdiff, OMCID-FIX(mdx table close)); `help` (its listing names the commands slice S2 registers).
+# ---- usage texts
+cda -h
+cdx -h
+mdx -h
+cg -h
+cpg -h
+dlg -h
+dls -h
+dmlg -h
+dmls -h
+meaog -h
+meapg -h
+measg -h
+meatg -h
+meavg -h
+mecg -h
+meis -h
+vig -h
+omcivg -h
+rms -h
+what -h
+quit -h
+class_get -h
+version_information_get --help
+# ---- argument counts (exactly N, else the usage; cg answers errorcode=-1)
+cpg
+cpg 2 3
+meis
+meaog 256
+meaog 256 1 2
+dmls 1
+dls
+dmlg
+cg
+cg 2 3
+cg 256 x
+cg 0x100
+omcicvg
+# ---- the record getters
+cpg 2
+cpg 256
+cpg 11
+cpg 263
+cpg 7
+cpg 133
+meis 2
+meis 3
+meis 256
+meis 11
+meis 65535
+mecg
+managed_entity_count_get
+meaog 256 1
+meaog 256 2
+meaog 256 13
+meaog 11 1
+meaog 11 12
+meatg 256 1
+meatg 256 4
+meatg 263 1
+meatg 256 13
+meavg 256 1
+meavg 256 13
+meavg 256 14
+meapg 256 1
+meapg 256 3
+meapg 263 4
+measg 256 1
+measg 2 1
+measg 7 1
+# ---- the class dumps
+cg 2
+cg 256
+cg 3
+cg 7
+cg 133
+cg 158
+cg 263
+cg 290
+cda
+# ---- the debug levels
+dlg
+dmlg 0
+dmlg 1
+dmlg 2
+dmlg 9
+dmlg 100
+dmls 8 0
+dmlg 8
+dmls 2 0
+dmlg 2
+dlg
+dmls 9 0
+dmlg 9
+dmls 0 2
+dmlg 0
+dmls 11 1
+dmls 5 5
+dls 7
+dls 2
+dlg
+dls 3
+dmlg 2
+dbg_level_get
+# ---- ie: pm_interval_end by hand (%bu: 300 -> 44)
+ie -h
+ie
+ie 3
+ie 300
+interval_end 0
+# ---- acoff / acon: ME 133's AC-power timers (data shedding 7200 s, restore 0 s on this template)
+acoff -h
+acon -h
+acoff
+acon
+ac_power_on
+# ---- the versions
+omcivg
+omci_current_version_get
+vig
+what
+what x
+# ---- rms: the baseline length rule (40 exactly), an extended frame, the parser
+rms 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+rms 80 01 49 0a 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 28
+rms 80 02 49 0a 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+rms 80 03 49 0b 00 02 00 00 00 04 01 02 03 04
+rms

@@ -1,0 +1,419 @@
+{
+ "tool": "service_map",
+ "v": 1,
+ "pid": 1234,
+ "mib_gen": 1,
+ "compiled_ms": 157548023,
+ "router_point": {
+  "class": 11,
+  "inst": 257,
+  "source": "plan",
+  "held": false,
+  "why": "the OLT's services (3) are on bridge 0x0000, whose port 0x0004 is on this point",
+  "plan": [
+   {
+    "port": 4,
+    "bridge": 0,
+    "class": 11,
+    "inst": 257,
+    "present": true,
+    "services": 3
+   }
+  ]
+ },
+ "lan": {
+  "bridge": 0,
+  "port": 4,
+  "rule": "R1"
+ },
+ "untagged": {
+  "olt_vid": "untagged",
+  "pcp": null,
+  "source": "none",
+  "why": "the OLT's rule for untagged frames reaches no service, and no service VLAN is free to give them"
+ },
+ "service_check": {
+  "answers": 0,
+  "proto": null,
+  "reason": null,
+  "requests": 0,
+  "since_s": null,
+  "state": "off",
+  "vid": null,
+  "watch_on": false
+ },
+ "services": [
+  {
+   "id": "bp:0x0001",
+   "bridge": 0,
+   "ani": {
+    "me47": 1,
+    "port_num": 1,
+    "class": 266,
+    "inst": 1
+   },
+   "gems": [
+    397
+   ],
+   "gem_ports": [
+    {
+     "id": 397,
+     "ctp": 2,
+     "direction": "both",
+     "tcont": {
+      "inst": 32768,
+      "alloc_id": 269
+     },
+     "pbits": [],
+     "queue": {
+      "inst": 32775,
+      "priority": 7,
+      "weight": 0,
+      "policy": "strict"
+     },
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": false,
+   "us": [
+    {
+     "router_vid": 307,
+     "olt_vid": 307,
+     "pcp": null
+    }
+   ],
+   "ds": [
+    {
+     "olt_vid": 307,
+     "router_vid": 307
+    }
+   ],
+   "role": "unicast",
+   "delivered": "yes",
+   "why": "the router point's VLAN operation (ME 78 0x0101): frames pass as sent upstream, frames as received downstream",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": null,
+   "traffic": null,
+   "stored": false,
+   "plan": {
+    "any": false,
+    "olt": [],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": [
+     307
+    ]
+   },
+   "decision": "passed",
+   "reason": null,
+   "purpose": "unknown",
+   "purpose_src": null,
+   "router": {
+    "pcp": null,
+    "vid": 307
+   },
+   "delivery": {
+    "choice": "tagged",
+    "by": "engine",
+    "olt_vid": 307
+   },
+   "ip_host": null
+  },
+  {
+   "id": "bp:0x0002",
+   "bridge": 0,
+   "ani": {
+    "me47": 2,
+    "port_num": 2,
+    "class": 266,
+    "inst": 2
+   },
+   "gems": [
+    909
+   ],
+   "gem_ports": [
+    {
+     "id": 909,
+     "ctp": 3,
+     "direction": "both",
+     "tcont": {
+      "inst": 32769,
+      "alloc_id": 781
+     },
+     "pbits": [],
+     "queue": {
+      "inst": 32783,
+      "priority": 7,
+      "weight": 0,
+      "policy": "strict"
+     },
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": false,
+   "us": [
+    {
+     "router_vid": 3987,
+     "olt_vid": 3987,
+     "pcp": null
+    }
+   ],
+   "ds": [
+    {
+     "olt_vid": 3987,
+     "router_vid": 3987
+    }
+   ],
+   "role": "unicast",
+   "delivered": "yes",
+   "why": "the router point's VLAN operation (ME 78 0x0101): frames pass as sent upstream, frames as received downstream",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": null,
+   "traffic": null,
+   "stored": false,
+   "plan": {
+    "any": false,
+    "olt": [],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": [
+     3987
+    ]
+   },
+   "decision": "passed",
+   "reason": null,
+   "purpose": "unknown",
+   "purpose_src": null,
+   "router": {
+    "pcp": null,
+    "vid": 3987
+   },
+   "delivery": {
+    "choice": "tagged",
+    "by": "engine",
+    "olt_vid": 3987
+   },
+   "ip_host": null
+  },
+  {
+   "id": "bp:0x0003",
+   "bridge": 0,
+   "ani": {
+    "me47": 3,
+    "port_num": 3,
+    "class": 266,
+    "inst": 3
+   },
+   "gems": [
+    1165
+   ],
+   "gem_ports": [
+    {
+     "id": 1165,
+     "ctp": 4,
+     "direction": "both",
+     "tcont": {
+      "inst": 32770,
+      "alloc_id": 1037
+     },
+     "pbits": [],
+     "queue": {
+      "inst": 32791,
+      "priority": 7,
+      "weight": 0,
+      "policy": "strict"
+     },
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": false,
+   "us": [
+    {
+     "router_vid": 3988,
+     "olt_vid": 3988,
+     "pcp": null
+    }
+   ],
+   "ds": [
+    {
+     "olt_vid": 3988,
+     "router_vid": 3988
+    }
+   ],
+   "role": "unicast",
+   "delivered": "yes",
+   "why": "the router point's VLAN operation (ME 78 0x0101): frames pass as sent upstream, frames as received downstream",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": null,
+   "traffic": null,
+   "stored": false,
+   "plan": {
+    "any": false,
+    "olt": [],
+    "point": {
+     "class": 11,
+     "inst": 257,
+     "present": true
+    },
+    "vids": [
+     3988
+    ]
+   },
+   "decision": "passed",
+   "reason": null,
+   "purpose": "unknown",
+   "purpose_src": null,
+   "router": {
+    "pcp": null,
+    "vid": 3988
+   },
+   "delivery": {
+    "choice": "tagged",
+    "by": "engine",
+    "olt_vid": 3988
+   },
+   "ip_host": null
+  },
+  {
+   "id": "mc:0x0001",
+   "bridge": null,
+   "ani": {
+    "me47": null,
+    "port_num": null,
+    "class": 281,
+    "inst": 1
+   },
+   "gems": [
+    4095
+   ],
+   "gem_ports": [
+    {
+     "id": 4095,
+     "ctp": 1,
+     "direction": "down",
+     "tcont": null,
+     "pbits": [],
+     "queue": null,
+     "rate_up": null,
+     "rate_down": null
+    }
+   ],
+   "mc": true,
+   "us": [],
+   "ds": [
+    {
+     "olt_vid": "any",
+     "router_vid": null
+    }
+   ],
+   "role": "multicast",
+   "delivered": "unknown",
+   "why": "the multicast GEM port is on no bridge (no bridge port of TP type 6)",
+   "rules": [],
+   "absent_uni": false,
+   "igmp": {
+    "subscriber": null,
+    "profile": null,
+    "version": null,
+    "us_ctrl": null,
+    "ds_ctrl": null,
+    "groups": 0
+   },
+   "traffic": {
+    "state": "unknown",
+    "reason": "no_bridge_port",
+    "forwarded": null,
+    "arrived": null,
+    "sent": null,
+    "since_s": null,
+    "checked_s": null,
+    "channels": null
+   },
+   "stored": false,
+   "plan": {
+    "any": false,
+    "olt": [],
+    "point": null,
+    "vids": []
+   },
+   "decision": "not_delivered",
+   "reason": "no_bridge",
+   "purpose": "tv",
+   "purpose_src": "multicast",
+   "router": null,
+   "delivery": {
+    "choice": null,
+    "by": "engine",
+    "olt_vid": null
+   },
+   "ip_host": null
+  }
+ ],
+ "tconts": [],
+ "local": {
+  "untag": null,
+  "tvlan": [
+   {
+    "router_vid": 307,
+    "router_pcp": null,
+    "olt_vid": 307,
+    "olt_pcp": null,
+    "placed": false,
+    "why": "not in force: the VLAN handling of the router's port (LAN 0) is already taken by ME 78 0x0101 of the OLT's",
+    "reason": "lan_slot_held",
+    "carried": null
+   },
+   {
+    "router_vid": 3987,
+    "router_pcp": null,
+    "olt_vid": 3987,
+    "olt_pcp": null,
+    "placed": false,
+    "why": "not in force: the VLAN handling of the router's port (LAN 0) is already taken by ME 78 0x0101 of the OLT's",
+    "reason": "lan_slot_held",
+    "carried": null
+   },
+   {
+    "router_vid": 3988,
+    "router_pcp": null,
+    "olt_vid": 3988,
+    "olt_pcp": null,
+    "placed": false,
+    "why": "not in force: the VLAN handling of the router's port (LAN 0) is already taken by ME 78 0x0101 of the OLT's",
+    "reason": "lan_slot_held",
+    "carried": null
+   }
+  ], "mcast": null,
+  "mgmt_vid": null,
+  "mgmt_delivered": null,
+  "mgmt_placed": null,
+  "mgmt_why": null,
+  "mgmt_reason": null,
+  "refused": []
+ },
+ "overlay": [],
+ "conflicts": [
+  {
+   "rule": "R7",
+   "text": "uvlan / tvlan not placed: LAN 0's VLAN operation slot is held by ME 78 0x0101"
+  }
+ ],
+ "unknown": [],
+ "_source": {
+  "what": "TASKS #672 (W998): the Service Map omcid's placement compile WROTE for Micallan's stable Huawei line (r660, 2026-10-28): no ME 171 by the OLT, ME 78 0x0101 at the router point — W998 G11 (a)+(b) decodes it (three VLANs 307 / 3987 / 3988 passed as sent, each delivered) and the multicast GEM port on no bridge (G1, unknown) — /var/run/omci-ng/service_map.json of the corpus gate's run of session 2026-10-28_r660_micallan_stable on f42d7fa6 (corpus_gate.py run, corpus_run.py, the session's recording cut at its last MIB reset). Regenerate it the same way when the compile's output changes. W1089 (TASKS #696): router_point's source / held / why / plan[] from the corpus gate's run of this session on 756ed71d (the rest as before). W1123 (TASKS #717): every service's delivery {choice, by, olt_vid} and ip_host from the corpus gate's run of this session on the W1123 build (the rest as before). TASKS #727 (W1136): services[].traffic added by hand with the value omcid's compile writes before the tick's first bridge-port read (a multicast service on a bridge port: unknown / not_read, its counts null, channels 0 — the corpus run's multicast core holds no group; an mc: service: unknown / no_bridge_port; null otherwise); the rest as before. W1180 (TASKS #754): each multicast service's `traffic.sent` (null: a bridge-port count has no upstream side) added as W1180's omcid writes it — `traffic` is run-time (corpus_run.py SERVICE_VOLATILE), so no re-run moves anything else.",
+  "personal_data": "none: ME / port / VID / GEM ids only (D12 'keep structure')"
+ },
+ "updated_s": 157548
+}

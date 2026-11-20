@@ -1,0 +1,4647 @@
+{
+ "model": {
+  "built_s": 226,
+  "cache_key": "f5a42b39b6fb46c30257e4aa89c6058d:27",
+  "cached": false,
+  "complete": true,
+  "ds_collisions": [],
+  "errors": [],
+  "me_count": 151,
+  "mib_sync": 27,
+  "notes": [
+   "multicast GEM port 4095 has no multicast operations profile (ME 309) on its UNI port"
+  ],
+  "olt": {
+   "equipment_id": null,
+   "raw": {
+    "equipment_id": "20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20",
+    "vendor_id": "20 20 20 20",
+    "version": "20 20 20 20 20 20 20 20 20 20 20 20 20 20"
+   },
+   "vendor_id": null,
+   "vendor_name": null,
+   "version": null
+  },
+  "onu": {
+   "equipment_id": "SPGMAC",
+   "omcc": 160,
+   "sw": [
+    {
+     "active": true,
+     "committed": true,
+     "inst": 0,
+     "valid": true,
+     "version": "6BA1896SPE2C05"
+    },
+    {
+     "active": false,
+     "committed": false,
+     "inst": 1,
+     "valid": true,
+     "version": "V8R017C00S202B"
+    }
+   ],
+   "vendor_id": "SPGA",
+   "version": "CC4.A"
+  },
+  "pipe_calls": 116,
+  "pipe_rounds": 2,
+  "qos": {
+   "bridge_ports": [],
+   "ds_queues": [
+    {
+     "detail": false,
+     "direction": "down",
+     "me": 128,
+     "prio": 0,
+     "related_port": "01010000",
+     "tcont": null,
+     "uni": {
+      "class": 11,
+      "inst": 257
+     }
+    },
+    {
+     "detail": false,
+     "direction": "down",
+     "me": 129,
+     "prio": 1,
+     "related_port": "01010001",
+     "tcont": null,
+     "uni": {
+      "class": 11,
+      "inst": 257
+     }
+    },
+    {
+     "detail": false,
+     "direction": "down",
+     "me": 130,
+     "prio": 2,
+     "related_port": "01010002",
+     "tcont": null,
+     "uni": {
+      "class": 11,
+      "inst": 257
+     }
+    },
+    {
+     "detail": false,
+     "direction": "down",
+     "me": 131,
+     "prio": 3,
+     "related_port": "01010003",
+     "tcont": null,
+     "uni": {
+      "class": 11,
+      "inst": 257
+     }
+    },
+    {
+     "detail": false,
+     "direction": "down",
+     "me": 132,
+     "prio": 4,
+     "related_port": "01010004",
+     "tcont": null,
+     "uni": {
+      "class": 11,
+      "inst": 257
+     }
+    },
+    {
+     "detail": false,
+     "direction": "down",
+     "me": 133,
+     "prio": 5,
+     "related_port": "01010005",
+     "tcont": null,
+     "uni": {
+      "class": 11,
+      "inst": 257
+     }
+    },
+    {
+     "detail": false,
+     "direction": "down",
+     "me": 134,
+     "prio": 6,
+     "related_port": "01010006",
+     "tcont": null,
+     "uni": {
+      "class": 11,
+      "inst": 257
+     }
+    },
+    {
+     "detail": false,
+     "direction": "down",
+     "me": 135,
+     "prio": 7,
+     "related_port": "01010007",
+     "tcont": null,
+     "uni": {
+      "class": 11,
+      "inst": 257
+     }
+    }
+   ],
+   "gem_block_bytes": 48,
+   "gem_ports": [
+    {
+     "alloc_id": 308,
+     "direction": "both",
+     "ds_queue": null,
+     "iw": [
+      {
+       "class": 266,
+       "inst": 1
+      }
+     ],
+     "me": 1,
+     "pbits": [
+      {
+       "mapper": 1,
+       "pbits": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+       ]
+      }
+     ],
+     "port_id": 540,
+     "raw": {
+      "ds_queue": "0000",
+      "tcont": "8001",
+      "td_dn": "0000",
+      "td_up": "0000",
+      "us_tm": "800e"
+     },
+     "services": [
+      "gem-540"
+     ],
+     "tcont": 32769,
+     "td_dn": null,
+     "td_up": null,
+     "us_queue_prio": 6,
+     "us_tm": {
+      "class": 277,
+      "inst": 32782
+     }
+    },
+    {
+     "alloc_id": null,
+     "direction": "down",
+     "ds_queue": null,
+     "iw": [
+      {
+       "class": 281,
+       "inst": 31
+      }
+     ],
+     "me": 31,
+     "pbits": [],
+     "port_id": 4095,
+     "raw": {
+      "ds_queue": "0000",
+      "tcont": "0000",
+      "td_dn": "0000",
+      "td_up": "0000",
+      "us_tm": "0000"
+     },
+     "services": [
+      "mc-4095"
+     ],
+     "tcont": null,
+     "td_dn": null,
+     "td_up": null,
+     "us_tm": null
+    },
+    {
+     "alloc_id": null,
+     "direction": "down",
+     "ds_queue": null,
+     "iw": [
+      {
+       "class": 266,
+       "inst": 32
+      }
+     ],
+     "me": 32,
+     "pbits": [],
+     "port_id": 4094,
+     "raw": {
+      "ds_queue": "0000",
+      "tcont": "0000",
+      "td_dn": "0000",
+      "td_up": "0000",
+      "us_tm": "0000"
+     },
+     "services": [
+      "gem-4094"
+     ],
+     "tcont": null,
+     "td_dn": null,
+     "td_up": null,
+     "us_tm": null
+    }
+   ],
+   "mappers": [
+    {
+     "default_pbit": 0,
+     "me": 1,
+     "pbits": [
+      {
+       "ctp": 1,
+       "gem_port": 540,
+       "iw": 1,
+       "pbit": 0,
+       "resolved": true
+      },
+      {
+       "ctp": 1,
+       "gem_port": 540,
+       "iw": 1,
+       "pbit": 1,
+       "resolved": true
+      },
+      {
+       "ctp": 1,
+       "gem_port": 540,
+       "iw": 1,
+       "pbit": 2,
+       "resolved": true
+      },
+      {
+       "ctp": 1,
+       "gem_port": 540,
+       "iw": 1,
+       "pbit": 3,
+       "resolved": true
+      },
+      {
+       "ctp": 1,
+       "gem_port": 540,
+       "iw": 1,
+       "pbit": 4,
+       "resolved": true
+      },
+      {
+       "ctp": 1,
+       "gem_port": 540,
+       "iw": 1,
+       "pbit": 5,
+       "resolved": true
+      },
+      {
+       "ctp": 1,
+       "gem_port": 540,
+       "iw": 1,
+       "pbit": 6,
+       "resolved": true
+      },
+      {
+       "ctp": 1,
+       "gem_port": 540,
+       "iw": 1,
+       "pbit": 7,
+       "resolved": true
+      }
+     ],
+     "tp_type": 0,
+     "unmarked": 1
+    }
+   ],
+   "other_queues": [],
+   "other_schedulers": [
+    {
+     "me": 65346,
+     "parent": 65347,
+     "policy": 1,
+     "policy_name": "strict_priority",
+     "prio_weight": 0,
+     "queues": [],
+     "raw": {
+      "parent": "ff43",
+      "tcont": "0000"
+     },
+     "root_tcont": null,
+     "tcont": null
+    },
+    {
+     "me": 65347,
+     "parent": null,
+     "policy": 1,
+     "policy_name": "strict_priority",
+     "prio_weight": 0,
+     "queues": [],
+     "raw": {
+      "parent": "0000",
+      "tcont": "0000"
+     },
+     "root_tcont": null,
+     "tcont": null
+    }
+   ],
+   "tconts": [
+    {
+     "alloc_id": null,
+     "assigned": false,
+     "gem_ports": [],
+     "me": 32768,
+     "policy": 2,
+     "policy_name": "wrr",
+     "queues": [
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32768,
+       "prio": 0,
+       "related_port": "80000000",
+       "tcont": 32768,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32769,
+       "prio": 1,
+       "related_port": "80000001",
+       "tcont": 32768,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32770,
+       "prio": 2,
+       "related_port": "80000002",
+       "tcont": 32768,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32771,
+       "prio": 3,
+       "related_port": "80000003",
+       "tcont": 32768,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32772,
+       "prio": 4,
+       "related_port": "80000004",
+       "tcont": 32768,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32773,
+       "prio": 5,
+       "related_port": "80000005",
+       "tcont": 32768,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32774,
+       "prio": 6,
+       "related_port": "80000006",
+       "tcont": 32768,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32775,
+       "prio": 7,
+       "related_port": "80000007",
+       "tcont": 32768,
+       "uni": null
+      }
+     ],
+     "schedulers": [
+      {
+       "me": 65280,
+       "parent": null,
+       "policy": 2,
+       "policy_name": "wrr",
+       "prio_weight": 0,
+       "queues": [],
+       "raw": {
+        "parent": "0000",
+        "tcont": "8000"
+       },
+       "root_tcont": 32768,
+       "tcont": 32768
+      }
+     ]
+    },
+    {
+     "alloc_id": 308,
+     "assigned": true,
+     "gem_ports": [
+      1
+     ],
+     "me": 32769,
+     "policy": 2,
+     "policy_name": "wrr",
+     "queues": [
+      {
+       "alloc_size": 13653,
+       "detail": true,
+       "direction": "up",
+       "drop_marking": 1,
+       "drop_marking_name": "internal",
+       "drop_max_p": [
+        0,
+        0
+       ],
+       "drop_thr": [
+        13654,
+        13654,
+        13654,
+        13654
+       ],
+       "drop_w_q": 15,
+       "gem_ports": [],
+       "max_size": 13653,
+       "me": 32776,
+       "policy": "wrr",
+       "prio": 0,
+       "related_port": "80010000",
+       "scheduler": 65281,
+       "shared_buffer": true,
+       "tcont": 32769,
+       "uni": null,
+       "weight": 1
+      },
+      {
+       "alloc_size": 13653,
+       "detail": true,
+       "direction": "up",
+       "drop_marking": 1,
+       "drop_marking_name": "internal",
+       "drop_max_p": [
+        0,
+        0
+       ],
+       "drop_thr": [
+        13654,
+        13654,
+        13654,
+        13654
+       ],
+       "drop_w_q": 15,
+       "gem_ports": [],
+       "max_size": 13653,
+       "me": 32777,
+       "policy": "wrr",
+       "prio": 1,
+       "related_port": "80010001",
+       "scheduler": 65281,
+       "shared_buffer": true,
+       "tcont": 32769,
+       "uni": null,
+       "weight": 1
+      },
+      {
+       "alloc_size": 13653,
+       "detail": true,
+       "direction": "up",
+       "drop_marking": 1,
+       "drop_marking_name": "internal",
+       "drop_max_p": [
+        0,
+        0
+       ],
+       "drop_thr": [
+        13654,
+        13654,
+        13654,
+        13654
+       ],
+       "drop_w_q": 15,
+       "gem_ports": [],
+       "max_size": 13653,
+       "me": 32778,
+       "policy": "wrr",
+       "prio": 2,
+       "related_port": "80010002",
+       "scheduler": 65281,
+       "shared_buffer": true,
+       "tcont": 32769,
+       "uni": null,
+       "weight": 1
+      },
+      {
+       "alloc_size": 13653,
+       "detail": true,
+       "direction": "up",
+       "drop_marking": 1,
+       "drop_marking_name": "internal",
+       "drop_max_p": [
+        0,
+        0
+       ],
+       "drop_thr": [
+        13654,
+        13654,
+        13654,
+        13654
+       ],
+       "drop_w_q": 15,
+       "gem_ports": [],
+       "max_size": 13653,
+       "me": 32779,
+       "policy": "wrr",
+       "prio": 3,
+       "related_port": "80010003",
+       "scheduler": 65281,
+       "shared_buffer": true,
+       "tcont": 32769,
+       "uni": null,
+       "weight": 1
+      },
+      {
+       "alloc_size": 13653,
+       "detail": true,
+       "direction": "up",
+       "drop_marking": 1,
+       "drop_marking_name": "internal",
+       "drop_max_p": [
+        0,
+        0
+       ],
+       "drop_thr": [
+        13654,
+        13654,
+        13654,
+        13654
+       ],
+       "drop_w_q": 15,
+       "gem_ports": [],
+       "max_size": 13653,
+       "me": 32780,
+       "policy": "wrr",
+       "prio": 4,
+       "related_port": "80010004",
+       "scheduler": 65281,
+       "shared_buffer": true,
+       "tcont": 32769,
+       "uni": null,
+       "weight": 1
+      },
+      {
+       "alloc_size": 13653,
+       "detail": true,
+       "direction": "up",
+       "drop_marking": 1,
+       "drop_marking_name": "internal",
+       "drop_max_p": [
+        0,
+        0
+       ],
+       "drop_thr": [
+        13654,
+        13654,
+        13654,
+        13654
+       ],
+       "drop_w_q": 15,
+       "gem_ports": [],
+       "max_size": 13653,
+       "me": 32781,
+       "policy": "wrr",
+       "prio": 5,
+       "related_port": "80010005",
+       "scheduler": 65281,
+       "shared_buffer": true,
+       "tcont": 32769,
+       "uni": null,
+       "weight": 1
+      },
+      {
+       "alloc_size": 13653,
+       "detail": true,
+       "direction": "up",
+       "drop_marking": 1,
+       "drop_marking_name": "internal",
+       "drop_max_p": [
+        0,
+        0
+       ],
+       "drop_thr": [
+        13654,
+        13654,
+        13654,
+        13654
+       ],
+       "drop_w_q": 15,
+       "gem_ports": [
+        1
+       ],
+       "max_size": 13653,
+       "me": 32782,
+       "policy": "wrr",
+       "prio": 6,
+       "related_port": "80010006",
+       "scheduler": 65281,
+       "shared_buffer": true,
+       "tcont": 32769,
+       "uni": null,
+       "weight": 1
+      },
+      {
+       "alloc_size": 13653,
+       "detail": true,
+       "direction": "up",
+       "drop_marking": 1,
+       "drop_marking_name": "internal",
+       "drop_max_p": [
+        0,
+        0
+       ],
+       "drop_thr": [
+        13654,
+        13654,
+        13654,
+        13654
+       ],
+       "drop_w_q": 15,
+       "gem_ports": [],
+       "max_size": 13653,
+       "me": 32783,
+       "policy": "wrr",
+       "prio": 7,
+       "related_port": "80010007",
+       "scheduler": 65281,
+       "shared_buffer": true,
+       "tcont": 32769,
+       "uni": null,
+       "weight": 1
+      }
+     ],
+     "schedulers": [
+      {
+       "me": 65281,
+       "parent": null,
+       "policy": 2,
+       "policy_name": "wrr",
+       "prio_weight": 0,
+       "queues": [
+        32776,
+        32777,
+        32778,
+        32779,
+        32780,
+        32781,
+        32782,
+        32783
+       ],
+       "raw": {
+        "parent": "0000",
+        "tcont": "8001"
+       },
+       "root_tcont": 32769,
+       "tcont": 32769
+      }
+     ]
+    },
+    {
+     "alloc_id": null,
+     "assigned": false,
+     "gem_ports": [],
+     "me": 32770,
+     "policy": 2,
+     "policy_name": "wrr",
+     "queues": [
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32784,
+       "prio": 0,
+       "related_port": "80020000",
+       "tcont": 32770,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32785,
+       "prio": 1,
+       "related_port": "80020001",
+       "tcont": 32770,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32786,
+       "prio": 2,
+       "related_port": "80020002",
+       "tcont": 32770,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32787,
+       "prio": 3,
+       "related_port": "80020003",
+       "tcont": 32770,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32788,
+       "prio": 4,
+       "related_port": "80020004",
+       "tcont": 32770,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32789,
+       "prio": 5,
+       "related_port": "80020005",
+       "tcont": 32770,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32790,
+       "prio": 6,
+       "related_port": "80020006",
+       "tcont": 32770,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32791,
+       "prio": 7,
+       "related_port": "80020007",
+       "tcont": 32770,
+       "uni": null
+      }
+     ],
+     "schedulers": [
+      {
+       "me": 65282,
+       "parent": null,
+       "policy": 2,
+       "policy_name": "wrr",
+       "prio_weight": 0,
+       "queues": [],
+       "raw": {
+        "parent": "0000",
+        "tcont": "8002"
+       },
+       "root_tcont": 32770,
+       "tcont": 32770
+      }
+     ]
+    },
+    {
+     "alloc_id": null,
+     "assigned": false,
+     "gem_ports": [],
+     "me": 32771,
+     "policy": 2,
+     "policy_name": "wrr",
+     "queues": [
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32792,
+       "prio": 0,
+       "related_port": "80030000",
+       "tcont": 32771,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32793,
+       "prio": 1,
+       "related_port": "80030001",
+       "tcont": 32771,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32794,
+       "prio": 2,
+       "related_port": "80030002",
+       "tcont": 32771,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32795,
+       "prio": 3,
+       "related_port": "80030003",
+       "tcont": 32771,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32796,
+       "prio": 4,
+       "related_port": "80030004",
+       "tcont": 32771,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32797,
+       "prio": 5,
+       "related_port": "80030005",
+       "tcont": 32771,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32798,
+       "prio": 6,
+       "related_port": "80030006",
+       "tcont": 32771,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32799,
+       "prio": 7,
+       "related_port": "80030007",
+       "tcont": 32771,
+       "uni": null
+      }
+     ],
+     "schedulers": [
+      {
+       "me": 65283,
+       "parent": null,
+       "policy": 2,
+       "policy_name": "wrr",
+       "prio_weight": 0,
+       "queues": [],
+       "raw": {
+        "parent": "0000",
+        "tcont": "8003"
+       },
+       "root_tcont": 32771,
+       "tcont": 32771
+      }
+     ]
+    },
+    {
+     "alloc_id": null,
+     "assigned": false,
+     "gem_ports": [],
+     "me": 32772,
+     "policy": 2,
+     "policy_name": "wrr",
+     "queues": [
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32800,
+       "prio": 0,
+       "related_port": "80040000",
+       "tcont": 32772,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32801,
+       "prio": 1,
+       "related_port": "80040001",
+       "tcont": 32772,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32802,
+       "prio": 2,
+       "related_port": "80040002",
+       "tcont": 32772,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32803,
+       "prio": 3,
+       "related_port": "80040003",
+       "tcont": 32772,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32804,
+       "prio": 4,
+       "related_port": "80040004",
+       "tcont": 32772,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32805,
+       "prio": 5,
+       "related_port": "80040005",
+       "tcont": 32772,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32806,
+       "prio": 6,
+       "related_port": "80040006",
+       "tcont": 32772,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32807,
+       "prio": 7,
+       "related_port": "80040007",
+       "tcont": 32772,
+       "uni": null
+      }
+     ],
+     "schedulers": [
+      {
+       "me": 65284,
+       "parent": null,
+       "policy": 2,
+       "policy_name": "wrr",
+       "prio_weight": 0,
+       "queues": [],
+       "raw": {
+        "parent": "0000",
+        "tcont": "8004"
+       },
+       "root_tcont": 32772,
+       "tcont": 32772
+      }
+     ]
+    },
+    {
+     "alloc_id": null,
+     "assigned": false,
+     "gem_ports": [],
+     "me": 32773,
+     "policy": 2,
+     "policy_name": "wrr",
+     "queues": [
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32808,
+       "prio": 0,
+       "related_port": "80050000",
+       "tcont": 32773,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32809,
+       "prio": 1,
+       "related_port": "80050001",
+       "tcont": 32773,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32810,
+       "prio": 2,
+       "related_port": "80050002",
+       "tcont": 32773,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32811,
+       "prio": 3,
+       "related_port": "80050003",
+       "tcont": 32773,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32812,
+       "prio": 4,
+       "related_port": "80050004",
+       "tcont": 32773,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32813,
+       "prio": 5,
+       "related_port": "80050005",
+       "tcont": 32773,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32814,
+       "prio": 6,
+       "related_port": "80050006",
+       "tcont": 32773,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32815,
+       "prio": 7,
+       "related_port": "80050007",
+       "tcont": 32773,
+       "uni": null
+      }
+     ],
+     "schedulers": [
+      {
+       "me": 65285,
+       "parent": null,
+       "policy": 2,
+       "policy_name": "wrr",
+       "prio_weight": 0,
+       "queues": [],
+       "raw": {
+        "parent": "0000",
+        "tcont": "8005"
+       },
+       "root_tcont": 32773,
+       "tcont": 32773
+      }
+     ]
+    },
+    {
+     "alloc_id": null,
+     "assigned": false,
+     "gem_ports": [],
+     "me": 32774,
+     "policy": 2,
+     "policy_name": "wrr",
+     "queues": [
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32816,
+       "prio": 0,
+       "related_port": "80060000",
+       "tcont": 32774,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32817,
+       "prio": 1,
+       "related_port": "80060001",
+       "tcont": 32774,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32818,
+       "prio": 2,
+       "related_port": "80060002",
+       "tcont": 32774,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32819,
+       "prio": 3,
+       "related_port": "80060003",
+       "tcont": 32774,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32820,
+       "prio": 4,
+       "related_port": "80060004",
+       "tcont": 32774,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32821,
+       "prio": 5,
+       "related_port": "80060005",
+       "tcont": 32774,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32822,
+       "prio": 6,
+       "related_port": "80060006",
+       "tcont": 32774,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32823,
+       "prio": 7,
+       "related_port": "80060007",
+       "tcont": 32774,
+       "uni": null
+      }
+     ],
+     "schedulers": [
+      {
+       "me": 65286,
+       "parent": null,
+       "policy": 2,
+       "policy_name": "wrr",
+       "prio_weight": 0,
+       "queues": [],
+       "raw": {
+        "parent": "0000",
+        "tcont": "8006"
+       },
+       "root_tcont": 32774,
+       "tcont": 32774
+      }
+     ]
+    },
+    {
+     "alloc_id": null,
+     "assigned": false,
+     "gem_ports": [],
+     "me": 32775,
+     "policy": 2,
+     "policy_name": "wrr",
+     "queues": [
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32824,
+       "prio": 0,
+       "related_port": "80070000",
+       "tcont": 32775,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32825,
+       "prio": 1,
+       "related_port": "80070001",
+       "tcont": 32775,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32826,
+       "prio": 2,
+       "related_port": "80070002",
+       "tcont": 32775,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32827,
+       "prio": 3,
+       "related_port": "80070003",
+       "tcont": 32775,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32828,
+       "prio": 4,
+       "related_port": "80070004",
+       "tcont": 32775,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32829,
+       "prio": 5,
+       "related_port": "80070005",
+       "tcont": 32775,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32830,
+       "prio": 6,
+       "related_port": "80070006",
+       "tcont": 32775,
+       "uni": null
+      },
+      {
+       "detail": false,
+       "direction": "up",
+       "me": 32831,
+       "prio": 7,
+       "related_port": "80070007",
+       "tcont": 32775,
+       "uni": null
+      }
+     ],
+     "schedulers": [
+      {
+       "me": 65287,
+       "parent": null,
+       "policy": 2,
+       "policy_name": "wrr",
+       "prio_weight": 0,
+       "queues": [],
+       "raw": {
+        "parent": "0000",
+        "tcont": "8007"
+       },
+       "root_tcont": 32775,
+       "tcont": 32775
+      }
+     ]
+    }
+   ],
+   "tm_option": 2,
+   "tm_option_name": "priority_and_rate",
+   "traffic_descriptors": [],
+   "units": {
+    "cbs": "bytes",
+    "cir": "bytes/s",
+    "pbs": "bytes",
+    "pir": "bytes/s",
+    "queue_size": "GEM blocks"
+   },
+   "unresolved": []
+  },
+  "services": [
+   {
+    "bridge": 1,
+    "direction": "both",
+    "gem_port": 540,
+    "id": "gem-540",
+    "iw": {
+     "class": 266,
+     "ctp": 1,
+     "inst": 1,
+     "option": 5,
+     "option_name": "mapper"
+    },
+    "kind": "unicast",
+    "mapper": 1,
+    "mapper_info": {
+     "default_pbit": 0,
+     "me": 1,
+     "pbit_gem": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "raw": "0001 0001 0001 0001 0001 0001 0001 0001",
+     "tp_type": 0,
+     "unmarked": 1
+    },
+    "pbits": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "ports": {
+     "ani": 6145,
+     "uni": 22785
+    },
+    "reachable": true,
+    "tcont": 32769,
+    "tcont_alloc": 308,
+    "text": "GEM port 540 (alloc-ID 308): your router sends untagged traffic",
+    "uni": 257,
+    "uni_class": 329,
+    "uni_exists": true,
+    "us_queue": {
+     "inst": 32782,
+     "prio": 6,
+     "tcont": 32769
+    },
+    "vlan": {
+     "ani_rules": [],
+     "candidates": [
+      {
+       "bridge_form": {
+        "prio": 0,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 0,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        0
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": null,
+        "tags": 0,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 f8 00 00 00 00 0f 80 00 00 00 3e bc"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 0,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 0,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        0
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 0,
+        "tags": 1,
+        "vid": 2007
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 1,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 1,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        1
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 1,
+        "tags": 1,
+        "vid": 2007
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 2,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 2,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        2
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 2,
+        "tags": 1,
+        "vid": 2007
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 3,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 3,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        3
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 3,
+        "tags": 1,
+        "vid": 2007
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 4,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 4,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        4
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 4,
+        "tags": 1,
+        "vid": 2007
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 5,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 5,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        5
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 5,
+        "tags": 1,
+        "vid": 2007
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 6,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 6,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        6
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 6,
+        "tags": 1,
+        "vid": 2007
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 7,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 7,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "pbits": [
+        7
+       ],
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 7,
+        "tags": 1,
+        "vid": 2007
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 0,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": null,
+       "passes": false,
+       "reason": "ani_port_filter",
+       "sends": {
+        "ethertype": null,
+        "prio": 0,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 1,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": null,
+       "passes": false,
+       "reason": "ani_port_filter",
+       "sends": {
+        "ethertype": null,
+        "prio": 1,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 2,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": null,
+       "passes": false,
+       "reason": "ani_port_filter",
+       "sends": {
+        "ethertype": null,
+        "prio": 2,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 3,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": null,
+       "passes": false,
+       "reason": "ani_port_filter",
+       "sends": {
+        "ethertype": null,
+        "prio": 3,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 4,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": null,
+       "passes": false,
+       "reason": "ani_port_filter",
+       "sends": {
+        "ethertype": null,
+        "prio": 4,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 5,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": null,
+       "passes": false,
+       "reason": "ani_port_filter",
+       "sends": {
+        "ethertype": null,
+        "prio": 5,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 6,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": null,
+       "passes": false,
+       "reason": "ani_port_filter",
+       "sends": {
+        "ethertype": null,
+        "prio": 6,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 7,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": null,
+       "passes": false,
+       "reason": "ani_port_filter",
+       "sends": {
+        "ethertype": null,
+        "prio": 7,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      }
+     ],
+     "downstream_gives": {
+      "tagged": false,
+      "text": "your router receives untagged traffic",
+      "vid": null
+     },
+     "ext_vlan": [
+      {
+       "assoc_ptr": 257,
+       "assoc_type": 10,
+       "ds_mode": 0,
+       "input_tpid": 33024,
+       "me": 22785,
+       "output_tpid": 33024,
+       "raw": {
+        "assoc": "0a",
+        "ptr": "0101"
+       },
+       "side": "uni"
+      }
+     ],
+     "filter": {
+      "both_directions": true,
+      "fwd_op": 16,
+      "investigate": "vid",
+      "me": 6145,
+      "raw": {
+       "entries": "01",
+       "fwd_op": "10",
+       "list": "07 d7 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      "side": "ani",
+      "tagged": "positive",
+      "tcis": [
+       2007
+      ],
+      "text": "only VLAN 2007 passes; untagged frames are dropped",
+      "untagged": "drop",
+      "vids": [
+       2007
+      ]
+     },
+     "filters": [
+      {
+       "both_directions": true,
+       "fwd_op": 16,
+       "investigate": "vid",
+       "known": true,
+       "me": 6145,
+       "raw": {
+        "entries": "01",
+        "fwd_op": "10",
+        "list": "07 d7 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+       },
+       "side": "ani",
+       "tagged": "positive",
+       "tcis": [
+        2007
+       ],
+       "text": "only VLAN 2007 passes; untagged frames are dropped",
+       "untagged": "drop",
+       "vids": [
+        2007
+       ]
+      }
+     ],
+     "rules": [
+      {
+       "catch_all": false,
+       "default": false,
+       "default_key": "untagged",
+       "fields": {
+        "filter": {
+         "ethertype": 0,
+         "inner": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 4096
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 4096
+         }
+        },
+        "treatment": {
+         "inner": {
+          "prio": 0,
+          "tpid_de": 4,
+          "vid": 2007
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 4096
+         },
+         "remove": 0
+        }
+       },
+       "from": {
+        "ethertype": null,
+        "prio": null,
+        "tags": 0,
+        "vid": null
+       },
+       "raw": "f8 00 00 00 f8 00 00 00 00 0f 80 00 00 00 3e bc",
+       "text": "untagged frames from your router get VLAN 2007, priority 0",
+       "to": {
+        "added": 1,
+        "discard": false,
+        "prio": 0,
+        "removed": 0,
+        "tags": 1,
+        "vid": 2007
+       }
+      },
+      {
+       "catch_all": true,
+       "default": true,
+       "default_key": "single",
+       "fields": {
+        "filter": {
+         "ethertype": 0,
+         "inner": {
+          "prio": 14,
+          "tpid_de": 0,
+          "vid": 4096
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 4096
+         }
+        },
+        "treatment": {
+         "inner": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 0
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 0
+         },
+         "remove": 0
+        }
+       },
+       "from": {
+        "ethertype": null,
+        "prio": null,
+        "tags": 1,
+        "vid": null
+       },
+       "raw": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00",
+       "text": "default: tagged frames (any VLAN) from your router pass unchanged",
+       "to": {
+        "added": 0,
+        "discard": false,
+        "prio": null,
+        "removed": 0,
+        "tags": 1,
+        "vid": null,
+        "vid_copy": "inner"
+       }
+      },
+      {
+       "catch_all": true,
+       "default": true,
+       "default_key": "double",
+       "fields": {
+        "filter": {
+         "ethertype": 0,
+         "inner": {
+          "prio": 14,
+          "tpid_de": 0,
+          "vid": 4096
+         },
+         "outer": {
+          "prio": 14,
+          "tpid_de": 0,
+          "vid": 4096
+         }
+        },
+        "treatment": {
+         "inner": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 0
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 0
+         },
+         "remove": 0
+        }
+       },
+       "from": {
+        "ethertype": null,
+        "inner_prio": null,
+        "inner_vid": null,
+        "prio": null,
+        "tags": 2,
+        "vid": null
+       },
+       "raw": "e8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00",
+       "text": "default: double-tagged frames (outer any VLAN, inner any VLAN) from your router pass unchanged",
+       "to": {
+        "added": 0,
+        "discard": false,
+        "prio": null,
+        "removed": 0,
+        "tags": 2,
+        "vid": null,
+        "vid_copy": "outer"
+       }
+      }
+     ],
+     "upstream_needs": {
+      "also_tagged_vids": [
+       2007
+      ],
+      "blocked": false,
+      "ethertype": null,
+      "olt_gets": {
+       "prio": 0,
+       "tags": 1,
+       "vid": 2007
+      },
+      "prio": null,
+      "tagged": false,
+      "text": "your router sends untagged traffic",
+      "untagged_ok": true,
+      "vid": null
+     }
+    }
+   },
+   {
+    "bridge": 1,
+    "direction": "down",
+    "gem_port": 4094,
+    "id": "gem-4094",
+    "iw": {
+     "class": 266,
+     "ctp": 32,
+     "inst": 32,
+     "option": 6,
+     "option_name": "broadcast"
+    },
+    "kind": "broadcast",
+    "mapper": null,
+    "pbits": null,
+    "ports": {
+     "ani": 10272,
+     "uni": 22785
+    },
+    "reachable": true,
+    "tcont": null,
+    "tcont_alloc": null,
+    "text": "GEM port 4094: your router sends untagged traffic",
+    "uni": 257,
+    "uni_class": 329,
+    "uni_exists": true,
+    "vlan": {
+     "ani_rules": [],
+     "candidates": [
+      {
+       "bridge_form": {
+        "prio": 0,
+        "tags": 1,
+        "vid": 2007
+       },
+       "olt_gets": {
+        "prio": 0,
+        "tags": 1,
+        "vid": 2007
+       },
+       "passes": true,
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": null,
+        "tags": 0,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 f8 00 00 00 00 0f 80 00 00 00 3e bc"
+       }
+      },
+      {
+       "bridge_form": {
+        "prio": 0,
+        "tags": 1,
+        "vid": null
+       },
+       "olt_gets": {
+        "prio": 0,
+        "tags": 1,
+        "vid": null
+       },
+       "passes": true,
+       "reason": null,
+       "sends": {
+        "ethertype": null,
+        "prio": 0,
+        "tags": 1,
+        "vid": null
+       },
+       "uni_rule": {
+        "me": 22785,
+        "row": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00"
+       }
+      }
+     ],
+     "downstream_gives": {
+      "tagged": false,
+      "text": "your router receives untagged traffic",
+      "vid": null
+     },
+     "ext_vlan": [
+      {
+       "assoc_ptr": 257,
+       "assoc_type": 10,
+       "ds_mode": 0,
+       "input_tpid": 33024,
+       "me": 22785,
+       "output_tpid": 33024,
+       "raw": {
+        "assoc": "0a",
+        "ptr": "0101"
+       },
+       "side": "uni"
+      }
+     ],
+     "filter": {
+      "both_directions": false,
+      "fwd_op": 0,
+      "investigate": null,
+      "me": 10272,
+      "raw": {
+       "entries": "00",
+       "fwd_op": "00",
+       "list": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      },
+      "side": "ani",
+      "tagged": "pass",
+      "tcis": [],
+      "text": "all tagged frames pass; untagged frames pass",
+      "untagged": "pass",
+      "vids": []
+     },
+     "filters": [
+      {
+       "both_directions": false,
+       "fwd_op": 0,
+       "investigate": null,
+       "known": true,
+       "me": 10272,
+       "raw": {
+        "entries": "00",
+        "fwd_op": "00",
+        "list": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+       },
+       "side": "ani",
+       "tagged": "pass",
+       "tcis": [],
+       "text": "all tagged frames pass; untagged frames pass",
+       "untagged": "pass",
+       "vids": []
+      }
+     ],
+     "rules": [
+      {
+       "catch_all": false,
+       "default": false,
+       "default_key": "untagged",
+       "fields": {
+        "filter": {
+         "ethertype": 0,
+         "inner": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 4096
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 4096
+         }
+        },
+        "treatment": {
+         "inner": {
+          "prio": 0,
+          "tpid_de": 4,
+          "vid": 2007
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 4096
+         },
+         "remove": 0
+        }
+       },
+       "from": {
+        "ethertype": null,
+        "prio": null,
+        "tags": 0,
+        "vid": null
+       },
+       "raw": "f8 00 00 00 f8 00 00 00 00 0f 80 00 00 00 3e bc",
+       "text": "untagged frames from your router get VLAN 2007, priority 0",
+       "to": {
+        "added": 1,
+        "discard": false,
+        "prio": 0,
+        "removed": 0,
+        "tags": 1,
+        "vid": 2007
+       }
+      },
+      {
+       "catch_all": true,
+       "default": true,
+       "default_key": "single",
+       "fields": {
+        "filter": {
+         "ethertype": 0,
+         "inner": {
+          "prio": 14,
+          "tpid_de": 0,
+          "vid": 4096
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 4096
+         }
+        },
+        "treatment": {
+         "inner": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 0
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 0
+         },
+         "remove": 0
+        }
+       },
+       "from": {
+        "ethertype": null,
+        "prio": null,
+        "tags": 1,
+        "vid": null
+       },
+       "raw": "f8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00",
+       "text": "default: tagged frames (any VLAN) from your router pass unchanged",
+       "to": {
+        "added": 0,
+        "discard": false,
+        "prio": null,
+        "removed": 0,
+        "tags": 1,
+        "vid": null,
+        "vid_copy": "inner"
+       }
+      },
+      {
+       "catch_all": true,
+       "default": true,
+       "default_key": "double",
+       "fields": {
+        "filter": {
+         "ethertype": 0,
+         "inner": {
+          "prio": 14,
+          "tpid_de": 0,
+          "vid": 4096
+         },
+         "outer": {
+          "prio": 14,
+          "tpid_de": 0,
+          "vid": 4096
+         }
+        },
+        "treatment": {
+         "inner": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 0
+         },
+         "outer": {
+          "prio": 15,
+          "tpid_de": 0,
+          "vid": 0
+         },
+         "remove": 0
+        }
+       },
+       "from": {
+        "ethertype": null,
+        "inner_prio": null,
+        "inner_vid": null,
+        "prio": null,
+        "tags": 2,
+        "vid": null
+       },
+       "raw": "e8 00 00 00 e8 00 00 00 00 0f 00 00 00 0f 00 00",
+       "text": "default: double-tagged frames (outer any VLAN, inner any VLAN) from your router pass unchanged",
+       "to": {
+        "added": 0,
+        "discard": false,
+        "prio": null,
+        "removed": 0,
+        "tags": 2,
+        "vid": null,
+        "vid_copy": "outer"
+       }
+      }
+     ],
+     "upstream_needs": {
+      "also_tagged_vids": [],
+      "blocked": false,
+      "ethertype": null,
+      "olt_gets": {
+       "prio": 0,
+       "tags": 1,
+       "vid": 2007
+      },
+      "prio": null,
+      "tagged": false,
+      "text": "your router sends untagged traffic",
+      "untagged_ok": true,
+      "vid": null
+     }
+    }
+   },
+   {
+    "bridge": 1,
+    "direction": "down",
+    "gem_port": 4095,
+    "id": "mc-4095",
+    "igmp": null,
+    "iw": {
+     "class": 281,
+     "ctp": 31,
+     "inst": 31,
+     "option": 0,
+     "option_name": "tdm"
+    },
+    "kind": "multicast",
+    "mapper": null,
+    "pbits": null,
+    "ports": {
+     "ani": 12319,
+     "uni": 22785
+    },
+    "profile": null,
+    "reachable": true,
+    "subscriber": null,
+    "tcont": null,
+    "tcont_alloc": null,
+    "text": "multicast (TV) on GEM port 4095",
+    "uni": 257,
+    "uni_class": 329,
+    "uni_exists": true
+   }
+  ],
+  "source": "omci_pipe",
+  "tconts": [
+   {
+    "alloc_id": null,
+    "assigned": false,
+    "inst": 32768,
+    "policy": 2,
+    "raw": "00ff"
+   },
+   {
+    "alloc_id": 308,
+    "assigned": true,
+    "inst": 32769,
+    "policy": 2,
+    "raw": "0134"
+   },
+   {
+    "alloc_id": null,
+    "assigned": false,
+    "inst": 32770,
+    "policy": 2,
+    "raw": "00ff"
+   },
+   {
+    "alloc_id": null,
+    "assigned": false,
+    "inst": 32771,
+    "policy": 2,
+    "raw": "00ff"
+   },
+   {
+    "alloc_id": null,
+    "assigned": false,
+    "inst": 32772,
+    "policy": 2,
+    "raw": "00ff"
+   },
+   {
+    "alloc_id": null,
+    "assigned": false,
+    "inst": 32773,
+    "policy": 2,
+    "raw": "00ff"
+   },
+   {
+    "alloc_id": null,
+    "assigned": false,
+    "inst": 32774,
+    "policy": 2,
+    "raw": "00ff"
+   },
+   {
+    "alloc_id": null,
+    "assigned": false,
+    "inst": 32775,
+    "policy": 2,
+    "raw": "00ff"
+   }
+  ],
+  "uni": [
+   {
+    "admin_locked": false,
+    "class": 11,
+    "inst": 257,
+    "kind": "pptp",
+    "oper_enabled": true,
+    "sensed_type": 47,
+    "services": 0
+   },
+   {
+    "admin_locked": false,
+    "class": 329,
+    "inst": 257,
+    "kind": "veip",
+    "oper_enabled": true,
+    "services": 3
+   }
+  ],
+  "version": 1
+ },
+ "ngd_omci": {
+  "last_errors": [
+   {
+    "action": 4,
+    "class": 84,
+    "clock_s": 39,
+    "direction": "up",
+    "instance": 257,
+    "result": 3
+   },
+   {
+    "action": 8,
+    "class": 256,
+    "clock_s": 37,
+    "direction": "up",
+    "instance": 0,
+    "result": 9
+   },
+   {
+    "action": 9,
+    "class": 256,
+    "clock_s": 37,
+    "direction": "up",
+    "instance": 0,
+    "result": 1
+   },
+   {
+    "action": 9,
+    "class": 256,
+    "clock_s": 37,
+    "direction": "up",
+    "instance": 0,
+    "result": 1
+   }
+  ],
+  "me": {
+   "130": {
+    "create": 1,
+    "delete": 0,
+    "err": 0,
+    "set": 1
+   },
+   "131": {
+    "create": 0,
+    "delete": 0,
+    "err": 0,
+    "set": 0
+   },
+   "171": {
+    "create": 1,
+    "delete": 0,
+    "err": 0,
+    "set": 2
+   },
+   "2": {
+    "create": 0,
+    "delete": 0,
+    "err": 0,
+    "set": 0
+   },
+   "256": {
+    "create": 0,
+    "delete": 0,
+    "err": 1,
+    "set": 1
+   },
+   "257": {
+    "create": 0,
+    "delete": 0,
+    "err": 0,
+    "set": 0
+   },
+   "262": {
+    "create": 0,
+    "delete": 0,
+    "err": 0,
+    "set": 1
+   },
+   "266": {
+    "create": 2,
+    "delete": 0,
+    "err": 0,
+    "set": 0
+   },
+   "268": {
+    "create": 3,
+    "delete": 0,
+    "err": 0,
+    "set": 0
+   },
+   "47": {
+    "create": 4,
+    "delete": 0,
+    "err": 0,
+    "set": 0
+   },
+   "7": {
+    "create": 0,
+    "delete": 0,
+    "err": 0,
+    "set": 0
+   },
+   "84": {
+    "create": 4,
+    "delete": 0,
+    "err": 1,
+    "set": 0
+   },
+   "other": {
+    "create": 7,
+    "delete": 0,
+    "err": 0,
+    "set": 2
+   }
+  },
+  "mib": {
+   "last_reset_s": 37,
+   "last_upload_s": 37,
+   "resets": 1,
+   "uploads": 1
+  }
+ },
+ "source": [
+  "port_scoping/tester_logs/2026-10-01_r599_tester2_veip/0240.scrubbed.txt",
+  "port_scoping/tester_logs/2026-10-01_r599_tester2_veip/run-omci_trace.scrubbed.txt"
+ ],
+ "trace": [
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 241,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 242,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 243,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 244,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 245,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 246,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 247,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 248,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 249,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 250,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 251,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 252,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 253,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 254,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 255,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 256,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 257,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 258,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 259,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 260,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 261,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 262,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 263,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 264,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 265,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 266,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 267,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 268,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 269,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 270,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 271,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 272,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 273,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 274,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 275,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 276,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 277,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 278,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 279,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 280,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 281,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 282,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 283,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 284,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 285,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 286,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 287,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 288,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 289,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 290,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 291,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 292,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 293,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 294,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 295,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 296,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 297,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 298,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 299,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 300,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 301,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 302,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 303,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 304,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 305,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 306,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 307,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 308,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 309,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 310,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 311,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 312,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 313,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 314,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 315,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 316,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 317,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 318,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 319,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 320,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 321,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 322,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 323,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 324,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 325,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 326,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 327,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 328,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 329,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 330,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 331,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 332,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 333,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 334,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 335,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 336,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 337,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 338,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 339,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 340,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 341,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 342,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 343,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 344,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 345,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 346,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 347,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 348,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 349,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 350,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 351,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 352,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 353,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 354,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 355,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 356,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 357,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 358,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 359,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 360,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 361,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 362,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 363,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 364,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 365,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 366,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 367,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 368,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 369,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 370,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 371,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 372,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 373,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 374,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 375,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 376,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 377,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 378,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 379,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 380,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 381,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 382,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 383,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 384,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 385,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 386,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 387,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 388,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 389,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 390,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 391,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 392,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 393,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 394,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 395,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 396,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 397,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 398,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 399,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 400,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 401,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 402,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 403,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 404,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 405,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 406,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 407,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 408,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 409,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 410,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 411,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 412,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 413,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 414,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 415,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 416,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 417,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 418,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 419,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 420,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 421,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 422,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 423,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 424,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 425,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 426,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 427,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 428,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 429,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 430,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 431,
+   "type": 14
+  },
+  {
+   "class": 2,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "seq": 432,
+   "type": 14
+  },
+  {
+   "class": 256,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 0,
+   "seq": 433,
+   "type": 8
+  },
+  {
+   "class": 256,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 0,
+   "result": 9,
+   "seq": 434,
+   "type": 8
+  },
+  {
+   "class": 273,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 1,
+   "seq": 435,
+   "type": 4
+  },
+  {
+   "class": 273,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 436,
+   "type": 4
+  },
+  {
+   "class": 274,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 1,
+   "seq": 437,
+   "type": 4
+  },
+  {
+   "class": 274,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 438,
+   "type": 4
+  },
+  {
+   "class": 45,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 1,
+   "seq": 439,
+   "type": 4
+  },
+  {
+   "class": 45,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 440,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 22785,
+   "seq": 441,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 22785,
+   "result": 0,
+   "seq": 442,
+   "type": 4
+  },
+  {
+   "class": 171,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 22785,
+   "seq": 443,
+   "type": 4
+  },
+  {
+   "class": 171,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 22785,
+   "result": 0,
+   "seq": 444,
+   "type": 4
+  },
+  {
+   "class": 171,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 22785,
+   "seq": 445,
+   "type": 8
+  },
+  {
+   "class": 171,
+   "clock_s": 37,
+   "dir": "up",
+   "inst": 22785,
+   "result": 0,
+   "seq": 446,
+   "type": 8
+  },
+  {
+   "class": 171,
+   "clock_s": 37,
+   "dir": "down",
+   "inst": 22785,
+   "seq": 447,
+   "type": 8
+  },
+  {
+   "class": 171,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 22785,
+   "result": 0,
+   "seq": 448,
+   "type": 8
+  },
+  {
+   "class": 329,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 257,
+   "seq": 449,
+   "type": 8
+  },
+  {
+   "class": 329,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 257,
+   "result": 0,
+   "seq": 450,
+   "type": 8
+  },
+  {
+   "class": 84,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 257,
+   "seq": 451,
+   "type": 4
+  },
+  {
+   "class": 84,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 257,
+   "result": 3,
+   "seq": 452,
+   "type": 4
+  },
+  {
+   "class": 268,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 32,
+   "seq": 453,
+   "type": 4
+  },
+  {
+   "class": 268,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 32,
+   "result": 0,
+   "seq": 454,
+   "type": 4
+  },
+  {
+   "class": 266,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 32,
+   "seq": 455,
+   "type": 4
+  },
+  {
+   "class": 266,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 32,
+   "result": 0,
+   "seq": 456,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 10272,
+   "seq": 457,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 10272,
+   "result": 0,
+   "seq": 458,
+   "type": 4
+  },
+  {
+   "class": 84,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 10272,
+   "seq": 459,
+   "type": 4
+  },
+  {
+   "class": 84,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 10272,
+   "result": 0,
+   "seq": 460,
+   "type": 4
+  },
+  {
+   "class": 268,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 31,
+   "seq": 461,
+   "type": 4
+  },
+  {
+   "class": 268,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 31,
+   "result": 0,
+   "seq": 462,
+   "type": 4
+  },
+  {
+   "class": 341,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 31,
+   "seq": 463,
+   "type": 4
+  },
+  {
+   "class": 341,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 31,
+   "result": 0,
+   "seq": 464,
+   "type": 4
+  },
+  {
+   "class": 281,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 31,
+   "seq": 465,
+   "type": 4
+  },
+  {
+   "class": 281,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 31,
+   "result": 0,
+   "seq": 466,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 12319,
+   "seq": 467,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 12319,
+   "result": 0,
+   "seq": 468,
+   "type": 4
+  },
+  {
+   "class": 84,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 12319,
+   "seq": 469,
+   "type": 4
+  },
+  {
+   "class": 84,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 12319,
+   "result": 0,
+   "seq": 470,
+   "type": 4
+  },
+  {
+   "class": 262,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 32769,
+   "seq": 471,
+   "type": 8
+  },
+  {
+   "class": 262,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 32769,
+   "result": 0,
+   "seq": 472,
+   "type": 8
+  },
+  {
+   "class": 272,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 1,
+   "seq": 473,
+   "type": 4
+  },
+  {
+   "class": 272,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 474,
+   "type": 4
+  },
+  {
+   "class": 130,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 1,
+   "seq": 475,
+   "type": 4
+  },
+  {
+   "class": 130,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 476,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 6145,
+   "seq": 477,
+   "type": 4
+  },
+  {
+   "class": 47,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 6145,
+   "result": 0,
+   "seq": 478,
+   "type": 4
+  },
+  {
+   "class": 84,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 6145,
+   "seq": 479,
+   "type": 4
+  },
+  {
+   "class": 84,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 6145,
+   "result": 0,
+   "seq": 480,
+   "type": 4
+  },
+  {
+   "class": 268,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 1,
+   "seq": 481,
+   "type": 4
+  },
+  {
+   "class": 268,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 482,
+   "type": 4
+  },
+  {
+   "class": 341,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 1,
+   "seq": 483,
+   "type": 4
+  },
+  {
+   "class": 341,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 484,
+   "type": 4
+  },
+  {
+   "class": 266,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 1,
+   "seq": 485,
+   "type": 4
+  },
+  {
+   "class": 266,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 486,
+   "type": 4
+  },
+  {
+   "class": 130,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 1,
+   "seq": 487,
+   "type": 8
+  },
+  {
+   "class": 130,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 488,
+   "type": 8
+  },
+  {
+   "class": 45,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 1,
+   "seq": 489,
+   "type": 8
+  },
+  {
+   "class": 45,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 1,
+   "result": 0,
+   "seq": 490,
+   "type": 8
+  },
+  {
+   "class": 263,
+   "clock_s": 39,
+   "dir": "down",
+   "inst": 32769,
+   "seq": 491,
+   "type": 18
+  },
+  {
+   "class": 263,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 32769,
+   "result": 0,
+   "seq": 492,
+   "type": 18
+  },
+  {
+   "class": 263,
+   "clock_s": 39,
+   "dir": "up",
+   "inst": 32769,
+   "seq": 493,
+   "type": 27
+  },
+  {
+   "class": 263,
+   "clock_s": 41,
+   "dir": "down",
+   "inst": 32769,
+   "seq": 494,
+   "type": 18
+  },
+  {
+   "class": 263,
+   "clock_s": 41,
+   "dir": "up",
+   "inst": 32769,
+   "result": 0,
+   "seq": 495,
+   "type": 18
+  },
+  {
+   "class": 263,
+   "clock_s": 41,
+   "dir": "up",
+   "inst": 32769,
+   "seq": 496,
+   "type": 27
+  }
+ ]
+}

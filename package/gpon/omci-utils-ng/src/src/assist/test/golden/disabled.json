@@ -1,0 +1,82 @@
+{
+ "applied_fixes": [],
+ "findings": [],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [
+   "service_map"
+  ],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "MA5800-X7",
+  "known": true,
+  "vendor_id": "HWTC",
+  "vendor_name": "Huawei",
+  "version": "V100R019"
+ },
+ "recording": {
+  "available": false,
+  "held": null,
+  "reason": "not-registered",
+  "records": null
+ },
+ "refusals": [],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.disabled",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": false,
+    "since_s": 200,
+    "source": "events",
+    "state": 7
+   },
+   "id": "registered",
+   "state": "err",
+   "text": "The OLT has switched this module off. Check its serial number: the OLT accepts only the device it was set up for."
+  },
+  {
+   "code": "omci.wait_reg",
+   "facts": {},
+   "id": "omci",
+   "state": "wait",
+   "text": "The OLT sends the configuration once the module is registered."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

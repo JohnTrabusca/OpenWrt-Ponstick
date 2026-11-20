@@ -1,0 +1,35 @@
+# ME 134 / 347's addressing and netifd calls (TASKS #375, the libuci / libubus step, 2026-10-14; TASKS #675, 2026-10-31): stock2's
+# omcid vs ours in cli_xdiff's chroot. After the start-up and after every step below, the chroot's /tmp/.uci/network (the libuci
+# delta) and the netifd calls are compared. stock2 writes network.host (an uncommitted delta) and sends `ifup host > /dev/null
+# [&]` to its usock shell (expanded by /sbin/ifup's definition); ours writes NO UCI and asks netifd for the dynamic interface
+# omci_host (`network add_dynamic` / `network.interface.omci_host remove`, recorded by the harness's fake netifd) —
+# OMCID-FIX(ip host via netifd). A step is EXPECTED when ours' omci_host means what stock2's delta means (cli_xdiff
+# iphost_state). The OLT's requests go in through rmr (40-byte baseline frames, no trailer). Run from omci-utils-ng/:
+#   python3 src/omcid/test/cli_xdiff.py --script src/omcid/test/fixtures/cli/script_uci.txt --ours build/mips/omcid_xdiff
+# (rmr answers are not compared here — K40: OUR in-process lib_hook drops answers to frames the OLT never sent; the Set result
+# codes are the exec-diff / difffuzz harness's, fed as OLT frames.)
+
+@label 134 static IP 192.168.7.2/24 gw 192.168.7.1 (attrs 1, 4, 5, 6)
+rmr c1 01 48 0a 00 86 00 00 9c 00 00 c0 a8 07 02 ff ff ff 00 c0 a8 07 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@label 134 the same Set again (unchanged attributes: no update)
+rmr c1 02 48 0a 00 86 00 00 9c 00 00 c0 a8 07 02 ff ff ff 00 c0 a8 07 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@label 134 static, another address only (attr 4)
+rmr c1 03 48 0a 00 86 00 00 10 00 c0 a8 07 09 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@label 134 ONT identifier "omci-client-0001" (attr 3)
+rmr c1 04 48 0a 00 86 00 00 20 00 6f 6d 63 69 2d 63 6c 69 65 6e 74 2d 30 30 30 31 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@label 134 DHCP (attr 1 = 1)
+rmr c1 05 48 0a 00 86 00 00 80 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@label 134 the difffuzz frame (Set_134_0x0_s1_o3): mask 0xb400, options 0x39, ONT id zeros, address 0.0.153.136, no room for the gateway
+rmr c1 06 48 0a 00 86 00 00 b4 00 39 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 99 88
+@label 134 back to static (attr 1 = 0)
+rmr c1 07 48 0a 00 86 00 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@label MIB reset (every ME's shutdown: uci_revert network; ME 134's init again)
+rmr c1 08 4f 0a 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@sleep 1
+@label 134 DHCP after the reset
+rmr c1 09 48 0a 00 86 00 00 80 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@label 134 instance 1 (lan: no such section in the shipped network config -> nothing written, no ifup)
+rmr c1 0a 48 0a 00 86 00 01 80 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@label a second MIB reset
+rmr c1 0b 4f 0a 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+@sleep 1

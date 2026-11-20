@@ -1,0 +1,820 @@
+mono_ms	last_ms	count	dir	id	name	onu_id	info
+90680	90680	3	ds	6	Disable_Serial_Number	255	ctrl=enable_one target=self
+90716	90716	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+90716	90716	1	ds	3	Assign_ONU-ID	255	assign=13 target=self
+90716	90716	2	ds	3	Assign_ONU-ID	255	assign=13 target=self
+90716	90716	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+90716	90716	1	us	1	Serial_Number_ONU	13	gem=1 power=2
+90752	90810	2	us	1	Serial_Number_ONU	13	gem=1 power=2
+90810	90848	3	ds	4	Ranging_Time	13	path=0 eqd=243436
+90848	90848	1	ds	9	Request_Password	13	
+90848	90848	3	us	2	Password	None	<redacted at source>
+90860	90860	1	ds	10	Assign_Alloc-ID	13	alloc=832 type=1
+90860	90860	1	ds	14	Configure_Port-ID	13	port=13 enable=1
+90860	90860	1	ds	18	BER_Interval	13	interval=40000
+90860	90860	1	us	9	Acknowledge	13	ack=Assign_Alloc-ID
+90860	90860	1	us	9	Acknowledge	13	ack=BER_Interval
+90860	90860	1	us	9	Acknowledge	13	ack=Configure_Port-ID
+90867	90867	1	ds	8	Encrypted_Port-ID	13	port=13 encrypt=0
+90867	90867	1	ds	8	Encrypted_Port-ID	13	port=540 encrypt=0
+90867	90867	1	us	9	Acknowledge	13	ack=Encrypted_Port-ID
+95628	95628	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+95628	95628	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+100557	100557	1	us	8	REI	13	errors=0 seq=0
+100620	100620	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+100620	100620	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+105547	105547	1	us	8	REI	13	errors=0 seq=1
+105622	105623	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+105623	105623	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+110547	110547	1	us	8	REI	13	errors=0 seq=2
+110622	110623	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+110623	110623	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+115547	115547	1	us	8	REI	13	errors=0 seq=3
+115623	115625	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+115625	115625	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+120547	120547	1	us	8	REI	13	errors=0 seq=4
+120624	120624	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+120624	120624	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+125546	125546	1	us	8	REI	13	errors=0 seq=5
+125625	125625	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+125626	125626	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+130546	130546	1	us	8	REI	13	errors=0 seq=6
+130626	130632	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+130632	130632	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+135547	135547	1	us	8	REI	13	errors=0 seq=7
+135627	135628	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+135628	135628	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+140546	140546	1	us	8	REI	13	errors=0 seq=8
+140628	140628	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+140629	140629	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+145546	145546	1	us	8	REI	13	errors=0 seq=9
+145629	145629	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+145629	145629	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+150546	150546	1	us	8	REI	13	errors=0 seq=10
+150630	150630	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+150630	150631	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+155546	155546	1	us	8	REI	13	errors=0 seq=11
+155631	155631	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+155631	155631	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+160546	160546	1	us	8	REI	13	errors=0 seq=12
+160632	160633	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+160633	160633	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+165546	165546	1	us	8	REI	13	errors=0 seq=13
+165634	165634	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+165634	165634	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+170546	170546	1	us	8	REI	13	errors=0 seq=14
+170634	170634	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+170634	170634	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+175546	175546	1	us	8	REI	13	errors=0 seq=15
+175635	175636	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+175636	175636	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+180546	180546	1	us	8	REI	13	errors=0 seq=0
+180636	180636	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+180636	180636	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+185546	185546	1	us	8	REI	13	errors=0 seq=1
+185637	185637	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+185637	185638	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+190546	190546	1	us	8	REI	13	errors=0 seq=2
+190638	190638	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+190638	190639	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+195546	195546	1	us	8	REI	13	errors=0 seq=3
+195638	195638	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+195638	195638	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+200546	200546	1	us	8	REI	13	errors=0 seq=4
+200642	200643	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+200643	200643	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+205546	205546	1	us	8	REI	13	errors=0 seq=5
+205642	205642	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+205642	205642	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+210546	210546	1	us	8	REI	13	errors=0 seq=6
+210644	210645	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+210645	210645	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+215546	215546	1	us	8	REI	13	errors=0 seq=7
+215644	215644	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+215644	215644	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+220546	220546	1	us	8	REI	13	errors=0 seq=8
+220646	220647	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+220647	220647	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+225546	225546	1	us	8	REI	13	errors=0 seq=9
+225647	225647	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+225647	225647	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+230546	230546	1	us	8	REI	13	errors=0 seq=10
+230648	230649	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+230649	230649	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+235546	235546	1	us	8	REI	13	errors=0 seq=11
+235648	235648	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+235648	235648	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+240546	240546	1	us	8	REI	13	errors=0 seq=12
+240650	240650	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+240650	240651	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+245546	245546	1	us	8	REI	13	errors=0 seq=13
+245650	245650	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+245650	245650	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+250546	250546	1	us	8	REI	13	errors=0 seq=14
+250650	250650	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+250650	250652	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+255546	255546	1	us	8	REI	13	errors=0 seq=15
+255650	255650	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+255650	255650	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+260545	260545	1	us	8	REI	13	errors=0 seq=0
+260652	260652	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+260652	260652	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+265546	265546	1	us	8	REI	13	errors=0 seq=1
+265653	265653	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+265653	265653	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+270545	270545	1	us	8	REI	13	errors=0 seq=2
+270654	270654	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+270654	270654	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+275545	275545	1	us	8	REI	13	errors=0 seq=3
+275654	275654	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+275654	275654	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+280545	280545	1	us	8	REI	13	errors=0 seq=4
+280655	280655	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+280655	280655	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+285545	285545	1	us	8	REI	13	errors=0 seq=5
+285656	285656	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+285656	285656	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+290545	290545	1	us	8	REI	13	errors=0 seq=6
+290657	290657	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+290657	290657	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+295545	295545	1	us	8	REI	13	errors=0 seq=7
+295658	295658	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+295658	295658	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+300545	300545	1	us	8	REI	13	errors=0 seq=8
+300659	300659	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+300659	300659	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+305545	305545	1	us	8	REI	13	errors=0 seq=9
+305660	305660	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+305660	305661	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+310545	310545	1	us	8	REI	13	errors=0 seq=10
+310661	310662	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+310662	310662	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+315545	315545	1	us	8	REI	13	errors=0 seq=11
+315662	315662	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+315662	315662	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+320545	320545	1	us	8	REI	13	errors=0 seq=12
+320663	320664	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+320664	320664	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+325545	325545	1	us	8	REI	13	errors=0 seq=13
+325664	325664	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+325664	325665	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+330545	330545	1	us	8	REI	13	errors=0 seq=14
+330665	330665	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+330665	330666	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+335545	335545	1	us	8	REI	13	errors=0 seq=15
+335666	335666	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+335666	335666	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+340545	340545	1	us	8	REI	13	errors=0 seq=0
+340667	340667	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+340667	340668	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+345545	345545	1	us	8	REI	13	errors=0 seq=1
+345668	345668	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+345668	345668	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+350545	350545	1	us	8	REI	13	errors=0 seq=2
+350669	350669	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+350669	350669	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+355545	355545	1	us	8	REI	13	errors=0 seq=3
+355670	355670	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+355670	355670	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+360545	360545	1	us	8	REI	13	errors=0 seq=4
+360671	360671	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+360671	360671	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+365545	365545	1	us	8	REI	13	errors=0 seq=5
+365671	365671	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+365671	365671	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+370545	370545	1	us	8	REI	13	errors=0 seq=6
+370673	370673	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+370673	370674	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+375545	375545	1	us	8	REI	13	errors=0 seq=7
+375674	375674	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+375674	375674	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+380545	380545	1	us	8	REI	13	errors=0 seq=8
+380675	380675	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+380675	380678	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+385545	385545	1	us	8	REI	13	errors=0 seq=9
+385675	385675	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+385675	385675	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+390545	390545	1	us	8	REI	13	errors=0 seq=10
+390678	390678	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+390678	390678	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+395545	395545	1	us	8	REI	13	errors=0 seq=11
+395678	395678	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+395678	395678	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+400545	400545	1	us	8	REI	13	errors=0 seq=12
+400679	400679	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+400679	400680	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+405545	405545	1	us	8	REI	13	errors=0 seq=13
+405679	405679	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+405679	405679	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+410544	410544	1	us	8	REI	13	errors=0 seq=14
+410680	410681	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+410681	410681	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+415545	415545	1	us	8	REI	13	errors=0 seq=15
+415681	415681	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+415681	415681	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+420544	420544	1	us	8	REI	13	errors=0 seq=0
+420683	420684	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+420684	420684	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+425544	425544	1	us	8	REI	13	errors=0 seq=1
+425683	425683	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+425683	425683	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+430544	430544	1	us	8	REI	13	errors=0 seq=2
+430684	430684	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+430684	430686	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+435544	435544	1	us	8	REI	13	errors=0 seq=3
+435685	435685	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+435685	435685	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+440544	440544	1	us	8	REI	13	errors=0 seq=4
+440686	440686	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+440686	440688	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+445544	445544	1	us	8	REI	13	errors=0 seq=5
+445687	445687	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+445687	445687	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+450544	450544	1	us	8	REI	13	errors=0 seq=6
+450688	450689	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+450689	450689	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+455544	455544	1	us	8	REI	13	errors=0 seq=7
+455689	455689	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+455689	455689	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+460544	460544	1	us	8	REI	13	errors=0 seq=8
+460690	460690	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+460690	460691	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+465544	465544	1	us	8	REI	13	errors=0 seq=9
+465691	465691	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+465691	465691	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+470544	470544	1	us	8	REI	13	errors=0 seq=10
+470692	470693	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+470693	470693	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+475544	475544	1	us	8	REI	13	errors=0 seq=11
+475693	475693	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+475693	475694	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+480544	480544	1	us	8	REI	13	errors=0 seq=12
+480694	480694	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+480694	480695	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+485544	485544	1	us	8	REI	13	errors=0 seq=13
+485695	485695	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+485695	485695	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+490544	490544	1	us	8	REI	13	errors=0 seq=14
+490696	490697	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+490697	490697	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+495544	495544	1	us	8	REI	13	errors=0 seq=15
+495697	495697	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+495697	495697	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+500544	500544	1	us	8	REI	13	errors=0 seq=0
+500700	500700	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+500700	500700	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+505544	505544	1	us	8	REI	13	errors=0 seq=1
+505703	505703	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+505703	505703	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+510544	510544	1	us	8	REI	13	errors=0 seq=2
+510704	510704	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+510704	510704	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+515544	515544	1	us	8	REI	13	errors=0 seq=3
+515705	515706	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+515706	515706	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+520544	520544	1	us	8	REI	13	errors=0 seq=4
+520709	520709	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+520709	520709	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+525544	525544	1	us	8	REI	13	errors=0 seq=5
+525710	525712	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+525712	525712	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+530544	530544	1	us	8	REI	13	errors=0 seq=6
+530712	530712	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+530712	530713	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+535544	535544	1	us	8	REI	13	errors=0 seq=7
+535713	535714	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+535714	535714	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+540544	540544	1	us	8	REI	13	errors=0 seq=8
+540715	540715	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+540715	540715	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+545544	545544	1	us	8	REI	13	errors=0 seq=9
+545715	545715	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+545715	545716	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+550544	550544	1	us	8	REI	13	errors=0 seq=10
+550715	550715	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+550715	550715	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+555544	555544	1	us	8	REI	13	errors=0 seq=11
+555718	555719	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+555719	555719	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+560544	560544	1	us	8	REI	13	errors=0 seq=12
+560719	560719	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+560719	560719	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+565544	565544	1	us	8	REI	13	errors=0 seq=13
+565720	565721	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+565721	565721	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+570543	570543	1	us	8	REI	13	errors=0 seq=14
+570721	570721	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+570721	570721	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+575543	575543	1	us	8	REI	13	errors=0 seq=15
+575721	575723	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+575723	575723	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+580543	580543	1	us	8	REI	13	errors=0 seq=0
+580722	580722	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+580722	580722	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+585543	585543	1	us	8	REI	13	errors=0 seq=1
+585722	585722	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+585722	585722	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+590543	590543	1	us	8	REI	13	errors=0 seq=2
+590723	590723	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+590723	590723	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+595543	595543	1	us	8	REI	13	errors=0 seq=3
+595724	595725	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+595725	595725	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+600543	600543	1	us	8	REI	13	errors=0 seq=4
+600725	600725	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+600725	600725	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+605543	605543	1	us	8	REI	13	errors=0 seq=5
+605726	605726	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+605726	605726	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+610543	610543	1	us	8	REI	13	errors=0 seq=6
+610727	610727	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+610727	610727	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+615543	615543	1	us	8	REI	13	errors=0 seq=7
+615728	615728	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+615728	615728	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+620543	620543	1	us	8	REI	13	errors=0 seq=8
+620729	620729	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+620729	620729	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+625543	625543	1	us	8	REI	13	errors=0 seq=9
+625729	625729	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+625729	625729	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+630543	630543	1	us	8	REI	13	errors=0 seq=10
+630730	630730	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+630730	630730	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+635543	635543	1	us	8	REI	13	errors=0 seq=11
+635731	635731	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+635731	635733	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+640543	640543	1	us	8	REI	13	errors=0 seq=12
+640733	640733	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+640733	640733	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+645543	645543	1	us	8	REI	13	errors=0 seq=13
+645734	645734	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+645734	645734	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+650543	650543	1	us	8	REI	13	errors=0 seq=14
+650735	650735	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+650735	650736	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+655543	655543	1	us	8	REI	13	errors=0 seq=15
+655735	655735	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+655735	655735	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+660543	660543	1	us	8	REI	13	errors=0 seq=0
+660737	660737	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+660737	660738	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+665543	665543	1	us	8	REI	13	errors=0 seq=1
+665737	665739	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+665739	665739	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+670543	670543	1	us	8	REI	13	errors=0 seq=2
+670739	670739	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+670739	670739	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+675543	675543	1	us	8	REI	13	errors=0 seq=3
+675739	675741	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+675741	675741	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+680543	680543	1	us	8	REI	13	errors=0 seq=4
+680741	680741	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+680741	680741	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+685543	685543	1	us	8	REI	13	errors=0 seq=5
+685741	685742	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+685742	685742	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+690543	690543	1	us	8	REI	13	errors=0 seq=6
+690743	690743	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+690743	690743	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+695543	695543	1	us	8	REI	13	errors=0 seq=7
+695743	695744	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+695744	695744	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+700543	700543	1	us	8	REI	13	errors=0 seq=8
+700744	700744	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+700744	700745	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+705543	705543	1	us	8	REI	13	errors=0 seq=9
+705745	705745	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+705745	705746	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+710543	710543	1	us	8	REI	13	errors=0 seq=10
+710746	710746	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+710746	710746	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+715543	715543	1	us	8	REI	13	errors=0 seq=11
+715747	715747	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+715747	715748	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+720542	720542	1	us	8	REI	13	errors=0 seq=12
+720748	720748	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+720748	720749	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+725542	725542	1	us	8	REI	13	errors=0 seq=13
+725749	725751	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+725751	725751	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+730542	730542	1	us	8	REI	13	errors=0 seq=14
+730750	730751	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+730751	730751	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+735542	735542	1	us	8	REI	13	errors=0 seq=15
+735751	735752	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+735752	735752	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+740542	740542	1	us	8	REI	13	errors=0 seq=0
+740752	740752	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+740753	740753	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+745542	745542	1	us	8	REI	13	errors=0 seq=1
+745753	745754	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+745754	745754	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+750542	750542	1	us	8	REI	13	errors=0 seq=2
+750754	750754	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+750754	750755	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+755542	755542	1	us	8	REI	13	errors=0 seq=3
+755755	755755	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+755755	755756	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+760542	760542	1	us	8	REI	13	errors=0 seq=4
+760756	760757	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+760757	760757	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+765542	765542	1	us	8	REI	13	errors=0 seq=5
+765757	765757	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+765757	765758	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+770542	770542	1	us	8	REI	13	errors=0 seq=6
+770758	770758	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+770758	770758	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+775542	775542	1	us	8	REI	13	errors=0 seq=7
+775759	775759	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+775759	775760	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+780542	780542	1	us	8	REI	13	errors=0 seq=8
+780760	780760	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+780760	780760	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+785542	785542	1	us	8	REI	13	errors=0 seq=9
+785761	785761	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+785761	785762	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+790542	790542	1	us	8	REI	13	errors=0 seq=10
+790762	790762	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+790762	790763	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+795542	795542	1	us	8	REI	13	errors=0 seq=11
+795763	795763	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+795763	795764	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+800542	800542	1	us	8	REI	13	errors=0 seq=12
+800764	800764	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+800764	800764	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+805542	805542	1	us	8	REI	13	errors=0 seq=13
+805765	805765	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+805765	805766	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+810542	810542	1	us	8	REI	13	errors=0 seq=14
+810766	810766	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+810766	810766	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+815542	815542	1	us	8	REI	13	errors=0 seq=15
+815767	815767	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+815767	815767	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+820542	820542	1	us	8	REI	13	errors=0 seq=0
+820768	820768	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+820768	820768	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+825542	825542	1	us	8	REI	13	errors=0 seq=1
+825771	825771	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+825771	825772	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+830542	830542	1	us	8	REI	13	errors=0 seq=2
+830775	830775	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+830775	830775	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+835542	835542	1	us	8	REI	13	errors=0 seq=3
+835779	835779	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+835779	835781	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+840542	840542	1	us	8	REI	13	errors=0 seq=4
+840784	840785	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+840785	840785	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+845542	845542	1	us	8	REI	13	errors=0 seq=5
+845789	845789	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+845789	845790	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+850542	850542	1	us	8	REI	13	errors=0 seq=6
+850792	850793	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+850793	850793	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+855542	855542	1	us	8	REI	13	errors=0 seq=7
+855792	855793	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+855793	855793	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+860541	860541	1	us	8	REI	13	errors=0 seq=8
+860794	860794	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+860794	860794	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+865541	865541	1	us	8	REI	13	errors=0 seq=9
+865794	865794	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+865794	865795	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+870541	870541	1	us	8	REI	13	errors=0 seq=10
+870795	870795	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+870795	870797	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+875541	875541	1	us	8	REI	13	errors=0 seq=11
+875796	875796	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+875796	875796	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+880541	880541	1	us	8	REI	13	errors=0 seq=12
+880797	880797	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+880797	880798	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+885541	885541	1	us	8	REI	13	errors=0 seq=13
+885798	885798	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+885798	885799	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+890541	890541	1	us	8	REI	13	errors=0 seq=14
+890799	890799	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+890799	890800	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+895541	895541	1	us	8	REI	13	errors=0 seq=15
+895800	895800	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+895801	895801	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+900541	900541	1	us	8	REI	13	errors=0 seq=0
+900801	900801	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+900801	900801	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+905541	905541	1	us	8	REI	13	errors=0 seq=1
+905802	905802	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+905802	905802	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+910541	910541	1	us	8	REI	13	errors=0 seq=2
+910802	910803	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+910803	910803	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+915541	915541	1	us	8	REI	13	errors=0 seq=3
+915802	915803	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+915803	915803	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+920541	920541	1	us	8	REI	13	errors=0 seq=4
+920803	920803	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+920803	920804	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+925541	925541	1	us	8	REI	13	errors=0 seq=5
+925804	925804	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+925804	925804	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+930541	930541	1	us	8	REI	13	errors=0 seq=6
+930805	930805	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+930805	930806	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+935541	935541	1	us	8	REI	13	errors=0 seq=7
+935805	935807	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+935807	935807	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+940541	940541	1	us	8	REI	13	errors=0 seq=8
+940806	940806	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+940806	940808	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+945541	945541	1	us	8	REI	13	errors=0 seq=9
+945808	945808	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+945808	945808	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+950541	950541	1	us	8	REI	13	errors=0 seq=10
+950808	950808	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+950808	950810	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+955541	955541	1	us	8	REI	13	errors=0 seq=11
+955809	955809	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+955809	955810	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+960541	960541	1	us	8	REI	13	errors=0 seq=12
+960810	960810	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+960810	960811	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+965541	965541	1	us	8	REI	13	errors=0 seq=13
+965811	965811	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+965811	965811	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+970541	970541	1	us	8	REI	13	errors=0 seq=14
+970812	970812	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+970812	970814	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+975541	975541	1	us	8	REI	13	errors=0 seq=15
+975813	975813	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+975813	975813	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+980541	980541	1	us	8	REI	13	errors=0 seq=0
+980814	980814	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+980814	980814	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+985541	985541	1	us	8	REI	13	errors=0 seq=1
+985815	985815	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+985815	985816	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+990541	990541	1	us	8	REI	13	errors=0 seq=2
+990816	990817	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+990817	990817	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+995541	995541	1	us	8	REI	13	errors=0 seq=3
+995817	995817	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+995817	995817	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1000541	1000541	1	us	8	REI	13	errors=0 seq=4
+1000818	1000818	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1000818	1000819	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1005541	1005541	1	us	8	REI	13	errors=0 seq=5
+1005819	1005819	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1005819	1005820	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1010541	1010541	1	us	8	REI	13	errors=0 seq=6
+1010820	1010820	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1010820	1010821	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1015540	1015540	1	us	8	REI	13	errors=0 seq=7
+1015821	1015821	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1015821	1015822	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1020540	1020540	1	us	8	REI	13	errors=0 seq=8
+1020822	1020822	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1020822	1020823	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1025540	1025540	1	us	8	REI	13	errors=0 seq=9
+1025823	1025823	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1025823	1025824	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1030540	1030540	1	us	8	REI	13	errors=0 seq=10
+1030824	1030825	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1030825	1030825	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1035540	1035540	1	us	8	REI	13	errors=0 seq=11
+1035825	1035825	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1035825	1035826	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1040540	1040540	1	us	8	REI	13	errors=0 seq=12
+1040826	1040826	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1040826	1040827	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1045540	1045540	1	us	8	REI	13	errors=0 seq=13
+1045827	1045827	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1045827	1045827	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1050540	1050540	1	us	8	REI	13	errors=0 seq=14
+1050828	1050829	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1050829	1050829	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1055540	1055540	1	us	8	REI	13	errors=0 seq=15
+1055829	1055829	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1055829	1055830	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1060540	1060540	1	us	8	REI	13	errors=0 seq=0
+1060830	1060830	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1060830	1060831	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1065540	1065540	1	us	8	REI	13	errors=0 seq=1
+1065831	1065831	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1065831	1065832	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1070540	1070540	1	us	8	REI	13	errors=0 seq=2
+1070832	1070832	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1070832	1070833	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1075540	1075540	1	us	8	REI	13	errors=0 seq=3
+1075832	1075833	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1075833	1075833	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1080540	1080540	1	us	8	REI	13	errors=0 seq=4
+1080833	1080835	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1080835	1080835	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1085540	1085540	1	us	8	REI	13	errors=0 seq=5
+1085835	1085835	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1085835	1085836	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1090540	1090540	1	us	8	REI	13	errors=0 seq=6
+1090835	1090835	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1090835	1090837	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1095540	1095540	1	us	8	REI	13	errors=0 seq=7
+1095837	1095837	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1095837	1095838	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1100540	1100540	1	us	8	REI	13	errors=0 seq=8
+1100838	1100838	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1100838	1100839	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1105540	1105540	1	us	8	REI	13	errors=0 seq=9
+1105838	1105838	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1105838	1105839	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1110540	1110540	1	us	8	REI	13	errors=0 seq=10
+1110839	1110839	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1110839	1110839	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1115540	1115540	1	us	8	REI	13	errors=0 seq=11
+1115840	1115841	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1115841	1115841	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1120540	1120540	1	us	8	REI	13	errors=0 seq=12
+1120841	1120841	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1120841	1120842	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1125540	1125540	1	us	8	REI	13	errors=0 seq=13
+1125842	1125842	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1125842	1125842	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1130540	1130540	1	us	8	REI	13	errors=0 seq=14
+1130843	1130843	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1130843	1130844	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1135540	1135540	1	us	8	REI	13	errors=0 seq=15
+1135844	1135844	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1135844	1135844	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1140540	1140540	1	us	8	REI	13	errors=0 seq=0
+1140845	1140845	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1140845	1140845	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1145540	1145540	1	us	8	REI	13	errors=0 seq=1
+1145846	1145846	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1145846	1145846	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1150540	1150540	1	us	8	REI	13	errors=0 seq=2
+1150847	1150847	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1150847	1150848	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1155539	1155539	1	us	8	REI	13	errors=0 seq=3
+1155848	1155849	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1155849	1155849	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1160539	1160539	1	us	8	REI	13	errors=0 seq=4
+1160849	1160850	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1160850	1160850	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1165539	1165539	1	us	8	REI	13	errors=0 seq=5
+1165850	1165850	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1165850	1165850	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1170539	1170539	1	us	8	REI	13	errors=0 seq=6
+1170851	1170851	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1170851	1170852	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1175539	1175539	1	us	8	REI	13	errors=0 seq=7
+1175852	1175852	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1175852	1175852	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1180539	1180539	1	us	8	REI	13	errors=0 seq=8
+1180853	1180853	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1180853	1180854	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1185539	1185539	1	us	8	REI	13	errors=0 seq=9
+1185859	1185859	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1185859	1185860	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1190539	1190539	1	us	8	REI	13	errors=0 seq=10
+1190859	1190859	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1190859	1190859	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1195539	1195539	1	us	8	REI	13	errors=0 seq=11
+1195860	1195860	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1195860	1195860	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1200539	1200539	1	us	8	REI	13	errors=0 seq=12
+1200861	1200861	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1200861	1200862	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1205539	1205539	1	us	8	REI	13	errors=0 seq=13
+1205862	1205862	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1205862	1205862	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1210539	1210539	1	us	8	REI	13	errors=0 seq=14
+1210863	1210863	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1210863	1210863	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1215539	1215539	1	us	8	REI	13	errors=0 seq=15
+1215864	1215864	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1215864	1215864	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1220539	1220539	1	us	8	REI	13	errors=0 seq=0
+1220865	1220865	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1220865	1220866	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1225539	1225539	1	us	8	REI	13	errors=0 seq=1
+1225866	1225866	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1225866	1225866	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1230539	1230539	1	us	8	REI	13	errors=0 seq=2
+1230867	1230867	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1230867	1230867	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1235539	1235539	1	us	8	REI	13	errors=0 seq=3
+1235868	1235868	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1235868	1235868	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1240539	1240539	1	us	8	REI	13	errors=0 seq=4
+1240869	1240869	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1240869	1240870	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1245539	1245539	1	us	8	REI	13	errors=0 seq=5
+1245870	1245870	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1245870	1245871	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1250539	1250539	1	us	8	REI	13	errors=0 seq=6
+1250871	1250871	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1250871	1250871	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1255539	1255539	1	us	8	REI	13	errors=0 seq=7
+1255872	1255873	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1255873	1255873	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1260539	1260539	1	us	8	REI	13	errors=0 seq=8
+1260872	1260873	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1260873	1260873	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1265539	1265539	1	us	8	REI	13	errors=0 seq=9
+1265873	1265873	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1265873	1265875	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1270539	1270539	1	us	8	REI	13	errors=0 seq=10
+1270874	1270874	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1270874	1270874	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1275539	1275539	1	us	8	REI	13	errors=0 seq=11
+1275875	1275875	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1275875	1275875	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1280539	1280539	1	us	8	REI	13	errors=0 seq=12
+1280876	1280877	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1280877	1280877	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1285539	1285539	1	us	8	REI	13	errors=0 seq=13
+1285877	1285877	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1285877	1285878	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1290539	1290539	1	us	8	REI	13	errors=0 seq=14
+1290878	1290879	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1290879	1290879	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1295539	1295539	1	us	8	REI	13	errors=0 seq=15
+1295879	1295879	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1295879	1295880	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1300538	1300538	1	us	8	REI	13	errors=0 seq=0
+1300881	1300881	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1300881	1300881	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1305538	1305538	1	us	8	REI	13	errors=0 seq=1
+1305881	1305881	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1305881	1305883	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1310539	1310539	1	us	8	REI	13	errors=0 seq=2
+1310882	1310883	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1310883	1310883	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1315538	1315538	1	us	8	REI	13	errors=0 seq=3
+1315883	1315883	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1315883	1315884	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1320538	1320538	1	us	8	REI	13	errors=0 seq=4
+1320884	1320884	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1320884	1320884	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1325538	1325538	1	us	8	REI	13	errors=0 seq=5
+1325885	1325885	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1325885	1325886	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1330538	1330538	1	us	8	REI	13	errors=0 seq=6
+1330886	1330887	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1330887	1330887	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1335538	1335538	1	us	8	REI	13	errors=0 seq=7
+1335887	1335887	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1335887	1335888	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1340538	1340538	1	us	8	REI	13	errors=0 seq=8
+1340888	1340888	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1340888	1340888	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1345538	1345538	1	us	8	REI	13	errors=0 seq=9
+1345889	1345890	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1345890	1345890	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1350538	1350538	1	us	8	REI	13	errors=0 seq=10
+1350890	1350890	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1350890	1350891	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1355538	1355538	1	us	8	REI	13	errors=0 seq=11
+1355891	1355891	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1355891	1355891	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1360540	1360540	1	us	8	REI	13	errors=0 seq=12
+1360892	1360892	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1360892	1360893	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1365538	1365538	1	us	8	REI	13	errors=0 seq=13
+1365893	1365893	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1365893	1365893	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1370538	1370538	1	us	8	REI	13	errors=0 seq=14
+1370894	1370894	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1370894	1370895	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1375538	1375538	1	us	8	REI	13	errors=0 seq=15
+1375895	1375895	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1375895	1375896	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1380538	1380538	1	us	8	REI	13	errors=0 seq=0
+1380896	1380896	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1380896	1380897	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1385538	1385538	1	us	8	REI	13	errors=0 seq=1
+1385896	1385897	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1385897	1385897	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1390538	1390538	1	us	8	REI	13	errors=0 seq=2
+1390897	1390897	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1390897	1390898	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1395538	1395538	1	us	8	REI	13	errors=0 seq=3
+1395899	1395899	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1395899	1395900	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1400538	1400538	1	us	8	REI	13	errors=0 seq=4
+1400899	1400899	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1400899	1400901	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1405538	1405538	1	us	8	REI	13	errors=0 seq=5
+1405900	1405900	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1405900	1405900	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1410538	1410538	1	us	8	REI	13	errors=0 seq=6
+1410901	1410901	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1410901	1410902	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1415538	1415538	1	us	8	REI	13	errors=0 seq=7
+1415902	1415903	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1415903	1415903	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1420538	1420538	1	us	8	REI	13	errors=0 seq=8
+1420903	1420903	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1420903	1420904	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120
+1425538	1425538	1	us	8	REI	13	errors=0 seq=9
+1425904	1425904	3	ds	1	Upstream_Overhead	255	guard=32 t1=0 t2=0 flags=0x20 preeq=0
+1425904	1425905	3	ds	20	Extended_Burst_Length	255	t3_preranged=120 t3_ranged=120

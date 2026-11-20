@@ -1,0 +1,908 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* co_knobs.c — see co_knobs.h. #CLONE-DELTA(one Save & Apply transaction) TASKS #621 Step 4 (W798; DEVIATIONS §G "ONE Save &
+ * Apply transaction"): the driver knobs' ONE owner, at boot (the verbs `knobs` / `pins` / `lct_vlan`, called by the boot
+ * scripts at their old places) and in every Save & Apply's knob phase. Every function names the shell (or stock2 C) function
+ * it replaces; the comments there are the record of WHY each knob exists (DEVIATIONS §G rows "lan-link-mode", "o1 watchdog
+ * option", "lan watchdog option", "LAN exception policer", "gpio base"), kept here where the code now is. */
+#include "co_knobs.h"
+#include "co_pure.h"
+#include "base/base.h"
+#include "str/str.h"
+#include "parse/parse.h"
+#include "io/io.h"
+#include "gpon/gpon.h"
+#include <string.h>
+#include <stdio.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <unistd.h>
+#include "../common/omng_gpio.h"
+#include "../common/omng_mac.h"
+#include "../common/omng_cmdline.h"
+#include "../common/omng_paths.h"
+#include "../common/gpon_keys.h"   /* W1035: gk_lct_device, the LCT device rule omcid shares */
+#include "../common/omng_board.h"  /* W1178: the board's own pins (sticks.json bringup) */
+
+#define ONU_BIN OMNG_BIN_ONU
+#define RX_LOS_PARAM "/sys/module/mod_optic/parameters/rx_los_host_disable"
+#define LAN_WD_PARAM "/sys/module/mod_onu/parameters/lan_traffic_wd_reboot"
+#define LAN_POL_PARAM "/sys/module/mod_onu/parameters/lan_exc_policer"
+#define SNPC_PARAM "/sys/module/mod_onu/parameters/sn_power_cycling"
+#define HOST_SHP_PARAM "/sys/module/mod_onu/parameters/host_shaper"
+
+static char g_kr[GPON_CLI_BUF];
+/* RECONCILE (a Save & Apply, co_knobs_apply): a knob whose target can be read — the driver's getter, the module parameter —
+ * is written, and logged, only when it differs from the wanted value. Off (the boot verbs `knobs` / `pins`): every knob is
+ * written and logged as the boot scripts it replaces did, the same stream at the same place. */
+static bool g_reconcile;
+
+/* the unsigned number after `key=` in a CLI reply, or false */
+static bool reply_u32(const char *reply, const char *key, u32 *v)
+{
+	const char *p = strstr(reply, key);
+	u32 x = 0, i = 0;
+	if (!p) return false;
+	p += strlen(key);
+	for (; p[i] >= '0' && p[i] <= '9' && i < 10; i++) x = x * 10u + (u32)(p[i] - '0');
+	if (!i) return false;
+	*v = x;
+	return true;
+}
+
+/* ------------------------------------------------------------------------------------------------- small helpers */
+/* `uci -q get K` without the blanks at either end (gpon_keys.h BLANKS, W1036: the reader's half of the one rule — the knob
+ * scripts' unquoted expansions dropped them too) */
+static void uget(const char *key, char *out, size_t cap)
+{
+	co_uci_get(key, out, cap);
+}
+
+/* a file's text as `$(cat F)` gives it: trailing newlines stripped; false when it cannot be read */
+static bool cat_file(const char *path, char *out, size_t cap)
+{
+	long n = io_read_file(path, out, cap - 1);
+	if (n < 0) {
+		out[0] = 0;
+		return false;
+	}
+	out[n] = 0;
+	while (n > 0 && out[n - 1] == '\n') out[--n] = 0;
+	return true;
+}
+
+/* `echo "$v" > F 2>/dev/null`: false when the open or the write fails (a module parameter's set callback refusing it) */
+static bool echo_to(const char *path, const char *v)
+{
+	char line[96];
+	int l = snprintf(line, sizeof line, "%s\n", v);
+	if (l <= 0 || (size_t)l >= sizeof line) return false;
+	int fd = open(path, O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC, 0644);
+	if (fd < 0) return false;
+	bool ok = io_write_all(fd, line, (size_t)l) == l;
+	close(fd);
+	return ok;
+}
+
+static bool exists(const char *path)
+{
+	return access(path, 0) == 0;
+}
+
+/* falcon_cut_f2 over `fw_printenv NAME`: the value up to its first '=' (lib/falcon.sh's `${2#*=}` then `${2%%=*}`) */
+static void env_f2(const char *name, char *out, size_t cap)
+{
+	if (co_env_get(name, out, cap) != 0) {
+		out[0] = 0;
+		return;
+	}
+	char *eq = strchr(out, '=');
+	if (eq) *eq = 0;
+}
+
+/* onu.sh's `onu()` wrapper: the verb through FIO_ONU_CLI; a reply whose first word is not exactly "errorcode=0" is logged as
+ * `logger -s -p daemon.err -t "[onu]" "onu <args> failed: <reply>"` (args joined by single spaces, as "$*" prints them) */
+static bool onu_sh(const char *args)
+{
+	char cmd[256], shown[256];
+	snprintf(cmd, sizeof cmd, "%s ", args);
+	int st = co_onu_cli(cmd, g_kr, sizeof g_kr);
+	char first[32];
+	u32 i = 0;
+	while (g_kr[i] && g_kr[i] != ' ' && i < sizeof first - 1) { first[i] = g_kr[i]; i++; }
+	first[i] = 0;
+	if (st < 0 || !str_eq(first, "errorcode=0")) {
+		strlcpy(shown, args, sizeof shown);
+		co_logt_err("[onu]", "onu %s failed: %s", shown, g_kr);
+		return false;
+	}
+	return true;
+}
+
+/* ------------------------------------------------------------------------------------------------- sfp_pins, BY NAME */
+/* pin_cfg.sh's load_sfp_pins over `config_foreach … pin`: per section, `name` and `pin`; a section whose `restriction` is in
+ * the list for the console's pin mode (get_restrictions: U-Boot asc0 0..3, falcon_asc0_pin_mode) is skipped; a later section
+ * of the same name wins (the eval). F9: stock2's config_onu read the LOS pin POSITIONALLY (@pin[2]) — the same pin only while
+ * `los` is the third section. found: the name has a section (its pin may be ""). W1178: on a board whose row names more pins
+ * (omng_board.h: the G-010S-A's tx_fault and mod_def), those names are read too — the row's own pin, an sfp_pins section of
+ * the same name over it — and the ROW's restriction always holds (an sfp_pins section cannot give a console pad to the SFP
+ * while the console has it); on every other board only tx_disable and los, as before. */
+struct pins {
+	char tx[32], los[32], fault[32], moddef[32];
+	bool tx_found, los_found, fault_found, moddef_found;
+	const struct omng_board_row *board;
+	u32 asc0_mode;                                  /* falcon_asc0_pin_mode: env asc0 0..3, else 0 */
+};
+
+static void restriction_list(char *out, size_t cap, u32 *mode)
+{
+	char m[CO_V];
+	env_f2("asc0", m, sizeof m);
+	const char *r = str_eq(m, "3") ? "" : str_eq(m, "2") ? "ASC_TX" : str_eq(m, "1") ? "ASC_RX" : "ASC_RX ASC_TX";
+	*mode = str_eq(m, "3") ? 3 : str_eq(m, "2") ? 2 : str_eq(m, "1") ? 1 : 0;
+	strlcpy(out, r, cap);
+}
+
+static bool restricted(const char *list, const char *r)
+{
+	if (!r[0]) return false;
+	for (const char *p = list; *p;) {
+		while (*p == ' ') p++;
+		const char *e = p;
+		while (*e && *e != ' ') e++;
+		if ((size_t)(e - p) == strlen(r) && !strncmp(p, r, (size_t)(e - p))) return true;
+		p = e;
+	}
+	return false;
+}
+
+/* the board row's pin `name` (NULL: the row has none) */
+static const struct omng_board_pin *board_pin(const struct omng_board_row *b, const char *name)
+{
+	for (u32 i = 0; b && i < b->npins; i++)
+		if (str_eq(b->pins[i].name, name)) return &b->pins[i];
+	return NULL;
+}
+
+static void read_pins(struct pins *P, const struct omng_board_row *board)
+{
+	char list[64], key[64], t[CO_V], name[CO_V], pin[CO_V], rs[CO_V];
+	strlcpy(P->tx, "255", sizeof P->tx);           /* pin_cfg.sh start(): all pins disabled by default */
+	strlcpy(P->los, "-1", sizeof P->los);
+	strlcpy(P->fault, "255", sizeof P->fault);
+	P->moddef[0] = 0;
+	P->tx_found = P->los_found = P->fault_found = P->moddef_found = false;
+	P->board = board;
+	restriction_list(list, sizeof list, &P->asc0_mode);
+	const struct omng_board_pin *bf = board_pin(board, "tx_fault"), *bm = board_pin(board, "mod_def");
+	if (bf && !restricted(list, bf->restriction ? bf->restriction : "")) {
+		strlcpy(P->fault, bf->pin, sizeof P->fault);
+		P->fault_found = true;
+	}
+	if (bm && !restricted(list, bm->restriction ? bm->restriction : "")) {
+		strlcpy(P->moddef, bm->pin, sizeof P->moddef);
+		P->moddef_found = true;
+	}
+	for (u32 i = 0; i < 64; i++) {
+		snprintf(key, sizeof key, "sfp_pins.@pin[%u]", i);
+		if (co_uci_get(key, t, sizeof t) != 0) break;
+		snprintf(key, sizeof key, "sfp_pins.@pin[%u].name", i);
+		co_uci_get(key, name, sizeof name);
+		snprintf(key, sizeof key, "sfp_pins.@pin[%u].pin", i);
+		co_uci_get(key, pin, sizeof pin);
+		snprintf(key, sizeof key, "sfp_pins.@pin[%u].restriction", i);
+		co_uci_get(key, rs, sizeof rs);
+		if (restricted(list, rs)) continue;
+		if (str_eq(name, "tx_disable")) {
+			strlcpy(P->tx, pin, sizeof P->tx);
+			P->tx_found = true;
+		} else if (str_eq(name, "los")) {
+			strlcpy(P->los, pin, sizeof P->los);
+			P->los_found = true;
+		} else if (bf && str_eq(name, "tx_fault")) {
+			strlcpy(P->fault, pin, sizeof P->fault);
+			P->fault_found = true;
+		} else if (bm && str_eq(name, "mod_def")) {
+			strlcpy(P->moddef, pin, sizeof P->moddef);
+			P->moddef_found = true;
+		}
+	}
+	/* the board's restriction is the board's wiring (the pad IS the console's): it holds whatever an sfp_pins section says */
+	if (bf && restricted(list, bf->restriction ? bf->restriction : "")) P->fault_found = false;
+	if (bm && restricted(list, bm->restriction ? bm->restriction : "")) P->moddef_found = false;
+}
+
+/* ------------------------------------------------------------------------------------------------- GPIO 3: lan_link_mode */
+/* lan_link_mode's apply_rx_los_host_pin (#369, W284 §3.3; DEVIATIONS B24): GPIO 3 is mod_optic's hard-coded RX_LOS output,
+ * switched by its rx_los_host_disable parameter (patch 999zzzzzzzzzzf6; stock2 dd'ed a byte into mod_optic.ko). The ONLY
+ * place gpon.onu.disable_rx_los_status's polarity is read for it: '1' = do not report RX_LOS toward the host = the LAN link
+ * stays up whatever the fibre does; anything else = follow the fibre. Read back: the set callback applies the policy and
+ * only then stores it, so a value that reads back took effect. */
+static void pins_host(void)
+{
+	char v[CO_V], have[32];
+	uget("gpon.onu.disable_rx_los_status", v, sizeof v);
+	const char *want = str_eq(v, "1") ? "1" : "0";
+	if (!exists(RX_LOS_PARAM)) {
+		co_logt("[lan_link_mode]", "%s absent: mod_optic is not loaded, or was built without the rx_los_host_disable "
+			"parameter (patch 999zzzzzzzzzzf6). GPIO 3 left alone.", RX_LOS_PARAM);
+		return;
+	}
+	cat_file(RX_LOS_PARAM, have, sizeof have);
+	if (str_eq(have, want)) return;
+	co_logt("[lan_link_mode]", "host RX_LOS pin: %s -> %s (1 = LAN always enabled)", have, want);
+	if (!echo_to(RX_LOS_PARAM, want)) {
+		co_logt("[lan_link_mode]", "write to %s FAILED", RX_LOS_PARAM);
+		return;
+	}
+	cat_file(RX_LOS_PARAM, have, sizeof have);
+	if (!str_eq(have, want))
+		co_logt("[lan_link_mode]", "read-back mismatch: wanted %s, %s reads %s", want, RX_LOS_PARAM, have);
+}
+
+/* ------------------------------------------------------------------------------------------------- the TX-disable pin */
+/* pin_cfg.sh apply_pins' first line: `optic optic_pin_cfg_set $tx_disable_pin 255 > /dev/null` (tx_fault always 255 — the
+ * vendor's; mod_optic re-claims nothing for an unchanged pair, W658 §2) */
+static void pins_tx(const struct pins *P)
+{
+	char cmd[96];
+	if (g_reconcile && co_digits(P->tx) && strlen(P->tx) <= 9) {
+		/* the driver's own pair (opticpcg: "tx_disable_pin=%u tx_fault_pin=%u", 7.5.1's order) already the wanted one:
+		 * optic_pin_cfg_set would change nothing (oracle @0x12db8: an equal pair calls nothing) */
+		u32 d, f, w, wf = 255;
+		if (P->fault_found && co_digits(P->fault) && strlen(P->fault) <= 9 && parse_u32_full(P->fault, 10, &wf) != 0) wf = 255;
+		if (co_optic_cli("optic_pin_cfg_get ", g_kr, sizeof g_kr) == 0 && reply_u32(g_kr, "tx_disable_pin=", &d) &&
+		    reply_u32(g_kr, "tx_fault_pin=", &f) && parse_u32_full(P->tx, 10, &w) == 0 && d == w && f == wf)
+			return;
+	}
+	/* W1178: a board whose row names tx_fault (the G-010S-A, Nokia's pin_cfg.sh: `optic_pin_cfg_set $tx_disable_pin
+	 * $tx_fault_pin`) hands its pin; every other board the vendor's literal 255 */
+	const char *fault = P->fault_found && co_digits(P->fault) && strlen(P->fault) <= 9 ? P->fault : "255";
+	if (P->tx[0]) snprintf(cmd, sizeof cmd, "optic_pin_cfg_set %s %s ", P->tx, fault);
+	else snprintf(cmd, sizeof cmd, "optic_pin_cfg_set %s ", fault);   /* the shell's unquoted empty $tx_disable_pin: no word */
+	(void)co_optic_cli(cmd, g_kr, sizeof g_kr);
+}
+
+/* W1178 — the G-010S-A's ASC0 pads (omng_board.h asc0_pin_mode; Nokia's pin_cfg.sh first line, `onu onu_asc0_pin_cfg_set
+ * $((1 + asc0))`): mod_onu selects its DT pad state 1 + asc0 (1 "asc0": both pads the serial console · 2 func1 · 3 func2 ·
+ * 4 func3: io32 a GPIO output low, io33 a GPIO input — falcon_huawei_ma5671a.dts). On this board io32 is the SFP's
+ * module-present line and io33 its TX_DISABLE (Nokia's sfp_pins: mod_def 32 ASC_TX, tx_disable 33 ASC_RX; bin/serial "enable
+ * serial and disable present pin"): with the console on (asc0 0) the router sees no module while the UART idles high, and the
+ * router's TX_DISABLE reaches the console's input. Said once per boot. */
+static void pins_asc0(const struct pins *P)
+{
+	char args[48];
+	if (!P->board->asc0_pin_mode) return;
+	snprintf(args, sizeof args, "onu_asc0_pin_cfg_set %u", 1u + P->asc0_mode);
+	(void)onu_sh(args);
+	if (P->asc0_mode == 0 && !g_reconcile)
+		co_logt("[pin_cfg]", "The serial console is on (U-Boot asc0=0). On this module it uses the SFP's module-present and "
+			"TX_DISABLE pins (GPIO 32 and 33): the router may not see the module while it is on. Turn the TTL console off "
+			"to give the pins back (takes effect after a reboot).");
+}
+
+/* forward: the sysfs helpers of the LOS half below */
+static void gpio_sysfs_num(const char *pin, char *out, size_t cap);
+static void gpio_set_low(const char *pin, const char *gnum);
+static bool gpio_driven_low(const char *gnum, char *dir, size_t dcap, char *val, size_t vcap);
+
+/* W1178 — the module-present pin of a board whose row names mod_def (Nokia's pin_cfg.sh last line: `gpio_setup $mod_def_pin
+ * low`, "module availability indication"); skipped by its restriction while the console holds the pad (asc0 0 / 2) */
+static void pins_moddef(const struct pins *P)
+{
+	char gnum[16], dir[16], val[16];
+	if (!P->moddef_found || !P->moddef[0]) return;
+	if (!co_digits(P->moddef) || strlen(P->moddef) > 9) {
+		co_logt("[pin_cfg]", "the sfp_pins mod_def pin is not a GPIO number (1 to 9 digits); nothing changed.");
+		return;
+	}
+	gpio_sysfs_num(P->moddef, gnum, sizeof gnum);
+	gpio_set_low(P->moddef, gnum);
+	if (!gpio_driven_low(gnum, dir, sizeof dir, val, sizeof val))
+		co_logt("[pin_cfg]", "module-present pin GPIO %s is not driven low (direction=%s value=%s): the router may not see "
+			"the module", P->moddef, dir[0] ? dir : "-", val[0] ? val : "-");
+}
+
+/* ------------------------------------------------------------------------------------------------- GPIO 5: the LOS pin */
+/* #CLONE-DELTA(los line state) (W812, 2026-10-18; DEVIATIONS §G "LOS pin state from sysfs"): is the LOS line exported and
+ * driven low — what `gpio_setup.sh <pin> low` leaves? Read where the kernel's ABI promises it: the exported line's own sysfs
+ * attributes /sys/class/gpio/gpio<N>/{direction,value,active_low} (N = the TRANSLATED number, gpio_sysfs_num; co_pure.c
+ * co_gpio_driven_low). stock2 counted `grep 'gpio-<pin> ' /sys/kernel/debug/gpio | grep -c lo` — a debug interface whose
+ * line numbering changed under us: kernel 6.18 numbers each line WITHIN its chip (6.12: the gpiolib number), so from r645 the
+ * count read 0 for every line, each "LAN Always Enabled" Save "failed" and the resync DELETED the user's option (W810); and
+ * the substring "lo" also matched the label "los". A line that is not exported has no gpio<N> directory: not low. */
+static bool gpio_driven_low(const char *gnum, char *dir, size_t dcap, char *val, size_t vcap)
+{
+	char p[64], al[8];
+	dir[0] = val[0] = 0;
+	if (!gnum[0]) return false;
+	snprintf(p, sizeof p, "/sys/class/gpio/gpio%s/direction", gnum);
+	if (!cat_file(p, dir, dcap)) return false;
+	snprintf(p, sizeof p, "/sys/class/gpio/gpio%s/value", gnum);
+	if (!cat_file(p, val, vcap)) return false;
+	snprintf(p, sizeof p, "/sys/class/gpio/gpio%s/active_low", gnum);
+	if (!cat_file(p, al, sizeof al)) al[0] = 0;     /* absent = 0 (the default; a sandbox may not model it) */
+	return co_gpio_driven_low(dir, val, al);
+}
+
+/* #CLONE-DELTA(gpio base) (TASKS #550, 2026-10-09; DEVIATIONS §G): /sys/class/gpio names a line by its gpiolib number — the
+ * bank's base + offset, the banks registering at dynamic bases (kernel patch 916). The SoC pin sfp_pins stores (all digits,
+ * checked by the caller) becomes that number here; "" when no bank holds it (no line answers to it: the line reads as not
+ * low and nothing is unexported). The uci value, the driver call, gpio_setup.sh (it translates itself) and the log lines
+ * keep the SoC pin. On fixed bases the number is the pin. */
+static void gpio_sysfs_num(const char *pin, char *out, size_t cap)
+{
+	u32 v;
+	long g = parse_u32_full(pin, 10, &v) ? -1 : omng_gpio_num(v);
+	out[0] = 0;
+	if (g >= 0)
+		snprintf(out, cap, "%ld", g);
+}
+
+/* `gpio_setup.sh <pin> low` IN PROCESS (W908, W904 F19, TASKS #658 D3 — the script's last program caller was this): its
+ * gpio_export, `echo N > /sys/class/gpio/export` unless /sys/class/gpio/gpioN exists, then its gpio_direction,
+ * `echo low > /sys/class/gpio/gpioN/direction` (the kernel's "output, value 0"), each with the shell redirect's open (create,
+ * truncate) — on the TRANSLATED number (gpio_sysfs_num; "" when no bank holds the pin: the script's gpio_num returned 1 and
+ * nothing was written). Like the script, a failed write is not reported here: the line is read back right after
+ * (gpio_driven_low) and THAT decides the log line.
+ * THE BOXES (CONFIG_ONU_SANDBOX: diffrun's .sbx, vendor_init_equiv / pin_chain_equiv's .vie) keep the box's own
+ * gpio_setup.sh (OMNG_BIN_GPIO_SETUP) — a logging stub, the real script on plain files, or pin_chain_equiv's stateful pin model —
+ * as they keep the box's onu / optic programs for the driver CLI: the box, not this program, answers for the hardware.
+ * The shipped path is gpon_boot_xdiff's (the shipped config_onu): the same sysfs files, byte for byte, as the script wrote. */
+#ifndef CONFIG_ONU_SANDBOX
+static void sysfs_echo(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+	if (fd < 0) return;
+	(void)io_write_all(fd, text, strlen(text));
+	close(fd);
+}
+#endif
+
+static void gpio_set_low(const char *pin, const char *gnum)
+{
+#ifdef CONFIG_ONU_SANDBOX
+	char dbg[160];
+	(void)gnum;
+	snprintf(dbg, sizeof dbg, OMNG_BIN_GPIO_SETUP " %s low >/dev/null 2>&1", pin);
+	co_dbg_exec("%s", dbg);
+	const char *argv[] = { OMNG_BIN_GPIO_SETUP, pin, "low", NULL };
+	co_dbg_fail(co_run(argv, 10000), "%s", dbg);
+#else
+	char p[64], t[24];
+	(void)pin;
+	if (!gnum[0]) return;
+	snprintf(p, sizeof p, "/sys/class/gpio/gpio%s", gnum);
+	if (access(p, F_OK) != 0) {
+		snprintf(t, sizeof t, "%s\n", gnum);
+		sysfs_echo("/sys/class/gpio/export", t);
+	}
+	snprintf(p, sizeof p, "/sys/class/gpio/gpio%s/direction", gnum);
+	sysfs_echo(p, "low\n");
+#endif
+}
+
+/* the log line of the LOS half: the caller's tag, or config_onu's own [config_onu] line (init / `disable`) */
+#define LOSLOG(tag, ...) do { if (tag) co_logt(tag, __VA_ARGS__); else co_log(__VA_ARGS__); } while (0)
+
+/* stock2 config_onu's disable_rx_los_status (the C copy every Save & Apply ran first since stock), now the ONE implementation
+ * (F9): pin_cfg.sh's shell copy read the driver's pin into a pipeline whose output went to /dev/null (W535 F1: always ""),
+ * re-set the pin on every run, could not claim back a line its own gpio_setup.sh had exported (no unexport), and with no
+ * `los` section deleted the user's disable_rx_los_status (it counted "gpio--1"). This one reads the pin back, unexports
+ * before re-claiming, and touches nothing without a numeric pin. The pin comes BY NAME (read_pins). The line's state comes
+ * from its sysfs attributes (gpio_driven_low), and a failed disable keeps the key (W812). */
+static void pins_los(const struct pins *P, const char *tag)
+{
+	char rx[CO_V], dbg[160], cmd[64], gnum[16];
+	/* #CLONE-DELTA(los on every board) (W1178): stock2's config_onu returned here on a 2015.04 U-Boot (the G-010S-A); its
+	 * pin_cfg.sh ran this same logic at every boot on every board, and Nokia's own G-010S-A firmware sets the LOS pin at every
+	 * boot (`onu onu_los_pin_cfg_set $los_pin`). Since F9 this is the one copy, so the skip left that board's LOS pin unset. */
+	const char *pin = P->los;
+	co_uci_get("gpon.onu.disable_rx_los_status", rx, sizeof rx);
+	if (!P->los_found || !pin[0] || str_eq(pin, "-1")) return;
+	/* FIX F1: the pin reached a shell command line. W489 F-05: and at most 9 digits — it is written to
+	 * /sys/class/gpio/unexport and sent as an int to the driver (stock cut it at 15 characters) */
+	if (!co_digits(pin) || strlen(pin) > 9) {
+		LOSLOG(tag, "rx_los: the sfp_pins los pin is not a GPIO number (1 to 9 digits); nothing changed.");
+		return;
+	}
+	/* get_cmd_output_int("onu onu_los_pin_cfg_get | cut -f 3 -d '='", 0): stock ran this popen directly (no
+	 * debug line) and ignored the exit code */
+	int st = co_onu_cli("onu_los_pin_cfg_get ", g_kr, sizeof g_kr);
+	int c1 = st < 0 ? 0 : co_cut_atoi(g_kr, '=', 3);
+	char dir[16], val[16];
+	gpio_sysfs_num(pin, gnum, sizeof gnum);
+	bool low = gpio_driven_low(gnum, dir, sizeof dir, val, sizeof val);
+	bool en = str_eq(rx, "1"), empty = !rx[0];
+	if (en && (c1 != -1 || !low)) {
+		LOSLOG(tag, "Disabling rx_los status ...");
+		co_dbg_exec(ONU_BIN " onu_los_pin_cfg_set -1 >/dev/null 2>&1");
+		co_dbg_fail(co_onu_cli("onu_los_pin_cfg_set -1 ", g_kr, sizeof g_kr) ? 1 : 0,
+			    ONU_BIN " onu_los_pin_cfg_set -1 >/dev/null 2>&1");
+		gpio_set_low(pin, gnum);                /* stock2: system("gpio_setup.sh <pin> low") */
+		/* #CLONE-DELTA(los option kept) (W812; DEVIATIONS §G "LOS pin state from sysfs"): stock2 "resynced" a failed disable by
+		 * DELETING gpon.onu.disable_rx_los_status (and committing) — the user's setting lost, and with it the GPIO-3 half
+		 * (pins_host reads the key next). A failure is now REPORTED, with the state the line was found in, and the setting
+		 * kept: GPIO 3 still applies it, and the next boot or Save & Apply tries the LOS line again. */
+		if (!gpio_driven_low(gnum, dir, sizeof dir, val, sizeof val)) {
+			if (gnum[0])
+				LOSLOG(tag, "Disable rx_los status failed: GPIO %s (sysfs gpio%s) is not driven low (direction=%s value=%s); "
+				       "disable_rx_los_status kept, retried at the next boot or Save & Apply", pin, gnum,
+				       dir[0] ? dir : "-", val[0] ? val : "-");
+			else
+				LOSLOG(tag, "Disable rx_los status failed: no GPIO line answers to pin %s; disable_rx_los_status kept", pin);
+		}
+	} else if (empty && (c1 == -1 || low)) {
+		LOSLOG(tag, "Enabling rx_los status ...");
+		snprintf(dbg, sizeof dbg, "echo %s > /sys/class/gpio/unexport 2>/dev/null", gnum[0] ? gnum : pin);
+		co_dbg_exec("%s", dbg);
+		int fd = gnum[0] ? open("/sys/class/gpio/unexport", O_WRONLY | O_CLOEXEC) : -1;   /* never O_CREAT */
+		int wr = 1;
+		if (fd >= 0) {
+			char line[24];
+			int l = snprintf(line, sizeof line, "%s\n", gnum);
+			/* W489 F-05: snprintf returns the length the text WOULD have had; never use it past the buffer */
+			long w = (l > 0 && (size_t)l < sizeof line) ? io_write_all(fd, line, (size_t)l) : -EOVERFLOW;
+			/* a line nobody exported answers EINVAL: nothing to release, the normal case — not a "[config_onu fail]" warning
+			 * under vlandebug (Wacke's r660 logs, 2026-10-23; stock2 logged it, like the probes W855 quietened). Any other
+			 * error still logs (co_unexport_done; gnum names a line a bank holds). */
+			wr = co_unexport_done(w, l) ? 0 : 1;
+			close(fd);
+		}
+		co_dbg_fail(wr, "%s", dbg);
+		snprintf(dbg, sizeof dbg, "%s onu_los_pin_cfg_set %s >/dev/null 2>&1", ONU_BIN, pin);
+		snprintf(cmd, sizeof cmd, "onu_los_pin_cfg_set %s ", pin);
+		co_dbg_exec("%s", dbg);
+		co_dbg_fail(co_onu_cli(cmd, g_kr, sizeof g_kr) ? 1 : 0, "%s", dbg);
+		co_uci_delete("gpon.onu.disable_rx_los_status");
+		co_uci_commit("gpon.onu");
+	}
+}
+
+void co_pins(unsigned what, const char *log_tag)
+{
+	struct pins P;
+	if (what & (CO_PINS_TX | CO_PINS_LOS)) {
+		read_pins(&P, co_board());
+		if (what & CO_PINS_TX) {
+			pins_asc0(&P);                      /* W1178: Nokia's pin_cfg.sh order — pads, TX pins, LOS, module-present */
+			pins_tx(&P);
+		}
+		if (what & CO_PINS_LOS) pins_los(&P, log_tag);
+		if (what & CO_PINS_TX) pins_moddef(&P);
+	}
+	if (what & CO_PINS_HOST) pins_host();     /* last: the replaced Save & Apply's order (co_knobs.h) */
+}
+
+#ifdef CONFIG_ONU_SANDBOX
+int co_pins_verb(int argc, char **argv)
+{
+	unsigned what = 0;
+	for (int i = 2; i < argc; i++) {
+		if (str_eq(argv[i], "host")) what |= CO_PINS_HOST;
+		else if (str_eq(argv[i], "tx")) what |= CO_PINS_TX;
+		else if (str_eq(argv[i], "los")) what |= CO_PINS_LOS;
+		else {
+			dprintf(2, "config_onu pins: unknown part '%s' (host, tx, los)\n", argv[i]);
+			return 2;
+		}
+	}
+	co_pins(what ? what : CO_PINS_ALL, "[pin_cfg]");
+	return 0;
+}
+#endif
+
+/* ------------------------------------------------------------------------------------------------- onu.sh's three */
+/* stock2 config_onu's `ignore`. mod_onu has no getter for the flag (7.5.1's CLI registers onu_test_mode_set only), so a Save &
+ * Apply re-applies it every time — a pure store of the same value (the boot's `config_onu ignore` writes it too); its line is
+ * logged by the verb (boot) only, a reconcile stays quiet (TASKS #621 Step 4) */
+void co_knob_ignore_rx_loss(void)
+{
+	char v[CO_V];
+	co_uci_get("gpon.onu.ignore_rx_loss", v, sizeof v);
+	if (str_eq(v, "1")) {
+		if (!g_reconcile) co_log("Ignoring rx loss message ...");
+		co_dbg_exec(ONU_BIN " onutms ignore_ploam_rx_loss_enable=1 > /dev/null");
+		co_dbg_fail(co_onu_cli("onutms ignore_ploam_rx_loss_enable=1 ", g_kr, sizeof g_kr) ? 1 : 0,
+			    ONU_BIN " onutms ignore_ploam_rx_loss_enable=1 > /dev/null");
+	} else {
+		if (!g_reconcile) co_log("Unignoring rx loss message ...");
+		co_uci_delete("gpon.onu.ignore_rx_loss");
+		co_uci_commit("gpon.onu");
+		co_dbg_exec(ONU_BIN " onutms ignore_ploam_rx_loss_enable=0 > /dev/null");
+		co_dbg_fail(co_onu_cli("onutms ignore_ploam_rx_loss_enable=0 ", g_kr, sizeof g_kr) ? 1 : 0,
+			    ONU_BIN " onutms ignore_ploam_rx_loss_enable=0 > /dev/null");
+	}
+}
+
+/* onu.sh o1_watchdog — #CLONE-DELTA(user: o1 watchdog option) W446 / DEVIATIONS §G, USER DECISION 2026-09-24: the driver's
+ * "GTC stuck in O1" watchdog (mod_onu gtc_o1_watchdog_tick) is USER-CONTROLLED. Stock2 arms it on every calibrated unit; ours
+ * only when the unit is calibrated (U-Boot goi_calibrated, falcon_goi_calibrated_get) AND gpon.onu.o1_watchdog is '1'; ABSENT
+ * or anything else = OFF, and OFF is WRITTEN (gtc_watchdog_set only stores the enable flag — oracle @0x3d480 — so writing
+ * the same value again is a no-op). When it fires our driver reboots cleanly once (#FAITHFUL-DEVIATION(o1 watchdog orderly
+ * reboot)). */
+void co_knob_o1_watchdog(void)
+{
+	char opt[CO_V], cal[CO_V], why[CO_V + 64], args[48];
+	int want = 0;
+	uget("gpon.onu.o1_watchdog", opt, sizeof opt);
+	env_f2("goi_calibrated", cal, sizeof cal);
+	if (!str_eq(opt, "1")) {
+		snprintf(why, sizeof why, "gpon.onu.o1_watchdog is '%s'", opt[0] ? opt : "absent");
+	} else if (str_eq(cal, "1")) {
+		want = 1;
+		strlcpy(why, "enabled, unit calibrated", sizeof why);
+	} else {
+		strlcpy(why, "enabled, but the unit is not calibrated (goi_calibrated)", sizeof why);
+	}
+	if (g_reconcile) {
+		u32 en;                                     /* gtcwg: "errorcode=0 enable=%u" */
+		if (co_onu_cli("gtc_watchdog_get ", g_kr, sizeof g_kr) == 0 && reply_u32(g_kr, "enable=", &en) &&
+		    en == (u32)want)
+			return;
+	}
+	snprintf(args, sizeof args, "gtc_watchdog_set %d", want);
+	onu_sh(args);
+	co_logt("[onu]", "GTC stuck-in-O1 watchdog %s: %s", want ? "ARMED" : "off", why);
+}
+
+/* onu.sh lan_watchdog — #CLONE-DELTA(user: lan watchdog option) W448 / DEVIATIONS §G, USER DECISION 2026-09-24: what the
+ * driver's LAN traffic watchdog DOES when it finds the LAN upstream stuck is USER-CONTROLLED through the module parameter
+ * lan_traffic_wd_reboot (#FAITHFUL-DEVIATION(lan watchdog orderly reboot)): only '1' switches the reboot on; ABSENT or anything
+ * else = OFF (only logged), and OFF is WRITTEN. Read back: a bool parameter reads Y/N. */
+void co_knob_lan_watchdog(void)
+{
+	char opt[CO_V], rb[32];
+	uget("gpon.onu.lan_watchdog", opt, sizeof opt);
+	const char *want = str_eq(opt, "1") ? "1" : "0";
+	if (!exists(LAN_WD_PARAM)) {
+		co_logt("[onu]", "LAN traffic watchdog: %s absent (mod_onu not loaded, or a driver "
+			"without this setting); left alone", LAN_WD_PARAM);
+		return;
+	}
+	if (g_reconcile) {
+		cat_file(LAN_WD_PARAM, rb, sizeof rb);
+		const char *cur = str_eq(rb, "Y") || str_eq(rb, "1") ? "1" : str_eq(rb, "N") || str_eq(rb, "0") ? "0" : "?";
+		if (str_eq(cur, want)) return;
+	}
+	(void)echo_to(LAN_WD_PARAM, want);
+	cat_file(LAN_WD_PARAM, rb, sizeof rb);
+	const char *have = str_eq(rb, "Y") || str_eq(rb, "1") ? "1" : str_eq(rb, "N") || str_eq(rb, "0") ? "0" : "?";
+	if (!str_eq(have, want)) {
+		co_logt("[onu]", "LAN traffic watchdog: wrote %s to %s but it reads '%s'", want, LAN_WD_PARAM, have);
+		return;
+	}
+	co_logt("[onu]", "LAN traffic watchdog reboot %s: gpon.onu.lan_watchdog is '%s'",
+		want[0] == '1' ? "ARMED" : "off (detections are only logged)", opt[0] ? opt : "absent");
+}
+
+/* onu.sh lan_policer — #CLONE-DELTA(user: lan policer option) TASKS #567 / DEVIATIONS B45 + §G, USER DECISION 2026-10-07:
+ * mod_onu owns the LAN port's exception (to-CPU) policer through lan_exc_policer (#FAITHFUL-DEVIATION(lan exception
+ * policer)); '1' writes "<cir>,<cbs>" (absent values: omcid's 8000000 and 240000), ABSENT or anything else writes "off" (the
+ * default), and OFF is WRITTEN. The driver re-applies it to the LAN-port rows on every write, so whatever omcid binds later
+ * is overridden; the meter pair is reprogrammed only when its values change. */
+void co_knob_lan_policer(void)
+{
+	char on[CO_V], cir[CO_V], cbs[CO_V], want[CO_V * 2 + 2], have[CO_V];
+	uget("gpon.onu.lan_policer", on, sizeof on);
+	uget("gpon.onu.lan_policer_cir", cir, sizeof cir);
+	uget("gpon.onu.lan_policer_cbs", cbs, sizeof cbs);
+	if (str_eq(on, "1")) snprintf(want, sizeof want, "%s,%s", cir[0] ? cir : "8000000", cbs[0] ? cbs : "240000");
+	else strlcpy(want, "off", sizeof want);
+	if (!exists(LAN_POL_PARAM)) {
+		co_logt("[onu]", "LAN policer: %s absent (mod_onu not loaded, or a driver without this "
+			"setting); left alone", LAN_POL_PARAM);
+		return;
+	}
+	if (g_reconcile && cat_file(LAN_POL_PARAM, have, sizeof have) && str_eq(have, want)) return;
+	if (!echo_to(LAN_POL_PARAM, want)) {
+		co_logt("[onu]", "LAN policer: mod_onu refused '%s' (cir 3..312500000, cbs 1..1048575; dmesg has the rest)", want);
+		return;
+	}
+	cat_file(LAN_POL_PARAM, have, sizeof have);
+	if (!str_eq(have, want)) {
+		co_logt("[onu]", "LAN policer: wrote '%s' to %s but it reads '%s'", want, LAN_POL_PARAM, have);
+		return;
+	}
+	if (str_eq(want, "off"))
+		co_logt("[onu]", "LAN policer off (the path to the CPU is not policed): gpon.onu.lan_policer is '%s'",
+			on[0] ? on : "absent");
+	else
+		co_logt("[onu]", "LAN policer on, %s: gpon.onu.lan_policer is '%s'", want, on[0] ? on : "absent");
+}
+
+/* #CLONE-DELTA(sn power cycling option) TASKS #605 (W872; DEVIATIONS §B B51 + §G "sn power cycling option"): mod_onu's SN-time
+ * power-level cycling — Lantiq's discovery fallback: while the OLT has not given the ONU an ONU-ID, the launch power steps full ->
+ * -3 dB -> -6 dB every N serial number responses (N = the driver's serial number request threshold, 10) — is USER-CONTROLLED
+ * through the module parameter sn_power_cycling (#FAITHFUL-DEVIATION(sn power cycling)): only '1' switches it on; ABSENT or
+ * anything else = OFF (the driver's default, = 7.5.1), and OFF is WRITTEN. Read back: the parameter reads 0 / 1. The Connection
+ * assistant OFFERS it on an O3 stall (tier 2); nothing switches it on by itself. */
+static const char *param_bool(const char *rb)
+{
+	return str_eq(rb, "Y") || str_eq(rb, "1") ? "1" : str_eq(rb, "N") || str_eq(rb, "0") ? "0" : "?";
+}
+
+void co_knob_sn_power_cycling(void)
+{
+	char opt[CO_V], rb[32];
+	uget("gpon.onu.sn_power_cycling", opt, sizeof opt);
+	const char *want = str_eq(opt, "1") ? "1" : "0";
+	if (!exists(SNPC_PARAM)) {
+		co_logt("[onu]", "Discovery power stepping: %s absent (mod_onu not loaded, or a driver without this setting); "
+			"left alone", SNPC_PARAM);
+		return;
+	}
+	if (g_reconcile) {
+		cat_file(SNPC_PARAM, rb, sizeof rb);
+		if (str_eq(param_bool(rb), want)) return;
+	}
+	(void)echo_to(SNPC_PARAM, want);
+	cat_file(SNPC_PARAM, rb, sizeof rb);
+	const char *have = param_bool(rb);
+	if (!str_eq(have, want)) {
+		co_logt("[onu]", "Discovery power stepping: wrote %s to %s but it reads '%s'", want, SNPC_PARAM, have);
+		return;
+	}
+	co_logt("[onu]", "Discovery power stepping %s: gpon.onu.sn_power_cycling is '%s'",
+		want[0] == '1' ? "on (until the OLT assigns an ONU-ID the launch power steps full, -3 dB, -6 dB)" : "off",
+		opt[0] ? opt : "absent");
+}
+
+/* #CLONE-DELTA(host path shaper option) W1154 (DEVIATIONS §B B54 + §G "host path shaper option"; USER DECISION, B45 / TASKS #567
+ * 2026-10-07 and 2026-11-07: "we don't want the management lan to be capped at all"): mod_onu's shaper of the "host" netdev's
+ * path — what the OLT sends the module's own IP host (its management VLAN, DHCP, TR-069) — set through its module parameter
+ * host_shaper (#FAITHFUL-DEVIATION(host path shaper)). Only '1' limits: "<rate>,<burst>" in the driver's units (bytes/s, bytes)
+ * from host_shaper_rate (kbit/s, x 125) and host_shaper_burst (bytes); an absent or refused value is 7.5.1's own (512 kbit/s,
+ * 2048 bytes). ABSENT or anything else writes "off" (the driver's default: no limit), and OFF is WRITTEN. The driver
+ * re-programs the shaper at once (after gpe_init; before, it stores the value for gpe_init). */
+static unsigned host_shaper_opt(const char *key, unsigned def, const char *unit)
+{
+	char v[CO_V], why[192];
+	uget(key, v, sizeof v);
+	if (!v[0]) return def;
+	if (gk_check(key, v, NULL, NULL, why, sizeof why) != GK_OK) {
+		co_logt("[onu]", "Host path limit: %s is refused (%s); %u %s is used", key, why, def, unit);
+		return def;
+	}
+	return (unsigned)co_atoi(v);
+}
+
+void co_knob_host_shaper(void)
+{
+	char on[CO_V], want[48], have[48];
+	unsigned kbps = 0, bytes = 0;
+	uget("gpon.onu.host_shaper", on, sizeof on);
+	if (str_eq(on, "1")) {
+		kbps = host_shaper_opt("gpon.onu.host_shaper_rate", 512u, "kbit/s");
+		bytes = host_shaper_opt("gpon.onu.host_shaper_burst", 2048u, "bytes");
+		snprintf(want, sizeof want, "%u,%u", kbps * 125u, bytes);
+	} else {
+		strlcpy(want, "off", sizeof want);
+	}
+	if (!exists(HOST_SHP_PARAM)) {
+		co_logt("[onu]", "Host path limit: %s absent (mod_onu not loaded, or a driver without this setting); left alone",
+			HOST_SHP_PARAM);
+		return;
+	}
+	if (g_reconcile && cat_file(HOST_SHP_PARAM, have, sizeof have) && str_eq(have, want)) return;
+	if (!echo_to(HOST_SHP_PARAM, want)) {
+		co_logt("[onu]", "Host path limit: mod_onu refused '%s' (dmesg has the reason)", want);
+		return;
+	}
+	cat_file(HOST_SHP_PARAM, have, sizeof have);
+	if (!str_eq(have, want)) {
+		co_logt("[onu]", "Host path limit: wrote '%s' to %s but it reads '%s'", want, HOST_SHP_PARAM, have);
+		return;
+	}
+	if (str_eq(want, "off"))
+		co_logt("[onu]", "Host path limit off (what the OLT sends the module's own IP host is not limited): "
+			"gpon.onu.host_shaper is '%s'", on[0] ? on : "absent");
+	else
+		co_logt("[onu]", "Host path limit on, %u kbit/s, burst %u bytes: gpon.onu.host_shaper is '1'", kbps, bytes);
+}
+
+void co_knobs_onu_boot(void)
+{
+	co_knob_o1_watchdog();
+	co_knob_lan_watchdog();
+	co_knob_lan_policer();
+	co_knob_sn_power_cycling();
+	co_knob_host_shaper();
+}
+
+/* ------------------------------------------------------------------------------------------------- the LCT port */
+/* #CLONE-DELTA(LCT VLAN at boot) F6 (DESIGN_NATIVE_CONFIG §1.6; DEVIATIONS §G): stock2 applied the LCT VLAN only when a Save
+ * changed it (its lct.sh's boot call tested two variables set nowhere), so a configured one was lost at every boot. This runs
+ * at boot (lct.sh: `config_onu lct_vlan`) and in every Save & Apply: the driver's `lanplvcg` compared, `lanplvcs` on a
+ * difference. */
+void co_knob_lct_vlan(void)
+{
+	char vlan[CO_V], vid[CO_V], dbg[128], cmd[64];
+	co_uci_get("network.lct.vlan", vlan, sizeof vlan);
+	co_uci_get("network.lct.vlan_id", vid, sizeof vid);
+	int te = str_eq(vlan, "1") ? 1 : 0;
+	int tv = (te && vid[0]) ? co_atoi(vid) : 0;
+	int ce = -1, cv = -1;
+	co_dbg_exec(ONU_BIN " lanplvcg 0 2>/dev/null");
+	int st = co_onu_cli("lanplvcg 0 ", g_kr, sizeof g_kr);
+	co_dbg_fail(st ? 1 : 0, ONU_BIN " lanplvcg 0 2>/dev/null");
+	if (st == 0) {
+		const char *p = strstr(g_kr, "enable=");
+		if (p) ce = co_atoi(p + 7);
+		p = strstr(g_kr, "vlan=");
+		if (p) cv = co_atoi(p + 5);
+	}
+	if (te != ce || (te && tv != cv)) {
+		snprintf(dbg, sizeof dbg, "%s lanplvcs 0 %d %d >/dev/null 2>&1", ONU_BIN, te, tv);
+		snprintf(cmd, sizeof cmd, "lanplvcs 0 %d %d ", te, tv);
+		co_dbg_exec("%s", dbg);
+		co_dbg_fail(co_onu_cli(cmd, g_kr, sizeof g_kr) ? 1 : 0, "%s", dbg);
+		if (te) co_log("Setting LCT VLAN: %d.", tv);
+		else co_log("Disabling LCT VLAN.");
+	}
+}
+
+void co_lct_mac_pick(const char *arg, char *dev, size_t devcap, u8 mac[6], bool log_note)
+{
+	char key[96], t[64], name[64], eth[64], note[512];
+	static char dmac[CO_V], imac[CO_V], cmdline[4096];
+	struct co_lct_mac r;
+	long n;
+	dev[0] = 0;
+	if (arg && *arg)
+		strlcpy(dev, arg, devcap);
+	if (!dev[0])
+		co_lct_device(dev, devcap, false);          /* W1036: netifd's device, never one spelling of the configuration */
+	if (!dev[0])
+		strlcpy(dev, "lct0", devcap);
+	dmac[0] = 0;
+	for (u32 i = 0; i < 64; i++) {                  /* every `config device`; the LAST one naming dev, as netifd keeps */
+		snprintf(key, sizeof key, "network.@device[%u]", i);
+		if (co_uci_get(key, t, sizeof t) != 0)
+			break;
+		snprintf(key, sizeof key, "network.@device[%u].name", i);
+		if (co_uci_get(key, name, sizeof name) == 0 && str_eq(name, dev)) {
+			snprintf(key, sizeof key, "network.@device[%u].macaddr", i);
+			co_uci_get(key, dmac, sizeof dmac);
+		}
+	}
+	co_uci_get("network.lct.macaddr", imac, sizeof imac);
+	n = io_read_file("/proc/cmdline", cmdline, sizeof cmdline);
+	if (n < 0)
+		cmdline[0] = 0;
+	(void)omng_cmdline_get(cmdline, "ethaddr", eth, sizeof eth);
+	co_lct_mac_resolve(dmac, imac, eth, 2, &r);     /* falcon_mac_get: lct* -> 2 */
+	if (log_note && co_lct_mac_note(&r, dev, note, sizeof note))
+		co_log("%s", note);
+	memcpy(mac, r.mac, 6);
+	explicit_bzero(eth, sizeof eth);
+}
+
+/* the six bytes of a `lanpmcg` reply: errorcode=0 pport=N mac_addr="d d d d d d" (decimal, the driver's own format) */
+static bool lanpmcg_mac(const char *reply, u8 mac[6])
+{
+	if (!str_startswith(reply, "errorcode=0 ")) return false;
+	const char *p = strstr(reply, "mac_addr=\"");
+	if (!p) return false;
+	p += 10;
+	for (int i = 0; i < 6; i++) {
+		u32 v = 0, k = 0;
+		while (*p >= '0' && *p <= '9' && k < 4) { v = v * 10u + (u32)(*p++ - '0'); k++; }
+		if (!k || v > 255) return false;
+		mac[i] = (u8)v;
+		if (i < 5 && *p++ != ' ') return false;
+	}
+	return *p == '"';
+}
+
+/* #CLONE-DELTA(LCT MAC filter follows the config) F5 (DESIGN_NATIVE_CONFIG §1.6; DEVIATIONS §G): the LAN_PORT row's unicast MAC
+ * filter — the field the GPON punt path matches INBOUND frames against (r350: a wrong one = RX silently zero while TX works) —
+ * had ONE writer, lct.sh at boot, so a LuCI change of the LCT MAC reached netifd at once and the filter only at the next boot.
+ * W908 (#658 F-J): ONE implementation for both — boot step C (lct.sh's lct_mac_cfg_set) and every Save & Apply — in two halves
+ * so the boot keeps lct.sh's order (resolve, the uncommitted network.lct.macaddr, then the filter and the netdev):
+ *   co_lct_mac_target  the port lct.sh programs (`${lctname##lct}` of the LCT device netifd uses — co_lct_device, W1036: one
+ *                      or two digits — a text the driver's sscanf would read as garbage is not sent) and the MAC
+ *                      (co_lct_mac_pick);
+ *   co_lct_mac_apply   compared with the driver's own row (`lanpmcg`): only a difference is written, with lct.sh's exact verb,
+ *                      and the netdev is given the same MAC when it differs (lct.sh's `ip link set`, the 2026-10-17 rule:
+ *                      filter and netdev hold ONE usable MAC).
+ * The U-Boot env is not written here; network.lct.macaddr only by the boot (lct.sh's uncommitted copy; a live change is the
+ * user's value already). Until W908 boot step C wrote the filter unconditionally with its own copy of this code. */
+/* W1036 (R2 #3): the LCT interface's device AS NETIFD USES IT — never one spelling of the configuration. netifd's own answer
+ * (`ubus call network.interface.lct status`: its "device") when it has the interface; at boot the lan stage may run before
+ * netifd registered it, so the boot waits for the object (`ubus -t 10 wait_for`); a netifd that does not answer (none
+ * running, a sandbox) is read by netifd's OWN rule over the configuration: `device`, else the first word of the legacy
+ * `ifname` (a restored stock2 / 19.07 / vendor archive names lct by ifname only: until W1036 such a unit lost the LAN_PORT
+ * filter at every boot — "network.lct.device is not set" — and with it LuCI and ssh on the LCT, its only local access).
+ * "" = no LCT interface (no network.lct section, or netifd and the configuration name no device). */
+void co_lct_device(char *dev, size_t cap, bool at_boot)
+{
+	static char out[4096];
+	char sec[32];
+	dev[0] = 0;
+	if (co_uci_get("network.lct", sec, sizeof sec) != 0) return;     /* no LCT interface configured: nothing to ask */
+	const char *st[] = { "/bin/ubus", "-t", "5", "call", "network.interface.lct", "status", NULL };
+	if (at_boot) {
+		const char *wf[] = { "/bin/ubus", "-t", "10", "wait_for", "network.interface.lct", NULL };
+		(void)co_run_capture(wf, out, sizeof out, 15000);
+	}
+	char nd[64] = "", cd[64] = "", ci[64] = "";
+	if (co_run_capture(st, out, sizeof out, 10000) == 0) {
+		const char *p = strstr(out, "\"device\": \"");
+		if (p) {
+			p += 11;
+			size_t n = strcspn(p, "\"");
+			if (p[n] == '"' && n > 0 && n < sizeof nd) {
+				memcpy(nd, p, n);
+				nd[n] = 0;
+			}
+		}
+	}
+	bool has_d = co_uci_get("network.lct.device", cd, sizeof cd) == 0, has_i = co_uci_get("network.lct.ifname", ci, sizeof ci) == 0;
+	gk_lct_device(dev, cap, nd, has_d ? cd : NULL, has_i ? ci : NULL);   /* W1035: THE rule omcid's -g reads too (gpon_keys.c) */
+}
+
+bool co_lct_mac_target(struct co_lct_mac_target *t, bool at_boot)
+{
+	char lctname[64];
+	memset(t, 0, sizeof *t);
+	co_lct_device(lctname, sizeof lctname, at_boot);            /* W1036: netifd's device (see above) */
+	strlcpy(t->port, str_startswith(lctname, "lct") ? lctname + 3 : lctname, sizeof t->port);
+	if (!t->port[0]) {
+		if (at_boot)
+			co_logt_err("[onu]", "lct_mac_cfg_set: neither network.lct.device nor network.lct.ifname set - LAN_PORT "
+				    "filter NOT set");     /* (lct.sh's own line: netifd named no device either) */
+		return false;
+	}
+	if (!co_digits(t->port) || strlen(t->port) > 2) {
+		if (at_boot)
+			co_logt_err("[onu]", "lct_mac_cfg_set: the LCT port '%s' is not a LAN port number - LAN_PORT filter NOT set",
+				    t->port);
+		return false;
+	}
+	co_lct_mac_pick(lctname, t->dev, sizeof t->dev, t->mac, at_boot);
+	omng_mac_fmt(t->mac, t->raw, false);
+	return true;
+}
+
+bool co_lct_mac_apply(const struct co_lct_mac_target *t, bool announce)
+{
+	char args[160], cur_s[32];
+	u8 cur[6];
+	bool ok = true;
+	snprintf(args, sizeof args, "lanpmcg %s ", t->port);
+	int st = co_onu_cli(args, g_kr, sizeof g_kr);
+	if (!(st == 0 && lanpmcg_mac(g_kr, cur) && !memcmp(cur, t->mac, 6))) {
+		snprintf(args, sizeof args, "lan_port_mac_cfg_set %s 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x", t->port, t->mac[0],
+			 t->mac[1], t->mac[2], t->mac[3], t->mac[4], t->mac[5]);
+		ok = onu_sh(args);
+		if (announce) co_log("LCT MAC filter (LAN port %s) set to the LCT MAC %s.", t->port, t->raw);
+	}
+	/* the netdev: lct.sh's `[ "$(cat /sys/class/net/<dev>/address)" = "$raw" ] || ip link set dev <dev> address <raw>` */
+	char path[96];
+	snprintf(path, sizeof path, "/sys/class/net/%s/address", t->dev);
+	if (!cat_file(path, cur_s, sizeof cur_s) || !str_eq(cur_s, t->raw)) {
+		const char *argv[] = { "/sbin/ip", "link", "set", "dev", t->dev, "address", t->raw, NULL };
+		if (co_run(argv, 10000) != 0) {
+			co_logt_err("[onu]", "lct_mac_cfg_set: could not set the MAC of %s", t->dev);
+			ok = false;
+		}
+	}
+	return ok;
+}
+
+void co_knob_lct_mac(void)
+{
+	struct co_lct_mac_target t;
+	if (co_lct_mac_target(&t, false)) (void)co_lct_mac_apply(&t, true);
+}
+
+/* ------------------------------------------------------------------------------------------------- the phase */
+void co_knobs_apply(void)
+{
+	g_reconcile = true;
+	co_knob_ignore_rx_loss();
+	co_knobs_onu_boot();
+	co_pins(CO_PINS_ALL, "[pin_cfg]");
+	co_knob_lct_mac();
+	co_knob_lct_vlan();
+}

@@ -1,0 +1,23 @@
+#!/bin/sh
+# #CLONE-DELTA(set_serial_number text, D34 / TASKS #618, 2026-10-15): the usage text only. stock2's said "vendor serial
+#   number (vendor SN) ... 16 character field"; `sfp_i2c -s SN -i 8` writes the GPON serial (A2h 233-240), which
+#   config_onu rewrites from /etc/config/gpon at every boot. The command is stock2's. Applied by stock2_payload.py.
+
+sfp=sfp_i2c
+
+usage() {
+		echo
+        echo "Usage: set_serial_number  <GPON SN>"
+        echo "       Writes the GPON serial number field of the emulated EEPROM (A2h bytes 233-240) and its stored"
+        echo "       copy: 4 characters + 8 hex digits, e.g. HWTC1234ABCD. It is NOT the SFP vendor serial (A0h)."
+        echo "       At every boot config_onu rewrites this field from gpon.onu.nSerial when that is set, and the"
+        echo "       ONU registers with that value: change the serial in LuCI (ONU Configuration), not here."
+        echo
+        exit
+}
+
+if [ $# != 1 ]; then
+      usage
+fi
+
+${sfp}  -s  $*  -i  8

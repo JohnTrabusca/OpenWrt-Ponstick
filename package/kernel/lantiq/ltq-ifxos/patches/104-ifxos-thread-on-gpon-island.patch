@@ -1,0 +1,35 @@
+From: MA5671A port <pedroteixeira@metric4.io>
+Subject: [PATCH] ifxos: bind every IFXOS kernel thread to the GPON drivers' CPU (SMP)
+
+IFXOS_ThreadInit() creates the threads of the GPON drivers (mod_onu's worker/ploam/psm/tod, mod_optic's worker), whose
+exclusion is 7.5.1's and exact only on one CPU. On an SMP kernel they run on GPON_ISLAND_CPU: kthread_create, then
+gpon_island_kthread_bind() (kernel patch 909; a no-op on UP), then wake_up_process — what kthread_run() did, with the bind
+in between. The thread name is passed as an argument, not as the format (TASKS #535, W707).
+
+--- a/src/linux/ifxos_linux_thread_drv.c	2026-10-07 03:15:02.773338315 +0100
++++ b/src/linux/ifxos_linux_thread_drv.c	2026-10-07 03:15:17.226428474 +0100
+@@ -39,6 +39,7 @@
+ #endif
+ #include <linux/signal.h>
+ #include <linux/kthread.h>
++#include <gpon_island.h>	/* MA5671A port: the GPON drivers' CPU (TASKS #535) */
+ 
+ #include "ifx_types.h"
+ #include "ifxos_rt_if_check.h"
+@@ -224,7 +225,15 @@
+                         (void *)pThrCntrl,
+                         IFXOS_DRV_THREAD_OPTIONS);
+ #else
+-         pThrCntrl->tid = kthread_run(IFXOS_KernelThreadStartup, (void *)pThrCntrl, pName);
++         /* MA5671A port (TASKS #535, W707): created, bound to the GPON drivers' CPU, then woken — every IFXOS thread
++            belongs to a GPON driver, whose exclusion is 7.5.1's (one CPU). gpon_island_kthread_bind() is a no-op on
++            a UP kernel; kthread_run() was create + wake with nothing in between. */
++         pThrCntrl->tid = kthread_create(IFXOS_KernelThreadStartup, (void *)pThrCntrl, "%s", pName);
++         if (!IS_ERR(pThrCntrl->tid))
++         {
++            gpon_island_kthread_bind(pThrCntrl->tid);
++            wake_up_process(pThrCntrl->tid);
++         }
+ #endif
+          pThrCntrl->bValid = IFX_TRUE;
+ 

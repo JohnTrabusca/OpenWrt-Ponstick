@@ -1,0 +1,54 @@
+### meadg 2 0 1
+errorcode=0 attr_data=00 
+### rc 0
+### meadg 2 0 0
+errorcode=-7
+### rc 0
+### meadg 2 0 2
+errorcode=-7
+### rc 0
+### meadg 7 1 1
+errorcode=0 attr_data=36 42 41 31 38 39 36 53 50 45 32 43 30 35 
+### rc 0
+### meadg 7 1 2
+errorcode=0 attr_data=01 
+### rc 0
+### meadg 131 0 1
+errorcode=0 attr_data=20 20 20 20 
+### rc 0
+### meadg 131 0 4
+errorcode=0 attr_data=30 78 30 30 30 30 30 30 30 30 30 30 30 30 
+### rc 0
+### meadg 262 32768 1
+errorcode=0 attr_data=00 ff 
+### rc 0
+### meadg 277 128 6
+errorcode=0 attr_data=01 01 00 00 
+### rc 0
+### meadg 277 128 7
+errorcode=0 attr_data=ff 42 
+### rc 0
+### meadg 263 32769 10
+errorcode=0 attr_data=80 00 
+### rc 0
+### meadg 257 0 2
+errorcode=0 attr_data=a0 
+### rc 0
+### meadg 11 257 5
+errorcode=0 attr_data=00 
+### rc 0
+### meadg 158 0 3
+errorcode=0 attr_data=00 
+### rc 0
+### meadg 999 0 1
+errorcode=-8
+### rc 0
+### meadg 11 5 1
+errorcode=-11
+### rc 0
+### meadg 257 0 10
+errorcode=0 attr_data=00 01 f4 00 
+### rc 0
+### meadg 257 0 15
+errorcode=-7
+### rc 0

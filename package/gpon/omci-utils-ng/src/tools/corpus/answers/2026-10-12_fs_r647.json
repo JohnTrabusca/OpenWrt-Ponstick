@@ -1,0 +1,23 @@
+{
+"session": "2026-10-12_fs_r647",
+"pinned_from": {
+"commit": "43e936e6",
+"run": "W978 re-pin (corpus_run --image head --jobs 4 on 43e936e6's tree): the answers with ONU2-G SysUpTime / PM interval end time zeroed (corpus_gate normalise_answer); the raw sha1 equals the W974 pin on all 11892 rows, result bytes too; 35 rows moved"
+},
+"about": "omcid's answer to every fed frame: [frame, request header (type dev class inst), result byte, sha1[:12] of the answer without its TCI]; upload = the MIB upload's class:instance",
+"answers": [
+[
+0,
+"4f0a00020000",
+"00",
+"00fff6787e9c"
+],
+[
+1,
+"490a01000000",
+"00",
+"11049799afc5"
+]
+],
+"upload": []
+}

@@ -1,0 +1,9 @@
+{
+ "about": "the CAPTURED stock2 MIB (bench spare, fibre-less, 2026-09-28), its own default template, an empty recording",
+ "ngd": {
+  "resets": 0
+ },
+ "replay": "real_stock2",
+ "template": "stock2:data_1g_8q_us1280_ds512.ini",
+ "trace": "# omci_trace: 0 record(s) shown, 0 written since the ring was created (it holds the last 1023), 0 skipped (being written or overwritten); recording ON\n"
+}

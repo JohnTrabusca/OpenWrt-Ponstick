@@ -1,0 +1,110 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* sfp_io_rt.c — the drop-in's device seam: plain syscalls (see sfp_io.h). */
+#include "sfp_io.h"
+#include "slog/slog.h"
+#include "omng_paths.h"
+#include "proc/proc.h"
+#include "mono/mono.h"
+#include <syslog.h>
+#include <sys/wait.h>
+#include "io/io.h"
+#include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+
+int sio_open(const char *path) { int fd = open(path, O_RDWR | O_CLOEXEC, 0644); return fd < 0 ? -errno : fd; }
+int sio_close(int fd) { return close(fd) ? -errno : 0; }
+int sio_ioctl(int fd, u32 req, void *arg)
+{
+	int r;
+	do r = ioctl(fd, req, arg); while (r < 0 && errno == EINTR);
+	return r < 0 ? -errno : r;
+}
+/* TASKS #673: the module's children are started SPAWN-STYLE and never by fork() — this code runs on a thread of omci_ngd (the
+ * EEPROM monitor module, ngd_mod.h), and a fork() of that process copies it page by page on the next writes (the class the live
+ * PON drops were traced to, ISSUE_LIVE_PON_DROPS_R660 steps 14-19). Until #673 the detached start forked an intermediate
+ * that took its own session and spawned the program, and the reboot forked twice and ran omng_reboot_run in the copy.
+ * Now: proc_spawn (musl's posix_spawn, CLONE_VM|CLONE_VFORK; the child starts with no signal blocked and every signal at its
+ * default — the module thread blocks every signal, proc.h) and, DETACHED, its own session (proc_opt.setsid). A detached child is still ours:
+ * kids[] remembers it and sio_reap(), called on every pass of the module loop (at least once a second), collects it with
+ * waitpid(pid, WNOHANG) — the thread never waits for it, and an exited child is a zombie for at most one pass. The host never
+ * reaps a module's children while the module RUNS (omci_ngd.c reap(): by pid, its guardian only), and kids[] outlives a module
+ * restart (it is this file's, not the module's state). Only ONE thread touches kids[] at a time, so it takes no lock: the module's
+ * (sio_handover / sio_reboot / sio_reap from its loop) while it runs, the host's (ngd_mod_reap_idle -> sio_reap, W1038) while it
+ * does not — between an end and its restart, and after it is given up for the boot, when a child it left would otherwise stay a
+ * zombie until the process exits. A child left at the process's exit is init's. */
+#ifndef SIO_PROGRAM_PATH                               /* TEST BUILDS ONLY override it (test/sio_spawn_test.c's fake program) */
+#define SIO_PROGRAM_PATH OMNG_PROGRAM_PATH
+#endif
+#define SIO_KIDS 4u                                   /* a host write is saved at most every 30 s, plus one reboot */
+static struct { int pid; char what[48]; } kids[SIO_KIDS];
+
+void sio_reap(void)
+{
+	for (u32 i = 0; i < SIO_KIDS; i++) {
+		if (kids[i].pid <= 0) continue;
+		int st = 0;
+		long w;
+		while ((w = waitpid(kids[i].pid, &st, WNOHANG)) < 0 && errno == EINTR) {}
+		if (w == 0) continue;                                 /* still running */
+		if (w > 0 && !(WIFEXITED(st) && WEXITSTATUS(st) == 0))
+			slog(LOG_ERR, "%s ended with status 0x%x", kids[i].what, (u32)st);
+		kids[i].pid = 0;                                      /* reaped (or not ours any more: ECHILD) */
+	}
+}
+
+static int detach(const char *const argv[], const char *what)
+{
+	struct proc_io io = { PROC_NULL, PROC_NULL, PROC_NULL };
+	struct proc_opt detached = { .setsid = true };
+	u32 i;
+	sio_reap();
+	for (i = 0; i < SIO_KIDS && kids[i].pid > 0; i++) {}
+	if (i == SIO_KIDS) return -EBUSY;                             /* never: see SIO_KIDS */
+	int pid = proc_spawn(argv, NULL, &io, &detached);
+	if (pid < 0) return pid;
+	kids[i].pid = pid;
+	strlcpy(kids[i].what, what, sizeof kids[i].what);
+	return 0;
+}
+
+/* the one reboot every omci-utils-ng program does (omng_reboot.h), started as omcid starts it: `omng reboot_unit` — a fresh
+ * process runs the sequence (and detaches it) and exits at once */
+int sio_reboot(const char *why)
+{
+	const char *const argv[] = { SIO_PROGRAM_PATH, "reboot_unit", "--who", "sfp_i2c", "--why", why, NULL };
+	return detach(argv, "the reboot command (omng reboot_unit)");
+}
+
+/* W922: `omng config_onu host_identity <fields>` (stdio on /dev/null, the minimal environment, every signal unblocked and at
+ * its default). Waited for (wait_ms > 0): up to wait_ms (TERM, grace, KILL after it). Detached (0): its own session, reaped by
+ * sio_reap. */
+int sio_handover(const char *fields, int wait_ms)
+{
+	char f[128];
+	strlcpy(f, fields, sizeof f);
+	const char *const argv[] = { SIO_PROGRAM_PATH, "config_onu", "host_identity", f, NULL };
+	struct proc_io io = { PROC_NULL, PROC_NULL, PROC_NULL };
+	if (wait_ms > 0) {
+		int pid = proc_spawn(argv, NULL, &io, NULL);
+		if (pid < 0) return pid;
+		int st = proc_wait(pid, wait_ms);
+		if (st < 0) return st;
+		return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -EAGAIN;
+	}
+	return detach(argv, "config_onu host_identity (the router's EEPROM write)");
+}
+int sio_sleep_ms(u32 ms) { return mono_sleep_ms(ms); }
+int sio_poll(struct pollfd *fds, u32 n, int timeout_ms) { int r = poll(fds, n, timeout_ms); return r < 0 ? -errno : r; }
+long sio_read_vpe1_stats(char *buf, u32 cap) { return io_read_file(SFP_VPE1_STATS_PATH, buf, cap); }
+int sio_write_file(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC, 0);
+	if (fd < 0) return -errno;
+	long r = io_write_all(fd, text, strlen(text));
+	close(fd);
+	return r < 0 ? (int)r : 0;
+}

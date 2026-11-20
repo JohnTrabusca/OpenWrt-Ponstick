@@ -1,0 +1,160 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "id.serial",
+   "detail": "Most operators only accept the device they registered for the line. Enter the serial number printed on the operator's own device.",
+   "evidence": [
+    {
+     "code": "ev.sn_no_id",
+     "facts": {
+      "since_s": 400,
+      "state": 3
+     },
+     "text": "The module announced its serial number, but the OLT never assigned it a connection number."
+    }
+   ],
+   "facts": {
+    "state": 3
+   },
+   "fix": {
+    "ask": [
+     "nSerial"
+    ],
+    "effect": "reboot",
+    "kind": "ask",
+    "label": "Enter the serial number of the operator's device",
+    "label_code": "fix.enter_serial",
+    "observe_first": false,
+    "risk": "needs_info",
+    "tier": 2,
+    "tier_label": "Needs information from you"
+   },
+   "id": "id.serial",
+   "severity": "err",
+   "stage": "registered",
+   "text": "The OLT does not recognise this module's serial number."
+  },
+  {
+   "applied": false,
+   "code": "reg.power_stepping",
+   "detail": "If the serial number is correct, the module can alternate between full and reduced power until the OLT responds.",
+   "evidence": [
+    {
+     "code": "ev.sn_no_id",
+     "facts": {
+      "since_s": 400,
+      "state": 3
+     },
+     "text": "The module announced its serial number, but the OLT never assigned it a connection number."
+    }
+   ],
+   "facts": {
+    "on": false,
+    "state": 3
+   },
+   "fix": {
+    "counts_attempts": false,
+    "effect": "live",
+    "kind": "uci",
+    "label": "Try full and lower power in turn",
+    "label_code": "fix.sn_power_cycling",
+    "observe_first": false,
+    "risk": "launch_power",
+    "tier": 2,
+    "tier_label": "Visible to the OLT \u2014 the module's launch power changes",
+    "uci": [
+     [
+      "gpon",
+      "onu",
+      "sn_power_cycling",
+      "1"
+     ]
+    ]
+   },
+   "id": "reg.power_stepping",
+   "severity": "warn",
+   "stage": "registered",
+   "text": "The OLT may not receive this module at the power it requested."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [
+   "service_map"
+  ],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "MA5800-X7",
+  "known": true,
+  "vendor_id": "HWTC",
+  "vendor_name": "Huawei",
+  "version": "V100R019"
+ },
+ "recording": {
+  "available": false,
+  "held": null,
+  "reason": "not-registered",
+  "records": null
+ },
+ "refusals": [],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.no_id",
+   "facts": {
+    "id_assigned": false,
+    "o5_leaves_10min": 0,
+    "onu_id": null,
+    "serial_sent": true,
+    "since_s": 400,
+    "source": "events",
+    "state": 3
+   },
+   "id": "registered",
+   "state": "err",
+   "text": "The OLT does not recognise this module's serial number. Enter the serial number of the operator's own device."
+  },
+  {
+   "code": "omci.wait_reg",
+   "facts": {},
+   "id": "omci",
+   "state": "wait",
+   "text": "The OLT sends the configuration once the module is registered."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

@@ -1,0 +1,14 @@
+# hand_w935_msc.txt — W935 (a4_specs/W935_sudo_me310_table_get.md): ME 310's service package table (attribute 6) read by an OLT
+# right after its Create, as sudo's CIG / Nokia-family OLT does (tester_logs/2026-10-26_r660_sudo_b trace #551: Get 0x0400 -> 1,
+# then Set attribute 3). Run at --omcc 160 (stock2 = ours: Get 6 / Get 7 -> 1, masks 0 — 7.5.1's record has attribute 6 at 0xA1+,
+# me751.json omcc_mask 768) and --omcc 162 (Get 6 -> 0 + 0x0400 + size 0 on both; Get 7 ledgered later-310-preview-get). The Get-Nexts are
+# ledgered msc-get-next (OMCID-FIX(msc get next): stock2 2, ours 3 + the mask on an empty / absent copy).
+# TCI ACTION CLASS INSTANCE [CONTENT-HEX]   (actions: 4 Create, 8 Set, 9 Get, 26 Get-Next)
+0x7101  4    45 0x0001 0101000000280008001e00  # Create MAC bridge service profile 1 (r605 #495)
+0x7102  4    47 0x0001 00010101010100000001010101  # Create MAC bridge port 1 on PPTP 0x0101 (r605 #501)
+0x7103  4   310 0x0001 00000100000000000000  # Create Multicast subscriber config info 1 (r605 #531)
+0x7104  9   310 0x0001 0400  # Get attr 6 Service package table (sudo's OLT's ask)
+0x7105 26   310 0x0001 04000000  # Get-Next attr 6 seq 0
+0x7106  9   310 0x0001 0200  # Get attr 7 Allowed preview groups table
+0x7107  9   310 0x0001 f800  # Get attrs 1-5
+0x7108  8   310 0x0001 20000000  # Set attr 3 = 0 (sudo's OLT's next step)

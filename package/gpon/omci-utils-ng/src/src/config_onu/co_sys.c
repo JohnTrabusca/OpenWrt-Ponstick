@@ -1,0 +1,1122 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#define _GNU_SOURCE            /* program_invocation_short_name (<errno.h>) */
+#include <errno.h>
+/* co_sys.c — see co_sys.h. */
+#include "co_sys.h"
+#include "co_pure.h"
+#include "base/base.h"
+#include "str/str.h"
+#include "arena/arena.h"
+#include "io/io.h"
+#include "mono/mono.h"
+#include "proc/proc.h"
+#include "slog/slog.h"
+#include "gpon/gpon.h"
+#include "ucf/ucf.h"
+#include "uenv/uenv.h"
+#include <string.h>
+#include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <poll.h>
+#include <signal.h>
+#include <time.h>
+#include <syslog.h>
+#include <sys/stat.h>
+#include <sys/ioctl.h>
+#include "uenv/uenv.h"
+#include "../common/omng_envguard.h"
+#include "../common/omng_paths.h"
+#include "../common/omng_env.h"       /* THE env open/buffers and THE MTD guard (r626 D4); OMNG_PROGRAM_PATH */
+#include "../common/omng_estop.h"     /* TASKS #632 (b): the O7 latch's file */
+#include "../common/omng_board.h"     /* W1178: the board fact */
+#include "boot/cb_pure.h"             /* the old env reader's rule (cb_cut_f2, cb_estop: vector-tested against the script) */
+extern char **environ;                 /* POSIX: the program declares it (musl: <unistd.h> only with _GNU_SOURCE) */
+
+bool co_debug;
+static const char *g_prog = "config_onu";      /* __progname in the stock debug lines */
+
+/* =========================================================================================== logging */
+void co_log_init(void)
+{
+	/* stock never calls openlog(): uClibc's default ident is "syslog", facility user, no pid (W467 measured
+	 * "<13>… syslog: [config_onu] …") */
+	slog_open("syslog", 0, LOG_USER);
+	if (program_invocation_short_name && *program_invocation_short_name)   /* musl's __progname: argv[0]'s basename */
+		g_prog = program_invocation_short_name;
+}
+
+#ifdef CONFIG_ONU_VIE
+/* VIE BUILD ONLY (tool.mk: build/mips/config_onu.vie — vendor_init_equiv.py / pin_chain_equiv.py's box): every log line is
+ * ALSO appended to the box's stub log in the stubs' format (`logger <-t> <TAG> <MSG>`), so a line this program writes and
+ * the one a replaced shell script wrote with logger(1) compare as one stream */
+static void vie_log(const char *pfx, const char *tag, const char *msg)
+{
+	char line[1400];
+	int fd = open("/tmp/.w532cmd", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+	if (fd < 0) return;
+	int l = snprintf(line, sizeof line, "logger%s <-t> <%s> <%s>\n", pfx, tag, msg);
+	if (l > 0) io_write_all(fd, line, MIN((size_t)l, sizeof line - 1));
+	close(fd);
+}
+#endif
+
+static void vlog(int pri, const char *pfx, const char *fmt, va_list ap)
+{
+	char msg[1024];
+	vsnprintf(msg, sizeof msg, fmt, ap);
+	slog(pri, "%s%s", pfx, msg);
+#ifdef CONFIG_ONU_VIE
+	if (!strncmp(pfx, "[config_onu] ", 13)) vie_log("", "[config_onu]", msg);
+#endif
+}
+
+/* TASKS #621 Step 4 (co_knobs.c): a line under ANOTHER program's tag — `logger -t TAG MSG` (user.notice), exactly what the
+ * replaced shell function wrote (its readers grep these tags: "[onu]", "[lan_link_mode]", "[pin_cfg]") */
+void co_logt(const char *tag, const char *fmt, ...)
+{
+	char msg[1024];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof msg, fmt, ap);
+	va_end(ap);
+	slog_logger(tag, NULL, msg);
+#ifdef CONFIG_ONU_VIE
+	vie_log("", tag, msg);
+#endif
+}
+
+/* onu.sh / lct.sh `log()`: `logger -s -p daemon.err -t TAG MSG 2> /dev/console` — syslog at daemon.err, and the same line on
+ * the console (logger -s's stderr form "TAG: MSG") */
+void co_logt_err(const char *tag, const char *fmt, ...)
+{
+	char msg[1024], line[1100];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof msg, fmt, ap);
+	va_end(ap);
+	slog_logger(tag, "daemon.err", msg);
+	int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC, 0);
+	if (fd >= 0) {
+		int l = snprintf(line, sizeof line, "%s: %s\n", tag, msg);
+		if (l > 0) io_write_all(fd, line, MIN((size_t)l, sizeof line - 1));
+		close(fd);
+	}
+#ifdef CONFIG_ONU_VIE
+	vie_log(" <-s> <-p> <daemon.err>", tag, msg);
+#endif
+}
+
+void co_log(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vlog(LOG_USER | LOG_NOTICE, "[config_onu] ", fmt, ap);
+	va_end(ap);
+}
+
+void co_dbg_exec(const char *fmt, ...)
+{
+	if (!co_debug) return;
+	char cmd[900];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(cmd, sizeof cmd, fmt, ap);
+	va_end(ap);
+	slog(LOG_USER | LOG_DEBUG, "[%s cmd] executing: '%s'", g_prog, cmd);
+}
+
+void co_dbg_fail(int ret, const char *fmt, ...)
+{
+	if (!co_debug || ret == 0) return;
+	char cmd[900];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(cmd, sizeof cmd, fmt, ap);
+	va_end(ap);
+	slog(LOG_USER | LOG_WARNING, "[%s fail] ret=%d cmd='%s'", g_prog, ret, cmd);
+}
+
+/* =========================================================================================== UCI */
+#define QMAX 16
+static struct { enum ucf_opk op; char pkg[32], sec[64], opt[64], val[CO_V]; } g_q[QMAX];
+static u32 g_nq;
+static u8 g_uci_arena[256 * 1024] __attribute__((aligned(8)));
+
+/* `uci get` = load the package (file + pending delta) and print the value. ucf_get_str() does this with a fixed
+ * 64 KiB scratch; a gpon file grown past that (a pasted multi-KB goivalue) would make EVERY get fail, so the load
+ * uses this tool's own larger buffers (bss, touched only as far as the file needs). */
+static char g_uci_file[192 * 1024];
+
+/* TASKS #493 (W722): the two buffers GROW. ucf needs about FOUR times a package's largest value in its arena (the
+ * file copy, parse_str's kept token, val_alloc's duplicate, then the export into what is left — ucf.c slurp /
+ * parse_str / val_alloc / ucf_commit_ops), so the fixed 256 KiB arena failed every commit of a gpon file holding a
+ * value past ~64 KB (-ENOBUFS from the export, -EBADMSG "out of memory" from the parse past ~85 KB) and every READ of
+ * one past 192 KiB (-EFBIG) — and the identity migration (gone with W908) acted on the old values anyway.
+ * Now a load that hits either limit, and a commit that runs out of arena, retry on an anonymous mapping twice the size
+ * (the statics stay the first try: no mapping for any ordinary file). Accepted: a package file up to UCI_FILE_MAX;
+ * past it (or an arena past UCI_ARENA_MAX) the load / commit fails and says so (uc_get, co_uci_commit), and the
+ * callers that write the EEPROM from the config refuse (config_onu.c id_anchor / id_apply). */
+#define UCI_FILE_MAX UCF_FILE_MAX            /* #574: the bounds are ucf's, shared with the monitor */
+#define UCI_ARENA_MAX UCF_ARENA_MAX
+static void *g_uf = g_uci_file;                 /* the load's file buffer: g_uci_file, or a mapping */
+static u32 g_uf_cap = sizeof g_uci_file;
+static void *g_ua;                              /* the cache + commit arena: g_uci_arena, or a mapping (set below) */
+static u32 g_ua_cap;
+
+/* D2 (r626, W715 P6): each package is PARSED once per process, not once per get (137 k instructions per get on the
+ * shipped 4.9-KB gpon file, W715 §F5; a verb reads gpon 2-30 times). The parsed model of up to UC_N packages stays in
+ * g_uci_arena with the identity of the two files it was read from (/etc/config/<pkg> and the /tmp/.uci/<pkg> delta:
+ * device, inode, size, mtime and ctime to the nanosecond — stat()ed BEFORE the load; ctime cannot be set back by a
+ * writer, so a rewrite that restores mtime is still seen). Every get stat()s both files again (2
+ * syscalls, instead of the load's open + flock + fstat + read + close per file) and re-loads when either differs, so a
+ * change by another writer is seen as before: libuci's commit renames a new file over the old one (a new inode), and its
+ * `uci set` appends to the delta (a larger size).
+ * Dropped at once: by this process's own co_uci_commit (it re-uses the arena), and around every child it runs (a child
+ * may commit). A load failure is never kept (the next get tries again, as before).
+ * THE TRADE (test/uci_cache_co.c pins every case around it): a file rewritten IN PLACE to the same size within one
+ * timestamp tick of the filesystem (JFFS2, the unit's overlay: 1 s), or renamed over by a file that got the cached
+ * inode number back, same size, same tick, is not seen until one of the drops above. libuci never writes a config or
+ * delta file in place with the same size; a hand edit inside one config_onu run could. */
+#define UC_N 4
+struct uc_sig { u64 dev, ino; s64 size, mt, ct; u32 mtn, ctn; bool exists, unknown; };
+static struct uc_ent { bool on; char pkg[32]; ucf_pkg p; struct uc_sig conf, delta; } g_uc[UC_N];
+static struct arena g_uc_arena;
+static u32 g_uc_loads, g_uc_hits;               /* co_uci_cache_stats (tests) */
+#ifdef CONFIG_ONU_SANDBOX
+static const struct ucf_dirs *g_uc_dirs;     /* test builds only: the test's config / save dirs */
+void co_uci_dirs_set(const struct ucf_dirs *d) { g_uc_dirs = d; }
+#else
+#define g_uc_dirs ((const struct ucf_dirs *)NULL)
+#endif
+
+void co_uci_cache_stats(u32 *loads, u32 *hits) { *loads = g_uc_loads; *hits = g_uc_hits; }
+
+static void uc_drop(void)
+{
+	if (!g_ua) { g_ua = g_uci_arena; g_ua_cap = sizeof g_uci_arena; }
+	for (u32 i = 0; i < UC_N; i++) g_uc[i].on = false;
+	arena_init(&g_uc_arena, g_ua, g_ua_cap);
+}
+
+/* #493: grow a buffer — ucf_grow() (ucf.c; #574 moved it there so the monitor grows its buffers the same way) */
+#define uc_grow ucf_grow
+
+static void uc_sig_of(const char *dir, const char *pkg, struct uc_sig *g)
+{
+	char path[160];
+	struct stat st;
+	memset(g, 0, sizeof *g);
+	/* W912: a path that does not fit cannot be stat'ed, so its file's identity is UNKNOWN — never equal to anything (the package is
+	 * reloaded at every get). It read as "absent" before: the cache then kept a package another writer had changed (the test's
+	 * scratch dir is longer in a git worktree, which is how this showed). /etc/config and /tmp/.uci on the unit are far shorter. */
+	if (snprintf(path, sizeof path, "%s/%s", dir, pkg) >= (int)sizeof path) { g->unknown = true; return; }
+	if (stat(path, &st) == 0) {
+		g->exists = true; g->dev = st.st_dev; g->ino = st.st_ino; g->size = st.st_size;
+		g->mt = st.st_mtim.tv_sec; g->mtn = st.st_mtim.tv_nsec; g->ct = st.st_ctim.tv_sec; g->ctn = st.st_ctim.tv_nsec;
+	}
+}
+
+static bool uc_sig_eq(const struct uc_sig *a, const struct uc_sig *b)
+{
+	return !a->unknown && !b->unknown && a->exists == b->exists && a->dev == b->dev && a->ino == b->ino && a->size == b->size && a->mt == b->mt &&
+	       a->mtn == b->mtn && a->ct == b->ct && a->ctn == b->ctn;
+}
+
+/* the parsed package `pk`, loaded if it is not kept or its files changed; NULL + *err on a load failure */
+static const ucf_pkg *uc_get(const char *pk, int *err)
+{
+	struct uc_sig c, d;
+	const char *cdir = g_uc_dirs && g_uc_dirs->confdir ? g_uc_dirs->confdir : "/etc/config";
+	const char *sdir = g_uc_dirs && g_uc_dirs->savedir ? g_uc_dirs->savedir : "/tmp/.uci";
+	if (!g_uc_arena.base) uc_drop();
+	uc_sig_of(cdir, pk, &c);
+	uc_sig_of(sdir, pk, &d);
+	struct uc_ent *e = NULL;
+	for (u32 i = 0; i < UC_N; i++)
+		if (g_uc[i].on && str_eq(g_uc[i].pkg, pk)) { e = &g_uc[i]; break; }
+	if (e && uc_sig_eq(&e->conf, &c) && uc_sig_eq(&e->delta, &d)) { g_uc_hits++; return &e->p; }
+	/* (re)load: kept packages live in one bump arena, so a changed or new package that does not fit drops them all;
+	 * #493: a package that does not fit even alone grows the arena, and one larger than the file buffer grows that */
+	for (int pass = 0; pass < 32; pass++) {
+		struct uc_ent *slot = NULL;
+		for (u32 i = 0; i < UC_N && !slot; i++) if (!g_uc[i].on) slot = &g_uc[i];
+		if (!slot) { uc_drop(); slot = &g_uc[0]; }
+		u32 mark = arena_mark(&g_uc_arena);
+		g_uc_loads++;
+		int r = ucf_load(&slot->p, &g_uc_arena, pk, g_uc_dirs, g_uf, g_uf_cap);
+		/* an arena exhausted inside the parse comes back as -EBADMSG ("out of memory"): the latch tells them apart */
+		bool oom = g_uc_arena.failed || r == -ENOMEM;
+		if (r == 0 && !oom) {
+			for (u32 i = 0; i < UC_N; i++)              /* an older model of the same package is superseded */
+				if (g_uc[i].on && &g_uc[i] != slot && str_eq(g_uc[i].pkg, pk)) g_uc[i].on = false;
+			strlcpy(slot->pkg, pk, sizeof slot->pkg);
+			slot->conf = c;
+			slot->delta = d;
+			slot->on = strlen(pk) < sizeof slot->pkg;
+			return &slot->p;
+		}
+		arena_rewind(&g_uc_arena, mark);
+		g_uc_arena.failed = false;
+		if (r == -EFBIG) {                           /* the file buffer: the file's size (+ room to prove EOF) */
+			u32 want = c.size >= 0 && c.size < (s64)UCI_FILE_MAX ? (u32)c.size + 4096u : UCI_FILE_MAX;
+			if (!uc_grow(&g_uf, &g_uf_cap, g_uci_file, want, UCI_FILE_MAX)) { *err = r; return NULL; }
+			continue;
+		}
+		if (!oom) { *err = r; return NULL; }
+		bool others = false;
+		for (u32 i = 0; i < UC_N; i++) others |= g_uc[i].on;
+		if (!others && !uc_grow(&g_ua, &g_ua_cap, g_uci_arena, 0, UCI_ARENA_MAX)) { *err = -ENOMEM; return NULL; }
+		uc_drop();                                      /* first the other packages go; then the arena grows */
+	}
+	*err = -ENOMEM;
+	return NULL;
+}
+
+static int uci_get_raw(const char *path, char *out, u32 cap)
+{
+	char pb[160];
+	char *pk, *se, *op, *va;
+	strbuf o;
+	int err = 0;
+	if (strlcpy(pb, path, sizeof pb) >= sizeof pb) return -ENAMETOOLONG;
+	if (ucf_split_ptr(pb, &pk, &se, &op, &va) || va || !se) return -EINVAL;
+	const ucf_pkg *p = uc_get(pk, &err);
+	if (!p) return err;
+	sb_init(&o, out, cap);
+	return ucf_get_joined(p, se, op, &o);
+}
+
+static int uci_get_v(const char *key, char *out, size_t cap, bool trim)
+{
+	static char big[16384];
+	co_dbg_exec("/sbin/uci -q get %s 2>/dev/null", key);
+	int r = uci_get_raw(key, big, sizeof big);
+	if (r == -ENOBUFS) {
+		out[0] = 0;
+		return 2;                                      /* longer than any value this tool accepts */
+	}
+	if (r < 0) {
+		out[0] = 0;
+		/* W855: an option that is not set is a normal answer (every Save & Apply asks for network.lct.vlan_id, which is
+		 * usually absent): only a read that FAILED is a debug "fail" line — it read as an error in the System Log */
+		if (r != -ENOENT) co_dbg_fail(1, "/sbin/uci -q get %s 2>/dev/null", key);
+		return 1;
+	}
+	if (trim) co_trim(big);
+	if (strlcpy(out, big, cap) >= cap)          /* F-12: never SILENTLY (every caller's cap is 1 KiB or more) */
+		co_log("uci %s is longer than %u bytes; only the first %u are used.", key, (u32)cap - 1, (u32)cap - 1);
+	return 0;
+}
+
+int co_uci_get(const char *key, char *out, size_t cap) { return uci_get_v(key, out, cap, true); }
+int co_uci_get_raw(const char *key, char *out, size_t cap) { return uci_get_v(key, out, cap, false); }
+
+static bool uci_exists(const char *path)
+{
+	static char tmp[16384];
+	int r = uci_get_raw(path, tmp, sizeof tmp);
+	return r >= 0 || r == -ENOBUFS;
+}
+
+static void queue(enum ucf_opk op, const char *key, const char *val)
+{
+	char k[160];
+	char *pk, *se, *opn, *va;
+	if (g_nq == QMAX || strlcpy(k, key, sizeof k) >= sizeof k) return;
+	if (ucf_split_ptr(k, &pk, &se, &opn, &va) || !pk || !se) return;
+	g_q[g_nq].op = op;
+	strlcpy(g_q[g_nq].pkg, pk, sizeof g_q[0].pkg);
+	strlcpy(g_q[g_nq].sec, se, sizeof g_q[0].sec);
+	strlcpy(g_q[g_nq].opt, opn ? opn : "", sizeof g_q[0].opt);
+	if (strlcpy(g_q[g_nq].val, val ? val : "", sizeof g_q[0].val) >= sizeof g_q[0].val) return;
+	g_nq++;
+}
+
+void co_uci_set(const char *key, const char *val)
+{
+	co_dbg_exec("/sbin/uci -q set %s=%s", key, val);
+	if (co_debug) {                               /* stock `uci set` fails (rc 1) when the section is missing */
+		char sec[160];
+		strlcpy(sec, key, sizeof sec);
+		char *d = strrchr(sec, '.');
+		if (d) *d = 0;
+		if (!uci_exists(sec)) co_dbg_fail(1, "/sbin/uci -q set %s=%s", key, val);
+	}
+	queue(UCF_SET, key, val);
+}
+
+void co_uci_delete(const char *key)
+{
+	co_dbg_exec("/sbin/uci -q delete %s", key);
+	/* W855: deleting an option that is not there is "nothing to do", not a failure (stock's `uci delete` rc 1 was logged) */
+	queue(UCF_DELETE, key, NULL);
+}
+
+/* W1005: list edits, queued like set/delete (co_fw_zones: a firewall zone's network list) */
+void co_uci_add_list(const char *key, const char *val)
+{
+	co_dbg_exec("/sbin/uci -q add_list %s=%s", key, val);
+	queue(UCF_ADD_LIST, key, val);
+}
+
+void co_uci_del_list(const char *key, const char *val)
+{
+	co_dbg_exec("/sbin/uci -q del_list %s=%s", key, val);
+	queue(UCF_DEL_LIST, key, val);
+}
+
+int co_uci_load_own(const char *pkg, ucf_pkg *p, struct arena *a, struct ucf_big *b)
+{
+	return ucf_load_grow(p, a, pkg, g_uc_dirs, b);
+}
+
+int co_uci_pkg_err(const char *pkg)
+{
+	int err = 0;
+	return uc_get(pkg, &err) ? 0 : (err ? err : -EIO);
+}
+
+/* one ucf transaction on the cache's arena; #493: an arena that runs out (the parse latches `failed`, the export
+ * returns -ENOBUFS) is grown and the WHOLE transaction re-run — ucf_commit_ops writes nothing before its export has
+ * succeeded, so a retry starts from the same file and delta. The cache is dropped (its packages lived in the arena). */
+static int commit_once(const char *pkg, const struct ucf_op *ops, u32 n, bool *changed)
+{
+	for (;;) {
+		struct arena a;
+		uc_drop();
+		arena_init(&a, g_ua, g_ua_cap);
+		int r = ucf_commit_ops(pkg, ops, n, g_uc_dirs, &a, changed);
+		if (r >= 0 || !(a.failed || r == -ENOMEM || r == -ENOBUFS)) return r;
+		if (!uc_grow(&g_ua, &g_ua_cap, g_uci_arena, 0, UCI_ARENA_MAX)) return r;
+	}
+}
+
+int co_uci_commit(const char *arg)
+{
+	char pkg[32];
+	struct ucf_op ops[QMAX];
+	u32 n = 0;
+	bool changed;
+	co_dbg_exec("/sbin/uci -q commit %s", arg);
+	u32 i = 0;
+	while (arg[i] && arg[i] != '.' && i + 1 < sizeof pkg) pkg[i] = arg[i], i++;
+	pkg[i] = 0;
+	for (u32 k = 0; k < g_nq; k++) {
+		if (!str_eq(g_q[k].pkg, pkg)) continue;     /* never happens in config_onu's flows */
+		ops[n].op = g_q[k].op;
+		ops[n].sec = g_q[k].sec;
+		ops[n].opt = g_q[k].opt[0] ? g_q[k].opt : NULL;
+		ops[n].val = g_q[k].val;
+		n++;
+	}
+	int r = commit_once(pkg, ops, n, &changed);
+	if (r < 0 && n > 1) {
+		/* one op cannot apply (e.g. a missing section): stock ran each `uci set` separately, so do the same.
+		 * #493: the op that failed is reported (rc) — a caller acting on the queued values checks it */
+		int bad = 0;
+		for (u32 k = 0; k < n; k++) {
+			int rk = commit_once(pkg, &ops[k], 1, &changed);
+			if (rk < 0 && !bad) bad = rk;
+		}
+		r = commit_once(pkg, NULL, 0, &changed);
+		if (r >= 0 && bad != -ENOENT) r = bad;   /* a missing section stays stock's silent skip */
+	}
+	g_nq = 0;
+	uc_drop();                                     /* D2: the commit re-used the arena, and changed the package */
+	if (r < 0) {
+		co_dbg_fail(1, "/sbin/uci -q commit %s", arg);
+		/* #493: never silent — a caller that goes on from here must not act on what it queued */
+		co_log("uci commit %s failed (error %d): the change was not saved.", pkg, -r);
+	}
+	return r;
+}
+
+/* =========================================================================================== U-Boot env */
+/* r626 D4: the images live in omng_env's mapping (made at the first read, kept for this short-lived process: a
+ * co_env_peek pointer keeps its pre-r626 lifetime — valid until the next env write or spawn) */
+static struct omng_uenv g_cx;
+#define g_env (g_cx.e)
+static int g_env_state;                        /* 0 = not loaded, 1 = snapshot valid, < 0 = unreadable (-errno) */
+
+static u32 uenv_flags(void) { return CONFIG_ONU_MTD_WRITE ? UENV_ALLOW_MTD_WRITE : 0; }
+static void env_invalidate(void) { g_env_state = 0; }
+
+static int env_open_locked_f(u32 extra)
+{
+	/* /var/lock (fw_env_main.c's lock dir; /var -> /tmp on OpenWrt) is created by omng_uenv_open; uenv's own lock */
+	return omng_uenv_open(&g_cx, NULL, NULL, uenv_flags() | extra, true, OMNG_UENV_RT_LOCK, NULL);
+}
+
+static int env_open_locked(void)
+{
+	return env_open_locked_f(0);
+}
+
+static int env_load(void)
+{
+	if (g_env_state) return g_env_state > 0 ? 0 : g_env_state;
+	int r = env_open_locked();
+	if (r) { g_env_state = r; return r; }
+	omng_uenv_unlock(&g_cx);                       /* snapshot taken; the lock is released like fw_printenv's */
+	g_env_state = 1;
+	return 0;
+}
+
+const char *co_env_peek(const char *name)
+{
+	if (env_load()) return NULL;
+	return uenv_getvar(&g_env, name);
+}
+
+/* D17: config_onu.c id_stored — may the stored A2 image be read from the env at all */
+bool co_env_readable(void)
+{
+	return env_load() == 0;
+}
+
+static char g_board_ver[256];
+static bool board_ver(const char *name, char *out, size_t cap)
+{
+	(void)name;
+	return strlcpy(out, g_board_ver, cap) < cap && out[0];
+}
+
+const struct omng_board_row *co_board(void)
+{
+	bool have = co_env_get("ver", g_board_ver, sizeof g_board_ver) == 0;
+	return omng_board_get(have ? board_ver : NULL, NULL);
+}
+
+int co_env_get(const char *name, char *out, size_t cap)
+{
+	co_dbg_exec("/usr/sbin/fw_printenv %s 2>/dev/null", name);
+	const char *v = co_env_peek(name);
+	if (!v) {
+		out[0] = 0;
+		/* W855: an unset variable is a normal answer; only an environment that could not be READ is a debug "fail" */
+		if (!co_env_readable()) co_dbg_fail(1, "/usr/sbin/fw_printenv %s 2>/dev/null", name);
+		return -1;
+	}
+	if (strlcpy(out, v, cap) >= cap)            /* F-12: never SILENTLY; `update` reads goi_config RAW (peek) */
+		co_log("U-Boot variable %s is longer than %u bytes; only the first %u are used.", name, (u32)cap - 1,
+		       (u32)cap - 1);
+	co_trim(out);
+	return 0;
+}
+
+/* The MTD guard — omng_env.h's ONE rule (r626 D4): a char-device env is written only when ALL THREE hold:
+ *   1. the build is the shipped one (CONFIG_ONU_MTD_WRITE=1 — the single switch; the sandbox build has 0);
+ *   2. this process RUNS AS the installed program: /proc/self/exe IS /usr/sbin/omng, exactly (OMNG_PROGRAM_PATH: every
+ *      tool is an applet of it since TASKS #492, reached through the symlink at its old path; W487 F2: a suffix match let an
+ *      install-tree copy under /tmp pass; config_onu also refuses "<path> (deleted)"). An accident guard, not a security
+ *      boundary (root can write mtd1 anyway);
+ *   3. /proc/mtd names that mtdN "uboot_env" (both images: DATA, stock dmesg + our DTS label).
+ * The SAME rule gates the verbs' sfp_i2c spawns (co_sfp_i2c_set, W489 F-01): that child writes the env itself, so a
+ * copy that may not write mtd1 must not reach it through the child either. */
+enum { G_OK = OMNG_MTD_OK, G_SWITCH = OMNG_MTD_SWITCH, G_EXE = OMNG_MTD_EXE, G_NOTMTD = OMNG_MTD_NOTMTD, G_NAME = OMNG_MTD_NAME };
+
+static bool running_as_installed(void)
+{
+	static int cached = -1;
+	if (cached < 0) {
+		char exe[128];
+		bool del;
+		long xl = readlink("/proc/self/exe", exe, sizeof exe - 1);
+		cached = xl >= 0 && (exe[xl] = 0, omng_exe_is(exe, OMNG_PROGRAM_PATH, false, &del));
+	}
+	return cached;
+}
+
+/* the guard for ONE env device; is_chr false (a regular file: tests, sandbox) is always allowed */
+static int dev_guard(const char *path, bool is_chr)
+{
+	return omng_mtd_guard_dev(path, is_chr, CONFIG_ONU_MTD_WRITE, false, NULL);
+}
+
+static const char *guard_text(int g)
+{
+	switch (g) {
+	/* constant-folded: the shipped build (switch = 1) carries no copy of this text — check-config_onu asserts it */
+	case G_SWITCH: return CONFIG_ONU_MTD_WRITE ? "" : "this build has MTD writes disabled";
+	case G_EXE: return "not running as " OMNG_PROGRAM_PATH;
+	case G_NOTMTD: return "it is not an /dev/mtdN device";
+	default: return "it is not the uboot_env partition";
+	}
+}
+
+static int mtd_guard(const struct uenv *e)
+{
+	for (u32 i = 0; i < e->cfg.ndev; i++) {
+		const struct uenv_dev *d = &e->cfg.dev[i];
+		int g = dev_guard(d->path, d->is_chr);
+		if (g != G_OK) {
+			co_log("U-Boot environment on %s not written: %s.", d->path, guard_text(g));
+			return -EPERM;
+		}
+	}
+	return 0;
+}
+
+/* W489 F-01: may a child that writes the env (sfp_i2c -s) run? The devices are the ones /etc/fw_env.config names —
+ * the file the child's own fw_setenv / uenv reads — each stat()ed as the child's open would see it (symlinks
+ * followed). A device that does not exist cannot be opened by the child (fw_env opens without O_CREAT): allowed. An
+ * unreadable or unparsable config is allowed only for the drop-in at its path with the switch on: nothing then
+ * proves the env is not on an MTD. 0 = allowed; otherwise logged, with `what` naming the refused action. */
+static int child_env_guard(const char *what)
+{
+	char text[1024];                               /* the size uenv_open reads it with */
+	struct uenv_cfg cfg;
+	long n = io_read_file("/etc/fw_env.config", text, sizeof text);
+	if (n < 0 || uenv_parse_config(text, (u32)n, &cfg)) {
+		if (CONFIG_ONU_MTD_WRITE && running_as_installed()) return 0;
+		co_log("%s not run: it writes the U-Boot environment, and /etc/fw_env.config cannot be read to prove "
+		       "that is not an MTD (%s).", what, guard_text(CONFIG_ONU_MTD_WRITE ? G_EXE : G_SWITCH));
+		return -EPERM;
+	}
+	for (u32 i = 0; i < cfg.ndev; i++) {
+		struct stat st;
+		bool chr = stat(cfg.dev[i].path, &st) == 0 && S_ISCHR(st.st_mode);
+		int g = dev_guard(cfg.dev[i].path, chr);
+		if (g != G_OK) {
+			co_log("%s not run: it writes the U-Boot environment on %s, which this copy may not (%s).", what,
+			       cfg.dev[i].path, guard_text(g));
+			return -EPERM;
+		}
+	}
+	return 0;
+}
+
+static bool in_batch(const char *entry, const char *const *names, u32 n)
+{
+	for (u32 i = 0; i < n; i++) {
+		size_t l = strlen(names[i]);
+		if (!strncmp(entry, names[i], l) && entry[l] == '=') return true;
+	}
+	return false;
+}
+
+/* sync (co_env_set_sync): uboot-tools' fw_env.c dirty rule as well — a batch that changes nothing still writes when the two
+ * copies' data differ or one copy's CRC is bad (UENV_SYNC_COPIES: the same rule in lib/uenv, uenv_setvars) */
+static int env_set(const char *const *names, const char *const *values, u32 n, bool sync, bool pw_clear)
+{
+	for (u32 i = 0; i < n; i++) co_dbg_exec("/usr/sbin/fw_setenv %s '%s'", names[i], values[i]);
+	env_invalidate();
+	int r = env_open_locked_f(sync ? UENV_SYNC_COPIES : 0);
+	if (r) {
+		co_log("U-Boot environment not written: cannot read it (error %d).", r);
+		return r;
+	}
+	/* simulate the batch on the work buffer: refuse overflow, and prove nothing else changes (tripwire) */
+	u32 hdr = g_env.redundant ? 5 : 4, dlen = g_env.envsize - hdr;
+	const u8 *cur = g_env.img[g_env.current] + hdr;
+	u8 *sim = g_env.work + hdr;
+	/* W523 credential guard (omng_envguard.h): a batch that would DELETE a present nPassword / nSerial / goi_config /
+	 * ethaddr is refused whole — the tripwire below only sees variables OUTSIDE the batch. W1036: the guard's ONE exception
+	 * (nPassword's delete) is armed only by co_env_set_pw_clear — the PLOAM password's clear */
+	for (u32 i = 0; i < n; i++) {
+		const char *pv = uenv_get(cur, dlen, names[i]);
+		if (omng_env_refuse_delete_reset(names[i], values[i], pv && pv[0], pw_clear)) {
+			co_log("U-Boot environment not written: it would delete %s (credential guard).", names[i]);
+			r = -EPERM;
+			goto out;
+		}
+	}
+	memcpy(g_env.work, g_env.img[g_env.current], g_env.envsize);
+	for (u32 i = 0; i < n && !r; i++) {
+		bool ch;
+		r = uenv_set(sim, dlen, names[i], values[i], &ch);
+	}
+	if (r) {
+		co_log("U-Boot environment not written: the new values do not fit (error %d).", r);
+		goto out;
+	}
+	for (const char *e = uenv_next(cur, dlen, NULL); e; e = uenv_next(cur, dlen, e)) {
+		if (in_batch(e, names, n)) continue;
+		const char *eq = strchr(e, '=');
+		if (!eq) continue;
+		char nm[128];
+		strlcpy(nm, e, MIN(sizeof nm, (size_t)(eq - e + 1)));
+		const char *nv = uenv_get(sim, dlen, nm);
+		if (!nv || !str_eq(nv, eq + 1)) {
+			co_log("U-Boot environment not written: variable %s would change (tripwire).", nm);
+			r = -EIO;
+			goto out;
+		}
+	}
+	bool resync = sync && g_env.redundant &&
+		      (g_env.info.data_differ || !g_env.info.crc_ok[0] || !g_env.info.crc_ok[1]);
+	if (!memcmp(sim, cur, dlen) && !resync) goto out;   /* no real change (and no copy to resync): no erase, no write */
+	r = mtd_guard(&g_env);
+	if (r) goto out;
+	bool written;
+	char unsafe[160];
+	unsafe[0] = 0;
+	/* 2026-10-17 (omng_envsafe.h): never write an env U-Boot would not boot from, or one at another place than
+	 * /etc/fw_env.config says (a non-Huawei stick's layout) — refused whole, nothing written */
+	r = omng_uenv_setvars(&g_cx, names, values, n, &written, unsafe, sizeof unsafe);
+	if (r == -EPROTO) co_log("U-Boot environment not written: %s.", unsafe);
+	else if (r) co_log("U-Boot environment write failed (error %d).", r);
+out:
+	omng_uenv_unlock(&g_cx);
+	env_invalidate();
+	if (r) {
+		for (u32 i = 0; i < n; i++) co_dbg_fail(1, "/usr/sbin/fw_setenv %s '%s'", names[i], values[i]);
+		return r;
+	}
+	/* read back through a fresh open + copy selection, exactly as the next reader will */
+	for (u32 i = 0; i < n; i++) {
+		const char *v = co_env_peek(names[i]);
+		bool ok = values[i][0] ? (v && str_eq(v, values[i])) : !v;
+		if (!ok) {
+			co_log("U-Boot environment read-back mismatch for %s.", names[i]);
+			return -EIO;
+		}
+	}
+	return 0;
+}
+
+int co_env_set(const char *const *names, const char *const *values, u32 n)
+{
+	return env_set(names, values, n, false, false);
+}
+
+int co_env_set_sync(const char *const *names, const char *const *values, u32 n)
+{
+	return env_set(names, values, n, true, false);
+}
+
+int co_env_set_pw_clear(const char *const *names, const char *const *values, u32 n)
+{
+	return env_set(names, values, n, false, true);
+}
+
+/* TASKS #632 (b): co_sys.h */
+const char *co_estop_boot(void)
+{
+	char t[16], line[CO_V + 64], w[CO_V];
+	long n = io_read_file(OMNG_ESTOP_PATH, t, sizeof t);
+	const char *v = co_env_peek(OMNG_ESTOP_ENV), *r;
+	if (n >= 0 || n == -EFBIG) {
+		r = omng_estop_of(n >= 0 ? t : NULL);             /* too long for "1\n": not the latch */
+	} else if (!v) {
+		return "0";                                       /* the steady state: no file, no variable, nothing written */
+	} else {
+		snprintf(line, sizeof line, "%s=%s", OMNG_ESTOP_ENV, v);   /* the old reader, as the boot's cb_env_f2 ran it */
+		cb_strip_nl(line);
+		cb_cut_f2(line, w, sizeof w);
+		r = cb_estop(w);
+		int e = omng_estop_store(r[0] == '1');
+		if (e) {
+			co_log("The OLT's emergency stop (%s) stays in the U-Boot environment: %s could not be written (%d).",
+			       r[0] == '1' ? "on" : "off", OMNG_ESTOP_PATH, e);
+			return r;
+		}
+		co_log("The OLT's emergency stop (%s) moved from the U-Boot environment to %s.", r[0] == '1' ? "on" : "off",
+		       OMNG_ESTOP_PATH);
+	}
+	if (v) {                                                  /* the file holds the latch: the variable goes */
+		static const char *const nm[1] = { OMNG_ESTOP_ENV }, *const val[1] = { "" };
+		(void)co_env_set(nm, val, 1);                     /* a refusal is logged there; the next boot tries again */
+	}
+	return r;
+}
+
+int co_env_health(struct co_env_health *h)
+{
+	memset(h, 0, sizeof *h);
+	env_invalidate();
+	int r = env_open_locked();
+	if (r) return r;
+	u32 hdr = g_env.redundant ? 5 : 4;
+	h->redundant = g_env.redundant;
+	h->total = g_env.envsize - hdr;
+	h->fw_env_copy = g_env.current;
+	for (int i = 0; i < (g_env.redundant ? 2 : 1); i++) {
+		h->crc_ok[i] = g_env.info.crc_ok[i];
+		h->flag[i] = g_env.redundant ? g_env.img[i][4] : 0;
+	}
+	h->active = g_env.redundant ? uenv_select_uboot(g_env.img[0], g_env.img[1], g_env.envsize) : 0;
+	if (h->active < 0) h->active = g_env.current;
+	h->identical = g_env.redundant && h->crc_ok[0] && h->crc_ok[1] &&
+		       !memcmp(g_env.img[0] + hdr, g_env.img[1] + hdr, h->total);
+	const u8 *d = g_env.img[h->active] + hdr;
+	u32 u = 0;
+	while (u + 1 < h->total && !(d[u] == 0 && d[u + 1] == 0)) u++;
+	h->used = u + 2 <= h->total ? u + 2 : h->total;
+	omng_uenv_unlock(&g_cx);
+	env_invalidate();
+	return 0;
+}
+
+/* =========================================================================================== driver CLI */
+#ifndef CONFIG_ONU_SANDBOX
+/* W898 F6: a FAILED open is retried at the next call (`config_onu boot` runs several scripts' verbs in one process: a node
+ * that appears late must not fail every later verb); an open that succeeded is kept */
+static int onu_fd(void)
+{
+	static int fd = -1;
+	if (fd < 0) fd = gpon_open(GPON_ONU);
+	return fd;
+}
+
+int co_onu_cli(const char *cmd, char *reply, u32 cap)
+{
+	int fd = onu_fd();
+	reply[0] = 0;
+	if (fd < 0) return -1;
+	long n = gpon_cli(fd, GPON_ONU, cmd, reply, cap);
+	if (n < 0) return -1;
+	return (str_startswith(reply, "errorcode=") && co_atoi(reply + 10) == 0) ? 0 : 1;
+}
+
+/* TASKS #621 Step 4 (co_knobs.c: pin_cfg.sh's `optic optic_pin_cfg_set`): `optic <cmd>` through FIO_OPTIC_CLI on
+ * /dev/optic0, the same codes as co_onu_cli */
+int co_optic_fd(void)
+{
+	static int fd = -1;                             /* W898 F6: as onu_fd */
+	if (fd < 0) fd = gpon_open(GPON_OPTIC);
+	return fd;
+}
+
+int co_optic_cli(const char *cmd, char *reply, u32 cap)
+{
+	int fd = co_optic_fd();
+	reply[0] = 0;
+	if (fd < 0) return -1;
+	long n = gpon_cli(fd, GPON_OPTIC, cmd, reply, cap);
+	if (n < 0) return -1;
+	return (str_startswith(reply, "errorcode=") && co_atoi(reply + 10) == 0) ? 0 : 1;
+}
+
+/* TASKS #465 Phase 2 (W762). The driver (drv_onu_linux.c onu_io_copy, = 7.5.1 anon@0x4bee0) copies size_in bytes IN for a
+ * WRITE id, calls the handler, writes its return into exchange.error and copies size_out bytes OUT for a READ id. error is
+ * pre-set to -1, so an exchange the driver never filled reads as a failure. */
+int co_onu_typed(u32 req, void *data, u32 len)
+{
+	int fd = onu_fd();
+	if (fd < 0) return -1;
+	struct gpon_exchange x = { -1, len, data };
+	if (ioctl(fd, req, &x) < 0) return -1;
+	return x.error == 0 ? 0 : 1;
+}
+#else
+/* SANDBOX BUILD ONLY (tool.mk: build/mips/config_onu.sbx): the W467 harness has no /dev/onu0, so the command
+ * string that would go into FIO_ONU_CLI is recorded in the stub log in stub.sh's format and answered from the
+ * same canned files (/cfg/onu.<verb>.{seq,out,rc}). Everything else in the binary is the drop-in code. */
+static void sbx_append(const char *path, const char *s)
+{
+	int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+	if (fd < 0) return;
+	io_write_all(fd, s, strlen(s));
+	close(fd);
+}
+
+#ifndef CONFIG_ONU_VIE
+static void unescape_b(char *s)                  /* printf %b: \n \r \t \\ */
+{
+	char *w = s;
+	for (char *r = s; *r; r++) {
+		if (*r == '\\' && r[1]) {
+			r++;
+			*w++ = *r == 'n' ? '\n' : *r == 'r' ? '\r' : *r == 't' ? '\t' : *r;
+		} else {
+			*w++ = *r;
+		}
+	}
+	*w = 0;
+}
+
+#endif
+
+#ifdef CONFIG_ONU_VIE
+static int run_capture(const char *const argv[], char *out, size_t cap, int timeout_ms);
+/* VIE BUILD ONLY: the driver CLI is the box's own program — `/usr/sbin/onu|optic <words of cmd>` (vendor_init_equiv's
+ * logging stub, or pin_chain_equiv's stateful model), its stdout the reply — so this program's driver calls land in the same
+ * stub log, in the same form, as the shell's `onu <verb> …` lines they replace */
+static int vie_cli(const char *prog, const char *cmd, char *reply, u32 cap)
+{
+	char buf[512];
+	const char *argv[34];
+	u32 n = 0;
+	if (cap < GPON_CLI_BUF) {
+		if (cap) reply[0] = 0;
+		return -1;
+	}
+	argv[n++] = prog;
+	strlcpy(buf, cmd, sizeof buf);
+	for (char *p = buf; *p && n < 33;) {
+		while (*p == ' ') *p++ = 0;
+		if (!*p) break;
+		argv[n++] = p;
+		while (*p && *p != ' ') p++;
+	}
+	argv[n] = NULL;
+	int r = run_capture(argv, reply, cap, 30000);
+	u32 l = (u32)strlen(reply);
+	while (l && (reply[l - 1] == '\n' || reply[l - 1] == '\r')) reply[--l] = 0;
+	if (r < 0) return -1;
+	return (str_startswith(reply, "errorcode=") && co_atoi(reply + 10) == 0) ? 0 : 1;
+}
+
+int co_onu_cli(const char *cmd, char *reply, u32 cap) { return vie_cli(OMNG_BIN_ONU, cmd, reply, cap); }
+int co_optic_cli(const char *cmd, char *reply, u32 cap) { return vie_cli(OMNG_BIN_OPTIC, cmd, reply, cap); }
+#else
+/* the sandbox's `optic`: recorded as "<time> optic [verb] [arg]…", answered from /cfg/optic.<verb>.out (default "errorcode=0") */
+int co_optic_cli(const char *cmd, char *reply, u32 cap)
+{
+	char line[512], arg1[64] = "", path[160];
+	strbuf sb;
+	if (cap < GPON_CLI_BUF) {
+		if (cap) reply[0] = 0;
+		return -1;
+	}
+	sb_init(&sb, line, sizeof line);
+	sb_printf(&sb, "%lld optic", (long long)(s64)time(NULL));
+	for (const char *p = cmd; *p;) {
+		while (*p == ' ') p++;
+		if (!*p) break;
+		const char *e = p;
+		while (*e && *e != ' ') e++;
+		sb_puts(&sb, " [");
+		sb_putn(&sb, p, (u32)(e - p));
+		sb_puts(&sb, "]");
+		if (!arg1[0]) strlcpy(arg1, p, MIN(sizeof arg1, (size_t)(e - p + 1)));
+		p = e;
+	}
+	sb_putc(&sb, '\n');
+	sbx_append("/cfg/stub.log", line);
+	snprintf(path, sizeof path, "/cfg/optic.%s.out", arg1);
+	if (io_read_file(path, reply, cap) < 0) strlcpy(reply, "errorcode=0", cap);
+	return (str_startswith(reply, "errorcode=") && co_atoi(reply + 10) == 0) ? 0 : 1;
+}
+
+int co_onu_cli(const char *cmd, char *reply, u32 cap)
+{
+	char line[512], arg1[64] = "", path[160];
+	strbuf sb;
+	/* the shipped function's precondition (gpon_cli: -EINVAL below GPON_CLI_BUF) — a caller with a small buffer
+	 * must fail here as it fails on the unit (r590's line_state did, and only the bench saw it) */
+	if (cap < GPON_CLI_BUF) {
+		if (cap) reply[0] = 0;
+		return -1;
+	}
+	sb_init(&sb, line, sizeof line);
+	sb_printf(&sb, "%lld onu", (long long)(s64)time(NULL));
+	for (const char *p = cmd; *p;) {
+		while (*p == ' ') p++;
+		if (!*p) break;
+		const char *e = p;
+		while (*e && *e != ' ') e++;
+		sb_puts(&sb, " [");
+		sb_putn(&sb, p, (u32)(e - p));
+		sb_puts(&sb, "]");
+		if (!arg1[0]) strlcpy(arg1, p, MIN(sizeof arg1, (size_t)(e - p + 1)));
+		p = e;
+	}
+	sb_putc(&sb, '\n');
+	sbx_append("/cfg/stub.log", line);
+	reply[0] = 0;
+	snprintf(path, sizeof path, "/cfg/onu.%s.seq", arg1);
+	long n = io_read_file(path, reply, cap);
+	if (n >= 0) {
+		char *nl = strchr(reply, '\n');
+		const char *rest = nl ? nl + 1 : "";
+		if (*rest) io_replace_file(path, rest, strlen(rest), -1);
+		else unlink(path);
+		if (nl) *nl = 0;
+		unescape_b(reply);
+	} else {
+		snprintf(path, sizeof path, "/cfg/onu.%s.out", arg1);
+		if (io_read_file(path, reply, cap) < 0 && io_read_file("/cfg/onu.out", reply, cap) < 0) reply[0] = 0;
+	}
+	char rc[16];
+	snprintf(path, sizeof path, "/cfg/onu.%s.rc", arg1);
+	int code = io_read_file(path, rc, sizeof rc) > 0 ? co_atoi(rc) : 0;
+	/* a canned reply with a non-zero errorcode fails as it does in the shipped function above (TASKS #494's
+	 * rereg_forced_fails needs `onules 0` to succeed and `onules 1` to fail); an empty reply stays a success here —
+	 * most canned verbs have no .out file */
+	if (str_startswith(reply, "errorcode=") && co_atoi(reply + 10) != 0) code = 1;
+	return code ? 1 : 0;
+}
+#endif /* CONFIG_ONU_VIE */
+
+/* TASKS #465 Phase 2 (W762), SANDBOX BUILD ONLY: the typed calls against a file model of the driver's two identity shadows and
+ * the PLOAM state (the tests' /cfg):
+ *   READ id   the payload = the bytes of /cfg/onu.ioctl.<id8hex> (exactly len of them, else -1: "no driver")
+ *   WRITE id  /cfg/onu.ioctl.<id>.rc non-zero -> answered 1 and nothing stored; else the payload is stored as the READ file of
+ *             the same object (SN set 0x80080313 -> 0x40080314, password set 0x800a0315 -> 0x400a0316: the getter reads
+ *             what the setter stored, as gtc_serial_number_set/_get share ploam_ctx+0x15) — unless /cfg/onu.ioctl.<id>.ignore
+ *             exists (a driver that answers 0 and keeps the old value: the read-back must catch it)
+ * Every call adds "<time> onu [ioctl] [<id>] [<len>]" to the stub log — NEVER the bytes (one of them is a password). */
+int co_onu_typed(u32 req, void *data, u32 len)
+{
+	char path[96], line[96];
+	snprintf(line, sizeof line, "%lld onu [ioctl] [0x%08x] [%u]\n", (long long)(s64)time(NULL), req, len);
+	sbx_append("/cfg/stub.log", line);
+	if (req & 0x40000000u) {                       /* _IOC_READ (MIPS: dir bits 31-29, READ = 2) */
+		char b[64];
+		snprintf(path, sizeof path, "/cfg/onu.ioctl.%08x", req);
+		if (len >= sizeof b || io_read_file(path, b, sizeof b) != (long)len) return -1;
+		memcpy(data, b, len);
+		explicit_bzero(b, sizeof b);
+		return 0;
+	}
+	u32 rd = req == 0x80080313u ? 0x40080314u : req == 0x800a0315u ? 0x400a0316u : 0;
+	char rc[16];
+	snprintf(path, sizeof path, "/cfg/onu.ioctl.%08x.rc", req);
+	if (io_read_file(path, rc, sizeof rc) > 0 && co_atoi(rc) != 0) return 1;
+	snprintf(path, sizeof path, "/cfg/onu.ioctl.%08x.ignore", req);
+	struct stat st;
+	if (rd && stat(path, &st) != 0) {
+		snprintf(path, sizeof path, "/cfg/onu.ioctl.%08x", rd);
+		if (io_replace_file(path, data, len, 0644) != 0) return -1;
+	}
+	return 0;
+}
+#endif
+
+/* =========================================================================================== processes */
+/* the shell's $? of a child that ran (st: its wait status, < 0 when the wait failed) or did not (spawn: proc_spawn's -errno) */
+static int sh_code(int spawn, int st)
+{
+	if (spawn < 0) return spawn == -ENOENT ? 127 : spawn == -EACCES ? 126 : -1;
+	if (st < 0) return -1;
+	return (st & 0x7f) == 0 ? (st >> 8) & 0xff : -1;
+}
+
+/* spawn with this process's environment and the io chosen, wait (bounded), the shell's codes; the caches a child may have made
+ * stale dropped (the env: sfp_i2c writes it; D2: a UCI package it commits) */
+static int run_io(const char *const argv[], int timeout_ms, const struct proc_io *io)
+{
+	int pid = proc_spawn(argv, (const char *const *)environ, io, NULL);
+	env_invalidate();
+	if (pid < 0) return sh_code(pid, 0);
+	int st = proc_wait(pid, timeout_ms);
+	env_invalidate();
+	uc_drop();
+	return sh_code(0, st);
+}
+
+int co_run(const char *const argv[], int timeout_ms)
+{
+	struct proc_io io = { PROC_NULL, PROC_NULL, PROC_NULL };
+	return run_io(argv, timeout_ms, &io);
+}
+
+/* co_run with the child's stdout captured into out (cap >= 2; NUL-terminated, "" on any capture failure, cut at cap-1 with the
+ * rest drained): lib/proc's proc_capture_ex with this process's environment (co_run's children get it too). Same exit codes as
+ * co_run; *wst (may be NULL) = the wait status, 1 << 30 when the child never ran. */
+static int run_capture_err(const char *const argv[], char *out, size_t cap, int timeout_ms, int err, int *wst)
+{
+	int st = 1 << 30;                               /* "never waited for" */
+	long r = proc_capture_ex(argv, (const char *const *)environ, err == CO_ERR_MERGE ? PROC_STDOUT : err, out, cap, timeout_ms,
+				 &st, NULL);
+	env_invalidate();                              /* a child may write the env (sfp_i2c does) */
+	if (wst) *wst = st;
+	if (st == 1 << 30) {                            /* nothing ran: the pipe or the spawn */
+		out[0] = 0;
+		return r == -ENOENT || r == -EACCES ? sh_code((int)r, 0) : -1;
+	}
+	uc_drop();
+	if (r < 0) out[0] = 0;
+	return sh_code(0, st);
+}
+
+static int run_capture(const char *const argv[], char *out, size_t cap, int timeout_ms)
+{
+	return run_capture_err(argv, out, cap, timeout_ms, PROC_INHERIT, NULL);
+}
+
+int co_run_capture_err(const char *const argv[], char *out, size_t cap, int timeout_ms, int err)
+{
+	co_dbg_exec("%s %s", argv[0], argv[1] ? argv[1] : "");
+	int ws;
+	int r = run_capture_err(argv, out, cap, timeout_ms, err, &ws);
+	if (ws != 1 << 30)                              /* W898 N2: the shell's $? — 128 + the signal; 137 for a time-out's KILL */
+		r = ws < 0 ? 128 + 9 : (ws & 0x7f) ? 128 + (ws & 0x7f) : (ws >> 8) & 0xff;
+	co_dbg_fail(r, "%s", argv[0]);
+	return r;
+}
+
+/* co_run with the child's stdout / stderr chosen (PROC_INHERIT, PROC_NULL) and stdin inherited — a boot script's child */
+int co_run_io(const char *const argv[], int timeout_ms, int out, int err)
+{
+	struct proc_io io = { PROC_INHERIT, out, err };
+	co_dbg_exec("%s %s", argv[0], argv[1] ? argv[1] : "");
+	return run_io(argv, timeout_ms, &io);
+}
+
+static int sfp_set(int idx, const char *how, const char *val)
+{
+	char opt[16];
+	snprintf(opt, sizeof opt, "-i%d", idx);     /* idx is 6..11: always fits */
+	co_dbg_exec(OMNG_BIN_SFP_I2C " -i%d %s \"%s\"", idx, how, val);
+	/* W489 F-01: every `-s` rewrites the env (sfp_a2_info / sfp_a0_low_128 — W467 §3.1, W397 §9), so the child is
+	 * gated on the same MTD rule as this tool's own env writes */
+	int r;
+	char what[48];
+	snprintf(what, sizeof what, "sfp_i2c %s %s", opt, how);
+	if (child_env_guard(what)) {
+		r = -1;
+		co_dbg_fail(r, OMNG_BIN_SFP_I2C " -i%d %s \"%s\"", idx, how, val);
+		return r;
+	}
+	const char *argv[] = { OMNG_BIN_SFP_I2C, opt, how, val, NULL };
+	r = co_run(argv, 30000);
+	co_dbg_fail(r, OMNG_BIN_SFP_I2C " -i%d %s \"%s\"", idx, how, val);
+	return r;
+}
+
+int co_sfp_i2c_set(int idx, const char *val) { return sfp_set(idx, "-s", val); }
+int co_sfp_i2c_set_hex(int idx, const char *hex) { return sfp_set(idx, "-X", hex); }
+
+int co_sfp_i2c_get(char *out, size_t cap)
+{
+	out[0] = 0;
+	co_dbg_exec(OMNG_BIN_SFP_I2C " -g");
+	/* stdout captured (W762: the serial the boot registers), stdin /dev/null, stderr inherited. W922: the child only READS the
+	 * env (it no longer mirrors the image into it), so the MTD rule that gates the writing children does not apply */
+	const char *argv[] = { OMNG_BIN_SFP_I2C, "-g", NULL };
+	int r = run_capture(argv, out, cap, 30000);
+	co_dbg_fail(r, OMNG_BIN_SFP_I2C " -g");
+	return r;
+}
+
+int co_run_capture(const char *const argv[], char *out, size_t cap, int timeout_ms)
+{
+	co_dbg_exec("%s %s", argv[0], argv[1] ? argv[1] : "");
+	int r = run_capture(argv, out, cap, timeout_ms);
+	co_dbg_fail(r, "%s", argv[0]);
+	return r;
+}
+
+/* SIGHUP to omcid (TASKS #620). The kernel's own name for the pid is checked first (/proc/<pid>/comm = "omcid"): the pid
+ * came from a /proc scan moments earlier and may have been reused since — and in a test chroot, whose /proc is a directory
+ * of fakes with no comm file, a real kill would reach whatever HOST process owns that number. -1 = not sent. */
+int co_omcid_hup(int pid)
+{
+#ifdef CONFIG_ONU_SANDBOX
+	char line[64];
+	snprintf(line, sizeof line, "kill [-HUP] [%d]\n", pid);
+	sbx_append("/cfg/stub.log", line);
+	return 0;
+#else
+	char path[32], comm[24];
+	long n;
+	snprintf(path, sizeof path, "/proc/%d/comm", pid);
+	n = io_read_file(path, comm, sizeof comm - 1);
+	if (n <= 0)
+		return -1;
+	comm[n] = 0;
+	if (!str_eq(comm, "omcid\n") && !str_eq(comm, "omcid"))
+		return -1;
+	return kill(pid, SIGHUP) ? -errno : 0;
+#endif
+}
+
+/* =========================================================================================== files */
+int co_write_file(const char *path, const char *text)
+{
+	return io_replace_file(path, text, strlen(text), -1);
+}

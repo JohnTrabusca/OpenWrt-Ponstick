@@ -1,0 +1,332 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* omng_env.c — see omng_env.h. SYS (MIPS). */
+#include "omng_env.h"
+#include "str/str.h"
+#include "parse/parse.h"
+#include "io/io.h"
+#include "slog/slog.h"
+#include "uenv/uenv.h"
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <syslog.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <sys/file.h>
+#include <sys/sysmacros.h>
+
+#if defined(__mips__)
+#define LOCK_PATH "/var/lock/fw_printenv.lock"   /* fw_env_main.c's, the one both images' fw_* tools take */
+
+void (*omng_env_written_hook)(struct omng_uenv *x);
+
+int omng_mtd_guard_dev(const char *path, bool is_chr, bool write_switch, bool accept_deleted, bool *deleted)
+{
+	return omng_mtd_guard_named(path, is_chr, write_switch, accept_deleted, deleted, "uboot_env");
+}
+
+int omng_mtd_guard_named(const char *path, bool is_chr, bool write_switch, bool accept_deleted, bool *deleted, const char *want)
+{
+	bool del = false;
+	if (deleted) *deleted = false;
+	if (!is_chr) return OMNG_MTD_OK;
+	if (!write_switch) return OMNG_MTD_SWITCH;
+	char exe[160];
+	long xl = readlink("/proc/self/exe", exe, sizeof exe - 1);
+	if (xl < 0) return OMNG_MTD_EXE;
+	exe[xl] = 0;
+	if (!omng_exe_is(exe, OMNG_PROGRAM_PATH, accept_deleted, &del)) return OMNG_MTD_EXE;
+	if (deleted) *deleted = del;
+	u32 idx;
+	if (!str_startswith(path, "/dev/mtd") || parse_u32_full(path + 8, 10, &idx)) return OMNG_MTD_NOTMTD;
+	char mtd[2048], name[32];
+	long n = io_read_file("/proc/mtd", mtd, sizeof mtd);
+	if (n < 0 || !mtd_name_of(mtd, (size_t)n, idx, name, sizeof name) || !want || !str_eq(name, want))
+		return OMNG_MTD_NAME;
+	return OMNG_MTD_OK;
+}
+
+static void lock_drop(struct omng_uenv *x)
+{
+	if (!x->own_lock) return;
+	flock(x->lockfd, LOCK_UN);
+	close(x->lockfd);
+	x->own_lock = false;
+	x->lockfd = -1;
+}
+
+/* TASKS #732 (W1147): who holds the lock on the file fd is open on — /proc/locks (fs/locks.c lock_get_status: "N: FLOCK  ADVISORY
+ * WRITE <pid> <major>:<minor>:<inode> 0 EOF", major / minor in hex; a WAITER's line "N: -> FLOCK ..." has one field more, so its
+ * pid field reads "WRITE" and the pattern does not match it) matched by the file's device and inode, the name from
+ * /proc/<pid>/comm: "pid 1234 (fw_printenv)", else "another process" (the holder gone, or not visible from here, or a
+ * filesystem whose stat() device is not the superblock's that /proc/locks prints — btrfs subvolumes, W1248; the unit's
+ * /var/lock is tmpfs). Read in pieces, so a long /proc/locks is never cut. */
+static void lock_holder(int fd, char *out, u32 cap)
+{
+	struct stat st;
+	char buf[1024], line[256];
+	u32 ll = 0;
+	long pid = -1;
+	strlcpy(out, "another process", cap);
+	if (fstat(fd, &st)) return;
+	int lf = open("/proc/locks", O_RDONLY | O_CLOEXEC);
+	if (lf < 0) return;
+	while (pid <= 0) {
+		ssize_t n;
+		do n = read(lf, buf, sizeof buf); while (n < 0 && errno == EINTR);
+		if (n <= 0) break;
+		for (ssize_t i = 0; i < n && pid <= 0; i++) {
+			if (buf[i] != '\n') {
+				if (ll < sizeof line - 1) line[ll++] = buf[i];
+				continue;
+			}
+			line[ll] = 0;
+			ll = 0;
+			long p;
+			unsigned maj, min;
+			unsigned long long ino;
+			if (sscanf(line, "%*u: %*s %*s %*s %ld %x:%x:%llu", &p, &maj, &min, &ino) == 4 &&
+			    maj == major(st.st_dev) && min == minor(st.st_dev) && ino == (unsigned long long)st.st_ino && p > 0)
+				pid = p;
+		}
+	}
+	close(lf);
+	if (pid <= 0) return;
+	char cp[32], comm[24];
+	snprintf(cp, sizeof cp, "/proc/%ld/comm", pid);
+	long cn = io_read_file(cp, comm, sizeof comm);
+	while (cn > 0 && (comm[cn - 1] == '\n' || comm[cn - 1] == ' ')) comm[--cn] = 0;
+	if (cn > 0) snprintf(out, cap, "pid %ld (%s)", pid, comm);
+	else snprintf(out, cap, "pid %ld", pid);
+}
+
+/* the same file, open flags and flock(LOCK_EX) as fw_env_main.c and uenv: every fw_* tool serialises with us. A bounded wait
+ * says nothing for OMNG_UENV_LOCK_NOTICE_MS (a reader's normal hold), then names the holder (omng_env.h) */
+static int lock_take(struct omng_uenv *x, const char *lock, u32 lock_ms, const char *tag)
+{
+	const char *path = lock ? lock : LOCK_PATH;
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+	if (fd < 0) return -errno;
+	int r = io_flock_timeout(fd, LOCK_EX, 0);
+	if (r == -EWOULDBLOCK) {
+		u32 quiet = lock_ms < OMNG_UENV_LOCK_NOTICE_MS ? lock_ms : OMNG_UENV_LOCK_NOTICE_MS;
+		char who[64];
+		r = io_flock_timeout(fd, LOCK_EX, quiet);
+		if (r == -ETIMEDOUT && lock_ms > quiet) {
+			lock_holder(fd, who, sizeof who);
+			slog(LOG_NOTICE, "%s%sU-Boot environment lock %s held by %s for %u ms already: waiting up to %u ms more",
+				  tag ? tag : "", tag ? ": " : "", path, who, quiet, lock_ms - quiet);
+			r = io_flock_timeout(fd, LOCK_EX, lock_ms - quiet);
+		}
+		if (r == -ETIMEDOUT) {
+			lock_holder(fd, who, sizeof who);
+			slog(LOG_WARNING, "%s%sU-Boot environment lock %s still held by %s after %u ms: gave up waiting",
+				  tag ? tag : "", tag ? ": " : "", path, who, lock_ms);
+		}
+	}
+	if (r) { close(fd); return r; }
+	x->lockfd = fd;
+	x->own_lock = true;
+	return 0;
+}
+
+int omng_uenv_open(struct omng_uenv *x, const char *cfg, const char *lock, u32 uenv_flags, bool writer, u32 lock_ms,
+		  const char *tag)
+{
+	u32 len = (writer ? 3u : 2u) * UENV_MAX_SIZE;
+	omng_uenv_unlock(x);
+	if (x->mem && x->len < len) omng_uenv_release(x);
+	if (!x->mem) {                                /* a mapping still held is REUSED: its address stays (config_onu's
+						       * co_env_peek pointers keep their pre-r626 lifetime) */
+		void *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (m == MAP_FAILED) return -errno;
+		x->mem = m;
+		x->len = len;
+	}
+	if (!lock) mkdir("/var/lock", 0755);       /* fw_env_main.c's lock dir (/var -> /tmp on both images) */
+	int r = 0;
+	if (lock_ms != OMNG_UENV_RT_LOCK) {
+		r = lock_take(x, lock, lock_ms, tag);
+		uenv_flags |= UENV_NO_LOCK;
+	}
+	if (!r)
+		r = uenv_open(&x->e, cfg, lock, x->mem, x->mem + UENV_MAX_SIZE, writer ? x->mem + 2 * UENV_MAX_SIZE : NULL,
+				 UENV_MAX_SIZE, uenv_flags);
+	if (r) { lock_drop(x); return r; }               /* nothing locked; the mapping stays for a retry (release frees it) */
+	x->locked = true;
+	return 0;
+}
+
+void omng_uenv_unlock(struct omng_uenv *x)
+{
+	if (!x->locked) return;
+	uenv_close(&x->e);
+	lock_drop(x);
+	x->locked = false;
+}
+
+void omng_uenv_release(struct omng_uenv *x)
+{
+	omng_uenv_unlock(x);
+	lock_drop(x);
+	if (x->mem) munmap(x->mem, x->len);
+	x->mem = NULL;
+	x->len = 0;
+}
+
+/* ------------------------------------------------------------------------------------------------ 3. safe to write */
+static void copy_geo(const struct uenv_dev *d, struct omng_envsafe_geo *g)
+{
+	g->known = false;
+	u32 idx;
+	if (d->is_chr && omng_envsafe_mtd_index(d->path, &idx)) {
+		char p[64], t[32];
+		u64 base;
+		snprintf(p, sizeof p, "/sys/class/mtd/mtd%u/offset", idx);
+		long n = io_read_file(p, t, sizeof t - 1);
+		if (n <= 0) return;
+		t[n] = 0;
+		if (parse_u64_full(t, 10, &base) || d->offset < 0) return;
+		g->abs = base + (u64)d->offset;
+		g->known = true;
+		return;
+	}
+#ifdef OMNG_ENVSAFE_TEST_HOOKS
+	const char *fb = getenv("OMNG_ENVSAFE_FILE_BASE");
+	u64 base;
+	if (!d->is_chr && fb && !parse_u64_full(fb, 16, &base) && d->offset >= 0) {
+		g->abs = base + (u64)d->offset;
+		g->known = true;
+	}
+#endif
+}
+
+int omng_uenv_safety(const struct omng_uenv *x, char *why, u32 cap)
+{
+	const struct uenv *e = &x->e;
+	struct omng_envsafe_geo geo[2] = { { false, 0 }, { false, 0 } };
+	if (!x->locked) {
+		if (why && cap) snprintf(why, cap, "the U-Boot environment is not open");
+		return OMNG_ENVSAFE_UNREADABLE;
+	}
+	for (u32 i = 0; i < e->cfg.ndev && i < 2; i++) copy_geo(&e->cfg.dev[i], &geo[i]);
+	return omng_envsafe_check(e->img[0], e->redundant ? e->img[1] : NULL, e->envsize, e->current,
+				  e->redundant && e->scheme == UENV_FLAG_BOOLEAN, geo, why, cap);
+}
+
+int omng_uenv_setvars(struct omng_uenv *x, const char *const *names, const char *const *values, u32 n, bool *written,
+		      char *why, u32 cap)
+{
+	struct uenv *e = &x->e;
+	*written = false;
+	if (why && cap) why[0] = 0;
+	if (!x->locked || !e->work || e->current < 0) return uenv_setvars(e, names, values, n, written);
+	/* would it write? the same edit uenv_setvars makes, on its own work buffer (it rebuilds it from the current copy) */
+	u32 hdr = e->redundant ? 5 : 4;
+	memcpy(e->work, e->img[e->current], e->envsize);
+	bool any = false;
+	for (u32 i = 0; i < n; i++) {
+		bool ch = false;
+		if (uenv_set(e->work + hdr, e->envsize - hdr, names[i], values ? values[i] : NULL, &ch)) {
+			any = true;                                   /* let uenv_setvars return its own error */
+			break;
+		}
+		any |= ch;
+	}
+	if (!any && !(e->flags & UENV_SYNC_COPIES)) return 0;
+	char w[200];
+	int v = omng_uenv_safety(x, w, sizeof w);
+	if (v != OMNG_ENVSAFE_OK) {
+		if (why && cap) strlcpy(why, w, cap);
+		return -EPROTO;
+	}
+	int r = uenv_setvars(e, names, values, n, written);
+	if (!r && *written && omng_env_written_hook) omng_env_written_hook(x);
+	return r;
+}
+
+int omng_uenv_setimage(struct omng_uenv *x, const u8 *data, u32 dlen, bool force, bool *written, char *why, u32 cap)
+{
+	struct uenv *e = &x->e;
+	*written = false;
+	if (why && cap) why[0] = 0;
+	if (!x->locked || !e->work || e->current < 0) return uenv_setimage(e, data, dlen, force, written);
+	/* would it write? (uenv_setimage's own rule: forced, or the area differs from the current copy's) */
+	u32 hdr = e->redundant ? 5 : 4;
+	bool differs = dlen > e->envsize - hdr || memcmp(e->img[e->current] + hdr, data, dlen) != 0;
+	for (u32 i = dlen; !differs && i < e->envsize - hdr; i++) differs = e->img[e->current][hdr + i] != 0;
+	if (!force && !differs) return 0;
+	char w[200];
+	if (omng_uenv_safety(x, w, sizeof w) != OMNG_ENVSAFE_OK) {          /* the verdict, as for omng_uenv_setvars */
+		if (why && cap) strlcpy(why, w, cap);
+		return -EPROTO;
+	}
+	int r = uenv_setimage(e, data, dlen, force, written);
+	if (r == 0 && *written && omng_env_written_hook != NULL) omng_env_written_hook(x);   /* the write-through */
+	return r;
+}
+
+int omng_env_boot_check(const char *flag, const char *tag)
+{
+	const char *f = flag ? flag : OMNG_ENV_UNSAFE_FLAG;
+	struct omng_uenv x = { .mem = NULL, .lockfd = -1 };
+	char why[200];
+	u32 fl = 0;
+#ifdef OMNG_ENVSAFE_TEST_HOOKS
+	fl = UENV_FORCE_BOOLEAN;                           /* the tests' file envs stand for the NOR pair */
+#endif
+	int v, r = omng_uenv_open(&x, NULL, NULL, fl, false, OMNG_UENV_RT_LOCK, tag);
+	if (r) {
+		v = OMNG_ENVSAFE_UNREADABLE;
+		snprintf(why, sizeof why, "the U-Boot environment cannot be read through /etc/fw_env.config (%d)", r);
+	} else {
+		v = omng_uenv_safety(&x, why, sizeof why);
+	}
+	omng_uenv_release(&x);
+	if (v == OMNG_ENVSAFE_OK) {
+		unlink(f);
+		return v;
+	}
+	char line[256];
+	int len = snprintf(line, sizeof line, "%s: %s\n", omng_envsafe_name(v), why);
+	if (len < 0 || (u32)len >= sizeof line) len = (int)strlen(line);
+	char dir[128];
+	strlcpy(dir, f, sizeof dir);
+	char *sl = strrchr(dir, '/');
+	if (sl && sl != dir) { *sl = 0; mkdir(dir, 0755); }
+	int fd = open(f, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		io_write_all(fd, line, (size_t)len);
+		close(fd);
+	}
+	slog(LOG_ERR, "%s%sU-Boot environment NOT safe to write (%s): %s; every env writer of this image is off this boot",
+		  tag ? tag : "", tag ? ": " : "", omng_envsafe_name(v), why);
+	return v;
+}
+
+/* W950: the env config of a program running in PREINIT (unit_env's reset, flash_map's layout change): /etc/fw_env.config does not
+ * exist yet there (uci-defaults 30_uboot-envtools writes it into the overlay), so the MA5671A geometry it would write
+ * (package/boot/uboot-tools/uboot-envtools/files/lantiq: two 64 KiB copies at +0 / +0x40000 of the mtd named "uboot_env") on the
+ * mtd /proc/mtd names so, into `tmpcfg`. NULL when /etc/fw_env.config exists (use it); `tmpcfg` otherwise (the open fails when
+ * /proc/mtd names no uboot_env). The env-safety verdict (omng_envsafe.h) still checks it against U-Boot's own env_offs /
+ * env_offs_redund before any write. Until W950 this was unit_env.c's reset_cfg(). */
+const char *omng_uenv_preinit_cfg(const char *tmpcfg)
+{
+	if (access("/etc/fw_env.config", F_OK) == 0) return NULL;
+	char t[4096];
+	long n = io_read_file("/proc/mtd", t, sizeof t);
+	if (n <= 0) return tmpcfg;
+	for (u32 i = 0; i < 32; i++) {
+		char nm[32];
+		if (!mtd_name_of(t, (size_t)n, i, nm, sizeof nm) || !str_eq(nm, "uboot_env")) continue;
+		char c[160];
+		int l = snprintf(c, sizeof c, "/dev/mtd%u 0x0 0x10000 0x10000\n/dev/mtd%u 0x40000 0x10000 0x10000\n", i, i);
+		io_replace_file(tmpcfg, c, (size_t)l, 0644);
+		break;
+	}
+	return tmpcfg;
+}
+#endif

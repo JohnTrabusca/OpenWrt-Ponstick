@@ -1,0 +1,69 @@
+# hand_table_set.txt — the exec-diff feed for TASKS #630: a Set of a TABLE attribute (and of the table MEs' other attributes)
+# that the class's me_update REFUSES, on every Set-able table ME of data_1g_8q_us1280_ds512.ini's session — 49, 50, 84, 171,
+# 281, 309, 310 — plus Sets on an instance that does not exist and on instance 0xffff. stock2's one Set core (0x429e24, every
+# record's actions[8] = 0x42a155) answers ANY non-zero me_update return with result 3 and the WHOLE Set mask as the execution
+# mask (@0x42a032-0x42a03e); the r605 live recording's k347 / k405 (Set 49 0xffff, an all-zero row = a delete of the absent
+# index 0, the encoder's ZERO fill) were answered 1 + exec 0 by ours until #630.
+# Run: --hand-file …/hand_table_set.txt --lct (default --omcc 160, template data_1g_8q_us1280_ds512.ini) --ours …/omcid_xdiff
+# The Creates are the r605 recording's own contents (#495 45, #501 47, #505 171, #513 268, #519 281, #523 47 0xffff, #527 309,
+# #531 310, #728 84 0xffff).
+# TCI ACTION CLASS INSTANCE [CONTENT-HEX]   (actions: 4 Create, 8 Set, 9 Get)
+0x7101  4    45 0x0001 0101000000280008001e00  # Create MAC bridge service profile 1 (r605 #495)
+0x7102  4    47 0x0001 00010101010100000001010101  # Create MAC bridge port 1 on PPTP 0x0101 (r605 #501): makes 48/49/50/79
+# --- ME 49 MAC bridge port filter table data (attr 1, 8-B rows {index, filter byte, MAC})
+0x7110  8    49 0x0002 80000000000000000000  # Set on an instance that does not exist (no ME 47 0x0002): 5
+0x7111  8    49 0xffff 80000000000000000000  # Set on 0xffff before ME 47 0xffff exists: 5
+0x7112  8    49 0x0001 80000000000000000000  # all-zero row = delete of absent index 0: "entry not found" -14 -> 3 + 0x8000
+0x7113  8    49 0x0001 800009c0000000000000  # filter byte 0xC0 (add + clear): "invalid filter_byte" -14 -> 3 + 0x8000
+0x7114  8    49 0x0001 80000180001122334401  # add index 1 (DA, forward): 0
+0x7115  8    49 0x0001 80000180001122334402  # same index again (remove + add): 0
+0x7116  8    49 0x0001 80000100000000000000  # delete index 1: 0
+0x7117  8    49 0x0001 80000100000000000000  # delete index 1 again (absent): 3 + 0x8000
+0x7118  8    49 0x0001 80000901000000000000  # filter byte 0x01 on an absent index (no add bit): 0, nothing done
+0x7119  8    49 0x0001 80000040000000000000  # clear all: 0
+0x711a  9    49 0x0001 8000  # Get attr 1 (table size)
+0x711b  4    47 0xffff 0001ff0600010000000100010100  # Create MAC bridge port 0xffff (r605 #523)
+0x711c  8    49 0xffff 80000000000000000000  # THE r605 k347 / k405 frame: all-zero row on 0xffff -> 3 + 0x8000
+0x711d  8    49 0xffff 80000280aabbccddeeff  # a real add on 0xffff: 0
+# --- ME 50 MAC bridge port table data (attr 1 read-only)
+0x7120  8    50 0x0001 80000000000000000000  # Set of a read-only table attribute: 9 + exec 0x8000
+0x7121  8    50 0x0003 80000000000000000000  # on an instance that does not exist: 5
+# --- ME 84 VLAN tagging filter data (attr 1 the 12-entry list, 2 forward operation, 3 number of entries)
+0x7130  4    84 0xffff 0000000000000000000000000000000000000000000000000000  # Create 84 0xffff (r605 #728: zeros)
+0x7131  8    84 0xffff a00000000000000000000000000000000000000000000000000000  # Set attrs 1 + 3, zeros (r605 #844): 0
+0x7132  8    84 0xffff e0000064000000000000000000000000000000000000000000001001  # VID 100, forward op 0x10, 1 entry
+0x7133  8    84 0xffff 400030  # forward operation 0x30 (outside G.988's 0x00-0x21)
+0x7134  8    84 0xffff 20000d  # number of entries 13 (over the 12 slots)
+0x7135  8    84 0x0005 400010  # on an instance that does not exist: 5
+# --- ME 171 Extended VLAN tagging operation configuration data (attr 6, 16-B rows)
+0x7140  4   171 0x0001 0201010000000000  # Create 171 1 (r605 #505)
+0x7141  8   171 0x0001 0400f8000000e8000000c00f0000000f0000  # the single-tag default rule (r605 #509): 0
+0x7142  8   171 0x0001 0400f800000080320000ffffffffffffffff  # delete an ABSENT rule (inner prio 8 vid 100)
+0x7143  8   171 0x0001 0400f800000080320000800f0000000f0000  # single-tag filter, treatment removes 2 tags
+0x7144  8   171 0x0001 0400f8000000f8000000400f0000000f0000  # untagged filter, treatment removes 1 tag
+0x7145  8   171 0x0001 0400ffffffffffffffffffffffffffffffff  # all-ones row
+0x7146  8   171 0x0003 0400f8000000e8000000c00f0000000f0000  # on an instance that does not exist: 5
+0x7147  9   171 0x0001 0400  # Get attr 6 (table size)
+# --- ME 281 Multicast GEM interworking TP (attr 9 multicast address table, 12-B rows)
+0x7150  4   268 0x0001 0fff0000020000000000000000  # Create GEM port network CTP 1 (r605 #513)
+0x7151  4   281 0x0001 00010000000000000000  # Create 281 1 (r605 #519)
+0x7152  8   281 0x0001 00800fff0000e0000000efffffff  # write row (GEM 0xfff, 224.0.0.0-239.255.255.255)
+0x7153  8   281 0x0001 00808fff0000e0000000efffffff  # top bits 10 (delete) of an absent row
+0x7154  8   281 0x0001 0080cfff0000e0000000efffffff  # top bits 11 (clear)
+0x7155  8   281 0x0001 00804fff0001efffffffe0000000  # range start > end
+0x7156  8   281 0x0003 00800fff0000e0000000efffffff  # on an instance that does not exist: 5
+# --- ME 309 Multicast operations profile (attr 7 dynamic ACL, 8 static ACL: 24-B rows)
+0x7160  4   309 0x0001 0200000000000000000000000000007d00000064010000  # Create 309 1 (r605 #527)
+0x7161  8   309 0x0001 020040010fff000000000000e0000001efffffff000000000000  # write row key 1: 0
+0x7162  8   309 0x0001 020080050fff000000000000e0000001efffffff000000000000  # delete absent row key 5
+0x7163  8   309 0x0001 020000010fff000000000000e0000001efffffff000000000000  # set-control 00 (reserved)
+0x7164  8   309 0x0001 0100c00000000000000000000000000000000000000000000000  # static ACL clear
+0x7165  8   309 0x0001 0200c00000000000000000000000000000000000000000000000  # dynamic ACL clear
+0x7166  8   309 0x0003 020040010fff000000000000e0000001efffffff000000000000  # on an instance that does not exist: 5
+# --- ME 310 Multicast subscriber config info (attr 6 service package table, 20-B rows)
+0x7170  4   310 0x0001 00000100000000000000  # Create 310 1 (r605 #531)
+0x7171  8   310 0x0001 04004001006400100000000000010000000000000000  # write row key 1: 0
+0x7172  8   310 0x0001 04008007006400100000000000010000000000000000  # delete absent row key 7
+0x7173  8   310 0x0001 04000001006400100000000000010000000000000000  # set-control 00 (reserved)
+0x7174  8   310 0x0001 0400c000000000000000000000000000000000000000  # clear
+0x7175  8   310 0x0003 04004001006400100000000000010000000000000000  # on an instance that does not exist: 5

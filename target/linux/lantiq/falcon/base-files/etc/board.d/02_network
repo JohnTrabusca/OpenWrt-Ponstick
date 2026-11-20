@@ -11,6 +11,49 @@ lantiq_setup_interfaces()
 	local board="$1"
 
 	case "$board" in
+	# lantiq,falcon-sfp is the board_name of upstream's generic profile, every image of ours through r605 and again
+	# since 2026-11-10; huawei,ma5671a was #541's per-stick profile (r606 - r678). Every board test of ours lists both.
+	huawei,ma5671a|\
+	lantiq,falcon-sfp)
+		# ⛔ THE BOARD HAS NO `eth0`. The generic arm below declares lan on eth0, which does
+		#    not exist on this SFP stick. The two real netdevs are `lct0` (the CPU's port on
+		#    UNI 0, the SGMII lane to the host router: management frames only) and `host` (the
+		#    CPU's port on the PON side, ANI type in mod_onu's net_port_desc_tbl: the OMCI IP
+		#    host, ME 134, which omcid configures; carrier follows O5). Not the other way round
+		#    — this comment said `host` was the SGMII lane until 2026-10-01
+		#    (port_scoping/NETWORK_TOPOLOGY_2026-10-01.md).
+		# ⛔ AND THE LOGICAL NETWORK IS NAMED `lct`, NOT `lan` — #370, 2026-09-09. It is
+		#    named for a BOOT reason, not a preference: the GPON programs address it by that name
+		#    and nothing else works if it is renamed —
+		#      `config_onu boot lan`       `ifup lct`, network.lct.device -> LAN_PORT index,
+		#                                  network.lct.macaddr -> the punt-path unicast filter
+		#      OUR omcid                   network.lct.device -> its LCT port; network.{lct,host}.macaddr
+		#      config_onu, unit_env and the LuCI pages (network.lct / network.host)
+		#    Declaring it `lan` instead would also make config_generate build a br-lan BRIDGE
+		#    over lct0 (generate_network forces ports for the network called "lan"), which is
+		#    a second device this datapath has no use for.
+		# ⇒ 192.168.1.1/24 IS the pristine OpenWrt default value; only the SECTION NAME
+		#    differs, and /etc/uci-defaults/90-gpon-network then lists lct in the STOCK firewall's
+		#    zone lan (host, host6 in zone wan) — the zone's network list, no firewall overlay (W1005).
+		#    (ipaddr must be stated here: config_generate hardcodes 192.168.1.1 only for the
+		#    network literally called "lan"; any other name gets 192.168.$((addr_offset++)).1
+		#    = 192.168.2.1 — config_generate:93/167.)
+		ucidef_set_interface 'lct' device 'lct0' protocol 'static' \
+			ipaddr '192.168.1.1' netmask '255.255.255.0'
+		# `host` is the wire side. It carries no IP of its own; omcid/the GPE datapath owns it.
+		# ⚠ the key is `protocol`, not `proto`: ucidef_set_interface's own default-fill tests
+		#   `json_is_a protocol string` (uci-defaults.sh), and generate_network reads
+		#   `protocol`. The old `proto 'none'` here worked only by accident.
+		ucidef_set_interface 'host' device 'host' protocol 'none'
+		# `host6` is an IPv6 ALIAS of host and it is NOT decoration: OUR omcid's IPv6 host ME
+		# (omcid_me_uni.c, network.host6.*) looks the interface up in UCI by that exact name,
+		# as stock2's omcid did, so OMCI IPv6 Host Config Data has nothing to answer with if the
+		# section is absent.
+		# ⚠ UNEXERCISED — the whole OMCI-over-fibre path is. Kept because deleting it
+		#   is a silent regression on the day fibre is attempted, not because it is
+		#   measured working.
+		ucidef_set_interface 'host6' device '@host' protocol 'none'
+		;;
 	*)
 		ucidef_set_interface_lan 'eth0'
 		;;
@@ -23,6 +66,14 @@ lantiq_setup_dsl()
 	local annex="a"
 
 	case "$board" in
+	huawei,ma5671a|\
+	lantiq,falcon-sfp)
+		# ⛔ NO DSL ON AN SFP STICK (2026-09-23). The generic helper declared a `wan` on `dsl0` (PPPoE, with the
+		#    placeholder username/password) and an ADSL modem in /etc/board.json; config_generate turned that into
+		#    network.wan / wan6 / dsl for a device that does not exist, and LuCI's Status → Overview (29_ports.js
+		#    formatStats) threw on the missing dsl0 statistics, so the whole Overview page failed to render.
+		return 0
+		;;
 	esac
 
 	lantiq_setup_dsl_helper "$annex"
@@ -35,6 +86,23 @@ lantiq_setup_macs()
 	local wan_mac=""
 
 	case "$board" in
+	huawei,ma5671a|\
+	lantiq,falcon-sfp)
+		# ⭐ DERIVE, DO NOT HARDCODE: octet 5 of the U-Boot `ethaddr` (on the kernel cmdline via U-Boot's `addmisc`,
+		#    so it is there at board_detect time, before fw_printenv works) — host +0, lct/lan +2, flipped to -2 when
+		#    octet 5 is fe/ff (the firmware author's 2022.07.12 fix: the +2 made the stick unreachable there). One
+		#    implementation: src/common/omng_mac.h (`config_onu mac`, W908), the rule stock2's /lib/falcon.sh
+		#    falcon_mac_get had (falcon.sh left the image, TASKS #658 D3). An invalid/absent ethaddr gives the
+		#    vendor's ac:9a:96:00:00:00 base — the LIVE unit reads that today: normal, not a fault.
+		# ⚠ these land as separate `config device` sections keyed on the PORT name (generate_network), NOT as
+		#   network.<iface>.macaddr — which is why /etc/uci-defaults/90-gpon-network writes the
+		#   network.lct.macaddr / network.host.macaddr the GPON programs read.
+		local lct_mac host_mac
+		lct_mac=$(/usr/sbin/omng config_onu mac lct0 2>/dev/null)
+		host_mac=$(/usr/sbin/omng config_onu mac host 2>/dev/null)
+		[ -n "$lct_mac" ] && ucidef_set_interface_macaddr "lct" "$lct_mac"
+		[ -n "$host_mac" ] && ucidef_set_interface_macaddr "host" "$host_mac"
+		;;
 	esac
 
 	[ -n "$lan_mac" ] && ucidef_set_interface_macaddr "lan" "$lan_mac"

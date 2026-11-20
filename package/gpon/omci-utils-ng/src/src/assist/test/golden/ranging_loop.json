@@ -1,0 +1,120 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "reg.ranging_loop",
+   "detail": "If the serial number is right and the fibre is good, the operator's registration may be running out of time. Check the fibre and the distance first. An advanced setting can give each attempt longer, but it rarely helps.",
+   "evidence": [
+    {
+     "code": "ev.ranging_loop",
+     "facts": {
+      "loops": 3,
+      "secs": 66
+     },
+     "text": "Registration started and stopped 3 times in the last 66 seconds."
+    }
+   ],
+   "facts": {
+    "cycles": 3,
+    "cycling_s": 66,
+    "loops": 3,
+    "ploam_timeout_1_ms": 11000,
+    "raise_ms": 22000
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "reg.ranging_loop",
+   "severity": "info",
+   "stage": "registered",
+   "text": "The OLT keeps starting this module's registration without completing it."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [
+   "service_map"
+  ],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": "MA5800-X7",
+  "known": true,
+  "vendor_id": "HWTC",
+  "vendor_name": "Huawei",
+  "version": "V100R019"
+ },
+ "recording": {
+  "available": false,
+  "held": null,
+  "reason": "not-registered",
+  "records": null
+ },
+ "refusals": [],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.disabled",
+   "facts": {
+    "cycles": 3,
+    "cycling_s": 66,
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": true,
+    "since_s": 70,
+    "source": "events",
+    "state": 4,
+    "stop": null
+   },
+   "id": "registered",
+   "state": "err",
+   "text": "The OLT has switched this module off. Check its serial number: the OLT accepts only the device it was set up for."
+  },
+  {
+   "code": "omci.wait_reg",
+   "facts": {},
+   "id": "omci",
+   "state": "wait",
+   "text": "The OLT sends the configuration once the module is registered."
+  },
+  {
+   "code": "svc.wait_omci",
+   "facts": {},
+   "id": "service",
+   "state": "wait",
+   "text": "The internet service is set up after the OLT has sent its configuration."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

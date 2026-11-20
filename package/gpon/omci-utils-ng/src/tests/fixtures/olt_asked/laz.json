@@ -1,0 +1,1416 @@
+{
+ "_source": {
+  "what": "the document OUR omcid WROTE (/var/run/omci-ng/olt_asked.json) at the end of corpus_run.py's replay of the session 2026-11-07_r677_laz (W1158's final commit 8838fd2f; Laz's Huawei OLT): 1,597 requests, every answer kind but agent. Diagnostic only (STATUS_SCHEMA \u00a742: classes, actions, answers, counts, attribute NUMBERS \u2014 no value). The replay rebuilt the ANI-G Tests as baseline frames, so they read carried_out here (the unit refused them: TASKS #735)."
+ },
+ "schema": "omci-ng/1",
+ "tool": "olt_asked",
+ "version": "omci-utils-ng omcid 1",
+ "pid": 1576754,
+ "olt_asked": {
+  "since_s": 922849,
+  "rule": "default",
+  "persona": null,
+  "requests": 1597,
+  "retransmitted": 0,
+  "mib_resets": 1,
+  "last_reset_s": 922853,
+  "totals": {
+   "carried_out": 1479,
+   "kept": 25,
+   "as_oem": 92,
+   "refused": 1,
+   "agent": 0
+  },
+  "rows_dropped": 0,
+  "rows_evicted": 0,
+  "classes_dropped": 0,
+  "asked": [
+   {
+    "class": 2,
+    "name": "ONU data",
+    "action": "mib_reset",
+    "mt": 15,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922853,
+    "last_s": 922853,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 2,
+    "name": "ONU data",
+    "action": "mib_upload",
+    "mt": 13,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922853,
+    "last_s": 922853,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 2,
+    "name": "ONU data",
+    "action": "mib_upload_next",
+    "mt": 14,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 205,
+    "first_s": 922853,
+    "last_s": 922885,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 256,
+    "name": "ONU-G",
+    "action": "set",
+    "mt": 8,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922885,
+    "last_s": 922885,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 131,
+    "name": "OLT-G",
+    "action": "set",
+    "mt": 8,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922885,
+    "last_s": 922885,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 273,
+    "name": "Threshold data 1",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 16,
+    "first_s": 922885,
+    "last_s": 922889,
+    "instances": [
+     6,
+     2,
+     4,
+     3
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 274,
+    "name": "Threshold data 2",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 3,
+    "first_s": 922886,
+    "last_s": 922889,
+    "instances": [
+     2,
+     7,
+     8
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 24,
+    "name": "Ethernet PMHD",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922886,
+    "last_s": 922886,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 89,
+    "name": "Ethernet PMHD 2",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922886,
+    "last_s": 922886,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 296,
+    "name": "Ethernet PMHD 3",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922887,
+    "last_s": 922887,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 312,
+    "name": "FEC PMHD",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922888,
+    "last_s": 922888,
+    "instances": [
+     32769
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 334,
+    "name": "Ethernet Extended PMHD",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 2,
+    "first_s": 922888,
+    "last_s": 922888,
+    "instances": [
+     1,
+     2
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 351,
+    "name": null,
+    "action": "create",
+    "mt": 4,
+    "answer": "kept",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922889,
+    "last_s": 922889,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 268,
+    "name": "GEM port network CTP",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 6,
+    "first_s": 922889,
+    "last_s": 922896,
+    "instances": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 272,
+    "name": "GAL Ethernet profile",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922889,
+    "last_s": 922889,
+    "instances": [
+     1
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 45,
+    "name": "Bridge service profile",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922890,
+    "last_s": 922890,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 281,
+    "name": "Multicast GEM TP",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922890,
+    "last_s": 922890,
+    "instances": [
+     1
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 281,
+    "name": "Multicast GEM TP",
+    "action": "set",
+    "mt": 8,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922890,
+    "last_s": 922890,
+    "instances": [
+     1
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 45,
+    "name": "Bridge service profile",
+    "action": "set",
+    "mt": 8,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922890,
+    "last_s": 922890,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 262,
+    "name": "T-CONT",
+    "action": "set",
+    "mt": 8,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 5,
+    "first_s": 922890,
+    "last_s": 922897,
+    "instances": [
+     32768,
+     32769,
+     32770
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 277,
+    "name": "Priority queue",
+    "action": "set",
+    "mt": 8,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 5,
+    "first_s": 922890,
+    "last_s": 922896,
+    "instances": [
+     32775,
+     32783,
+     32791
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 267,
+    "name": "GEM port PMHD",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 5,
+    "first_s": 922891,
+    "last_s": 922896,
+    "instances": [
+     2,
+     3,
+     4,
+     5
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 266,
+    "name": "GEM interworking TP",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 5,
+    "first_s": 922891,
+    "last_s": 922896,
+    "instances": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 47,
+    "name": "Bridge port config data",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 5,
+    "first_s": 922891,
+    "last_s": 922896,
+    "instances": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 52,
+    "name": "Bridge port PMHD",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 5,
+    "first_s": 922891,
+    "last_s": 922896,
+    "instances": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 84,
+    "name": "VLAN tagging filter data",
+    "action": "create",
+    "mt": 4,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 5,
+    "first_s": 922891,
+    "last_s": 922897,
+    "instances": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 84,
+    "name": "VLAN tagging filter data",
+    "action": "set",
+    "mt": 8,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 2,
+    "first_s": 922895,
+    "last_s": 922897,
+    "instances": [
+     4,
+     5
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 78,
+    "name": "VLAN tagging op config",
+    "action": "create",
+    "mt": 4,
+    "answer": "kept",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922897,
+    "last_s": 922897,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 278,
+    "name": "Traffic scheduler",
+    "action": "set",
+    "mt": 8,
+    "answer": "refused",
+    "result": 9,
+    "why": "attribute",
+    "n": 1,
+    "first_s": 922897,
+    "last_s": 922897,
+    "instances": [
+     65280
+    ],
+    "instances_more": false,
+    "after": {
+     "retried": 0,
+     "moved_on": 1,
+     "reset": 0,
+     "last_before_reset": 0
+    },
+    "agent": null
+   },
+   {
+    "class": 256,
+    "name": "ONU-G",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 3,
+    "first_s": 922898,
+    "last_s": 923163,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 257,
+    "name": "ONU2-G",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922898,
+    "last_s": 922898,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 7,
+    "name": "Software image",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 6,
+    "first_s": 922898,
+    "last_s": 922899,
+    "instances": [
+     0,
+     1
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 256,
+    "name": "ONU-G",
+    "action": "synchronize_time",
+    "mt": 24,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922898,
+    "last_s": 922898,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 2,
+    "name": "ONU data",
+    "action": "get_all_alarms",
+    "mt": 11,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 1,
+    "first_s": 922899,
+    "last_s": 922899,
+    "instances": [
+     0
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 312,
+    "name": "FEC PMHD",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 49,
+    "first_s": 922899,
+    "last_s": 923157,
+    "instances": [
+     32769
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 267,
+    "name": "GEM port PMHD",
+    "action": "get",
+    "mt": 9,
+    "answer": "as_oem",
+    "result": 0,
+    "why": null,
+    "n": 46,
+    "first_s": 922900,
+    "last_s": 923143,
+    "instances": [
+     1
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 267,
+    "name": "GEM port PMHD",
+    "action": "get_current_data",
+    "mt": 28,
+    "answer": "as_oem",
+    "result": 0,
+    "why": null,
+    "n": 46,
+    "first_s": 922900,
+    "last_s": 923144,
+    "instances": [
+     1
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 267,
+    "name": "GEM port PMHD",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 230,
+    "first_s": 922900,
+    "last_s": 923147,
+    "instances": [
+     2,
+     3,
+     4,
+     5
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 267,
+    "name": "GEM port PMHD",
+    "action": "get_current_data",
+    "mt": 28,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 230,
+    "first_s": 922901,
+    "last_s": 923147,
+    "instances": [
+     2,
+     3,
+     4,
+     5
+    ],
+    "instances_more": true,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 24,
+    "name": "Ethernet PMHD",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 69,
+    "first_s": 922904,
+    "last_s": 923148,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 24,
+    "name": "Ethernet PMHD",
+    "action": "get_current_data",
+    "mt": 28,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 69,
+    "first_s": 922904,
+    "last_s": 923148,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 89,
+    "name": "Ethernet PMHD 2",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 23,
+    "first_s": 922905,
+    "last_s": 923148,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 89,
+    "name": "Ethernet PMHD 2",
+    "action": "get_current_data",
+    "mt": 28,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 23,
+    "first_s": 922905,
+    "last_s": 923148,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 296,
+    "name": "Ethernet PMHD 3",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 69,
+    "first_s": 922905,
+    "last_s": 923149,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 296,
+    "name": "Ethernet PMHD 3",
+    "action": "get_current_data",
+    "mt": 28,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 69,
+    "first_s": 922905,
+    "last_s": 923149,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 351,
+    "name": null,
+    "action": "get",
+    "mt": 9,
+    "answer": "kept",
+    "result": 0,
+    "why": null,
+    "n": 23,
+    "first_s": 922906,
+    "last_s": 923149,
+    "instances": [
+     257
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 312,
+    "name": "FEC PMHD",
+    "action": "get_current_data",
+    "mt": 28,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 47,
+    "first_s": 922906,
+    "last_s": 923157,
+    "instances": [
+     32769
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 334,
+    "name": "Ethernet Extended PMHD",
+    "action": "get",
+    "mt": 9,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 138,
+    "first_s": 922907,
+    "last_s": 923152,
+    "instances": [
+     1,
+     2
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 334,
+    "name": "Ethernet Extended PMHD",
+    "action": "get_current_data",
+    "mt": 28,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 138,
+    "first_s": 922907,
+    "last_s": 923152,
+    "instances": [
+     1,
+     2
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   },
+   {
+    "class": 263,
+    "name": "ANI-G",
+    "action": "test",
+    "mt": 18,
+    "answer": "carried_out",
+    "result": 0,
+    "why": null,
+    "n": 31,
+    "first_s": 922909,
+    "last_s": 923157,
+    "instances": [
+     32769
+    ],
+    "instances_more": false,
+    "after": null,
+    "agent": null
+   }
+  ],
+  "expects": [
+   {
+    "class": 7,
+    "name": "Software image",
+    "read": {
+     "1": 6,
+     "2": 6,
+     "3": 6,
+     "4": 6
+    },
+    "written": {},
+    "creates": 0,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922898,
+    "last_s": 922899
+   },
+   {
+    "class": 24,
+    "name": "Ethernet PMHD",
+    "read": {
+     "1": 46,
+     "3": 46,
+     "4": 46,
+     "5": 46,
+     "6": 46,
+     "7": 46,
+     "8": 46,
+     "9": 46,
+     "10": 46,
+     "11": 46,
+     "12": 46,
+     "13": 46,
+     "14": 46,
+     "15": 46,
+     "16": 46
+    },
+    "written": {},
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922886,
+    "last_s": 923148
+   },
+   {
+    "class": 45,
+    "name": "Bridge service profile",
+    "read": {},
+    "written": {
+     "2": 1
+    },
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922890,
+    "last_s": 922890
+   },
+   {
+    "class": 47,
+    "name": "Bridge port config data",
+    "read": {},
+    "written": {},
+    "creates": 5,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922891,
+    "last_s": 922896
+   },
+   {
+    "class": 52,
+    "name": "Bridge port PMHD",
+    "read": {},
+    "written": {},
+    "creates": 5,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922891,
+    "last_s": 922896
+   },
+   {
+    "class": 78,
+    "name": "VLAN tagging op config",
+    "read": {},
+    "written": {},
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922897,
+    "last_s": 922897
+   },
+   {
+    "class": 84,
+    "name": "VLAN tagging filter data",
+    "read": {},
+    "written": {
+     "1": 2,
+     "3": 2
+    },
+    "creates": 5,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922891,
+    "last_s": 922897
+   },
+   {
+    "class": 89,
+    "name": "Ethernet PMHD 2",
+    "read": {
+     "1": 46,
+     "3": 46
+    },
+    "written": {},
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922886,
+    "last_s": 923148
+   },
+   {
+    "class": 131,
+    "name": "OLT-G",
+    "read": {},
+    "written": {
+     "1": 1,
+     "3": 1
+    },
+    "creates": 0,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922885,
+    "last_s": 922885
+   },
+   {
+    "class": 256,
+    "name": "ONU-G",
+    "read": {
+     "1": 2,
+     "2": 1,
+     "3": 1
+    },
+    "written": {
+     "6": 1
+    },
+    "creates": 0,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922885,
+    "last_s": 923163
+   },
+   {
+    "class": 257,
+    "name": "ONU2-G",
+    "read": {
+     "1": 1,
+     "3": 1
+    },
+    "written": {},
+    "creates": 0,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922898,
+    "last_s": 922898
+   },
+   {
+    "class": 262,
+    "name": "T-CONT",
+    "read": {},
+    "written": {
+     "1": 3,
+     "3": 2
+    },
+    "creates": 0,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922890,
+    "last_s": 922897
+   },
+   {
+    "class": 263,
+    "name": "ANI-G",
+    "read": {},
+    "written": {},
+    "creates": 0,
+    "deletes": 0,
+    "tests": 31,
+    "test_select": [
+     7
+    ],
+    "test_select_more": false,
+    "first_s": 922909,
+    "last_s": 923157
+   },
+   {
+    "class": 266,
+    "name": "GEM interworking TP",
+    "read": {},
+    "written": {},
+    "creates": 5,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922891,
+    "last_s": 922896
+   },
+   {
+    "class": 267,
+    "name": "GEM port PMHD",
+    "read": {
+     "1": 552,
+     "3": 276,
+     "4": 276,
+     "5": 276,
+     "6": 276,
+     "7": 276,
+     "8": 276
+    },
+    "written": {},
+    "creates": 5,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922891,
+    "last_s": 923147
+   },
+   {
+    "class": 268,
+    "name": "GEM port network CTP",
+    "read": {},
+    "written": {},
+    "creates": 6,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922889,
+    "last_s": 922896
+   },
+   {
+    "class": 272,
+    "name": "GAL Ethernet profile",
+    "read": {},
+    "written": {},
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922889,
+    "last_s": 922889
+   },
+   {
+    "class": 273,
+    "name": "Threshold data 1",
+    "read": {},
+    "written": {},
+    "creates": 16,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922885,
+    "last_s": 922889
+   },
+   {
+    "class": 274,
+    "name": "Threshold data 2",
+    "read": {},
+    "written": {},
+    "creates": 3,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922886,
+    "last_s": 922889
+   },
+   {
+    "class": 277,
+    "name": "Priority queue",
+    "read": {},
+    "written": {
+     "8": 5
+    },
+    "creates": 0,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922890,
+    "last_s": 922896
+   },
+   {
+    "class": 278,
+    "name": "Traffic scheduler",
+    "read": {},
+    "written": {
+     "3": 1
+    },
+    "creates": 0,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922897,
+    "last_s": 922897
+   },
+   {
+    "class": 281,
+    "name": "Multicast GEM TP",
+    "read": {},
+    "written": {
+     "9": 1
+    },
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922890,
+    "last_s": 922890
+   },
+   {
+    "class": 296,
+    "name": "Ethernet PMHD 3",
+    "read": {
+     "1": 46,
+     "3": 46,
+     "4": 46,
+     "5": 46,
+     "6": 46,
+     "7": 46,
+     "8": 46,
+     "9": 46,
+     "10": 46,
+     "11": 46,
+     "12": 46,
+     "13": 46,
+     "14": 46,
+     "15": 46,
+     "16": 46
+    },
+    "written": {},
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922887,
+    "last_s": 923149
+   },
+   {
+    "class": 312,
+    "name": "FEC PMHD",
+    "read": {
+     "1": 96,
+     "3": 96,
+     "4": 96,
+     "5": 96,
+     "6": 96,
+     "7": 96
+    },
+    "written": {},
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922888,
+    "last_s": 923157
+   },
+   {
+    "class": 334,
+    "name": "Ethernet Extended PMHD",
+    "read": {
+     "1": 92,
+     "3": 92,
+     "4": 92,
+     "5": 92,
+     "6": 92,
+     "7": 92,
+     "8": 92,
+     "9": 92,
+     "10": 92,
+     "11": 92,
+     "12": 92,
+     "13": 92,
+     "14": 92,
+     "15": 92,
+     "16": 92
+    },
+    "written": {},
+    "creates": 2,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922888,
+    "last_s": 923152
+   },
+   {
+    "class": 351,
+    "name": null,
+    "read": {
+     "13": 23
+    },
+    "written": {},
+    "creates": 1,
+    "deletes": 0,
+    "tests": 0,
+    "test_select": [],
+    "test_select_more": false,
+    "first_s": 922889,
+    "last_s": 923149
+   }
+  ]
+ },
+ "uptime_s": 315,
+ "updated_s": 923164
+}

@@ -1,0 +1,34 @@
+{
+ "name": "zte_f601",
+ "label": "ZTE F601",
+ "oem": "ZTE ZXHN F601 GPON SFU, ZTE's own firmware (gpon_omci)",
+ "src": "DATA: ISPC12 Z12-05 — ZTE's own F601 firmware refuses a Test on ME 247 (OMCI_Execute_ont3_g @0x2e838, dispatcher @0x13214); INFERENCE: the F601 presents the equipment id F601",
+ "evidence": "model",
+ "evidence_from": [
+  "firmware"
+ ],
+ "evidence_from_src": "DATA: src — ZTE's own F601 firmware read statically (ISPC12 Z12-05: OMCI_Execute_ont3_g @0x2e838); no recording",
+ "match": [
+  {
+   "vendor_id": "ZTEG",
+   "equipment_id_prefix": "F601"
+  }
+ ],
+ "stack": "zte",
+ "label_values": {
+  "vendor_id": "ZTEG",
+  "src": "the vendor id of ZTE's F601 upgrade images (W766). The equipment id and the ONT version are each box's own (ZTE reads them from the unit's flash, not from the firmware): enter them from the box"
+ },
+ "lines": [],
+ "lines_src": "no tester report through 2026-11-09 shows this device in force (persona.name over every report's omcid.json)",
+ "refusals": [
+  {
+   "class": 247,
+   "actions": [
+    "test"
+   ],
+   "evidence": "model",
+   "src": "DATA: ISPC12 Z12-05; its result code is not decoded, so omcid's own answer stays (W1079 kept it under a ZTE OLT; W1091 keys it on the stock ONT, the F601)"
+  }
+ ]
+}

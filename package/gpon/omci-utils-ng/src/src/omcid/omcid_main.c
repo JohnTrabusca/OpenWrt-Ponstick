@@ -1,0 +1,2058 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* omcid_main.c — the daemon entry (SYS tier, MIPS only), in stock2's startup order (DATA: main 0x403450 -> omci_init
+ * 0x408370; the ioctl ORDER is the harness's startup stream — see omcid_startup.c's head):
+ *   [OUR OMCI hook: omio_init — omcid_sys_hook.c, omcid's own code since #632 step 3 (lib_hook.so's DT_INIT once)] -> options
+ *   (omcid_opts_parse) -> open the 4 fds -> OMCC / IOP / LCT into the ctx -> the hooks below -> the software-image boot
+ *   read (0x441ad8: env + /proc/mtd; unreadable -> no daemon) -> omci_api_init's ioctls (capability, portmap, GTC config,
+ *   the event start) -> mib_create (all classes, mib_reset(force): the api tail, the template from -p, the LCT ME, the
+ *   snapshot) -> omci_api_start -> mcc_init (the multicast group's omci_mcc_sys_open: the "exc" socket) -> the event loop.
+ * A failed api start or MCC init ends the daemon (stock2: "OMCI daemon initialize failed", exit; procd respawns), as does a
+ * failed MIB build in the argv start; a MIB that cannot be built from the CONFIGURATION is built again from the shipped
+ * defaults instead (OMCID-FIX(mib build fallback), start_fallback — stock2 ended there too, and with it the host link).
+ * omcid_exec_diff measures the startup against stock2's on one driver model: every one of stock2's 608 startup ioctls, in order — row 6, the download test mode, "=1" in ME 7's PRETEND mode, "=0" in REFUSE (TASKS #622).
+ * THE EVENT LOOP: one poll on the onu event fd, the optic event fd and the MCC socket until the next due time (PM
+ * second, alarm/ARC timers, the snapshot timeout, a deferred Test result, an MCC timer); the ONU FIFO is drained (OMCI
+ * frames -> msg_handle -> a reply only when its AK bit is set, stock2's action thread @0x409a8e; a frame whose MIC does
+ * not match is processed like any other — stock2 does not check — and counted; event ids 13/18/20/21 -> the alarm group,
+ * 14 -> the PM interval end), the optic FIFO -> the alarm group, one MCC frame -> omci_mcc_sys_rx.
+ * The daemon services the handler groups reach through hooks (wired BEFORE the MIB is built — the ONU-G / ONU2-G / LOID
+ * inits use them): the equipment group's (omcid_equip.h) — the SFP EEPROM ioctl (stock2 0x4064b4), the U-Boot env get /
+ * set (cfg->uboot_get 0x40383c / uboot_set 0x403be4; the misc group's LOID read too), the monotonic clock, the deferred
+ * Test result (a 1-s thread in stock2: here a timer of the loop), the delayed reboot (0x432af0: here the ONE reboot
+ * mechanism, `omng reboot_unit`), the UNI lock (0x43f1a8 = the UNI group's omci_api_pptp_ethernet_uni_disabled); the
+ * software-image group's /proc/mtd read; the table framework's copy-timeout clock; the alarm / PM notification TX.
+ * THE EXTERNAL INTERFACES (2026-10-14, README "External interfaces"): the ubus object "omcid" (omcid_sys_ubus.c +
+ * omcid_ubusapi.c over sysglue/ubus_glue.c) — its typed methods and, since W914 (TASKS #658 D3: ONE transport), `cli`: stock2's
+ * command line (omcid_cli.c), which stock2 served on the lib_cli FIFO pipe /tmp/pipe/omci_0_* opened after "OMCI daemon
+ * initialized" (cli_pipe_init @0x403506; ours has no FIFO) — the ubus "network.interface" listener (omcid_ifevent.c +
+ * omcid_sys_ubus.c: ME 134's current-address AVCs on ifup), the signals (SIGPIPE ignored
+ * @0x4034a8; SIGINT / SIGTERM = stock2's "quit" @0x4038fc: leave the loop, then omci_shutdown @0x406c64 — the MIB
+ * destroyed through every ME's shutdown and the api tail — "[omcid] finished", exit status 255 as stock2's main returns
+ * the dummy CLI's -1: MEASURED in the harness, test/cli_xdiff.py --teardown).
+ * THE RELOAD (TASKS #620, DECISIONS D34; omcid_reload.h): `ubus call omcid reload` / `reregister` (the object on the same
+ * libubus connection, its calls deferred to this loop) and SIGHUP (= reload, no reply) re-read UCI + the env through the
+ * same resolver as the start, apply the LIVE keys at once and run ONE in-process re-registration (PON line off -> the MIB
+ * rebuilt as a restart builds it -> line on) for what the OLT must re-read; the process is never restarted for a setting.
+ * A start that is not the boot's first cycles the PON line itself before it opens a device (omio_start_cycle, R6), and
+ * no teardown takes the host link's LAN port down (OMCID-FIX(host link kept)) and the exit switches it on (omci_api_uni_host_link_keep).
+ * THE RETRANSMISSION CACHE (stock2 service_retransmission 0x409dc8, 2026-10-14; omcid.h): frame_in sends a request whose
+ * TCI equals the last answered one of its priority the cached response again, without executing it (an OLT frame and a
+ * pipe rmr alike: stock2 queues both into one receive path).
+ * OMCID-FIX(no busy drop): stock2's receive thread FREES a frame that arrives while its action thread is still busy
+ * (ctx+2416 @0x40a06a -> 0x40a084: no retransmission check, no dispatch); ours has one thread, so the next frame waits in
+ * the driver FIFO and is answered — the OLT never has to retransmit a frame the ONU threw away.
+ */
+#include "omcid.h"
+#include "omcid_equip.h"
+#include "omcid_table.h"
+#include "omcid_rows.h"        /* TASKS #648 (2): the growable tables' MemAvailable reader */
+#include "omcid_alarm.h"
+#include "omcid_pm.h"
+#include "omcid_swimage.h"
+#include "omcid_oltreq.h"      /* TASKS #622: the OLT-requests record (ME 158 commands, ME 7 downloads) */
+#include "sysglue/omcid_glue.h" /* gpon.onu.olt_fw_download, read once at start */
+#include "omcid_misc.h"
+#include "omcid_uni.h"
+#include "omcid_mcc.h"         /* the multicast control core: its "exc" socket, rx, timers */
+#include "omcid_cli.h"         /* the command line (the ubus `cli` method's core) + the ubus interface listener */
+#include "../common/omng_estop.h"     /* TASKS #632 (b): the O7 latch is our file */
+#include "../common/omng_env.h"      /* W906 F16: the U-Boot env read in process (src/common/omng_env.c) */
+#include "../common/omng_status.h"   /* /var/run/omci-ng/omcid.json (TASKS #619, STATUS_SCHEMA.md §24) */
+#include "../common/omng_paths.h"
+#include "../common/omng_build.h"    /* -v: which build of omci-utils-ng this is */
+#include "omcid_config.h"            /* the UCI start: omcid configures itself (TASKS #619, DECISIONS D34) */
+#include "omcid_reload.h"            /* TASKS #620: the in-process reload and re-registration */
+#include "sysglue/omcid_glue.h"      /* omcid_glue_uci_get (libuci) */
+#include "omcid_hook.h"   /* OUR OMCI hook (TASKS #608; omcid's own since #632 step 3): omio_init */
+#include "omcid_log.h"               /* TASKS #632 N2.6: the OMCI log (omcid_sys_log.c) */
+#include "omcid_ubusapi.h"           /* TASKS #632 N1.0: the ubus API (status, the events, the frames' origin) */
+#include "omcid_rbjson.h"            /* W906: omcid.json's text from the builder `status` uses */
+#include "omcid_detect.h"            /* TASKS #632 N2.7: the engine's detectors (omci_ngd's until N2.7) */
+#include "omcid_stats.h"             /* TASKS #632 N2.7: the OMCI counters document (ngd.json's `omci` until N2.7) */
+#include "omcid_svc.h"               /* TASKS #672: the Service Map, the local intent (W970 §2.1) */
+#include "omcid_tv.h"                /* W1150: the TV / multicast overview (tv.json, ubus `tv`) */
+#include "omcid_asked.h"             /* W1158: what the OLT asked and how it was answered (olt_asked.json, ubus `olt_asked`) */
+#include "omcid_untag.h"             /* W1090: the router-frame observer's exception bits, cleared at the exit */
+#include "omcid_persona.h"           /* TASKS #687: the persona the configured identity names */
+#include "omcid_library.h"           /* W1091: the persona library, read at every configuration load */
+#include "omcid_profile.h"           /* W1189: the profile in force (omcid_profile_set), its export, the library document */
+#include "base/base.h"
+#include "str/str.h"
+#include "io/io.h"
+#include "mono/mono.h"
+#include "proc/proc.h"
+#include "evloop/evloop.h"
+#include "slog/slog.h"
+#include "gpon/gpon.h"
+#include "json/json.h"                /* --check-profile: the template a profile document names */
+#include "../common/omng_draft.h"      /* W1230: profile_resolve's draft */
+#include <string.h>
+#include <stdio.h>
+#include <errno.h>
+#include <stdlib.h>                   /* the two transient buffers of the library document and the export (freed at once) */
+#include <fcntl.h>
+#include <unistd.h>
+#include <poll.h>
+#include <signal.h>
+#include <syslog.h>
+#include <sys/stat.h>
+#include <sys/ioctl.h>
+#include <dirent.h>
+#include "omcid_logcap.h"   /* TASKS #636 (W824): the -l file's size bound */
+#include "../common/omng_line.h"   /* TASKS #688: the leaves' Dying_Gasp words */
+
+#if defined(__mips__)
+
+static struct mib g_mib;          /* the live MIB (static: the daemon has no heap — the tools' convention) */
+static struct omci_ctx g_ctx;
+static struct omcid_opts g_opts;
+/* the -l file (TASKS #636, W824: two generations of OMCID_LOG_CAP bytes at most — omcid_logcap.h) */
+static int log_open_trunc(void *u, const char *path)
+{
+	(void)u;
+	return open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);   /* W833: CLOEXEC (it leaked into children) */
+}
+static long log_write(void *u, int fd, const void *p, u32 n) { (void)u; return write(fd, p, n); }       /* the ops test the sign only */
+static int log_rename(void *u, const char *from, const char *to) { (void)u; return rename(from, to); }
+static int log_truncate(void *u, int fd) { (void)u; return ftruncate(fd, 0); }
+static void log_close(void *u, int fd) { (void)u; close(fd); }
+static const struct omcid_logcap_ops g_log_ops = { log_open_trunc, log_write, log_rename, log_truncate, log_close, NULL };
+static struct omcid_logcap g_log = { .fd = -1 };
+static char g_tmpl[65536];        /* the largest shipped template is 18.6 KB (alu_voice_4g_8q.ini) */
+static struct omcid_cfg g_cfg;    /* TASKS #619: the configuration as resolved (UCI start) or as given (-p: the argv start) */
+static struct omcid_doc_state g_doc = { .loaded = -1 };
+static u64 g_t0_ms;
+/* TASKS #620: the REAL command line (a reload resolves the keys it does not give, exactly as the start did) */
+static int g_argc;
+static char **g_argv;
+static u32 g_given_argv;            /* OMCID_OPT_* the real command line gave */
+static struct omcid_cfg g_ncfg;     /* a reload's fresh resolve, adopted by the re-registration (or at once) */
+static struct omcid_opts g_nopts;
+static bool g_have_new;             /* g_ncfg / g_nopts hold a resolve to adopt */
+static u32 g_new_swdl = OMCID_SWDL_PRETEND;
+static bool g_new_swdl_set;
+static const char *const g_envrec_name[2] = { "omci_loid", "omci_lpwd" };
+static struct { bool seen; int rc; char v[66]; } g_envrec[2];
+static bool g_envrec_on;            /* set while a template load (and its ME inits) runs */
+
+static void say(const char *fmt, ...) ATTR_PRINTF(1, 2);
+static void say(const char *fmt, ...)
+{
+	char buf[512];   /* TASKS #666: the fallback's lines name the setting, the file, the line and the loader's message */
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof buf, fmt, ap);
+	va_end(ap);
+	slog(LOG_INFO, "%s", buf);
+	omcid_logcap_line(&g_log, buf);
+}
+
+static u64 now_ms(void) { return mono_ms(); }
+
+/* the basename of the template omcid builds its MIB from (omcid.json mib.template, the fallback record's `template`) */
+static const char *mib_base(void)
+{
+	const char *p = g_opts.mib_path ? g_opts.mib_path : "/etc/mib.ini", *b = p;
+	for (; *p; p++)
+		if (*p == '/')
+			b = p + 1;
+	return b;
+}
+
+/* ======================================================================= the status document (TASKS #619, §24) */
+/* /var/run/omci-ng/omcid.json: the configuration as applied (each value's source: argv / env / uci / auto / default) and
+ * the last template load. Written at start (before the devices open: its readers — LuCI, the assistant, qos_prov —
+ * want it as soon as the pid exists) and after every template load (the start's + each MIB reset
+ * that rebuilt). It replaces the argv scan of /proc/<pid>/cmdline those readers did (DESIGN_NATIVE_CONFIG F4).
+ * OMCID-FIX(status document): stock2 publishes no file of its configuration; ours writes omcid.json */
+/* TASKS #632 N1.1 (DESIGN_N1 §2.5): the document also carries the low-change facts (session, mib_state, olt —
+ * omcid_ubusapi.c omcid_api_facts_render) as the omcid section's last members; doc_tick() rewrites it when they change,
+ * at most once a second, the last state within a second (the loop wakes at least every second). */
+static char g_facts_doc[3072];       /* the facts the document on disk holds (what doc_tick compares with) */
+static u64 g_doc_ms;                 /* when it was written */
+
+static void facts_text(char *buf, u32 cap)
+{
+	strbuf sb;
+	sb_init(&sb, buf, cap);
+	omcid_api_facts_text(&sb, &g_mib);
+}
+
+/* the omcid section's members: the configuration, then the facts — the file and `status` (api_status) render them with this
+ * one renderer (W906, W901 F10) */
+static void section_render(const struct omcid_rb_ops *rb)
+{
+	omcid_cfg_render(rb, &g_cfg, &g_opts, &g_doc);
+	omcid_api_facts_render(rb, &g_mib);
+}
+
+static void doc_write(void)
+{
+	static char buf[16384];
+	static bool said_brief;
+	struct omcid_rbjson j;
+	const struct omcid_rb_ops *rb;
+	strbuf sb;
+	u64 now = mono_ms();
+	/* the buffer is the size every reader of the file takes (16 KiB: the monitor's STK_DOC_MAX, omng_line.h
+	 * OMNG_LINE_DOC_MAX, omci_ngd's NGD_OMCID_DOC_MAX). W1189: the library's devices are the library document's
+	 * (lib_doc_write below), so the member `persona` stays a few KiB whatever the library holds (omcid_test_profile.c
+	 * t_persona_profile_size).
+	 * What can still outgrow the file is the owner's rows (up to 128 entries of persona.changes[]) beside a full record: a
+	 * document that does not fit is written BRIEF — the rows counted (changes_more), not listed — and says so once */
+	for (u32 pass = 0; pass < 2; pass++) {
+		g_doc.brief = pass == 1;
+		sb_init(&sb, buf, sizeof buf);
+		omng_env_open(&sb, "omcid", "omci-utils-ng omcid 1", (s32)getpid());
+		rb = omcid_rbjson_init(&j, &sb, true);
+		rb->table_open(rb->u, "omcid");
+		section_render(rb);
+		rb->table_close(rb->u);
+		omng_env_close(&sb, (u32)((now - g_t0_ms) / 1000u), (u32)(now / 1000u));
+		if (!sb.overflow)
+			break;
+	}
+	if (g_doc.brief && !sb.overflow && !said_brief) {
+		said_brief = true;
+		say("[omcid] The status document is too large for its file with every identity row listed: the file counts the rows "
+		    "instead (the full list: ubus call omcid status)");
+	}
+	g_doc.brief = false;
+	g_doc_ms = now;
+	facts_text(g_facts_doc, sizeof g_facts_doc);
+	if (sb.overflow)
+		say("[omcid] status document overflow (not written)");
+	else if (omng_status_write(OMCID_CFG_DOC, buf, (u32)sb.len) < 0)
+		say("[omcid] cannot write %s", OMCID_CFG_DOC);
+}
+
+/* the facts changed since the document was written: rewritten once a second has passed since the last write; returns the
+ * time to look again (0 = nothing pending). W1218 (W1215 P1): inside the second no write is allowed, so the facts are not
+ * rendered there (about 16,600 instructions a pass — the loop passes once per frame and per message); the look is due when the
+ * second ends, and a change made inside it is written then, as before. The cost: one more wake-up a second after a write. */
+static u64 doc_tick(u64 now)
+{
+	static char cur[sizeof g_facts_doc];
+	if (now - g_doc_ms < 1000u)
+		return g_doc_ms + 1000u;
+	facts_text(cur, sizeof cur);
+	if (strcmp(cur, g_facts_doc))
+		doc_write();
+	return 0;
+}
+
+static void cfg_say(void *user, const char *line)
+{
+	(void)user;
+	say("%s", line);
+}
+
+static void env_phase_begin(void);   /* TASKS #732: one env open per phase (hook_env_get_raw below) */
+static void env_phase_end(void);
+
+/* cfg->mib_on_reset (0x4037b4): "Reading MIB configuration from '%s'..."; a file that cannot be opened -> -1. TASKS #619:
+ * the UCI start runs every line through the transform stage (omcid_config.h); the argv start loads -p's file as it is */
+static int tmpl_load(struct omci_ctx *ctx, struct mib *mib)
+{
+	const char *path = g_opts.mib_path ? g_opts.mib_path : "/etc/mib.ini";
+	struct omcid_mibfile_res res;
+	struct omcid_mib_xform *xf = g_cfg.from_uci ? &g_cfg.xf : NULL;
+	bool first = g_doc.loaded < 0;
+	long n;
+	int rc;
+	say("[omcid] Reading MIB configuration from '%s'...", path);
+	/* TASKS #687: "persona:<name>" = the running persona's own template, embedded (omcid_persona.h) — no file */
+	if (omcid_persona_shape(omcid_persona_of_word(path)) && omcid_persona_of_word(path) == omcid_persona_get() &&
+	    omcid_persona_get()->mib_len < sizeof g_tmpl) {
+		n = (long)omcid_persona_get()->mib_len;
+		memcpy(g_tmpl, omcid_persona_get()->mib, (size_t)n);
+		g_tmpl[n] = 0;
+	} else
+	n = io_read_file(path, g_tmpl, sizeof g_tmpl);
+	if (n == -EFBIG) {
+		/* OMCID-FIX(template size cap): stock2 fgets a template of any length; ours refuses one over 64 KiB */
+		/* (3.4x the largest shipped template, 18.6 KB) */
+		say("[omcid] MIB configuration '%s' is larger than %u bytes", path, (unsigned)sizeof g_tmpl - 1u);
+		snprintf(g_doc.error, sizeof g_doc.error, "larger than %u bytes", (unsigned)sizeof g_tmpl - 1u);
+		g_doc.loaded = 0;
+		doc_write();
+		return -1;
+	}
+	if (n < 0) {
+		say("[omcid] Can't open config file");
+		strlcpy(g_doc.error, "Can't open config file", sizeof g_doc.error);
+		g_doc.loaded = 0;
+		doc_write();
+		return -1;
+	}
+	memset(g_envrec, 0, sizeof g_envrec);   /* TASKS #620: what THIS build reads */
+	g_envrec_on = true;
+	env_phase_begin();                      /* TASKS #732: the build's env reads from one open */
+	rc = omcid_mibfile_load_x(ctx, mib, g_tmpl, (u32)n, &res, xf);
+	env_phase_end();
+	g_envrec_on = false;
+	if (rc || res.msg[0])
+		say("%s (load rc %d at line %u; %u MEs, %u skipped)", res.msg, rc, res.err_line, res.created,
+		    res.unsupported);
+	g_doc.loaded = rc == 0;
+	g_doc.mes = res.created;
+	g_doc.err_line = rc ? res.err_line : 0;   /* TASKS #666: the line a fallback names */
+	if (rc)
+		strlcpy(g_doc.error, res.msg[0] ? res.msg : "load failed", sizeof g_doc.error);
+	else
+		g_doc.error[0] = 0;
+	if (first)
+		omcid_cfg_log(&g_cfg, cfg_say, NULL);   /* omcid.sh's decision lines, once (the identity one reads the log) */
+	doc_write();
+	return rc;
+}
+
+/* ======================================================================= the equipment group's daemon hooks */
+/* stock2 0x4064b4(dev, cmd, payload): dev 0/1 only (else -1); /dev/sfp_eeprom<dev> opened on first use and kept (a failed
+ * open is retried next time); the Lantiq exchange {0, 644, payload}; ioctl failure -> -1 ("ERROR: ioctl.err"), else the
+ * exchange's error word */
+static int g_sfp_fd[2] = { -1, -1 };
+static int hook_sfp_ioctl(void *user, u32 dev, u32 cmd, void *payload, u32 size)
+{
+	struct gpon_exchange x;
+	char path[24];
+	(void)user;
+	if (dev >= 2u)
+		return -1;
+	if (g_sfp_fd[dev] < 0) {
+		snprintf(path, sizeof path, "/dev/sfp_eeprom%u", dev);
+		g_sfp_fd[dev] = open(path, O_RDWR | O_CLOEXEC);   /* W833: CLOEXEC (a daemon's device fd leaked into its children) */
+		if (g_sfp_fd[dev] < 0)
+			return -1;
+	}
+	x.error = 0;
+	x.length = size;
+	x.p_data = payload;
+	if (ioctl(g_sfp_fd[dev], cmd, &x) != 0)
+		return -1;
+	return x.error;
+}
+
+/* cfg->uboot_get 0x40383c: popen("fw_printenv <name> 2>&-"), fread at most 65 bytes, sscanf "%*[^=]=%64[^\n]": nothing read
+ * or no "name=value" match -> -16 (OMCID_ENV_ABSENT); a value of up to 64 characters strncpy'd (n = cap) -> 0.
+ * W906 F16 (TASKS #658): read IN PROCESS, not through a fw_printenv child per variable (≈ 16 at a start, 6-8 per MIB
+ * rebuild): src/common/omng_env.c opens the env read-only (/etc/fw_env.config, both copies, the copy U-Boot's rules select;
+ * fw_printenv's lock file, bounded at 5 s like the old wait for the child), and the text fw_printenv would have printed —
+ * "name=value\n", cut to its first 65 bytes — is parsed by stock2's rule above; nothing stays mapped between reads. The same
+ * answers (INFERENCE from DATA, W906 §F16): a variable fw_printenv cannot print reads absent here too; the one difference is an
+ * env no copy of which has a good CRC — fw_printenv prints its compiled-in default env then, which holds none of the names
+ * omcid reads (image*_is_valid / _version, committed_image, omci_loid / omci_lpwd, nSerial / gSerial; W1189 §2 G5: no longer
+ * mib_file / omci_iop_mask — gpon.onu.mib_file / omci_iop_mask are their one home): absent both
+ * ways. The firmware guard's fw_printenv (first in omcid's PATH) answered from its shadow only for names its fw_setenv had
+ * kept from being written by a program on omcid's PATH — OUR omcid writes none of them (#485, D36), so the shadow never
+ * exists beside it and the guard is not consulted for a read. */
+/* TASKS #620: what the last MIB BUILD read for the LOID pair (ONU-G attr 10/11 at OMCC 0xA1+, ME 65530) — a reload that
+ * finds it changed re-registers for it: the configured text (D37, W804: omcid_ident_cred) or, for an option that is absent,
+ * the env (a LOID the host wrote, mirrored by `sfp_i2c -g`). In RAM only, never logged or published (D12 personal: omcid's
+ * MIB holds the same bytes). */
+
+static void envrec_note(const char *name, int r, const char *buf, u32 cap)
+{
+	for (u32 i = 0; g_envrec_on && i < 2; i++)
+		if (str_eq(name, g_envrec_name[i])) {
+			g_envrec[i].seen = true;
+			g_envrec[i].rc = r;
+			memset(g_envrec[i].v, 0, sizeof g_envrec[i].v);
+			if (r == 0)
+				for (u32 k = 0; k < cap && k < sizeof g_envrec[i].v - 1 && buf[k]; k++)
+					g_envrec[i].v[k] = buf[k];
+		}
+}
+
+static int hook_env_get_raw(void *user, const char *name, char *buf, u32 cap);
+static int hook_env_get(void *user, const char *name, char *buf, u32 cap)
+{
+	int r = hook_env_get_raw(user, name, buf, cap);
+	envrec_note(name, r, buf, cap);
+	return r;
+}
+
+/* D37 (W804): a configured LOID / LOID password the inits read instead of the env — recorded exactly as an env read, so the
+ * reload's plan (plan_loid) compares what the build PRESENTED, whichever source it came from */
+static void cred_seen(const char *name, const char *value)
+{
+	envrec_note(name, 0, value, (u32)strlen(value) + 1u);
+}
+
+/* OMCID-FIX(env one open per phase): stock2 popens fw_printenv per variable (cfg->uboot_get 0x40383c); ours reads them in one open
+ * TASKS #732 (W1147): ONE env open per PHASE — the start (the configuration, the software-image state, the first MIB build),
+ * a re-registration's build (rr_build: the images' state again + the MIB), each other MIB build (tmpl_load: an OLT's MIB
+ * reset) and a reload's plan (resolve_new + plan_loid + the credentials). The first read of a phase opens the env (one
+ * lock acquisition: both copies read), gives the lock back at once and keeps the copies mapped; every later read of the phase
+ * is served from them; the phase's end unmaps them. Until W1147 every variable opened the env and took the lock itself (10
+ * opens at a harness start, "≈ 16" on the unit, W906 F16) — each one a window in which another reader's hold printed the lock
+ * notice. Inside a phase the values are those of ONE moment of the env (the old per-read opens could straddle another writer's
+ * change). An open that FAILS is not kept: the next read of the phase tries again, as every read did before (its own bounded
+ * wait). Outside a phase (an OLT Get of ME 7's version, an ME 65530 read after the build) a read opens the env alone, as before. */
+static struct omng_uenv g_envsnap;
+static u32 g_envsnap_depth;
+static bool g_envsnap_open;
+
+static void env_phase_begin(void)
+{
+	g_envsnap_depth++;
+}
+
+static void env_phase_end(void)
+{
+	if (!g_envsnap_depth || --g_envsnap_depth)
+		return;
+	omng_uenv_release(&g_envsnap);
+	g_envsnap_open = false;
+}
+
+static int hook_env_get_raw(void *user, const char *name, char *buf, u32 cap)
+{
+	struct omng_uenv x;
+	const char *val = NULL;
+	char out[66], *eq, *v;
+	(void)user;
+	memset(&x, 0, sizeof x);
+	out[0] = 0;
+	/* fw_printenv's output: "name=value\n" when the env holds the name, nothing otherwise (no env, no such name) */
+	if (g_envsnap_depth) {
+		if (!g_envsnap_open && omng_uenv_open(&g_envsnap, NULL, NULL, 0, false, 5000, "omcid") == 0) {
+			omng_uenv_unlock(&g_envsnap);   /* the copies stay mapped and readable (omng_env.h) */
+			g_envsnap_open = true;
+		}
+		if (g_envsnap_open)
+			val = uenv_getvar(&g_envsnap.e, name);
+	} else if (omng_uenv_open(&x, NULL, NULL, 0, false, 5000, "omcid") == 0) {
+		val = uenv_getvar(&x.e, name);
+	}
+	if (val)
+		(void)snprintf(out, sizeof out, "%s=%s\n", name, val);   /* fread(buf, 1, 65, f): the first 65 bytes */
+	omng_uenv_release(&x);
+	if (!out[0])
+		return OMCID_ENV_ABSENT;
+	eq = strchr(out, '=');
+	if (!eq || eq == out || eq[1] == 0 || eq[1] == '\n')
+		return OMCID_ENV_ABSENT;          /* %*[^=] needs one char, %64[^\n] needs one */
+	v = eq + 1;
+	{
+		u32 k = 0;
+		while (v[k] && v[k] != '\n' && k < 64u)
+			k++;
+		v[k] = 0;
+	}
+	for (u32 i = 0; i < cap; i++) {           /* strncpy(dst, value, n) */
+		buf[i] = *v ? *v++ : 0;
+	}
+	return 0;
+}
+
+/* cfg->uboot_set 0x403be4 (fork + execlp("fw_setenv", name, value)) has no counterpart: OMCID-FIX(o7 latch not in the env) —
+ * its last caller, the O7 latch, writes OMNG_ESTOP_PATH (hook_estop_set below; TASKS #632 (b)), olt_type writes
+ * OMCID_OLT_TYPE_PATH (hook_olt_type_set; N2.0). omcid never writes the U-Boot env. */
+static int hook_estop_set(void *user, u8 state)
+{
+	int r;
+	(void)user;
+	r = omng_estop_store(state != 0);
+	if (r)
+		say("[omcid] the OLT's emergency stop (%s) could not be saved in %s (%d)", state ? "on" : "off", OMNG_ESTOP_PATH, r);
+	else if (state)
+		say("[omcid] the OLT switched the module off (emergency stop): it stays off the PON after a restart until the OLT "
+		    "ends the stop");
+	else
+		say("[omcid] the OLT ended its emergency stop");
+	return r;
+}
+
+/* OMCID-FIX(olt type not in the env) (TASKS #632 N2.0 (d)): the OLT-G handler's olt_type in OUR store, never the U-Boot
+ * env. get: the first line of OMCID_OLT_TYPE_PATH; a file that is absent, empty, unreadable or too long reads ABSENT, so
+ * the next store repairs it (stock2's env read error returns without a write — a file can be repaired, the env is not
+ * ours to touch). set: io_replace_file (temp + fsync + rename: readers see the old or the new line, never a torn one).
+ * Called only when the value differs from the file's (olt_type_store): flash is written once per change of OLT class. */
+static int hook_olt_type_get(void *user, char *buf, u32 cap)
+{
+	char t[16];
+	long n;
+	u32 k = 0;
+	(void)user;
+	n = io_read_file(OMCID_OLT_TYPE_PATH, t, sizeof t);
+	if (n <= 0)
+		return OMCID_ENV_ABSENT;
+	while (t[k] && t[k] != '\n' && t[k] != '\r')
+		k++;
+	t[k] = 0;
+	if (!k)
+		return OMCID_ENV_ABSENT;
+	if (cap)
+		strlcpy(buf, t, cap);
+	return 0;
+}
+
+static int hook_olt_type_set(void *user, const char *value)
+{
+	char line[16];
+	int n, r;
+	(void)user;
+	n = snprintf(line, sizeof line, "%s\n", value);
+	if (n <= 0 || (u32)n >= sizeof line)
+		return -EINVAL;
+	(void)mkdir("/etc/omci-ng", 0755);
+	r = io_replace_file(OMCID_OLT_TYPE_PATH, line, (size_t)n, 0644);
+	if (r)
+		say("[omcid] olt_type %s: %s not written (%d)", value, OMCID_OLT_TYPE_PATH, r);
+	else
+		say("[omcid] olt_type %s stored in %s (read by onu.sh at the next boot)", value, OMCID_OLT_TYPE_PATH);
+	return r;
+}
+
+static u64 hook_clock_us(void *user) { (void)user; return mono_us(); }
+
+/* the deferred Test results: stock2 starts a thread that sleeps 1 s and sends; ours queues them for the RX loop */
+static struct { bool used; u64 due; u16 cls, inst, tci; u8 dev; } g_tests[8];
+static int hook_test_defer(void *user, u32 delay_ms, u16 class_id, u16 instance, u16 tci, u8 dev_id)
+{
+	(void)user;
+	for (u32 i = 0; i < ARRAY_LEN(g_tests); i++)
+		if (!g_tests[i].used) {
+			g_tests[i].used = true;
+			g_tests[i].due = mono_ms() + delay_ms;
+			g_tests[i].cls = class_id;
+			g_tests[i].inst = instance;
+			g_tests[i].tci = tci;
+			g_tests[i].dev = dev_id;
+			return 0;
+		}
+	return -1;   /* stock2: the thread could not start -> the Test answers 1 */
+}
+
+static u64 tests_next_due(void)
+{
+	u64 d = 0;
+	for (u32 i = 0; i < ARRAY_LEN(g_tests); i++)
+		if (g_tests[i].used && (!d || g_tests[i].due < d))
+			d = g_tests[i].due;
+	return d;
+}
+
+static void tests_run(u64 now)
+{
+	static u8 frame[OMCI_FRAME_MAX];
+	for (u32 i = 0; i < ARRAY_LEN(g_tests); i++) {
+		int n;
+		if (!g_tests[i].used || g_tests[i].due > now)
+			continue;
+		g_tests[i].used = false;
+		n = omcid_equip_test_result(&g_ctx, g_tests[i].cls, g_tests[i].inst, g_tests[i].tci, g_tests[i].dev, frame,
+					    sizeof frame);
+		if (n > 0 && omci_tx(&g_ctx, frame, (u32)n) != 0)
+			say("[omcid] Test result send failed");
+	}
+}
+
+/* OMCID-FIX(reboot via omng): stock2 0x432af0 is a thread that sleeps delay_ms and calls reboot; ours runs the ONE */
+/* reboot mechanism of omci-utils-ng
+ * (src/common/omng_reboot.h: clean reboot, watchdog stop, sysrq-b) through its applet, which detaches and returns */
+static int hook_reboot(void *user, u32 delay_ms)
+{
+	char d[12];
+	/* --why: the reason in syslog and in the kernel-log line that survives the reboot (TASKS #661) */
+	const char *argv[] = { "omng", "reboot_unit", "--who", "omcid", "--why", "the OLT sent an OMCI reboot command", "--delay", d,
+			       NULL };
+	struct proc_io io = { PROC_NULL, PROC_NULL, PROC_NULL };
+	int pid, st;
+	(void)user;
+	snprintf(d, sizeof d, "%u", (delay_ms + 999u) / 1000u);
+	pid = proc_spawn(argv, NULL, &io, NULL);
+	if (pid < 0)
+		return -1;
+	st = proc_wait(pid, 10000);
+	return st == 0 ? 0 : -1;
+}
+
+static const struct omcid_equip_hooks g_equip_hooks = {
+	.user = NULL,
+	.sfp_ioctl = hook_sfp_ioctl,
+	.env_get = hook_env_get,
+	.estop_set = hook_estop_set,
+	.olt_type_get = hook_olt_type_get,
+	.olt_type_set = hook_olt_type_set,
+	.clock_us = hook_clock_us,
+	.test_defer = hook_test_defer,
+	.reboot = hook_reboot,
+	.uni_lock = omci_api_pptp_ethernet_uni_disabled,   /* stock2 0x43f1a8, the UNI group's lock (omcid_api_uni.c) */
+};
+
+/* the misc group's U-Boot env read (ME 65530's LOID / password, stock2 omci_cfg_* -> cfg->uboot_get 0x40383c): the same
+ * fw_printenv read as the equipment group's */
+static int misc_env_get(const char *name, char *out, u32 len)
+{
+	return hook_env_get(NULL, name, out, len);
+}
+
+/* ======================================================================= the other groups' daemon hooks */
+/* every ONU-originated frame (alarm / AVC / TCA from the alarm group, TCA from the PM group) leaves through the one TX
+ * path; they arrive complete (MIC included) and omci_tx hands the driver what stock2's send does (omci_tx_wire_len) */
+static int notify_tx(struct omci_ctx *ctx, const u8 *frame, u32 len)
+{
+	int t = omci_tx(ctx, frame, len);
+	if (t)
+		say("[omcid] notification send failed: %d", t);
+	else
+		omcid_api_ev_notify(frame, len);   /* TASKS #632 N1.0: notify.alarm / notify.avc */
+	return t;
+}
+
+static int pm_notify_tx(struct omci_ctx *ctx, const u8 *frame, u32 len, void *user)
+{
+	(void)user;
+	return notify_tx(ctx, frame, len);
+}
+
+/* ME 135's counter source (W986: never wired until then — every read of an IP host PM ME answered -13): the PM group's
+ * stock2 reader over the real files (omcid_pm.h omcid_pm_iphost_proc) */
+static long pm_iphost_read(const char *path, char *buf, u32 cap, void *user)
+{
+	(void)user;
+	return io_read_file(path, buf, cap);
+}
+static struct omcid_pm_iphost_files pm_iphost_files = { pm_iphost_read, NULL };
+
+/* ME 7's slot detection reads /proc/mtd (stock2 0x4418b8) */
+static long swimage_proc_mtd(void *user, char *buf, u32 cap)
+{
+	(void)user;
+	return io_read_file("/proc/mtd", buf, cap);
+}
+
+/* ME 7 (TASKS #622, D36): the driver's download test mode at a Start — stock2's row (0x4343ac: FIO_ONU_TEST_MODE_SET, 32
+ * bytes, on the onu event fd), switched off for an extended download and on again for a baseline one */
+static int swimage_test_mode(void *user, bool on)
+{
+	char tm[32];
+	(void)user;
+	memset(tm, 0, sizeof tm);
+	strlcpy(tm, on ? "omci_download_enable=1" : "omci_download_enable=0", sizeof tm);
+	return omci_api_issue_fd(&g_ctx, OMCID_FD_ONU_EV, OMCID_IOC_ONU_TEST_MODE_SET, tm, sizeof tm);
+}
+
+/* ME 7: the re-registration that stands in for the vendor's reboot after an OLT Activate (D36) — TASKS #620 (D34): the
+ * in-process re-registration, delay_ms later, from this loop (it was `config_onu omcid_restart_later`, which stopped this
+ * omcid and started a new one). The rebuild takes the ME 7 snapshot again (omcid_swimage_reboot_read), so ME 7 then
+ * reports the pretence, as the restarted omcid did. */
+static u64 g_rereg_due;
+static char g_rereg_why[65];
+static int swimage_reregister(void *user, u32 delay_ms, const char *why)
+{
+	(void)user;
+	g_rereg_due = mono_ms() + delay_ms;
+	if (!g_rereg_due)
+		g_rereg_due = 1;
+	strlcpy(g_rereg_why, why ? why : "", sizeof g_rereg_why);
+	return 0;
+}
+
+/* gpon.onu.olt_fw_download: `refuse` = REFUSE, anything else (absent: the default) = PRETEND */
+static u32 swimage_mode_from_uci(void)
+{
+	char v[32];
+	if (omcid_glue_uci_get("gpon.onu.olt_fw_download", v, sizeof v) >= 0 && str_eq(v, "refuse"))
+		return OMCID_SWDL_REFUSE;
+	return OMCID_SWDL_PRETEND;
+}
+
+/* stock2 omci_hook 0x40a5f0: system("/opt/lantiq/bin/omci_hook <what> <class> <instance>   ") — an argv, no shell */
+/* OMCID-FIX(omci hook bound): stock2's system() waits for the hook forever; ours kills it after 5 s */
+static void hook(struct omci_ctx *ctx, const char *what, u16 class_id, u16 instance)
+{
+	char c[8], i[8];
+	const char *argv[] = { OMNG_BIN_OMCI_HOOK, what, c, i, NULL };
+	struct proc_io io = { PROC_NULL, PROC_INHERIT, PROC_INHERIT };
+	int pid;
+	(void)ctx;
+	snprintf(c, sizeof c, "%u", class_id);
+	snprintf(i, sizeof i, "%u", instance);
+	pid = proc_spawn(argv, NULL, &io, NULL);
+	if (pid > 0)
+		(void)proc_wait(pid, 5000);
+}
+
+/* gpon.onu.omci_record: omcid records the OMCI exchange (its own log, omcid_sys_log.c) unless it says 0 / no / off / false /
+ * disabled (absent: on) — read at the start and at every reload (TASKS #672, W975: the policy stage polled /etc/config/gpon
+ * every 2 s for it until the rules engine went; a change reaches omcid as config_onu's reload after the Save & Apply) */
+static void record_apply(void)
+{
+	static const char *const off[] = { "0", "no", "off", "false", "disabled" };
+	char t[16];
+	bool on = true;
+	if (omcid_glue_uci_get("gpon.onu.omci_record", t, sizeof t) >= 0)
+		for (u32 i = 0; i < ARRAY_LEN(off); i++)
+			if (str_eq(t, off[i]))
+				on = false;
+	omcid_log_enable(on);
+}
+
+/* one OMCI frame, from the OLT (the ONU event FIFO) or from the command pipe's rmr (stock2: both enter omci_msg_recv's
+ * queue and its action thread, @0x406f6c / @0x409a8e): omcid_core.c — handled at once (the retransmission cache,
+ * msg_handle, failsafe, the reply when the AR bit asked for one) or queued while processing is disabled (`pe 0`) */
+static void core_log(const char *fmt, int v) { say(fmt, v); }
+static int core_tx(struct omci_ctx *ctx, const u8 *frame, u32 len) { return omci_tx(ctx, frame, len); }
+
+static int frame_in(struct omci_ctx *ctx, struct mib *mib, const u8 *frame, u32 len)
+{
+	return omcid_core_rx(ctx, mib, frame, len, core_tx, core_log);
+}
+
+/* TASKS #632 N1.0: what the ubus API reads of this daemon — status = the omcid section of omcid.json, its members from the
+ * SAME renderer (DESIGN_N1 §2.2; N1.1: its facts included) */
+static void api_status(const struct omcid_rb_ops *rb)
+{
+	section_render(rb);
+}
+
+/* W1189 (§1.8): `profile_export` — the export of the APPLIED configuration's profile (what the OLT saw): its four members
+ * (device, based_on, changes, stack_rows), or {ok false, error, detail} when it cannot be exported */
+static bool api_profile_export(const struct omcid_rb_ops *rb, char *why, u32 cap)
+{
+	return omcid_profile_export_rb(rb, &g_cfg, why, cap) == 0;
+}
+
+/* what stock2's command handlers print on its stdout (swiu's "fct_ret", almd's table, the upgrade's error lines) */
+static void cli_stdout(const char *text, u32 len) { (void)io_write_all(1, text, len); }
+
+/* swiu's file access (stock2 0x408ef8: stat, fopen, fread 2048 per window): one read-only open per call */
+static long swiu_size(const char *path)
+{
+	struct stat st;
+	if (stat(path, &st) != 0)
+		return -1;
+	return (long)st.st_size;
+}
+
+static long swiu_read(const char *path, u32 off, u8 *buf, u32 n)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	long r = 0;
+	if (fd < 0)
+		return -1;
+	if (n && (r = pread(fd, buf, n, off)) < 0)
+		r = -errno;
+	close(fd);
+	return r;
+}
+static const struct omcid_cli_file_ops swiu_files = { swiu_size, swiu_read };
+
+/* ======================================================================= the UCI start's inputs (TASKS #619) */
+static long cfg_uci_get(void *user, const char *path, char *out, u32 cap)
+{
+	(void)user;
+	return omcid_glue_uci_get(path, out, cap);
+}
+
+/* `fw_printenv NAME` — the equipment group's env read (by bare name: omcid's PATH, the firmware guard's dir first) */
+static int cfg_env_get(void *user, const char *name, char *out, u32 cap)
+{
+	return hook_env_get(user, name, out, cap);
+}
+
+static bool cfg_is_file(void *user, const char *path)
+{
+	struct stat st;
+	(void)user;
+	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/* W1035: netifd's device of lct for Phase 4's -g (THE LCT device rule, gpon_keys.c gk_lct_device) — at most 2 s */
+static int cfg_lct_netifd(void *user, char *out, u32 cap)
+{
+	(void)user;
+	return omcid_glue_net_device("lct", out, cap, 2000);
+}
+
+static const struct omcid_cfg_io g_cfg_io = { NULL, cfg_uci_get, cfg_env_get, cfg_is_file, cfg_lct_netifd };
+
+/* W1230 (sysglue/uci_glue.c OMCID-FIX(one uci read per resolve)): ONE resolve = one batch of UCI reads — each package loaded once,
+ * the values of one moment of the files */
+static void cfg_resolve_batch(struct omcid_cfg *c, u32 given, bool fallback)
+{
+	omcid_glue_uci_batch_begin();
+	if (fallback)
+		omcid_cfg_resolve_fallback(c, given, &g_cfg_io);
+	else
+		omcid_cfg_resolve(c, given, &g_cfg_io);
+	omcid_glue_uci_batch_end();
+}
+
+/* ======================================================================= the reload (TASKS #620, omcid_reload.h)
+ * OMCID-FIX(ubus reload): stock2's omcid takes every setting at its start (argv) and is restarted by its init script for a
+ * change; ours re-reads its configuration on `ubus call omcid reload` / SIGHUP and re-registers IN-PROCESS for what the OLT
+ * must re-read (`ubus call omcid reregister` unconditionally) — the requests are queued here and run from the loop. */
+
+/* the option words of a resolve, in front of the REAL command line's, through the one parser (as the start does) */
+static int opts_from(const struct omcid_cfg *c, struct omcid_opts *o, strbuf *out)
+{
+	static char *cargv[OMCID_CFG_ARGV_MAX + 64];
+	int n = 0;
+	cargv[n++] = g_argv[0];
+	for (int i = 0; i < c->argc; i++)
+		cargv[n++] = (char *)c->argv[i];
+	for (int i = 1; i < g_argc && n < (int)ARRAY_LEN(cargv); i++)
+		cargv[n++] = g_argv[i];
+	return omcid_opts_parse(o, n, cargv, out);
+}
+
+#define RQ_MAX 6u
+enum { RQ_RELOAD = 1, RQ_REREG = 2 };
+static struct rq {
+	int  kind;
+	char by[40];
+	char reason[65];
+	bool dry, cred;
+	bool ubus;                    /* answer slot `slot` */
+	u32  slot;
+} g_rq[RQ_MAX];
+static u32 g_nrq;
+
+static void rq_push(int kind, const char *by, const char *reason, bool dry, bool cred, bool ubus, u32 slot)
+{
+	struct rq *r;
+	if (g_nrq >= RQ_MAX) {
+		say("[omcid] a %s request (by %s) was dropped: %u requests are already waiting", kind == RQ_RELOAD ? "reload" :
+		    "re-registration", by, (unsigned)RQ_MAX);
+		if (ubus) {
+			struct omcid_glue_reply rp;
+			memset(&rp, 0, sizeof rp);
+			rp.result = "failed";
+			omcid_glue_ubus_reply(slot, &rp);
+		}
+		return;
+	}
+	r = &g_rq[g_nrq++];
+	memset(r, 0, sizeof *r);
+	r->kind = kind;
+	strlcpy(r->by, by, sizeof r->by);
+	strlcpy(r->reason, reason ? reason : "", sizeof r->reason);
+	r->dry = dry;
+	r->cred = cred;
+	r->ubus = ubus;
+	r->slot = slot;
+}
+
+static bool rq_pop(struct rq *out)
+{
+	if (!g_nrq)
+		return false;
+	*out = g_rq[0];
+	memmove(&g_rq[0], &g_rq[1], (g_nrq - 1u) * sizeof g_rq[0]);
+	g_nrq--;
+	return true;
+}
+
+/* the deferred Test results belong to the MEs a rebuild drops (a new process starts with none) */
+static void tests_drop(void)
+{
+	memset(g_tests, 0, sizeof g_tests);
+}
+
+/* the ONU FIFO's OMCI frames of the session being ended are dropped (step 4); the other events go where the loop sends them */
+static void rr_drain(void *user)
+{
+	static u8 frame[OMCI_FRAME_MAX];
+	u32 dropped = 0;
+	(void)user;
+	for (u32 guard = 0; guard < 512u; guard++) {
+		u32 rlen = 0, id = 0;
+		int got = omci_rx_event(&g_ctx, &id, frame, sizeof frame, &rlen);
+		if (got <= 0)
+			break;
+		if (id == OMCID_EV_INTERVAL_END)
+			omcid_pm_interval_end_event(&g_ctx, &g_mib);
+		else if (id != OMCID_EV_OMCI)
+			(void)omcid_alarm_onu_event(&g_ctx, id, frame, rlen);
+		else
+			dropped++;
+	}
+	if (dropped)
+		say("[omcid] re-registration: %u OMCI message(s) of the ended session dropped", dropped);
+}
+
+static void rr_sleep(void *user, u32 ms) { (void)user; mono_sleep_ms(ms); }
+static u64 rr_now(void *user) { (void)user; return mono_ms(); }
+
+/* step 7's "the new configuration into ctx" (before the start-up's driver steps and the MIB create) */
+static void rr_apply(struct omci_ctx *ctx, void *user)
+{
+	(void)user;
+	if (g_have_new) {
+		omcid_cfg_copy(&g_cfg, &g_ncfg);
+		(void)opts_from(&g_cfg, &g_opts, NULL);
+		g_have_new = false;
+	}
+	omcid_profile_set(&g_cfg.prof);   /* TASKS #687, W1189: the new configuration's profile, before the MIB build */
+	omcid_omcc_set(ctx, g_opts.omcc);
+	ctx->iop_mask = g_opts.iop_mask;
+	ctx->run.lct_port = g_opts.lct_port;
+	ctx->run.tmpl_path = g_opts.mib_path;
+	if (g_new_swdl_set) {
+		omcid_swimage_mode_set(g_new_swdl);
+		g_new_swdl_set = false;
+	}
+	/* ME 7: the snapshot a new process takes (env, /proc/mtd, the pretence) — D36's "a re-registration stands in for the reboot" */
+	if (omcid_swimage_reboot_read() < 0)
+		say("[omcid] re-registration: the software image state is unreadable (ME 7 reports image 0 active)");
+	/* the snapshot may have dropped or laid a pretence (rpcd olt_fw_forget, an Activate): olt_requests.json follows it at once —
+	 * found on the r654 spare 2026-10-17: after a forget ME 7 reported the real images while the document still said
+	 * pretend.active true until the next download step */
+	omcid_oltreq_publish();
+}
+
+/* ======================================================================= the MIB build's fallback (TASKS #666)
+ * OMCID-FIX(mib build fallback): stock2's omcid ends when its MIB cannot be built ("OMCI daemon initialize failed"), before
+ * omci_api_start — and on this module omci_api_start is what makes the host link carry traffic (the LL modules, the PON line,
+ * the CPU / LCT exception queues; the bring-up must not do it itself: the `onu gpellme` -3009 lesson). procd respawns the
+ * daemon into the same failure five times and gives up, and the module is reachable only by failsafe or serial (W945 Q2:
+ * OMCC 128 did exactly that, every boot, until OMCID-FIX(omcc 80 and 81)). Ours never ends for a CONFIGURATION reason:
+ *   start  the MIB built from the configuration failed -> one plain log line, the failed build torn down, the configuration
+ *          replaced by the shipped defaults (omcid_cfg_resolve_fallback: the LCT port and the log settings kept) and the MIB
+ *          rebuilt ONCE — a re-registration's build (omcid_rereg_build), then omci_api_start as always;
+ *   reload the MIB built from a reload's new configuration failed -> the configuration before it is put back and rebuilt
+ *          (the "kept previous" rule of omcid's policy load, omcid_sys_pol.c); the reload is answered `refused`. A rebuild
+ *          that fails with the configuration it already ran (a reregister) falls back to the shipped defaults.
+ * omcid.json's `mib_fallback` (STATUS_SCHEMA §24) says which build failed, where, and what runs; a later build of the
+ * configuration that succeeds clears it. An argv start (-p) reads no configuration: it has nothing to fall back from. */
+static struct omcid_cfg g_pcfg;     /* a reload's previous configuration (what its failed build falls back to) */
+static u32  g_pswdl;                /* ... and ME 7's download mode then */
+static bool g_pdefaults;            /* ... and whether that one was itself the defaults fallback */
+static bool g_rr_adopt;             /* the running re-registration adopts a new configuration (g_pcfg holds the old) */
+static bool g_rr_fell_back;         /* its build fell back */
+static bool g_on_defaults;          /* the MIB in force was built from the shipped defaults (a fallback) */
+static struct omcid_cfg g_refcfg;   /* the configuration the MIB could not be built from (the last fallback's) ... */
+static struct omcid_opts g_refopts; /* ... its parsed options (pointing into g_refcfg) */
+static bool g_have_ref;             /* g_refcfg holds one: a reload that resolves to it again is not built again */
+
+/* the configuration in g_cfg could not be built: kept as the refused one (a reload of the same settings is not retried) */
+static void fb_keep_refused(void)
+{
+	omcid_cfg_copy(&g_refcfg, &g_cfg);
+	(void)opts_from(&g_refcfg, &g_refopts, NULL);
+	g_have_ref = true;
+}
+
+static void fb_record(const char *when, int rc)
+{
+	const char *t = mib_base();
+	g_doc.fb_have = true;
+	g_doc.fb_when = when;
+	g_doc.fb_running = "none";
+	g_doc.fb_mono_s = (u32)(mono_ms() / 1000u);
+	g_doc.fb_rc = rc;
+	g_doc.fb_line = g_doc.loaded == 0 ? g_doc.err_line : 0;
+	{
+		const char *e = g_doc.loaded == 0 ? g_doc.error : "";
+		if (!strncmp(e, "[omcid] ", 8))
+			e += 8;   /* the loader's message carries the log prefix */
+		strlcpy(g_doc.fb_error, e, sizeof g_doc.fb_error);
+	}
+	strlcpy(g_doc.fb_template, t, sizeof g_doc.fb_template);
+	g_doc.fb_omcc = g_opts.omcc;
+}
+
+/* what the failed build was, in plain words: "OMCC version 128, MIB file data_1v_8q.ini, line 15: Managed Entity …" */
+static void fb_what(char *out, u32 cap)
+{
+	strbuf sb;
+	sb_init(&sb, out, cap);
+	sb_printf(&sb, "OMCC version %u, MIB file %s", (unsigned)g_doc.fb_omcc, g_doc.fb_template);
+	if (g_doc.fb_line)
+		sb_printf(&sb, ", line %u", (unsigned)g_doc.fb_line);
+	sb_printf(&sb, ": %s", g_doc.fb_error[0] ? g_doc.fb_error : "error");
+	if (!strstr(g_doc.fb_error, "error "))
+		sb_printf(&sb, " (error %d)", g_doc.fb_rc);
+}
+
+/* the failed build torn down, the shipped defaults resolved into g_cfg / g_opts, the MIB rebuilt (apply puts g_opts into ctx) */
+static int fb_defaults(void (*apply)(struct omci_ctx *ctx, void *user))
+{
+	int rc;
+	omcid_rereg_teardown(&g_ctx, &g_mib);
+	cfg_resolve_batch(&g_cfg, g_given_argv, true);
+	(void)opts_from(&g_cfg, &g_opts, NULL);
+	rc = omcid_rereg_build(&g_ctx, &g_mib, apply, NULL);
+	g_on_defaults = true;
+	g_doc.fb_running = rc == 0 ? "defaults" : "none";
+	return rc;
+}
+
+/* the start's apply (omcid_rereg_build's): the defaults' -o / -i / -g / template into ctx, as main did for the configuration */
+static void fb_start_apply(struct omci_ctx *ctx, void *user)
+{
+	(void)user;
+	omcid_profile_set(&g_cfg.prof);   /* TASKS #687 (W1079: the defaults = the module's own identity) */
+	omcid_omcc_set(ctx, g_opts.omcc);
+	ctx->iop_mask = g_opts.iop_mask;
+	ctx->run.lct_port = g_opts.lct_port;
+	ctx->run.tmpl_path = g_opts.mib_path;
+}
+
+/* the start: rc = the configuration's failed build; returns the fallback's */
+static int start_fallback(int rc)
+{
+	char what[320];
+	fb_record("start", rc);
+	fb_what(what, sizeof what);
+	say("[omcid] The MIB cannot be built from the settings (%s). omcid starts with the default settings instead, so the "
+	    "module stays reachable; correct the setting and apply it again.", what);
+	fb_keep_refused();
+	rc = fb_defaults(fb_start_apply);
+	if (rc)
+		say("[omcid] The MIB cannot be built from the default settings either (error %d).", rc);
+	doc_write();
+	return rc;
+}
+
+/* step 2 (the line still on): the old MIB's destroys, and the deferred Test results of the MEs they drop */
+static void rr_teardown(void *user)
+{
+	(void)user;
+	tests_drop();
+	g_rereg_due = 0;   /* TASKS #634: a pending ME 7 re-registration (the Activate's "reboot") is this one: not a second */
+	omcid_rereg_teardown(&g_ctx, &g_mib);
+}
+
+/* step 7 (the line on again): the new process's start-up and MIB create — TASKS #732: its env reads (the software images'
+ * state, the MIB build's inits, a fallback's build) from one open, as the start's */
+static int rr_build_env(void *user);
+static int rr_build(void *user)
+{
+	int rc;
+	env_phase_begin();
+	rc = rr_build_env(user);
+	env_phase_end();
+	return rc;
+}
+
+static int rr_build_env(void *user)
+{
+	int rc;
+	(void)user;
+	rc = omcid_rereg_build(&g_ctx, &g_mib, rr_apply, NULL);
+	if (rc == 0) {
+		if (g_rr_adopt || !g_on_defaults)
+			g_doc.fb_have = false;   /* OMCID-FIX(mib build fallback): the configuration builds — no fallback in force */
+		if (g_rr_adopt) {
+			g_on_defaults = false;
+			g_have_ref = false;
+		}
+		return 0;
+	}
+	if (!g_cfg.from_uci && !g_rr_adopt)
+		return rc;               /* the argv start: no configuration to fall back from */
+	/* OMCID-FIX(mib build fallback): the reload's configuration -> the one before it; that failing too (or none) -> defaults */
+	g_rr_fell_back = true;
+	fb_record("reload", rc);
+	fb_keep_refused();
+	if (g_rr_adopt) {
+		omcid_rereg_teardown(&g_ctx, &g_mib);
+		omcid_cfg_copy(&g_cfg, &g_pcfg);
+		(void)opts_from(&g_cfg, &g_opts, NULL);
+		omcid_swimage_mode_set(g_pswdl);
+		rc = omcid_rereg_build(&g_ctx, &g_mib, rr_apply, NULL);
+		g_on_defaults = g_pdefaults;
+		g_doc.fb_running = rc != 0 ? "none" : g_pdefaults ? "defaults" : "previous";
+	}
+	if (rc != 0 && g_cfg.from_uci)
+		rc = fb_defaults(rr_apply);
+	return rc;
+}
+
+static void log_reopen(void)
+{
+	if (!g_opts.log_path)
+		return;
+	if (omcid_logcap_open(&g_log, &g_log_ops, g_opts.log_path, OMCID_LOG_CAP) < 0)
+		say("[omcid] Can't open log file '%s': the log stays where it was", g_opts.log_path);
+}
+
+/* a resolved configuration's option words parsed into o (opts_from); 0, or -1 with the parser's refusal in why — the last line it
+ * printed ("[omcid] Invalid value for argument '-o'") */
+static int opts_of(const struct omcid_cfg *c, struct omcid_opts *o, char *why, u32 cap)
+{
+	char msg[512];
+	strbuf sb;
+	char *l = msg, *nl;
+	sb_init(&sb, msg, sizeof msg);
+	if (opts_from(c, o, &sb) == 0)
+		return 0;
+	msg[sizeof msg - 1] = 0;
+	while ((nl = strchr(l, '\n')) && nl[1])
+		l = nl + 1;
+	if ((nl = strchr(l, '\n')))
+		*nl = 0;
+	strlcpy(why, l, cap);
+	return -1;
+}
+
+/* a fresh resolve into g_ncfg / g_nopts; 0, or -1 with the parser's message in why (a value the start would have refused) */
+static void lib_refresh(void);   /* W1091 (below, the persona library) */
+static int resolve_new(char *why, u32 cap)
+{
+	if (omcid_glue_uci_pkg_ok("gpon") != 0) {
+		strlcpy(why, "/etc/config/gpon cannot be read: the running configuration is kept", cap);
+		return -1;
+	}
+	lib_refresh();   /* W1091: the library (and the local profiles) as the files hold it now */
+	cfg_resolve_batch(&g_ncfg, g_given_argv, false);
+	return opts_of(&g_ncfg, &g_nopts, why, cap);
+}
+
+/* W1230 (the profile builder's preview, W1225 §3.6): `profile_resolve` — what a Save & Apply of a DRAFT of the owner's identity
+ * options would make the OLT see: the draft (src/common/omng_draft.h) laid over the SAVED configuration, resolved by THE resolver
+ * (omcid_config.h omcid_cfg_resolve_draft: no credential read — the serial's maker code is the running configuration's; no netifd)
+ * against the library IN FORCE (a profile installed since omcid's last configuration load is known after its next reload: `omng
+ * profile keep` asks for one), parsed with the real command line as a reload's resolve is, compared with the configuration in
+ * force by the reload's own plan, rendered (omcid_profile.h omcid_profile_draft_render). Nothing is written, applied or kept: the
+ * draft's configuration is zeroed after the answer (it holds the LOID pair the resolve reads). In process, deferred to the loop
+ * like every API read that touches a file: one UCI batch (gpon + network), the resolve and the render — measured 2026-11-11 with
+ * port_scoping/scripts/icount.py (the same resolve as `omcid --profile-export`): about 0.7 M instructions here against about 66 M
+ * for a child omcid (its start and its library parse) — W1230's decision, so there is no child form */
+static struct omcid_cfg g_dcfg;
+static struct omcid_opts g_dopts;
+static struct omng_draft g_draft;
+static bool api_profile_resolve(const struct omcid_rb_ops *rb, const char *text, u32 n, char *why, u32 cap)
+{
+	bool ok = false;
+	int rc;
+	if (!g_cfg.from_uci) {
+		strlcpy(why, "omcid was started with -p (stock2's argv start): it reads no configuration a draft could change", cap);
+		return false;
+	}
+	if (omng_draft_parse(text, n, &g_draft, why, cap) != 0)
+		return false;
+	if (omcid_glue_uci_pkg_ok("gpon") != 0) {
+		strlcpy(why, "/etc/config/gpon cannot be read", cap);
+		return false;
+	}
+	omcid_glue_uci_batch_begin();
+	rc = omcid_cfg_resolve_draft(&g_dcfg, g_given_argv, &g_cfg_io, &g_draft, g_cfg.serial_prefix, why, cap);
+	omcid_glue_uci_batch_end();
+	if (rc == 0 && opts_of(&g_dcfg, &g_dopts, why, cap) == 0) {
+		omcid_profile_draft_render(rb, &g_cfg, &g_opts, &g_dcfg, &g_dopts, &g_draft);
+		ok = true;
+	}
+	explicit_bzero(&g_dcfg, sizeof g_dcfg);
+	return ok;
+}
+
+/* the LOID pair: what a build would read now vs what the last build read (only a name the build read at all can change
+ * the MIB). Now = the configured text when the fresh resolve sets it (D37: UCI first), else the env, as the inits read it. */
+static void plan_loid(struct omcid_rl_plan *p)
+{
+	const struct omcid_ident *id = g_have_new ? &g_ncfg.id : omcid_ident_get();
+	for (u32 i = 0; i < 2; i++) {
+		char v[66];
+		int r;
+		if (!g_envrec[i].seen)
+			continue;
+		memset(v, 0, sizeof v);
+		if (omcid_ident_cred(id, g_envrec_name[i], v, sizeof v - 1))
+			r = 0;
+		else
+			r = hook_env_get_raw(NULL, g_envrec_name[i], v, sizeof v - 1);
+		if (r != g_envrec[i].rc || (r == 0 && memcmp(v, g_envrec[i].v, sizeof v)))
+			omcid_rl_add(p, g_envrec_name[i]);
+		explicit_bzero(v, sizeof v);
+	}
+}
+
+/* the EEPROM identity drift: what an ONU-G / ONU2-G init would present now vs what the MIB holds */
+static void plan_eeprom_id(struct omcid_rl_plan *p)
+{
+	static const struct { u16 cls; u32 which, len; const char *key; } F[2] = {
+		{ 256, 0, 4, "vendor_id" }, { 257, 1, 20, "equipment_id" } };
+	for (u32 i = 0; i < 2; i++) {
+		u8 now[20];
+		struct me *me = mib_me_find(&g_mib, F[i].cls, 0);
+		if (me && omcid_equip_id_now(F[i].which, now) && memcmp(now, me->data, F[i].len))
+			omcid_rl_add(p, F[i].key);
+	}
+}
+
+static void doc_reasons(const struct omcid_rl_plan *p, const struct omcid_cred *cred)
+{
+	g_doc.rr_n = 0;
+	for (u32 i = 0; i < p->n && g_doc.rr_n < OMCID_DOC_RR_MAX; i++)
+		g_doc.rr_reasons[g_doc.rr_n++] = p->rereg[i];
+	if (cred->asked && cred->sn && g_doc.rr_n < OMCID_DOC_RR_MAX)
+		g_doc.rr_reasons[g_doc.rr_n++] = "nSerial";
+	if (cred->asked && cred->pw && g_doc.rr_n < OMCID_DOC_RR_MAX)
+		g_doc.rr_reasons[g_doc.rr_n++] = "ploam_password";
+}
+
+static void rq_run(const struct rq *r)
+{
+	static struct omcid_rl_plan p;
+	struct omcid_cred cred;
+	struct omcid_rr_res rr;
+	struct omcid_glue_reply rp;
+	const char *keys[OMCID_DOC_RR_MAX], *ref_key[OMCID_RL_REF_MAX], *ref_why[OMCID_RL_REF_MAX];
+	char why[160], reasons[256], line[512];
+	bool rereg, built = true, refused_again = false;
+	u32 fb_ref = 0;
+	const char *result = "ok";
+	u64 t0 = mono_ms();
+
+	memset(&p, 0, sizeof p);
+	p.dbg_level = -1;
+	memset(&cred, 0, sizeof cred);
+	memset(&rr, 0, sizeof rr);
+	memset(&rp, 0, sizeof rp);
+	g_have_new = false;
+	g_new_swdl_set = false;
+	/* 1: the configuration now (a reregister re-reads it too: it rebuilds what a restart would build); TASKS #732: the plan's
+	 * env reads (the resolve, the LOID pair, the credentials) from one open */
+	env_phase_begin();
+	if (g_cfg.from_uci) {
+		if (resolve_new(why, sizeof why) == 0) {
+			g_have_new = true;
+			omcid_rl_plan(&p, &g_cfg, &g_opts, &g_ncfg, &g_nopts);
+		} else {
+			omcid_rl_refuse(&p, "configuration", why);
+		}
+	} else if (r->kind == RQ_RELOAD) {
+		omcid_rl_refuse(&p, "configuration", "omcid was started with -p (stock2's argv start): it reads no configuration");
+	}
+	/* OMCID-FIX(mib build fallback): a reload that resolves to the configuration the MIB could not be built from (every
+	 * re-registration key equal) is not built again — that would cycle the PON line only to fall back once more (a Save &
+	 * Apply of an unrelated setting while the refused one stays saved); it is refused again, the running MIB kept. An
+	 * explicit reregister still tries. */
+	if (g_have_new && g_have_ref && r->kind == RQ_RELOAD && p.n) {
+		static struct omcid_rl_plan q;
+		memset(&q, 0, sizeof q);
+		q.dbg_level = -1;
+		omcid_rl_plan(&q, &g_refcfg, &g_refopts, &g_ncfg, &g_nopts);
+		if (q.n == 0) {
+			char rwhy[96];
+			snprintf(rwhy, sizeof rwhy, "unchanged since the MIB could not be built from it (OMCC version %u, line %u)",
+				 (unsigned)g_doc.fb_omcc, (unsigned)g_doc.fb_line);
+			p.n = 0;
+			g_have_new = false;      /* not adopted: the running configuration stays the one the MIB was built from */
+			refused_again = true;
+			omcid_rl_refuse(&p, "configuration", rwhy);
+		}
+	}
+	plan_loid(&p);
+	plan_eeprom_id(&p);
+	cred.asked = r->cred;
+	omcid_cred_plan(&g_ctx, &g_cfg_io, &cred);
+	env_phase_end();
+	rereg = r->kind == RQ_REREG || p.n || cred.sn || cred.pw;
+
+	if (r->dry) {
+		result = p.nref ? "partial" : "ok";
+	} else {
+		/* LIVE first (nothing the OLT sees) */
+		if (p.dbg_level >= 0)
+			(void)omcid_dbg_level_set((u32)p.dbg_level);
+		if (p.swdl) {
+			g_new_swdl = p.swdl_mode;
+			g_new_swdl_set = true;
+		}
+		if (rereg) {
+			struct omcid_rr_ops ops = { NULL, rr_sleep, rr_now, rr_drain, rr_teardown, rr_build };
+			/* OMCID-FIX(mib build fallback): what a failed build of the new configuration falls back to */
+			g_rr_adopt = g_have_new;
+			g_rr_fell_back = false;
+			if (g_have_new) {
+				omcid_cfg_copy(&g_pcfg, &g_cfg);
+				g_pswdl = omcid_swimage_mode();
+				g_pdefaults = g_on_defaults;
+			}
+			g_doc.rr_active = true;
+			g_doc.rr_have = true;
+			g_doc.rr_mono_s = (u32)(t0 / 1000u);
+			strlcpy(g_doc.rr_by, r->by, sizeof g_doc.rr_by);
+			doc_reasons(&p, &cred);
+			g_doc.rr_cred = NULL;
+			doc_write();                     /* the begin: omcid.json shows the re-registration running */
+			omcid_api_ev_rereg("begin", r->by, NULL);   /* TASKS #632 N1.0: session.reregister {phase begin} */
+			omcid_rereg_run(&g_ctx, &cred, &ops, &rr);
+			built = rr.build_rc == 0;
+			result = !built || (rr.line == 1 && !rr.up) || cred.outcome == OMCID_CRED_FAILED ? "failed"
+				 : (rr.line != 1 || !rr.down || p.nref || (cred.asked && cred.outcome != OMCID_CRED_SET &&
+									  cred.outcome != OMCID_CRED_SAME)) ? "partial" : "ok";
+			if (g_rr_fell_back && built) {
+				/* the MIB runs on the previous (or the default) settings: the new ones are refused, with the reason */
+				char what[320], fbwhy[96];
+				fb_what(what, sizeof what);
+				snprintf(fbwhy, sizeof fbwhy, "the MIB cannot be built from it (OMCC version %u, line %u, error %d)",
+					 (unsigned)g_doc.fb_omcc, (unsigned)g_doc.fb_line, g_doc.fb_rc);
+				fb_ref = p.nref;
+				omcid_rl_refuse(&p, "configuration", fbwhy);
+				result = "refused";
+				say("[omcid] The new settings were not applied (by %s): the MIB cannot be built from them (%s). The %s "
+				    "settings were rebuilt instead, so the module stays reachable (pid %d).", r->by, what,
+				    str_eq(g_doc.fb_running, "previous") ? "previous" : "default", (int)getpid());
+			}
+			g_doc.rr_active = false;
+			g_doc.rr_count++;
+			g_doc.rr_ms = rr.took_ms;
+			g_doc.rr_result = result;
+			g_doc.rr_line = omcid_rr_line_word(&rr);
+			g_doc.rr_cred = cred.asked ? omcid_cred_word(&cred) : NULL;
+			g_doc.rr_dg = rr.line == 1 ? omng_line_dg_word(rr.dg) : NULL;   /* TASKS #688: step 3 ran only on an enabled line */
+		} else if (g_have_new) {
+			omcid_cfg_copy(&g_cfg, &g_ncfg);
+			(void)opts_from(&g_cfg, &g_opts, NULL);
+			g_have_new = false;
+			if (p.n == 0 && g_on_defaults) {
+				/* OMCID-FIX(mib build fallback): the saved settings are the defaults the MIB runs on — no fallback now */
+				g_on_defaults = false;
+				g_have_ref = false;
+				g_doc.fb_have = false;
+			}
+			if (p.nref)
+				result = "partial";
+		} else if (p.nref) {
+			result = r->kind == RQ_RELOAD && !g_cfg.from_uci ? "refused" : "partial";
+		}
+		if (refused_again && !rereg)
+			result = "refused";   /* OMCID-FIX(mib build fallback): the configuration the MIB could not be built from */
+		if (p.log_reopen)
+			log_reopen();
+		/* gpon.onu.omci_record: omcid's OMCI log follows the configuration in force (TASKS #672, W975: read at every load —
+		 * the policy stage's 2-s look at /etc/config/gpon went with it; a Save & Apply reaches omcid as this reload) */
+		record_apply();
+		/* TASKS #672 (W970 §1.3 (2)): the local intent of the configuration in force now (adopted at once, by the
+		 * re-registration, or kept — a fallback's or a refused reload's), recompiled at once */
+		(void)omcid_svc_intent_set(&g_ctx, &g_cfg.intent);
+		/* W1189: the profile of the configuration in force now — what a reload changes LIVE (the owner's answer rows, the
+		 * Dying Gasp rule) answers the next OLT request; a change of anything else re-registered above (the plan), and the
+		 * record is kept while the base is the same one */
+		omcid_profile_set(&g_cfg.prof);
+		if (r->kind == RQ_RELOAD) {
+			g_doc.rl_have = true;
+			g_doc.rl_rereg = rereg;
+			g_doc.rl_mono_s = (u32)(t0 / 1000u);
+			strlcpy(g_doc.rl_by, r->by, sizeof g_doc.rl_by);
+			g_doc.rl_nlive = p.nlive;
+			for (u32 i = 0; i < p.nlive && i < OMCID_DOC_RL_MAX; i++)
+				g_doc.rl_live[i] = p.live[i];
+			g_doc.rl_nref = p.nref;
+			for (u32 i = 0; i < p.nref && i < OMCID_DOC_RL_MAX; i++) {
+				g_doc.rl_ref_key[i] = p.ref[i].key;
+				strlcpy(g_doc.rl_ref_why[i], p.ref[i].why, sizeof g_doc.rl_ref_why[i]);
+			}
+		}
+		if (rereg || r->kind == RQ_RELOAD)
+			doc_write();
+		/* the log: ONE line per outcome that did something (a reload that changed nothing says nothing) */
+		omcid_rl_reasons(&p, reasons, sizeof reasons);
+		if (rereg) {
+			const char *lw = omcid_rr_line_word(&rr);
+			if (!built)
+				say("[omcid] Re-registration (by %s: %s) FAILED: the MIB rebuild returned %d; omcid kept running (pid %d).",
+				    r->by, reasons, rr.build_rc, (int)getpid());
+			else if (str_eq(lw, "cycled"))
+				say("[omcid] The ONU re-registered with the OLT in-process (by %s: %s): the PON line was switched off and on%s "
+				    "and the MIB rebuilt in %u ms; omcid kept running (pid %d).", r->by, reasons,
+				    rr.retried ? " (on at the second attempt)" : "", rr.took_ms, (int)getpid());
+			else if (str_eq(lw, "failed"))
+				say("[omcid] Re-registration (by %s: %s): switching the PON line back on FAILED: the ONU is off the PON; the "
+				    "MIB was rebuilt; omcid kept running (pid %d).", r->by, reasons, (int)getpid());
+			else
+				say("[omcid] MIB rebuilt in-process (by %s: %s) in %u ms, but the ONU does not re-register: %s; omcid kept "
+				    "running (pid %d).", r->by, reasons, rr.took_ms, str_eq(lw, "not_enabled") ?
+				    "the PON line is not enabled" : str_eq(lw, "not_off") ? "the PON line could not be switched off" :
+				    "the PON line's state cannot be read", (int)getpid());
+			if (r->reason[0])
+				say("[omcid] re-registration reason given by %s: %s", r->by, r->reason);
+			/* TASKS #634: the start-up's last steps (omci_api_start: with the line up the ANI exception meter's record and the
+			 * SCE IP pair; the multicast core's re-init) and the `pe 0` frames of the ended session */
+			if (built && rr.start_rc != 0)
+				say("[omcid] re-registration: the start-up's last step failed (%d): ME 309 / 65531 Creates may answer 1 and "
+				    "the multicast core was not re-initialised until omcid restarts.", rr.start_rc);
+			if (rr.dropped)
+				say("[omcid] re-registration: %u OMCI message(s) held by `pe 0` dropped (they belonged to the ended "
+				    "session).", rr.dropped);
+		}
+		if (p.nlive) {
+			char lv[200];
+			strbuf lb;
+			sb_init(&lb, lv, sizeof lv);
+			for (u32 i = 0; i < p.nlive; i++)
+				sb_printf(&lb, i ? ", %s" : "%s", p.live[i]);
+			say("[omcid] Applied at once (by %s): %s.", r->by, lv);
+		}
+		for (u32 i = 0; i < p.nref; i++)
+			if (!g_rr_fell_back || i != fb_ref)   /* the fallback's refusal has its own line above */
+				say("[omcid] Not applied (by %s): %s — %s", r->by, p.ref[i].key, p.ref[i].why);
+		omcid_cred_line(&cred, line, sizeof line);
+		if (line[0])
+			say("%s", line);
+		{	/* TASKS #632 N1.0: config.applied (+ session.reregister) — the keys applied at once and those re-registered for */
+			const char *ak[8];
+			u32 na = 0;
+			for (u32 i = 0; i < p.nlive && na < 8u; i++)
+				ak[na++] = p.live[i];
+			for (u32 i = 0; i < p.n && na < 8u; i++)
+				ak[na++] = p.rereg[i];
+			omcid_api_ev_applied(ak, na, rereg, r->by, result);
+		}
+	}
+	if (r->ubus) {
+		for (u32 i = 0; i < p.n && i < OMCID_DOC_RR_MAX; i++)
+			keys[i] = p.rereg[i];
+		for (u32 i = 0; i < p.nref; i++) {
+			ref_key[i] = p.ref[i].key;
+			ref_why[i] = p.ref[i].why;
+		}
+		rp.result = result;
+		rp.dry_run = r->dry;
+		rp.reregistered = rereg;
+		rp.line = r->dry || !rereg ? NULL : omcid_rr_line_word(&rr);
+		rp.mib = r->dry ? NULL : rereg ? (built ? "rebuilt" : "failed") : "kept";
+		rp.credentials = cred.asked ? omcid_cred_word(&cred) : NULL;
+		rp.took_ms = (u32)(mono_ms() - t0);
+		rp.nreasons = MIN(p.n, (u32)OMCID_DOC_RR_MAX);
+		rp.reasons = keys;
+		rp.nlive = p.nlive;
+		rp.live = p.live;
+		rp.nref = p.nref;
+		rp.ref_key = ref_key;
+		rp.ref_why = ref_why;
+		omcid_glue_ubus_reply(r->slot, &rp);
+	}
+	if (r->dry)
+		g_have_new = false;
+	omcid_cred_wipe(&cred);
+}
+
+/* stock2 omci_shutdown @0x406c64 after the "quit" (DATA, the order of its calls): the timers and threads stopped, the MCC
+ * exited, the MIB destroyed under its lock (mib_destroy @0x40c2f0: every ME's shutdown in the class-table order, then the
+ * api tail), the api closed (@0x432164) — so the driver is left as a fresh start finds it.
+ * OMCID-FIX(no timer drain at shutdown) — a stock2 defect NOT copied: before mib_destroy, omci_shutdown runs
+ *   timeout_shutdown 0x410600 (DATA): the timer thread stopped (5 s), then, with the timeout list's lock taken ONCE
+ *   (@0x410626) and held, EVERY pending timeout's handler is CALLED (jalr @0x410650) and removed — none had expired. The lock
+ *   is an IFXOS semaphore of 1 (sem_init(.., 0, 1), taken by sem_wait — the VAs: OMCID_FIXES.md), so a handler
+ *   that adds a timeout blocks on it for ever: ME 65528's send handler 0x427fac re-arms through timeout_event_add 0x41045c
+ *   (@0x428040, its lock @0x410496) — with loop detection running, stock2 sends one loop-detect frame and hangs at SIGTERM,
+ *   short of mib_destroy and exit. The other handlers fire early as the daemon goes away (ARC end 0x428f00, the MCC aging,
+ *   the 309 / 65531 / ZTE 65282 refresh (0x4285ec), the loop-detect recovery that re-enables a blocked UNI). Ours drops
+ *   every pending timer: they are deadlines in this loop (alarm / ARC / loop-detect, the snapshot copies, tests, MCC) and
+ *   die with it. */
+static void shutdown_daemon(void)
+{
+	omcid_notify_enable(false);
+	mib_lock(&g_mib);
+	(void)mib_destroy_ex(&g_ctx, &g_mib);
+	mib_unlock(&g_mib);
+	/* OMCID-FIX(host link at exit) — TASKS #620 (replaces config_onu's lan0_rescue, #584): the host link's LAN port switched on,
+	 * so that no exit leaves the stick unreachable. ME 11's shutdown above leaves it on (OMCID-FIX(host link kept), W1023); this
+	 * restores what an OLT's lock or the loop detection left (omcid_api_uni.c) */
+	if (omci_api_uni_host_link_keep(&g_ctx) != 0)
+		say("[omcid] exit: switching the host link's LAN port back on FAILED");
+	/* W1090 (TASKS #692): the router's DHCP / PPPoE discovery frames stop going to omcid's socket (no one would hand them on) */
+	if (omcid_ut_stop(&g_ctx) != 0)
+		say("[omcid] exit: clearing the DHCP / PPPoE watch on the packet engine FAILED");
+	/* OMCID-FIX(ip host via netifd): the OLT's IP host interfaces ME 134 / 347's shutdowns just queued for removal go to netifd
+	 * before the exit — the loop that sends them has ended (at most 1 s: netifd answers a remove at once) */
+	omcid_ubus_sys_flush(1000u);
+	omci_ctx_close(&g_ctx);
+	/* stock2 0x4069a4 (omci_shutdown @0x406d32; also omci_init's failure path @0x40863a): the two /dev/sfp_eeprom<n> fds
+	 * the EEPROM wrapper 0x4064b4 opened lazily are closed and marked -1 */
+	for (u32 i = 0; i < ARRAY_LEN(g_sfp_fd); i++)
+		if (g_sfp_fd[i] >= 0) {
+			(void)close(g_sfp_fd[i]);
+			g_sfp_fd[i] = -1;
+		}
+	omcid_stats_flush();       /* TASKS #632 W832: the exact final counts, which the next omcid of this boot continues from */
+	omcid_asked_flush();       /* W1158: the ledger's last state (olt_asked.json) */
+	say("[omcid] finished");
+}
+
+/* ======================================================================= the persona library (W1091, omcid_library.h)
+ * read at every configuration load (the start, each reload): the shipped file + the templates + the owner's local profiles
+ * (W1189); a reload whose files did not change keeps the same library (its personas keep their records) */
+static long lib_read(void *user, const char *path, char *buf, u32 cap)
+{
+	(void)user;
+	return io_read_file(path, buf, cap);
+}
+
+/* the names of a directory's entries, each NUL-terminated (omcid_lib_list_fn) */
+static long lib_list(void *user, const char *dir, char *names, u32 cap)
+{
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	u32 o = 0;
+	(void)user;
+	if (!d)
+		return errno == ENOENT ? -ENOENT : -EIO;
+	while ((e = readdir(d)) != NULL) {
+		size_t l = strlen(e->d_name) + 1u;
+		if (e->d_name[0] == '.')
+			continue;
+		if (o + l > cap) {
+			(void)closedir(d);
+			return -EFBIG;
+		}
+		memcpy(names + o, e->d_name, l);
+		o += (u32)l;
+	}
+	(void)closedir(d);
+	return (long)o;
+}
+
+/* W1189 (§1.5): /var/run/omci-ng/library.json — the library as the picker reads it (every device and stack, the row
+ * grammar's words), a BARE document (no envelope), written at each library load: kept out of omcid.json, which is written
+ * and collected often. A library that did not load writes its empty lists */
+static void lib_doc_write(const struct omcid_library *lib)
+{
+	enum { CAP = OMCID_LIB_DOC_MAX };   /* every device and stack the loader takes, at 512 bytes an entry */
+	char *buf = malloc(CAP);
+	struct omcid_rbjson j;
+	strbuf sb;
+	if (!buf) {
+		say("[omcid] cannot write %s (no memory)", OMCID_LIB_DOC);
+		return;
+	}
+	sb_init(&sb, buf, CAP);
+	sb_putc(&sb, '{');
+	omcid_profile_library_render(omcid_rbjson_init(&j, &sb, false), lib);
+	sb_puts(&sb, "}\n");
+	if (sb.overflow)
+		say("[omcid] library document overflow (not written)");
+	else if (omng_status_write(OMCID_LIB_DOC, buf, (u32)sb.len) < 0)
+		say("[omcid] cannot write %s", OMCID_LIB_DOC);
+	free(buf);
+}
+
+static void lib_refresh(void)
+{
+	const struct omcid_library *lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_LOCAL_DIR,
+							       lib_read, lib_list, NULL);
+	/* W1189: the libraries the live copies of the configuration hold stay; every other one the loader made is freed */
+	const struct omcid_library *const live[] = { g_cfg.lib, g_ncfg.lib, g_pcfg.lib, g_refcfg.lib };
+	static const struct omcid_library *said;
+	omcid_library_keep(live, ARRAY_LEN(live));
+	if (lib == said)
+		return;
+	said = lib;
+	lib_doc_write(lib);   /* W1189 §1.5: the picker's list, at each library load */
+	if (!lib->loaded)
+		say("[omcid] The device profiles cannot be read (%s): every OLT request is answered by the default rules.",
+		    lib->error[0] ? lib->error : "no library");
+	for (u32 i = 0; i < lib->nlocal; i++)
+		if (!lib->local[i].loaded)
+			say("[omcid] The local profile %s%s is not used (%s): the other device profiles are.", OMCID_LIB_LOCAL_DIR,
+			    lib->local[i].file, lib->local[i].error);
+	if (lib->local_more)
+		say("[omcid] %u more file(s) of %s are not read.", (unsigned)lib->local_more, OMCID_LIB_LOCAL_DIR);
+}
+
+/* `omcid --check-profile [FILE]` (W1189 §1.8): THE loader as a validator, nothing applied. No FILE = the installed library
+ * and the owner's local profiles, as a start would load them now; FILE = one profile document — a local profile (its template
+ * the file its `mib` names, in FILE's own directory) or an export document (its template inline) — checked against the
+ * installed library (omcid_library_check_profile). ONE JSON line on stdout: {ok, error (why not; null), name (FILE: the
+ * device it holds; else null), devices, stacks, local[] (each installed local profile: file, name, loaded, error)}; rc 0 =
+ * taken, 1 = refused, 2 = it could not be checked (usage, FILE unreadable) — the line is printed then too */
+static int check_profile(int argc, char **argv)
+{
+	static char buf[OMCID_LIB_LOCAL_TEXT_MAX + 1u], tbuf[OMCID_LIB_TMPL_MAX];
+	char out[4096];
+	strbuf sb;
+	const struct omcid_library *lib;
+	struct omcid_lib_local res;
+	const char *err;
+	bool ok;
+	int rc = -1;
+	if (argc > 3) {
+		dprintf(2, "usage: omcid --check-profile [FILE]\n");
+		return 2;
+	}
+	lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_LOCAL_DIR, lib_read, lib_list, NULL);
+	memset(&res, 0, sizeof res);
+	ok = lib->loaded;
+	err = lib->error[0] ? lib->error : NULL;
+	if (argc == 3) {
+		const char *slash = strrchr(argv[2], '/');
+		char tpath[320], mib[64] = "";
+		struct jv doc, dev;
+		long n = io_read_file(argv[2], buf, sizeof buf), tn = 0;
+		if (n <= 0) {
+			ok = false;
+			err = n == -EFBIG ? "the file is larger than 64 KiB" : n == 0 ? "the file is empty" : "the file cannot be read";
+			rc = 2;
+		} else {
+			/* a local profile's template is the file its `mib` names, beside the profile (an export carries its own inline) */
+			if (jv_strict(buf, (u32)n, 16, true, &doc) && jv_get(doc, "device", &dev) && jv_get_str(dev, "mib", mib, sizeof mib) &&
+			    mib[0] && !strchr(mib, '/') &&
+			    (size_t)(slash ? slash + 1 - argv[2] : 0) + strlen(mib) < sizeof tpath) {
+				snprintf(tpath, sizeof tpath, "%.*s%s", (int)(slash ? slash + 1 - argv[2] : 0), argv[2], mib);
+				tn = io_read_file(tpath, tbuf, sizeof tbuf);
+			}
+			ok = omcid_library_check_profile(lib, NULL, buf, (u32)n, tn > 0 ? tbuf : NULL, tn > 0 ? (u32)tn : 0u, &res) && ok;
+			if (!err && res.error[0])
+				err = res.error;
+		}
+	}
+	for (u32 i = 0; argc == 2 && i < lib->nlocal; i++)
+		if (!lib->local[i].loaded) {
+			ok = false;
+			if (!err)
+				err = lib->local[i].error;
+		}
+	sb_init(&sb, out, sizeof out);
+	sb_printf(&sb, "{\"ok\":%s,\"error\":", ok ? "true" : "false");
+	if (err) omng_json_str(&sb, err); else sb_puts(&sb, "null");
+	sb_puts(&sb, ",\"name\":");
+	if (res.name[0]) omng_json_str(&sb, res.name); else sb_puts(&sb, "null");
+	sb_printf(&sb, ",\"devices\":%u,\"stacks\":%u,\"local\":[", (unsigned)lib->ndev, (unsigned)(lib->n - lib->ndev));
+	for (u32 i = 0; i < lib->nlocal; i++) {
+		const struct omcid_lib_local *l = &lib->local[i];
+		sb_puts(&sb, i ? ",{\"file\":" : "{\"file\":");
+		omng_json_str(&sb, l->file);
+		sb_puts(&sb, ",\"name\":");
+		if (l->name[0]) omng_json_str(&sb, l->name); else sb_puts(&sb, "null");
+		sb_printf(&sb, ",\"loaded\":%s,\"error\":", l->loaded ? "true" : "false");
+		if (l->error[0]) omng_json_str(&sb, l->error); else sb_puts(&sb, "null");
+		sb_puts(&sb, "}");
+	}
+	sb_puts(&sb, "]}\n");
+	io_write_str(1, out);
+	return rc >= 0 ? rc : ok ? 0 : 1;
+}
+
+/* `omcid --profile-export` (W1189 §1.8; the build's harnesses and the round-trip proof): the profile the unit's files resolve
+ * to NOW — the installed library, the local profiles, /etc/config/gpon, as a start would read them — as an export document
+ * (omcid_profile_export: device, based_on, changes, stack_rows) on stdout. Nothing is started and nothing written. rc 0 =
+ * exported, 1 = it cannot be exported (why on stderr), 2 = usage. The unit's own exporter asks the RUNNING omcid instead
+ * (ubus `profile_export`: what the OLT saw) */
+static int profile_export(int argc)
+{
+	enum { CAP = 256 * 1024 };
+	static struct omcid_cfg cfg;
+	char why[200], *buf;
+	strbuf sb;
+	int rc;
+	if (argc != 2) {
+		dprintf(2, "usage: omcid --profile-export\n");
+		return 2;
+	}
+	(void)omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_LOCAL_DIR, lib_read, lib_list, NULL);
+	cfg_resolve_batch(&cfg, 0, false);
+	if (!(buf = malloc(CAP))) {
+		dprintf(2, "omcid: no memory for the export\n");
+		return 1;
+	}
+	sb_init(&sb, buf, CAP);
+	rc = omcid_profile_export(&cfg, &sb, why, sizeof why);
+	if (rc == 0)
+		(void)io_write_all(1, sb.buf, sb.len);
+	else
+		dprintf(2, "omcid: the profile cannot be exported: %s\n", why);
+	free(buf);
+	return rc == 0 ? 0 : 1;
+}
+
+/* `omcid --library-names` (W1153; W1189 §1.8: config_onu's validator of gpon.onu.persona and gpon.onu.persona_stack asks THE
+ * loader — gpon_keys.c gk_library_names_set reads the answer): the names of the library a start would load now — the shipped
+ * file + the owner's local profiles that load (omcid_library_refresh, the daemon's own read) — one per line, `d <device>`
+ * then `s <stack>`, in the library's order. rc 0 = the library loaded, 1 = it did not (nothing printed), 2 = usage */
+static int library_names(int argc)
+{
+	const struct omcid_library *lib;
+	if (argc != 2) {
+		dprintf(2, "usage: omcid --library-names\n");
+		return 2;
+	}
+	lib = omcid_library_refresh(OMCID_LIB_SHIPPED, OMCID_LIB_TEMPLATES, OMCID_LIB_LOCAL_DIR, lib_read, lib_list, NULL);
+	if (!lib || !lib->loaded)
+		return 1;
+	for (u32 i = 0; i < lib->n; i++) {
+		io_write_str(1, i < lib->ndev ? "d " : "s ");
+		io_write_str(1, lib->p[i].name);
+		io_write_str(1, "\n");
+	}
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	static u8 req[OMCI_FRAME_MAX];
+	char msg[2048];
+	strbuf sb;
+	int rc, mcc_fd = -1;
+
+	if (argc >= 2 && !strcmp(argv[1], "--check-profile"))
+		return check_profile(argc, argv);   /* W1091, W1189: THE loader as a validator, nothing started */
+	if (argc >= 2 && !strcmp(argv[1], "--library-names"))
+		return library_names(argc);         /* W1153, W1189: the names gpon.onu.persona / persona_stack may name */
+	if (argc >= 2 && !strcmp(argv[1], "--profile-export"))
+		return profile_export(argc);        /* W1189: the profile the unit's files resolve to, as an export document */
+	/* OUR OMCI hook (TASKS #608; omcid's own code since TASKS #632 step 3): first, as lib_hook.so's DT_INIT ran before the
+	 * vendor omcid's main — the crash fail-fast before anything can fault, and after a crash the PON-line cycle before any
+	 * device is opened (omio_hook.h) */
+	omio_init();
+	slog_open("omcid", SLOG_PID, LOG_DAEMON);
+	omio_counters_clock(mono_ms());        /* TASKS #632 W832: the OMCI counters' clock from the start (created_s) */
+	omcid_log_origin_ref(&g_mib.origin);     /* TASKS #632 N2.6: an upstream record's "who made it" (omcid_sys_log.c) */
+	{
+		/* stock2 main: signal(SIGINT / SIGTERM, quit) @0x403456, signal(SIGPIPE, SIG_IGN) @0x4034a8 (a pipe reader or the
+		 * usock server leaving is an EPIPE, never the daemon's death). The quit comes through a self-pipe the loop polls.
+		 * OMCID-FIX(no sleeping segv handler): stock2's SIGSEGV handler @0x403bb0 prints and sleep()s 10000 s with the
+		 * faulting thread's locks held (W759); ours installs none — the in-process lib_hook's crash handler (omio_init
+		 * above, omio_crash.c) logs, writes its marker and re-raises: the daemon dies and procd respawns it. */
+		/* TASKS #620: SIGHUP = reload (no reply; procd's `reload` of the init script, a tinkerer, a unit without ubusd) */
+		static const int quit_sigs[] = { SIGINT, SIGTERM, SIGHUP };
+		(void)signal(SIGPIPE, SIG_IGN);
+		(void)selfpipe_install(quit_sigs, ARRAY_LEN(quit_sigs));
+	}
+	g_t0_ms = mono_ms();
+	sb_init(&sb, msg, sizeof msg);
+	/* OMCID-FIX(configures itself): stock2 takes every setting from argv (omcid.sh resolved them); ours reads UCI + env */
+	/* TASKS #619 (DECISIONS D34): the command line first, silently — which keys it gives. Without -p omcid configures
+	 * itself (omcid_config.h): the resolved option words (omcid.sh's argv -d -p -o -i [-gN] -l, minus the keys the command
+	 * line gives) go IN FRONT of the real ones and the whole is parsed once, so every value is read by the same parser as
+	 * before and a command-line option overrides its key. With -p it is stock2's argv start, unchanged. */
+	g_argc = argc;
+	g_argv = argv;
+	omcid_opts_build_record(omng_build_record());   /* -v's line (src/common/omng_build.h) */
+	rc = omcid_opts_parse(&g_opts, argc, argv, NULL);
+	g_given_argv = g_opts.given;
+	env_phase_begin();   /* TASKS #732: the start's env reads (configuration, software images, the first MIB) from one open */
+	if (rc == 0)
+		lib_refresh(), cfg_resolve_batch(&g_cfg, g_opts.given, false);   /* W1091: the library first */
+	/* TASKS #621: the identity omcid sets (the UCI start; every later configuration is copied into g_cfg itself) */
+	omcid_ident_set(rc == 0 && g_cfg.from_uci ? &g_cfg.id : NULL);
+	omcid_profile_set(rc == 0 ? &g_cfg.prof : NULL);   /* TASKS #687, W1189: the profile in force, before the first MIB build */
+	if (rc == 0 && g_cfg.from_uci)
+		rc = opts_from(&g_cfg, &g_opts, &sb);
+	else
+		rc = omcid_opts_parse(&g_opts, argc, argv, &sb);
+	if (sb.len)
+		io_write_str(1, msg);
+	if (rc)
+		return 0;   /* help / version / a bad value: stock2 exits 0 (main @0x403490: s1 = 0) */
+	{
+		/* OMCID-FIX(start line cycle) — TASKS #620 (DESIGN_NATIVE_CONFIG R6): a start that is not the boot's first
+		 * re-registers by itself — the PON line switched off and on BEFORE any device is opened (omio_crash.c
+		 * omio_start_cycle; the line is on again before the start sequence needs it, LESSONS F.57). Here, after the
+		 * options: `omcid -h` / `-v` never touch the line. stock2 is restarted by config_onu's line cycle (D30). */
+		bool crashed = false;
+		int sc = omio_start_cycle(&crashed);
+		g_doc.start_kind = crashed ? "respawn" : sc == OMIO_START_FIRST ? "boot" : "restart";
+		g_doc.start_cycled = sc == OMIO_START_CYCLED;
+		g_doc.start_mono_ms = g_t0_ms;
+		g_doc.start_dg = sc == OMIO_START_CYCLED || sc == OMIO_START_NOT_OFF || sc == OMIO_START_NOT_ON ?
+				 omng_line_dg_word(omio_start_dg()) : NULL;   /* TASKS #688: the cycle's Dying_Gasp ("off": W1107) */
+		if (!crashed && sc != OMIO_START_FIRST)
+			say("[omcid] Started again in this boot (not its first omcid): %s", sc == OMIO_START_CYCLED ?
+			    "the PON line was switched off and on before the MIB build, so the ONU re-registers with the OLT, which sets "
+			    "it up again" : sc == OMIO_START_NOT_ENABLED ? "the PON line is not enabled: left alone" :
+			    sc == OMIO_START_NOT_OFF ? "the PON line could not be switched off: the ONU does not re-register" :
+			    sc == OMIO_START_NOT_ON ? "switching the PON line back on FAILED: the ONU is off the PON" :
+			    "the PON line's state cannot be read: left alone");
+	}
+	doc_write();   /* the configuration, before anything opens: its readers want the template name with the pid */
+	omcid_det_init();                     /* TASKS #632 N2.7: the engine's detectors, before the first OMCI message */
+	record_apply();                       /* gpon.onu.omci_record: the OMCI log from the first message */
+	omcid_stats_init();                   /* TASKS #632 N2.7: omci_stats.json exists from omcid's start */
+	/* -d: stock2's option arm calls omci_dbg_level_set 0x406f24 at once (@0x4039e6, its -2 for a level >= 5 ignored) —
+	 * the module levels the pipe's dlg / dmlg report (omcid_cli.h) */
+	if (g_opts.dbg_level >= 0)
+		(void)omcid_dbg_level_set((u32)g_opts.dbg_level);
+	if (g_opts.log_path) {
+		/* the -l file is where the daemon's messages go (say() below) — stock2 main @0x40349a hands the FILE its getopt
+		 * opened (cfg+4) to omci_dbg_file_set 0x40ff48, which makes it the trace printers' output (NULL -> -3, unused) */
+		if (omcid_logcap_open(&g_log, &g_log_ops, g_opts.log_path, OMCID_LOG_CAP) < 0) {
+			dprintf(2, "[omcid] Can't open log file '%s'\n", g_opts.log_path);
+			return 0;
+		}
+	}
+
+	rc = omci_ctx_open(&g_ctx, &g_mib);
+	if (rc < 0) {
+		say("[omcid] ERROR(%d) OMCI daemon initialize failed", rc);
+		return 1;
+	}
+	omcid_omcc_set(&g_ctx, g_opts.omcc);      /* the equipment store + ctx->omcc_mask */
+	g_ctx.iop_mask = g_opts.iop_mask;         /* ctx->iop_mask (QoS's omcid_iop_isset; VLAN reads it there too) */
+	g_ctx.run.lct_port = g_opts.lct_port;
+	g_ctx.run.tmpl_load = tmpl_load;
+	g_ctx.run.tmpl_path = g_opts.mib_path;
+	g_ctx.run.hook = hook;
+	g_ctx.run.now_ms = now_ms;
+	omcid_equip_hooks_set(&g_equip_hooks);   /* before the MIB: the ONU-G / ONU2-G inits read the EEPROM / env */
+	omcid_misc_set_uboot_get(misc_env_get);   /* ME 65530's init reads omci_loid / omci_lpwd */
+	omcid_ident_cred_observe(cred_seen);      /* D37: a configured LOID pair is recorded as the env read it replaces */
+	omci_tbl_clock_set(now_ms);
+	omcid_persona_clock_set(now_ms);          /* W1071: the default policy's record stamps each request (persona last_s) */
+               /* the table copies' 60-s timeout */
+	omcid_notify_hook_set(notify_tx);         /* alarms / AVCs / TCAs */
+	omcid_pm_set_notify(pm_notify_tx, NULL, false);
+	omcid_pm_set_iphost_source(omcid_pm_iphost_proc, &pm_iphost_files);   /* ME 135 (/proc/net/snmp, /proc/net/netstat) */
+	{
+		/* TASKS #622: the mode first (the startup's test-mode row and the boot snapshot's pretence read it), then the
+		 * seams: the daemon's own (proc_mtd, test_mode, reregister) and omcid_sys_swdl.c's file seams + the record's hooks */
+		static struct omcid_swimage_hooks swh;
+		swh.proc_mtd = swimage_proc_mtd;
+		swh.test_mode = swimage_test_mode;
+		swh.reregister = swimage_reregister;
+		omcid_sys_swdl_hooks(&swh, (s32)getpid());
+		/* TASKS #648 (2): the growable tables (the 309 / 65531 ACLs, big table copies) read MemAvailable through the
+		 * same reader as the capture's memory rule (omcid_rows.h: a growth admitted above OMNG_MEM_FLOOR_KB + its size) */
+		omcid_rows_mem_set(swh.mem_kb, swh.user);
+		omcid_swimage_mode_set(swimage_mode_from_uci());
+		say("[omcid] OLT software downloads: %s (gpon.onu.olt_fw_download)", omcid_swimage_mode() == OMCID_SWDL_REFUSE ?
+		    "refused, as stock2's omcid on this kernel" : "downloaded and kept in RAM, never installed; an Activate is pretended");
+		omcid_swimage_hooks_set(&swh);
+		/* stock2 reads the image env + /proc/mtd once at start (sw-image init 0x441ad8) and refuses to start when
+		 * it cannot (SPEC_swdownload §4) */
+		if (omcid_swimage_boot_read() < 0) {
+			say("[omcid] ERROR software image state unreadable — OMCI daemon initialize failed");
+			(void)omci_api_uni_host_link_keep(&g_ctx);   /* OMCID-FIX(host link at exit): every exit after the open */
+			omci_ctx_close(&g_ctx);
+			return 1;
+		}
+	}
+
+	/* stock2: processing (ctx+1872) is 0 from omci_init's memset until omci_processing_enable, the init's last step — no AVC
+	 * while the MIB is built; the loop below enables it. TASKS #634: the switch's initial value is the unit tests' (on), and
+	 * the MIB build no longer switches it on (omcid_alarm.c alarm_reset), so the start says it here, as the
+	 * re-registration does around its teardown and build. */
+	omcid_notify_enable(false);
+	rc = omci_api_init_seq(&g_ctx);
+	if (rc == 0) {
+		rc = mib_init_ex(&g_ctx, &g_mib);
+		if (rc && g_cfg.from_uci)
+			rc = start_fallback(rc);   /* OMCID-FIX(mib build fallback): the shipped defaults, once */
+		if (rc)
+			say("[omcid] ERROR(%d) OMCI MIB create failed", rc);
+	}
+	if (rc == 0)
+		rc = omci_api_start(&g_ctx);
+	if (rc == 0) {
+		/* mcc_init 0x42bcac, after omci_api_start as in omci_init: the multicast group's omci_mcc_init (exception queue
+		 * 23 -> 176, SCE vlan_unaware_l3_mc) behind the "exc" AF_PACKET socket (mcc_dev_net_init 0x431288); a failure
+		 * is stock2's "OMCI MCC init failed" -> no daemon */
+		mcc_fd = omci_mcc_sys_open(&g_ctx);
+		if (mcc_fd < 0) {
+			rc = mcc_fd;
+			say("[omcid] ERROR(%d) OMCI MCC init failed", rc);
+		}
+	}
+	if (rc) {
+		say("[omcid] ERROR(%d) OMCI daemon initialize failed", rc);
+		/* OMCID-FIX(host link at exit): a failed start leaves the host link's LAN port on too (TASKS #666, W945 Q2) — it does
+		 * not by itself make the link carry traffic (omci_api_start's steps did not run), the fallback above is what does */
+		if (omci_api_uni_host_link_keep(&g_ctx) != 0)
+			say("[omcid] exit: switching the host link's LAN port back on FAILED");
+		omci_ctx_close(&g_ctx);
+		return 1;
+	}
+	omcid_ubus_sys_start(mono_ms());   /* stock2: ubus_connect + the handler inside omci_init (here never fatal) */
+	{	/* TASKS #632 N1.0: the ubus API's view of this daemon (omcid_ubusapi.h) */
+		static const struct omcid_api_env env = {
+			.status = api_status, .profile_export = api_profile_export, .profile_resolve = api_profile_resolve,
+			.now_ms = now_ms, .log = core_log,
+			.session = omcid_det_session, .facts_detect = omcid_det_facts,
+		};   /* (ev_counts: the glue's, omcid_sys_ubus.c) */
+		omcid_ubus_api_setup(&g_ctx, &g_mib, &env);
+	}
+	/* TASKS #632 N2.4: an rmr injection's answer is held by its ORIGIN (the recording keeps it, DROPPED | INTERNAL — lib_hook's K40
+	 * is gone) */
+	omcid_core_set_held(omio_inproc_record_held);
+	say("[omcid] OMCI daemon initialized (v7.5.1)");
+	omcid_oltreq_publish();               /* TASKS #622: /var/run/omci-ng/olt_requests.json exists from here on */
+	omcid_asked_init((s32)getpid(), OMCID_ASKED_DOC);   /* W1158 (TASKS #738): the ledger starts; its file at the loop's tick */
+	/* the command line's hooks (rmr's receive path, the daemon's stdout, swiu's file reads): its requests arrive as the ubus
+	 * `cli` method (W914), the API's deferred requests below. stock2 opened its FIFO pipe here (cli_pipe_init @0x403506,
+	 * "ERROR(-1) Pipe init failed" @0x403510 ending the daemon); ours has no pipe to open */
+	omcid_cli_set_rx(frame_in);
+	omcid_cli_set_stdout(cli_stdout);
+	omcid_cli_set_file_ops(&swiu_files);
+	/* TASKS #672 (W970 §2.1): the Service Map, once the MIB is built, then the start's local intent (the configuration in
+	 * force: the resolved one, the fallback's, or the argv start's empty one) */
+	omcid_svc_set_pid((u32)getpid());           /* W1007: the document's header (pid + updated_s) */
+	omcid_svc_init(&g_ctx);
+	(void)omcid_svc_intent_set(&g_ctx, &g_cfg.intent);
+	omcid_tv_set_pid((u32)getpid());            /* W1150: the TV document (tv.json), over the Service Map just made */
+	omcid_tv_init(&g_ctx);
+	env_phase_end();   /* the start's phase: a later read opens the env again (a MIB build: its own phase) */
+
+	/* the event loop. stock2 runs a receive thread (select on both event fds, 5 s), a PM thread (1-s cadence,
+	 * pm_thread_main @0x40f400, started "omcipm" by pm_init 0x40f720 after the PM ME list's init), the MCC packet thread
+	 * (0x42ea24, recvfrom on "exc") and timers; ours is ONE loop: one
+	 * poll on the ONU event fd, the optic event fd and the MCC socket until the next due time (the PM second, an
+	 * alarm/ARC timer, the snapshot timeout, a deferred Test result, an MCC timer), then drain the ONU FIFO (every id to
+	 * its subsystem), the optic FIFO and one MCC frame as each is readable. (The harness's wrap answers the GPON fds of
+	 * that poll from its driver model: tools/omcid_exec_diff/omcidev_wrap.c's poll wrap.) */
+	{
+		u64 pm_last = mono_ms();
+		struct pollfd pf[5];
+		bool quit = false, api_more = false;
+		u64 doc_due = 0;                     /* N1.1: the facts changed and the document is due again at this time */
+		u64 det_due = 0, stats_due = 0;      /* TASKS #632 N2.7: the detectors' next decision, the counters' next write */
+		u64 drain_ms = 0;                    /* the time of the frames this iteration drains (P0's and the detectors') */
+		/* stock2 omci_init @0x408560 -> 0x407280 omci_processing_enable(ctx, 1): ctx+1872 = 1, the last step of the init.
+		 * stock2's core thread waits for it before it takes a message (@0x409ffc) and avc_send reads it (@0x40a21e); ours
+		 * enters the loop only now, so the first frame is taken after it in both */
+		omcid_notify_enable(true);
+		while (!quit) {
+			u64 now = mono_ms(), deadline = pm_last + 1000u, d;
+			int ev;
+			omcid_alarm_tick(&g_ctx, now);
+			(void)omcid_core_drain(&g_ctx, &g_mib, core_tx, core_log);   /* frames queued while `pe 0` held them */
+			if (now - pm_last >= 1000u) {
+				omcid_pm_tick(&g_ctx, &g_mib, (u32)(now - pm_last));
+				pm_last = now;
+				deadline = pm_last + 1000u;
+			}
+			tests_run(now);
+			omcid_swimage_tick(now);   /* TASKS #622: the capture's memory-pressure release (a read every 5 s at most) */
+			if (mib_copy_expire(&g_mib, now))
+				say("Timeout - Clear MIB copy");
+			d = omcid_alarm_next_deadline();
+			if (d && d < deadline)
+				deadline = d;
+			d = tests_next_due();
+			if (d && d < deadline)
+				deadline = d;
+			if (g_mib.copy_expire_ms && g_mib.copy_expire_ms < deadline)
+				deadline = g_mib.copy_expire_ms;
+			{
+				s64 md = omci_mcc_next_due_ms();
+				if (md >= 0 && (u64)md < deadline)
+					deadline = (u64)md;
+			}
+			d = omcid_api_cli_due();                     /* W914: the kept rest of a long `cli` reply expires */
+			if (d && d < deadline)
+				deadline = d;
+			d = omcid_ubus_sys_next_due();
+			if (d && d < deadline)
+				deadline = d;
+			if (g_rereg_due && g_rereg_due < deadline)
+				deadline = g_rereg_due;
+			if (g_nrq)
+				deadline = now;                             /* a queued reload / re-registration: at once */
+			if (omcid_core_queued() && omcid_notify_enabled())
+				deadline = now;                             /* `pe 1`: drain at once */
+			if (api_more)
+				deadline = now;                             /* TASKS #632 N1.0: another API request waits */
+			if (doc_due && doc_due < deadline)
+				deadline = doc_due;                         /* N1.1: the facts' coalesced rewrite */
+			if (det_due && det_due < deadline)
+				deadline = det_due;                         /* TASKS #632 N2.7: a provisioned / stall decision is due */
+			if (stats_due && stats_due < deadline)
+				deadline = stats_due;                       /* N2.7: omci_stats.json's rate-limited rewrite */
+			/* stock2 waits in two threads, each with IFXOS_DevSelect 0x447b30 (select, the ms timeout as a timeval) over
+			 * FD_ZERO 0x447bd8 / FD_SET 0x447bb4 / FD_ISSET 0x447bc8: the event thread's 0x4321e0 (the ONU event fd and
+			 * the optic event fd, a ready flag each) and the MCC packet thread 0x42d3e4 (the exc socket). Ours: ONE poll
+			 * over the same fds + ubusd (the API, the `cli` command line, the interface events) and the signal pipe. */
+			pf[0].fd = g_ctx.onu_fd_nfc;  pf[0].events = POLLIN; pf[0].revents = 0;
+			pf[1].fd = g_ctx.optic_fd_nfc; pf[1].events = POLLIN; pf[1].revents = 0;
+			pf[2].fd = mcc_fd;             pf[2].events = POLLIN; pf[2].revents = 0;
+			omcid_ubus_sys_pollfd(&pf[3]);               /* ubusd */
+			pf[4].fd = selfpipe_fd();    pf[4].events = POLLIN; pf[4].revents = 0;
+			now = mono_ms();
+			ev = poll(pf, 5, deadline > now ? (int)MIN(deadline - now, 0x7fffffffu) : 0);
+			if (ev < 0) ev = -errno;
+			if (ev < 0 && ev != -EINTR) {
+				say("poll failed: %d", ev);
+				break;
+			}
+			if (ev > 0 && (pf[4].revents & POLLIN)) {
+				int sig;
+				while ((sig = selfpipe_next()) != 0)
+					if (sig == SIGINT || sig == SIGTERM)
+						quit = true;
+					else if (sig == SIGHUP)
+						rq_push(RQ_RELOAD, "SIGHUP", NULL, false, false, false, 0);
+				if (quit)
+					break;
+			}
+			now = mono_ms();
+			omio_counters_clock(now);                    /* TASKS #632 W832: the OMCI counters' stamps (once per pass) */
+			omcid_api_cli_tick(now);                     /* W914: free the kept rest of a long `cli` reply once due */
+			omcid_ubus_sys_service(&g_ctx, &g_mib, ev > 0 ? pf[3].revents : 0, now);
+			/* TASKS #632 N1.0: ONE deferred API request per iteration (DESIGN_N1 §2.1): an OMCI frame waits at most one */
+			api_more = omcid_ubus_api_step(&g_ctx, &g_mib);
+			if (omcid_cli_quit_requested())
+				break;   /* `cli {line: quit}`, answered above: stock2's dummy CLI returns, main -> omci_shutdown
+				          * (@0x403530-0x40358a) */
+			/* TASKS #620: the reload / reregister requests (ubus, SIGHUP, ME 7's delayed re-registration), one after the other,
+			 * outside libubus's dispatch */
+			{
+				struct omcid_glue_req gr;
+				struct rq r;
+				while (omcid_glue_ubus_take(&gr) == 1)
+					rq_push(gr.kind == OMCID_GLUE_REQ_RELOAD ? RQ_RELOAD : RQ_REREG, gr.by, gr.reason, gr.dry_run != 0,
+						gr.credentials != 0, true, gr.slot);
+				if (g_rereg_due && mono_ms() >= g_rereg_due) {
+					g_rereg_due = 0;
+					rq_push(RQ_REREG, "olt-fw-activate", g_rereg_why, false, false, false, 0);
+				}
+				while (rq_pop(&r))
+					rq_run(&r);
+				if ((omcid_glue_ubus_object() != 0) != g_doc.ubus) {
+					g_doc.ubus = omcid_glue_ubus_object() != 0;
+					doc_write();
+				}
+			}
+			doc_due = doc_tick(mono_ms());             /* N1.1: omcid.json's facts (session, mib_state, olt) */
+			omci_mcc_tick(&g_ctx);                       /* the MCC's due timers (aging, 1-s refresh) */
+			if (ev > 0 && (pf[2].revents & POLLIN))
+				(void)omci_mcc_sys_rx(&g_ctx);           /* one exception frame (IGMP / MLD) */
+			if (ev > 0 && (pf[0].revents & POLLIN)) {
+				drain_ms = mono_ms();
+				for (;;) {
+					u32 rlen = 0, id = 0;
+					int got = omci_rx_event(&g_ctx, &id, req, sizeof req, &rlen);
+					if (got <= 0) {
+						if (got < 0 && got != -EAGAIN)
+							say("onu fifo event get failed: %d", got);
+						break;
+					}
+					/* the 15-min interval end (PM group): stock2 event_cb @0x4089dc -> 0x407f7c, the thunk that
+					 * hands the event's interval end time (a byte) to pm_interval_end 0x40f810 */
+					if (id == OMCID_EV_INTERVAL_END) {
+						omcid_pm_interval_end_event(&g_ctx, &g_mib);
+						continue;
+					}
+					if (id != OMCID_EV_OMCI) {                  /* link / SD-SF / LAN-port events (alarm group) */
+						(void)omcid_alarm_onu_event(&g_ctx, id, req, rlen);
+						continue;
+					}
+					omcid_det_rx(req, rlen, drain_ms);   /* TASKS #632 N2.7: the engine's detectors */
+					{
+						u8 org = omcid_mib_origin(&g_mib, OMCID_ORIGIN_OLT);   /* TASKS #632 N1.0 */
+						(void)frame_in(&g_ctx, &g_mib, req, rlen);
+						(void)omcid_mib_origin(&g_mib, org);
+					}
+				}
+			}
+			if (ev > 0 && (pf[1].revents & POLLIN)) {
+				u32 id = 0, olen = 0;
+				u8 od[8];
+				if (omci_rx_optic_event(&g_ctx, &id, od, &olen) < 0)
+					say("optic fifo event get failed");
+				else if (id)
+					(void)omcid_alarm_optic_event(&g_ctx, id, od, olen);
+			}
+			det_due = omcid_det_tick(mono_ms());      /* TASKS #632 N2.7: omci.provisioned / omci.stall */
+			stats_due = omcid_stats_tick(mono_ms());  /* N2.7: omci_stats.json when what it shows moved */
+			/* TASKS #672 (W970 §1.1 "when it runs"): every pass, after this iteration's OLT frames; Part 1 debounces (1 s with
+			 * no OMCI — the loop wakes at least once a second for the PM tick) */
+			omcid_svc_tick(&g_ctx, (u32)mono_ms());
+			omcid_tv_tick(&g_ctx, (u32)mono_ms());    /* W1150: tv.json (after the map this pass compiled) */
+			omcid_asked_tick(mono_ms());              /* W1158: olt_asked.json when the ledger moved (at most every 5 s) */
+		}
+	}
+
+	shutdown_daemon();
+	return 255;   /* stock2: main returns the dummy CLI's -1 after the quit (DATA: exit status 255 in the harness) */
+}
+
+#else
+int main(void) { return 0; }   /* the daemon is MIPS-only; a host build of this TU is a no-op (never linked in tests) */
+#endif

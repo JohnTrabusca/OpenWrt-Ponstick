@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# ng_helpers.sh — setup helpers for diffrun.sh scenarios (sourced by W467's scen.sh inside `eval "$setup"`).
+# @W@ / @HERE@ are substituted by diffrun.sh (a template, never a line-replacing sed: the W467 incident).
+W=@W@
+R="${W:?}/sbx/root"
+[ -d "$R/cfg" ] && [ -d "$R/realbin" ] || { echo "BROKEN SANDBOX: $R"; exit 3; }
+HERE=@HERE@
+# uci set k=v ... (REAL stock2 uci, committed; bypasses the logging wrapper)
+uset() { "$W/run.sh" 30 /cfg/uciset.sh "$@" >/dev/null; }
+udel() { local k; for k in "$@"; do "$W/run.sh" 30 /realbin/uci delete "$k" >/dev/null; done; "$W/run.sh" 30 /realbin/uci commit >/dev/null; }
+# regenerate the env file from mkenv_ng.py's base with overrides (name=value, name= deletes)
+# W1036: every env a scenario makes starts from the lanes' base (diffrun.sh make_lane: the LCT address = the lane's network.lct)
+envset() { python3 "$HERE/mkenv_ng.py" "$R/dev/mtd1" ipaddr=192.168.1.254 gatewayip=192.168.1.1 "$@"; }
+# what /etc/init.d/config_onu reload_service() leaves in /tmp/config.orig: uci show gpon, then network appended
+orig() { "$W/run.sh" 30 /bin/sh -c '/realbin/uci -q show gpon > /tmp/config.orig; /realbin/uci -q show network >> /tmp/config.orig' >/dev/null
+	intent_anchors; }
+# TASKS #621 Step 4: ours keeps no baseline; what has no target follows a USER change recorded in the intent record
+# (/var/run/omci-ng/config_onu.intent, written by init and every reload) — `orig` writes the lines the last init / reload would
+# have left for the current configuration: the credentials set/unset, and act_val (crc32 + length of the raw value) for Reboot
+# Once, the version anchors and the LCT address / host MAC (#418). /var -> /tmp in the rootfs (an ABSOLUTE symlink: the host
+# path is $R/tmp/run, never $R/var). Stock ignores the file.
+intent_anchors() { local k v d="${R:?}/tmp/run/omci-ng"; mkdir -p "$d"; : > "$d/config_onu.intent"
+	for k in gpon.onu.nSerial gpon.onu.omci_loid gpon.onu.omci_lpwd gpon.onu.ploam_password; do
+		v=$("$W/run.sh" 30 /realbin/uci -q get "$k" 2>/dev/null | grep -v "^RC=[0-9]*$")  # run.sh appends RC=<rc>
+		[ -n "$v" ] && echo "$k=set" >> "$d/config_onu.intent" || echo "$k=unset" >> "$d/config_onu.intent"; done
+	for k in gpon.onu.rebootdirect gpon.onu.rebootwait gpon.onu.ont_version gpon.onu.omcid_version network.lct.ipaddr \
+			network.lct.netmask network.lct.gateway network.host.macaddr; do
+		v=$("$W/run.sh" 30 /realbin/uci -q get "$k" 2>/dev/null | grep -v "^RC=[0-9]*$")  # run.sh appends RC=<rc>
+		python3 -c 'import sys, zlib; v = sys.argv[2].encode(); print("%s=v:%08x:%d" % (sys.argv[1], zlib.crc32(v), len(v)))' \
+			"$k" "$v" >> "$d/config_onu.intent"; done; }
+# a canned reply for a stub: canned <stub>.<arg1>.out '<printf %b text>'
+canned() { printf '%b' "$2" > "$R/cfg/$1"; }
+# recover_goi.sh's stamp, so that `update` removing it is observable
+stamp() { : > "$R/etc/optic/.goi_recovered"; }
+# LuCI's import: gpon.goi.overwrite=1 + goivalue
+goival() { uset gpon.goi.overwrite=1 "gpon.goi.goivalue=$(cat "$1")"; }
+# fake /proc/mtd and /sys/kernel/debug/gpio contents (diffrun.sh restores both before every run)
+procmtd() { printf '%b' "$1" > "$R/proc/mtd"; }
+gpio() { printf '%b' "$1" > "$R/sys/kernel/debug/gpio"; }
+# W812: an EXPORTED line's sysfs attributes — what OUR config_onu reads for the LOS line's state since W812 (stock2's reads the
+# debugfs text above): losline <gpiolib number> <in|out> <0|1> (active_low 0, as gpio_setup.sh leaves it)
+losline() { mkdir -p "$R/sys/class/gpio/gpio$1"; echo "$2" > "$R/sys/class/gpio/gpio$1/direction"
+	echo "$3" > "$R/sys/class/gpio/gpio$1/value"; echo 0 > "$R/sys/class/gpio/gpio$1/active_low"; }
+# TASKS #550: the falcon banks at the dynamic bases kernel patch 916 gives them (/sys/class/gpio/gpiochip<base>/{label,base,ngpio})
+# (the layout measured on r637's spare: banks probe in DT order gpio0, gpio2, gpio1, gpio3, gpio4)
+gpiodyn() { for s in "0 512 15" "1 552 14" "2 527 25" "3 566 26" "4 592 25"; do set -- $s; mkdir -p "$R/sys/class/gpio/gpiochip$2"
+	echo "gpio$1" > "$R/sys/class/gpio/gpiochip$2/label"; echo "$2" > "$R/sys/class/gpio/gpiochip$2/base"
+	echo "$3" > "$R/sys/class/gpio/gpiochip$2/ngpio"; done; }
+# a long value (N x 'A'): uset "gpon.goi.goivalue=$(bigval 70000)"
+bigval() { head -c "$1" /dev/zero | tr '\0' A; }
+# a FAKE goi_config-shaped value of exactly N characters (W487 F3): envset "goi_config=$(bigcur 19998)"
+bigcur() { python3 "$HERE/mkenv_ng.py" --bigcur "$1"; }
+# a `config device` section (netifd's per-netdev settings, what config_generate writes on a fresh image): udevice <name> <macaddr>
+udevice() { "$W/run.sh" 30 /bin/sh -c "/realbin/uci add network device >/dev/null && /realbin/uci set network.@device[-1].name='$1' && /realbin/uci set network.@device[-1].macaddr='$2' && /realbin/uci commit network" >/dev/null; }
+# the kernel command line `config_onu lct_mac` reads its ethaddr= from (diffrun.sh removes it before every run)
+cmdline() { printf '%s\n' "$1" > "$R/proc/cmdline"; }

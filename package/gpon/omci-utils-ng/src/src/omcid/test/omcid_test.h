@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* omcid_test.h — what every omcid unit-test file shares (TASKS #375, 2026-10-13 refactor).
+ *
+ * omcid_test.c holds main() and defines these helpers; a handler group's tests live in their OWN
+ * test/omcid_test_<group>.c and register with OMCID_UTEST(fn), so a group never edits omcid_test.c. main runs the
+ * skeleton/group-1/group-2 tests in their fixed order, then every registered test in link order. Each test must build
+ * its own ctx + MIB (cap_ctx) — no test may depend on another having run.
+ */
+#ifndef OMCID_TEST_H
+#define OMCID_TEST_H
+#include "omcid.h"
+#include "base/base.h"
+#include "omcid_library.h"   /* omcid_test_lib_load's reader / lister types */
+#include <sys/socket.h>
+
+#if defined(__mips__)
+#define SAY(fmt, ...) dprintf(2, fmt, ##__VA_ARGS__)
+#else
+#include <stdio.h>
+#define SAY(fmt, ...) fprintf(stderr, fmt, ##__VA_ARGS__)
+#endif
+
+extern int fails, checks;
+void expect(int cond, const char *name);
+
+
+/* ---- the dev_issue capture shim (no device) --------------------------------------------------------------------
+ * The handlers drive omci_api_* -> omci_api_issue -> ctx->dev_issue; here that hook records each {cmd,size,struct
+ * bytes} so a test asserts the EXACT driver ioctl a handler would issue. With `fake` set the shim also acts as the
+ * driver's GPE table store: TABLE_ENTRY_SET keeps a row's 32 data bytes under (id, index), TABLE_ENTRY_GET hands them
+ * back (zeros for a row never written), GEM_PORT_GET answers gem_port_index from `bind`. Captured events are the
+ * REQUEST bytes (copied before the fake answers). Reading a captured struct back with a native cast is endian-faithful
+ * on host AND mips (the omci_api layer builds structs with native writes). */
+struct cap_ev { u32 cmd; u32 size; u8 buf[96]; u8 dev; };   /* 96: the 84-B gpe_table_entry (buf stays 4-aligned); dev: CAP_ONU / CAP_OPTIC */
+enum { CAP_ONU = 0, CAP_OPTIC = 1 };
+struct fake_row { u32 id, idx; u32 data[8]; bool used; };
+struct gpix_bind { u32 gem_port_id, gpix; };
+struct cap {
+	u32 n;                       /* events stored (first ARRAY_LEN(ev)) */
+	u32 total;                   /* events issued */
+	struct cap_ev ev[96];
+	bool fake;
+	struct fake_row rows[512];
+	struct gpix_bind bind[8];
+	u32 nbind;
+};
+
+struct fake_row *fake_row(struct cap *c, u32 id, u32 idx, bool create);
+int cap_issue(struct omci_ctx *ctx, u32 cmd, void *data, u32 size);
+int cap_issue_optic(struct omci_ctx *ctx, u32 cmd, void *data, u32 size);   /* records dev = CAP_OPTIC; no fake */
+void cap_ctx(struct omci_ctx *ctx, struct mib *mib, struct cap *c);
+/* the driver's port map (FIO_ONU_PORTMAP_GET, ctx->portmap) a test runs with: n UNI indices, map[u] = the LAN port of UNI u;
+ * map NULL = the identity (the live unit's {4, 0 1 2 3}) */
+void portmap_set(struct omci_ctx *ctx, u8 n, const u8 *map);
+int mk_req(u8 *buf, u16 tci, u8 action, u16 cls, u16 inst, const u8 *content, u32 clen);
+int xfer(struct omci_ctx *ctx, struct mib *mib, u16 tci, u8 action, u16 cls, u16 inst,
+	 const u8 *content, u32 clen, u8 *rsp, struct omci_msg *r);
+const struct gpe_table_entry *ev_tbl(const struct cap *c, u32 i);
+u32 rowget(struct cap *c, u32 id, u32 idx, u32 w, u32 shift, u32 mask);
+u32 row_egress(struct cap *c, u32 bridge_idx, u32 slot);
+void mk_gem_pair(struct omci_ctx *ctx, struct mib *mib, struct cap *cap, u16 inst, u16 port_id, u32 gpix);
+void msbp_content(u8 *c, u8 learning, u8 port_bridging, u16 prio, u8 depth, u32 aging);
+void mbpcd_content(u8 *c, u16 bridge, u8 tp_type, u16 tp_ptr, u8 depth);
+void d1pm_content(u8 *c, u16 tp_ptr, const u16 itp[8], u8 unmarked, u8 dflt, u8 tp_type);
+
+/* ---- omcid_test_cli.c's daemon environment, for the ubus API's test (omcid_test_api.c, TASKS #632 N1.0): the template's
+ * MIB built as the harness's daemon builds it; req = one command-pipe request, the reply returned */
+bool omcid_test_cli_env(const char *tmpl);
+bool omcid_test_cli_env_text(const char *text, u32 len, u32 omcc);   /* TASKS #687: a template TEXT (a persona's) */
+bool omcid_test_cli_env_omcc(const char *tmpl, u32 omcc);            /* TASKS #736: a fixture template at another OMCC */
+/* W1091: THE persona library as it ships (build/personas.json — `make library`: the fragments of src/presets/ merged, format
+ * 3 — and the templates of src/presets/persona/, read through the loader the daemon runs: the build's validator), current
+ * before any test; OMCID_TEST_LIBRARY names another file, OMCID_TEST_TEMPLATES another template directory (with its final
+ * /). The file reader the tests hand the loader (the daemon's io_read_file contract) */
+struct omcid_library;
+struct omcid_persona;
+struct omcid_rb_ops;
+/* W1189 (omcid_profile.h): THE PROFILE IN FORCE of a test that names a device and / or a stack directly — the profile the two
+ * give with no owner's change (omcid_profile_of, the device as the identity chooses it: its held facts stay held), set as the
+ * running one. Each call keeps the other half; (NULL, NULL) = the module's own answers (the default policy) */
+void omcid_test_persona_set(const struct omcid_persona *d);
+void omcid_test_stack_set(const struct omcid_persona *s);
+/* ... with the owner's rows of one option over them (kind = enum omng_prow_kind; text = the option's list joined by one
+ * space, static storage; NULL = none) */
+void omcid_test_rows_set(int kind, const char *text);
+/* the `persona` member of a status document for the running profile (a configuration with nothing else in it) into rb */
+void omcid_test_persona_render(const struct omcid_rb_ops *rb);
+long omcid_test_lib_read(void *user, const char *path, char *buf, u32 cap);
+const char *omcid_test_lib_file(void);
+const char *omcid_test_lib_tmpl(void);
+const struct omcid_library *omcid_test_library(void);   /* the shipped one (loaded at the start) */
+/* W1218: every other library a test makes goes through THE loader too (omcid_library_refresh, the daemon's): the shipped text
+ * `text` (NULL = the tests' shipped file) and the local profiles of local_dir through ls / rd (NULL = none; rd NULL = the disk:
+ * the templates). The result is CURRENT (a refresh makes it so) and cached; the same inputs give the same library again.
+ * omcid_test_lib_base: the tests' library current again (the cache keeps the others: a configuration may still point into one);
+ * omcid_test_lib_sweep: that, and every other library freed (the daemon's sweep with the tests' library alone live). */
+const struct omcid_library *omcid_test_lib_load(const char *text, const char *local_dir, omcid_lib_read_fn rd,
+						omcid_lib_list_fn ls);
+void omcid_test_lib_base(void);
+void omcid_test_lib_sweep(void);
+const struct omcid_mibfile_res *omcid_test_cli_tmpl_res(void);   /* the last template load's result */
+void omcid_test_cli_env_end(void);
+void omcid_test_cli_serial(const u8 *sn);   /* W813: the driver's GTC serial number (8 bytes; NULL = zeros) */
+struct mib *omcid_test_cli_mib(void);
+struct omci_ctx *omcid_test_cli_ctx(void);
+const char *omcid_test_cli_req(const char *req);
+
+/* ---- omcid_test_mcast.c's exception frame (W1150: the TV document's test joins with it): an 8-B exception header (index 23)
+ * on LAN `port`, Ethernet with `tag` (0 = untagged), IPv4 with a router alert, the IGMP message ig (n bytes) into f (2048 B);
+ * up = from the LAN. Returns the frame's length */
+u32 omcid_test_igmp_frame(u8 *f, u8 port, bool up, u16 cvid, u16 tag, u32 src, u32 dst, const u8 *ig, u32 n);
+/* ... and its MLD frame: IPv6 from fe80::20 (bytes 8 + 14 + 8 .. 23 of f) with a hop-by-hop router alert to dst16, the ICMPv6
+ * message m (n bytes) */
+u32 omcid_test_mld_frame(u8 *f, u8 port, bool up, const u8 *dst16, const u8 *m, u32 n);
+
+/* ---- self-registering tests: OMCID_UTEST(t_foo); in a group's test file (same mechanism as OMCID_GROUP) ---- */
+struct omcid_utest { const char *name; void (*fn)(void); };
+#define OMCID_UTEST(f) \
+	static const struct omcid_utest omcid_utest_rec_##f = { #f, f }; \
+	static const struct omcid_utest *const omcid_utest_ref_##f \
+	__attribute__((used, section("omcid_utests"), aligned(sizeof(void *)))) = &omcid_utest_rec_##f
+
+#endif

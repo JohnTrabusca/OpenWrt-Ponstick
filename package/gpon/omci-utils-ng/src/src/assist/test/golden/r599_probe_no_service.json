@@ -1,0 +1,390 @@
+{
+ "applied_fixes": [],
+ "findings": [
+  {
+   "applied": false,
+   "code": "svc.not_delivered_one",
+   "detail": "It does not reach the port the router is connected to.",
+   "evidence": [
+    {
+     "code": "ev.service_map",
+     "facts": {
+      "gems": [
+       1101
+      ],
+      "id": "bp:0x0002"
+     },
+     "text": "Its data travels on 1 channel from the OLT."
+    }
+   ],
+   "facts": {
+    "gems": [
+     1101
+    ],
+    "id": "bp:0x0002",
+    "role": "unicast",
+    "why": "It does not reach the port the router is connected to."
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "svc.not_delivered_bp:0x0002",
+   "severity": "warn",
+   "stage": "service",
+   "text": "A service the OLT set up does not reach the router."
+  },
+  {
+   "applied": false,
+   "code": "omci.other_refused",
+   "detail": "No other finding explains them. The message recording has the details.",
+   "evidence": [
+    {
+     "code": "ev.other_refused",
+     "facts": {
+      "class": 11,
+      "kind": "other",
+      "reads": 4,
+      "writes": 4
+     },
+     "text": "Item 11: the module refused 4 reads and 4 set-up requests."
+    },
+    {
+     "code": "ev.other_refused",
+     "facts": {
+      "class": 247,
+      "kind": "other",
+      "reads": 4,
+      "stick_item": true,
+      "writes": 0
+     },
+     "text": "An item this module uses for something else (item 247): the module refused 4 reads."
+    }
+   ],
+   "facts": {
+    "classes": [
+     {
+      "class": 11,
+      "kind": "other",
+      "reads": 4,
+      "writes": 4
+     },
+     {
+      "class": 247,
+      "kind": "other",
+      "reads": 4,
+      "stick_item": true,
+      "writes": 0
+     }
+    ],
+    "harmless": false,
+    "reads": 8,
+    "writes": 4
+   },
+   "fix": {
+    "kind": "none",
+    "label": null,
+    "label_code": "fix.none",
+    "risk": null,
+    "tier": 0,
+    "tier_label": null
+   },
+   "id": "omci.other_refused",
+   "quiet": false,
+   "severity": "info",
+   "stage": "omci",
+   "text": "The module refused 12 other requests of the OLT."
+  }
+ ],
+ "guard": {
+  "blocked": [],
+  "enabled": true
+ },
+ "inputs": {
+  "missing": [],
+  "not_running": []
+ },
+ "olt": {
+  "equipment_id": null,
+  "known": true,
+  "vendor_id": "ZTEG",
+  "vendor_name": "ZTE",
+  "version": null
+ },
+ "recording": {
+  "available": true,
+  "held": 298,
+  "reason": null,
+  "records": 298
+ },
+ "refusals": [
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 9682,
+   "direction": "up",
+   "harmless": false,
+   "instance": 1,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 9380,
+   "direction": "up",
+   "harmless": false,
+   "instance": 1,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 9089,
+   "direction": "up",
+   "harmless": false,
+   "instance": 4,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 9087,
+   "direction": "up",
+   "harmless": false,
+   "instance": 3,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 9083,
+   "direction": "up",
+   "harmless": false,
+   "instance": 2,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 11,
+   "clock_s": 9081,
+   "direction": "up",
+   "harmless": false,
+   "instance": 1,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 18,
+   "class": 247,
+   "clock_s": 9077,
+   "direction": "up",
+   "harmless": false,
+   "instance": 1,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 9,
+   "class": 247,
+   "clock_s": 9055,
+   "direction": "up",
+   "harmless": false,
+   "instance": 0,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 8,
+   "class": 11,
+   "clock_s": 9055,
+   "direction": "up",
+   "harmless": false,
+   "instance": 4,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 8,
+   "class": 11,
+   "clock_s": 9055,
+   "direction": "up",
+   "harmless": false,
+   "instance": 3,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 8,
+   "class": 11,
+   "clock_s": 9055,
+   "direction": "up",
+   "harmless": false,
+   "instance": 2,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  },
+  {
+   "action": 8,
+   "class": 11,
+   "clock_s": 9055,
+   "direction": "up",
+   "harmless": false,
+   "instance": 1,
+   "meaning": "other",
+   "result": 5,
+   "source": "recording",
+   "text": "The module refused this request. The message recording has the details."
+  }
+ ],
+ "stages": [
+  {
+   "code": "light.ok",
+   "facts": {
+    "high_dbm": -8,
+    "los": false,
+    "los_source": "monitor",
+    "low_dbm": -27,
+    "rx_dbm": -18.2,
+    "rx_source": "sfp_i2c"
+   },
+   "id": "light",
+   "state": "ok",
+   "text": "Light from the OLT reaches the module."
+  },
+  {
+   "code": "reg.ok",
+   "facts": {
+    "id_assigned": true,
+    "o5_leaves_10min": 0,
+    "onu_id": 3,
+    "serial_sent": true,
+    "since_s": 1000,
+    "source": "events",
+    "state": 5
+   },
+   "id": "registered",
+   "state": "ok",
+   "text": "The OLT accepted this module."
+  },
+  {
+   "code": "omci.errors",
+   "facts": {
+    "error_classes": [
+     11
+    ],
+    "errors": 12,
+    "harmless_refused": [],
+    "identity_reads": [
+     7
+    ],
+    "identity_refused": [],
+    "messages_down": 400,
+    "mib_uploads": 1,
+    "olt_known": true,
+    "recording": true,
+    "refused_shown": 12,
+    "silence_s": 5,
+    "since_o5_s": 1000,
+    "write_errors": 4
+   },
+   "id": "omci",
+   "state": "warn",
+   "text": "The OLT requested some things this module could not do. The findings below say what to try."
+  },
+  {
+   "code": "svc.not_delivered",
+   "facts": {
+    "delivered": 0,
+    "multicast": 1,
+    "not_delivered": 1,
+    "router_point": {
+     "class": 329,
+     "held": false,
+     "inst": 1,
+     "plan": [
+      {
+       "bridge": 1,
+       "class": 329,
+       "inst": 1,
+       "port": 1,
+       "present": true,
+       "services": 1
+      }
+     ],
+     "source": "plan",
+     "why": "the OLT's services (1) are on bridge 0x0001, whose port 0x0001 is on this point"
+    },
+    "services": [
+     {
+      "delivered": "no",
+      "ds": [
+       {
+        "olt_vid": null,
+        "router_vid": "untagged"
+       }
+      ],
+      "gems": [
+       1101
+      ],
+      "id": "bp:0x0002",
+      "role": "unicast",
+      "us": [
+       {
+        "olt_vid": null,
+        "pcp": null,
+        "router_vid": "untagged"
+       }
+      ],
+      "why": "It does not reach the port the router is connected to."
+     }
+    ],
+    "unclear": 0,
+    "unicast": 1,
+    "vids": []
+   },
+   "id": "service",
+   "state": "err",
+   "text": "The OLT set up its services, but none of them reaches the router. See the findings below."
+  },
+  {
+   "code": "traffic.wait_service",
+   "facts": {},
+   "id": "traffic",
+   "state": "wait",
+   "text": "Traffic can flow once the service is set up."
+  }
+ ],
+ "time_s": 10000,
+ "version": 1
+}

@@ -1,0 +1,8253 @@
+{
+ "schema": "omci-ng/1",
+ "tool": "mib",
+ "version": "omci-utils-ng mib 1",
+ "pid": 5870,
+ "mib": {
+  "version": 1,
+  "complete": true,
+  "built_s": 12455,
+  "mib_sync": 136,
+  "me_count": 175,
+  "tm_option": 2,
+  "recording": {
+   "available": true,
+   "complete": false,
+   "reset_seq": null,
+   "reset_t": null,
+   "first_seq": 6068,
+   "last_seq": 7089
+  },
+  "mes": [
+   {
+    "class": 2,
+    "inst": 0,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "88",
+      "v": 136,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6668,
+      "t": 8856,
+      "type": "Get all alarms",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6374,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6372,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6370,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6368,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6366,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6364,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6362,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6360,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6358,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6356,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6354,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6352,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6350,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6348,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6346,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6344,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6342,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6340,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6338,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6336,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6334,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6332,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     },
+     {
+      "seq": 6329,
+      "t": 8841,
+      "type": "MIB upload next",
+      "from": "olt",
+      "result": null,
+      "mask": null
+     }
+    ],
+    "history_total": 155
+   },
+   {
+    "class": 47,
+    "inst": 1,
+    "origin": "olt",
+    "attrs": {
+     "1": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "0101",
+      "v": 257,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6446,
+      "t": 8841,
+      "type": "Create",
+      "from": "olt",
+      "result": 0,
+      "mask": null
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 47,
+    "inst": 2,
+    "origin": "olt",
+    "attrs": {
+     "1": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6492,
+      "t": 8841,
+      "type": "Create",
+      "from": "olt",
+      "result": 0,
+      "mask": null
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 47,
+    "inst": 65535,
+    "origin": "olt",
+    "attrs": {
+     "1": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "ff",
+      "v": 255,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "06",
+      "v": 6,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6466,
+      "t": 8841,
+      "type": "Create",
+      "from": "olt",
+      "result": 0,
+      "mask": null
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 256,
+    "inst": 0,
+    "origin": "template",
+    "attrs": {
+     "4": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6666,
+      "t": 8841,
+      "type": "Synchronize time",
+      "from": "olt",
+      "result": 0,
+      "mask": null
+     },
+     {
+      "seq": 6664,
+      "t": 8841,
+      "type": "Synchronize time",
+      "from": "olt",
+      "result": 0,
+      "mask": null
+     },
+     {
+      "seq": 6656,
+      "t": 8841,
+      "type": "Get",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     },
+     {
+      "seq": 6654,
+      "t": 8841,
+      "type": "Get",
+      "from": "olt",
+      "result": 0,
+      "mask": 49152
+     },
+     {
+      "seq": 6376,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 1024
+     }
+    ],
+    "history_total": 5
+   },
+   {
+    "class": 262,
+    "inst": 32768,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "0207",
+      "v": 519,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6508,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     },
+     {
+      "seq": 6480,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 32768
+     }
+    ],
+    "history_total": 2
+   },
+   {
+    "class": 262,
+    "inst": 32769,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "00ff",
+      "v": 255,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6526,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 262,
+    "inst": 32770,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "00ff",
+      "v": 255,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6544,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 262,
+    "inst": 32771,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "00ff",
+      "v": 255,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6562,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 262,
+    "inst": 32772,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "00ff",
+      "v": 255,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6580,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 262,
+    "inst": 32773,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "00ff",
+      "v": 255,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6598,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 262,
+    "inst": 32774,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "00ff",
+      "v": 255,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6616,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 262,
+    "inst": 32775,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "00ff",
+      "v": 255,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6634,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 8192
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 268,
+    "inst": 1,
+    "origin": "olt",
+    "attrs": {
+     "1": {
+      "raw": "0fff",
+      "v": 4095,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6456,
+      "t": 8841,
+      "type": "Create",
+      "from": "olt",
+      "result": 0,
+      "mask": null
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 268,
+    "inst": 2,
+    "origin": "olt",
+    "attrs": {
+     "1": {
+      "raw": "0187",
+      "v": 391,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "8000",
+      "v": 32768,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "8000",
+      "v": 32768,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6484,
+      "t": 8841,
+      "type": "Create",
+      "from": "olt",
+      "result": 0,
+      "mask": null
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 128,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "01010000",
+      "v": 16842752,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "ff42",
+      "v": 65346,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "1556155615561556",
+      "v": "?V?V?V?V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 277,
+    "inst": 129,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "01010001",
+      "v": 16842753,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "ff42",
+      "v": 65346,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "1556155615561556",
+      "v": "?V?V?V?V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 277,
+    "inst": 130,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "01010002",
+      "v": 16842754,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "ff42",
+      "v": 65346,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "1556155615561556",
+      "v": "?V?V?V?V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 277,
+    "inst": 131,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "01010003",
+      "v": 16842755,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "ff42",
+      "v": 65346,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "1556155615561556",
+      "v": "?V?V?V?V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 277,
+    "inst": 132,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "01010004",
+      "v": 16842756,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "ff42",
+      "v": 65346,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "1556155615561556",
+      "v": "?V?V?V?V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 277,
+    "inst": 133,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "01010005",
+      "v": 16842757,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "ff42",
+      "v": 65346,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "1556155615561556",
+      "v": "?V?V?V?V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 277,
+    "inst": 134,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "01010006",
+      "v": 16842758,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "ff42",
+      "v": 65346,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "1556155615561556",
+      "v": "?V?V?V?V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 277,
+    "inst": 135,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "1555",
+      "v": 5461,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "01010007",
+      "v": 16842759,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "ff42",
+      "v": 65346,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "1556155615561556",
+      "v": "?V?V?V?V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "03",
+      "v": 3,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 277,
+    "inst": 32768,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80000000",
+      "v": 2147483648,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6510,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32769,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80000001",
+      "v": 2147483649,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6512,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32770,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80000002",
+      "v": 2147483650,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6514,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32771,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80000003",
+      "v": 2147483651,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6516,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32772,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80000004",
+      "v": 2147483652,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6518,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32773,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80000005",
+      "v": 2147483653,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6520,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32774,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80000006",
+      "v": 2147483654,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6522,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32775,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80000007",
+      "v": 2147483655,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6524,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32776,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80010000",
+      "v": 2147549184,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6528,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32777,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80010001",
+      "v": 2147549185,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6530,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32778,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80010002",
+      "v": 2147549186,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6532,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32779,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80010003",
+      "v": 2147549187,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6534,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32780,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80010004",
+      "v": 2147549188,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6536,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32781,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80010005",
+      "v": 2147549189,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6538,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32782,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80010006",
+      "v": 2147549190,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6540,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32783,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80010007",
+      "v": 2147549191,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6542,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32784,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80020000",
+      "v": 2147614720,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6546,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32785,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80020001",
+      "v": 2147614721,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6548,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32786,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80020002",
+      "v": 2147614722,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6550,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32787,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80020003",
+      "v": 2147614723,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6552,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32788,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80020004",
+      "v": 2147614724,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6554,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32789,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80020005",
+      "v": 2147614725,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6556,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32790,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80020006",
+      "v": 2147614726,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6558,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32791,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80020007",
+      "v": 2147614727,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6560,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32792,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80030000",
+      "v": 2147680256,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6564,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32793,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80030001",
+      "v": 2147680257,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6566,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32794,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80030002",
+      "v": 2147680258,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6568,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32795,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80030003",
+      "v": 2147680259,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6570,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32796,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80030004",
+      "v": 2147680260,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6572,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32797,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80030005",
+      "v": 2147680261,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6574,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32798,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80030006",
+      "v": 2147680262,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6576,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32799,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80030007",
+      "v": 2147680263,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6578,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32800,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80040000",
+      "v": 2147745792,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6582,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32801,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80040001",
+      "v": 2147745793,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6584,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32802,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80040002",
+      "v": 2147745794,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6586,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32803,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80040003",
+      "v": 2147745795,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6588,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32804,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80040004",
+      "v": 2147745796,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6590,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32805,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80040005",
+      "v": 2147745797,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6592,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32806,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80040006",
+      "v": 2147745798,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6594,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32807,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80040007",
+      "v": 2147745799,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6596,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32808,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80050000",
+      "v": 2147811328,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6600,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32809,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80050001",
+      "v": 2147811329,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6602,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32810,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80050002",
+      "v": 2147811330,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6604,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32811,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80050003",
+      "v": 2147811331,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6606,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32812,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80050004",
+      "v": 2147811332,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6608,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32813,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80050005",
+      "v": 2147811333,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6610,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32814,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80050006",
+      "v": 2147811334,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6612,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32815,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80050007",
+      "v": 2147811335,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6614,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32816,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80060000",
+      "v": 2147876864,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6618,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32817,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80060001",
+      "v": 2147876865,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6620,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32818,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80060002",
+      "v": 2147876866,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6622,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32819,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80060003",
+      "v": 2147876867,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6624,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32820,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80060004",
+      "v": 2147876868,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6626,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32821,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80060005",
+      "v": 2147876869,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6628,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32822,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80060006",
+      "v": 2147876870,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6630,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32823,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80060007",
+      "v": 2147876871,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6632,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32824,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80070000",
+      "v": 2147942400,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6636,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32825,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80070001",
+      "v": 2147942401,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6638,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32826,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80070002",
+      "v": 2147942402,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6640,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32827,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80070003",
+      "v": 2147942403,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6642,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32828,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80070004",
+      "v": 2147942404,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6644,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32829,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80070005",
+      "v": 2147942405,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6646,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32830,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80070006",
+      "v": 2147942406,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6648,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 277,
+    "inst": 32831,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "3555",
+      "v": 13653,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "ea60",
+      "v": 60000,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "80070007",
+      "v": 2147942407,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "9": {
+      "raw": "0001",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "10": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "11": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "12": {
+      "raw": "ffff",
+      "v": 65535,
+      "class": "diagnostic"
+     },
+     "13": {
+      "raw": "3556355635563556",
+      "v": "5V5V5V5V",
+      "class": "diagnostic"
+     },
+     "14": {
+      "raw": "0000",
+      "v": null,
+      "class": "diagnostic"
+     },
+     "15": {
+      "raw": "0f",
+      "v": 15,
+      "class": "diagnostic"
+     },
+     "16": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6650,
+      "t": 8841,
+      "type": "Set",
+      "from": "olt",
+      "result": 0,
+      "mask": 512
+     }
+    ],
+    "history_total": 1
+   },
+   {
+    "class": 278,
+    "inst": 65280,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "8000",
+      "v": 32768,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65281,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "8001",
+      "v": 32769,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65282,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "8002",
+      "v": 32770,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65283,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "8003",
+      "v": 32771,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65284,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "8004",
+      "v": 32772,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65285,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "8005",
+      "v": 32773,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65286,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "8006",
+      "v": 32774,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65287,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "8007",
+      "v": 32775,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "02",
+      "v": 2,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65346,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "ff43",
+      "v": 65347,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 278,
+    "inst": 65347,
+    "origin": "template",
+    "attrs": {
+     "1": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "0000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "01",
+      "v": 1,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [],
+    "history_total": 0
+   },
+   {
+    "class": 280,
+    "inst": 1,
+    "origin": "olt",
+    "attrs": {
+     "1": {
+      "raw": "07735940",
+      "v": 125000000,
+      "class": "diagnostic"
+     },
+     "2": {
+      "raw": "07735940",
+      "v": 125000000,
+      "class": "diagnostic"
+     },
+     "3": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "4": {
+      "raw": "00000000",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "5": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "6": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "7": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     },
+     "8": {
+      "raw": "00",
+      "v": 0,
+      "class": "diagnostic"
+     }
+    },
+    "history": [
+     {
+      "seq": 6482,
+      "t": 8841,
+      "type": "Create",
+      "from": "olt",
+      "result": 0,
+      "mask": null
+     }
+    ],
+    "history_total": 1
+   }
+  ],
+  "_reduced": "W764: the live unit's mib.json (2026-10-09, r637, O5 on the household OLT) reduced to the classes qos_prov reads (2 256/attr4 262 268 277 278 280 47), diagnostic values only, history trimmed"
+ },
+ "uptime_s": 12468,
+ "updated_s": 12468
+}
