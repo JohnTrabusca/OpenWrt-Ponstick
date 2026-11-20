@@ -119,11 +119,13 @@ function T(o, text) { return gpon.tip(o, text); }
  * uci: where the option lives when it is not gpon.onu. Buttons and notes (names starting with "_") have a row only when Simple
  * shows them; the others are hidden in Simple mode. */
 const ONU_MODE = {
+	"pon_mode": { "simple": "basic", "def": [ null, "xgspon" ] },
 	"nSerial": { "simple": "basic" },
 	"omci_loid": { "simple": "basic" },
 	"omci_lpwd": { "simple": "basic" },
 	"ploam_password_fmt": { "simple": "basic" },
 	"ploam_password": { "simple": "basic" },
+	"_laser_tx": { "simple": "basic" },
 	"_persona_now": { "simple": "ident" },
 	"persona": { "simple": "ident" },
 	"vendor_id": { "simple": "ident" },
@@ -132,6 +134,7 @@ const ONU_MODE = {
 	"omcid_version": { "simple": "ident" },
 	"omcid_version2": { "simple": "ident" },
 	"uni_type": { "simple": "ident" },
+	"mib_file": { "simple": "ident" },
 	"uvlan": {},
 	"_uvlan_status": {},
 	"tvlan": {},
@@ -255,7 +258,9 @@ return view.extend({
 			L.resolveDefault(gpon.callOmcidState(), null),              /* W1227: the PLOAM state (the route strip's Authentication) */
 			L.resolveDefault(gpon.callAgentPage(), null),               /* W1206: an imported profile on trial (the journal's open one) */
 			sfpJson.then(function(j) { return (j && j.sfp_i2c && Array.isArray(j.sfp_i2c.eeprom_addr)) ? null : gpon.stickId(); }),
-			gpon.board()
+			gpon.board(),
+			L.resolveDefault(gpon.callStatus(), {}),
+			L.resolveDefault(gpon.callMibTemplates(), {})
 		]);
 	},
 
@@ -429,6 +434,22 @@ return view.extend({
 		}
 
 		/* ---------------------------------------------------------------- authentication */
+		const liveStatus = data[12] || {};
+		const mibTplData = data[13] || {};
+		const isPrx300 = (liveStatus.platform === 'prx300');
+
+		if (isPrx300) {
+			const curMode = liveStatus.pon_mode ? String(liveStatus.pon_mode).toUpperCase() : _('unknown');
+			o = s.taboption('basic', form.ListValue, 'pon_mode', _('PON Mode'),
+				_('Optical PON standard used by the PRX300 PON IP. Active now: %s.').format(curMode));
+			o.value('xgspon', _('XGS-PON (10G / 10G)'));
+			o.value('xgpon', _('XG-PON (10G / 2.5G)'));
+			o.value('gpon', _('GPON (2.5G / 1.25G)'));
+			o.default = 'xgspon';
+			o.rmempty = false;
+			T(o, _('Selects the optical PON standard and firmware loaded into the PRX300 PON IP (XGS-PON, XG-PON or GPON).\nSave & Apply reloads omcid and resets the PON IP into the selected mode.'));
+		}
+
 		o = s.taboption('basic', form.Value, 'nSerial', _('GPON SN'), _('The serial number this ONU presents to the OLT.'));
 		o.placeholder = effSerial || 'HWTC1234ABCD';
 		o.validate = gpon.vKey('gpon.onu.nSerial');
@@ -517,6 +538,34 @@ return view.extend({
 			gpon.applyText(caps, 'gpon.onu.ploam_password') + '\n' +
 			/* #526 IO7 (#597): the conventions for "no password" */
 			_('No password from the operator: leave the field empty, and the ONU sends 10 bytes of 0x00. Some OLTs expect ten "0" characters instead (0x30, this module\'s factory value) or ten spaces (0x20): if registration fails with an empty password, try those.'));
+
+		if (isPrx300 && liveStatus.tx_disable != null) {
+			o = s.taboption('basic', form.DummyValue, '_laser_tx', _('Optical Transmitter'),
+				_('Controls the PRX126 laser driver TX_DISABLE pin (GPIO 24) immediately without rebooting.'));
+			o.renderWidget = function(section_id) {
+				let disabled = (liveStatus.tx_disable === 1);
+				const stEl = E('span', { 'style': 'margin-right:.8em; font-weight:600' }, '');
+				const btn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-action' }, '');
+				const sync = function() {
+					stEl.textContent = disabled ? _('Disabled (TX_DISABLE high)') : _('Enabled (emitting)');
+					stEl.style.color = disabled ? 'var(--error-color-high,#c62828)' : 'var(--success-color-high,#2e7d32)';
+					btn.textContent = disabled ? _('Enable Laser TX') : _('Disable Laser TX');
+				};
+				btn.addEventListener('click', function() {
+					btn.disabled = true;
+					const next = !disabled;
+					gpon.callTxDisableSet(next).then(function(res) {
+						if (res && res.ok)
+							disabled = next;
+						sync();
+					}).finally(function() {
+						btn.disabled = false;
+					});
+				});
+				sync();
+				return E('div', { 'id': this.cbid(section_id), 'style': 'display:flex; align-items:center; flex-wrap:wrap; gap:.4em' }, [ stEl, btn ]);
+			};
+		}
 
 		/* ---------------------------------------------------------------- What the OLT sees (W1206 §1; W1189 §1.5 / §1.8)
 		 * ONE home per value the OLT reads. The summary card says what the module answers as and why; the model picker writes
@@ -905,6 +954,27 @@ return view.extend({
 			/* TASKS #696 (W1089): the router point follows the OLT's plan — the type is what the OLT sees, not where services go */
 			_('It changes only what the OLT sees: the module delivers the OLT\'s services to the router on either type.') + '\n' +
 			gpon.applyText(caps, 'gpon.onu.uni_type'));
+
+		/* Direct MIB template selector (both Simple and Expert modes) */
+		{
+			const tpls = Array.isArray(mibTplData.templates) ? mibTplData.templates : [];
+			const inUse = (mibTplData.in_use && mibTplData.in_use.template) ? mibTplData.in_use.template : null;
+			o = s.taboption('ident', form.ListValue, 'mib_file', _('MIB Template'),
+				inUse ? _('Active template now: %s.').format(inUse) : _('Select the OMCI MIB template loaded by omcid from /etc/mibs/.'));
+			o.value('', _('Automatic (follow UNI Type)'));
+			tpls.forEach(function(t) {
+				if (!t || !t.file) return;
+				const parts = [];
+				if (t.pptp_uni) parts.push(_('%d PPTP UNI').format(t.pptp_uni));
+				if (t.veip) parts.push(_('%d VEIP').format(t.veip));
+				if (t.pots) parts.push(_('%d POTS').format(t.pots));
+				if (t.tconts) parts.push(_('%d T-CONT').format(t.tconts));
+				const lbl = parts.length ? ('%s (%s)').format(t.file, parts.join(', ')) : t.file;
+				o.value(t.file, lbl);
+			});
+			o.rmempty = true;
+			T(o, _('Chooses which OMCI MIB template file in /etc/mibs/ omcid loads on startup.\nSave & Apply reloads omcid with the selected template. Leave on Automatic to select by UNI Type (PPTP / VEIP).'));
+		}
 
 		/* form.js renders only a STRING description, so a line with a link is added after the option renders */
 		const below = function(o, make) {

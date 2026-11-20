@@ -693,10 +693,12 @@ return view.extend({
 	paintOptKv: function() {
 		const o = (this.events && this.events.ngd_events && this.events.ngd_events.optic) || {};
 		const age = o.laser_age_s;
+		const pm = (this.info && this.info.pon_mode) || null;
+		const isXpon = (pm === 'xgspon' || pm === 'xgpon');
 		dom.content(this.optKv, ppg.kv([
-			[ _('Wavelengths'), _('1490 nm down · 1310 nm up') ],
-			[ _('Receiver window (class B+)'), '−28 … −8 dBm' ],
-			[ _('Transmitter window (class B+)'), '+0.5 … +5 dBm' ],
+			[ _('Wavelengths'), isXpon ? _('1577 nm down · 1270 nm up') : _('1490 nm down · 1310 nm up') ],
+			[ isXpon ? _('Receiver window (N1/N2)') : _('Receiver window (class B+)'), '−28 … −8 dBm' ],
+			[ isXpon ? _('Transmitter window (N1/N2)') : _('Transmitter window (class B+)'), isXpon ? '+2 … +7 dBm' : '+0.5 … +5 dBm' ],
 			/* #531 (W629): read from the optics driver when omci_ngd subscribes (state, mode, laser age, the pin wiring), then kept
 			   up to date by its events; the two pin LEVELS have no driver call, so they are known only once an event reports them */
 			[ _('Optics state'), o.state_name || null, _('The optics driver\'s state machine; "run" = the laser is calibrated and in service.') ],
@@ -1246,11 +1248,13 @@ return view.extend({
 
 	/* ---------------------------------------------------------------- Identity (GPON → Module Info, retired) */
 	secIdentity: function(info, st) {
+		this.info = info;
 		return ppg.section({ id: 'identity', icon: 'key', title: _('Identity', 'stick identity'),
 			lead: _('Who this module says it is. The values come from this unit\'s U-Boot environment.'),
 			body: [
 				E('div', { 'class': 'ppg-grid' }, [
 					ppg.box(_('Module Identity'), [ ppg.kv([
+						[ _('PON Mode'), info.pon_mode ? String(info.pon_mode).toUpperCase() : null, _('Active optical PON standard running on the PRX300 PON IP.') ],
 						[ _('GPON SN'), info.gpon_sn, _('The serial number stored in this module\'s U-Boot environment (what the OLT receives).') ],
 						[ _('LOID'), info.loid, _('The LOID omcid sends: the one saved on the ONU Configuration page, else the one in the U-Boot environment.') ],
 						[ _('LOID Password'), gpon.secret(info.loid_pwd), null ],

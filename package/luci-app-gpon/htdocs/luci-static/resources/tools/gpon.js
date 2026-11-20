@@ -46,6 +46,7 @@ const callLoggerStatus = rpc.declare({ object: 'luci.gpon', method: 'logger_stat
  * templates the Expert-mode selector offers (W1010) */
 const callServices = rpc.declare({ object: 'luci.gpon', method: 'services' });
 const callMibTemplates = rpc.declare({ object: 'luci.gpon', method: 'mib_templates' });
+const callTxDisableSet = rpc.declare({ object: 'luci.gpon', method: 'tx_disable_set', params: [ 'disable' ] });
 const callLoggerControl = rpc.declare({ object: 'luci.gpon', method: 'logger_control', params: [ 'action' ] });
 const callLoggerPack = rpc.declare({ object: 'luci.gpon', method: 'logger_pack' });
 const callApplyCaps = rpc.declare({ object: 'luci.gpon', method: 'apply_caps' });
@@ -3151,6 +3152,7 @@ return baseclass.extend({
 	trialBar: trialBar,
 	callAgentConfirm: callAgentConfirm,
 	callAgentRevert: callAgentRevert,
+	callTxDisableSet: callTxDisableSet,
 	announce: announce,
 	undoLine: undoLine,
 	latest: latest,

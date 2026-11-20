@@ -619,6 +619,27 @@ function ploam_state(lv) {
 	return (lv && lv.p) ? lv.p.ploam_state : num(/curr_state=([0-9]+)/, exec_argv(ONU, [ 'ploamsg' ], { secs: 5 }).out);
 }
 
+function prx300_pon_status() {
+	const st = readfile('/sys/kernel/debug/pon_mbox/status');
+	if (st == null)
+		return { is_prx300: false, pon_mode: null, tx_disable: null };
+	const m = first(/mode:[ \t]+[0-9]+[ \t]+\(([a-z0-9]+)\)/, st);
+	const td = readfile('/sys/kernel/debug/pon_mbox/tx_disable');
+	const tdv = (td != null) ? num(/(-?[0-9]+)/, td) : null;
+	return { is_prx300: true, pon_mode: m, tx_disable: tdv };
+}
+
+function tx_disable_set(dis) {
+	const p = '/sys/kernel/debug/pon_mbox/tx_disable';
+	const f = open(p, 'w');
+	if (!f)
+		return { ok: false, error: 'tx_disable control not available' };
+	const n = f.write(dis ? '1\n' : '0\n');
+	f.close();
+	status_cache = null;
+	return { ok: n > 0, tx_disable: dis ? 1 : 0 };
+}
+
 function status() {
 	const now = mono();
 	if (status_cache && now - status_ts < 3)
@@ -630,6 +651,7 @@ function status() {
 	const lan = lv.l ? '' : exec_argv(ONU, [ 'lanpsg', '0' ], { secs: 5 }).out;
 	const si = static_info();
 	const sl = slot_names();
+	const prx = prx300_pon_status();
 
 	status_cache = {
 		ploam_state: ps,
@@ -642,7 +664,10 @@ function status() {
 		duplex: lv.l ? lv.l.duplex : num(/phy_duplex=([0-9]+)/, lan),
 		reboot_nono5: tmpnum('/tmp/reboottrynum'),
 		active_bank: sl.flash ? sl.current : 'ram',
-		iop_version: si.iop_version
+		iop_version: si.iop_version,
+		platform: prx.is_prx300 ? 'prx300' : 'falcon',
+		pon_mode: prx.pon_mode,
+		tx_disable: prx.tx_disable
 	};
 	if (status_cache.rx_power) status_cache.rx_power = trim(status_cache.rx_power);
 	if (status_cache.tx_power) status_cache.tx_power = trim(status_cache.tx_power);
@@ -1101,6 +1126,7 @@ function info() {
 		if (lsrc[i] == 'env' || lsrc[i] == 'refused') return envv ?? null;
 		return set ? u : (envv ?? null);
 	};
+	const prx = prx300_pon_status();
 	const r = {
 		gpon_sn: env.nSerial ?? env.Serial_num ?? null,
 		loid: cred(0, 'omci_loid', env.omci_loid),
@@ -1110,6 +1136,9 @@ function info() {
 		firmware: si.firmware,
 		iop_version: si.iop_version,
 		active_bank: sl.flash ? sl.current : 'ram',
+		platform: prx.is_prx300 ? 'prx300' : 'falcon',
+		pon_mode: prx.pon_mode,
+		tx_disable: prx.tx_disable,
 		olt_code: olt || null,
 		olt_vendor: olt ? olt_maker(olt).id : null,
 		olt_vendor_name: olt ? olt_maker(olt).name : null,          // E4: the maker's name and the one it also goes by (KB)
@@ -2614,7 +2643,7 @@ function mib_tpl_parse(file, text) {
 	let recs = 0, other = 0;
 	for (let line in split(text, '\n')) {
 		line = trim(line);
-		if (line == '' || substr(line, 0, 1) == '#')
+		if (line == '' || substr(line, 0, 1) == '#' || substr(line, 0, 1) == ';')
 			continue;
 		let f = split(line, /[ \t]+/);
 		// a first token starting with '*' (created inactive) or '?' (active, never uploaded to the OLT) is a prefix the loader
@@ -3150,6 +3179,12 @@ const methods = {
 	ui_mode_set: {
 		args: { expert: false },
 		call: function(req) { const a = req.args ?? {}; return ui_mode_set(a.expert); }
+	},
+
+	// PRX300 laser TX enable/disable via GPIO24 debugfs: write ACL = tx_disable_set
+	tx_disable_set: {
+		args: { disable: false },
+		call: function(req) { const a = req.args ?? {}; return tx_disable_set(a.disable === true || a.disable === 1); }
 	},
 
 	// the QoS panel's hardware column (QOS-HW-BEGIN block): read ACL = qos_hw_get

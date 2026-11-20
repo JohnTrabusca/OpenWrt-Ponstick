@@ -285,9 +285,11 @@ const card = {
 			this.mk.style.left = this.pos(isFinite(d) ? d : RX_LO);
 			this.mk.style.setProperty('--ppo-c', col[rl] || t.fg);
 		}
+		const S = this.status;
+		const isXpon = !!(S && (S.pon_mode === 'xgspon' || S.pon_mode === 'xgpon'));
 		const on = v['optic.tx_on'] !== null ? v['optic.tx_on'] === 1 : (typeof st === 'number' ? st >= 2 && st <= 6 : null);
 		put(R.laser, on === false ? null : H('optic.tx_nw'), on === false ? _('Off') : ppm.format('optic.tx_nw', v['optic.tx_nw']),
-			on === false ? _('waits for the operator') : _('1310 nm, upstream'));
+			on === false ? _('waits for the operator') : (isXpon ? _('1270 nm, upstream') : _('1310 nm, upstream')));
 		put(R.temp, worst([ H('optic.laser_c100'), H('soc.die_c100') ]),
 			ppm.format('optic.laser_c100', v['optic.laser_c100']) + ' / ' + ppm.format('soc.die_c100', v['soc.die_c100']), _('laser / chip'));
 		const lk = v['uni.link'];
@@ -299,9 +301,9 @@ const card = {
 			_('not measured yet'));
 		this.stick.update(v);
 		/* the details line: what the old table showed besides the six values */
-		const S = this.status;
 		while (this.det.firstChild) this.det.removeChild(this.det.firstChild);
 		if (S) {
+			if (S.pon_mode) this.det.appendChild(E('span', {}, [ _('PON Mode') + ': ' + String(S.pon_mode).toUpperCase() ]));
 			this.det.appendChild(E('span', {}, [ _('Automatic Reboots') + ': ' + gpon.rebootText(S) ]));
 			if (S.active_bank) this.det.appendChild(E('span', {}, [ _('Active Partition') + ': ' + S.active_bank ]));
 			if (S.iop_version) this.det.appendChild(E('span', {}, [ _('IOP Version') + ': ' + S.iop_version ]));

@@ -18774,3 +18774,66 @@ msgstr "▼ 标记模块自身的门限，▲ 标记路由器的门限。"
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1037
 msgid "On Alcatel and Nokia modules with a physical EEPROM chip, SFP A0h parameters are read directly from the hardware chip and cannot be modified by software."
 msgstr "在带有实体 EEPROM 芯片的 Alcatel 与 Nokia 模块上，SFP A0h 参数直接由硬件芯片读取，无法通过软件修改。"
+
+msgid "PON Mode"
+msgstr "PON 模式"
+
+msgid "Optical PON standard used by the PRX300 PON IP. Active now: %s."
+msgstr "PRX300 PON IP 使用的光纤制式。当前生效：%s。"
+
+msgid "XGS-PON (10G / 10G)"
+msgstr "XGS-PON（下行 10G / 上行 10G）"
+
+msgid "XG-PON (10G / 2.5G)"
+msgstr "XG-PON（下行 10G / 上行 2.5G）"
+
+msgid "GPON (2.5G / 1.25G)"
+msgstr "GPON（下行 2.5G / 上行 1.25G）"
+
+msgid "Selects the optical PON standard and firmware loaded into the PRX300 PON IP (XGS-PON, XG-PON or GPON).\nSave & Apply reloads omcid and resets the PON IP into the selected mode."
+msgstr "选择 PRX300 PON IP 加载的光纤制式与固件（XGS-PON、XG-PON 或 GPON）。\n保存并应用将重载 omcid 并复位 PON IP 切换至所选模式。"
+
+msgid "Optical Transmitter"
+msgstr "光模块发射器"
+
+msgid "Controls the PRX126 laser driver TX_DISABLE pin (GPIO 24) immediately without rebooting."
+msgstr "直接控制 PRX126 激光驱动器 TX_DISABLE 引脚（GPIO 24），立即生效无需重启。"
+
+msgid "Disabled (TX_DISABLE high)"
+msgstr "已关闭发光（TX_DISABLE 高电平）"
+
+msgid "Enabled (emitting)"
+msgstr "已开启发光（正常发射）"
+
+msgid "Enable Laser TX"
+msgstr "开启发光"
+
+msgid "Disable Laser TX"
+msgstr "关闭发光"
+
+msgid "Active template now: %s."
+msgstr "当前生效模板：%s。"
+
+msgid "Select the OMCI MIB template loaded by omcid from /etc/mibs/."
+msgstr "选择 omcid 从 /etc/mibs/ 加载的 OMCI MIB 模板。"
+
+msgid "Automatic (follow UNI Type)"
+msgstr "自动（跟随 UNI 类型）"
+
+msgid "Chooses which OMCI MIB template file in /etc/mibs/ omcid loads on startup.\nSave & Apply reloads omcid with the selected template. Leave on Automatic to select by UNI Type (PPTP / VEIP)."
+msgstr "选择 omcid 启动时从 /etc/mibs/ 加载的 OMCI MIB 模板文件。\n保存并应用将重载 omcid 并应用新模板；留空/自动则按 UNI 类型（PPTP / VEIP）自动匹配。"
+
+msgid "1270 nm, upstream"
+msgstr "1270 nm，上行"
+
+msgid "1577 nm down · 1270 nm up"
+msgstr "下行 1577 nm · 上行 1270 nm"
+
+msgid "Receiver window (N1/N2)"
+msgstr "接收灵敏度窗口（N1/N2）"
+
+msgid "Transmitter window (N1/N2)"
+msgstr "发射光功率窗口（N1/N2）"
+
+msgid "Active optical PON standard running on the PRX300 PON IP."
+msgstr "PRX300 PON IP 当前运行的光纤制式。"
