@@ -1,0 +1,114 @@
+From: Wacke <wackejohn@gmail.com>
+Subject: [PATCH] lantiq: prx300: honor rootfsname= UBI volume and filter PRX300 U-Boot cmdline
+
+MaxLinear PRX126 U-Boot boots dual-bank UBI firmware by passing:
+  ubi.mtd=system_sw,2048 rootfsname=rootfsA rootfstype=squashfs ...
+along with duplicate/legacy args (earlycon=lantiq,0x16380000, console=, ip=...)
+that duplicate bootconsole output or conflict with eth0_0 naming.
+
+1. In arch/mips/lantiq/grx500/prom.c, filter earlycon=, console=, and ip=
+   tokens from U-Boot arcs_cmdline so CONFIG_MIPS_CMDLINE_DTB_EXTEND can safely
+   inherit ubi.mtd=, rootfsname=, and mem= without duplicating console output.
+2. In drivers/mtd/ubi/block.c, parse rootfsname=<vol> and use it in both
+   ubiblock_create_auto_rootfs() and ubiblock_create() (ROOT_DEV), allowing
+   direct SquashFS root mount from either rootfsA or rootfsB.
+3. In arch/mips/include/asm/mach-lantiq/grx500/spaces.h, fix KSEGX(a) so
+   addresses below KSEG0 (0x00000000..0x5fffffff, including NULL) return
+   KUSEG instead of KSEG0; otherwise arch_execmem_free(NULL) in do_free_init()
+   misidentifies NULL as a KSEG0 physical allocation and calls free_phys(NULL).
+---
+--- a/arch/mips/include/asm/mach-lantiq/grx500/spaces.h
++++ b/arch/mips/include/asm/mach-lantiq/grx500/spaces.h
+@@ -53,8 +53,9 @@
+ #define CKSEG3			0xe0000000
+ 
+ /* 0x60000000 - 0x9fffffff is one (cached) segment */
+-#define KSEGX(a)		(((_ACAST32_(a)) < 0xa0000000) ?	\
+-				 KSEG0 : ((_ACAST32_(a)) & 0xe0000000))
++#define KSEGX(a)		(((unsigned long)(a) < KSEG0) ? KUSEG :	\
++				 (((unsigned long)(a) < KSEG1) ? KSEG0 : \
++				  ((unsigned long)(a) & 0xe0000000)))
+ 
+ #define CPHYSADDR(a)		((_ACAST32_(a)) - PAGE_OFFSET + PHYS_OFFSET)
+ #define RPHYSADDR(a)		((_ACAST32_(a)) & 0x1fffffff)
+--- a/arch/mips/lantiq/grx500/prom.c
++++ b/arch/mips/lantiq/grx500/prom.c
+@@ -87,9 +87,32 @@
+ 	for (i = 0; i < argc; i++) {
+ 		char *p = (char *)KSEG1ADDR(argv[i]);
+ 
+-		if (argv[i] && *p) {
+-			strlcat(arcs_cmdline, p, sizeof(arcs_cmdline));
+-			strlcat(arcs_cmdline, " ", sizeof(arcs_cmdline));
++		if (!argv[i] || !*p)
++			continue;
++
++		while (*p) {
++			char *end;
++			size_t len;
++
++			while (*p == ' ')
++				p++;
++			if (!*p)
++				break;
++			end = strchr(p, ' ');
++			len = end ? (size_t)(end - p) : strlen(p);
++
++			if (!((len >= 9 && !strncmp(p, "earlycon=", 9)) ||
++			      (len >= 8 && !strncmp(p, "console=", 8)) ||
++			      (len >= 3 && !strncmp(p, "ip=", 3)))) {
++				size_t cur = strlen(arcs_cmdline);
++
++				if (cur + len + 2 < sizeof(arcs_cmdline)) {
++					memcpy(arcs_cmdline + cur, p, len);
++					arcs_cmdline[cur + len] = ' ';
++					arcs_cmdline[cur + len + 1] = '\0';
++				}
++			}
++			p += len;
+ 		}
+ 	}
+ }
+--- a/drivers/mtd/ubi/block.c
++++ b/drivers/mtd/ubi/block.c
+@@ -92,6 +92,14 @@
+ /* Protects ubiblock_devices and ubiblock_minor_idr */
+ static DEFINE_MUTEX(devices_mutex);
+ static int ubiblock_major;
++static char ubiblock_rootfsname[64];
++
++static int __init ubiblock_set_rootfsname(char *str)
++{
++	strscpy(ubiblock_rootfsname, str, sizeof(ubiblock_rootfsname));
++	return 1;
++}
++__setup("rootfsname=", ubiblock_set_rootfsname);
+ 
+ static int __init ubiblock_set_param(const char *val,
+ 				     const struct kernel_param *kp)
+@@ -433,7 +441,8 @@
+ 		 dev->ubi_num, dev->vol_id, vi->name);
+ 	mutex_unlock(&devices_mutex);
+ 
+-	if (!strcmp(vi->name, "rootfs") &&
++	if (((ubiblock_rootfsname[0] && !strcmp(vi->name, ubiblock_rootfsname)) ||
++	     (!ubiblock_rootfsname[0] && !strcmp(vi->name, "rootfs"))) &&
+ 	    IS_ENABLED(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
+ 	    ROOT_DEV == 0) {
+ 		pr_notice("ubiblock: device ubiblock%d_%d (%s) set to be root filesystem\n",
+@@ -602,9 +611,13 @@
+ 	int ret, is_ubifs;
+ 	struct ubi_volume_desc *desc;
+ 
+-	if (strcmp(vi->name, "rootfs") &&
+-	    strcmp(vi->name, "fit"))
++	if (ubiblock_rootfsname[0]) {
++		if (strcmp(vi->name, ubiblock_rootfsname))
++			return;
++	} else if (strcmp(vi->name, "rootfs") &&
++		   strcmp(vi->name, "fit")) {
+ 		return;
++	}
+ 
+ 	desc = ubi_open_volume(vi->ubi_num, vi->vol_id, UBI_READONLY);
+ 	if (IS_ERR(desc))

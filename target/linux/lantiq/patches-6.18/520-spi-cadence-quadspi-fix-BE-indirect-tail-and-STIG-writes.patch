@@ -1,31 +1,50 @@
 From: Wacke <wackejohn@gmail.com>
-Subject: [PATCH] spi: cadence-quadspi: fix big-endian indirect FIFO word order and use STIG for short writes
+Subject: [PATCH] spi: cadence-quadspi: match PRX300 vendor indirect read/write and STIG sequence
 
-On big-endian MIPS (PRX300, !CONFIG_SWAP_IO_SPACE), ioread32_rep() /
-iowrite32_rep() invoke __mem_ioswabl() which calls cpu_to_le32() and swaps
-every 32-bit word, whereas the PRX300 Cadence QSPI AHB indirect FIFO
-already presents words in big-endian byte order (so ioread32()/iowrite32()
-preserve byte order, while ioread32_rep() turned "UBI#" into "#IBU").
-
-Also route short writes (<= CQSPI_STIG_DATA_LEN_MAX) such as SPI-NAND SET
-FEATURE (0x1f) through STIG mode (cqspi_command_write) just like short
-reads, preventing indirect AHB writes from corrupting W25N01GV REG_CFG
-(0xb0 OTP-E) and REG_BLOCK_LOCK (0xa0).
+Match the vendor PRX300 Cadence QSPI driver (spi-cadence-qspi-apb.c):
+1. On big-endian MIPS (PRX300, !CONFIG_SWAP_IO_SPACE), use ioread32() /
+   iowrite32() for indirect AHB FIFO accesses so 32-bit words are not
+   byte-swapped by ioread32_rep()/iowrite32_rep().
+2. Program CQSPI_REG_INDTRIG_ADDRRANGE=0xa, CQSPI_REG_INDIRECT*WATERMARK=0,
+   CQSPI_REG_SRAMPARTITION (1 for write, fifo_depth-2 for read), WEL_DIS
+   (BIT(8) of CQSPI_REG_WR_INSTR), and CQSPI_REG_SIZE page_size=0x800 /
+   block_size=0x11.
+3. Disable local IRQs across INDIRECTWR_START and the AHB page burst so no
+   interrupt or tasklet pre-empts the write and causes a QSPI TX SRAM
+   underrun stall.
+4. Route short writes (<= CQSPI_STIG_DATA_LEN_MAX) through STIG mode
+   (cqspi_command_write) just like short reads.
 ---
 --- a/drivers/spi/spi-cadence-quadspi.c
 +++ b/drivers/spi/spi-cadence-quadspi.c
-@@ -809,8 +809,18 @@
+@@ -745,6 +745,12 @@
+ 	if (!refcount_read(&cqspi->refcount))
+ 		return -ENODEV;
+ 
++	writel(cqspi->fifo_depth * cqspi->fifo_width / 2,
++	       reg_base + CQSPI_REG_INDIRECTRDWATERMARK);
++	writel(0xa, reg_base + CQSPI_REG_INDTRIG_ADDRRANGE);
++	if (cqspi->fifo_depth > 2)
++		writel(cqspi->fifo_depth - 2, reg_base + CQSPI_REG_SRAMPARTITION);
++
+ 	writel(from_addr, reg_base + CQSPI_REG_INDIRECTRDSTARTADDR);
+ 	writel(remaining, reg_base + CQSPI_REG_INDIRECTRDBYTES);
+ 
+@@ -809,8 +814,21 @@
  			bytes_to_read = round_down(bytes_to_read, 4);
  			/* Read 4 byte word chunks then single bytes */
  			if (bytes_to_read) {
 +#ifdef CONFIG_CPU_BIG_ENDIAN
++				unsigned long flags;
 +				size_t i;
 +
++				local_irq_save(flags);
 +				for (i = 0; i < bytes_to_read / 4; i++) {
 +					u32 w = ioread32(ahb_base);
 +
 +					memcpy(rxbuf + i * 4, &w, 4);
 +				}
++				local_irq_restore(flags);
 +#else
  				ioread32_rep(ahb_base, rxbuf,
  					     (bytes_to_read / 4));
@@ -33,8 +52,86 @@ reads, preventing indirect AHB writes from corrupting W25N01GV REG_CFG
  			} else if (!word_remain && mod_bytes) {
  				unsigned int temp = ioread32(ahb_base);
  
-@@ -1132,7 +1142,18 @@
+@@ -1043,6 +1061,7 @@
+ 
+ 	/* Set opcode. */
+ 	reg = opcode << CQSPI_REG_WR_INSTR_OPCODE_LSB;
++	reg |= BIT(8); /* WEL_DIS: spi-nand/spi-nor already sends WREN */
+ 	reg |= CQSPI_OP_WIDTH(op->data) << CQSPI_REG_WR_INSTR_TYPE_DATA_LSB;
+ 	reg |= CQSPI_OP_WIDTH(op->addr) << CQSPI_REG_WR_INSTR_TYPE_ADDR_LSB;
+ 	writel(reg, reg_base + CQSPI_REG_WR_INSTR);
+@@ -1075,6 +1094,10 @@
+ 	reg = readl(reg_base + CQSPI_REG_SIZE);
+ 	reg &= ~CQSPI_REG_SIZE_ADDRESS_MASK;
+ 	reg |= (op->addr.nbytes - 1);
++	reg &= ~(CQSPI_REG_SIZE_PAGE_MASK << CQSPI_REG_SIZE_PAGE_LSB);
++	reg &= ~(CQSPI_REG_SIZE_BLOCK_MASK << CQSPI_REG_SIZE_BLOCK_LSB);
++	reg |= (0x800 << CQSPI_REG_SIZE_PAGE_LSB);
++	reg |= (0x11 << CQSPI_REG_SIZE_BLOCK_LSB);
+ 	writel(reg, reg_base + CQSPI_REG_SIZE);
+ 	readl(reg_base + CQSPI_REG_SIZE); /* Flush posted write. */
+ 	return 0;
+@@ -1089,11 +1112,16 @@
+ 	void __iomem *reg_base = cqspi->iobase;
+ 	unsigned int remaining = n_tx;
+ 	unsigned int write_bytes;
++	unsigned long flags;
+ 	int ret;
+ 
+ 	if (!refcount_read(&cqspi->refcount))
+ 		return -ENODEV;
+ 
++	writel(0xa, reg_base + CQSPI_REG_INDTRIG_ADDRRANGE);
++	writel(0, reg_base + CQSPI_REG_INDIRECTWRWATERMARK);
++	writel(1, reg_base + CQSPI_REG_SRAMPARTITION);
++
+ 	writel(to_addr, reg_base + CQSPI_REG_INDIRECTWRSTARTADDR);
+ 	writel(remaining, reg_base + CQSPI_REG_INDIRECTWRBYTES);
+ 
+@@ -1101,28 +1129,9 @@
+ 	writel(CQSPI_IRQ_STATUS_MASK, reg_base + CQSPI_REG_IRQSTATUS);
+ 
+ 	writel(CQSPI_IRQ_MASK_WR, reg_base + CQSPI_REG_IRQMASK);
++	wmb();
+ 
+ 	reinit_completion(&cqspi->transfer_complete);
+-	writel(CQSPI_REG_INDIRECTWR_START_MASK,
+-	       reg_base + CQSPI_REG_INDIRECTWR);
+-	readl(reg_base + CQSPI_REG_INDIRECTWR); /* Flush posted write. */
+-
+-	/*
+-	 * As per 66AK2G02 TRM SPRUHY8F section 11.15.5.3 Indirect Access
+-	 * Controller programming sequence, couple of cycles of
+-	 * QSPI_REF_CLK delay is required for the above bit to
+-	 * be internally synchronized by the QSPI module. Provide 5
+-	 * cycles of delay.
+-	 */
+-	if (cqspi->wr_delay)
+-		ndelay(cqspi->wr_delay);
+-
+-	/*
+-	 * If a hazard exists between the APB and AHB interfaces, perform a
+-	 * dummy readback from the controller to ensure synchronization.
+-	 */
+-	if (cqspi->apb_ahb_hazard)
+-		readl(reg_base + CQSPI_REG_INDIRECTWR);
+ 
+ 	while (remaining > 0) {
+ 		size_t write_words, mod_bytes;
+@@ -1130,9 +1139,30 @@
+ 		write_bytes = remaining;
+ 		write_words = write_bytes / 4;
  		mod_bytes = write_bytes % 4;
++
++		/*
++		 * Disable local IRQs across INDIRECTWR_START and the AHB page
++		 * burst so no interrupt/tasklet pre-empts the write and causes
++		 * a QSPI TX SRAM underrun stall (matches vendor PRX300 driver).
++		 */
++		local_irq_save(flags);
++		writel(CQSPI_REG_INDIRECTWR_START_MASK,
++		       reg_base + CQSPI_REG_INDIRECTWR);
++
  		/* Write 4 bytes at a time then single bytes. */
  		if (write_words) {
 +#ifdef CONFIG_CPU_BIG_ENDIAN
@@ -52,7 +149,15 @@ reads, preventing indirect AHB writes from corrupting W25N01GV REG_CFG
  			txbuf += (write_words * 4);
  		}
  		if (mod_bytes) {
-@@ -1474,7 +1495,9 @@
+@@ -1142,6 +1172,7 @@
+ 			iowrite32(temp, cqspi->ahb_base);
+ 			txbuf += mod_bytes;
+ 		}
++		local_irq_restore(flags);
+ 
+ 		if (!wait_for_completion_timeout(&cqspi->transfer_complete,
+ 						 msecs_to_jiffies(CQSPI_TIMEOUT_MS))) {
+@@ -1474,7 +1505,9 @@
  		return cqspi_read(f_pdata, op);
  	}
  

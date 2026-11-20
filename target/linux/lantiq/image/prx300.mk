@@ -4,9 +4,9 @@ KERNEL_LOADADDR := 0xa0020000
 KERNEL_ENTRY := 0xa0020000
 
 define Device/maxlinear_prx126-sfp-pon
+  $(Device/NAND)
   DEVICE_VENDOR := MaxLinear
   DEVICE_MODEL := PRX126 SFP PON
-  # RAM boot only for now (U-Boot: tftpboot + bootm): no flash layout, no sysupgrade image
-  IMAGES :=
+  IMAGES := sysupgrade.bin
 endef
 TARGET_DEVICES += maxlinear_prx126-sfp-pon

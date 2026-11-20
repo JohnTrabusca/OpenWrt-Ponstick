@@ -112,6 +112,14 @@ define Device/NAND/xrx200
   FILESYSTEMS += ubifs
 endef
 
+define Device/NAND/prx300
+  BLOCKSIZE := 128k
+  PAGESIZE := 2048
+  SUBPAGESIZE := 2048
+  UBIFS_OPTS := -m 2048 -e 126976 -c 4096
+  FILESYSTEMS += ubifs
+endef
+
 define Device/NAND
   $(Device/NAND/$(SUBTARGET))
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
