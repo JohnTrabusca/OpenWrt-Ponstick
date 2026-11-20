@@ -1,0 +1,262 @@
+From: Wacke <wackejohn@gmail.com>
+Subject: [PATCH] lantiq: prx300: enable 2-core 4-VPE CPS/MT SMP via VMB IBL wakeup
+
+On PRX300 (2-core x 2-VPE MIPS interAptiv CPS), U-Boot SPL pre-initializes
+Core 1 into coherent execution state (CPC SEQSTATE U6, GCR_CL_COHERENCE=0x33)
+and parks secondary VPEs (CPU 1..3) in the VMB IBL wait loop inside the first
+128 KiB of DDR (0x20000000..0x2001ffff / 0xa0000000..0xa001ffff, right below
+the kernel load address 0x20020000), waiting for GIC shared interrupts
+200..202 (0xc8..0xca) via GIC_SH_WEDGE (0xb2320280).
+
+Issuing CPC_Cx_CMD_RESET to Core 1 resets Core 1 into the SoC BootROM
+(0xbfc00000) in non-coherent U5 state instead of jumping to
+CM_GCR_Cx_RESET_BASE. Furthermore, without reserving 0x20000000..0x2001ffff,
+Linux memblock bottom-up allocations overwrite the live VMB IBL code and
+stacks where Core 1 is waiting.
+
+Fix 4-VPE SMP bringup on PRX300:
+1. Reserve 0x20000000..0x2001ffff (128 KiB VMB IBL region) in
+   arch/mips/lantiq/grx500/prom.c plat_mem_setup() and register CPS/VSMP
+   SMP ops in device_tree_init().
+2. Fix CKSEG0ADDR(a) in grx500/spaces.h to translate physical DRAM addresses
+   to EVA KSEG0 (a - PHYS_OFFSET + KSEG0).
+3. Replace jal mips_ihb with ehb in grx500/kernel-entry-init.h
+   platform_eva_init so eva_init executes safely from KSEG1 (0xa002xxxx)
+   without jumping across segment boundaries or clobbering ra.
+4. In arch/mips/kernel/cps-vec.S:
+   - Execute eva_init while still in KSEG1 (0xa002xxxx) BEFORE jumping to
+     EVA KSEG0 (0x6002xxxx).
+   - Always run mips_cps_core_init and mips_cps_boot_vpes on VPE 0 (t9 == 0)
+     even when the core entered mips_cps_core_boot already coherent (s7 != 0),
+     and halt TCs (CP0_TCHALT) before reconfiguring TCBIND/VPECONF0.
+5. In arch/mips/kernel/smp-cps.c:
+   - Allocate CPS vectors within [PHYS_OFFSET, PHYS_OFFSET + 256M - 1].
+   - In boot_core(), if Core 1 is already in coherent U6 state on GRX500/PRX300,
+     preserve its coherence and wake Core 1 VPE 0 (CPU 2) from the VMB IBL
+     mailbox at 0xa0000168 via GIC_SH_WEDGE (0x800000c9) instead of issuing
+     CPC_Cx_CMD_RESET.
+---
+--- a/arch/mips/include/asm/mach-lantiq/grx500/kernel-entry-init.h
++++ b/arch/mips/include/asm/mach-lantiq/grx500/kernel-entry-init.h
+@@ -67,7 +67,7 @@
+ 	ins	t0, t1, 0, 3
+ 	mtc0	t0, $5, 4
+ 
+-	jal	mips_ihb
++	ehb
+ 
+ 	/* Config5.K: the segment configuration decides the CCA */
+ 	mfc0	t0, $16, 5
+@@ -75,7 +75,7 @@
+ 	or	t0, t0, t2
+ 	mtc0	t0, $16, 5
+ 	sync
+-	jal	mips_ihb
++	ehb
+ 
+ 	.set	pop
+ 	.endm
+--- a/arch/mips/include/asm/mach-lantiq/grx500/spaces.h
++++ b/arch/mips/include/asm/mach-lantiq/grx500/spaces.h
+@@ -60,8 +60,8 @@
+ #define CPHYSADDR(a)		((_ACAST32_(a)) - PAGE_OFFSET + PHYS_OFFSET)
+ #define RPHYSADDR(a)		((_ACAST32_(a)) & 0x1fffffff)
+ 
+-/* cached: an address already in lowmem */
+-#define CKSEG0ADDR(a)		((_ACAST32_(a)))
++/* cached DRAM: physical address to EVA KSEG0 */
++#define CKSEG0ADDR(a)		((_ACAST32_(a)) - PHYS_OFFSET + KSEG0)
+ #define KSEG0ADDR(a)		(CKSEG0ADDR(a))
+ /* uncached: a register's physical address */
+ #define CKSEG1ADDR(a)		(RPHYSADDR(a) | KSEG1)
+--- a/arch/mips/lantiq/grx500/prom.c
++++ b/arch/mips/lantiq/grx500/prom.c
+@@ -11,7 +11,10 @@
+ #include <linux/export.h>
+ #include <linux/of_platform.h>
+ #include <linux/of_fdt.h>
++#include <linux/memblock.h>
+ #include <asm/bootinfo.h>
++#include <asm/mips-cps.h>
++#include <asm/smp-ops.h>
+ #include <asm/prom.h>
+ #include <asm/setup.h>
+ 
+@@ -147,12 +150,28 @@ void __init plat_mem_setup(void)
+ 	/* the chosen node and the memory appear here */
+ 	__dt_setup_arch(dtb);
+ 
++	/*
++	 * Reserve the first 128 KiB of DDR (0x20000000..0x2001ffff, below the
++	 * kernel load address 0x20020000) where U-Boot SPL's VMB IBL code,
++	 * stacks, and CPU_LAUNCH mailboxes reside for secondary cores.
++	 */
++	memblock_reserve(PHYS_OFFSET, 0x20000);
++
+ 	free_init_pages_eva = free_init_pages_eva_grx500;
+ }
+ 
+ void __init device_tree_init(void)
+ {
+ 	unflatten_and_copy_device_tree();
++	mips_cpc_probe();
++
++	if (!register_cps_smp_ops())
++		return;
++	if (!register_vsmp_smp_ops())
++		return;
++#ifdef CONFIG_SMP
++	register_up_smp_ops();
++#endif
+ }
+ 
+ void __init prom_init(void)
+--- a/arch/mips/kernel/cps-vec.S
++++ b/arch/mips/kernel/cps-vec.S
+@@ -117,23 +117,23 @@ LEAF(mips_cps_core_boot)
+ 	mtc0	t0, CP0_CONFIG
+ 	ehb
+ 
+-	/* Jump to kseg0 */
++	/*
++	 * We're up, cached & coherent. Perform any EVA initialization necessary
++	 * while still in KSEG1 before jumping to EVA KSEG0 (0x60000000).
++	 */
++	eva_init
++
++	/* Jump to kseg0 */
+ 	PTR_LA	t0, 1f
+ 	jr	t0
+ 	 nop
+ 
+-	/*
+-	 * We're up, cached & coherent. Perform any EVA initialization necessary
+-	 * before we access memory.
+-	 */
+-1:	eva_init
+-
+ 	/* Retrieve boot configuration pointers */
+-	jal	mips_cps_get_bootcfg
++1:	jal	mips_cps_get_bootcfg
+ 	 nop
+ 
+-	/* Skip core-level init if we started up coherent */
+-	bnez	s7, 1f
++	/* Skip core-level init only if we are not VPE 0 */
++	bnez	t9, 1f
+ 	 nop
+ 
+ 	/* Perform any further required core-level initialisation */
+@@ -234,6 +235,11 @@ LEAF(mips_cps_core_init)
+ 	mtc0	ta1, CP0_VPECONTROL
+ 	ehb
+ 
++	/* Halt TC first before reconfiguring TCBIND/VPECONF0 */
++	li	t0, TCHALT_H
++	mttc0	t0, CP0_TCHALT
++	ehb
++
+ 	/* Bind TC to VPE (1:1 TC:VPE mapping) */
+ 	mttc0	ta1, CP0_TCBIND
+ 
+--- a/arch/mips/kernel/smp-cps.c
++++ b/arch/mips/kernel/smp-cps.c
+@@ -156,7 +156,8 @@ static int __init allocate_cps_vecs(void
+ {
+ 	/* Try to allocate in KSEG1 first */
+ 	cps_vec_pa = memblock_phys_alloc_range(BEV_VEC_SIZE, BEV_VEC_ALIGN,
+-						0x0, CSEGX_SIZE - 1);
++						PHYS_OFFSET,
++						PHYS_OFFSET + 0x10000000 - 1);
+ 
+ 	if (cps_vec_pa)
+ 		core_entry_reg = CKSEG1ADDR(cps_vec_pa) &
+@@ -541,11 +542,13 @@ static void boot_core(unsigned int clust
+ 	else
+ 		write_gcr_co_reset_base(core_entry_reg);
+ 
+-	/* Ensure its coherency is disabled */
+-	write_gcr_co_coherence(0);
+-
+-	/* Start it with the legacy memory map and exception base */
+-	write_gcr_co_reset_ext_base(CM_GCR_Cx_RESET_EXT_BASE_UEB);
++	if (!IS_ENABLED(CONFIG_SOC_GRX500) || !read_gcr_co_coherence()) {
++		/* Ensure its coherency is disabled */
++		write_gcr_co_coherence(0);
++
++		/* Start it with the legacy memory map and exception base */
++		write_gcr_co_reset_ext_base(CM_GCR_Cx_RESET_EXT_BASE_UEB);
++	}
+ 
+ 	/* Ensure the core can access the GCRs */
+ 	if (mips_cm_revision() < CM_REV_CM3)
+@@ -557,19 +562,60 @@ static void boot_core(unsigned int clust
+ 		/* Reset the core */
+ 		mips_cpc_lock_other(core);
+ 
+-		if (mips_cm_revision() >= CM_REV_CM3) {
+-			/* Run only the requested VP following the reset */
+-			write_cpc_co_vp_stop(0xf);
+-			write_cpc_co_vp_run(1 << vpe_id);
+-
++		stat = read_cpc_co_stat_conf();
++		seq_state = (stat & CPC_Cx_STAT_CONF_SEQSTATE) >>
++			    __ffs(CPC_Cx_STAT_CONF_SEQSTATE);
++
++		if (IS_ENABLED(CONFIG_SOC_GRX500) &&
++		    seq_state == CPC_Cx_STAT_CONF_SEQSTATE_U6) {
+ 			/*
+-			 * Ensure that the VP_RUN register is written before the
+-			 * core leaves reset.
++			 * On GRX500/PRX300, U-Boot SPL already powered up
++			 * Core 1 into coherent U6 state and parked its VPEs
++			 * in the VMB IBL wait loop at 0xa0000000..0xa001ffff.
++			 * Wake the core's primary VPE via VMB_CPU_START and
++			 * GIC_SH_WEDGE instead of CPC_Cx_CMD_RESET.
+ 			 */
++			unsigned int vmb_cpu = core * 2 + vpe_id;
++			unsigned int vmb_intr = 200 + (vmb_cpu - 1);
++			void __iomem *fw_msg = (void __iomem *)(0xa0000000 + 0xb0 * vmb_cpu);
++			void __iomem *vmb_msg = fw_msg + 0x08;
++			int i;
++
++			pr_info("PRX300 VMB: waking core %u (cpu %u, intr %u, fw_status=0x%x, STAT_CONF=0x%x) -> 0x%llx\n",
++				core, vmb_cpu, vmb_intr, __raw_readl(fw_msg),
++				stat, (unsigned long long)core_entry_reg);
++
++			for (i = 0; i < 0xa8; i += 4)
++				__raw_writel(0, vmb_msg + i);
++			__raw_writel(1, vmb_msg + 0x00); /* VMB_CPU_START */
++			__raw_writel((u32)core_entry_reg, vmb_msg + 0x04);
++			/* Silence U-Boot SPL VMB IBL UART puts() at 0xa0003200 */
++			if (__raw_readl((void __iomem *)0xa0003200) == 0x3c1c0000U) {
++				__raw_writel(0x03e00008U, (void __iomem *)0xa0003200);
++				__raw_writel(0x00000000U, (void __iomem *)0xa0003204);
++			}
+ 			wmb();
+-		}
+ 
+-		write_cpc_co_cmd(CPC_Cx_CMD_RESET);
++			write_gic_rmask(vmb_intr);
++			write_gic_map_pin(vmb_intr, GIC_MAP_PIN_MAP_TO_PIN | 0);
++			write_gic_map_vp(vmb_intr, BIT(vmb_cpu));
++			change_gic_pol(vmb_intr, GIC_POL_RISING_EDGE);
++			change_gic_trig(vmb_intr, GIC_TRIG_EDGE);
++			change_gic_dual(vmb_intr, GIC_DUAL_SINGLE);
++			write_gic_smask(vmb_intr);
++			wmb();
++			write_gic_wedge(GIC_WEDGE_RW | vmb_intr);
++		} else {
++			if (mips_cm_revision() >= CM_REV_CM3) {
++				/* Run only the requested VP following the reset */
++				write_cpc_co_vp_stop(0xf);
++				write_cpc_co_vp_run(1 << vpe_id);
++
++				wmb();
++			}
++
++			write_cpc_co_cmd(CPC_Cx_CMD_RESET);
++		}
+ 
+ 		timeout = 100;
+ 		while (true) {
