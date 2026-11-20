@@ -25,6 +25,7 @@
 #include "base/base.h"
 #include "io/io.h"
 #include "gpon/gpon.h"
+#include "gpon/prx300.h"
 #include <sys/ioctl.h>
 #include "top.h"
 #include <stdio.h>
@@ -114,8 +115,12 @@ int otop_fmt_status(const struct top_ctx *c, int outfd)
 		} else if (d->req == 0xc00cd028u) {        /* #14/#15 gain/MPD: a leading index byte */
 			b[off] = (off == 885) ? 1 : 0;
 		}
-		struct gpon_exchange x = { 0, d->size, (char *)(b + off) };
-		ioctl(c->fd, d->req, &x);
+		if (prx300_is_active()) {
+			(void)prx300_typed_ioctl(GPON_OPTIC, d->req, b + off, d->size);
+		} else {
+			struct gpon_exchange x = { 0, d->size, (char *)(b + off) };
+			ioctl(c->fd, d->req, &x);
+		}
 		/* the buffer at [off .. off+size) now holds the reply (sim/driver wrote it) */
 	}
 

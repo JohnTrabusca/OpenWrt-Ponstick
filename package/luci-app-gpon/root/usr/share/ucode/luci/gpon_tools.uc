@@ -201,6 +201,26 @@ function uboot_health() {
 // verdict (uboot_health; other_reason = its reason code, other_kind = ours / stock / empty / bad / absent: the page words them)
 function slot_state() {
 	const s = slot_names();
+	if (s.current == 'bankA' || s.current == 'bankB') {
+		const env = envmap(run(UBOOT_PRINTENV + ' commit_bank active_bank img_validA img_validB img_versionA img_versionB'));
+		const cb = env.commit_bank ?? env.active_bank ?? null;
+		const ob = (s.other == 'bankB') ? 'B' : 'A';
+		const ovalid = (ob == 'B') ? (env.img_validB == 'true') : (env.img_validA == 'true');
+		const over = (ob == 'B') ? (env.img_versionB ?? null) : (env.img_versionA ?? null);
+		return {
+			flash: s.flash,
+			current: s.flash ? s.current : 'ram',
+			other: s.other,
+			single: false,
+			committed: cb ? 'bank' + cb : null,
+			image0_is_valid: env.img_validA ?? null,
+			image1_is_valid: env.img_validB ?? null,
+			other_ok: ovalid,
+			other_name: over,
+			other_kind: ovalid ? 'ubi' : 'absent',
+			other_reason: ovalid ? null : 'not marked valid'
+		};
+	}
 	const env = envmap(run(UBOOT_PRINTENV + ' committed_image image0_is_valid image1_is_valid'));
 	const r = {
 		flash: s.flash,

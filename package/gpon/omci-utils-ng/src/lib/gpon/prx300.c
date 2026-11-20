@@ -450,6 +450,18 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 				set_be16(b + 2, (u16)vq14);
 			}
 			return 0;
+		case 0x405cc90fu: /* otop ext-status (92 B): manage@26, bias@44, rssi@60, pll@72, los@76 */
+			if (len < 80u) return -EINVAL;
+			b[26] = 1u; /* OMU */
+			{
+				u32 bias_q8 = (u32)(((u64)ddm.bias_ua * 256ull + 500ull) / 1000ull);
+				if (bias_q8 > 0xffffu) bias_q8 = 0xffffu;
+				set_be16(b + 44, (u16)bias_q8);
+			}
+			set_be32(b + 60, (u32)(((u64)ddm.rx_nw * 131072ull + 500000ull) / 1000000ull));
+			set_be32(b + 72, 1u);
+			set_be32(b + 76, ddm.rx_los ? 1u : 0u);
+			return 0;
 		default:
 			return -ENOTTY;
 		}

@@ -441,7 +441,14 @@ function slot_names() {
 	// W950: the single-slot layout (`omng flash_map layout --single`) — "linux" from 0xC0000 to the end of the flash, no image0 /
 	// image1: the module runs image0, and there is no other slot
 	const single = !other && linux_size == 0xF40000;
-	const current = other ? ((other == 'image0') ? 'image1' : 'image0') : (single ? 'image0' : null);
+	let current = other ? ((other == 'image0') ? 'image1' : 'image0') : (single ? 'image0' : null);
+	if (!current) {
+		const m = match(readfile('/proc/cmdline') ?? '', /\brootfsname=rootfs([AB])\b/);
+		if (m) {
+			current = 'bank' + m[1];
+			other = (m[1] == 'A') ? 'bankB' : 'bankA';
+		}
+	}
 	return { flash: flash, current: current, other: other, dev: dev, size: size, single: single };
 }
 
@@ -678,13 +685,20 @@ function reboot_cause_detail() {
 	const b = regs.boot_reg, c = regs.cpu0rs;
 	const swraw = trim(readfile('/tmp/rebootcause') ?? '');
 	const hwrs = (c != null) ? (c & 7) : null;
-	let source = 'none', cause = null;
+	let source = 'none', cause = null, cmd_rc = null;
 	if (b != null && b >= 1 && b <= 6) {
 		source = 'uboot';
 		cause = RC_UBOOT[b];
 	} else if (hwrs != null) {
 		source = 'cpu0rs';
 		cause = RC_HWRS[hwrs] ?? 'unknown';
+	} else {
+		const rm = match(readfile('/proc/cmdline') ?? '', /\brst_cause=([A-Za-z0-9_]+)/);
+		if (rm) {
+			source = 'cmdline';
+			cmd_rc = rm[1];
+			cause = match(cmd_rc, /WDT|WATCHDOG/i) ? 'watchdog' : (match(cmd_rc, /POR|POWER/i) ? 'power' : 'software');
+		}
 	}
 	const sw = (swraw != '' && match(swraw, /^[0-9]+$/)) ? +swraw : null;
 	// #565 (W725): what ramoops kept of the PREVIOUS boot (DT reserved-memory, survives a watchdog reset): file names only — the
@@ -693,13 +707,13 @@ function reboot_cause_detail() {
 	return {
 		source: source,
 		cause: cause,
-		reason: (cause == 'software' && sw != null && sw > 0) ? (RC_SW[sw] ?? 'unknown') : null,
+		reason: (cause == 'software' && sw != null && sw > 0) ? (RC_SW[sw] ?? 'unknown') : cmd_rc,
 		kept_log: kept,
 		raw: {
 			boot_reg: (b != null) ? sprintf('0x%x', b) : null,
 			cpu0rs: (c != null) ? sprintf('0x%x', c) : null,
 			hwrs: hwrs,
-			sw_reason: (swraw != '') ? swraw : null
+			sw_reason: (swraw != '') ? swraw : cmd_rc
 		}
 	};
 }
@@ -2605,7 +2619,7 @@ function mib_tpl_parse(file, text) {
 		let f = split(line, /[ \t]+/);
 		// a first token starting with '*' (created inactive) or '?' (active, never uploaded to the OLT) is a prefix the loader
 		// consumes whole (omcid_mibfile.c parse_line): such a ME is not one the OLT sees, so it is not counted
-		const pre = substr(f[0], 0, 1) == '*' || substr(f[0], 0, 1) == '?';
+		const pre = substr(f[0], 0, 1) == '*' || substr(f[0], 0, 1) == '?' || substr(f[0], 0, 1) == '!';
 		if (pre)
 			f = slice(f, 1);
 		const cls = mib_tpl_num(f[0] ?? ''), inst = mib_tpl_num(f[1] ?? '');

@@ -1,0 +1,12 @@
+#!/bin/sh
+
+uci -q batch <<EOF
+set dhcp.lan.ignore='1'
+delete dhcp.lan.ra
+delete dhcp.lan.dhcpv6
+delete dhcp.lan.ra_slaac
+delete dhcp.lan.ra_flags
+commit dhcp
+EOF
+
+exit 0
