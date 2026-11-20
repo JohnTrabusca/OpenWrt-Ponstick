@@ -69,7 +69,10 @@ define Package/omci-utils-ng
   CATEGORY:=Network
   SUBMENU:=GPON
   TITLE:=omci-utils-ng: GPON helpers, one multi-call program /usr/sbin/omng (config_onu, monitor, pipes, sfp_i2c, vlan_injector, …) + omci_ngd + our omcid
-  DEPENDS:=@TARGET_lantiq_falcon +gpon-stack-bin +kmod-gpon-onu-drv +kmod-gpon-optic-drv \
+  DEPENDS:=@(TARGET_lantiq_falcon||TARGET_lantiq_prx300) \
+	+TARGET_lantiq_falcon:gpon-stack-bin \
+	+TARGET_lantiq_falcon:kmod-gpon-onu-drv \
+	+TARGET_lantiq_falcon:kmod-gpon-optic-drv \
 	+libuci +libubus +libubox +ubus
 endef
 
@@ -211,7 +214,9 @@ define Package/omci-utils-ng/install
 	# W735 (user decision 2026-10-08): U-Boot reads the kernel at SCK 100 MHz, with a stock-speed retry only after a failed bootm —
 	# `config_onu uboot_sf fast`, ONCE per image (uci-defaults; a RAM boot writes nothing; an env it does not know is refused)
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
+ifdef CONFIG_TARGET_lantiq_falcon
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/config_onu/files/95_uboot_sf_fast $(1)/etc/uci-defaults/95_uboot_sf_fast
+endif
 	# W922 (TASKS #657 D2 step 4): /etc/config/gpon's retired gpon.ploam.nPassword (its vendor default is config_onu's constant; a
 	# non-default value the boot used moves into gpon.onu.ploam_password) — THE table, run once per image by its uci-defaults stub
 	# and by `omng unit_env restore` after a restore
@@ -227,6 +232,7 @@ define Package/omci-utils-ng/install
 	# with the rules engine, TASKS #672 Part 2.)
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	echo /etc/omci-ng/ > $(1)/lib/upgrade/keep.d/omci-ng
+ifdef CONFIG_TARGET_lantiq_falcon
 	# W841 (TASKS #639): the unit snapshot /etc/omci-ng/unit_env.snapshot (the copy of the U-Boot env a backup carries; the
 	# env writers of omng keep it current) — refreshed at every boot (S98) and by sysupgrade before every backup it builds;
 	# /lib/upgrade/unit_env.sh holds that sysupgrade_init_conffiles hook; the restore is platform.sh's platform_restore_backup
@@ -241,6 +247,7 @@ define Package/omci-utils-ng/install
 	# 79_unit_env_reset: "79_f" sorts first): with a pending pp_layout marker it carries the settings into the new layout's overlay;
 	# without one it returns after one read of the env
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/flash_map/files/flash_map-preinit.sh $(1)/lib/preinit/79_flash_layout
+endif
 	# OLT firmware guard (#485): FIRST in omcid's PATH only (gpon-stack-config omcid.sh). With gpon.onu.olt_fw_guard not '0'
 	# (default), an OLT-pushed software image is never written (mtd) nor committed (fw_setenv); src/fwguard/files/common.sh.
 	$(INSTALL_DIR) $(1)/usr/libexec/omci-ng/guard

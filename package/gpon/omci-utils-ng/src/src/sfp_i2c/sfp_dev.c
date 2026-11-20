@@ -4,8 +4,10 @@
 #include "sfp_io.h"
 #include "sfp_i2c.h"            /* ERR (W933: the daemon thread's console) */
 #include "base/base.h"
+#include "gpon/prx300.h"
 #include <string.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int g_fd[2] = { -1, -1 };
 
@@ -44,6 +46,14 @@ static int sfp_ioctl(int minor, u32 cmd, void *buf, u32 len)
 static struct sfp_buf g_b;
 int dev_set(int minor, const u8 *data, u32 len, u32 start)
 {
+	if (prx300_is_active()) {
+		int fd = dev_sfp_fd(minor);
+		if (fd < 0) return -1;
+		if (start >= 256u) return 0;
+		if (start + len > 256u) len = 256u - start;
+		ssize_t w = pwrite(fd, data, len, (off_t)start);
+		return w == (ssize_t)len ? 0 : -1;
+	}
 	if (len > sizeof g_b.data) len = sizeof g_b.data;
 	memcpy(g_b.data, data, len);
 	set_be16(g_b.cnt, len);
@@ -52,6 +62,16 @@ int dev_set(int minor, const u8 *data, u32 len, u32 start)
 }
 int dev_get(int minor, u8 *out, u32 len, u32 start)
 {
+	if (prx300_is_active()) {
+		int fd = dev_sfp_fd(minor);
+		if (fd < 0) return -1;
+		if (start >= 256u) { memset(out, 0, len); return 0; }
+		u32 rlen = (start + len > 256u) ? (256u - start) : len;
+		ssize_t r = pread(fd, out, rlen, (off_t)start);
+		if (r < 0) return -1;
+		if ((u32)r < len) memset(out + r, 0, len - (u32)r);
+		return 0;
+	}
 	set_be16(g_b.cnt, len);
 	set_be16(g_b.start, start);
 	int r = sfp_ioctl(minor, SFP_NR_GET, &g_b, 644);

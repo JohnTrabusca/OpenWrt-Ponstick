@@ -33,6 +33,7 @@
 #include "base/base.h"
 #include "io/io.h"
 #include "gpon/gpon.h"
+#include "gpon/prx300.h"
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
@@ -73,6 +74,17 @@ static int onu_open(void)
 /* -v / --version (vendor onu_version 0x4010c0). Returns 0 or -1 (→ exit 255). */
 static int onu_version(void)
 {
+	if (prx300_is_active()) {
+		char fw[80];
+		if (prx300_fw_version_get(fw, sizeof fw) < 0)
+			snprintf(fw, sizeof fw, "PRX300 PON FW (unavailable)");
+		dprintf(1, "driver version: pon_mbox (Linux 6.18)\n");
+		dprintf(1, "fw version:     %s\n", fw);
+		dprintf(1, "cop version:    PRX300\n");
+		dprintf(1, "sce version:    pon_eth (PPv4/CQM)\n");
+		dprintf(1, "chip id:        PRX300 rev 1.3\n");
+		return 0;
+	}
 	int fd = onu_open();
 	if (fd < 0) {
 		/* vendor onu_version 0x4010c0: open -> slti -> btnez 0x40112d -> fputs(0x4140e8, stderr) only — no "oops" line
@@ -240,6 +252,46 @@ static int parse_options(int argc, char **argv)
 	return 0;
 }
 
+static int prx300_onu_cli(int argc, char **argv)
+{
+	if (argc < 2 || strcmp(argv[1], "help") == 0) {
+		dprintf(1, "errorcode=0 commands: ploamsg lanpsg ddm\n");
+		return 0;
+	}
+	if (strcmp(argv[1], "ploamsg") == 0) {
+		u32 cur = 0, prev = 0, el = 0;
+		if (prx300_ploam_state_get(&cur, &prev, &el) < 0) {
+			dprintf(1, "errorcode=-1\n");
+			return -1;
+		}
+		if (!g_silence)
+			dprintf(1, "errorcode=0 curr_state=%u previous_state=%u elapsed_msec=%u\n", cur, prev, el);
+		return 0;
+	}
+	if (strcmp(argv[1], "lanpsg") == 0) {
+		bool up = false;
+		u32 sp = 0;
+		prx300_lan_status(&up, &sp);
+		if (!g_silence)
+			dprintf(1, "errorcode=0 port_enable=1 link_status=%u speed=%u\n", up ? 1u : 0u, sp);
+		return 0;
+	}
+	if (strcmp(argv[1], "ddm") == 0) {
+		struct prx300_ddm ddm;
+		if (prx300_ddm_read(&ddm) < 0) {
+			dprintf(1, "errorcode=-1\n");
+			return -1;
+		}
+		if (!g_silence)
+			dprintf(1, "errorcode=0 temp_c100=%d vcc_mv=%u bias_ua=%u tx_nw=%u rx_nw=%u tx_en=%u rx_los=%u\n",
+				ddm.temp_c100, ddm.vcc_mv, ddm.bias_ua, ddm.tx_nw, ddm.rx_nw,
+				ddm.tx_enabled ? 1u : 0u, ddm.rx_los ? 1u : 0u);
+		return 0;
+	}
+	dprintf(1, "errorcode=-1 unsupported_on_prx300=%s\n", argv[1]);
+	return -1;
+}
+
 int main(int argc, char **argv, char **envp)
 {
 	(void)envp;                                    /* applet.h prototype is 3-arg; onu uses only argc/argv */
@@ -249,6 +301,7 @@ int main(int argc, char **argv, char **envp)
 	if (g_help) { onu_usage(argv[0]); return 0; }
 	if (g_version) return onu_version();
 	if (g_daemon) return onu_daemon();
+	if (prx300_is_active()) return prx300_onu_cli(argc, argv);
 
 	int fd = onu_open();
 	if (fd < 0) {

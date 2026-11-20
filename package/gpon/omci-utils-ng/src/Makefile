@@ -96,7 +96,7 @@ $(shell mkdir -p $(B); if [ "$$(cat $(B)/.flagsig 2>/dev/null)" != "$(FLAGSIG)" 
 # shared library, has; lib/README.md gives each one's reason): PURE (also compiled for the host tests) + SYS (MIPS programs)
 PURE_SRC   := lib/str/str.c lib/parse/parse.c lib/arena/arena.c lib/crc32/crc32.c lib/sha256/sha256.c lib/ucf/ucf.c \
               lib/uenv/uenv.c lib/mtd/mtd.c lib/gpon/cli_join.c lib/json/json.c
-SYS_SRC    := lib/io/io.c lib/mono/mono.c lib/proc/proc.c lib/evloop/evloop.c lib/slog/slog.c lib/gpon/gpon.c
+SYS_SRC    := lib/io/io.c lib/mono/mono.c lib/proc/proc.c lib/evloop/evloop.c lib/slog/slog.c lib/gpon/gpon.c lib/gpon/prx300.c
 HDRS       := $(wildcard lib/*/*.h)
 
 LIB_OBJS   := $(patsubst lib/%.c,$(BM)/obj/lib/%.o,$(PURE_SRC) $(SYS_SRC))

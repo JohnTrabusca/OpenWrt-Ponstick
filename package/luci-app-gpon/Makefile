@@ -71,15 +71,12 @@
 
 include $(TOPDIR)/rules.mk
 
-LUCI_TITLE:=GPON ONU configuration (Lantiq Falcon SFP)
+LUCI_TITLE:=GPON/XGS-PON ONU configuration (Lantiq Falcon / MaxLinear PRX300 SFP)
 LUCI_DESCRIPTION:=ONU identity/VLAN/interoperability, optical calibration and module status pages for \
-	the Lantiq GPON ONU stack, from the stock2 donor image, as a JavaScript LuCI app.
-# +gpon-stack-config pulls gpon-stack-bin and the kmods transitively (#325), so menuconfig cannot select
-# these pages without the userland they drive. rpcd-mod-ucode + ucode-mod-fs/uci run the backend.
-# W892 (TASKS #657 A5): + ucode-mod-math (the login banner /usr/libexec/peterpon-banner imports it) and ucode-mod-ubus (luci.gpon's
-# reads of omcid's ubus API) — both came only through omci-utils-ng's DEPENDS, which moved them to the optional
-# omci-utils-ng-assist. NO dependency on that package: every page tolerates its absence ('not_installed').
-LUCI_DEPENDS:=+luci-base +gpon-stack-config +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-math +ucode-mod-ubus +uclient-fetch
+	the Lantiq Falcon / MaxLinear PRX300 PON ONU stack, as a JavaScript LuCI app.
+# +gpon-stack-config pulls gpon-stack-bin and the kmods transitively (#325) on Falcon; on PRX300
+# all kernel drivers (sfp_i2c, pon_mbox, pon_eth) are built-in and omci-utils-ng provides omcid/omng.
+LUCI_DEPENDS:=+luci-base +TARGET_lantiq_falcon:gpon-stack-config +TARGET_lantiq_prx300:omci-utils-ng +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-math +ucode-mod-ubus +uclient-fetch
 LUCI_PKGARCH:=all
 
 PKG_LICENSE:=Apache-2.0

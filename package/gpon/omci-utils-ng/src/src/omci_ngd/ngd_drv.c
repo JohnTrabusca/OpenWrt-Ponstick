@@ -5,6 +5,7 @@
 #include "io/io.h"
 #include "mono/mono.h"
 #include "gpon/gpon.h"
+#include "gpon/prx300.h"
 #include <string.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -12,6 +13,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
+#include <sys/eventfd.h>
 
 #ifndef NGD_SANDBOX
 /* ======================================================================================== the real devices */
@@ -21,14 +23,38 @@
 #define NGD_FIO_OPTIC_EVENT_SET  MIPS_IOW(220, 1, 4)
 #define NGD_FIO_OPTIC_EVENT_GET  MIPS_IOR(220, 2, 4)
 
+static int g_prx300_fd[4] = { -1, -1, -1, -1 }; /* 0,2=ONU (ev,live), 1,3=OPTIC (ev,live) */
+
+static int ngd_prx300_slot(int fd)
+{
+	if (fd < 0) return -1;
+	for (int i = 0; i < 4; i++)
+		if (g_prx300_fd[i] == fd) return i;
+	return -1;
+}
+
+static bool ngd_is_prx300_fd(int fd)
+{
+	return ngd_prx300_slot(fd) >= 0;
+}
+
 int ngd_drv_open(int dev)
 {
+	if (prx300_is_active()) {
+		int base = (dev == NGD_DEV_OPTIC) ? 1 : 0;
+		int slot = (g_prx300_fd[base] < 0) ? base : (base + 2);
+		int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+		if (efd < 0) return -errno;
+		g_prx300_fd[slot] = efd;
+		return efd;
+	}
 	int fd = open(dev == NGD_DEV_OPTIC ? GPON_OPTIC_DEV : GPON_ONU_DEV, O_RDWR | O_CLOEXEC | O_NONBLOCK);
 	return fd < 0 ? -errno : fd;                     /* the caller reports the error code (dev_down) */
 }
 
 int ngd_drv_enable(int dev, int fd, u32 mask)
 {
+	if (ngd_is_prx300_fd(fd)) return 0;
 	if (dev == NGD_DEV_ONU) return gpon_onu_event_enable(fd, mask);
 	u32 v = mask ? 1u : 0u;                    /* enum optic_activation: OPTIC_DISABLE 0, OPTIC_ENABLE 1 */
 	struct gpon_exchange x = { 0, 4, &v };
@@ -44,6 +70,7 @@ int ngd_drv_suspend(int dev, int fd)
 
 int ngd_drv_mask(int dev, int fd, u32 *mask)
 {
+	if (ngd_is_prx300_fd(fd)) { *mask = 0; return 0; }
 	if (dev == NGD_DEV_ONU) return gpon_onu_event_mask(fd, mask);
 	u32 v = 0xffffffffu;
 	struct gpon_exchange x = { -1, 4, &v };
@@ -57,6 +84,7 @@ int ngd_drv_mask(int dev, int fd, u32 *mask)
 long ngd_drv_read(int dev, int fd, u8 *buf, u32 cap, bool *overflow)
 {
 	*overflow = false;
+	if (ngd_is_prx300_fd(fd)) return 0;
 	if (dev == NGD_DEV_ONU) {
 		if (cap < NGD_ONU_READ_BUF) return -EINVAL;
 		return gpon_onu_event_read(fd, buf, cap, overflow);
@@ -72,6 +100,8 @@ long ngd_drv_read(int dev, int fd, u8 *buf, u32 cap, bool *overflow)
 
 int ngd_drv_ploam_state(int fd, u32 st[3])
 {
+	if (ngd_is_prx300_fd(fd))
+		return prx300_ploam_state_get(&st[0], &st[1], &st[2]);
 	struct gpon_ploam_state s;
 	int r = gpon_onu_ploam_state(fd, &s);
 	if (r) return r;
@@ -83,6 +113,7 @@ int ngd_drv_ploam_state(int fd, u32 st[3])
 
 long ngd_drv_cli(int dev, int fd, const char *cmd, char *reply, u32 cap)
 {
+	if (ngd_is_prx300_fd(fd)) return -ENOTSUP;
 	return gpon_cli(fd, dev == NGD_DEV_OPTIC ? GPON_OPTIC : GPON_ONU, cmd, reply, cap);
 }
 
@@ -93,6 +124,11 @@ int ngd_drv_open_live(int dev)
 
 int ngd_drv_typed(int fd, u32 req, void *buf, u32 len)
 {
+	int slot = ngd_prx300_slot(fd);
+	if (slot >= 0) {
+		int r = prx300_typed_ioctl((slot & 1) != 0, req, buf, len);
+		return r == 0 ? 0 : 1;
+	}
 	struct gpon_exchange x = { 0, len, buf };
 	int r = ioctl(fd, req, &x);
 	if (r < 0) return -errno;
@@ -101,6 +137,9 @@ int ngd_drv_typed(int fd, u32 req, void *buf, u32 len)
 
 void ngd_drv_close(int fd)
 {
+	int slot = ngd_prx300_slot(fd);
+	if (slot >= 0)
+		g_prx300_fd[slot] = -1;
 	if (fd >= 0) close(fd);
 }
 
