@@ -5,3 +5,11 @@ config PRX300_SFP_I2C
 	help
 	  SFP+ host-side I2C slave EEPROM/DDM emulation driver using the
 	  PRX300 ACA GenRISC engine and prx_i2c_aca_fw.bin.
+
+config PRX300_PON_MBOX
+	tristate "MaxLinear PRX300 PON IP Mailbox & Firmware Loader driver"
+	depends on SOC_GRX500
+	select FW_LOADER
+	help
+	  PRX300 PON IP hardware mailbox, firmware loader (prx_xpon_fw_b.bin /
+	  prx_gpon_fw_b.bin), and WAN optical SerDes bringup driver.
