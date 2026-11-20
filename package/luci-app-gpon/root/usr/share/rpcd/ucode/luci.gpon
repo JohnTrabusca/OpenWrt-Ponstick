@@ -1086,7 +1086,7 @@ function info() {
 	const sl = slot_names();
 	const pid = omcid_pid();
 	const olt = olt_vendor_now(pid);                // omcid.json's olt (TASKS #632 N1.1 / N2.3)
-	const pw = npw_show(env.nPassword ?? env['8311_ploam_pwd']);
+	const pw = npw_show(env.nPassword);
 	// D37 (#621 Step 3, W804): the LOID pair omcid presents — the saved option when omcid took it (omcid.json identity.sources.logical
 	// = 'uci'), the env when omcid says so ('env' / 'refused'); with no document (omcid not running): omcid's own rule, the saved
 	// option if it holds text, else the env
@@ -1102,7 +1102,7 @@ function info() {
 		return set ? u : (envv ?? null);
 	};
 	const r = {
-		gpon_sn: env.nSerial ?? env['8311_gpon_sn'] ?? env.Serial_num ?? null,
+		gpon_sn: env.nSerial ?? env.Serial_num ?? null,
 		loid: cred(0, 'omci_loid', env.omci_loid),
 		loid_pwd: cred(1, 'omci_lpwd', env.omci_lpwd),
 		ploam_pwd: pw ? pw.value : null,

@@ -433,11 +433,26 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 				}
 			}
 			return 0;
-		case 0x4002cb03u: /* TY_LT (2 B): laser temperature in Kelvin */
-		case 0x4002cb02u: /* TY_DT (2 B): die temperature in Kelvin */
+		case 0x4002cb03u: /* TY_LT (2 B): laser temperature in Kelvin (SFP DDM) */
 			if (len < 2u) return -EINVAL;
 			{
 				s32 k = (ddm.temp_c100 + 27315 + 50) / 100;
+				if (k < 0) k = 0;
+				set_be16(b + 0, (u16)k);
+			}
+			return 0;
+		case 0x4002cb02u: /* TY_DT (2 B): SoC die temperature in Kelvin (prefer thermal_zone0) */
+			if (len < 2u) return -EINVAL;
+			{
+				s32 temp_c100 = ddm.temp_c100;
+				FILE *tf = fopen("/sys/class/thermal/thermal_zone0/temp", "r");
+				if (tf) {
+					long mc = 0;
+					if (fscanf(tf, "%ld", &mc) == 1 && mc > -50000 && mc < 150000)
+						temp_c100 = (s32)(mc / 10);
+					fclose(tf);
+				}
+				s32 k = (temp_c100 + 27315 + 50) / 100;
 				if (k < 0) k = 0;
 				set_be16(b + 0, (u16)k);
 			}

@@ -1,0 +1,23 @@
+--- a/drivers/thermal/Kconfig
++++ b/drivers/thermal/Kconfig
+@@ -515,6 +515,13 @@ config LOONGSON2_THERMAL
+ 	  are used to obtain the temperature of the current node and set the
+ 	  temperature range to trigger the interrupt. When the input temperature
+ 	  is higher than the high temperature threshold or lower than the low
+ 	  temperature threshold, the interrupt will occur.
+ 
++config LTQ_THERMAL
++	tristate "Lantiq GRX500 / MaxLinear PRX300 SoC thermal driver"
++	depends on LANTIQ && OF && MFD_SYSCON
++	help
++	  Support for the on-chip temperature sensors found on Lantiq GRX500
++	  and MaxLinear PRX300 SoCs (accessed via the chiptop syscon).
++
+ endif
+--- a/drivers/thermal/Makefile
++++ b/drivers/thermal/Makefile
+@@ -66,3 +66,4 @@ obj-$(CONFIG_SPRD_THERMAL)	+= sprd_therm
+ obj-$(CONFIG_KHADAS_MCU_FAN_THERMAL)	+= khadas_mcu_fan.o
+ obj-$(CONFIG_LOONGSON2_THERMAL)	+= loongson2_thermal.o
+ obj-$(CONFIG_THERMAL_CORE_TESTING)	+= testing/
++obj-$(CONFIG_LTQ_THERMAL)	+= ltq_thermal.o
