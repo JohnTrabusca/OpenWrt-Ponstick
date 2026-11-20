@@ -282,13 +282,15 @@ static int dp_handle_lct(struct pmac_port_info *dp_port,
 	int vap, offset;
 	struct dp_subif_info *sif;
 	struct dev_mib *mib;
+	struct net_device *lct_dev;
 	struct ethhdr *ethhdr;
 
 	vap = dp_port->lct_idx;
 	sif = get_dp_port_subif(dp_port, vap);
+	if (!sif || !sif->netif)
+		return -1;
+	lct_dev = sif->netif;
 	mib = get_dp_port_subif_mib(sif);
-	/* Change to LCT dev */
-	skb->dev = sif->netif;
 
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP32)
 	offset = 0;
@@ -297,34 +299,47 @@ static int dp_handle_lct(struct pmac_port_info *dp_port,
 	offset = sizeof(struct pmac_rx_hdr);
 #endif
 
-	ethhdr = (struct ethhdr *)(skb->data + offset);
-
 	/* Receive short broken packets only on the eth-iface. */
 	if (skb->len < offset + sizeof(struct ethhdr))
 		return -1;
 
-	/* Receive the wrong src/dst MAC packets only on the eth-iface. */
-	if (memcmp(ethhdr->h_source, dp_port->lct_link_partner_mac, ETH_ALEN) &&
-	    memcmp(ethhdr->h_dest, skb->dev->dev_addr, ETH_ALEN))
+	/* Only steer to LCT while LCT netdev is UP and RX-enabled */
+	if (STATS_GET(sif->rx_flag) <= 0)
 		return -1;
 
-	DP_DEBUG(DP_DBG_FLAG_PAE, "LCT unicast\n");
-	DP_DEBUG(DP_DBG_FLAG_PAE, "pkt sent lct(%s)\n",
-		 skb->dev->name);
-	if ((STATS_GET(sif->rx_flag) <= 0)) {
-		DP_DEBUG(DP_DBG_FLAG_DUMP_RX,
-			 "Pkt drop, LCT rx disabled");
-		UP_STATS(mib->rx_fn_dropped);
-		MIB_G_STATS_INC(rx_drop);
-		dev_kfree_skb_any(skb);
-	} else {
-		dp_lct_pkt_cnt(dp_port, true, skb, offset);
-		UP_STATS(mib->rx_fn_rxif_pkt);
-		MIB_G_STATS_INC(rx_rxif_pkts);
-		rx_fn(skb->dev, NULL, skb, skb->len);
+	ethhdr = (struct ethhdr *)(skb->data + offset);
+
+	/* Broadcast / multicast (ARP, IPv6 ND): clone a copy to LCT and let
+	 * the original packet continue to the main data-plane interface. */
+	if (is_multicast_ether_addr(ethhdr->h_dest)) {
+		struct sk_buff *clone = skb_clone(skb, GFP_ATOMIC);
+
+		if (clone) {
+			clone->dev = lct_dev;
+			dp_lct_pkt_cnt(dp_port, false, clone, offset);
+			UP_STATS(mib->rx_fn_rxif_pkt);
+			MIB_G_STATS_INC(rx_rxif_pkts);
+			rx_fn(lct_dev, NULL, clone, clone->len);
+		}
+		return -1;
 	}
 
-	/* Drop the fitting src/dst MAC packets for the eth-iface. */
+	/* Unicast: deliver exclusively to LCT if dst MAC matches LCT MAC
+	 * (or optional configured link-partner src MAC). */
+	if (!ether_addr_equal(ethhdr->h_dest, lct_dev->dev_addr) &&
+	    (!is_valid_ether_addr(dp_port->lct_link_partner_mac) ||
+	     !ether_addr_equal(ethhdr->h_source, dp_port->lct_link_partner_mac)))
+		return -1;
+
+	DP_DEBUG(DP_DBG_FLAG_PAE, "LCT unicast pkt sent lct(%s)\n",
+		 lct_dev->name);
+	skb->dev = lct_dev;
+	dp_lct_pkt_cnt(dp_port, true, skb, offset);
+	UP_STATS(mib->rx_fn_rxif_pkt);
+	MIB_G_STATS_INC(rx_rxif_pkts);
+	rx_fn(lct_dev, NULL, skb, skb->len);
+
+	/* Consumed by LCT: do not deliver to the data-plane eth interface. */
 	return 0;
 }
 

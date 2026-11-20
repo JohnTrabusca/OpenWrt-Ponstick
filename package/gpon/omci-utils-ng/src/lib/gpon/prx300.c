@@ -816,6 +816,59 @@ static int if_set_master(const char *ifname, const char *master_name)
 	return rtnl_send_ack(buf, nlh->nlmsg_len);
 }
 
+static int prx300_bridge_ensure(const char *brname)
+{
+	u8 buf[256];
+	struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+	struct ifinfomsg *ifi = (struct ifinfomsg *)(buf + NLMSG_HDRLEN);
+	u8 *p, *linkinfo_start;
+	int rc;
+
+	if (if_nametoindex(brname) != 0)
+		return if_set_up(brname);
+
+	memset(buf, 0, sizeof buf);
+	nlh->nlmsg_type = RTM_NEWLINK;
+	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE | NLM_F_EXCL | NLM_F_ACK;
+	nlh->nlmsg_seq = ++g_genl_seq;
+	ifi->ifi_family = AF_UNSPEC;
+
+	p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
+	p = rta_append(p, IFLA_IFNAME, brname, (u16)(strlen(brname) + 1u));
+	linkinfo_start = p;
+	p = rta_append(p, IFLA_LINKINFO, NULL, 0);
+	p = rta_append(p, IFLA_INFO_KIND, "bridge", 7u);
+	{
+		struct rtattr hdr;
+		u16 len = (u16)(p - linkinfo_start);
+		memcpy(&hdr, linkinfo_start, sizeof hdr);
+		hdr.rta_len = len;
+		memcpy(linkinfo_start, &hdr, sizeof hdr);
+	}
+	nlh->nlmsg_len = (u32)(p - buf);
+
+	rc = rtnl_send_ack(buf, nlh->nlmsg_len);
+	if (rc == 0 || rc == -EEXIST)
+		return if_set_up(brname);
+	return rc;
+}
+
+static void prx300_gem_attach_dataplane(const char *gem_ifname)
+{
+	/* If eth0_0 is NOT in br-lan (i.e. management is on eth0_0_1_lct),
+	 * use a dedicated data-plane bridge sw1 (eth0_0 + gem*).
+	 * Otherwise (legacy config where eth0_0 is in br-lan), attach to br-lan. */
+	if (access("/sys/class/net/br-lan/brif/eth0_0", F_OK) == 0) {
+		(void)if_set_master(gem_ifname, "br-lan");
+		return;
+	}
+	if (prx300_bridge_ensure("sw1") == 0) {
+		(void)if_set_up("eth0_0");
+		(void)if_set_master("eth0_0", "sw1");
+		(void)if_set_master(gem_ifname, "sw1");
+	}
+}
+
 static int prx300_tcont_netdev_add(const char *ifname, u16 tcont_idx, u16 alloc_id)
 {
 	u8 buf[512];
@@ -1465,8 +1518,8 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 					is_mc ? 0u : prx300_first_active_tcont_ifidx(),
 					(u8)(is_mc ? 2u : g->dir),
 					(u8)(enc ? 1u : 0u), 0u, (u8)(is_mc ? 1u : 0u));
-				/* Attach data GEM to br-lan so 10G SFP+ (eth0_0) bridges directly */
-				(void)if_set_master(g->ifname, "br-lan");
+				/* Attach data GEM to sw1 (or legacy br-lan) for 10G SFP+ bridging */
+				prx300_gem_attach_dataplane(g->ifname);
 			}
 		}
 		return 0;

@@ -602,6 +602,14 @@
 					phy-mode = "rgmii";
 					avm,shared-deq-port;
 				};
+
+				ethernet@2 {
+					compatible = "avm,xrx500-pdi-subif";
+					reg = <1>;
+					avm,is-lct;
+					avm,shared-deq-port;
+					avm,name = "eth0_0_1_lct";
+				};
 			};
 		};
 	};
