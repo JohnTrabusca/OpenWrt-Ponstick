@@ -1,0 +1,65 @@
+From: Wacke <wackejohn@gmail.com>
+Subject: [PATCH] spi: cadence-quadspi: fix big-endian indirect FIFO word order and use STIG for short writes
+
+On big-endian MIPS (PRX300, !CONFIG_SWAP_IO_SPACE), ioread32_rep() /
+iowrite32_rep() invoke __mem_ioswabl() which calls cpu_to_le32() and swaps
+every 32-bit word, whereas the PRX300 Cadence QSPI AHB indirect FIFO
+already presents words in big-endian byte order (so ioread32()/iowrite32()
+preserve byte order, while ioread32_rep() turned "UBI#" into "#IBU").
+
+Also route short writes (<= CQSPI_STIG_DATA_LEN_MAX) such as SPI-NAND SET
+FEATURE (0x1f) through STIG mode (cqspi_command_write) just like short
+reads, preventing indirect AHB writes from corrupting W25N01GV REG_CFG
+(0xb0 OTP-E) and REG_BLOCK_LOCK (0xa0).
+---
+--- a/drivers/spi/spi-cadence-quadspi.c
++++ b/drivers/spi/spi-cadence-quadspi.c
+@@ -809,8 +809,18 @@
+ 			bytes_to_read = round_down(bytes_to_read, 4);
+ 			/* Read 4 byte word chunks then single bytes */
+ 			if (bytes_to_read) {
++#ifdef CONFIG_CPU_BIG_ENDIAN
++				size_t i;
++
++				for (i = 0; i < bytes_to_read / 4; i++) {
++					u32 w = ioread32(ahb_base);
++
++					memcpy(rxbuf + i * 4, &w, 4);
++				}
++#else
+ 				ioread32_rep(ahb_base, rxbuf,
+ 					     (bytes_to_read / 4));
++#endif
+ 			} else if (!word_remain && mod_bytes) {
+ 				unsigned int temp = ioread32(ahb_base);
+ 
+@@ -1132,7 +1142,18 @@
+ 		mod_bytes = write_bytes % 4;
+ 		/* Write 4 bytes at a time then single bytes. */
+ 		if (write_words) {
++#ifdef CONFIG_CPU_BIG_ENDIAN
++			size_t i;
++
++			for (i = 0; i < write_words; i++) {
++				u32 w;
++
++				memcpy(&w, txbuf + i * 4, 4);
++				iowrite32(w, cqspi->ahb_base);
++			}
++#else
+ 			iowrite32_rep(cqspi->ahb_base, txbuf, write_words);
++#endif
+ 			txbuf += (write_words * 4);
+ 		}
+ 		if (mod_bytes) {
+@@ -1474,7 +1495,9 @@
+ 		return cqspi_read(f_pdata, op);
+ 	}
+ 
+-	if (!op->addr.nbytes || !op->data.buf.out)
++	if (!op->addr.nbytes || !op->data.buf.out ||
++	    (op->data.nbytes <= CQSPI_STIG_DATA_LEN_MAX &&
++	     !cqspi->disable_stig_mode))
+ 		return cqspi_command_write(f_pdata, op);
+ 
+ 	return cqspi_write(f_pdata, op);
