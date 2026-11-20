@@ -1,7 +1,7 @@
 PART_NAME=firmware
 REQUIRE_IMAGE_METADATA=1
 
-RAMFS_COPY_BIN='fw_printenv fw_setenv ubinfo tr head mknod'
+RAMFS_COPY_BIN='fw_printenv fw_setenv ubinfo tr head mknod sort'
 RAMFS_COPY_DATA='/etc/fw_env.config /var/lock/fw_printenv.lock'
 
 platform_check_image() {
@@ -60,6 +60,18 @@ prx126_ubi_mknodes() {
 	done
 }
 
+prx126_unmount_rootfs_data() {
+	local mp
+
+	# Detach old root overlay (e.g. /mnt) before unmounting ubifs (/mnt/overlay)
+	for mp in $(awk '$3 == "overlay" && $2 != "/" { print $2 }' /proc/mounts | sort -r); do
+		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+	done
+	for mp in $(awk '$3 == "ubifs" { print $2 }' /proc/mounts | sort -r); do
+		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+	done
+}
+
 prx126_do_upgrade() {
 	local tar_file="$1"
 	local target_bank kernel_path rootfs_path
@@ -104,19 +116,25 @@ prx126_do_upgrade() {
 	fi
 
 	if [ "$need_resize" -eq 1 ]; then
-		echo "Resizing ${kernel_vol}/${rootfs_vol} (recreating rootfs_data for free PEBs)..."
+		local alloc_ksize="$kernel_size"
+		local alloc_rsize="$rootfs_size"
+		[ "$alloc_ksize" -lt 6291456 ] && alloc_ksize=6291456
+		[ "$alloc_rsize" -lt 10485760 ] && alloc_rsize=10485760
+
+		echo "Resizing ${kernel_vol}/${rootfs_vol} (unmounting and recreating rootfs_data for free PEBs)..."
+		prx126_unmount_rootfs_data
 		if prx126_get_ubi_node "rootfs_data" >/dev/null; then
 			ubirmvol /dev/ubi0 -N rootfs_data || return 1
 		fi
 		if [ -z "$cur_ksize" ]; then
-			ubimkvol /dev/ubi0 -N "$kernel_vol" -s "$kernel_size" || return 1
+			ubimkvol /dev/ubi0 -N "$kernel_vol" -s "$alloc_ksize" || return 1
 		elif [ "$kernel_size" -gt "$cur_ksize" ]; then
-			ubirsvol /dev/ubi0 -N "$kernel_vol" -s "$kernel_size" || return 1
+			ubirsvol /dev/ubi0 -N "$kernel_vol" -s "$alloc_ksize" || return 1
 		fi
 		if [ -z "$cur_rsize" ]; then
-			ubimkvol /dev/ubi0 -N "$rootfs_vol" -s "$rootfs_size" || return 1
+			ubimkvol /dev/ubi0 -N "$rootfs_vol" -s "$alloc_rsize" || return 1
 		elif [ "$rootfs_size" -gt "$cur_rsize" ]; then
-			ubirsvol /dev/ubi0 -N "$rootfs_vol" -s "$rootfs_size" || return 1
+			ubirsvol /dev/ubi0 -N "$rootfs_vol" -s "$alloc_rsize" || return 1
 		fi
 		ubimkvol /dev/ubi0 -N rootfs_data -m || return 1
 		prx126_ubi_mknodes
@@ -132,6 +150,7 @@ prx126_do_upgrade() {
 
 	data_node=$(prx126_get_ubi_node "rootfs_data")
 	if [ -n "$data_node" ]; then
+		prx126_unmount_rootfs_data
 		if [ -s "$UPGRADE_BACKUP" ]; then
 			echo "Restoring config backup into rootfs_data (${data_node})..."
 			ubiupdatevol "$data_node" -t
