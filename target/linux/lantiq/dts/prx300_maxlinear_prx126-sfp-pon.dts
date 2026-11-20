@@ -279,6 +279,13 @@
 			intel,chiptop-syscon = <&sysconf>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&pinctrl_pon_ip &pinctrl_pon_tx_dis>;
+
+			pon_ethernet@0 {
+				compatible = "intel,prx300-pon";
+				reg = <0>;
+				status = "okay";
+				intel,with-rx-fcs;
+			};
 		};
 
 		dma1tx: dma@200000 {

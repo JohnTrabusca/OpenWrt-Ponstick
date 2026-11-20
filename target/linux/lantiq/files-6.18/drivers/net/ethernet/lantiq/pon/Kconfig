@@ -13,3 +13,10 @@ config PRX300_PON_MBOX
 	help
 	  PRX300 PON IP hardware mailbox, firmware loader (prx_xpon_fw_b.bin /
 	  prx_gpon_fw_b.bin), and WAN optical SerDes bringup driver.
+
+config PRX300_PON_ETH
+	tristate "MaxLinear PRX300 PON Ethernet Data Plane driver"
+	depends on SOC_GRX500 && INTEL_DATAPATH && PRX300_PON_MBOX
+	help
+	  PRX300 PON Ethernet data plane driver exposing pon0, tcont, and gem
+	  network devices over GWDPA-DPM (PON WAN port 2 / CQM port 26).
