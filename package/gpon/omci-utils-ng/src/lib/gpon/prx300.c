@@ -1067,6 +1067,20 @@ static void prx300_pon_init(void)
 	(void)prx300_tcont_netdev_add("tcont-omci", 0u, 0u);
 	(void)prx300_gem_netdev_add_ext("gem-omci", 0u, 0u, if_nametoindex("tcont-omci"),
 					3u, 0u, 1u, 0u);
+	{
+		/* Linux requires interface DOWN before SIOCSIFHWADDR */
+		struct ifreq ifr;
+		int sfd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+		if (sfd >= 0) {
+			memset(&ifr, 0, sizeof ifr);
+			snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "gem-omci");
+			if (ioctl(sfd, SIOCGIFFLAGS, &ifr) == 0 && (ifr.ifr_flags & IFF_UP)) {
+				ifr.ifr_flags &= (short)~IFF_UP;
+				(void)ioctl(sfd, SIOCSIFFLAGS, &ifr);
+			}
+			close(sfd);
+		}
+	}
 	(void)if_set_mac("gem-omci", PRX300_OMCI_MAC_ONU);
 	(void)if_set_mtu("gem-omci", 2030);
 	(void)if_set_flags("gem-omci", IFF_UP | IFF_PROMISC);

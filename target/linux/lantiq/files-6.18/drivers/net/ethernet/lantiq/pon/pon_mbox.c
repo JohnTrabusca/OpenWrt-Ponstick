@@ -15,6 +15,7 @@
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/firmware.h>
+#include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/ktime.h>
@@ -165,6 +166,7 @@ struct pon_mbox_priv {
 	struct clk *clk_freq;
 	struct regmap *cgu;
 	struct regmap *chiptop;
+	struct gpio_desc *tx_disable_gpio;
 
 	int irqs[3];
 	u32 ier_mask;
@@ -1197,6 +1199,41 @@ static const struct file_operations pon_mbox_mode_fops = {
 	.write	= pon_mbox_mode_write,
 };
 
+static ssize_t pon_mbox_tx_dis_read(struct file *filp, char __user *ubuf,
+				    size_t count, loff_t *ppos)
+{
+	struct pon_mbox_priv *priv = filp->private_data;
+	char buf[4];
+	int val = priv->tx_disable_gpio ?
+		  gpiod_get_value_cansleep(priv->tx_disable_gpio) : -1;
+	int len = scnprintf(buf, sizeof(buf), "%d\n", val);
+
+	return simple_read_from_buffer(ubuf, count, ppos, buf, len);
+}
+
+static ssize_t pon_mbox_tx_dis_write(struct file *filp, const char __user *ubuf,
+				     size_t count, loff_t *ppos)
+{
+	struct pon_mbox_priv *priv = filp->private_data;
+	bool dis;
+	int ret;
+
+	if (!priv->tx_disable_gpio)
+		return -ENODEV;
+	ret = kstrtobool_from_user(ubuf, count, &dis);
+	if (ret)
+		return ret;
+	gpiod_set_value_cansleep(priv->tx_disable_gpio, dis ? 1 : 0);
+	return count;
+}
+
+static const struct file_operations pon_mbox_tx_dis_fops = {
+	.owner	= THIS_MODULE,
+	.open	= simple_open,
+	.read	= pon_mbox_tx_dis_read,
+	.write	= pon_mbox_tx_dis_write,
+};
+
 static void __iomem *pon_remap_opt(struct platform_device *pdev, const char *name)
 {
 	struct resource *res;
@@ -1271,6 +1308,13 @@ static int pon_mbox_probe(struct platform_device *pdev)
 	priv->clk_freq = devm_clk_get_optional(dev, "freq");
 	if (IS_ERR(priv->clk_freq))
 		return PTR_ERR(priv->clk_freq);
+
+	priv->tx_disable_gpio = devm_gpiod_get_optional(dev, "tx-disable",
+							GPIOD_OUT_LOW);
+	if (IS_ERR(priv->tx_disable_gpio))
+		return PTR_ERR(priv->tx_disable_gpio);
+	if (priv->tx_disable_gpio)
+		dev_info(dev, "PON laser TX enabled (tx-disable GPIO deasserted)\n");
 
 	reset_control_deassert(priv->rst_wanss);
 	reset_control_deassert(priv->rst_ponip);
@@ -1348,6 +1392,8 @@ static int pon_mbox_probe(struct platform_device *pdev)
 				    &pon_mbox_status_fops);
 		debugfs_create_file("mode", 0200, priv->dbg_dir, priv,
 				    &pon_mbox_mode_fops);
+		debugfs_create_file("tx_disable", 0644, priv->dbg_dir, priv,
+				    &pon_mbox_tx_dis_fops);
 	}
 
 	/* Trigger initial PON firmware boot (XGS-PON by default) */

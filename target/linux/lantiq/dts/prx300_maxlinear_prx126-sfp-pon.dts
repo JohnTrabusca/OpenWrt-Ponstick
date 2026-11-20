@@ -234,7 +234,7 @@
 			};
 
 			pinctrl_pon_ip: pon_ip {
-				pins = <20 22 23 24>;
+				pins = <20 22 23 25>;
 				pinmux = <2 2 2 2>;
 				function = "pon_ip";
 				groups = "pon_ip";
@@ -304,6 +304,7 @@
 			reset-names = "wanss", "ponip", "serdes", "xpcs";
 			intel,cgu-syscon = <&cgu0>;
 			intel,chiptop-syscon = <&sysconf>;
+			tx-disable-gpios = <&gpio0 24 GPIO_ACTIVE_HIGH>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&pinctrl_pon_ip &pinctrl_pon_tx_dis>;
 
