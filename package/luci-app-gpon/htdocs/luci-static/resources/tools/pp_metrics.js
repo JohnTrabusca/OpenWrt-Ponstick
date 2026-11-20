@@ -168,7 +168,7 @@ def('optic.vcc_mv', { label: _('Supply voltage'), desc: _('The 3.3 V supply the 
 	bands: { window: true, loErr: 3.0, loWarn: 3.135, hiWarn: 3.465, hiErr: 3.6 } });
 /* lanpsg 0: the MODE (§15: the resolved lane speed is not measurable), its words (Off / Link Down / the speed) */
 def('uni.link', { label: _('Link to the router'), desc: _('The state of the module\'s electrical link to the router.'),
-	fmt: 'enum', enums: { 0: _('Off'), 1: _('Link Down'), 2: '10M', 3: '100M', 4: '1000M', 5: '2500M' }, kind: 'state', colour: 5,
+	fmt: 'enum', enums: { 0: _('Off'), 1: _('Link Down'), 2: '10M', 3: '100M', 4: '1000M', 5: '2500M', 6: '10G', 7: '5G' }, kind: 'state', colour: 5,
 	axis: 'link', min: 0, max: 5, bands: { states: { 0: 'warn', 1: 'err' }, other: 'ok' } });
 /* W638 §8: lanpsg link_status decoded (2/3/4/5 = 10/100/1000/2500; off / down = 0) — the speed the lane really runs at */
 def('uni.speed_mbps', { label: _('Lane speed'), desc: _('The speed the link to the router runs at.'),

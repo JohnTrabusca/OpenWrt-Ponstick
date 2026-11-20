@@ -128,11 +128,30 @@ long ngd_drv_cli(int dev, int fd, const char *cmd, char *reply, u32 cap)
 			return 0;
 		if (cmd && strncmp(cmd, "lanpsg", 6) == 0) {
 			bool up = false;
-			u32 sp = 0;
+			u32 sp = 0, ls = 1u;
 			(void)prx300_lan_status(&up, &sp);
+			if (up) {
+				if (sp >= 10000u) ls = 6u;
+				else if (sp >= 5000u) ls = 7u;
+				else if (sp >= 2500u) ls = 5u;
+				else if (sp >= 1000u) ls = 4u;
+				else if (sp >= 100u) ls = 3u;
+				else ls = 2u;
+			}
 			return (long)snprintf(reply, cap,
-					      "errorcode=0 port_enable=1 link_status=%u speed=%u\n",
-					      up ? 1u : 0u, sp);
+					      "errorcode=0 port_enable=1 link_status=%u phy_duplex=1 speed=%u\n",
+					      ls, sp);
+		}
+		if (cmd && strncmp(cmd, "lantcg", 6) == 0) {
+			unsigned long long rxb = 0, txb = 0, rxp = 0, txp = 0;
+			FILE *f;
+			if ((f = fopen("/sys/class/net/eth0_0/statistics/rx_bytes", "r"))) { (void)fscanf(f, "%llu", &rxb); fclose(f); }
+			if ((f = fopen("/sys/class/net/eth0_0/statistics/tx_bytes", "r"))) { (void)fscanf(f, "%llu", &txb); fclose(f); }
+			if ((f = fopen("/sys/class/net/eth0_0/statistics/rx_packets", "r"))) { (void)fscanf(f, "%llu", &rxp); fclose(f); }
+			if ((f = fopen("/sys/class/net/eth0_0/statistics/tx_packets", "r"))) { (void)fscanf(f, "%llu", &txp); fclose(f); }
+			return (long)snprintf(reply, cap,
+					      "errorcode=0 rx_bytes=%llu tx_bytes=%llu rx_frames=%llu tx_frames=%llu\n",
+					      rxb, txb, rxp, txp);
 		}
 		if (cmd && strncmp(cmd, "ploamsg", 7) == 0) {
 			u32 c = 1u, p = 0u, e = 0u;

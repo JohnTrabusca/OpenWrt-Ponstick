@@ -585,8 +585,6 @@
 				intel,dp-dev-port = <4>;
 				intel,dp-port-id = <4>;
 				mac = <&gsw_mac2>;
-				intel,lct-en = <1>;
-				intel,extra-subif = <4>;
 				mxl,bridge-domain = <UNI_BR_DOMAIN_UC>, <UNI_BR_DOMAIN_UC>,
 						    <UNI_BR_DOMAIN_MC>, <UNI_BR_DOMAIN_BC1>,
 						    <UNI_BR_DOMAIN_US>;
@@ -704,7 +702,7 @@
 		interrupt-parent = <&gic>;
 		interrupts = <GIC_SHARED 110 IRQ_TYPE_EDGE_RISING>;
 		clocks = <&cgu0 PRX300_CLK_QSPI>;
-		cdns,fifo-depth = <128>;
+		cdns,fifo-depth = <256>;
 		cdns,fifo-width = <4>;
 		cdns,trigger-address = <0>;
 		#address-cells = <1>;

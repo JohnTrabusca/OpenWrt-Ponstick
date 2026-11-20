@@ -13,6 +13,9 @@ case "$board" in
 maxlinear,prx126-sfp-pon|\
 *)
 	ucidef_set_interface_lan 'eth0_0'
+	mac=$(sed -n 's/.*ethaddr=\([0-9a-fA-F:]*\).*/\1/p' /proc/cmdline)
+	[ -z "$mac" ] && mac=$(fw_printenv -n ethaddr 2>/dev/null)
+	[ -n "$mac" ] && ucidef_set_interface_macaddr "lan" "$mac"
 	;;
 esac
 
