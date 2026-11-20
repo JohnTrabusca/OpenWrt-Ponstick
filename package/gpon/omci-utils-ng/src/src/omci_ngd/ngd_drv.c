@@ -7,6 +7,7 @@
 #include "gpon/gpon.h"
 #include "gpon/prx300.h"
 #include <string.h>
+#include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -24,6 +25,7 @@
 #define NGD_FIO_OPTIC_EVENT_GET  MIPS_IOR(220, 2, 4)
 
 static int g_prx300_fd[4] = { -1, -1, -1, -1 }; /* 0,2=ONU (ev,live), 1,3=OPTIC (ev,live) */
+static u32 g_prx300_mask[4] = { 0, 0, 0, 0 };
 
 static int ngd_prx300_slot(int fd)
 {
@@ -54,7 +56,11 @@ int ngd_drv_open(int dev)
 
 int ngd_drv_enable(int dev, int fd, u32 mask)
 {
-	if (ngd_is_prx300_fd(fd)) return 0;
+	int slot = ngd_prx300_slot(fd);
+	if (slot >= 0) {
+		g_prx300_mask[slot] = mask;
+		return 0;
+	}
 	if (dev == NGD_DEV_ONU) return gpon_onu_event_enable(fd, mask);
 	u32 v = mask ? 1u : 0u;                    /* enum optic_activation: OPTIC_DISABLE 0, OPTIC_ENABLE 1 */
 	struct gpon_exchange x = { 0, 4, &v };
@@ -70,7 +76,11 @@ int ngd_drv_suspend(int dev, int fd)
 
 int ngd_drv_mask(int dev, int fd, u32 *mask)
 {
-	if (ngd_is_prx300_fd(fd)) { *mask = 0; return 0; }
+	int slot = ngd_prx300_slot(fd);
+	if (slot >= 0) {
+		*mask = g_prx300_mask[slot];
+		return 0;
+	}
 	if (dev == NGD_DEV_ONU) return gpon_onu_event_mask(fd, mask);
 	u32 v = 0xffffffffu;
 	struct gpon_exchange x = { -1, 4, &v };
@@ -113,7 +123,27 @@ int ngd_drv_ploam_state(int fd, u32 st[3])
 
 long ngd_drv_cli(int dev, int fd, const char *cmd, char *reply, u32 cap)
 {
-	if (ngd_is_prx300_fd(fd)) return -ENOTSUP;
+	if (ngd_is_prx300_fd(fd)) {
+		if (!reply || !cap)
+			return 0;
+		if (cmd && strncmp(cmd, "lanpsg", 6) == 0) {
+			bool up = false;
+			u32 sp = 0;
+			(void)prx300_lan_status(&up, &sp);
+			return (long)snprintf(reply, cap,
+					      "errorcode=0 port_enable=1 link_status=%u speed=%u\n",
+					      up ? 1u : 0u, sp);
+		}
+		if (cmd && strncmp(cmd, "ploamsg", 7) == 0) {
+			u32 c = 1u, p = 0u, e = 0u;
+			(void)prx300_ploam_state_get(&c, &p, &e);
+			return (long)snprintf(reply, cap,
+					      "errorcode=0 curr_state=%u previous_state=%u elapsed_msec=%u\n",
+					      c, p, e);
+		}
+		/* Unsupported Falcon CLI verb: return non-negative errorcode=-1 so live handle stays open */
+		return (long)snprintf(reply, cap, "errorcode=-1\n");
+	}
 	return gpon_cli(fd, dev == NGD_DEV_OPTIC ? GPON_OPTIC : GPON_ONU, cmd, reply, cap);
 }
 

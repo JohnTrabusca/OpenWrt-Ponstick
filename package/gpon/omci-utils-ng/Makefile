@@ -207,6 +207,13 @@ define Package/omci-utils-ng/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/presets/persona/*.ini $(1)/usr/share/omci-ng/persona/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/omci_ngd/files/omci_ngd.init $(1)/etc/init.d/omci_ngd
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/monitor/files/monitor.init $(1)/etc/init.d/monitor
+ifdef CONFIG_TARGET_lantiq_prx300
+	$(INSTALL_BIN) ./files/prx300/omcid.init $(1)/etc/init.d/omcid
+	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/mibs
+	$(INSTALL_CONF) ./files/prx300/gpon.config $(1)/etc/config/gpon
+	$(INSTALL_DATA) ./files/prx300/mibs/*.ini $(1)/etc/mibs/
+	$(LN) prx300_1U.ini $(1)/etc/mibs/data_1g_8q_us1280_ds512.ini
+endif
 	# W1025: THE way our shell scripts log (omng_say: the kernel log before logd starts, logger after) — sourced by the
 	# uci-defaults below, gpon_config_migrate and luci-app-gpon's
 	$(INSTALL_DIR) $(1)/lib/functions

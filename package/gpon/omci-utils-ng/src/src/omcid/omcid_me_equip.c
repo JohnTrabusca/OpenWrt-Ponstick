@@ -682,11 +682,11 @@ static const struct me_attr cardholder_attrs[] = {   /* DATA: model class 5 / re
 	{ 8, 1, 45, 1, 1, "ARC" },
 	{ 9, 1, 46, 1, 1, "ARC interval" },
 };
-static const u16 cp_plugin[] = { 0, 22, 23, 24, 47, 48, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };   /* 0x4549b0 */
+static const u16 cp_plugin[] = { 0, 22, 23, 24, 47, 48, 49, 237, 238, 239, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };   /* 0x4549b0 + G.988 10G/XG(S)-PON */
 static const u16 cp_protsw[] = { 0, 1, 2, 3 };                                                               /* 0x4549a8 */
 static const struct lim lim_cardholder[] = {
-	{ 1, LIM_ENUM, 0, 0, cp_plugin, 16 },
-	{ 2, LIM_ENUM, 0, 0, cp_plugin, 16 },
+	{ 1, LIM_ENUM, 0, 0, cp_plugin, ARRAY_LEN(cp_plugin) },
+	{ 2, LIM_ENUM, 0, 0, cp_plugin, ARRAY_LEN(cp_plugin) },
 	{ 3, LIM_RANGE, 0, 0xff, NULL, 0 },
 	{ 7, LIM_ENUM, 0, 0, cp_protsw, 4 },
 	{ 8, LIM_RANGE, 0, 1, NULL, 0 },
@@ -725,10 +725,10 @@ static const struct me_attr circuit_pack_attrs[] = {   /* DATA: model class 6 / 
 	{ 13, 1, 54, 1, 0, "Total traffic sched num" },
 	{ 14, 4, 55, 1, 1, "Power shed override" },
 };
-static const u16 cp_cp_type[] = { 22, 23, 24, 47, 48, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };   /* 0x455098 */
+static const u16 cp_cp_type[] = { 22, 23, 24, 47, 48, 49, 237, 238, 239, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };   /* 0x455098 + G.988 10G/XG(S)-PON */
 static const u16 cp_cp_bip[] = { 0, 1, 2 };                                                               /* 0x455090 */
 static const struct lim lim_circuit_pack[] = {
-	{ 1, LIM_ENUM, 0, 0, cp_cp_type, 15 },
+	{ 1, LIM_ENUM, 0, 0, cp_cp_type, ARRAY_LEN(cp_cp_type) },
 	{ 2, LIM_RANGE, 0, 0xff, NULL, 0 },
 	{ 6, LIM_RANGE, 0, 1, NULL, 0 },
 	{ 7, LIM_RANGE, 0, 2, NULL, 0 },

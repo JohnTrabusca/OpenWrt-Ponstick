@@ -11,8 +11,15 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/ioctl.h>
+#include <sys/eventfd.h>
+#include <net/if.h>
+#include <arpa/inet.h>
 #include <linux/netlink.h>
 #include <linux/genetlink.h>
+#include <linux/rtnetlink.h>
+#include <linux/if_packet.h>
+#include <linux/if_ether.h>
 
 #define PRX300_GENL_NAME	"pon_mbox"
 #define PRX300_MBOX_C_MSG	1u
@@ -473,5 +480,377 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 	}
 	default:
 		return -ENOTTY;
+	}
+}
+
+/* ---- PRX300 credentials (SN / Registration ID) ---- */
+
+static u8 g_prx300_sn[8] = { 'P', 'O', 'T', 'R', 0x00, 0x00, 0x00, 0x01 };
+static u8 g_prx300_reg[36];
+static u8 g_prx300_mode = PRX300_PON_MODE_XGSPON;
+
+void prx300_cred_get(u8 sn[8], u8 reg_id[36])
+{
+	if (sn)
+		memcpy(sn, g_prx300_sn, 8u);
+	if (reg_id)
+		memcpy(reg_id, g_prx300_reg, 36u);
+}
+
+int prx300_cred_set(const u8 sn[8], const u8 *reg_id, u32 reg_len, u8 pon_mode)
+{
+	u8 payload[44];
+
+	if (sn)
+		memcpy(g_prx300_sn, sn, 8u);
+	if (reg_id && reg_len) {
+		u32 copy = reg_len < 36u ? reg_len : 36u;
+		memset(g_prx300_reg, 0, sizeof g_prx300_reg);
+		memcpy(g_prx300_reg, reg_id, copy);
+	}
+	if (pon_mode != PRX300_PON_MODE_UNKNOWN)
+		g_prx300_mode = pon_mode;
+
+	memset(payload, 0, sizeof payload);
+	memcpy(payload, g_prx300_sn, 8u);
+	if (g_prx300_mode == PRX300_PON_MODE_GPON) {
+		memcpy(payload + 8, g_prx300_reg, 10u);
+		return prx300_mbox_send(PRX300_GPON_CRED_CMD_ID, PRX300_MBOX_D_WRITE,
+					payload, 20u, NULL, 0);
+	}
+	memcpy(payload + 8, g_prx300_reg, 36u);
+	return prx300_mbox_send(PRX300_XGPON_CRED_CMD_ID, PRX300_MBOX_D_WRITE,
+				payload, 44u, NULL, 0);
+}
+
+/* ---- PRX300 pon_eth RTNL GEM netdev & AF_PACKET OMCI transport ---- */
+
+static int if_set_up(const char *ifname)
+{
+	struct ifreq ifr;
+	int fd, rc = 0;
+
+	fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -errno;
+	memset(&ifr, 0, sizeof ifr);
+	snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "%s", ifname);
+	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) {
+		rc = -errno;
+	} else {
+		ifr.ifr_flags |= IFF_UP;
+		if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0)
+			rc = -errno;
+	}
+	close(fd);
+	return rc;
+}
+
+static u8 *rta_append(u8 *p, u16 type, const void *val, u16 len)
+{
+	struct rtattr rta;
+	u16 total = (u16)RTA_ALIGN(RTA_LENGTH(len));
+
+	rta.rta_len = (u16)RTA_LENGTH(len);
+	rta.rta_type = type;
+	memcpy(p, &rta, sizeof rta);
+	if (len && val)
+		memcpy(p + sizeof rta, val, len);
+	if (total > RTA_LENGTH(len))
+		memset(p + RTA_LENGTH(len), 0, (size_t)(total - RTA_LENGTH(len)));
+	return p + total;
+}
+
+int prx300_gem_netdev_add(const char *ifname, u8 gem_idx, u16 gem_id)
+{
+	u8 buf[512];
+	struct nlmsghdr *nlh;
+	struct ifinfomsg *ifi;
+	struct sockaddr_nl sa;
+	u8 *p, *linkinfo_start, *infodata_start;
+	u32 link_idx;
+	int fd, rc = 0;
+
+	if (!ifname || !ifname[0])
+		return -EINVAL;
+
+	if (if_nametoindex(ifname) != 0)
+		return if_set_up(ifname);
+
+	link_idx = if_nametoindex("pon0");
+	if (link_idx == 0)
+		return -ENODEV;
+	(void)if_set_up("pon0");
+
+	fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+	if (fd < 0)
+		return -errno;
+	memset(&sa, 0, sizeof sa);
+	sa.nl_family = AF_NETLINK;
+	if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0) {
+		rc = -errno;
+		close(fd);
+		return rc;
+	}
+
+	memset(buf, 0, sizeof buf);
+	nlh = (struct nlmsghdr *)buf;
+	ifi = (struct ifinfomsg *)(buf + NLMSG_HDRLEN);
+	nlh->nlmsg_type = RTM_NEWLINK;
+	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE | NLM_F_EXCL | NLM_F_ACK;
+	nlh->nlmsg_seq = ++g_genl_seq;
+	ifi->ifi_family = AF_UNSPEC;
+
+	p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
+	p = rta_append(p, IFLA_IFNAME, ifname, (u16)(strlen(ifname) + 1u));
+	p = rta_append(p, IFLA_LINK, &link_idx, 4u);
+
+	/* Nested IFLA_LINKINFO { IFLA_INFO_KIND="gem", IFLA_INFO_DATA { IDX=1, ID=2 } } */
+	linkinfo_start = p;
+	p = rta_append(p, IFLA_LINKINFO, NULL, 0);
+	p = rta_append(p, IFLA_INFO_KIND, "gem", 4u);
+	infodata_start = p;
+	p = rta_append(p, IFLA_INFO_DATA, NULL, 0);
+	p = rta_append(p, 1u /* IFLA_PON_GEM_IDX */, &gem_idx, 1u);
+	p = rta_append(p, 2u /* IFLA_PON_GEM_ID */, &gem_id, 2u);
+	{
+		struct rtattr hdr;
+		u16 len = (u16)(p - infodata_start);
+		memcpy(&hdr, infodata_start, sizeof hdr);
+		hdr.rta_len = len;
+		memcpy(infodata_start, &hdr, sizeof hdr);
+		len = (u16)(p - linkinfo_start);
+		memcpy(&hdr, linkinfo_start, sizeof hdr);
+		hdr.rta_len = len;
+		memcpy(linkinfo_start, &hdr, sizeof hdr);
+	}
+	nlh->nlmsg_len = (u32)(p - buf);
+
+	if (send(fd, buf, nlh->nlmsg_len, 0) < 0)
+		rc = -errno;
+	else {
+		ssize_t n = recv(fd, buf, sizeof buf, 0);
+		if (n >= (ssize_t)(NLMSG_HDRLEN + sizeof(struct nlmsgerr)) &&
+		    nlh->nlmsg_type == NLMSG_ERROR) {
+			struct nlmsgerr *err = (struct nlmsgerr *)(buf + NLMSG_HDRLEN);
+			rc = err->error;
+		}
+	}
+	close(fd);
+	if (rc == 0 || rc == -EEXIST)
+		return if_set_up(ifname);
+	return rc;
+}
+
+int prx300_gem_netdev_del(const char *ifname)
+{
+	u8 buf[256];
+	struct nlmsghdr *nlh;
+	struct ifinfomsg *ifi;
+	struct sockaddr_nl sa;
+	u32 ifidx;
+	int fd, rc = 0;
+
+	if (!ifname || !ifname[0])
+		return -EINVAL;
+	ifidx = if_nametoindex(ifname);
+	if (ifidx == 0)
+		return 0;
+
+	fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+	if (fd < 0)
+		return -errno;
+	memset(&sa, 0, sizeof sa);
+	sa.nl_family = AF_NETLINK;
+	if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0) {
+		rc = -errno;
+		close(fd);
+		return rc;
+	}
+
+	memset(buf, 0, sizeof buf);
+	nlh = (struct nlmsghdr *)buf;
+	ifi = (struct ifinfomsg *)(buf + NLMSG_HDRLEN);
+	nlh->nlmsg_type = RTM_DELLINK;
+	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+	nlh->nlmsg_seq = ++g_genl_seq;
+	ifi->ifi_family = AF_UNSPEC;
+	ifi->ifi_index = (int)ifidx;
+	nlh->nlmsg_len = (u32)(NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi)));
+
+	if (send(fd, buf, nlh->nlmsg_len, 0) < 0)
+		rc = -errno;
+	else {
+		ssize_t n = recv(fd, buf, sizeof buf, 0);
+		if (n >= (ssize_t)(NLMSG_HDRLEN + sizeof(struct nlmsgerr)) &&
+		    nlh->nlmsg_type == NLMSG_ERROR) {
+			struct nlmsgerr *err = (struct nlmsgerr *)(buf + NLMSG_HDRLEN);
+			rc = err->error;
+		}
+	}
+	close(fd);
+	return rc;
+}
+
+int prx300_omci_sock_open(bool *is_packet_sock)
+{
+	struct sockaddr_ll sll;
+	unsigned int ifidx;
+	int fd;
+
+	if (is_packet_sock)
+		*is_packet_sock = false;
+
+	(void)prx300_gem_netdev_add("gem-omci", 0u, 0u);
+	ifidx = if_nametoindex("gem-omci");
+	if (ifidx != 0) {
+		fd = socket(AF_PACKET, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC,
+			    htons(ETH_P_ALL));
+		if (fd >= 0) {
+			memset(&sll, 0, sizeof sll);
+			sll.sll_family = AF_PACKET;
+			sll.sll_protocol = htons(ETH_P_ALL);
+			sll.sll_ifindex = (int)ifidx;
+			if (bind(fd, (struct sockaddr *)&sll, sizeof sll) == 0) {
+				if (is_packet_sock)
+					*is_packet_sock = true;
+				return fd;
+			}
+			close(fd);
+		}
+	}
+
+	/* Fallback sentinel fd so omcid's poll() loop sleeps cleanly */
+	return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+}
+
+int prx300_omci_send(int fd, bool is_packet_sock, const u8 *msg, u32 len)
+{
+	ssize_t n;
+
+	if (fd < 0 || !msg || !len)
+		return -EINVAL;
+	if (!is_packet_sock)
+		return 0;
+	n = send(fd, msg, len, MSG_DONTWAIT);
+	return n < 0 ? -errno : 0;
+}
+
+int prx300_omci_recv(int fd, bool is_packet_sock, u8 *out, u32 cap, u32 *out_len)
+{
+	ssize_t n;
+
+	if (out_len)
+		*out_len = 0u;
+	if (fd < 0 || !is_packet_sock)
+		return 0;
+	n = recv(fd, out, cap, MSG_DONTWAIT);
+	if (n < 0)
+		return (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -errno;
+	if (n < 14)
+		return 0;
+	if (out_len)
+		*out_len = (u32)n;
+	return 1;
+}
+
+/* ---- PRX300 omcid Falcon-ioctl translator ---- */
+
+int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
+{
+	u8 *b = (u8 *)data;
+	int rc;
+
+	/* First try the shared typed getters (DDM RX/TX/LT/DT/VCC, PLOAM, PSM, VERSION) */
+	rc = prx300_typed_ioctl(is_optic, cmd, data, size);
+	if (rc != -ENOTTY)
+		return rc;
+
+	if (is_optic)
+		return 0;
+
+	switch (cmd) {
+	case 0x400c0111u: /* OMCID_IOC_ONU_PORTMAP_GET (12 B): cnt_lport @0, map[11] @1 */
+		if (b && size >= 2u) {
+			memset(b, 0, size);
+			b[0] = 1u; /* 1 physical LAN UNI port (eth0_0 10GBASE-R) */
+			b[1] = 0u;
+		}
+		return 0;
+	case 0x401c0461u: /* OMCID_IOC_GPE_CAPABILITY_GET (28 B) */
+		if (b && size >= 28u) {
+			memset(b, 0, size);
+			set_be32(b + 0, 256u);  /* max_gem_port */
+			set_be32(b + 4, 256u);  /* max_tcont */
+			set_be32(b + 8, 1u);    /* max_eth_uni */
+			set_be32(b + 12, 0u);
+			set_be32(b + 16, 88u);  /* max_queue */
+			set_be32(b + 20, 2594u);
+			set_be32(b + 24, 4u);
+		}
+		return 0;
+	case 0x40080314u: /* OMCID_IOC_GTC_SERIAL_NUMBER_GET (8 B) */
+		if (b && size >= 8u)
+			prx300_cred_get(b, NULL);
+		return 0;
+	case 0x80080313u: /* FIO_GTC_SERIAL_NUMBER_SET (8 B) */
+		if (b && size >= 8u)
+			(void)prx300_cred_set(b, NULL, 0u, PRX300_PON_MODE_UNKNOWN);
+		return 0;
+	case 0x800a0315u: /* FIO_GTC_PASSWORD_SET (10 B) */
+	case 0x80240315u: /* FIO_GTC_PASSWORD_SET (36 B) */
+		if (b && size >= 10u)
+			(void)prx300_cred_set(NULL, b, size, PRX300_PON_MODE_UNKNOWN);
+		return 0;
+	case 0x402c0304u: { /* OMCID_IOC_GTC_STATUS_GET (44 B) */
+		u32 cur = 1u;
+		if (b && size >= 4u) {
+			memset(b, 0, size);
+			(void)prx300_ploam_state_get(&cur, NULL, NULL);
+			set_be32(b + 0, cur);
+		}
+		return 0;
+	}
+	case 0xc0340704u: /* OMCID_IOC_LAN_PORT_CFG_GET (52 B) */
+	case 0xc010070au: { /* FIO_LAN_PORT_STATUS_GET (16 B) */
+		bool up = false;
+		u32 sp = 0u;
+		(void)prx300_lan_status(&up, &sp);
+		if (b && size >= 16u) {
+			memset(b, 0, size);
+			set_be32(b + 4, 1u);
+			set_be32(b + 8, up ? 1u : 0u);
+			set_be32(b + 12, sp);
+		}
+		return 0;
+	}
+	case 0xc01c0404u: { /* OMCID_IOC_GPE_GEM_PORT_ADD (28 B): gem_idx @0, gem_id @4 */
+		if (b && size >= 8u) {
+			u32 gidx = get_be32(b + 0);
+			u32 gid = get_be32(b + 4);
+			if (gidx > 0u && gidx < 256u) {
+				char name[16];
+				snprintf(name, sizeof name, "gem%u", gidx);
+				(void)prx300_gem_netdev_add(name, (u8)gidx, (u16)gid);
+			}
+		}
+		return 0;
+	}
+	case 0x80040405u: { /* OMCID_IOC_GPE_GEM_PORT_DELETE (4 B): gem_idx @0 */
+		if (b && size >= 4u) {
+			u32 gidx = get_be32(b + 0);
+			if (gidx > 0u && gidx < 256u) {
+				char name[16];
+				snprintf(name, sizeof name, "gem%u", gidx);
+				(void)prx300_gem_netdev_del(name);
+			}
+		}
+		return 0;
+	}
+	default:
+		/* Falcon-only GPE/SCE internal table ioctls succeed as no-ops on PRX300 */
+		if (b && size && ((cmd >> 29) == 2u))
+			memset(b, 0, size);
+		return 0;
 	}
 }

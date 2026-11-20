@@ -273,13 +273,15 @@ static int check_dev(struct uenv_dev *d)
 		struct mtdio_info mi;
 		r = ioctl(fd, MTDIO_GETINFO, &mi) < 0 ? -errno : 0;
 		if (!r) {
-			if (mi.type == UENV_MTD_NANDFLASH || mi.type == UENV_MTD_UBIVOLUME) r = -ENOTSUP;   /* difference 6 */
-			else if (mi.type != UENV_MTD_NORFLASH && mi.type != UENV_MTD_DATAFLASH) r = -EINVAL;
+			if (mi.type == UENV_MTD_UBIVOLUME) r = -ENOTSUP;   /* difference 6 */
+			else if (mi.type != UENV_MTD_NORFLASH && mi.type != UENV_MTD_DATAFLASH &&
+				 mi.type != UENV_MTD_NANDFLASH) r = -EINVAL;
 		}
 		if (!r) {
 			d->is_chr = true;
 			d->mtd_type = mi.type;
-			if (d->erasesize == 0 && d->sectors == 0 && mi.erasesize > 0 && mi.type == UENV_MTD_NORFLASH)
+			if (d->erasesize == 0 && d->sectors == 0 && mi.erasesize > 0 &&
+			    (mi.type == UENV_MTD_NORFLASH || mi.type == UENV_MTD_NANDFLASH))
 				d->erasesize = mi.erasesize;
 			if (d->erasesize == 0) d->erasesize = d->envsize;
 		}
@@ -349,6 +351,7 @@ int uenv_open(struct uenv *e, const char *config_path, const char *lockpath, u8 
 		int t0 = e->cfg.dev[0].mtd_type, t1 = e->cfg.dev[1].mtd_type;
 		if (t0 == UENV_MTD_NORFLASH && t1 == UENV_MTD_NORFLASH) e->scheme = UENV_FLAG_BOOLEAN;
 		else if (t0 == UENV_MTD_DATAFLASH && t1 == UENV_MTD_DATAFLASH) e->scheme = UENV_FLAG_BOOLEAN;
+		else if (t0 == UENV_MTD_NANDFLASH && t1 == UENV_MTD_NANDFLASH) e->scheme = UENV_FLAG_INCREMENTAL;
 		else if (t0 == UENV_MTD_ABSENT && t1 == UENV_MTD_ABSENT)
 			e->scheme = (flags & UENV_FORCE_BOOLEAN) ? UENV_FLAG_BOOLEAN : UENV_FLAG_INCREMENTAL;
 		else { r = -EINVAL; goto fail; }               /* "Incompatible flash types!" */
@@ -506,8 +509,10 @@ static int write_allowed(const struct uenv *e)
 {
 	if (!e->work) return -EINVAL;
 	if (e->overlap) return -EINVAL;                    /* difference 7: the write would erase the only copy */
-	for (u32 i = 0; i < e->cfg.ndev; i++)
+	for (u32 i = 0; i < e->cfg.ndev; i++) {
+		if (e->cfg.dev[i].mtd_type == UENV_MTD_NANDFLASH) return -ENOTSUP;
 		if (e->cfg.dev[i].is_chr && !(e->flags & UENV_ALLOW_MTD_WRITE)) return -EPERM;   /* difference 5 */
+	}
 	return 0;
 }
 

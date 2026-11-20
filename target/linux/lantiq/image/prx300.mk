@@ -7,6 +7,7 @@ define Device/maxlinear_prx126-sfp-pon
   $(Device/NAND)
   DEVICE_VENDOR := MaxLinear
   DEVICE_MODEL := PRX126 SFP PON
+  DEVICE_PACKAGES := omci-utils-ng omci-utils-ng-assist luci-light luci-app-gpon
   IMAGES := sysupgrade.bin
 endef
 TARGET_DEVICES += maxlinear_prx126-sfp-pon

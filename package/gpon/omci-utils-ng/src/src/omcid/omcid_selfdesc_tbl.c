@@ -5,23 +5,23 @@
 #include "omcid_selfdesc.h"
 
 static const u8 sd_al_5[] = { 0, 1, 2, 3, 4 };
-static const u16 sd_cp_5_1[] = { 0, 22, 23, 24, 47, 48, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
-static const u16 sd_cp_5_2[] = { 0, 22, 23, 24, 47, 48, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
+static const u16 sd_cp_5_1[] = { 0, 22, 23, 24, 47, 48, 49, 237, 238, 239, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
+static const u16 sd_cp_5_2[] = { 0, 22, 23, 24, 47, 48, 49, 237, 238, 239, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
 static const u16 sd_cp_5_7[] = { 0, 1, 2, 3 };
-static const struct omcid_sd_cp sd_cps_5[] = { { 1, 16, sd_cp_5_1 }, { 2, 16, sd_cp_5_2 }, { 7, 4, sd_cp_5_7 } };
+static const struct omcid_sd_cp sd_cps_5[] = { { 1, 20, sd_cp_5_1 }, { 2, 20, sd_cp_5_2 }, { 7, 4, sd_cp_5_7 } };
 static const u8 sd_al_6[] = { 0, 1, 2, 3, 4, 5 };
-static const u16 sd_cp_6_1[] = { 22, 23, 24, 47, 48, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
+static const u16 sd_cp_6_1[] = { 22, 23, 24, 47, 48, 49, 237, 238, 239, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
 static const u16 sd_cp_6_8[] = { 0, 1, 2 };
-static const struct omcid_sd_cp sd_cps_6[] = { { 1, 15, sd_cp_6_1 }, { 8, 3, sd_cp_6_8 } };
+static const struct omcid_sd_cp sd_cps_6[] = { { 1, 19, sd_cp_6_1 }, { 8, 3, sd_cp_6_8 } };
 static const u8 sd_al_11[] = { 0 };
-static const u16 sd_cp_11_1[] = { 0, 22, 23, 24, 47, 243, 244, 245, 246, 247, 248, 249 };
-static const u16 sd_cp_11_2[] = { 0, 22, 23, 24, 47, 243, 244, 245, 246, 247, 248, 249 };
-static const u16 sd_cp_11_3[] = { 0, 1, 2, 3, 4, 16, 17, 18, 19, 20, 32, 48 };
+static const u16 sd_cp_11_1[] = { 0, 22, 23, 24, 47, 49, 243, 244, 245, 246, 247, 248, 249 };
+static const u16 sd_cp_11_2[] = { 0, 22, 23, 24, 47, 49, 243, 244, 245, 246, 247, 248, 249 };
+static const u16 sd_cp_11_3[] = { 0, 1, 2, 3, 4, 6, 16, 17, 18, 19, 20, 32, 48 };
 static const u16 sd_cp_11_4[] = { 0, 3 };
 static const u16 sd_cp_11_7[] = { 0, 1, 2, 3, 17, 18, 19 };
 static const u16 sd_cp_11_9[] = { 0, 1 };
 static const u16 sd_cp_11_11[] = { 0, 1, 2 };
-static const struct omcid_sd_cp sd_cps_11[] = { { 1, 12, sd_cp_11_1 }, { 2, 12, sd_cp_11_2 }, { 3, 12, sd_cp_11_3 }, { 4, 2, sd_cp_11_4 }, { 7, 7, sd_cp_11_7 }, { 9, 2, sd_cp_11_9 }, { 11, 3, sd_cp_11_11 } };
+static const struct omcid_sd_cp sd_cps_11[] = { { 1, 13, sd_cp_11_1 }, { 2, 13, sd_cp_11_2 }, { 3, 13, sd_cp_11_3 }, { 4, 2, sd_cp_11_4 }, { 7, 7, sd_cp_11_7 }, { 9, 2, sd_cp_11_9 }, { 11, 3, sd_cp_11_11 } };
 static const u16 sd_cp_47_3[] = { 1, 3, 4, 5, 6, 11, 255 };
 static const struct omcid_sd_cp sd_cps_47[] = { { 3, 7, sd_cp_47_3 } };
 static const u16 sd_cp_48_2[] = { 0, 1, 2, 3, 4, 5, 6, 7 };

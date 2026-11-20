@@ -7,12 +7,12 @@
 static const struct omcid_vd_attr vd_at_2[] = {
 	{  1,   0, 1, 0x0003, 0x3ff, 0, 4, 0x0ull, 0xffull, 0x0, 0, NULL },
 };
-static const u16 vd_cp_5_1[] = { 0, 22, 23, 24, 47, 48, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
-static const u16 vd_cp_5_2[] = { 0, 22, 23, 24, 47, 48, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
+static const u16 vd_cp_5_1[] = { 0, 22, 23, 24, 47, 48, 49, 237, 238, 239, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
+static const u16 vd_cp_5_2[] = { 0, 22, 23, 24, 47, 48, 49, 237, 238, 239, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
 static const u16 vd_cp_5_7[] = { 0, 1, 2, 3 };
 static const struct omcid_vd_attr vd_at_5[] = {
-	{  1,   0, 1, 0x0009, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 16, vd_cp_5_1 },
-	{  2,   1, 1, 0x0003, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 16, vd_cp_5_2 },
+	{  1,   0, 1, 0x0009, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 20, vd_cp_5_1 },
+	{  2,   1, 1, 0x0003, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 20, vd_cp_5_2 },
 	{  3,   2, 1, 0x0011, 0x3ff, 0, 4, 0x0ull, 0xffull, 0x0, 0, NULL },
 	{  4,   3, 20, 0x0091, 0x3ff, 0, 5, 0x0ull, 0x0ull, 0x0, 0, NULL },
 	{  5,  23, 20, 0x0099, 0x3ff, 0, 5, 0x0ull, 0x0ull, 0x0, 0, NULL },
@@ -21,10 +21,10 @@ static const struct omcid_vd_attr vd_at_5[] = {
 	{  8,  45, 1, 0x001b, 0x3ff, 0, 4, 0x0ull, 0x1ull, 0x0, 0, NULL },
 	{  9,  46, 1, 0x0013, 0x3ff, 0, 4, 0x0ull, 0xffull, 0x0, 0, NULL },
 };
-static const u16 vd_cp_6_1[] = { 22, 23, 24, 47, 48, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
+static const u16 vd_cp_6_1[] = { 22, 23, 24, 47, 48, 49, 237, 238, 239, 243, 244, 245, 246, 247, 248, 249, 32, 35, 37 };
 static const u16 vd_cp_6_8[] = { 0, 1, 2 };
 static const struct omcid_vd_attr vd_at_6[] = {
-	{  1,   0, 1, 0x0005, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 15, vd_cp_6_1 },
+	{  1,   0, 1, 0x0005, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 19, vd_cp_6_1 },
 	{  2,   1, 1, 0x0011, 0x3ff, 0, 4, 0x0ull, 0xffull, 0x0, 0, NULL },
 	{  3,   2, 8, 0x0081, 0x3ff, 1, 5, 0x0ull, 0x0ull, 0x0, 0, NULL },
 	{  4,  10, 14, 0x0081, 0x3ff, 0, 5, 0x0ull, 0x0ull, 0x0, 0, NULL },
@@ -45,17 +45,17 @@ static const struct omcid_vd_attr vd_at_7[] = {
 	{  3,  15, 1, 0x0001, 0x3ff, 0, 4, 0x0ull, 0x1ull, 0x0, 0, NULL },
 	{  4,  16, 1, 0x0001, 0x3ff, 0, 4, 0x0ull, 0x1ull, 0x0, 0, NULL },
 };
-static const u16 vd_cp_11_1[] = { 0, 22, 23, 24, 47, 243, 244, 245, 246, 247, 248, 249 };
-static const u16 vd_cp_11_2[] = { 0, 22, 23, 24, 47, 243, 244, 245, 246, 247, 248, 249 };
-static const u16 vd_cp_11_3[] = { 0, 1, 2, 3, 4, 16, 17, 18, 19, 20, 32, 48 };
+static const u16 vd_cp_11_1[] = { 0, 22, 23, 24, 47, 49, 243, 244, 245, 246, 247, 248, 249 };
+static const u16 vd_cp_11_2[] = { 0, 22, 23, 24, 47, 49, 243, 244, 245, 246, 247, 248, 249 };
+static const u16 vd_cp_11_3[] = { 0, 1, 2, 3, 4, 6, 16, 17, 18, 19, 20, 32, 48 };
 static const u16 vd_cp_11_4[] = { 0, 3 };
 static const u16 vd_cp_11_7[] = { 0, 1, 2, 3, 17, 18, 19 };
 static const u16 vd_cp_11_9[] = { 0, 1 };
 static const u16 vd_cp_11_11[] = { 0, 1, 2 };
 static const struct omcid_vd_attr vd_at_11[] = {
-	{  1,   0, 1, 0x0203, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 12, vd_cp_11_1 },
-	{  2,   1, 1, 0x0009, 0x3ff, 1, 6, 0x0ull, 0x0ull, 0x0, 12, vd_cp_11_2 },
-	{  3,   2, 1, 0x0003, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 12, vd_cp_11_3 },
+	{  1,   0, 1, 0x0203, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 13, vd_cp_11_1 },
+	{  2,   1, 1, 0x0009, 0x3ff, 1, 6, 0x0ull, 0x0ull, 0x0, 13, vd_cp_11_2 },
+	{  3,   2, 1, 0x0003, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 13, vd_cp_11_3 },
 	{  4,   3, 1, 0x0003, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 2, vd_cp_11_4 },
 	{  5,   4, 1, 0x0003, 0x3ff, 0, 4, 0x0ull, 0x1ull, 0x0, 0, NULL },
 	{  6,   5, 1, 0x0219, 0x3ff, 1, 4, 0x0ull, 0x1ull, 0x0, 0, NULL },
@@ -420,7 +420,7 @@ static const struct omcid_vd_attr vd_at_257[] = {
 static const u16 vd_cp_262_2[] = { 1 };
 static const u16 vd_cp_262_3[] = { 0, 1, 2 };
 static const struct omcid_vd_attr vd_at_262[] = {
-	{  1,   0, 2, 0x0003, 0x3ff, 0, 4, 0x0ull, 0xfffull, 0x0, 0, NULL },
+	{  1,   0, 2, 0x0003, 0x3ff, 0, 4, 0x0ull, 0xffffull, 0x0, 0, NULL },
 	{  2,   2, 1, 0x0001, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 1, vd_cp_262_2 },
 	{  3,   3, 1, 0x0003, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 3, vd_cp_262_3 },
 };
@@ -473,7 +473,7 @@ static const struct omcid_vd_attr vd_at_267[] = {
 };
 static const u16 vd_cp_268_3[] = { 1, 2, 3 };
 static const struct omcid_vd_attr vd_at_268[] = {
-	{  1,   0, 2, 0x0007, 0x3ff, 0, 4, 0x0ull, 0xfffull, 0x0, 0, NULL },
+	{  1,   0, 2, 0x0007, 0x3ff, 0, 4, 0x0ull, 0xffffull, 0x0, 0, NULL },
 	{  2,   2, 2, 0x0007, 0x3ff, 0, 1, 0x0ull, 0xffffull, 0x0, 0, NULL },
 	{  3,   4, 1, 0x0007, 0x3ff, 0, 6, 0x0ull, 0x0ull, 0x0, 3, vd_cp_268_3 },
 	{  4,   5, 2, 0x0007, 0x3ff, 0, 1, 0x0ull, 0xffffull, 0x0, 0, NULL },

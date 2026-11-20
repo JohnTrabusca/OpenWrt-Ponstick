@@ -12,12 +12,14 @@
  */
 #include "omcid_mcc.h"
 #include "omcid_untag.h"   /* W1090: the router's DHCP / PPPoE discovery frames (observed, sent on unchanged) */
+#include "gpon/prx300.h"
 #include "mono/mono.h"
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
+#include <sys/eventfd.h>
 
 #if defined(__mips__)
 
@@ -50,6 +52,14 @@ int omci_mcc_sys_open(struct omci_ctx *ctx)
 	struct sockaddr_ll sll;
 	struct omci_mcc_io io = { NULL, mcc_send, mcc_now };
 	int fd, rc, ifindex;
+	if (prx300_is_active()) {
+		fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+		if (fd < 0)
+			return -errno;
+		mcc_fd = fd;
+		omci_mcc_init(ctx, &io);
+		return fd;
+	}
 	fd = socket(AF_PACKET, SOCK_RAW | SOCK_CLOEXEC, MCC_ETH_P_ALL);
 	if (fd < 0)
 		return -errno;

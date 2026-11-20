@@ -14,7 +14,13 @@
 #define PRX300_MBOX_D_READ		1u
 
 #define PRX300_FW_VERSION_CMD_ID	0x0001u
+#define PRX300_OPTIC_CFG_CMD_ID		0x000au
+#define PRX300_PLOAMD_CFG_CMD_ID	0x201cu
 #define PRX300_PLOAM_STATE_CMD_ID	0x2024u
+#define PRX300_GTC_CFG_CMD_ID		0x2040u
+#define PRX300_OMCI_CFG_CMD_ID		0x204bu
+#define PRX300_XGPON_CRED_CMD_ID	0x2055u
+#define PRX300_GPON_CRED_CMD_ID		0x2056u
 
 struct prx300_ddm {
 	s32 temp_c100;		/* temperature in 0.01 degC */
@@ -56,5 +62,21 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len);
 
 /* Read LAN (eth0_0) link state & speed in Mbps from sysfs. */
 int prx300_lan_status(bool *up, u32 *speed_mbps);
+
+/* Configure ONU Serial Number & Registration ID / Password via pon_mbox. */
+int prx300_cred_set(const u8 sn[8], const u8 *reg_id, u32 reg_len, u8 pon_mode);
+void prx300_cred_get(u8 sn[8], u8 reg_id[36]);
+
+/* Create/delete a pon_eth RTNL "gem" netdevice on pon0 and bring it UP. */
+int prx300_gem_netdev_add(const char *ifname, u8 gem_idx, u16 gem_id);
+int prx300_gem_netdev_del(const char *ifname);
+
+/* Open/close non-blocking AF_PACKET OMCI socket on gem-omci (or eventfd fallback). */
+int prx300_omci_sock_open(bool *is_packet_sock);
+int prx300_omci_send(int fd, bool is_packet_sock, const u8 *msg, u32 len);
+int prx300_omci_recv(int fd, bool is_packet_sock, u8 *out, u32 cap, u32 *out_len);
+
+/* Translate Falcon omcid ioctls to PRX300 pon_mbox / pon_eth / SFF-8472 DDM. */
+int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size);
 
 #endif

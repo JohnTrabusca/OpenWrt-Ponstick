@@ -69,6 +69,7 @@
 #include "ngd.h"
 #include "ngd_ev.h"
 #include "ngd_drv.h"
+#include "gpon/prx300.h"
 #include "ngd_live.h"
 #include "ngd_ubus.h"              /* TASKS #632 N2.7: omcid's events (libubus) */
 #include "ngd_api.h"               /* TASKS #657 C1 + C3 (W895): the object omci_ngd — versions and events */
@@ -260,6 +261,8 @@ static void mod_start(int i)
 static void mods_start(void)
 {
 #ifdef NGD_MODULES
+	if (prx300_is_active())
+		return; /* PRX300 runs SFP I2C in kernel ACA FW and PMD calibration in hardware */
 	ngd_mod_process_init();
 	for (int i = 0; i < MOD__N; i++) mod_start(i);
 #endif
