@@ -19,13 +19,40 @@ enum pon_mode {
 /* Common PON FW mailbox command IDs */
 #define PONFW_FW_VERSION_CMD_ID		0x0001
 #define PONFW_RANDOM_NUM_CMD_ID		0x0006
-#define PONFW_HW_VERSION_CMD_ID		0x001b
 #define PONFW_PLOAM_STATE_CMD_ID	0x0011
+#define PONFW_HW_VERSION_CMD_ID		0x001b
+
+/* Generic Netlink family & attributes (compatible with pon-mbox-drv) */
+#define PON_MBOX_GENL_NAME	"pon_mbox"
+#define PON_MBOX_GENL_VERSION	1
+
+enum pon_mbox_genl_cmd {
+	PON_MBOX_C_UNSPEC = 0,
+	PON_MBOX_C_MSG = 1,
+	PON_MBOX_C_RESET = 5,
+};
+
+enum pon_mbox_genl_attr {
+	PON_MBOX_A_UNSPEC = 0,
+	PON_MBOX_A_READ_WRITE = 1,
+	PON_MBOX_A_COMMAND = 2,
+	PON_MBOX_A_ACK = 3,
+	PON_MBOX_A_DATA = 4,
+	PON_MBOX_A_MODE = 8,
+	__PON_MBOX_A_MAX = 26,
+};
+#define PON_MBOX_A_MAX (__PON_MBOX_A_MAX - 1)
 
 enum pon_mode pon_mbox_get_pon_mode(void);
 int pon_mbox_send(u16 cmd, u8 rw, const void *in, size_t in_len,
 		  void *out, size_t out_len);
 int pon_mbox_send_ack(u16 cmd, u8 rw, u8 seq);
 int pon_mbox_set_mode_and_reset(enum pon_mode mode);
+
+void pon_mbox_save_pon_dp_flags(u8 *flags);
+void pon_mbox_ploam_state_callback_func_register(void (*cb)(u32 state));
+void pon_mbox_alloc_id_link_callback_register(int (*cb)(u16 alloc_id));
+void pon_mbox_alloc_id_unlink_callback_register(int (*cb)(u16 alloc_id));
+void pon_mbox_mode_callback_register(int (*cb)(enum pon_mode mode));
 
 #endif /* _LINUX_PON_MBOX_H */

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * MaxLinear/Intel PRX300 PON IP Mailbox & Firmware Loader driver
+ * MaxLinear/Intel PRX300 PON IP Mailbox, Firmware Loader & Optical SerDes driver
  *
  * Reconstructed for Linux 6.18 from PRX126 XG_v0.0.9 mod_pon_mbox.ko.
- * Handles PRX300 PON IP hardware bringup, ROM bootloader firmware download
- * (prx_xpon_fw_b.bin / prx_gpon_fw_b.bin), hardware mailbox TX/RX, IRQs,
- * basic SerDes/PLL5 helpers, and debugfs control.
+ * Handles PRX300 PON IP hardware bringup, PLL5 & optical SerDes initialization,
+ * ROM bootloader firmware download (prx_xpon_fw_b.bin / prx_gpon_fw_b.bin),
+ * hardware mailbox TX/RX, Generic Netlink ("pon_mbox") API, kernel callbacks
+ * for pon_eth, and debugfs control.
  */
 
 #include <linux/clk.h>
@@ -29,6 +30,7 @@
 #include <linux/slab.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
+#include <net/genetlink.h>
 
 #define DRV_NAME		"pon_mbox"
 
@@ -75,6 +77,64 @@ static int default_pon_mode = PON_MODE_XGSPON;
 module_param(default_pon_mode, int, 0444);
 MODULE_PARM_DESC(default_pon_mode, "Initial PON mode (1=GPON, 2=XGPON, 3=XGSPON)");
 
+/* PRX300 optical SerDes mode table (extracted from XG_v0.0.9 mod_pon_mbox.ko) */
+struct prx300_serdes_mode_cfg {
+	u8 ref_range;	/* +0x00 -> reg 0x20 << 3 */
+	u8 pad0;
+	u16 mplla_mult;	/* +0x02 -> reg 0x30[15:0] */
+	u8 mplla_bw;	/* +0x04 -> reg 0x30[31:24] */
+	u8 mplla_div;	/* +0x05 -> reg 0x30 bit 9 */
+	u16 rx_vco;	/* +0x06 -> reg 0x50[15:0] */
+	u8 rx_ref_ld;	/* +0x08 -> reg 0x50[23:16] */
+	u8 tx_rate;	/* +0x09 -> reg 0x00 << 21 */
+	u8 rx_rate;	/* +0x0a -> reg 0x00 << 19 */
+	u8 pad1;
+};
+
+static const struct prx300_serdes_mode_cfg prx300_serdes_modes[] = {
+	[PON_MODE_UNKNOWN]    = { 0 },
+	[PON_MODE_GPON]       = { 0x05, 0, 0x006e, 0x20, 0, 0x0540, 0x2a, 3, 2, 0 },
+	[PON_MODE_XGPON]      = { 0x05, 0, 0x0056, 0x20, 0, 0x0540, 0x2a, 2, 0, 0 },
+	[PON_MODE_XGSPON]     = { 0x05, 0, 0x007b, 0x20, 0, 0x0540, 0x2a, 0, 0, 0 },
+	[PON_MODE_NGPON2_2G5] = { 0x05, 0, 0x0056, 0x20, 0, 0x0540, 0x2a, 2, 0, 0 },
+	[PON_MODE_NGPON2_10G] = { 0x05, 0, 0x007b, 0x20, 0, 0x0540, 0x2a, 0, 0, 0 },
+};
+
+/* PRX126 default SerDes EQ settings (from XG_v0.0.9 /etc/config/serdes) */
+struct prx300_serdes_eq_cfg {
+	u32 tx_eq_pre;
+	u32 tx_eq_main;
+	u32 tx_eq_post;
+	u32 vboost_en;
+	u32 vboost_lvl;
+	u32 iboost_lvl;
+	u32 rx_adapt_en;
+	u32 rx_adapt_cont;
+	u32 rx_eq_att_lvl;
+	u32 rx_eq_ctle_boost;
+	u32 rx_eq_ctle_pole;
+	u32 rx_eq_dfe_tap1;
+	u32 rx_eq_vga1_gain;
+	u32 rx_eq_vga2_gain;
+};
+
+static const struct prx300_serdes_eq_cfg prx126_default_serdes_eq = {
+	.tx_eq_pre = 0,
+	.tx_eq_main = 40,
+	.tx_eq_post = 0,
+	.vboost_en = 0,
+	.vboost_lvl = 5,
+	.iboost_lvl = 15,
+	.rx_adapt_en = 0,
+	.rx_adapt_cont = 0,
+	.rx_eq_att_lvl = 7,
+	.rx_eq_ctle_boost = 0,
+	.rx_eq_ctle_pole = 6,
+	.rx_eq_dfe_tap1 = 0,
+	.rx_eq_vga1_gain = 5,
+	.rx_eq_vga2_gain = 5,
+};
+
 struct pon_mbox_pending {
 	bool used;
 	struct completion done;
@@ -115,8 +175,20 @@ struct pon_mbox_priv {
 	bool tx_ready;
 	bool in_reset;
 	bool fw_loaded;
+	bool pll5_locked;
+	bool serdes_ready;
+	bool loop_ps_en;
+	u8 dp_flags;
 	u32 fw_ver_words[4];
 	u32 ploam_state;
+
+	struct prx300_serdes_eq_cfg serdes_eq;
+
+	/* Kernel callbacks for pon_eth */
+	void (*ploam_cb)(u32 state);
+	int (*alloc_link_cb)(u16 alloc_id);
+	int (*alloc_unlink_cb)(u16 alloc_id);
+	int (*mode_cb)(enum pon_mode mode);
 
 	struct mutex lock;
 	wait_queue_head_t tx_waitq;
@@ -129,6 +201,7 @@ struct pon_mbox_priv {
 };
 
 static struct pon_mbox_priv *g_pon_mbox;
+static struct genl_family pon_mbox_genl_family;
 
 static inline u32 mbox_rd(struct pon_mbox_priv *priv, u32 reg)
 {
@@ -150,6 +223,18 @@ static inline void pon_app_mask_wr(struct pon_mbox_priv *priv, u32 mask,
 	v = __raw_readl(priv->pon_app + off);
 	v = (v & ~mask) | val;
 	__raw_writel(v, priv->pon_app + off);
+}
+
+static inline void pon_serdes_mask_wr(struct pon_mbox_priv *priv, u32 mask,
+				      u32 val, u32 off)
+{
+	u32 v;
+
+	if (!priv->serdes)
+		return;
+	v = __raw_readl(priv->serdes + off);
+	v = (v & ~mask) | val;
+	__raw_writel(v, priv->serdes + off);
 }
 
 static int prx300_serdes_basic_init(struct pon_mbox_priv *priv)
@@ -186,6 +271,195 @@ static int prx300_ref_clk_sel(struct pon_mbox_priv *priv)
 	if (ret)
 		return ret;
 	return regmap_update_bits(priv->cgu, 0x140, 0x30, 0);
+}
+
+static int prx300_pll5_init(struct pon_mbox_priv *priv)
+{
+	ktime_t deadline;
+	u32 val = 0;
+	int ret;
+
+	if (!priv->cgu)
+		return -ENODEV;
+	if (priv->mode < PON_MODE_GPON || priv->mode > PON_MODE_NGPON2_10G)
+		return -EINVAL;
+
+	priv->pll5_locked = false;
+
+	ret = regmap_update_bits(priv->cgu, 0xcc, 0x10fc0fff,
+				 priv->loop_ps_en ? 0x1004007c : 0x100400f8);
+	if (ret)
+		return ret;
+
+	ret = regmap_update_bits(priv->cgu, 0xc4, 0x53fffffc,
+				 priv->loop_ps_en ? 0x51a9fbe8 : 0x5353f7cc);
+	if (ret)
+		return ret;
+
+	/* Trigger LD pulse and enable PLL5 */
+	ret = regmap_update_bits(priv->cgu, 0xc4, BIT(31), 0);
+	if (ret)
+		return ret;
+	ret = regmap_update_bits(priv->cgu, 0xc4, BIT(31), BIT(31));
+	if (ret)
+		return ret;
+	ret = regmap_update_bits(priv->cgu, 0xc4, BIT(0), BIT(0));
+	if (ret)
+		return ret;
+
+	/* Wait up to 1 ms for LD self-clear */
+	deadline = ktime_add_us(ktime_get(), 1000);
+	do {
+		ret = regmap_read(priv->cgu, 0xc4, &val);
+		if (ret)
+			return ret;
+		if (!(val & BIT(31)))
+			break;
+		usleep_range(3, 10);
+	} while (ktime_before(ktime_get(), deadline));
+
+	if (val & BIT(31)) {
+		dev_err(priv->dev, "PLL5 LD self-clear timeout (0x%08x)\n", val);
+		return -ETIMEDOUT;
+	}
+
+	/* Wait up to 50 ms for PLL5 lock (bit 1) */
+	deadline = ktime_add_ms(ktime_get(), 50);
+	do {
+		ret = regmap_read(priv->cgu, 0xc4, &val);
+		if (ret)
+			return ret;
+		if (val & BIT(1))
+			break;
+		usleep_range(3, 10);
+	} while (ktime_before(ktime_get(), deadline));
+
+	if (!(val & BIT(1))) {
+		dev_err(priv->dev, "PLL5 lock timeout (0x%08x)\n", val);
+		return -ETIMEDOUT;
+	}
+
+	ret = regmap_update_bits(priv->cgu, 0xc8, 0x23000fff,
+				 priv->loop_ps_en ? 0x03000047 : 0x030000cf);
+	if (ret)
+		return ret;
+	ret = regmap_update_bits(priv->cgu, 0x140, 0x10, 0x10);
+	if (ret)
+		return ret;
+
+	priv->pll5_locked = true;
+	dev_info(priv->dev, "PON PLL5 locked (0x%08x)\n", val);
+	return 0;
+}
+
+static int prx300_serdes_init(struct pon_mbox_priv *priv)
+{
+	const struct prx300_serdes_mode_cfg *m;
+	const struct prx300_serdes_eq_cfg *eq = &priv->serdes_eq;
+	ktime_t deadline;
+	u32 v;
+	int ret;
+
+	if (!priv->pon_app || !priv->serdes)
+		return -ENODEV;
+	if (priv->mode < PON_MODE_GPON || priv->mode > PON_MODE_NGPON2_10G)
+		return -EINVAL;
+
+	priv->serdes_ready = false;
+	m = &prx300_serdes_modes[priv->mode];
+
+	/* Configure PON APP SerDes rate & PLL parameters */
+	v = ((u32)m->tx_rate << 21) | ((u32)m->rx_rate << 19) | 0x400;
+	pon_app_mask_wr(priv, 0xf80500, v, 0x00);
+
+	pon_app_mask_wr(priv, 0x3d, ((u32)m->ref_range << 3) | 1, 0x20);
+
+	v = ((u32)m->mplla_bw << 24) | m->mplla_mult | (m->mplla_div ? 0x600 : 0x400);
+	pon_app_mask_wr(priv, 0xff7f077f, v, 0x30);
+
+	v = ((u32)m->rx_ref_ld << 16) | m->rx_vco | 0x4000;
+	pon_app_mask_wr(priv, 0x3f1fff, v, 0x50);
+
+	v = (eq->vboost_lvl << 16) | (eq->iboost_lvl << 4) | 0xf00;
+	pon_app_mask_wr(priv, 0xf1ff0, v, 0x60);
+
+	v = (eq->tx_eq_post << 13) | (eq->tx_eq_pre << 19) | (eq->tx_eq_main << 25) |
+	    (eq->vboost_en ? 0x21c : 0x214);
+	pon_app_mask_wr(priv, 0x7fffe236, v, 0x64);
+
+	pon_app_mask_wr(priv, 0x206, eq->rx_eq_att_lvl ? 0x18714 : 0x18514, 0x68);
+
+	v = (eq->rx_eq_att_lvl << 2) | (eq->rx_eq_ctle_boost << 8) |
+	    (eq->rx_eq_ctle_pole << 13) | (eq->rx_eq_dfe_tap1 << 16) |
+	    (eq->rx_eq_vga1_gain << 24) | (eq->rx_eq_vga2_gain << 28) |
+	    (eq->rx_adapt_en ? BIT(0) : 0) | (eq->rx_adapt_cont ? BIT(1) : 0);
+	pon_app_mask_wr(priv, 0xffffff1f, v, 0x40);
+
+	/* Enable SerDes reference clock and wait for refclk valid (bit 30) */
+	pon_app_mask_wr(priv, 0, 0x10000, 0x00);
+
+	deadline = ktime_add_ms(ktime_get(), 50);
+	do {
+		v = __raw_readl(priv->pon_app);
+		if (v & BIT(30))
+			break;
+		usleep_range(3, 10);
+	} while (ktime_before(ktime_get(), deadline));
+
+	if (!(v & BIT(30))) {
+		dev_err(priv->dev, "PON SerDes ref clock timeout (0x%08x)\n", v);
+		return -ETIMEDOUT;
+	}
+
+	/* Deassert SerDes reset and wait for SRAM init done (pon_app+8 bit 2) */
+	ret = reset_control_deassert(priv->rst_serdes);
+	if (ret) {
+		dev_err(priv->dev, "SerDes reset deassert failed: %d\n", ret);
+		return ret;
+	}
+
+	pon_app_mask_wr(priv, 1, 0, 8);
+
+	deadline = ktime_add_ms(ktime_get(), 50);
+	do {
+		v = __raw_readl(priv->pon_app + 8);
+		if (v & BIT(2))
+			break;
+		usleep_range(3, 10);
+	} while (ktime_before(ktime_get(), deadline));
+
+	if (!(v & BIT(2))) {
+		dev_err(priv->dev, "PON SerDes SRAM init timeout (0x%08x)\n", v);
+		return -ETIMEDOUT;
+	}
+
+	/* Signal external LD done, configure SerDes CR, clear TX/RX reset */
+	pon_app_mask_wr(priv, 0, 2, 8);
+	pon_serdes_mask_wr(priv, 0, 0x8000, 0xc020);
+	pon_app_mask_wr(priv, 3, 0, 0x00);
+
+	/* Wait for TX/RX ACK (bits 29:28 clear) */
+	deadline = ktime_add_ms(ktime_get(), 50);
+	do {
+		v = __raw_readl(priv->pon_app);
+		if ((v & 0x30000000) == 0)
+			break;
+		usleep_range(3, 10);
+	} while (ktime_before(ktime_get(), deadline));
+
+	if (v & 0x30000000) {
+		dev_err(priv->dev, "PON SerDes TX/RX ACK timeout (0x%08x)\n", v);
+		return -ETIMEDOUT;
+	}
+
+	if (priv->rst_xpcs && !priv->xpcs_asserted) {
+		reset_control_assert(priv->rst_xpcs);
+		priv->xpcs_asserted = true;
+	}
+
+	priv->serdes_ready = true;
+	dev_info(priv->dev, "PON optical SerDes initialized (mode=%u)\n", priv->mode);
+	return 0;
 }
 
 static void pon_mbox_fail_all_pending(struct pon_mbox_priv *priv, int err)
@@ -266,7 +540,6 @@ static int pon_mbox_write_raw(struct pon_mbox_priv *priv, u16 cmd, u8 rw,
 				return 0;
 			}
 
-			/* Not enough FIFO space: arm TX_FREE watermark IRQ */
 			if (p)
 				p->used = false;
 			priv->wm_reg = (priv->wm_reg & 0xfe00ffffU) |
@@ -338,6 +611,70 @@ enum pon_mode pon_mbox_get_pon_mode(void)
 }
 EXPORT_SYMBOL(pon_mbox_get_pon_mode);
 
+void pon_mbox_save_pon_dp_flags(u8 *flags)
+{
+	if (g_pon_mbox && flags)
+		g_pon_mbox->dp_flags = *flags;
+}
+EXPORT_SYMBOL(pon_mbox_save_pon_dp_flags);
+
+void pon_mbox_ploam_state_callback_func_register(void (*cb)(u32 state))
+{
+	if (g_pon_mbox)
+		g_pon_mbox->ploam_cb = cb;
+}
+EXPORT_SYMBOL(pon_mbox_ploam_state_callback_func_register);
+
+void pon_mbox_alloc_id_link_callback_register(int (*cb)(u16 alloc_id))
+{
+	if (g_pon_mbox)
+		g_pon_mbox->alloc_link_cb = cb;
+}
+EXPORT_SYMBOL(pon_mbox_alloc_id_link_callback_register);
+
+void pon_mbox_alloc_id_unlink_callback_register(int (*cb)(u16 alloc_id))
+{
+	if (g_pon_mbox)
+		g_pon_mbox->alloc_unlink_cb = cb;
+}
+EXPORT_SYMBOL(pon_mbox_alloc_id_unlink_callback_register);
+
+void pon_mbox_mode_callback_register(int (*cb)(enum pon_mode mode))
+{
+	if (g_pon_mbox)
+		g_pon_mbox->mode_cb = cb;
+}
+EXPORT_SYMBOL(pon_mbox_mode_callback_register);
+
+static void pon_mbox_broadcast_event(u16 cmd, u8 rw, u8 ack,
+				     const void *data, size_t len)
+{
+	struct sk_buff *skb;
+	void *hdr;
+
+	skb = genlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
+	if (!skb)
+		return;
+
+	hdr = genlmsg_put(skb, 0, 0, &pon_mbox_genl_family, 0, PON_MBOX_C_MSG);
+	if (!hdr) {
+		nlmsg_free(skb);
+		return;
+	}
+
+	if (nla_put_u8(skb, PON_MBOX_A_READ_WRITE, rw) ||
+	    nla_put_u16(skb, PON_MBOX_A_COMMAND, cmd) ||
+	    nla_put_u8(skb, PON_MBOX_A_ACK, ack) ||
+	    (data && len && nla_put(skb, PON_MBOX_A_DATA, len, data))) {
+		genlmsg_cancel(skb, hdr);
+		nlmsg_free(skb);
+		return;
+	}
+
+	genlmsg_end(skb, hdr);
+	genlmsg_multicast(&pon_mbox_genl_family, skb, 0, 0, GFP_KERNEL);
+}
+
 static void pon_mbox_rand_work(struct work_struct *work)
 {
 	struct pon_mbox_priv *priv = container_of(work, struct pon_mbox_priv,
@@ -380,10 +717,13 @@ static void pon_mbox_post_boot_work(struct work_struct *work)
 	dev_info(priv->dev, "PON FW running: v%u.%u.%u.%u (raw: %08x %08x %08x %08x)\n",
 		 major, minor, patch, build, ver[0], ver[1], ver[2], ver[3]);
 
-	/* Report PRX300 rev B (hw_ver=2 / soc_rev) to FW if supported */
 	hw_ver_msg = 0x2;
 	pon_mbox_send(PONFW_HW_VERSION_CMD_ID, PON_MBOX_D_WRITE,
 		      &hw_ver_msg, sizeof(hw_ver_msg), NULL, 0);
+
+	/* Bring up PRX300 optical PLL5 and SerDes for the active PON mode */
+	prx300_pll5_init(priv);
+	prx300_serdes_init(priv);
 }
 
 static void pon_mbox_read_msg(struct pon_mbox_priv *priv)
@@ -391,7 +731,7 @@ static void pon_mbox_read_msg(struct pon_mbox_priv *priv)
 	u32 len1, avail_words, msg_cnt, hdr;
 	u32 payload_words, payload_bytes;
 	u16 cmd;
-	u8 ack, src, seq;
+	u8 rw, ack, src, seq;
 	u32 tmp[MBOX_MAX_MSG_BYTES / 4];
 	u32 i;
 
@@ -406,6 +746,7 @@ static void pon_mbox_read_msg(struct pon_mbox_priv *priv)
 	}
 
 	hdr = mbox_rd(priv, MBOX_REG_DATA1);
+	rw = (hdr >> 31) & 0x1;
 	cmd = (hdr >> 16) & 0x7fff;
 	ack = (hdr >> 12) & 0xf;
 	src = (hdr >> 11) & 0x1;
@@ -426,7 +767,6 @@ static void pon_mbox_read_msg(struct pon_mbox_priv *priv)
 	mbox_wr(priv, MBOX_REG_CMD, MBOX_CMD_RX_DONE);
 
 	if (src == 1) {
-		/* Response to our host request */
 		struct pon_mbox_pending *p = &priv->pending[seq];
 
 		if (!p->used) {
@@ -449,17 +789,18 @@ static void pon_mbox_read_msg(struct pon_mbox_priv *priv)
 		}
 		complete(&p->done);
 	} else {
-		/* Unsolicited event / request from PON FW */
 		if (cmd == PONFW_RANDOM_NUM_CMD_ID) {
 			priv->rand_seq = seq;
 			schedule_work(&priv->rand_work);
-		} else if (cmd == PONFW_PLOAM_STATE_CMD_ID && payload_words >= 1) {
-			priv->ploam_state = tmp[0] & 0xff;
-			dev_info(priv->dev, "PLOAM state changed to O%u (0x%08x)\n",
-				 priv->ploam_state, tmp[0]);
 		} else {
-			dev_dbg(priv->dev, "FW event cmd=0x%x seq=%u len=%u\n",
-				cmd, seq, payload_bytes);
+			if (cmd == PONFW_PLOAM_STATE_CMD_ID && payload_words >= 1) {
+				priv->ploam_state = tmp[0] & 0xff;
+				dev_info(priv->dev, "PLOAM state changed to O%u (0x%08x)\n",
+					 priv->ploam_state, tmp[0]);
+				if (priv->ploam_cb)
+					priv->ploam_cb(priv->ploam_state);
+			}
+			pon_mbox_broadcast_event(cmd, rw, ack, tmp, payload_bytes);
 		}
 	}
 }
@@ -522,6 +863,8 @@ static int pon_mbox_download_fw(struct pon_mbox_priv *priv, u32 boot_stat)
 		reset_control_assert(priv->rst_xpcs);
 		priv->xpcs_asserted = true;
 	}
+	if (priv->rst_serdes)
+		reset_control_assert(priv->rst_serdes);
 
 	mbox_wr(priv, MBOX_REG_BOOT_ID, 0);
 
@@ -587,6 +930,7 @@ static int pon_mbox_hw_reset_locked(struct pon_mbox_priv *priv)
 	priv->in_reset = true;
 	priv->tx_ready = false;
 	priv->fw_loaded = false;
+	priv->serdes_ready = false;
 	wake_up_all(&priv->tx_waitq);
 
 	mbox_wr(priv, MBOX_REG_RESET, 1);
@@ -604,6 +948,12 @@ int pon_mbox_set_mode_and_reset(enum pon_mode mode)
 		return -ENODEV;
 	if (mode < PON_MODE_GPON || mode > PON_MODE_NGPON2_10G)
 		return -EINVAL;
+
+	if (priv->mode_cb) {
+		ret = priv->mode_cb(mode);
+		if (ret)
+			return ret;
+	}
 
 	mutex_lock(&priv->lock);
 	priv->mode = mode;
@@ -683,24 +1033,135 @@ static irqreturn_t pon_mbox_thread_irq(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
+/* ---- Generic Netlink ("pon_mbox") interface ---- */
+
+static const struct nla_policy pon_mbox_genl_policy[PON_MBOX_A_MAX + 1] = {
+	[PON_MBOX_A_READ_WRITE] = { .type = NLA_U8 },
+	[PON_MBOX_A_COMMAND]    = { .type = NLA_U16 },
+	[PON_MBOX_A_ACK]        = { .type = NLA_U8 },
+	[PON_MBOX_A_DATA]       = { .type = NLA_BINARY, .len = MBOX_MAX_MSG_BYTES },
+	[PON_MBOX_A_MODE]       = { .type = NLA_U8 },
+};
+
+static int pon_mbox_genl_msg(struct sk_buff *skb, struct genl_info *info)
+{
+	struct sk_buff *reply;
+	void *hdr;
+	const void *in = NULL;
+	size_t in_len = 0;
+	u8 rw, ack;
+	u16 cmd;
+	u8 out_buf[MBOX_MAX_MSG_BYTES];
+	int ret;
+
+	if (!g_pon_mbox)
+		return -ENODEV;
+	if (!info->attrs[PON_MBOX_A_READ_WRITE] ||
+	    !info->attrs[PON_MBOX_A_COMMAND] ||
+	    !info->attrs[PON_MBOX_A_ACK])
+		return -EINVAL;
+
+	rw = nla_get_u8(info->attrs[PON_MBOX_A_READ_WRITE]);
+	cmd = nla_get_u16(info->attrs[PON_MBOX_A_COMMAND]);
+	ack = nla_get_u8(info->attrs[PON_MBOX_A_ACK]);
+	if (cmd == PONFW_RANDOM_NUM_CMD_ID)
+		return -EPERM;
+
+	if (info->attrs[PON_MBOX_A_DATA]) {
+		in = nla_data(info->attrs[PON_MBOX_A_DATA]);
+		in_len = nla_len(info->attrs[PON_MBOX_A_DATA]);
+	}
+
+	ret = pon_mbox_send(cmd, rw, in, in_len, out_buf, sizeof(out_buf));
+	if (ret < 0)
+		return ret;
+
+	reply = genlmsg_new(NLMSG_DEFAULT_SIZE, GFP_KERNEL);
+	if (!reply)
+		return -ENOMEM;
+
+	hdr = genlmsg_put_reply(reply, info, &pon_mbox_genl_family, 0,
+				PON_MBOX_C_MSG);
+	if (!hdr) {
+		nlmsg_free(reply);
+		return -EMSGSIZE;
+	}
+
+	if (nla_put_u8(reply, PON_MBOX_A_READ_WRITE, rw) ||
+	    nla_put_u16(reply, PON_MBOX_A_COMMAND, cmd) ||
+	    nla_put_u8(reply, PON_MBOX_A_ACK, 1) ||
+	    (ret > 0 && nla_put(reply, PON_MBOX_A_DATA, ret, out_buf))) {
+		genlmsg_cancel(reply, hdr);
+		nlmsg_free(reply);
+		return -EMSGSIZE;
+	}
+
+	genlmsg_end(reply, hdr);
+	return genlmsg_reply(reply, info);
+}
+
+static int pon_mbox_genl_reset(struct sk_buff *skb, struct genl_info *info)
+{
+	enum pon_mode mode;
+
+	if (!g_pon_mbox)
+		return -ENODEV;
+
+	mode = info->attrs[PON_MBOX_A_MODE] ?
+	       nla_get_u8(info->attrs[PON_MBOX_A_MODE]) : g_pon_mbox->mode;
+
+	return pon_mbox_set_mode_and_reset(mode);
+}
+
+static const struct genl_ops pon_mbox_genl_ops[] = {
+	{
+		.cmd = PON_MBOX_C_MSG,
+		.flags = GENL_ADMIN_PERM,
+		.doit = pon_mbox_genl_msg,
+	},
+	{
+		.cmd = PON_MBOX_C_RESET,
+		.flags = GENL_ADMIN_PERM,
+		.doit = pon_mbox_genl_reset,
+	},
+};
+
+static const struct genl_multicast_group pon_mbox_genl_mcgrps[] = {
+	{ .name = "events" },
+};
+
+static struct genl_family pon_mbox_genl_family = {
+	.name = PON_MBOX_GENL_NAME,
+	.version = PON_MBOX_GENL_VERSION,
+	.maxattr = PON_MBOX_A_MAX,
+	.policy = pon_mbox_genl_policy,
+	.module = THIS_MODULE,
+	.ops = pon_mbox_genl_ops,
+	.n_ops = ARRAY_SIZE(pon_mbox_genl_ops),
+	.mcgrps = pon_mbox_genl_mcgrps,
+	.n_mcgrps = ARRAY_SIZE(pon_mbox_genl_mcgrps),
+};
+
 /* ---- debugfs interface ---- */
 
 static int pon_mbox_status_show(struct seq_file *s, void *unused)
 {
 	struct pon_mbox_priv *priv = s->private;
 
-	seq_printf(s, "hw_ver:      %u\n", priv->hw_ver);
-	seq_printf(s, "mode:        %u (%s)\n", priv->mode,
+	seq_printf(s, "hw_ver:       %u\n", priv->hw_ver);
+	seq_printf(s, "mode:         %u (%s)\n", priv->mode,
 		   priv->mode == PON_MODE_GPON ? "gpon" :
 		   priv->mode == PON_MODE_XGPON ? "xgpon" :
 		   priv->mode == PON_MODE_XGSPON ? "xgspon" : "other");
-	seq_printf(s, "fw_loaded:   %u\n", priv->fw_loaded);
-	seq_printf(s, "fw_version:  %08x %08x %08x %08x\n",
+	seq_printf(s, "fw_loaded:    %u\n", priv->fw_loaded);
+	seq_printf(s, "pll5_locked:  %u\n", priv->pll5_locked);
+	seq_printf(s, "serdes_ready: %u\n", priv->serdes_ready);
+	seq_printf(s, "fw_version:   %08x %08x %08x %08x\n",
 		   priv->fw_ver_words[0], priv->fw_ver_words[1],
 		   priv->fw_ver_words[2], priv->fw_ver_words[3]);
-	seq_printf(s, "ploam_state: O%u\n", priv->ploam_state);
-	seq_printf(s, "boot_stat:   0x%08x\n", mbox_rd(priv, MBOX_REG_BOOT_STAT));
-	seq_printf(s, "len1:        0x%08x\n", mbox_rd(priv, MBOX_REG_LEN1));
+	seq_printf(s, "ploam_state:  O%u\n", priv->ploam_state);
+	seq_printf(s, "boot_stat:    0x%08x\n", mbox_rd(priv, MBOX_REG_BOOT_STAT));
+	seq_printf(s, "len1:         0x%08x\n", mbox_rd(priv, MBOX_REG_LEN1));
 	return 0;
 }
 DEFINE_SHOW_ATTRIBUTE(pon_mbox_status);
@@ -762,6 +1223,7 @@ static int pon_mbox_probe(struct platform_device *pdev)
 	priv->dev = dev;
 	priv->ier_mask = MBOX_DEFAULT_IER;
 	priv->mode = default_pon_mode;
+	priv->serdes_eq = prx126_default_serdes_eq;
 	mutex_init(&priv->lock);
 	init_waitqueue_head(&priv->tx_waitq);
 	INIT_WORK(&priv->post_boot_work, pon_mbox_post_boot_work);
@@ -871,7 +1333,6 @@ static int pon_mbox_probe(struct platform_device *pdev)
 			return ret;
 	}
 
-	/* Basic WAN SerDes & reference clock setup */
 	prx300_serdes_basic_init(priv);
 	prx300_ref_clk_sel(priv);
 
@@ -929,16 +1390,27 @@ static struct platform_driver pon_mbox_driver = {
 
 static int __init pon_mbox_init(void)
 {
-	return platform_driver_register(&pon_mbox_driver);
+	int ret;
+
+	ret = genl_register_family(&pon_mbox_genl_family);
+	if (ret)
+		return ret;
+
+	ret = platform_driver_register(&pon_mbox_driver);
+	if (ret)
+		genl_unregister_family(&pon_mbox_genl_family);
+
+	return ret;
 }
 
 static void __exit pon_mbox_exit(void)
 {
 	platform_driver_unregister(&pon_mbox_driver);
+	genl_unregister_family(&pon_mbox_genl_family);
 }
 
 late_initcall(pon_mbox_init);
 module_exit(pon_mbox_exit);
 
-MODULE_DESCRIPTION("MaxLinear PRX300 PON IP Mailbox & Firmware Loader Driver");
+MODULE_DESCRIPTION("MaxLinear PRX300 PON IP Mailbox, Firmware Loader & Optical SerDes Driver");
 MODULE_LICENSE("GPL");
