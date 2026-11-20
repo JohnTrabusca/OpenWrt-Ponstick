@@ -126,6 +126,37 @@
 		};
 	};
 
+	bus@14000000 {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0x0 0x14000000 0x2000000>;
+
+		sfp_i2c: sfp_i2c@50000 {
+			status = "okay";
+			compatible = "intel,pon-sfp-i2c";
+			resets = <&rcu 0x48 9>, <&rcu 0x48 10>, <&rcu 0x48 11>;
+			reset-names = "acadma", "host", "acasl";
+			reg = <0x50000 0x800>,
+			      <0x5d000 0x400>,
+			      <0x5d400 0x800>,
+			      <0x5c000 0x1000>,
+			      <0x58000 0x4000>,
+			      <0x100000 0x800>;
+			reg-names = "host-reg", "genrisc-reg", "mac-ht-reg",
+				    "spram", "iram", "aca-mem";
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 29 IRQ_TYPE_LEVEL_HIGH>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&pinctrl_i2c1_slave>;
+			clocks = <&cgu0 PRX300_GCLK_AHIF>, <&cgu0 PRX300_GCLK_ASL>;
+			clock-names = "host", "sl";
+			moddef0-gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>;
+			eeprom0 = <&sfp_eeprom_a0>;
+			eeprom1 = <&sfp_eeprom_a2>;
+		};
+	};
+
 	bus@16000000 {
 		compatible = "simple-bus";
 		#address-cells = <1>;
@@ -167,6 +198,13 @@
 		pinctrl: pinctrl@310000 {
 			compatible = "intel,prx300-pinctrl", "intel,lgm-io";
 			reg = <0x310000 0x10000>;
+
+			pinctrl_i2c1_slave: i2c1_slave {
+				pins = <10 11>;
+				pinmux = <6 6>;
+				function = "i2c1_slave";
+				groups = "i2c1_slave";
+			};
 		};
 
 		/* ASC0: its "freq" input is ssx4 (FDV 486, BG 102 at 115200 baud = 200 MHz) */
@@ -501,12 +539,12 @@
 		#size-cells = <0>;
 
 		/* Optical WAN transceiver EEPROM (A0h / A2h) */
-		eeprom@50 {
+		sfp_eeprom_a0: eeprom@50 {
 			compatible = "atmel,24c02";
 			reg = <0x50>;
 		};
 
-		eeprom@51 {
+		sfp_eeprom_a2: eeprom@51 {
 			compatible = "atmel,24c02";
 			reg = <0x51>;
 		};

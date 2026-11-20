@@ -1,0 +1,21 @@
+--- a/drivers/net/ethernet/Kconfig
++++ b/drivers/net/ethernet/Kconfig
+@@ -134,6 +134,8 @@ config LTQ_ETH_XRX500
+ 	depends on SOC_GRX500 && INTEL_DATAPATH
+ 	help
+ 	  Ethernet driver for PRX300/GRX500 SoCs using GWDPA Datapath Manager.
++
++source "drivers/net/ethernet/lantiq/pon/Kconfig"
+ 
+ source "drivers/net/ethernet/adi/Kconfig"
+ source "drivers/net/ethernet/litex/Kconfig"
+--- a/drivers/net/ethernet/Makefile
++++ b/drivers/net/ethernet/Makefile
+@@ -60,6 +60,7 @@ obj-$(CONFIG_INTEL_XPCS) += lantiq/xpcs/
+ obj-$(CONFIG_LTQ_ETHSW_API) += lantiq/switch-api/
+ obj-$(CONFIG_LTQ_CBM) += lantiq/cqm/
+ obj-$(CONFIG_LTQ_ETH_XRX500) += lantiq/
++obj-$(CONFIG_PRX300_SFP_I2C) += lantiq/pon/
+ obj-$(CONFIG_NET_VENDOR_LITEX) += litex/
+ obj-$(CONFIG_NET_VENDOR_MARVELL) += marvell/
+ obj-$(CONFIG_NET_VENDOR_MEDIATEK) += mediatek/

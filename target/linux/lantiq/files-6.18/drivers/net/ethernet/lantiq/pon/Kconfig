@@ -1,0 +1,7 @@
+config PRX300_SFP_I2C
+	tristate "MaxLinear PRX300 SFP I2C Slave (ACA GenRISC) driver"
+	depends on SOC_GRX500
+	select FW_LOADER
+	help
+	  SFP+ host-side I2C slave EEPROM/DDM emulation driver using the
+	  PRX300 ACA GenRISC engine and prx_i2c_aca_fw.bin.
