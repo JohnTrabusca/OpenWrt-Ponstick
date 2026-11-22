@@ -303,15 +303,19 @@ return view.extend({
 			else
 				pn.push((+st.pack_copied_kb > 0) ? _('%s reused unchanged from the previous archive').format(fmtKB(+st.pack_copied_kb)) : _('written in full'));
 			pn.push(' · ', (+st.pack_verify_fail > 0) ? badge('warn', _('archive checks failed: %d').format(+st.pack_verify_fail)) : badge('ok', _('every archive verified')));
-			if (st.pack_island_released != null && +st.pack_seq > 0)
+			if (r.platform !== 'prx300' && st.pack_island_released != null && +st.pack_seq > 0)
 				pn.push(' · ', _('%d of %d packs ran off the GPON CPU').format(+st.pack_island_released, +st.pack_seq));
 			rows.push([ _('How it packs'), E('span', {}, pn),
-				_('Each pack reuses the compressed parts of the previous archive that did not change and checks the whole new archive before it replaces the old one. It runs on either CPU, so it does not hold up the GPON driver.') ]);
+				(r.platform === 'prx300')
+					? _('Each pack reuses the compressed parts of the previous archive that did not change and checks the whole new archive before it replaces the old one.')
+					: _('Each pack reuses the compressed parts of the previous archive that did not change and checks the whole new archive before it replaces the old one. It runs on either CPU, so it does not hold up the GPON driver.') ]);
 		}
 
 		rows.push([ _('Free memory'),
 			_('/tmp: %s free · RAM available: %s').format(fmtKB(r.tmp_free_kb), fmtKB(r.mem_available_kb)),
-			_('/tmp is RAM on this 64 MB module: every byte the log uses is a byte the driver cannot allocate.') ]);
+			(r.platform === 'prx300')
+				? _('/tmp is RAM on this module: the log is capped so it stays small and fast to download.')
+				: _('/tmp is RAM on this 64 MB module: every byte the log uses is a byte the driver cannot allocate.') ]);
 
 		const warn = [];
 		if (+st.latch)

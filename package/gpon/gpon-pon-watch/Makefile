@@ -35,7 +35,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gpon-pon-watch
 PKG_VERSION:=2.0
-PKG_RELEASE:=68
+PKG_RELEASE:=69
 PKG_MAINTAINER:=Pedro Teixeira <pedroteixeira@metric4.io>
 PKG_LICENSE:=GPL-2.0-only
 
@@ -48,7 +48,7 @@ define Package/gpon-pon-watch
   CATEGORY:=Network
   SUBMENU:=GPON
   TITLE:=Fibre-day PON diagnostics logger (pon_watch)
-  DEPENDS:=@TARGET_lantiq_falcon +kmod-gpon-onu-drv +zlib +omci-utils-ng +libubus +libubox
+  DEPENDS:=@(TARGET_lantiq_falcon||TARGET_lantiq_prx300) +TARGET_lantiq_falcon:kmod-gpon-onu-drv +zlib +omci-utils-ng +libubus +libubox
 endef
 
 define Package/gpon-pon-watch/description

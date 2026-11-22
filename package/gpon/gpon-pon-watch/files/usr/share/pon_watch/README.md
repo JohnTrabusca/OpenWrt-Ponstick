@@ -1,6 +1,6 @@
 # PON report — reader's guide (for a person, or an AI assistant you upload it to)
 
-This archive is a **pon_report** from a GPON SFP module with a Lantiq FALC ON SoC (Huawei MA5671A, Nokia G-010S-P, …:
+This archive is a **pon_report** from a GPON / XGS-PON SFP module (Lantiq FALC ON SoC such as Huawei MA5671A / Nokia G-010S-P, or MaxLinear PRX300 / PRX126 XGS-PON SoC:
 `BUILD.txt` names the board) running the Peter-Pon firmware (OpenWrt, kernel 6.18), written by **pon_watch**, its built-in fibre-line logger: registration with the OLT, the
 laser and receiver, the management channel (OMCI), the services the OLT set up, the identity the module shows it, and the
 kernel and system logs. Read this file, then `INDEX.txt`, then the data.
@@ -115,6 +115,11 @@ Line 1 is the summary, then the raw data:
   `/proc/driver/sfp_i2c/stats` (or `== <path> not present: <why>`), the omci-ng documents (§5), the new OMCI messages
   (`===== omci-trace`) and the MIB key (`== omci-mib: key sync=0x.. resets=N`; N = MIB resets this omcid ran;
   `== omci-mib: no MIB key (omcid not running)`).
+- On **PRX300 / PRX126** modules, `pon_watch` uses native read-only `pon_mbox` Generic Netlink queries, SFF-8472 DDM, and
+  GSWIP RMON counters instead of `/dev/onu0` / `/dev/optic0`; slow ticks collect `/sys/kernel/debug/pon_mbox/status`,
+  `tx_disable`, `/sys/kernel/debug/dp/mib_global_stats`, `/sys/kernel/debug/pp/qos_queues_stats`,
+  `/sys/kernel/debug/cqm/pkt_count`, `/sys/kernel/debug/dp/vlan`, and `===== per-GEM traffic (PRX300)`, and change-tier
+  passes collect `/sys/kernel/debug/dp/port`, `/sys/kernel/debug/pp/qos_tree`, and (with consent) `omng onu gsw_macs`.
 - `===== top` (slow ticks; CPU over the last slow interval, none on the first): `cpu busy=…% idle=…% processes=N
   cpus=C` (all CPUs), one `percpu cpu=N busy=…% idle=…%` line per CPU, then the table `PID CPU% RSS_KB S LAST ALLOWED COMM`:
   CPU% is a share of ALL C CPUs (one whole CPU of 2 = 50 %), LAST = the CPU it last ran on, ALLOWED = the CPUs it may use.

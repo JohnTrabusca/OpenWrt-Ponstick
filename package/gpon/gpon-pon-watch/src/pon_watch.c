@@ -177,6 +177,8 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <ifaddrs.h>
+#include <linux/genetlink.h>
+#include <linux/netlink.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sched.h>
@@ -190,6 +192,7 @@
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>                           /* a reaped child's CPU time and major faults (wait4: the step trace's X) */
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>                               /* setitimer: logd_open's bound (W1038) */
 #include <sys/types.h>
@@ -359,6 +362,24 @@ static const char BUILTIN_PLAN[] =
 	"change proc-optic version\n" "change proc-optic temptable\n" "change proc-optic temptrans\n"
 	"latch onu gtcag\n";
 /* PLAN-END */
+
+/* Built-in verb plan for MaxLinear PRX300 / PRX126 (every verb is getter-shaped so plan_validate accepts it). */
+static const char BUILTIN_PLAN_PRX300[] =
+	/* CORE (every tick, in-process: pon_mbox GENL + SFF-8472 DDM + sysfs LAN) */
+	"core onu ploamsg\n"
+	"core onu gtcsg\n"
+	"core onu gtcrg\n"
+	"core onu lanpsg\n"
+	"core onu lanssg\n"
+	"core optic bosarsg\n"
+	"core optic bosatsg\n"
+	"core optic goiesg\n"
+	/* SLOW (every --slow-every ticks: GSWIP LAN RMON, PON FW version, DDM & SoC thermal) */
+	"slow onu lantcg\n"
+	"slow onu onuvg\n"
+	"slow optic mmltg\n"
+	"slow optic mmdtg\n"
+	"slow optic opticvg\n";
 
 /* The safety tables the validators enforce (see the header). Adding a hazard here is how a new rule is made. */
 static const uint32_t CLEAR_ON_READ[] = { 0xBDC00078, 0xBDC0010C, 0xBDC00110 };
@@ -727,6 +748,7 @@ static int plan_count(const struct plan *p, enum tier t, int kind /* -1 = any */
 
 /* ------------------------------------------------------------------ the driver CLI */
 static int fd_onu = -1, fd_optic = -1;
+static int prx300_mode, prx_optic_ok;
 /* Every descriptor the logger opens is close-on-exec (W1012): that alone keeps them out of a child it starts — posix_spawn
    closes nothing else (pw_spawn) — O_CLOEXEC, IN_CLOEXEC, pipe2, fopen "e", gzopen "e", FD_CLOEXEC on logd's stream; the
    driver handles too. */
@@ -735,10 +757,473 @@ static char *cli_buf;
 static const char *(*cli_hook)(enum kind, const char *);   /* --selftest only: a fake driver */
 static const char *proc_root = "/proc/driver";              /* --selftest points it at a fixture tree */
 
+static void read_str(const char *path, char *out, size_t n);
+
+/* ------------------------------------------------------------------ PRX300 native read-only backend */
+#define PRX_GENL_NAME		"pon_mbox"
+#define PRX_MBOX_C_MSG		1u
+#define PRX_MBOX_D_READ		1u
+#define PRX_MBOX_A_RW		1u
+#define PRX_MBOX_A_CMD		2u
+#define PRX_MBOX_A_ACK		3u
+#define PRX_MBOX_A_DATA		4u
+#define PRX_FW_VERSION_CMD	0x0001u
+#define PRX_PLOAM_STATE_CMD	0x2024u
+#define PRX_SWAPI_DEV		"/dev/switch_api/0"
+
+struct prx_ddm {
+	int32_t temp_c100;
+	uint32_t vcc_mv, bias_ua, tx_nw, rx_nw, p1490;
+	uint16_t raw_temp, raw_vcc, raw_bias, raw_tx, raw_rx;
+	uint8_t status_ctrl;
+	int tx_en, rx_los;
+};
+
+struct prx_gsw_rmon_port_cnt {
+	uint32_t ePortType;
+	uint16_t nPortId;
+	uint32_t nSubIfIdGroup;
+	uint32_t bPceBypass;
+	uint32_t nRxExtendedVlanDiscardPkts;
+	uint32_t nMtuExceedDiscardPkts;
+	uint32_t nTxUnderSizeGoodPkts;
+	uint32_t nTxOversizeGoodPkts;
+	uint32_t nRxGoodPkts;
+	uint32_t nRxUnicastPkts;
+	uint32_t nRxBroadcastPkts;
+	uint32_t nRxMulticastPkts;
+	uint32_t nRxFCSErrorPkts;
+	uint32_t nRxUnderSizeGoodPkts;
+	uint32_t nRxOversizeGoodPkts;
+	uint32_t nRxUnderSizeErrorPkts;
+	uint32_t nRxGoodPausePkts;
+	uint32_t nRxOversizeErrorPkts;
+	uint32_t nRxAlignErrorPkts;
+	uint32_t nRxFilteredPkts;
+	uint32_t nRx64BytePkts;
+	uint32_t nRx127BytePkts;
+	uint32_t nRx255BytePkts;
+	uint32_t nRx511BytePkts;
+	uint32_t nRx1023BytePkts;
+	uint32_t nRxMaxBytePkts;
+	uint32_t nTxGoodPkts;
+	uint32_t nTxUnicastPkts;
+	uint32_t nTxBroadcastPkts;
+	uint32_t nTxMulticastPkts;
+	uint32_t nTxSingleCollCount;
+	uint32_t nTxMultCollCount;
+	uint32_t nTxLateCollCount;
+	uint32_t nTxExcessCollCount;
+	uint32_t nTxCollCount;
+	uint32_t nTxPauseCount;
+	uint32_t nTx64BytePkts;
+	uint32_t nTx127BytePkts;
+	uint32_t nTx255BytePkts;
+	uint32_t nTx511BytePkts;
+	uint32_t nTx1023BytePkts;
+	uint32_t nTxMaxBytePkts;
+	uint32_t nTxDroppedPkts;
+	uint32_t nTxAcmDroppedPkts;
+	uint32_t nRxDroppedPkts;
+	uint64_t nRxGoodBytes;
+	uint64_t nRxBadBytes;
+	uint64_t nTxGoodBytes;
+};
+#define PRX_GSW_RMON_PORT_GET _IOWR('A', 0x01, struct prx_gsw_rmon_port_cnt)
+
+static int prx_genl_family = -1;
+static uint32_t prx_genl_seq = 1u;
+
+/* Detect PRX300 only when default /dev/onu0 is absent and PRX300 hardware paths exist. */
+static int prx_detect(void)
+{
+	if (!O.onu_dev || strcmp(O.onu_dev, "/dev/onu0") || access(O.onu_dev, F_OK) == 0)
+		return 0;
+	return access("/sys/kernel/debug/pon_mbox/status", F_OK) == 0 ||
+	       access("/sys/class/net/pon0", F_OK) == 0 ||
+	       access("/dev/sfp_eeprom0", F_OK) == 0 ||
+	       access("/sys/bus/i2c/devices/0-0050/eeprom", F_OK) == 0;
+}
+
+static uint8_t *prx_nla_append(uint8_t *p, uint16_t type, const void *val, uint16_t len)
+{
+	struct nlattr hdr;
+	uint16_t total = (uint16_t)NLA_ALIGN(NLA_HDRLEN + len);
+	hdr.nla_len = (uint16_t)(NLA_HDRLEN + len);
+	hdr.nla_type = type;
+	memcpy(p, &hdr, NLA_HDRLEN);
+	if (len && val) memcpy(p + NLA_HDRLEN, val, len);
+	if (total > NLA_HDRLEN + len)
+		memset(p + NLA_HDRLEN + len, 0, (size_t)(total - (NLA_HDRLEN + len)));
+	return p + total;
+}
+
+static int prx_genl_resolve(int fd)
+{
+	if (prx_genl_family > 0) return prx_genl_family;
+	uint8_t buf[256];
+	memset(buf, 0, sizeof buf);
+	struct nlmsghdr *nlh = (struct nlmsghdr *)(void *)buf;
+	struct genlmsghdr *gh = (struct genlmsghdr *)(void *)(buf + NLMSG_HDRLEN);
+	nlh->nlmsg_type = GENL_ID_CTRL;
+	nlh->nlmsg_flags = NLM_F_REQUEST;
+	nlh->nlmsg_seq = ++prx_genl_seq;
+	gh->cmd = CTRL_CMD_GETFAMILY;
+	gh->version = 1;
+	uint8_t *p = prx_nla_append(buf + NLMSG_HDRLEN + GENL_HDRLEN, CTRL_ATTR_FAMILY_NAME,
+	                            PRX_GENL_NAME, (uint16_t)(sizeof PRX_GENL_NAME));
+	nlh->nlmsg_len = (uint32_t)(p - buf);
+	if (send(fd, buf, nlh->nlmsg_len, 0) < 0) return -errno;
+	ssize_t n = recv(fd, buf, sizeof buf, 0);
+	if (n < (ssize_t)(NLMSG_HDRLEN + GENL_HDRLEN)) return n < 0 ? -errno : -EPROTO;
+	if (nlh->nlmsg_type == NLMSG_ERROR) {
+		struct nlmsgerr *err = (struct nlmsgerr *)(void *)(buf + NLMSG_HDRLEN);
+		return err->error ? err->error : -EIO;
+	}
+	p = buf + NLMSG_HDRLEN + GENL_HDRLEN;
+	while (p + NLA_HDRLEN <= buf + n) {
+		struct nlattr a;
+		memcpy(&a, p, NLA_HDRLEN);
+		if (a.nla_len < NLA_HDRLEN || p + a.nla_len > buf + n) break;
+		if ((a.nla_type & NLA_TYPE_MASK) == CTRL_ATTR_FAMILY_ID && a.nla_len >= NLA_HDRLEN + 2) {
+			uint16_t fam = 0;
+			memcpy(&fam, p + NLA_HDRLEN, 2);
+			prx_genl_family = (int)fam;
+			return prx_genl_family;
+		}
+		p += NLA_ALIGN(a.nla_len);
+	}
+	return -ENOENT;
+}
+
+/* Read-only Generic Netlink mailbox query (PRX_MBOX_D_READ only). */
+static int prx_mbox_read(uint16_t cmd, void *out, size_t out_cap)
+{
+	int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_GENERIC);
+	if (fd < 0) return -errno;
+	struct sockaddr_nl sa;
+	memset(&sa, 0, sizeof sa);
+	sa.nl_family = AF_NETLINK;
+	if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0) { int e = -errno; close(fd); return e; }
+	struct timeval tv = { 2, 0 };
+	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+	int fam = prx_genl_resolve(fd);
+	if (fam < 0) { close(fd); return fam; }
+	uint8_t buf[1024];
+	memset(buf, 0, sizeof buf);
+	struct nlmsghdr *nlh = (struct nlmsghdr *)(void *)buf;
+	struct genlmsghdr *gh = (struct genlmsghdr *)(void *)(buf + NLMSG_HDRLEN);
+	nlh->nlmsg_type = (uint16_t)fam;
+	nlh->nlmsg_flags = NLM_F_REQUEST;
+	nlh->nlmsg_seq = ++prx_genl_seq;
+	gh->cmd = PRX_MBOX_C_MSG;
+	gh->version = 1;
+	uint8_t rw = PRX_MBOX_D_READ, ack = 1u;
+	uint8_t *p = buf + NLMSG_HDRLEN + GENL_HDRLEN;
+	p = prx_nla_append(p, PRX_MBOX_A_RW, &rw, 1u);
+	p = prx_nla_append(p, PRX_MBOX_A_CMD, &cmd, 2u);
+	p = prx_nla_append(p, PRX_MBOX_A_ACK, &ack, 1u);
+	nlh->nlmsg_len = (uint32_t)(p - buf);
+	if (send(fd, buf, nlh->nlmsg_len, 0) < 0) { int e = -errno; close(fd); return e; }
+	ssize_t n = recv(fd, buf, sizeof buf, 0);
+	close(fd);
+	if (n < (ssize_t)(NLMSG_HDRLEN + GENL_HDRLEN)) return n < 0 ? -errno : -EPROTO;
+	if (nlh->nlmsg_type == NLMSG_ERROR) {
+		struct nlmsgerr *err = (struct nlmsgerr *)(void *)(buf + NLMSG_HDRLEN);
+		return err->error ? err->error : -EIO;
+	}
+	p = buf + NLMSG_HDRLEN + GENL_HDRLEN;
+	while (p + NLA_HDRLEN <= buf + n) {
+		struct nlattr a;
+		memcpy(&a, p, NLA_HDRLEN);
+		if (a.nla_len < NLA_HDRLEN || p + a.nla_len > buf + n) break;
+		if ((a.nla_type & NLA_TYPE_MASK) == PRX_MBOX_A_DATA) {
+			size_t dlen = (size_t)(a.nla_len - NLA_HDRLEN);
+			if (out && out_cap) {
+				size_t cp = dlen < out_cap ? dlen : out_cap;
+				memcpy(out, p + NLA_HDRLEN, cp);
+			}
+			return (int)dlen;
+		}
+		p += NLA_ALIGN(a.nla_len);
+	}
+	return 0;
+}
+
+static uint32_t prx_norm_ploam(uint32_t raw)
+{
+	if (raw <= 7u) return raw;
+	if (raw >= 10u && raw < 80u) return raw / 10u;
+	return 1u;
+}
+
+static int prx_ploam_get(uint32_t *curr, uint32_t *prev, unsigned long *elapsed_ms)
+{
+	static int prx_ploam_have;
+	static uint32_t prx_ploam_cur, prx_ploam_prev;
+	static unsigned long prx_ploam_ms;
+
+	uint32_t st = 0;
+	int have = 0;
+	uint32_t rep[6] = { 0 };
+	if (prx_mbox_read(PRX_PLOAM_STATE_CMD, rep, sizeof rep) >= 8) {
+		st = prx_norm_ploam(rep[1] & 0xffu);
+		have = 1;
+	} else {
+		int fd = open("/sys/kernel/debug/pon_mbox/status", O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			char sb2[1024];
+			ssize_t r = read(fd, sb2, sizeof sb2 - 1);
+			close(fd);
+			if (r > 0) {
+				sb2[r] = 0;
+				const char *p = strstr(sb2, "ploam_state:");
+				if (p) {
+					const char *o = strchr(p, 'O');
+					if (o && isdigit((unsigned char)o[1])) {
+						st = (uint32_t)strtoul(o + 1, NULL, 10);
+						have = 1;
+					}
+				}
+			}
+		}
+	}
+	if (!have) return -1;
+
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	unsigned long now_ms = (unsigned long)ts.tv_sec * 1000UL + (unsigned long)(ts.tv_nsec / 1000000L);
+	if (!prx_ploam_have) {
+		prx_ploam_have = 1;
+		prx_ploam_cur = st;
+		prx_ploam_prev = 0;
+		prx_ploam_ms = now_ms ? now_ms : 1UL;
+	} else if (st != prx_ploam_cur) {
+		prx_ploam_prev = prx_ploam_cur;
+		prx_ploam_cur = st;
+		prx_ploam_ms = (now_ms == prx_ploam_ms) ? (prx_ploam_ms + 1UL) : now_ms;
+	}
+	if (curr) *curr = prx_ploam_cur;
+	if (prev) *prev = prx_ploam_prev;
+	if (elapsed_ms) *elapsed_ms = prx_ploam_ms;
+	return 0;
+}
+
+static int prx_ddm_read(struct prx_ddm *d)
+{
+	uint8_t a2[16];
+	memset(d, 0, sizeof *d);
+	int fd = open("/sys/bus/i2c/devices/0-0051/eeprom", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) fd = open("/dev/sfp_eeprom1", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return -errno;
+	ssize_t n = pread(fd, a2, sizeof a2, 96);
+	close(fd);
+	if (n < 15) return n < 0 ? -errno : -EIO;
+	d->raw_temp = (uint16_t)(((uint16_t)a2[0] << 8) | a2[1]);
+	d->raw_vcc = (uint16_t)(((uint16_t)a2[2] << 8) | a2[3]);
+	d->raw_bias = (uint16_t)(((uint16_t)a2[4] << 8) | a2[5]);
+	d->raw_tx = (uint16_t)(((uint16_t)a2[6] << 8) | a2[7]);
+	d->raw_rx = (uint16_t)(((uint16_t)a2[8] << 8) | a2[9]);
+	d->status_ctrl = a2[14];
+	d->temp_c100 = ((int32_t)(int16_t)d->raw_temp * 100) / 256;
+	d->vcc_mv = ((uint32_t)d->raw_vcc + 5u) / 10u;
+	d->bias_ua = (uint32_t)d->raw_bias * 2u;
+	d->tx_nw = (uint32_t)d->raw_tx * 100u;
+	d->rx_nw = (uint32_t)d->raw_rx * 100u;
+	d->tx_en = !(d->status_ctrl & 0x80u) && d->raw_tx > 0u;
+	d->rx_los = (d->status_ctrl & 0x02u) != 0u || d->raw_rx == 0u;
+	d->p1490 = (uint32_t)(((uint64_t)d->rx_nw * 131072ull + 500000ull) / 1000000ull);
+	return 0;
+}
+
+static int prx_gsw_rmon_ctp(uint16_t logical_port, uint32_t subif_group,
+                              uint64_t *rxb, uint64_t *txb, uint32_t *rxp, uint32_t *txp)
+{
+	struct prx_gsw_rmon_port_cnt cnt;
+	int fd = open(PRX_SWAPI_DEV, O_RDWR | O_CLOEXEC);
+	if (fd < 0) return -errno;
+	memset(&cnt, 0, sizeof cnt);
+	cnt.ePortType = 2u; /* GSW_CTP_PORT */
+	cnt.nPortId = logical_port;
+	cnt.nSubIfIdGroup = subif_group;
+	cnt.bPceBypass = 0u;
+	int rc = ioctl(fd, PRX_GSW_RMON_PORT_GET, &cnt);
+	if (rc < 0) { int e = -errno; close(fd); return e; }
+	if (rc > 0) { close(fd); return -EIO; }
+	uint64_t tx_b = cnt.nTxGoodBytes;
+	uint32_t tx_p = cnt.nTxGoodPkts;
+	if (logical_port == 2u && tx_p == 0u) {
+		struct prx_gsw_rmon_port_cnt bypass;
+		memset(&bypass, 0, sizeof bypass);
+		bypass.ePortType = 2u;
+		bypass.nPortId = logical_port;
+		bypass.nSubIfIdGroup = subif_group;
+		bypass.bPceBypass = 1u;
+		if (ioctl(fd, PRX_GSW_RMON_PORT_GET, &bypass) == 0 && bypass.nTxGoodPkts > 0u) {
+			tx_b = bypass.nTxGoodBytes;
+			tx_p = bypass.nTxGoodPkts;
+		}
+	}
+	close(fd);
+	if (rxb) *rxb = cnt.nRxGoodBytes;
+	if (txb) *txb = tx_b;
+	if (rxp) *rxp = cnt.nRxGoodPkts;
+	if (txp) *txp = tx_p;
+	return 0;
+}
+
+static unsigned long long prx_read_u64(const char *path)
+{
+	char b[64];
+	read_str(path, b, sizeof b);
+	return b[0] ? strtoull(b, NULL, 10) : 0ULL;
+}
+
+static const char *prx_cli(enum kind k, const char *cmd)
+{
+	(void)k;
+	size_t cap = PW_ONU_BUF;
+	int ok = 0;
+	st_add('I', cmd, NULL);
+	cli_buf[0] = 0;
+	if (!strcmp(cmd, "ploamsg")) {
+		uint32_t cur = 0, prev = 0;
+		unsigned long el = 0;
+		if (prx_ploam_get(&cur, &prev, &el) == 0) {
+			snprintf(cli_buf, cap, "errorcode=0 curr_state=%u previous_state=%u elapsed_msec=%lu", cur, prev, el);
+			ok = 1;
+		}
+	} else if (!strcmp(cmd, "gtcsg")) {
+		uint32_t cur = 0;
+		if (prx_ploam_get(&cur, NULL, NULL) == 0) {
+			uint32_t ds = cur <= 1u ? 0u : (cur == 2u ? 1u : 3u);
+			uint32_t onu_id = cur >= 3u ? 0u : 255u;
+			snprintf(cli_buf, cap, "errorcode=0 ds_state=%u onu_id=%u", ds, onu_id);
+			ok = 1;
+		}
+	} else if (!strcmp(cmd, "gtcrg")) {
+		uint32_t cur = 0;
+		if (prx_ploam_get(&cur, NULL, NULL) == 0) {
+			snprintf(cli_buf, cap, "errorcode=0 ranged_delay_enable=%u ranged_delay=0", cur >= 5u ? 1u : 0u);
+			ok = 1;
+		}
+	} else if (!strcmp(cmd, "lanpsg")) {
+		static const char *const ifaces[] = { "eth0_0", "eth0_0_1_lct" };
+		unsigned up = 0, ls = 0;
+		long sp = 0;
+		for (size_t i = 0; i < sizeof ifaces / sizeof ifaces[0]; i++) {
+			char p[96], v[64];
+			snprintf(p, sizeof p, "/sys/class/net/%s/operstate", ifaces[i]);
+			read_str(p, v, sizeof v);
+			if (!v[0]) continue;
+			if (!strcmp(v, "up") || !strcmp(v, "unknown")) {
+				up = 1;
+				snprintf(p, sizeof p, "/sys/class/net/%s/speed", ifaces[i]);
+				read_str(p, v, sizeof v);
+				sp = v[0] ? strtol(v, NULL, 10) : 0;
+				if (sp <= 0) sp = 10000L;
+				break;
+			}
+		}
+		if (up) {
+			if (sp >= 10000L) ls = 6u;
+			else if (sp >= 5000L) ls = 7u;
+			else if (sp >= 2500L) ls = 5u;
+			else if (sp >= 1000L) ls = 4u;
+			else if (sp >= 100L) ls = 2u;
+			else ls = 1u;
+		}
+		snprintf(cli_buf, cap, "errorcode=0 port_enable=1 link_status=%u phy_duplex=%u speed=%lu",
+		         ls, up ? 1u : 0u, (unsigned long)(sp > 0 ? sp : 0L));
+		ok = 1;
+	} else if (!strcmp(cmd, "lanssg")) {
+		snprintf(cli_buf, cap, "errorcode=0 synce_lock_status=0");
+		ok = 1;
+	} else if (!strcmp(cmd, "lantcg")) {
+		uint64_t rxb = 0, txb = 0;
+		uint32_t rxp32 = 0, txp32 = 0;
+		unsigned long long rxp = 0, txp = 0;
+		if (prx_gsw_rmon_ctp(4u, 0u, &rxb, &txb, &rxp32, &txp32) == 0) {
+			rxp = rxp32; txp = txp32;
+		} else {
+			rxb = prx_read_u64("/sys/class/net/eth0_0/statistics/rx_bytes");
+			txb = prx_read_u64("/sys/class/net/eth0_0/statistics/tx_bytes");
+			rxp = prx_read_u64("/sys/class/net/eth0_0/statistics/rx_packets");
+			txp = prx_read_u64("/sys/class/net/eth0_0/statistics/tx_packets");
+		}
+		snprintf(cli_buf, cap, "errorcode=0 rx_bytes=%llu tx_bytes=%llu rx_frames=%llu tx_frames=%llu",
+		         (unsigned long long)rxb, (unsigned long long)txb, rxp, txp);
+		ok = 1;
+	} else if (!strcmp(cmd, "onuvg")) {
+		uint32_t rep[4] = { 0 };
+		if (prx_mbox_read(PRX_FW_VERSION_CMD, rep, sizeof rep) >= 8)
+			snprintf(cli_buf, cap, "errorcode=0 fw_version=PRX300_PON_FW_v%u.%u.%u.%u platform=prx300",
+			         (rep[1] >> 24) & 0xffu, (rep[1] >> 16) & 0xffu, (rep[1] >> 8) & 0xffu, rep[1] & 0xffu);
+		else
+			snprintf(cli_buf, cap, "errorcode=0 fw_version=unknown platform=prx300");
+		ok = 1;
+	} else if (!strcmp(cmd, "bosarsg")) {
+		struct prx_ddm d;
+		if (prx_ddm_read(&d) == 0) {
+			snprintf(cli_buf, cap, "errorcode=0 rx_enable=1 loss_of_signal=%u loss_of_lock=%u",
+			         d.rx_los ? 1u : 0u, d.rx_los ? 1u : 0u);
+			ok = 1;
+		}
+	} else if (!strcmp(cmd, "bosatsg")) {
+		struct prx_ddm d;
+		if (prx_ddm_read(&d) == 0) {
+			snprintf(cli_buf, cap, "errorcode=0 tx_enable=%u bias_ua=%u tx_nw=%u",
+			         d.tx_en ? 1u : 0u, d.bias_ua, d.tx_nw);
+			ok = 1;
+		}
+	} else if (!strcmp(cmd, "goiesg")) {
+		struct prx_ddm d;
+		if (prx_ddm_read(&d) == 0) {
+			snprintf(cli_buf, cap,
+			         "errorcode=0 mode=1 meas_power_1490_rssi=%u rx_nw=%u tx_nw=%u vcc_mv=%u temp_c100=%d bias_ua=%u loss_of_signal=%u tx_enable=%u",
+			         d.p1490, d.rx_nw, d.tx_nw, d.vcc_mv, d.temp_c100, d.bias_ua, d.rx_los ? 1u : 0u, d.tx_en ? 1u : 0u);
+			ok = 1;
+		}
+	} else if (!strcmp(cmd, "mmltg")) {
+		struct prx_ddm d;
+		if (prx_ddm_read(&d) == 0) {
+			int32_t kel = (d.temp_c100 + 27315 + 50) / 100;
+			snprintf(cli_buf, cap, "errorcode=0 temperature=%d temp_c100=%d", kel, d.temp_c100);
+			ok = 1;
+		}
+	} else if (!strcmp(cmd, "mmdtg")) {
+		char t0[32], t1[32];
+		read_str("/sys/class/thermal/thermal_zone0/temp", t0, sizeof t0);
+		read_str("/sys/class/thermal/thermal_zone1/temp", t1, sizeof t1);
+		if (t0[0]) {
+			long mc0 = strtol(t0, NULL, 10);
+			long mc1 = t1[0] ? strtol(t1, NULL, 10) : mc0;
+			int kel = (int)((mc0 / 10 + 27315 + 50) / 100);
+			snprintf(cli_buf, cap, "errorcode=0 temperature=%d temp0_mc=%ld temp1_mc=%ld", kel, mc0, mc1);
+			ok = 1;
+		} else {
+			struct prx_ddm d;
+			if (prx_ddm_read(&d) == 0) {
+				int kel = (int)((d.temp_c100 + 27315 + 50) / 100);
+				snprintf(cli_buf, cap, "errorcode=0 temperature=%d temp0_mc=%ld temp1_mc=%ld",
+				         kel, (long)d.temp_c100 * 10L, (long)d.temp_c100 * 10L);
+				ok = 1;
+			}
+		}
+	} else if (!strcmp(cmd, "opticvg")) {
+		snprintf(cli_buf, cap, "errorcode=0 version=PRX300_PMD_I2C_0-0050_0-0051");
+		ok = 1;
+	}
+	st_add('i', cmd, ok ? "ok" : "err");
+	return ok ? cli_buf : NULL;
+}
+
 /* Run one CLI command; returns the reply (in cli_buf, trailing newlines stripped) or NULL. */
 static const char *cli(enum kind k, const char *cmd)
 {
 	if (cli_hook) return cli_hook(k, cmd);
+	if (prx300_mode) return prx_cli(k, cmd);
 	int fd = (k == K_OPTIC) ? fd_optic : fd_onu;
 	size_t cap = (k == K_OPTIC) ? PW_OPTIC_BUF : PW_ONU_BUF;
 	if (fd < 0 || strlen(cmd) >= cap - 1) return NULL;
@@ -1194,6 +1679,7 @@ static void cred_add_serial(const char *v)
 	char h[9];
 	for (int i = 0; i < 8; i++) h[i] = (char)toupper((unsigned char)v[4 + i]);
 	h[8] = 0;
+	if (!strcmp(h, "00000000") || !strcmp(h, "00000001")) return;
 	for (int i = 0; i < ncred_ser; i++) if (!strcmp(cred_ser[i], h)) return;
 	if (ncred_ser == capcred_ser) {
 		int nc = capcred_ser ? capcred_ser * 2 : 4; void *q = realloc(cred_ser, sizeof cred_ser[0] * (size_t)nc);
@@ -1291,8 +1777,12 @@ static void cred_learn_kv(const char *text)
 		char *eq = strchr(line, '='); if (!eq) continue;
 		*eq = 0;
 		const char *nm = strrchr(line, '.'); nm = nm ? nm + 1 : line;
-		if (!strcmp(nm, "nSerial")) cred_learn_serial(eq + 1);
-		else if (!strcmp(nm, "nPassword") || !strcmp(nm, "ploam_password") || !strcmp(nm, "omci_loid") || !strcmp(nm, "omci_lpwd"))
+		if (!strcmp(nm, "nSerial") || !strcmp(nm, "serial_number") || !strcmp(nm, "8311_gpon_sn") ||
+		    !strcmp(nm, "Serial_num") || !strcmp(nm, "gpon_sn"))
+			cred_learn_serial(eq + 1);
+		else if (!strcmp(nm, "nPassword") || !strcmp(nm, "ploam_password") || !strcmp(nm, "omci_loid") ||
+		         !strcmp(nm, "omci_lpwd") || !strcmp(nm, "8311_ploam_pwd") || !strcmp(nm, "ploam_pwd") ||
+		         !strcmp(nm, "reg_id") || !strcmp(nm, "registration_id"))
 			cred_learn_val(eq + 1);
 	}
 }
@@ -3519,6 +4009,25 @@ static const struct { const char *path, *absent; } OURFILES[] = {
 static const char *sys_root = "";                            /* --selftest points it at a fixture tree */
 static void emit_ourfiles(struct sb *b)
 {
+	if (prx300_mode) {
+		static const char *const PRX_DBG[] = {
+			"/sys/kernel/debug/pon_mbox/status",
+			"/sys/kernel/debug/pon_mbox/tx_disable",
+			"/sys/kernel/debug/dp/mib_global_stats",
+			"/sys/kernel/debug/pp/qos_queues_stats",
+			"/sys/kernel/debug/cqm/pkt_count",
+			"/sys/kernel/debug/dp/vlan",
+		};
+		for (size_t i = 0; i < NELEM(PRX_DBG); i++) {
+			char p[600]; snprintf(p, sizeof p, "%s%s", sys_root, PRX_DBG[i]);
+			if (access(p, R_OK)) { sb_printf(b, "== %s not present\n", PRX_DBG[i]); continue; }
+			sb_printf(b, "===== %s =====\n", PRX_DBG[i]);
+			size_t n0 = b->n;
+			if (sb_file_max(b, p, SYS_MAX_BYTES)) sb_printf(b, "\n# (cut at %d bytes)\n", SYS_MAX_BYTES);
+			else if (b->n > n0 && b->s[b->n - 1] != '\n') sb_puts(b, "\n");
+		}
+		return;
+	}
 	for (size_t i = 0; i < NELEM(OURFILES); i++) {
 		char p[600]; snprintf(p, sizeof p, "%s%s", sys_root, OURFILES[i].path);
 		if (access(p, R_OK)) { sb_printf(b, "== %s not present: %s\n", OURFILES[i].path, OURFILES[i].absent); continue; }
@@ -3556,6 +4065,7 @@ static void rxev_counts(const char *s, char *key, size_t cap)
 }
 static void emit_rx_events(struct sb *b, long tick, int whole)
 {
+	if (prx300_mode) return;
 	char p[600]; snprintf(p, sizeof p, "%s/optic/rx_events", proc_root);
 	if (access(p, R_OK)) {
 		if (!rxev_absent_said || whole) sb_printf(b, "== %s not present: the optic driver has no receive-path event counters (an older image)\n", p);
@@ -3655,6 +4165,38 @@ static void reply_field(char *dst, size_t cap, const char *reply, const char *ke
  * not in the table, so they cost nothing and cannot error. Slow tier only; the index comes from the table, not a hardware walk. */
 static void emit_gem_traffic(struct sb *b)
 {
+	if (prx300_mode) {
+		sb_puts(b, "===== per-GEM traffic (PRX300 GSWIP CTP + PON netdevs) =====\n");
+		char base[600]; snprintf(base, sizeof base, "%s/sys/class/net", sys_root);
+		DIR *d = opendir(base);
+		if (d) {
+			char *names[64]; int n = 0; struct dirent *de;
+			while ((de = readdir(d)) && n < 64) {
+				if (!strcmp(de->d_name, "pon0") || !strncmp(de->d_name, "gem-", 4) || !strncmp(de->d_name, "tcont-", 6))
+					names[n++] = strdup(de->d_name);
+			}
+			closedir(d);
+			qsort(names, (size_t)n, sizeof names[0], cmp_cstr);
+			for (int i = 0; i < n; i++) {
+				static const char *const stf[] = { "operstate", "statistics/rx_bytes", "statistics/tx_bytes", "statistics/rx_packets", "statistics/tx_packets", "statistics/rx_dropped", "statistics/tx_dropped" };
+				static const char *const stk[] = { "operstate", "rx_bytes", "tx_bytes", "rx_packets", "tx_packets", "rx_dropped", "tx_dropped" };
+				sb_printf(b, "netdev %s", names[i]);
+				for (size_t k = 0; k < NELEM(stf); k++) {
+					char p[1024], v[64]; snprintf(p, sizeof p, "%s/%s/%s", base, names[i], stf[k]); read_str(p, v, sizeof v);
+					sb_printf(b, " %s=%s", stk[k], v[0] ? v : "?");
+				}
+				sb_puts(b, "\n");
+				free(names[i]);
+			}
+		}
+		for (uint32_t idx = 0; idx < 16; idx++) {
+			uint64_t rxb = 0, txb = 0; uint32_t rxp = 0, txp = 0;
+			if (prx_gsw_rmon_ctp(2u, idx, &rxb, &txb, &rxp, &txp) == 0 && (idx == 0 || rxp || txp))
+				sb_printf(b, "gem ctp_idx=%u rx_bytes=%llu tx_bytes=%llu rx_frames=%u tx_frames=%u\n",
+				          idx, (unsigned long long)rxb, (unsigned long long)txb, rxp, txp);
+		}
+		return;
+	}
 	char path[200]; snprintf(path, sizeof path, "%s/onu/gpe_gem_port", proc_root);
 	struct sb t = { 0 }; sb_file(&t, path);
 	if (!t.s || !t.n) { free(t.s); return; }
@@ -3694,6 +4236,7 @@ static void emit_gem_traffic(struct sb *b)
  * preassign: bit 0 = IPv4 broadcast filtered). ≤ 16 ports; counters only (D12: no address). Slow tier. */
 static void emit_bp_traffic(struct sb *b)
 {
+	if (prx300_mode) return;
 	char path[200]; snprintf(path, sizeof path, "%s/onu/gpe_bridgeport", proc_root);
 	struct sb t = { 0 }; sb_file(&t, path);
 	if (!t.s || !t.n) { free(t.s); return; }
@@ -3768,6 +4311,7 @@ static void emit_mgmt_probe(struct sb *b)
  * emit_gem_traffic reads, ≤ 64), so it never walks all 4096. Slow tier. */
 static void emit_vlan_hw(struct sb *b)
 {
+	if (prx300_mode) return;
 	if (access("/usr/sbin/omng", X_OK)) return;                /* omng not installed: nothing to say */
 	/* the active GEM port IDs (1st column of the gpe_gem_port table) → --gem-ids, so the walk is bounded like rpcd's */
 	char ids[400]; size_t il = 0; int nids = 0;
@@ -3800,6 +4344,39 @@ static void emit_vlan_hw(struct sb *b)
 			if (bl) sb_printf(b, "# vlan_hw: %ld credential-shaped value(s) blanked\n", bl);
 		} else sb_add(b, out.s, out.n);                        /* not one JSON object: store as read (pd_mask still runs) */
 		free(j.s);
+	}
+	free(out.s);
+}
+
+static void emit_prx_change(struct sb *b)
+{
+	static const char *const PRX_CHG[] = {
+		"/sys/kernel/debug/dp/port",
+		"/sys/kernel/debug/pp/qos_tree",
+	};
+	for (size_t i = 0; i < NELEM(PRX_CHG); i++) {
+		char p[600]; snprintf(p, sizeof p, "%s%s", sys_root, PRX_CHG[i]);
+		if (access(p, R_OK)) { sb_printf(b, "== %s not present\n", PRX_CHG[i]); continue; }
+		if (change_pass_bytes >= CHANGE_PASS_MAX) { sb_printf(b, "# NOT READ: this change pass is over its %d-byte budget\n", CHANGE_PASS_MAX); continue; }
+		sb_printf(b, "===== %s =====\n", PRX_CHG[i]);
+		struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+		size_t n0 = b->n; int cut = sb_file_max(b, p, PROC_MAX_BYTES);
+		if (b->n > n0 && b->s[b->n - 1] != '\n') sb_puts(b, "\n");
+		change_pass_bytes += b->n - n0;
+		sb_printf(b, "# cost %s: %ld ms, %zu bytes%s\n", PRX_CHG[i], ms_since(&t0), b->n - n0, cut ? " (CUT at the bound)" : "");
+	}
+	if (!O.personal) {
+		sb_puts(b, "== prx300 gsw_macs NOT COLLECTED: it holds learned/forwarded MAC addresses (personal) — only with the user's consent\n");
+		return;
+	}
+	if (access(OMNG_BIN_ONU, X_OK)) return;
+	char *argv[] = { OMNG_BIN_ONU, "gsw_macs", NULL }, why[160];
+	struct sb out = { 0 }; int to = 0;
+	if (run_capture(argv, &out, PROC_MAX_BYTES, 5000, &to, why, sizeof why, "gsw_macs"))
+		sb_printf(b, "== prx300 gsw_macs NOT COLLECTED: %s\n", why);
+	else {
+		sb_puts(b, "===== prx300 gsw_macs (omng onu gsw_macs) =====\n");
+		if (out.n) { sb_add_text(b, out.s, out.n); if (out.s[out.n - 1] != '\n') sb_puts(b, "\n"); }
 	}
 	free(out.s);
 }
@@ -3887,7 +4464,11 @@ static int snapshot(const struct plan *p, long tick, const char *body_path)
 			sb_printf(&chg, "# --- change tier, pass %ld: %s\n", change_passes, why);
 			size_t hdr = chg.n;
 			PW_DOING("snapshot: change tier"); emit_tier(&chg, p, T_CHANGE, K_ONU); mem_service(0); emit_tier(&chg, p, T_CHANGE, K_OPTIC); emit_tier(&chg, p, T_CHANGE, K_REG); mem_service(0);
-			if (O.proc) { emit_tier(&chg, p, T_CHANGE, K_PROC_ONU); emit_tier(&chg, p, T_CHANGE, K_PROC_OPTIC); emit_ubus(&chg); }
+			if (O.proc) {
+				if (prx300_mode) emit_prx_change(&chg);
+				else { emit_tier(&chg, p, T_CHANGE, K_PROC_ONU); emit_tier(&chg, p, T_CHANGE, K_PROC_OPTIC); }
+				emit_ubus(&chg);
+			}
 			/* #662 (sudo's r660 reports): the decoded view of the set-up the pass records — vlan_hw's GEM / bridge / VID / UNI wiring, the
 			   per-GEM and per-bridge-port traffic, the management probe — copied from THIS tick's slow tier (no second run): change.log
 			   is never evicted, the tick is, and a report made in the first minutes held them only from tick 0 (O2, nothing provisioned) */
@@ -4191,8 +4772,9 @@ static void status_json(struct sb *o, int running)          /* the document; als
 	sb_printf(&b, "{\"version\":1,\"running\":%d,\"pid\":%d,\"run_dir\":", running, (int)getpid()); json_str(&b, run_dir);
 	sb_puts(&b, ",\"dir\":"); json_str(&b, O.dir);
 	sb_puts(&b, ",\"pack_file\":"); json_str(&b, O.pack ? O.pack : "");
+	sb_printf(&b, ",\"platform\":\"%s\"", prx300_mode ? "prx300" : "falcon");
 	sb_printf(&b, ",\"interval\":%d,\"slow_every\":%d,\"pack_every\":%d,\"cap_kb\":%d,\"latch\":%d,\"optic_dev\":%d",
-	          O.interval, O.slow_every, O.pack_every, O.cap_kb, O.latch, fd_optic >= 0);
+	          O.interval, O.slow_every, O.pack_every, O.cap_kb, O.latch, prx300_mode ? prx_optic_ok : (fd_optic >= 0));
 	sb_printf(&b, ",\"started_up\":%.1f,\"now_up\":%.1f,\"tick\":%ld,\"missing\":%d,\"captured\":%d",
 	          R.started_up, R.now_up, R.tick, R.missing, R.captured);
 	sb_printf(&b, ",\"ploam\":%d,\"max_ploam\":%d,\"ds_state\":", R.ploam, R.max_ploam); json_str(&b, R.ds);
@@ -6146,9 +6728,11 @@ static void print_plan(FILE *f, const struct plan *p)
 	fprintf(f, "  interval=%ds cap=%dKB dir=%s pack=%s (level %d, every %d slow tick(s))\n", O.interval, O.cap_kb, O.dir,
 	        O.pack && *O.pack ? O.pack : "none", O.pack_level, O.pack_every);
 	if (O.slow_every > 0)
-		fprintf(f, "  ⇒ %d ioctls every %ds, %d more every %ds; no process is started per core tick (a slow tick runs omci_trace and the per-minute omng steps; a settled MIB omci_mib).\n", core_n, O.interval, slow_n, O.interval * O.slow_every);
+		fprintf(f, "  ⇒ %d %s every %ds, %d more every %ds; no process is started per core tick (a slow tick runs omci_trace and the per-minute omng steps; a settled MIB omci_mib).\n",
+		        core_n, prx300_mode ? "PRX300 native queries" : "ioctls", O.interval, slow_n, O.interval * O.slow_every);
 	else   /* W993: with the slow tier off its %d ioctls never run (this line said "every <interval>s") */
-		fprintf(f, "  ⇒ %d ioctls every %ds; the slow tier (%d more, and the MIB and change tiers it carries) is off — it runs once per dark stretch after %ds of dark (the dark baseline), never while the fibre is lit; no process is started per core tick.\n", core_n, O.interval, slow_n, (int)BASELINE_S);
+		fprintf(f, "  ⇒ %d %s every %ds; the slow tier (%d more, and the MIB and change tiers it carries) is off — it runs once per dark stretch after %ds of dark (the dark baseline), never while the fibre is lit; no process is started per core tick.\n",
+		        core_n, prx300_mode ? "PRX300 native queries" : "ioctls", O.interval, slow_n, (int)BASELINE_S);
 }
 static void dump_plan(FILE *f, const struct plan *p)
 {
@@ -6218,6 +6802,40 @@ static const char *const BUILD_CMDS[][3] = {
 		  "[ -r $d/sfdp ] && { echo \"sfdp ($(wc -c < $d/sfdp) bytes):\"; hexdump -C $d/sfdp; }; "
 		  "for a in 0x1ef000c4:EBUCC 0x18000084:SFTIME 0x18000080:SFCON; do echo \"${a#*:} $(" OMNG_BIN_ONU " onurg 32 ${a%:*} 2>/dev/null)\"; done", "" },
 };
+static const char *const BUILD_CMDS_PRX300[][3] = {
+		{ "uname -a", "uname -a", "" }, { "/proc/version", "cat /proc/version", "" }, { "/proc/cmdline", "cat /proc/cmdline", "" },
+		{ "firmware & module md5s", "md5sum /lib/firmware/prx_* /lib/firmware/ppv4-* /lib/firmware/sfp_* /lib/modules/*/*.ko 2>/dev/null", "" },
+		{ "userland md5s", "L=$(cat " OMNG_APK_LISTS "/omci-utils-ng*.list " OMNG_APK_LISTS "/gpon-*.list 2>/dev/null | "
+		                   "grep -E '/usr/(s?bin|libexec/omci-ng)/' | sort -u); "
+		                   "set -- $(for f in $L; do readlink -f \"$f\"; done | sort -u); "
+		                   "if [ $# -gt 0 ]; then md5sum \"$@\" 2>/dev/null; else echo \"(no GPON package file list in " OMNG_APK_LISTS ")\"; fi; "
+		                   "for f in $L; do [ -L \"$f\" ] && echo \"$f -> $(readlink \"$f\")\"; done; true", "" },
+		{ "/proc/mtd", "cat /proc/mtd", "" }, { "/etc/fw_env.config", "cat /etc/fw_env.config 2>/dev/null", "" },
+		{ "fw_printenv slot variables", "for v in active_bank commit_bank committ_bank kernel_vol rootfs_vol rootfsname bootcore_vol bootdelay machtype ver; do /usr/sbin/fw_printenv $v 2>/dev/null; done", "" },
+		{ "UBI volumes and SPI-NAND health", "ubinfo -a 2>&1; for f in type writesize erasesize oobsize ecc_strength ecc_step_size bad_blocks bbt_blocks corrected_bits ecc_failures; do p=/sys/class/mtd/mtd6/$f; [ -r \"$p\" ] && echo \"mtd6.$f: $(cat \"$p\")\"; done", "" },
+		{ "/proc/cpuinfo", "cat /proc/cpuinfo", "" }, { "/etc/rc.d", "ls /etc/rc.d/ | tr '\\n' ' '; echo", "" },
+		{ "mount", "mount", "" }, { "df", "df", "" }, { "ifconfig -a", "ifconfig -a", "" },
+		{ "ethtool eth0_0", "ethtool eth0_0 2>&1", "" },
+		{ "PRX300 PON mailbox and thermal", "cat /sys/kernel/debug/pon_mbox/status 2>/dev/null; echo \"tx_disable: $(cat /sys/kernel/debug/pon_mbox/tx_disable 2>/dev/null)\"; for z in /sys/class/thermal/thermal_zone*; do [ -r \"$z/temp\" ] && echo \"$(basename \"$z\") ($(cat \"$z/type\" 2>/dev/null)): $(cat \"$z/temp\" 2>/dev/null)\"; done", "" },
+		{ "uci show network", "uci -q show network", "cred" },
+		{ "fw_printenv (whole environment; credentials and calibration blanked)", "/usr/sbin/fw_printenv 2>/dev/null", "cred" },
+		{ "/etc/omci-ng state (the OLT type, the OLT's emergency stop)",
+		  "for f in /etc/omci-ng/olt_type /etc/omci-ng/ploam_emergency_stop_state; do if [ -r $f ]; then echo \"$f: $(cat $f)\"; "
+		  "else echo \"$f: absent\"; fi; done", "" },
+		{ "uci show (gpon sfp_eeprom pon_watch system dhcp firewall uhttpd; credentials blanked)",
+		  "for c in gpon sfp_eeprom pon_watch system dhcp firewall uhttpd; do uci -q show $c; done", "cred" },
+		{ "release files", "for f in /etc/openwrt_release /etc/peterpon_release /etc/openwrt_version; do [ -r $f ] && { echo \"-- $f\"; cat $f; }; done", "" },
+		{ "installed packages", "apk list -I 2>/dev/null", "" },
+		{ "which module (omng stick_id, read-only)", "/usr/sbin/omng stick_id 2>&1", "" },
+		{ "sysctl -a (without the two deprecated ipv6 neigh aliases)",
+		  "cd /proc/sys && sysctl $(find . -type f ! -path './net/ipv6/neigh/*/base_reachable_time' ! -path './net/ipv6/neigh/*/retrans_time' | sed 's#^\\./##') 2>/dev/null", "cred" },
+		{ "/proc/modules", "cat /proc/modules", "" },
+		{ "/var/run/omci-ng and /tmp", "ls -la /var/run/omci-ng /tmp 2>&1", "" },
+		{ "previous boot's kept kernel log (/sys/fs/pstore)",
+		  "for f in /sys/fs/pstore/*; do [ -f \"$f\" ] && { echo \"-- $f\"; cat \"$f\"; }; done 2>/dev/null; true", "" },
+		{ "last sysupgrade log (/etc/sysupgrade.log)",
+		  "cat /etc/sysupgrade.log 2>/dev/null || echo '(none: no upgrade was logged on this slot)'", "" },
+};
 /* BUILD.txt: a fixed command list (the selftest passes its own), masked like a snapshot (pd_mask) */
 static void build_info_cmds(const char *path, const char *const (*cmds)[3], size_t n)
 {
@@ -6231,7 +6849,11 @@ static void build_info_cmds(const char *path, const char *const (*cmds)[3], size
 	pd_mask(&b);
 	write_file(path, b.s, b.n); free(b.s);
 }
-static void build_info(const char *path) { build_info_cmds(path, BUILD_CMDS, NELEM(BUILD_CMDS)); }
+static void build_info(const char *path)
+{
+	if (prx300_mode) build_info_cmds(path, BUILD_CMDS_PRX300, NELEM(BUILD_CMDS_PRX300));
+	else build_info_cmds(path, BUILD_CMDS, NELEM(BUILD_CMDS));
+}
 /* ------------------------------------------------------------------ the deferred start work (W531 R4, DEFER_START_S above)
  * BUILD.txt and the first pack wait O.defer_s seconds after the daemon starts; every pack — scheduled, SIGUSR1, the clean stop —
  * goes through pack_report(), which writes BUILD.txt first if it is still owed, so no archive ever lacks it. */
@@ -10329,6 +10951,8 @@ int main(int argc, char **argv)
 	if (getenv("PW_TEST_OMNG")) pe_path = getenv("PW_TEST_OMNG");          /* W1197: the identity export's program (test builds only) */
 #endif
 
+	prx300_mode = prx_detect();
+
 	/* the plan: built-in unless --plan-file; validated either way, and an unsafe plan never runs. A plan file the DAEMON cannot use
 	   (unreadable, unparsable, unsafe) is refused and the daemon logs with the built-in plan instead of exiting into procd's respawn
 	   loop (W854); every other mode refuses it (exit 3), as before */
@@ -10346,7 +10970,7 @@ int main(int argc, char **argv)
 			free(plan.e); memset(&plan, 0, sizeof plan); O.plan_file = NULL;
 		}
 	}
-	if (!O.plan_file && plan_parse(&plan, BUILTIN_PLAN, "built-in", stderr)) return 3;
+	if (!O.plan_file && plan_parse(&plan, prx300_mode ? BUILTIN_PLAN_PRX300 : BUILTIN_PLAN, "built-in", stderr)) return 3;
 	if (plan_validate(&plan, stderr)) { fprintf(stderr, "[pon_watch] REFUSED: the plan breaks a safety rule (above)\n"); return 3; }
 	size_t dl = strlen(O.dir);
 	if (O.pack && *O.pack && !strncmp(O.pack, O.dir, dl) && O.pack[dl] == '/') {
@@ -10384,10 +11008,17 @@ int main(int argc, char **argv)
 
 	cli_buf = malloc(PW_ONU_BUF > PW_OPTIC_BUF ? PW_ONU_BUF : PW_OPTIC_BUF);
 	island_mask_save();                                 /* #570: the mask before the island's pin (no driver call yet) */
-	fd_onu = pw_dev_open(O.onu_dev);
-	fd_optic = pw_dev_open(O.optic_dev);
-	if (fd_onu < 0) { fprintf(stderr, "[pon_watch] BROKEN PROBE: %s: %s — is mod_onu loaded?\n", O.onu_dev, strerror(errno)); return 2; }
-	if (fd_optic < 0) fprintf(stderr, "[pon_watch] ⚠ %s: %s — optic verbs will be MISSING\n", O.optic_dev, strerror(errno));
+	if (prx300_mode) {
+		struct prx_ddm ddm;
+		prx_optic_ok = (prx_ddm_read(&ddm) == 0);
+		if (!prx_optic_ok)
+			fprintf(stderr, "[pon_watch] ⚠ PRX300 PMD EEPROM unavailable — optic verbs may be MISSING\n");
+	} else {
+		fd_onu = pw_dev_open(O.onu_dev);
+		fd_optic = pw_dev_open(O.optic_dev);
+		if (fd_onu < 0) { fprintf(stderr, "[pon_watch] BROKEN PROBE: %s: %s — is mod_onu loaded?\n", O.onu_dev, strerror(errno)); return 2; }
+		if (fd_optic < 0) fprintf(stderr, "[pon_watch] ⚠ %s: %s — optic verbs will be MISSING\n", O.optic_dev, strerror(errno));
+	}
 	signal(SIGPIPE, SIG_IGN);
 	/* the stop handlers BEFORE the first child (cred_learn's fw_printenv, pd_learn's uci, BUILD.txt with --defer-start 0): a
 	   SIGTERM during start-up then cuts the running child with its process group (run_capture) and the stop path runs; before

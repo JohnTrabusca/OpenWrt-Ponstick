@@ -1244,6 +1244,7 @@ function logger_status() {
 		pid: pid,
 		boot_enabled: pw_boot_enabled(),
 		uci_enabled: cfg.enabled != '0',
+		platform: prx300_pon_status().is_prx300 ? 'prx300' : 'falcon',
 		config: cfg,
 		now_up: now,
 		status: st,
