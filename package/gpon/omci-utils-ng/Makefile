@@ -210,6 +210,7 @@ define Package/omci-utils-ng/install
 ifdef CONFIG_TARGET_lantiq_prx300
 	$(INSTALL_BIN) ./files/prx300/omcid.init $(1)/etc/init.d/omcid
 	$(INSTALL_BIN) ./files/prx300/prx_console.init $(1)/etc/init.d/prx_console
+	$(SED) 's/^START=21/START=12/' $(1)/etc/init.d/omci_ngd
 	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/mibs
 	$(INSTALL_CONF) ./files/prx300/gpon.config $(1)/etc/config/gpon
 	$(INSTALL_CONF) ./files/prx300/sfp_eeprom.config $(1)/etc/config/sfp_eeprom

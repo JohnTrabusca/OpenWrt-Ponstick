@@ -52,6 +52,7 @@ config TARGET_PREINIT_DISABLE_FAILSAFE
 config TARGET_PREINIT_TIMEOUT
 	int
 	prompt "Failsafe/Debug wait timeout" if PREINITOPT
+	default 1 if TARGET_lantiq_prx300
 	default 4
 	help
 		How long to wait for failsafe mode to be entered or for
@@ -82,6 +83,7 @@ config TARGET_PREINIT_SUPPRESS_FAILSAFE_NETMSG
 config TARGET_PREINIT_IFNAME
 	string
 	prompt "Preinit network interface" if PREINITOPT
+	default "eth0_0_1_lct" if TARGET_lantiq_prx300
 	default ""
 	help
 		Interface for sending preinit messages to network, and any other

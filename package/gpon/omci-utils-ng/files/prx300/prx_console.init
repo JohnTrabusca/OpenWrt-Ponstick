@@ -1,6 +1,6 @@
 #!/bin/sh /etc/rc.common
 
-START=18
+START=14
 
 start() {
 	/usr/sbin/config_onu prx_console init

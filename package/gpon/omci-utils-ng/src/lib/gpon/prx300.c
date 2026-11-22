@@ -1777,6 +1777,8 @@ static int prx300_tcont_netdev_add(const char *ifname, u16 tcont_idx, u16 alloc_
 	return (rc == 0 || rc == -EEXIST) ? 0 : rc;
 }
 
+static const u8 PRX300_OMCI_MAC_ONU[6] = { 0x02, 0x50, 0xf1, 0x00, 0x00, 0x01 };
+
 static int prx300_gem_netdev_add_ext(const char *ifname, u8 gem_idx, u16 gem_id,
 				     u32 tcont_ifidx, u8 dir, u8 enc, u8 traffic_type, u8 mc)
 {
@@ -1791,7 +1793,7 @@ static int prx300_gem_netdev_add_ext(const char *ifname, u8 gem_idx, u16 gem_id,
 	if (!ifname || !ifname[0])
 		return -EINVAL;
 	if (if_nametoindex(ifname) != 0)
-		return if_set_up(ifname);
+		return (traffic_type == 1u) ? 0 : if_set_up(ifname);
 
 	link_idx = if_nametoindex("pon0");
 	if (link_idx == 0)
@@ -1807,6 +1809,11 @@ static int prx300_gem_netdev_add_ext(const char *ifname, u8 gem_idx, u16 gem_id,
 	p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
 	p = rta_append(p, IFLA_IFNAME, ifname, (u16)(strlen(ifname) + 1u));
 	p = rta_append(p, IFLA_LINK, &link_idx, 4u);
+	if (traffic_type == 1u) {
+		u32 mtu = 2030u;
+		p = rta_append(p, IFLA_ADDRESS, PRX300_OMCI_MAC_ONU, 6u);
+		p = rta_append(p, IFLA_MTU, &mtu, 4u);
+	}
 
 	linkinfo_start = p;
 	p = rta_append(p, IFLA_LINKINFO, NULL, 0);
@@ -1837,14 +1844,17 @@ static int prx300_gem_netdev_add_ext(const char *ifname, u8 gem_idx, u16 gem_id,
 
 	rc = rtnl_send_ack(buf, nlh->nlmsg_len);
 	if (rc == 0 || rc == -EEXIST)
-		return if_set_up(ifname);
+		return (traffic_type == 1u) ? 0 : if_set_up(ifname);
 	return rc;
 }
 
 int prx300_gem_netdev_add(const char *ifname, u8 gem_idx, u16 gem_id)
 {
-	return prx300_gem_netdev_add_ext(ifname, gem_idx, gem_id, 0u, 3u, 0u,
-					 gem_idx == 0u ? 1u : 0u, 0u);
+	u8 tt = (gem_idx == 0u) ? 1u : 0u;
+	int rc = prx300_gem_netdev_add_ext(ifname, gem_idx, gem_id, 0u, 3u, 0u, tt, 0u);
+	if (rc == 0 && tt == 1u)
+		return if_set_up(ifname);
+	return rc;
 }
 
 int prx300_gem_netdev_del(const char *ifname)
@@ -1872,7 +1882,6 @@ int prx300_gem_netdev_del(const char *ifname)
 
 /* ---- PRX300 PON IP startup initialization & AF_PACKET 0x88b7 OMCI transport ---- */
 
-static const u8 PRX300_OMCI_MAC_ONU[6] = { 0x02, 0x50, 0xf1, 0x00, 0x00, 0x01 };
 static const u8 PRX300_OMCI_MAC_PON[6] = { 0x02, 0x50, 0xf1, 0x00, 0x00, 0x02 };
 static const u8 PRX300_OMCI_PROTO[5]   = { 0x00, 0x19, 0xa7, 0x00, 0x02 };
 
@@ -2132,8 +2141,8 @@ static void prx300_pon_bringup(u8 want_mode, bool already_reset)
 
 		if (attempt > 0 || !already_reset) {
 			if (prx300_mbox_reset(want_mode) == 0) {
-				for (int i = 0; i < 40; i++) {
-					usleep(100000);
+				for (int i = 0; i < 200; i++) {
+					usleep(20000);
 					if (prx300_serdes_is_ready())
 						break;
 				}
@@ -2204,8 +2213,8 @@ static void prx300_pon_bringup(u8 want_mode, bool already_reset)
 		if (!has_signal)
 			break;
 
-		for (int w = 0; w < 15; w++) {
-			usleep(100000);
+		for (int w = 0; w < 60; w++) {
+			usleep(25000);
 			if (prx300_reg_read(0x3f81u, &r3f81) == 0 && (r3f81 & 0x10u) != 0u) {
 				rx_locked = true;
 				break;
@@ -2240,25 +2249,23 @@ static void prx300_pon_init(void)
 	memset(g_prx300_meter_used, 0, sizeof g_prx300_meter_used);
 
 	/* Ensure tcont-omci, gem-omci (idx=0, MTU 2030, MAC 02:50:f1:00:00:01) and eth0_0 are UP before O5 */
-	(void)prx300_tcont_netdev_add("tcont-omci", 0u, 0u);
-	(void)prx300_gem_netdev_add_ext("gem-omci", 0u, 0u, if_nametoindex("tcont-omci"),
-					3u, 0u, 1u, 0u);
 	{
-		/* Linux requires interface DOWN before SIOCSIFHWADDR */
-		struct ifreq ifr;
-		int sfd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-		if (sfd >= 0) {
-			memset(&ifr, 0, sizeof ifr);
-			snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "gem-omci");
-			if (ioctl(sfd, SIOCGIFFLAGS, &ifr) == 0 && (ifr.ifr_flags & IFF_UP)) {
-				ifr.ifr_flags &= (short)~IFF_UP;
-				(void)ioctl(sfd, SIOCSIFFLAGS, &ifr);
-			}
-			close(sfd);
+		bool omci_existed = (if_nametoindex("gem-omci") != 0u);
+		u8 cur_mac[6];
+
+		(void)prx300_tcont_netdev_add("tcont-omci", 0u, 0u);
+		(void)prx300_gem_netdev_add_ext("gem-omci", 0u, 0u, if_nametoindex("tcont-omci"),
+						3u, 0u, 1u, 0u);
+		if (!prx300_if_get_mac("gem-omci", cur_mac) ||
+		    memcmp(cur_mac, PRX300_OMCI_MAC_ONU, 6u) != 0) {
+			if (omci_existed)
+				(void)if_set_down("gem-omci");
+			(void)if_set_mac("gem-omci", PRX300_OMCI_MAC_ONU);
+			(void)if_set_mtu("gem-omci", 2030);
+		} else if (omci_existed) {
+			(void)if_set_mtu("gem-omci", 2030);
 		}
 	}
-	(void)if_set_mac("gem-omci", PRX300_OMCI_MAC_ONU);
-	(void)if_set_mtu("gem-omci", 2030);
 	if_disable_ipv6("gem-omci");
 	(void)if_set_flags("gem-omci", IFF_UP | IFF_PROMISC);
 	if_disable_ipv6("eth0_0");

@@ -302,6 +302,12 @@ static void t_accept_exceptions(void)
 	       olt(OMCI_ACT_CREATE, 7, 3, c, 2) != OMCI_MR_OK && olt(OMCI_ACT_DELETE, 2, 1, NULL, 0) != OMCI_MR_OK &&
 	       omcid_accept_stored(NULL) == 0, "accept exception: the identity / software-image / ONU-data classes keep omcid's "
 	       "answers (nothing stored)");
+	memset(c, 0, sizeof c);
+	c[0] = 0x80; c[2] = 0x01;                                              /* ME 332 Set attr 1 / Get attr 12 */
+	expect(olt(OMCI_ACT_SET, 332, 0, c, 3) == OMCI_MR_UNKNOWN_ME &&
+	       olt_get(332, 0, 0x0010) == OMCI_MR_UNKNOWN_ME &&
+	       omcid_accept_kind(332, 0, NULL) == 0 && omcid_accept_stored(NULL) == 0,
+	       "accept exception: Enhanced security control (ME 332) keeps omcid's UNKNOWN_ME answer (nothing stored)");
 	expect(olt(OMCI_ACT_CREATE, 11, 0x0101, c, 2) == OMCI_MR_INSTANCE_EXISTS,
 	       "accept exception: a Create of an ME the module has -> 7 stays");
 	expect(send_o(OMCID_ORIGIN_CLI, OMCI_ACT_CREATE, 292, 1, c, 2) == OMCI_MR_UNKNOWN_ME && omcid_accept_kind(292, 1, NULL) == 0,

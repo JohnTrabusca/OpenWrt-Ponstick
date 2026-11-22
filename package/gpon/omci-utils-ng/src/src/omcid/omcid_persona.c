@@ -819,6 +819,8 @@ bool omcid_persona_answer(struct mib *mib, const struct omci_msg *m, struct omci
 	}
 	if (omcid_persona_accept() != OMCID_PA_PROMISC)
 		return false;
+	if (m->class_id == 332u)
+		return false;
 	if (m->action != OMCI_ACT_CREATE && m->action != OMCI_ACT_DELETE && m->action != OMCI_ACT_SET &&
 	    m->action != OMCI_ACT_GET && m->action != OMCI_ACT_SET_TABLE)
 		return false;
