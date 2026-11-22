@@ -776,6 +776,8 @@ static void pon_mbox_alarm_reset_work(struct work_struct *work)
 	mutex_lock(&priv->lock);
 	pon_mbox_hw_reset_locked(priv);
 	mutex_unlock(&priv->lock);
+	if (priv->ploam_cb)
+		priv->ploam_cb(0);
 }
 
 static void pon_mbox_read_msg(struct pon_mbox_priv *priv)
@@ -1073,6 +1075,8 @@ int pon_mbox_set_mode_and_reset(enum pon_mode mode)
 	priv->mode = mode;
 	ret = pon_mbox_hw_reset_locked(priv);
 	mutex_unlock(&priv->lock);
+	if (!ret && priv->ploam_cb)
+		priv->ploam_cb(0);
 	return ret;
 }
 EXPORT_SYMBOL(pon_mbox_set_mode_and_reset);

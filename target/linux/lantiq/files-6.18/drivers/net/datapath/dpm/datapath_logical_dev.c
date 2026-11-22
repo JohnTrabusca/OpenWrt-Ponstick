@@ -16,6 +16,16 @@
 
 struct net_device *get_base_dev(struct net_device *dev, int level);
 
+#if IS_ENABLED(CONFIG_VLAN_8021Q)
+static u8 dp_vlan_egress_pcp(struct net_device *dev, struct vlan_dev_priv *vlan)
+{
+	if (!vlan || !vlan->nr_egress_mappings)
+		return 0;
+	return (u8)((vlan_dev_get_egress_qos_mask(dev, 0) & VLAN_PRIO_MASK) >>
+		    VLAN_PRIO_SHIFT);
+}
+#endif
+
 /* return 0 -- succeed and supported by HW
  * return -1  -- Not VLAN interface or not supported case
  */
@@ -28,6 +38,8 @@ int get_vlan_via_dev(struct net_device *dev, struct vlan_prop *vlan_prop)
 	if (!vlan_prop)
 		return -1;
 	vlan_prop->num = 0;
+	vlan_prop->out_pcp = 0;
+	vlan_prop->in_pcp = 0;
 	vlan_prop->base = NULL;
 	if (!is_vlan_dev(dev))
 		return 0;
@@ -51,9 +63,11 @@ int get_vlan_via_dev(struct net_device *dev, struct vlan_prop *vlan_prop)
 		vlan_prop->num = 2;
 		vlan_prop->in_proto = vlan->vlan_proto;
 		vlan_prop->in_vid = vlan->vlan_id;
+		vlan_prop->in_pcp = dp_vlan_egress_pcp(dev, vlan);
 		vlan = dp_vlan_dev_priv(base1);
 		vlan_prop->out_proto = vlan->vlan_proto;
 		vlan_prop->out_vid = vlan->vlan_id;
+		vlan_prop->out_pcp = dp_vlan_egress_pcp(base1, vlan);
 		vlan_prop->base = base2;
 		return 0;
 	}
@@ -61,6 +75,7 @@ int get_vlan_via_dev(struct net_device *dev, struct vlan_prop *vlan_prop)
 	vlan_prop->num = 1;
 	vlan_prop->out_proto = vlan->vlan_proto;
 	vlan_prop->out_vid = vlan->vlan_id;
+	vlan_prop->out_pcp = dp_vlan_egress_pcp(dev, vlan);
 	vlan_prop->base = base1;
 #endif
 	return 0;

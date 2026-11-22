@@ -168,7 +168,7 @@ static const struct gpon_key GPON_KEYS[] = {
 	 * same way (W1035: omcid_config.c Phase 4). */
 	{ "network.lct.ifname", "change", "live", "config_onu", GK_KN, 0 },
 	/* (TASKS #672, W975 — W970 §1.5: E · the rules (gpon.onu.mock_mibs, omci_rules.main.*) and F · the VLAN recipes' options
-	 *  (iopmask, mtvlan, forceuvlan, forceme309, forcemerule, igmp_version, ds_split, lan_mode) are retired
+	 *  (iopmask, mtvlan, forceuvlan, forceme309, forcemerule, ds_split, lan_mode) are retired
 	 *  with the rules engine and the recipe executor; THE migration table (config_onu files/gpon_config_migrate, its RETIRED
 	 *  rows and row 7 for /etc/config/omci_rules and /etc/omci-ng/rules.d) deletes them from a kept or restored configuration,
 	 *  one log line each — W1133; gpon_keys_check.py K9: a RETIRED row never names a row of this table) */
@@ -182,6 +182,7 @@ static const struct gpon_key GPON_KEYS[] = {
 	/* TASKS #740 (W1160): the TV's delivery at the router's port — omcid's TV arm of R7 (omcid_place.h), live like uvlan / tvlan */
 	{ "gpon.onu.mc_vlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	{ "gpon.onu.mcast_vlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
+	{ "gpon.onu.igmp_version", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	/* config_onu's own debug lines (stock2's [config_onu cmd] syslogs) and the monitor's (its reader: mon_core.c) */
 	{ "gpon.onu.vlandebug", "change", "live", "config_onu", GK_CO, GK_LUCI },
 	/* G · the driver knobs: config_onu's driver-knob phase, ONE owner (F9), at boot and at every Save & Apply (co_knobs.c) */
@@ -468,7 +469,9 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	{ "gpon.onu.mc_vlan", GKF_MCVLAN, 0u, 0u, NULL,
 	  "How the router gets the TV (multicast): u = untagged, 0-4094 = on that VLAN (its channel requests go back to the OLT as it expects them); empty = as the OLT set it up", NULL },
 	{ "gpon.onu.mcast_vlan", GKF_MCAST, 0u, 0u, NULL,
-	  "The VLAN the router gets the operator's multicast (TV) on: A = every multicast VLAN as VLAN A, A:M = the same, and the operator's multicast VLAN M admitted (multicast access list row 0, as 19.07's mvlansource) (router side first, as tvlan; VLAN 1-4094); empty = as the OLT set it up", NULL },
+	  "The VLAN the router gets the operator's multicast (TV) on: A[@P] = every multicast VLAN as VLAN A (optional 802.1p priority P 0-7), A[@P]:M = the same, and the operator's multicast VLAN M admitted (router side first, as tvlan; VLAN 1-4094, e.g. 43@5:40); empty = as the OLT set it up", NULL },
+	{ "gpon.onu.igmp_version", GKF_ENUM, 0u, 0u, "1|2|3",
+	  "IGMP version for multicast (1, 2 or 3); empty = follow the OLT", NULL },
 	{ "gpon.onu.vlandebug", GKF_ENUM, 0u, 0u, "0|1",
 	  "1 = config_onu and the monitor log the commands they run", NULL },
 	{ "gpon.onu.disable_rx_los_status", GKF_ENUM, 0u, 0u, "1",

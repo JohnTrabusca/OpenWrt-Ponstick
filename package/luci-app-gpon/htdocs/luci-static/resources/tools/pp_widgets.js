@@ -240,7 +240,7 @@ function tile(o) {
 	const hdot = E('span', { 'class': 'ppw-hdot', 'aria-hidden': 'true' });
 	const hword = E('span', {});
 	const spark = sparkline({ live: o.live, id: o.id, window: o.window || '5m', passive: true });
-	const node = E('div', { 'class': 'ppw-tile', 'data-id': o.id, 'title': m.desc || '' }, [
+	const node = E('div', { 'class': 'ppw-tile', 'data-id': o.id, 'title': o.desc || m.desc || '' }, [
 		E('div', { 'class': 'ppw-tile-l' }, [ o.title || m.label ]),
 		E('div', { 'class': 'ppw-tile-v' }, [ num, unit ]),
 		E('div', { 'class': 'ppw-tile-h' }, [ hdot, hword ]),
@@ -304,7 +304,7 @@ function gauge(o) {
 	const ut = mk('text', { x: cx, y: cy + 4 + Math.round(S * 0.14), 'text-anchor': 'middle', 'font-size': Math.round(S * 0.085) });
 	const lo = mk('text', { x: cx - r * Math.cos(Math.PI / 6), y: cy + r * 0.5 + 16, 'text-anchor': 'middle', 'font-size': 10 });
 	const hi = mk('text', { x: cx + r * Math.cos(Math.PI / 6), y: cy + r * 0.5 + 16, 'text-anchor': 'middle', 'font-size': 10 });
-	const node = E('div', { 'class': 'ppw-gauge', 'data-id': o.id, 'title': m.desc || '' }, [ svg, E('div', { 'class': 'ppw-gauge-t' }, [ o.title || m.label ]) ]);
+	const node = E('div', { 'class': 'ppw-gauge', 'data-id': o.id, 'title': o.desc || m.desc || '' }, [ svg, E('div', { 'class': 'ppw-gauge-t' }, [ o.title || m.label ]) ]);
 
 	function range() {
 		const mn = o.min != null ? o.min : (m.min != null ? m.min * m.scale : 0);

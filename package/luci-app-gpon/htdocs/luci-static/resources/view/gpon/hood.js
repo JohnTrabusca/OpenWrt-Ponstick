@@ -136,6 +136,9 @@ function injectStyle() {
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.28)); background:var(--background-color-high, transparent) }',
 		'.pph-stick .pph-hint { font-size:12px; color:var(--pp-muted-fg, #5f6b7a); margin:.4em 0 0; text-align:center }',
 		'.pph .ppw-tiles { margin-bottom:1em }',
+		'.pph-opt-prx { display:grid; grid-template-columns:minmax(min(100%, 280px), 1fr) auto; gap:1em 1.4em; margin:0 0 1em; align-items:start }',
+		'.pph-opt-prx .ppw-gauges { justify-content:flex-start }',
+		'@media (max-width: 980px) { .pph-opt-prx { grid-template-columns:minmax(0, 1fr) } .pph-opt-prx .ppw-gauges { justify-content:center } }',
 		/* the MT picture */
 		'.pph-mt { display:grid; grid-template-columns:1fr 1fr; gap:.6em; font-size:12.5px }',
 		'.pph-vpe { border-radius:var(--fs-radius-base, 12px); padding:.6em .7em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); min-width:0 }',
@@ -308,7 +311,12 @@ return view.extend({
 	tiles: function(ids) {
 		const self = this;
 		return ppw.tiles(ids.map(function(id) {
-			const t = ppw.tile({ live: self.P, id: id, onClick: function() { self.openRt(id); } });
+			const opt = { live: self.P, id: id, onClick: function() { self.openRt(id); } };
+			if (self.isPrx && id === 'soc.die_c100') {
+				opt.title = _('CPU0 temperature');
+				opt.desc = _('Temperature of the first SoC thermal zone (PRX300 CPU0).');
+			}
+			const t = ppw.tile(opt);
 			self.all.push(t);
 			return t;
 		}));
@@ -346,7 +354,7 @@ return view.extend({
 			return ppg.section({ id: 'cpu', icon: 'code', title: _('SoC & CPU'), rt: [ 'cpu.util_pm', 'cpu.util0_pm', 'cpu.util1_pm', 'cpu.load1_x100', 'cpu.irq_hz', 'cpu.ctxt_hz' ],
 				lead: _('Dual-core MIPS interAptiv (4 hardware threads) runs Linux SMP. The SFP+ EEPROM is served by a hardware PMD I2C chip, so no CPU thread is reserved.'),
 				body: [
-					this.tiles([ 'cpu.util_pm', 'cpu.util0_pm', 'cpu.util1_pm', 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz', 'cpu.irq_pm', 'soc.die_c100', 'live.sample_us' ]),
+					this.tiles([ 'cpu.util_pm', 'cpu.util0_pm', 'cpu.util1_pm', 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz', 'cpu.irq_pm', 'soc.die_c100', 'soc.die1_c100', 'live.sample_us' ]),
 					E('div', { 'class': 'ppg-grid' }, [
 						ppg.box(_('CPU utilisation'), [ E('div', { 'class': 'ppw-gauges' }, [
 							ppw.gauge({ live: P, id: 'cpu.util_pm', size: 140, title: _('Total (4 CPUs)') }).node,
@@ -741,14 +749,25 @@ return view.extend({
 			: (this.isXpon
 				? _('The BOSA: a photodiode for the light coming down at 1577 nm and a laser sending up at 1270 nm, on the same fibre.')
 				: _('The BOSA: a photodiode for the light coming down at 1490 nm and a laser sending up at 1310 nm, on the same fibre.'));
+		const topRow = this.isPrx
+			? E('div', { 'class': 'pph-opt-prx' }, [
+				ppg.box(_('Light in'), [ this.lightIn().node, this.lightLeg, this.lightLevels ]),
+				ppg.box(_('Temperatures'), [ E('div', { 'class': 'ppw-gauges' }, [
+					ppw.gauge({ live: P, id: 'optic.laser_c100', min: 0, max: 10000, size: 150, title: _('Laser temperature') }).node,
+					ppw.gauge({ live: P, id: 'soc.die_c100', min: 0, max: 12000, size: 150, title: _('CPU0 temperature'),
+						desc: _('Temperature of the first SoC thermal zone (PRX300 CPU0).') }).node,
+					ppw.gauge({ live: P, id: 'soc.die1_c100', min: 0, max: 12000, size: 150, title: _('CPU1 temperature') }).node
+				]) ])
+			])
+			: E('div', { 'class': 'ppg-grid' }, [
+				ppg.box(_('Light in'), [ this.lightIn().node, this.lightLeg, this.lightLevels ]),
+				ppg.box(_('Laser temperature'), [ ppw.gauge({ live: P, id: 'optic.laser_c100', min: 0, max: 10000, size: 160 }).node ]),
+				ppg.box(_('Chip temperature'), [ ppw.gauge({ live: P, id: 'soc.die_c100', min: 0, max: 12000, size: 160 }).node ])
+			]);
 		return ppg.section({ id: 'optics', icon: 'light', title: _('Optics'), rt: [ 'optic.rx_nw', 'optic.tx_nw', 'optic.bias_ua', 'optic.mod_ua', 'optic.vcc_mv' ],
 			lead: leadText,
 			body: [
-				E('div', { 'class': 'ppg-grid' }, [
-					ppg.box(_('Light in'), [ this.lightIn().node, this.lightLeg, this.lightLevels ]),
-					ppg.box(_('Laser temperature'), [ ppw.gauge({ live: P, id: 'optic.laser_c100', min: 0, max: 10000, size: 160 }).node ]),
-					ppg.box(_('Chip temperature'), [ ppw.gauge({ live: P, id: 'soc.die_c100', min: 0, max: 12000, size: 160 }).node ])
-				]),
+				topRow,
 				this.tiles([ 'optic.rx_nw', 'optic.tx_nw', 'optic.tx_on', 'optic.bias_ua', 'optic.mod_ua', 'optic.laser_c100', 'optic.vcc_mv', 'pon.los', 'pon.lol' ]),
 				this.optKv
 			] });

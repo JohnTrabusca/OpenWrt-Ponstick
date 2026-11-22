@@ -80,6 +80,7 @@ const struct ngd_live_row ngd_live_rows[] = {
 	R("optic.mod_ua",     G,  NGD_LS_BOSA_TX, 0, F, NGD_OP_MOD, 0, 1, 1, NULL, NULL),
 	R("optic.laser_c100", G,  NGD_LS_LASER_T, 0, F, 0, K, 1, 1, NULL, NULL),
 	R("soc.die_c100",     G,  NGD_LS_DIE_T,   0, F, 0, K, 1, 1, NULL, NULL),
+	R("soc.die1_c100",    G,  NGD_LS_DIE1_T,  0, F, 0, K, 1, 1, NULL, NULL),
 	R("optic.vcc_mv",     G,  NGD_LS_VCC,     0, F, 0, K, 1, 1, NULL, NULL),
 	/* §16 FAST: the UNI (lanpsg NONE at 1 s; lantcg MBX every 5 s — no timing of it on the unit yet, DESIGN §15) */
 	R("uni.link",    ST, NGD_LS_CLI, 0, F, NGD_OP_INT, K, 1, 1, "link_status", &c_lanpsg),

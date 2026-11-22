@@ -14,6 +14,9 @@
 #include "str/str.h"
 #include <string.h>
 #include <stdio.h>
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
 
 /* ============================================================================================== the plan */
 void omcid_rl_add(struct omcid_rl_plan *p, const char *key)
@@ -313,6 +316,8 @@ void omcid_rl_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const str
 		live_add(p, "mgmt_mac");
 	if (sdiff(a->mcast_vlan, b->mcast_vlan))
 		live_add(p, "mcast_vlan");   /* omcid_svc_intent_set sets every subscriber port's multicast VLAN again */
+	if (sdiff(a->igmp_version, b->igmp_version))
+		live_add(p, "igmp_version");
 
 	/* LIVE: the log level (omcid_dbg_level_set = the pipe's `dls`, one scale 0..OMCID_LOG_LEVEL_MAX — omcid_cli.c) and the log
 	 * target. W855: the reader (omcid_log_level_parse) already turned a stored text that is not a level into the default; a
@@ -409,8 +414,14 @@ void omcid_cred_plan(struct omci_ctx *ctx, const struct omcid_cfg_io *io, struct
 		bool cfg = !cut && co_pw_config(fmt, raw, words, sizeof words, b) == CO_ID_SET;   /* RAW: a space is a character */
 		if (cfg)
 			strlcpy(v, words, sizeof v);
-		else if (cenv(io, "nPassword", v, sizeof v) != 0 || !v[0])
-			strlcpy(v, CO_PW_VENDOR_DEFAULT_WORDS, sizeof v);   /* W922 step 4: the retired gpon.ploam.nPassword's value */
+		else if (cenv(io, "nPassword", v, sizeof v) != 0 || !v[0]) {
+#if defined(__mips__)
+			if (prx300_is_active())
+				strlcpy(v, "0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00", sizeof v);
+			else
+#endif
+				strlcpy(v, CO_PW_VENDOR_DEFAULT_WORDS, sizeof v);   /* W922 step 4: the retired gpon.ploam.nPassword's value */
+		}
 		explicit_bzero(raw, sizeof raw);
 		explicit_bzero(words, sizeof words);
 		explicit_bzero(b, sizeof b);

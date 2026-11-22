@@ -679,20 +679,24 @@ int dp_gswip_ext_vlan(int inst, int vap, int ep)
 				 vlan_prop.out_proto,
 				 vlan_prop.out_vid);
 			vlan->vlan2_list[v2].outer_vlan.vid = vlan_prop.out_vid;
+			vlan->vlan2_list[v2].outer_vlan.pcp = vlan_prop.out_pcp;
 			vlan->vlan2_list[v2].outer_vlan.tpid =
 				ext_vlan_proto_to_filter_tpid(vlan_prop.out_proto);
 			vlan->vlan2_list[v2].ether_type = 0;
 			vlan->vlan2_list[v2].inner_vlan.vid = vlan_prop.in_vid;
+			vlan->vlan2_list[v2].inner_vlan.pcp = vlan_prop.in_pcp;
 			vlan->vlan2_list[v2].inner_vlan.tpid =
 				ext_vlan_proto_to_filter_tpid(vlan_prop.in_proto);
 			vlan->vlan2_list[v2].bp = tmp->bp;
 			v2 += 1;
 		} else if (vlan_prop.num == 1 && v1 < n1) {
 			DP_DEBUG(DP_DBG_FLAG_SWDEV,
-				 "outer VLAN proto=%x, vid=%d\n",
+				 "outer VLAN proto=%x, vid=%d, pcp=%u\n",
 				 vlan_prop.out_proto,
-				 vlan_prop.out_vid);
+				 vlan_prop.out_vid,
+				 vlan_prop.out_pcp);
 			vlan->vlan1_list[v1].outer_vlan.vid = vlan_prop.out_vid;
+			vlan->vlan1_list[v1].outer_vlan.pcp = vlan_prop.out_pcp;
 			vlan->vlan1_list[v1].outer_vlan.tpid =
 				ext_vlan_proto_to_filter_tpid(vlan_prop.out_proto);
 			vlan->vlan1_list[v1].bp = tmp->bp;

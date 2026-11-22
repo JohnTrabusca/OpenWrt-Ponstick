@@ -107,10 +107,15 @@ struct prx300_svc_rule {
 	u16 gem_id;
 	s32 router_vid;	/* 1..4094, PRX300_SVC_VID_UNTAGGED (-1), or PRX300_SVC_VID_ANY (-3) */
 	s32 olt_vid;	/* 1..4094, PRX300_SVC_VID_UNTAGGED (-1), or PRX300_SVC_VID_ANY (-3) */
+	s8 router_pcp;	/* -1 = unspecified/passthrough, 0..7 = explicit 802.1p egress PCP */
+	s8 olt_pcp;	/* -1 = unspecified/passthrough, 0..7 = explicit 802.1p egress PCP */
 	bool mc;
 };
 
 #define PRX300_MGMT_IFNAME	"pon_mgmt"
+
+/* Configure desired IGMP version (0 = auto/default, 1..3 = explicit) on managed PRX300 bridges. */
+void prx300_igmp_ver_set(u8 ver);
 
 /* Synchronize PRX300 Linux 802.1Q VLAN sub-interfaces & per-service bridges with omcid's Service Map. */
 void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules);

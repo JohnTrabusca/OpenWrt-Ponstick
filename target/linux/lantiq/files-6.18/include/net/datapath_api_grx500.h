@@ -482,6 +482,7 @@ struct dp_subif_prop {
 
 struct vlan_prop {
 	u8 num;
+	u8 out_pcp, in_pcp;
 	u16 out_proto, out_vid;
 	u16 in_proto, in_vid;
 	struct net_device *base;

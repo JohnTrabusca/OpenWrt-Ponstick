@@ -7,7 +7,7 @@ set -u
 
 WORKDIR="/tmp/prx126_upg"
 RAM_ROOT="/tmp/root"
-MIN_TMP_KB=24576
+MIN_TMP_KB=14336
 MIN_KERNEL_VOL_BYTES=6291456
 MIN_ROOTFS_VOL_BYTES=10485760
 
@@ -20,12 +20,16 @@ OPT_REBOOT=0
 OPT_KEEP_IP=1
 OPT_MIGRATE_PON=0
 OPT_MIGRATE_8311=0
+CLEANUP_ON_ERR=1
 CLI_IP=""
 CLI_MASK=""
 CLI_GW=""
 
 die() {
 	echo "ERROR: $*" >&2
+	if [ "${CLEANUP_ON_ERR:-1}" -eq 1 ] && [ -n "${WORKDIR:-}" ] && [ -d "$WORKDIR" ]; then
+		rm -rf "$WORKDIR" 2>/dev/null || true
+	fi
 	exit 1
 }
 
@@ -251,6 +255,7 @@ ubi_vol_bytes() {
 		printf '%s\n' "$((ebs * usz))"
 		return 0
 	fi
+	command -v ubinfo >/dev/null 2>&1 || return 1
 	ubinfo /dev/ubi0 -N "$1" 2>/dev/null | grep "Size:" | tr '(),' '   ' | awk '{print $4}'
 }
 
@@ -305,7 +310,65 @@ is_rootfs_data_mounted() {
 }
 
 read_fwenv() {
-	fw_printenv -n "$1" 2>/dev/null
+	local val
+	if val=$(fw_printenv -n "$1" 2>/dev/null); then
+		printf '%s\n' "$val"
+		return 0
+	fi
+	val=$(fw_printenv "$1" 2>/dev/null) || return 1
+	case "$val" in
+		"$1"=*) printf '%s\n' "${val#*=}" ;;
+		*) printf '%s\n' "$val" ;;
+	esac
+}
+
+get_tmp_free_kb() {
+	local total="" kb="" line=""
+	line=$(df -k /tmp 2>/dev/null | awk 'NR > 1 && NF >= 5 { print $(NF-4), $(NF-2); exit }')
+	if [ -n "$line" ]; then
+		total="${line%% *}"
+		kb="${line#* }"
+	fi
+	case "$total" in
+		""|*[!0-9]*|0) kb="" ;;
+	esac
+	case "$kb" in
+		""|*[!0-9]*) kb="" ;;
+	esac
+	if [ -z "$kb" ]; then
+		kb=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo 2>/dev/null)
+	fi
+	if [ -z "$kb" ]; then
+		kb=$(awk '/^MemFree:/ { print $2; exit }' /proc/meminfo 2>/dev/null)
+	fi
+	case "$kb" in
+		""|*[!0-9]*) kb="0" ;;
+	esac
+	printf '%s\n' "$kb"
+}
+
+read_magic4() {
+	if command -v hexdump >/dev/null 2>&1; then
+		hexdump -v -n 4 -e '4/1 "%02x"' "$1" 2>/dev/null
+	elif command -v od >/dev/null 2>&1; then
+		od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n'
+	else
+		printf 'SKIP\n'
+	fi
+}
+
+read_exact_bytes() {
+	local size="$1" node="$2" blocks rem
+	if head -c 1 /dev/null >/dev/null 2>&1; then
+		head -c "$size" "$node"
+	else
+		blocks=$((size / 4096))
+		rem=$((size % 4096))
+		{
+			[ "$blocks" -gt 0 ] && dd bs=4096 count="$blocks" 2>/dev/null
+			[ "$rem" -gt 0 ] && dd bs=1 count="$rem" 2>/dev/null
+		} < "$node"
+	fi
 }
 
 uci_get_safe() {
@@ -314,13 +377,15 @@ uci_get_safe() {
 }
 
 detect_source_os() {
+	SRC_OS="stock"
 	if [ -f /etc/8311_version ] || [ -f /lib/8311.sh ]; then
 		SRC_OS="8311"
-	elif [ -f /tmp/sysinfo/board_name ] && grep -q 'maxlinear,prx126-sfp-pon' /tmp/sysinfo/board_name 2>/dev/null && \
-	     case "$(uname -r 2>/dev/null)" in 6.*) true ;; *) false ;; esac; then
-		SRC_OS="openwrt-6.18"
-	else
-		SRC_OS="stock"
+		return 0
+	fi
+	if [ -f /tmp/sysinfo/board_name ] && grep -q 'maxlinear,prx126-sfp-pon' /tmp/sysinfo/board_name 2>/dev/null; then
+		case "$(uname -r 2>/dev/null)" in
+			6.*) SRC_OS="openwrt-6.18" ;;
+		esac
 	fi
 }
 
@@ -461,8 +526,53 @@ detect_management_network() {
 	fi
 }
 
+valid_vid_num() {
+	case "$1" in
+		""|*[!0-9]*) return 1 ;;
+		*) [ "$1" -ge 1 ] && [ "$1" -le 4094 ] ;;
+	esac
+}
+
+format_mcast_vlan() {
+	local mv="$1" ms="$2" lhs rhs rvid rp
+
+	[ -z "$mv" ] && return 0
+	case "$mv" in
+		*:*)
+			lhs="${mv%%:*}"
+			rhs="${mv#*:}"
+			valid_vid_num "$rhs" || return 0
+			;;
+		*)
+			lhs="$mv"
+			rhs=""
+			;;
+	esac
+	case "$lhs" in
+		*@*)
+			rvid="${lhs%@*}"
+			rp="${lhs#*@}"
+			case "$rp" in
+				[0-7]) ;;
+				*) return 0 ;;
+			esac
+			;;
+		*)
+			rvid="$lhs"
+			;;
+	esac
+	valid_vid_num "$rvid" || return 0
+	if [ -n "$rhs" ]; then
+		printf '%s\n' "$mv"
+	elif valid_vid_num "$ms"; then
+		printf '%s:%s\n' "$mv" "$ms"
+	else
+		printf '%s\n' "$mv"
+	fi
+}
+
 collect_pon_migration() {
-	local raw_mib vid use_8311=0
+	local raw_mib vid use_8311=0 mv ms iv
 
 	PON_NSERIAL=""
 	PON_VENDOR=""
@@ -473,6 +583,8 @@ collect_pon_migration() {
 	PON_LOID=""
 	PON_LPWD=""
 	PON_MGMT_VLAN=""
+	PON_MCAST_VLAN=""
+	PON_IGMP_VER=""
 	PON_MIB=""
 
 	[ "$SRC_OS" = "8311" ] || [ "$OPT_MIGRATE_8311" -eq 1 ] && use_8311=1
@@ -503,12 +615,25 @@ collect_pon_migration() {
 		PON_LOID=$(uci_get_safe gpon.onu.omci_loid)
 		PON_LPWD=$(uci_get_safe gpon.onu.omci_lpwd)
 		PON_MGMT_VLAN=$(uci_get_safe gpon.onu.mgmt_vlan)
+		mv=$(uci_get_safe gpon.onu.mcast_vlan)
+		PON_MCAST_VLAN=$(format_mcast_vlan "$mv" "")
+		iv=$(uci_get_safe gpon.onu.igmp_version)
+		case "$iv" in 1|2|3) PON_IGMP_VER="$iv" ;; esac
 		raw_mib=$(uci_get_safe gpon.onu.mib_file)
 		[ -n "$raw_mib" ] && PON_MIB=$(basename "$raw_mib")
 	else
 		PON_NSERIAL=$(uci_get_safe gpon.ploam.nSerial)
 		PON_VENDOR=$(uci_get_safe gpon.onu.vendor_id)
 		PON_EQUIP=$(uci_get_safe gpon.onu.equipment_id)
+		mv=$(uci_get_safe stick.settings.multicast_vlan)
+		[ -z "$mv" ] && mv=$(uci_get_safe gpon.onu.mvlan)
+		[ -z "$mv" ] && mv=$(uci_get_safe gpon.onu.mcast_vlan)
+		ms=$(uci_get_safe stick.settings.mvlansource)
+		[ -z "$ms" ] && ms=$(uci_get_safe gpon.onu.mvlansource)
+		PON_MCAST_VLAN=$(format_mcast_vlan "$mv" "$ms")
+		iv=$(uci_get_safe stick.settings.igmp_version)
+		[ -z "$iv" ] && iv=$(uci_get_safe gpon.onu.igmp_version)
+		case "$iv" in 1|2|3) PON_IGMP_VER="$iv" ;; esac
 		raw_mib=$(uci_get_safe omci.default.mib_file)
 		[ -n "$raw_mib" ] && PON_MIB=$(basename "$raw_mib")
 	fi
@@ -525,7 +650,7 @@ build_backup_archive() {
 		fi
 	fi
 	if [ "$OPT_MIGRATE_PON" -eq 1 ]; then
-		if [ -n "${PON_NSERIAL}${PON_VENDOR}${PON_EQUIP}${PON_ONTV}${PON_SW1}${PON_SW2}${PON_LOID}${PON_LPWD}${PON_MGMT_VLAN}${PON_MIB}" ]; then
+		if [ -n "${PON_NSERIAL}${PON_VENDOR}${PON_EQUIP}${PON_ONTV}${PON_SW1}${PON_SW2}${PON_LOID}${PON_LPWD}${PON_MGMT_VLAN}${PON_MCAST_VLAN}${PON_IGMP_VER}${PON_MIB}" ]; then
 			need_pon=1
 		fi
 	fi
@@ -558,6 +683,8 @@ build_backup_archive() {
 			[ -n "$PON_LOID" ]      && echo "uci set gpon.onu.omci_loid=$(sh_quote "$PON_LOID")"
 			[ -n "$PON_LPWD" ]      && echo "uci set gpon.onu.omci_lpwd=$(sh_quote "$PON_LPWD")"
 			[ -n "$PON_MGMT_VLAN" ] && echo "uci set gpon.onu.mgmt_vlan=$(sh_quote "$PON_MGMT_VLAN")"
+			[ -n "$PON_MCAST_VLAN" ] && echo "uci set gpon.onu.mcast_vlan=$(sh_quote "$PON_MCAST_VLAN")"
+			[ -n "$PON_IGMP_VER" ]   && echo "uci set gpon.onu.igmp_version=$(sh_quote "$PON_IGMP_VER")"
 			if [ -n "$PON_MIB" ]; then
 				echo "if [ -f $(sh_quote "/etc/mibs/${PON_MIB}") ]; then"
 				echo "	uci set gpon.onu.mib_file=$(sh_quote "$PON_MIB")"
@@ -569,7 +696,7 @@ build_backup_archive() {
 	} > "$mig" || die "Failed to write $mig"
 	chmod 755 "$mig"
 
-	tar czf "$WORKDIR/sysupgrade.tgz" -C "$WORKDIR/cfgroot" etc || die "Failed to create sysupgrade.tgz"
+	tar -czf "$WORKDIR/sysupgrade.tgz" -C "$WORKDIR/cfgroot" etc || die "Failed to create sysupgrade.tgz"
 	rm -rf "$WORKDIR/cfgroot"
 	HAS_BACKUP=1
 }
@@ -656,7 +783,35 @@ ubi_vol_bytes() {
 		printf '%s\n' "$((ebs * usz))"
 		return 0
 	fi
+	command -v ubinfo >/dev/null 2>&1 || return 1
 	ubinfo /dev/ubi0 -N "$1" 2>/dev/null | grep "Size:" | tr '(),' '   ' | awk '{print $4}'
+}
+
+read_fwenv() {
+	local val
+	if val=$(fw_printenv -n "$1" 2>/dev/null); then
+		printf '%s\n' "$val"
+		return 0
+	fi
+	val=$(fw_printenv "$1" 2>/dev/null) || return 1
+	case "$val" in
+		"$1"=*) printf '%s\n' "${val#*=}" ;;
+		*) printf '%s\n' "$val" ;;
+	esac
+}
+
+read_exact_bytes() {
+	local size="$1" node="$2" blocks rem
+	if head -c 1 /dev/null >/dev/null 2>&1; then
+		head -c "$size" "$node"
+	else
+		blocks=$((size / 4096))
+		rem=$((size % 4096))
+		{
+			[ "$blocks" -gt 0 ] && dd bs=4096 count="$blocks" 2>/dev/null
+			[ "$rem" -gt 0 ] && dd bs=1 count="$rem" 2>/dev/null
+		} < "$node"
+	fi
 }
 
 ubi_avail_bytes() {
@@ -680,11 +835,14 @@ ubi_mknodes() {
 }
 
 unmount_rootfs_data() {
-	local mp
-	for mp in $(awk '$3 == "overlay" && $2 != "/" { print $2 }' /proc/mounts | sort -r); do
+	local mp sort_rev="cat"
+	if command -v sort >/dev/null 2>&1 && sort -r </dev/null >/dev/null 2>&1; then
+		sort_rev="sort -r"
+	fi
+	for mp in $(awk '$3 == "overlay" && $2 != "/" { print $2 }' /proc/mounts | $sort_rev); do
 		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
 	done
-	for mp in $(awk '$3 == "ubifs" { print $2 }' /proc/mounts | sort -r); do
+	for mp in $(awk '$3 == "ubifs" { print $2 }' /proc/mounts | $sort_rev); do
 		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
 	done
 }
@@ -790,7 +948,7 @@ RNODE=$(ubi_vol_node "$RVOL") || abort_flash "Volume $RVOL not found"
 
 log "Flashing ${KVOL} (${KNODE}, ${KERNEL_SIZE} bytes)..."
 ubiupdatevol "$KNODE" "$WORKDIR/kernel.bin" || abort_flash "ubiupdatevol $KVOL failed"
-actual_k=$(head -c "$KERNEL_SIZE" "$KNODE" | "$HASH_CMD" | awk '{print $1}')
+actual_k=$(read_exact_bytes "$KERNEL_SIZE" "$KNODE" | "$HASH_CMD" | awk '{print $1}')
 [ "$actual_k" = "$KERNEL_HASH" ] || abort_flash "Checksum mismatch on ${KVOL} (expected ${KERNEL_HASH}, got ${actual_k})"
 log "${KVOL} verified (${HASH_CMD}: ${actual_k})."
 rm -f "$WORKDIR/kernel.bin"
@@ -798,7 +956,7 @@ rm -f "$WORKDIR/kernel.bin"
 log "Flashing ${RVOL} (${RNODE}, ${ROOTFS_SIZE} bytes)..."
 ubiblock -r "$RNODE" 2>/dev/null || true
 ubiupdatevol "$RNODE" "$WORKDIR/rootfs.bin" || abort_flash "ubiupdatevol $RVOL failed"
-actual_r=$(head -c "$ROOTFS_SIZE" "$RNODE" | "$HASH_CMD" | awk '{print $1}')
+actual_r=$(read_exact_bytes "$ROOTFS_SIZE" "$RNODE" | "$HASH_CMD" | awk '{print $1}')
 [ "$actual_r" = "$ROOTFS_HASH" ] || abort_flash "Checksum mismatch on ${RVOL} (expected ${ROOTFS_HASH}, got ${actual_r})"
 log "${RVOL} verified (${HASH_CMD}: ${actual_r})."
 rm -f "$WORKDIR/rootfs.bin"
@@ -833,7 +991,7 @@ if [ "$RESET_BOOTCMD" -eq 1 ]; then
 	log "Resetting 8311 bootcmd to 'run flash_flash'..."
 	fw_setenv bootcmd "run flash_flash" || abort_flash "fw_setenv bootcmd (1) failed"
 	fw_setenv bootcmd "run flash_flash" || abort_flash "fw_setenv bootcmd (2) failed"
-	[ "$(fw_printenv -n bootcmd 2>/dev/null)" = "run flash_flash" ] || abort_flash "bootcmd verification failed"
+	[ "$(read_fwenv bootcmd || echo "")" = "run flash_flash" ] || abort_flash "bootcmd verification failed"
 fi
 fw_setenv img_activate 2>/dev/null || true
 fw_setenv "img_valid${TARGET_BANK}" true 2>/dev/null || true
@@ -841,8 +999,8 @@ fw_setenv commit_bank "$TARGET_BANK" || abort_flash "fw_setenv commit_bank (1) f
 fw_setenv commit_bank "$TARGET_BANK" || abort_flash "fw_setenv commit_bank (2) failed"
 fw_setenv active_bank "$TARGET_BANK" || abort_flash "fw_setenv active_bank failed"
 
-rb_cb=$(fw_printenv -n commit_bank 2>/dev/null || echo "")
-rb_ab=$(fw_printenv -n active_bank 2>/dev/null || echo "")
+rb_cb=$(read_fwenv commit_bank || echo "")
+rb_ab=$(read_fwenv active_bank || echo "")
 [ "$rb_cb" = "$TARGET_BANK" ] && [ "$rb_ab" = "$TARGET_BANK" ] || abort_flash "U-Boot bank readback mismatch (commit=$rb_cb active=$rb_ab)"
 
 sync
@@ -898,7 +1056,7 @@ prepare_ramroot_stage2() {
 
 	stage2_bins="/sbin/upgraded /bin/busybox /usr/sbin/fw_printenv /usr/sbin/fw_setenv \
 		ubiupdatevol ubiattach ubiblock ubirmvol ubimkvol ubirsvol ubinfo \
-		$HASH_CMD head tr sort awk grep sed wc cat cut mkdir cp mv rm sync sleep mount umount reboot"
+		$HASH_CMD head dd tr sort awk grep sed wc cat cut mkdir cp mv rm sync sleep mount umount reboot"
 
 	if awk '{print $2}' /proc/mounts | grep -qx "$RAM_ROOT"; then
 		die "$RAM_ROOT is currently a mountpoint; cannot prepare stage2 ramfs"
@@ -923,7 +1081,7 @@ prepare_ramroot_stage2() {
 		path=$(command -v "$b" 2>/dev/null || true)
 		[ -n "$path" ] && stage2_install_bin "$path"
 	done
-	for path in /lib/ld-musl-*.so* /etc/fw_env.config /var/lock/fw_printenv.lock; do
+	for path in /lib/ld-musl-*.so* /lib/ld-uClibc*.so* /etc/fw_env.config /var/lock/fw_printenv.lock; do
 		[ -e "$path" ] && stage2_install_file "$path"
 	done
 
@@ -1000,7 +1158,7 @@ grep -q '"system_sw"' /proc/mtd 2>/dev/null || die "MTD partition 'system_sw' no
 grep -qiE 'prx300|prx126' /proc/cmdline /proc/cpuinfo /tmp/sysinfo/board_name /tmp/sysinfo/model 2>/dev/null \
 	|| die "Hardware check failed: neither prx300 nor prx126 found"
 
-for cmd in tar awk grep sed wc hexdump fw_printenv fw_setenv ubiupdatevol ubimkvol ubirsvol ubirmvol ubinfo; do
+for cmd in tar awk grep sed wc fw_printenv fw_setenv ubiupdatevol ubimkvol ubirsvol ubirmvol; do
 	command -v "$cmd" >/dev/null 2>&1 || die "Required tool '$cmd' not found"
 done
 [ -r /etc/fw_env.config ] || die "/etc/fw_env.config not found or unreadable"
@@ -1015,7 +1173,7 @@ else
 fi
 
 # Check free /tmp space
-FREE_TMP_KB=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 {print $4}')
+FREE_TMP_KB=$(get_tmp_free_kb)
 [ -n "$FREE_TMP_KB" ] && [ "$FREE_TMP_KB" -ge "$MIN_TMP_KB" ] 2>/dev/null \
 	|| die "Insufficient /tmp space (${FREE_TMP_KB:-0} KiB free, need >= ${MIN_TMP_KB} KiB)"
 
@@ -1036,7 +1194,7 @@ rm -rf "$WORKDIR"
 mkdir -p "$WORKDIR" || die "Failed to create $WORKDIR"
 
 TAR_ABS=$(abs_path "$TAR_FILE") || die "Failed to resolve path of '$TAR_FILE'"
-TAR_LIST=$(tar tf "$TAR_ABS" 2>/dev/null) || die "Failed to read tar archive '$TAR_ABS'"
+TAR_LIST=$(tar -tf "$TAR_ABS" 2>/dev/null) || die "Failed to read tar archive '$TAR_ABS'"
 CONTROL_PATH=$(printf '%s\n' "$TAR_LIST" | grep -E '/CONTROL$' | head -n 1)
 KERNEL_PATH=$(printf '%s\n' "$TAR_LIST" | grep -E '/kernel(\.bin)?$' | head -n 1)
 ROOTFS_PATH=$(printf '%s\n' "$TAR_LIST" | grep -E '/root(fs\.img)?$' | head -n 1)
@@ -1044,32 +1202,36 @@ ROOTFS_PATH=$(printf '%s\n' "$TAR_LIST" | grep -E '/root(fs\.img)?$' | head -n 1
 [ -n "$CONTROL_PATH" ] || die "CONTROL file missing in '$TAR_ABS' (expected OpenWrt sysupgrade tar)"
 [ -n "$KERNEL_PATH" ] && [ -n "$ROOTFS_PATH" ] || die "kernel or rootfs entry missing in '$TAR_ABS'"
 
-CONTROL_TXT=$(tar xf "$TAR_ABS" "$CONTROL_PATH" -O 2>/dev/null) || die "Failed to read $CONTROL_PATH"
-printf '%s\n' "$CONTROL_TXT" | grep -qx 'BOARD=maxlinear_prx126-sfp-pon' \
+CONTROL_TXT=$(tar -xOf "$TAR_ABS" "$CONTROL_PATH" 2>/dev/null) || die "Failed to read $CONTROL_PATH"
+printf '%s\n' "$CONTROL_TXT" | tr -d '\r' | grep -q '^BOARD=maxlinear_prx126-sfp-pon$' \
 	|| die "Unexpected image board in CONTROL (expected BOARD=maxlinear_prx126-sfp-pon)"
 
 info "Extracting and verifying images from $(basename "$TAR_ABS")..."
-tar xf "$TAR_ABS" "$KERNEL_PATH" -O > "$WORKDIR/kernel.bin" || die "Failed to extract kernel"
-tar xf "$TAR_ABS" "$ROOTFS_PATH" -O > "$WORKDIR/rootfs.bin" || die "Failed to extract rootfs"
+tar -xOf "$TAR_ABS" "$KERNEL_PATH" > "$WORKDIR/kernel.bin" || die "Failed to extract kernel"
+tar -xOf "$TAR_ABS" "$ROOTFS_PATH" > "$WORKDIR/rootfs.bin" || die "Failed to extract rootfs"
 
 KERNEL_SIZE=$(wc -c < "$WORKDIR/kernel.bin" | awk '{print $1}')
 ROOTFS_SIZE=$(wc -c < "$WORKDIR/rootfs.bin" | awk '{print $1}')
 [ "$KERNEL_SIZE" -ge 1048576 ] 2>/dev/null || die "Kernel image unexpectedly small (${KERNEL_SIZE} bytes)"
 [ "$ROOTFS_SIZE" -ge 1048576 ] 2>/dev/null || die "Rootfs image unexpectedly small (${ROOTFS_SIZE} bytes)"
 
-KERNEL_MAGIC=$(hexdump -v -n 4 -e '4/1 "%02x"' "$WORKDIR/kernel.bin" 2>/dev/null || echo "")
-ROOTFS_MAGIC=$(hexdump -v -n 4 -e '4/1 "%02x"' "$WORKDIR/rootfs.bin" 2>/dev/null || echo "")
-[ "$KERNEL_MAGIC" = "27051956" ] || die "Invalid uImage magic '${KERNEL_MAGIC}' on kernel (expected 27051956)"
-case "$ROOTFS_MAGIC" in
-	68737173|73717368) ;;
-	*) die "Invalid SquashFS magic '${ROOTFS_MAGIC}' on rootfs" ;;
-esac
+KERNEL_MAGIC=$(read_magic4 "$WORKDIR/kernel.bin")
+ROOTFS_MAGIC=$(read_magic4 "$WORKDIR/rootfs.bin")
+if [ "$KERNEL_MAGIC" = "SKIP" ] || [ "$ROOTFS_MAGIC" = "SKIP" ]; then
+	warn "Neither hexdump nor od found; skipping binary header magic check"
+else
+	[ "$KERNEL_MAGIC" = "27051956" ] || die "Invalid uImage magic '${KERNEL_MAGIC}' on kernel (expected 27051956)"
+	case "$ROOTFS_MAGIC" in
+		68737173|73717368) ;;
+		*) die "Invalid SquashFS magic '${ROOTFS_MAGIC}' on rootfs" ;;
+	esac
+fi
 
 KERNEL_HASH=$($HASH_CMD "$WORKDIR/kernel.bin" | awk '{print $1}')
 ROOTFS_HASH=$($HASH_CMD "$WORKDIR/rootfs.bin" | awk '{print $1}')
 
 # Determine banks
-ACTIVE_BANK=$(grep -o 'rootfsname=rootfs[AB]' /proc/cmdline 2>/dev/null | sed 's/.*rootfs//' | head -n 1)
+ACTIVE_BANK=$(sed -n 's/.*rootfsname=rootfs\([AB]\).*/\1/p' /proc/cmdline 2>/dev/null | head -n 1)
 [ -n "$ACTIVE_BANK" ] || ACTIVE_BANK=$(read_fwenv active_bank)
 case "$ACTIVE_BANK" in
 	A|B) ;;
@@ -1147,8 +1309,10 @@ if [ -z "$CUR_RSIZE" ] || [ "$CUR_RSIZE" -lt "$ALLOC_RSIZE" ] 2>/dev/null; then
 fi
 
 if { [ -z "$CUR_BCSIZE" ] || [ "$CUR_BC_DATA" -eq 0 ] 2>/dev/null; } && [ "$SRC_BC_DATA" -gt 0 ] 2>/dev/null; then
+	cur_free=$(get_tmp_free_kb)
+	[ "$cur_free" -ge 7168 ] 2>/dev/null || die "Insufficient /tmp space to stage bootcore clone (${cur_free:-0} KiB free, need >= 7168 KiB)"
 	BC_SRC_NODE=$(ubi_vol_node "$BC_SRC_VOL") || die "Source $BC_SRC_VOL node not found"
-	head -c "$SRC_BC_DATA" "$BC_SRC_NODE" > "$WORKDIR/bootcore.bin" || die "Failed to extract $BC_SRC_VOL"
+	read_exact_bytes "$SRC_BC_DATA" "$BC_SRC_NODE" > "$WORKDIR/bootcore.bin" || die "Failed to extract $BC_SRC_VOL"
 	NEED_BC_CLONE=1
 	BC_SIZE="$SRC_BC_DATA"
 	if [ -z "$CUR_BCSIZE" ] || [ "$CUR_BCSIZE" -lt "$BC_SIZE" ] 2>/dev/null; then
@@ -1245,6 +1409,7 @@ info "Preparing ramfs root at ${RAM_ROOT}..."
 prepare_ramroot_stage2
 
 info "Launching stage2 upgrade (SSH will disconnect as procd pivots to ramfs)..."
+CLEANUP_ON_ERR=0
 sync
 ubus call system sysupgrade "{\"prefix\":\"${RAM_ROOT}\",\"path\":\"${TAR_ABS}\",\"force\":true,\"command\":\"/bin/sh ${WORKDIR}/do_flash.sh\",\"options\":{\"save_partitions\":1}}"
 rc=$?

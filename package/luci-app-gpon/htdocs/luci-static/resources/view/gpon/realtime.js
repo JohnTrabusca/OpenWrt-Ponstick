@@ -38,7 +38,7 @@ const BOARDS = [
 		{ title: _('Optical power'), series: [ [ 'optic.rx_nw', 'left' ], [ 'optic.tx_nw', 'left' ] ] },
 		{ title: _('Laser currents and supply'), series: [ [ 'optic.bias_ua', 'left' ], [ 'optic.mod_ua', 'left' ], [ 'optic.vcc_mv', 'right' ] ] } ] },
 	{ id: 'temps', icon: 'alert', title: _('Temperatures'), charts: [
-		{ title: _('Laser and chip'), series: [ [ 'optic.laser_c100', 'left' ], [ 'soc.die_c100', 'left' ] ] } ] },
+		{ title: _('Laser and chip'), series: [ [ 'optic.laser_c100', 'left' ], [ 'soc.die_c100', 'left' ], [ 'soc.die1_c100', 'left' ] ] } ] },
 	{ id: 'system', icon: 'code', title: _('System'), charts: [
 		{ title: _('Processor and packet engine'), series: [ [ 'cpu.util0_pm', 'left' ], [ 'cpu.util1_pm', 'left' ], [ 'pe.busy_pm', 'left' ], [ 'cpu.load1_x100', 'right' ] ] },
 		{ title: _('Memory'), series: [ [ 'mem.avail_kb', 'left' ], [ 'mem.cached_kb', 'left' ], [ 'mem.free_kb', 'left' ], [ 'mem.shmem_kb', 'left' ] ] },

@@ -65,7 +65,7 @@
 
 #define OMCID_REREG_GAP_MS 200u     /* config_onu's (D30): the OLT misses the ONU's bursts (LOSi takes < 1 ms) */
 #define OMCID_RL_MAX       24u
-#define OMCID_RL_LIVE_MAX  6u     /* uvlan, tvlan, mgmt_vlan, mcast_vlan, omci_log_level, omci_log_to_console */
+#define OMCID_RL_LIVE_MAX  8u     /* uvlan, tvlan, mgmt_vlan, mgmt_mac, mcast_vlan, igmp_version, omci_log_level, omci_log_to_console */
 #define OMCID_RL_REF_MAX   4u
 
 /* ---------------------------------------------------------------------------------------------------- the plan */

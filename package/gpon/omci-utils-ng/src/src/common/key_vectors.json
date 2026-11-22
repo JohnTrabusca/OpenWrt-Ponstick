@@ -375,7 +375,16 @@
 {"key": "gpon.onu.mc_vlan", "value": "U", "ok": false},
 {"key": "gpon.onu.mcast_vlan", "value": "45", "ok": true},
 {"key": "gpon.onu.mcast_vlan", "value": "45:4000", "ok": true},
+{"key": "gpon.onu.mcast_vlan", "value": "43@5:40", "ok": true},
+{"key": "gpon.onu.mcast_vlan", "value": "43@7", "ok": true},
+{"key": "gpon.onu.mcast_vlan", "value": "43@8:40", "ok": false},
+{"key": "gpon.onu.mcast_vlan", "value": "43:40@5", "ok": false},
 {"key": "gpon.onu.mcast_vlan", "value": "45:4095", "ok": false},
 {"key": "gpon.onu.mcast_vlan", "value": "0", "ok": false},
-{"key": "gpon.onu.mcast_vlan", "value": "45:4000:1", "ok": false}
+{"key": "gpon.onu.mcast_vlan", "value": "45:4000:1", "ok": false},
+{"key": "gpon.onu.igmp_version", "value": "1", "ok": true},
+{"key": "gpon.onu.igmp_version", "value": "2", "ok": true},
+{"key": "gpon.onu.igmp_version", "value": "3", "ok": true},
+{"key": "gpon.onu.igmp_version", "value": "0", "ok": false},
+{"key": "gpon.onu.igmp_version", "value": "4", "ok": false}
 ]}

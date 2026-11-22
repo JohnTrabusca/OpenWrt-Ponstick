@@ -206,6 +206,8 @@ def('optic.laser_c100', { label: _('Laser temperature'), desc: _('Temperature of
 	unit: '°C', scale: 100, dec: 1, kind: 'gauge', colour: 3, axis: 'degc', bands: { up: true, warn: 7000, err: 8500 } });
 def('soc.die_c100', { label: _('Chip temperature'), desc: _('Temperature inside the FALC ON chip.'),
 	unit: '°C', scale: 100, dec: 1, kind: 'gauge', colour: 7, axis: 'degc', bands: { up: true, warn: 9000, err: 10500 } });
+def('soc.die1_c100', { label: _('CPU1 temperature'), desc: _('Temperature of the second SoC thermal zone (PRX300 CPU1).'),
+	unit: '°C', scale: 100, dec: 1, kind: 'gauge', colour: 6, axis: 'degc', bands: { up: true, warn: 9000, err: 10500 } });
 /* supply, mV. Bands INFERENCE: SFF-8472 3.3 V ± 5 % (warn), ± 9 % (err). */
 def('optic.vcc_mv', { label: _('Supply voltage'), desc: _('The 3.3 V supply the router gives the module.'),
 	unit: 'V', scale: 1000, dec: 2, kind: 'gauge', colour: 5, axis: 'volt',

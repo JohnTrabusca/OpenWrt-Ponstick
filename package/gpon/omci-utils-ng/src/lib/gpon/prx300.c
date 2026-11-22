@@ -742,12 +742,14 @@ int prx300_cred_set(const u8 sn[8], const u8 *reg_id, u32 reg_len, u8 pon_mode)
 {
 	u8 payload[44];
 
-	if (sn)
+	if (sn && sn != g_prx300_sn)
 		memcpy(g_prx300_sn, sn, 8u);
 	if (reg_id && reg_len) {
 		u32 copy = reg_len < 36u ? reg_len : 36u;
-		memset(g_prx300_reg, 0, sizeof g_prx300_reg);
-		memcpy(g_prx300_reg, reg_id, copy);
+		if (reg_id != g_prx300_reg)
+			memmove(g_prx300_reg, reg_id, copy);
+		if (copy < sizeof g_prx300_reg)
+			memset(g_prx300_reg + copy, 0, sizeof g_prx300_reg - copy);
 	}
 	if (pon_mode != PRX300_PON_MODE_UNKNOWN)
 		g_prx300_mode = pon_mode;
@@ -909,9 +911,12 @@ static int if_set_flags(const char *ifname, unsigned int add_flags)
 	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) {
 		rc = -errno;
 	} else {
-		ifr.ifr_flags |= (short)add_flags;
-		if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0)
-			rc = -errno;
+		unsigned int cur_flags = (unsigned int)(unsigned short)ifr.ifr_flags;
+		if ((cur_flags & add_flags) != add_flags) {
+			ifr.ifr_flags = (short)(cur_flags | add_flags);
+			if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0)
+				rc = -errno;
+		}
 	}
 	close(fd);
 	return rc;
@@ -1085,6 +1090,8 @@ static void if_disable_ipv6(const char *ifname)
 	}
 }
 
+static u8 g_igmp_ver = 0u;
+
 static void br_set_sysfs(const char *brname, const char *attr, const char *val)
 {
 	char path[96];
@@ -1098,6 +1105,36 @@ static void br_set_sysfs(const char *brname, const char *attr, const char *val)
 		fprintf(f, "%s\n", val);
 		fclose(f);
 	}
+}
+
+static void prx300_br_port_set_isolated(const char *brname, const char *ifname, bool on)
+{
+	char path[112];
+	FILE *f;
+
+	if (!brname || !brname[0] || !ifname || !ifname[0])
+		return;
+	snprintf(path, sizeof path, "/sys/class/net/%s/brif/%s/isolated", brname, ifname);
+	f = fopen(path, "w");
+	if (f) {
+		fputs(on ? "1\n" : "0\n", f);
+		fclose(f);
+	}
+}
+
+static int if_enslave_port(const char *ifname, const char *brname, bool isolate)
+{
+	char path[112];
+	int rc = 0;
+
+	if (!ifname || !ifname[0] || !brname || !brname[0])
+		return -EINVAL;
+	snprintf(path, sizeof path, "/sys/class/net/%s/brif/%s", brname, ifname);
+	if (access(path, F_OK) != 0)
+		rc = if_set_master(ifname, brname);
+	if (rc == 0 && isolate)
+		prx300_br_port_set_isolated(brname, ifname, true);
+	return rc;
 }
 
 static int prx300_bridge_ensure_cfg(const char *brname)
@@ -1137,6 +1174,9 @@ static int prx300_bridge_ensure_cfg(const char *brname)
 	br_set_sysfs(brname, "stp_state", "0");
 	br_set_sysfs(brname, "forward_delay", "0");
 	br_set_sysfs(brname, "multicast_snooping", "0");
+	if (g_igmp_ver >= 1u && g_igmp_ver <= 3u)
+		br_set_sysfs(brname, "multicast_igmp_version",
+			     g_igmp_ver == 3u ? "3" : "2");
 	return if_set_up(brname);
 }
 
@@ -1370,9 +1410,9 @@ static bool prx300_mgmt_mac_matches(void)
 }
 
 static int prx300_vlan_netdev_add_ext(const char *parent, const char *ifname, u16 vid,
-				      const u8 *mac, bool is_mgmt)
+				      const u8 *mac, bool is_mgmt, s8 egress_pcp)
 {
-	u8 buf[256];
+	u8 buf[512];
 	struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
 	struct ifinfomsg *ifi = (struct ifinfomsg *)(buf + NLMSG_HDRLEN);
 	u8 *p, *linkinfo_start, *infodata_start;
@@ -1403,7 +1443,19 @@ static int prx300_vlan_netdev_add_ext(const char *parent, const char *ifname, u1
 		p = rta_append(p, IFLA_INFO_KIND, "vlan", 5u);
 		infodata_start = p;
 		p = rta_append(p, IFLA_INFO_DATA, NULL, 0);
-		p = rta_append(p, 1u /* IFLA_VLAN_ID */, &vid, 2u);
+		p = rta_append(p, IFLA_VLAN_ID, &vid, 2u);
+		if (egress_pcp >= 0 && egress_pcp <= 7) {
+			u8 *qos_start = p;
+			struct rtattr qhdr;
+			p = rta_append(p, IFLA_VLAN_EGRESS_QOS, NULL, 0);
+			for (u32 skb_prio = 0u; skb_prio < 8u; skb_prio++) {
+				struct ifla_vlan_qos_mapping mapping = { skb_prio, (u32)egress_pcp };
+				p = rta_append(p, IFLA_VLAN_QOS_MAPPING, &mapping, (u16)sizeof mapping);
+			}
+			memcpy(&qhdr, qos_start, sizeof qhdr);
+			qhdr.rta_len = (u16)(p - qos_start);
+			memcpy(qos_start, &qhdr, sizeof qhdr);
+		}
 		{
 			struct rtattr hdr;
 			u16 len = (u16)(p - infodata_start);
@@ -1427,16 +1479,16 @@ static int prx300_vlan_netdev_add_ext(const char *parent, const char *ifname, u1
 	return if_set_flags(ifname, IFF_UP | IFF_PROMISC);
 }
 
-static int prx300_vlan_netdev_add(const char *parent, const char *ifname, u16 vid)
+static int prx300_vlan_netdev_add_pcp(const char *parent, const char *ifname, u16 vid, s8 pcp)
 {
-	return prx300_vlan_netdev_add_ext(parent, ifname, vid, NULL, false);
+	return prx300_vlan_netdev_add_ext(parent, ifname, vid, NULL, false, pcp);
 }
 
 static int prx300_vlan_mgmt_add(const char *parent, const char *ifname, u16 vid, const u8 mac[6])
 {
 	if_disable_ipv6(parent);
 	(void)if_set_flags(parent, IFF_UP | IFF_PROMISC);
-	return prx300_vlan_netdev_add_ext(parent, ifname, vid, mac, true);
+	return prx300_vlan_netdev_add_ext(parent, ifname, vid, mac, true, -1);
 }
 
 static u16 g_mgmt_gem_id = 0u;
@@ -1510,14 +1562,39 @@ void prx300_mgmt_sync(u16 gem_id, s32 olt_vid)
 #define PRX300_SVC_RULE_MAX	32u
 #define PRX300_MANAGED_VLAN_MAX	64u
 #define PRX300_MANAGED_BR_MAX	32u
+#define PRX300_MANAGED_PORT_MAX	(PRX300_MANAGED_VLAN_MAX + 16u)
+
+struct prx300_vlan_spec {
+	char ifname[16];
+	char parent[16];
+	u16 vid;
+	s8 pcp;
+};
+
+struct prx300_port_spec {
+	char ifname[16];
+	char brname[16];
+	bool isolate;
+};
+
+struct prx300_svc_desired {
+	struct prx300_vlan_spec vlans[PRX300_MANAGED_VLAN_MAX];
+	u32 n_vlans;
+	char brs[PRX300_MANAGED_BR_MAX][16];
+	u32 n_brs;
+	struct prx300_port_spec ports[PRX300_MANAGED_PORT_MAX];
+	u32 n_ports;
+};
 
 static struct prx300_svc_rule g_svc_rules[PRX300_SVC_RULE_MAX];
 static u32 g_svc_nrules = 0u;
 static bool g_svc_applied = false;
-static char g_managed_vlans[PRX300_MANAGED_VLAN_MAX][16];
-static u32 g_n_managed_vlans = 0u;
+static struct prx300_vlan_spec g_cur_vlans[PRX300_MANAGED_VLAN_MAX];
+static u32 g_n_cur_vlans = 0u;
 static char g_managed_brs[PRX300_MANAGED_BR_MAX][16];
 static u32 g_n_managed_brs = 0u;
+static struct prx300_port_spec g_cur_ports[PRX300_MANAGED_PORT_MAX];
+static u32 g_n_cur_ports = 0u;
 
 static void prx300_track_name(char list[][16], u32 *cnt, u32 cap, const char *name)
 {
@@ -1582,7 +1659,66 @@ static bool prx300_is_data_tcont_name(const char *name)
 	return name && strncmp(name, "tcont", 5) == 0 && prx300_is_digits(name + 5);
 }
 
-static void prx300_netdev_del_matching(bool (*match)(const char *))
+static void prx300_vlan_del_clean(const char *ifname)
+{
+	if (!ifname || !ifname[0] || if_nametoindex(ifname) == 0u)
+		return;
+	(void)if_set_master(ifname, NULL);
+	(void)prx300_gem_netdev_del(ifname);
+}
+
+static void prx300_del_vlan_children_of(const char *parent)
+{
+	DIR *d;
+	struct dirent *de;
+	char names[64][16];
+	u32 cnt = 0u;
+	size_t plen;
+
+	if (!parent || !parent[0])
+		return;
+	plen = strlen(parent);
+	d = opendir("/sys/class/net");
+	if (d) {
+		while ((de = readdir(d)) != NULL && cnt < 64u) {
+			size_t len = strlen(de->d_name);
+			if (de->d_name[0] == '.' || len >= sizeof(names[0]))
+				continue;
+			if (strncmp(de->d_name, parent, plen) == 0 &&
+			    de->d_name[plen] == '.' &&
+			    prx300_is_digits(de->d_name + plen + 1u)) {
+				snprintf(names[cnt++], sizeof(names[0]), "%s", de->d_name);
+			}
+		}
+		closedir(d);
+	}
+	for (u32 k = 0u; k < cnt; k++)
+		prx300_vlan_del_clean(names[k]);
+
+	{
+		u32 keep_v = 0u;
+		for (u32 i = 0u; i < g_n_cur_vlans; i++) {
+			if (strcmp(g_cur_vlans[i].parent, parent) != 0)
+				g_cur_vlans[keep_v++] = g_cur_vlans[i];
+		}
+		g_n_cur_vlans = keep_v;
+	}
+	{
+		u32 keep_p = 0u;
+		for (u32 i = 0u; i < g_n_cur_ports; i++) {
+			bool is_child = (strncmp(g_cur_ports[i].ifname, parent, plen) == 0 &&
+					 g_cur_ports[i].ifname[plen] == '.' &&
+					 prx300_is_digits(g_cur_ports[i].ifname + plen + 1u));
+			if (!is_child && strcmp(g_cur_ports[i].ifname, parent) != 0)
+				g_cur_ports[keep_p++] = g_cur_ports[i];
+		}
+		g_n_cur_ports = keep_p;
+	}
+	if (if_nametoindex(parent) != 0u)
+		(void)if_set_master(parent, NULL);
+}
+
+static void prx300_netdev_del_matching(bool (*match)(const char *), bool unenslave)
 {
 	DIR *d;
 	struct dirent *de;
@@ -1606,18 +1742,29 @@ static void prx300_netdev_del_matching(bool (*match)(const char *))
 	}
 	closedir(d);
 
-	for (u32 k = 0u; k < cnt; k++)
+	for (u32 k = 0u; k < cnt; k++) {
+		if (unenslave)
+			(void)if_set_master(names[k], NULL);
 		(void)prx300_gem_netdev_del(names[k]);
+	}
 }
 
 static void prx300_svc_teardown(void)
 {
 	bool legacy_brlan = (access("/sys/class/net/br-lan/brif/eth0_0", F_OK) == 0);
 
-	for (u32 i = 0; i < g_n_managed_vlans; i++)
-		(void)prx300_gem_netdev_del(g_managed_vlans[i]);
-	g_n_managed_vlans = 0u;
-	prx300_netdev_del_matching(prx300_is_managed_vlan_name);
+	for (u32 i = 0u; i < g_n_cur_ports; i++) {
+		if (legacy_brlan && strcmp(g_cur_ports[i].ifname, "eth0_0") == 0)
+			continue;
+		if (if_nametoindex(g_cur_ports[i].ifname) != 0u)
+			(void)if_set_master(g_cur_ports[i].ifname, NULL);
+	}
+	g_n_cur_ports = 0u;
+
+	for (u32 i = 0u; i < g_n_cur_vlans; i++)
+		prx300_vlan_del_clean(g_cur_vlans[i].ifname);
+	g_n_cur_vlans = 0u;
+	prx300_netdev_del_matching(prx300_is_managed_vlan_name, true);
 
 	if (!legacy_brlan &&
 	    (access("/sys/class/net/swu0/brif/eth0_0", F_OK) == 0 ||
@@ -1625,25 +1772,197 @@ static void prx300_svc_teardown(void)
 		(void)if_set_master("eth0_0", NULL);
 	}
 
-	for (u32 i = 0; i < g_n_managed_brs; i++)
+	for (u32 i = 0u; i < g_n_managed_brs; i++)
 		(void)prx300_gem_netdev_del(g_managed_brs[i]);
 	g_n_managed_brs = 0u;
-	prx300_netdev_del_matching(prx300_is_managed_br_name);
+	prx300_netdev_del_matching(prx300_is_managed_br_name, false);
+}
+
+static bool prx300_vlan_spec_equal(const struct prx300_vlan_spec *a,
+				   const struct prx300_vlan_spec *b)
+{
+	return strcmp(a->parent, b->parent) == 0 &&
+	       a->vid == b->vid &&
+	       a->pcp == b->pcp;
+}
+
+static int prx300_find_vlan_spec(const struct prx300_vlan_spec *list, u32 cnt,
+				 const char *ifname)
+{
+	for (u32 i = 0u; i < cnt; i++) {
+		if (strcmp(list[i].ifname, ifname) == 0)
+			return (int)i;
+	}
+	return -1;
+}
+
+static int prx300_find_br_name(const char list[][16], u32 cnt, const char *brname)
+{
+	for (u32 i = 0u; i < cnt; i++) {
+		if (strcmp(list[i], brname) == 0)
+			return (int)i;
+	}
+	return -1;
+}
+
+static int prx300_find_port_spec(const struct prx300_port_spec *list, u32 cnt,
+				 const char *ifname)
+{
+	for (u32 i = 0u; i < cnt; i++) {
+		if (strcmp(list[i].ifname, ifname) == 0)
+			return (int)i;
+	}
+	return -1;
+}
+
+static void prx300_want_vlan(struct prx300_svc_desired *d, const char *parent,
+			     const char *ifname, u16 vid, s8 pcp)
+{
+	int idx;
+
+	if (!parent || !parent[0] || !ifname || !ifname[0])
+		return;
+	idx = prx300_find_vlan_spec(d->vlans, d->n_vlans, ifname);
+	if (idx >= 0) {
+		if (d->vlans[idx].pcp < 0 && pcp >= 0 && pcp <= 7)
+			d->vlans[idx].pcp = pcp;
+		return;
+	}
+	if (d->n_vlans >= PRX300_MANAGED_VLAN_MAX)
+		return;
+	snprintf(d->vlans[d->n_vlans].ifname, sizeof(d->vlans[0].ifname), "%s", ifname);
+	snprintf(d->vlans[d->n_vlans].parent, sizeof(d->vlans[0].parent), "%s", parent);
+	d->vlans[d->n_vlans].vid = vid;
+	d->vlans[d->n_vlans].pcp = (pcp >= 0 && pcp <= 7) ? pcp : -1;
+	d->n_vlans++;
+}
+
+static void prx300_want_br(struct prx300_svc_desired *d, const char *brname)
+{
+	prx300_track_name(d->brs, &d->n_brs, PRX300_MANAGED_BR_MAX, brname);
+}
+
+static void prx300_want_port(struct prx300_svc_desired *d, const char *ifname,
+			     const char *brname, bool isolate)
+{
+	int idx;
+
+	if (!ifname || !ifname[0] || !brname || !brname[0])
+		return;
+	idx = prx300_find_port_spec(d->ports, d->n_ports, ifname);
+	if (idx >= 0) {
+		snprintf(d->ports[idx].brname, sizeof(d->ports[0].brname), "%s", brname);
+		d->ports[idx].isolate = isolate;
+		return;
+	}
+	if (d->n_ports >= PRX300_MANAGED_PORT_MAX)
+		return;
+	snprintf(d->ports[d->n_ports].ifname, sizeof(d->ports[0].ifname), "%s", ifname);
+	snprintf(d->ports[d->n_ports].brname, sizeof(d->ports[0].brname), "%s", brname);
+	d->ports[d->n_ports].isolate = isolate;
+	d->n_ports++;
+}
+
+static s8 prx300_lan_pcp_for_vid(s32 vid)
+{
+	s8 fb = -1;
+
+	for (u32 i = 0; i < g_svc_nrules; i++) {
+		const struct prx300_svc_rule *r = &g_svc_rules[i];
+		if (r->router_vid != vid || r->router_pcp < 0 || r->router_pcp > 7)
+			continue;
+		if (r->mc)
+			return r->router_pcp;
+		if (fb < 0)
+			fb = r->router_pcp;
+	}
+	return fb;
+}
+
+static bool prx300_svc_rules_equal(const struct prx300_svc_rule *a,
+				   const struct prx300_svc_rule *b, u32 cnt)
+{
+	for (u32 i = 0; i < cnt; i++) {
+		if (a[i].gem_id != b[i].gem_id ||
+		    a[i].router_vid != b[i].router_vid ||
+		    a[i].olt_vid != b[i].olt_vid ||
+		    a[i].router_pcp != b[i].router_pcp ||
+		    a[i].olt_pcp != b[i].olt_pcp ||
+		    a[i].mc != b[i].mc)
+			return false;
+	}
+	return true;
+}
+
+static void prx300_want_swv(struct prx300_svc_desired *d, s32 rvid, char br_out[16])
+{
+	char lan_vif[16];
+	s8 lan_pcp = prx300_lan_pcp_for_vid(rvid);
+
+	snprintf(lan_vif, sizeof lan_vif, "eth0_0.%d", rvid);
+	snprintf(br_out, 16u, "swv%d", rvid);
+	prx300_want_vlan(d, "eth0_0", lan_vif, (u16)rvid, lan_pcp);
+	prx300_want_br(d, br_out);
+	prx300_want_port(d, lan_vif, br_out, false);
+}
+
+static void prx300_want_tagged(struct prx300_svc_desired *d, const char *gem_if,
+			       u16 gem_id, s32 rvid, s32 ovid, s8 gpcp)
+{
+	char gem_vif[16], br[16];
+
+	snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)gem_id, ovid);
+	prx300_want_swv(d, rvid, br);
+	prx300_want_vlan(d, gem_if, gem_vif, (u16)ovid, gpcp);
+	prx300_want_port(d, gem_vif, br, true);
+}
+
+static void prx300_want_untag(struct prx300_svc_desired *d, const char *gem_if,
+			      u16 gem_id, s32 ovid, s8 gpcp, bool legacy_brlan)
+{
+	char gem_vif[16];
+
+	snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)gem_id, ovid);
+	prx300_want_vlan(d, gem_if, gem_vif, (u16)ovid, gpcp);
+	if (legacy_brlan) {
+		prx300_want_port(d, gem_vif, "br-lan", true);
+	} else {
+		prx300_want_br(d, "swu0");
+		prx300_want_port(d, "eth0_0", "swu0", false);
+		prx300_want_port(d, gem_vif, "swu0", true);
+	}
+}
+
+static void prx300_want_transp(struct prx300_svc_desired *d, const char *gem_if,
+			       bool legacy_brlan)
+{
+	if (legacy_brlan) {
+		prx300_want_port(d, gem_if, "br-lan", true);
+	} else {
+		prx300_want_br(d, "sw1");
+		if (prx300_find_port_spec(d->ports, d->n_ports, "eth0_0") < 0)
+			prx300_want_port(d, "eth0_0", "sw1", false);
+		prx300_want_port(d, gem_if, "sw1", true);
+	}
 }
 
 static void prx300_svc_apply_locked(void)
 {
+	static struct prx300_svc_desired d;
 	bool legacy_brlan;
+	bool want_v_kept[PRX300_MANAGED_VLAN_MAX];
+	char base_gems[32][16];
+	u32 n_base_gems = 0u;
 
-	prx300_svc_teardown();
 	if (g_svc_nrules == 0u) {
+		prx300_svc_teardown();
 		g_svc_applied = true;
 		return;
 	}
 
+	memset(&d, 0, sizeof d);
+	memset(want_v_kept, 0, sizeof want_v_kept);
 	legacy_brlan = (access("/sys/class/net/br-lan/brif/eth0_0", F_OK) == 0);
-	if_disable_ipv6("eth0_0");
-	(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
 
 	for (u32 i = 0; i < g_svc_nrules; i++) {
 		const struct prx300_svc_rule *r = &g_svc_rules[i];
@@ -1652,63 +1971,197 @@ static void prx300_svc_apply_locked(void)
 		snprintf(gem_if, sizeof gem_if, "gem%u", (unsigned)r->gem_id);
 		if (if_nametoindex(gem_if) == 0u)
 			continue;
-
-		if_disable_ipv6(gem_if);
-		(void)if_set_flags(gem_if, IFF_UP | IFF_PROMISC);
+		prx300_track_name(base_gems, &n_base_gems, 32u, gem_if);
 
 		if (r->router_vid >= 1 && r->router_vid <= 4094 &&
 		    r->olt_vid >= 1 && r->olt_vid <= 4094) {
-			/* Case 1: Tagged <-> Tagged (with or without VID translation) */
-			char lan_vif[16], gem_vif[16], br[16];
-
-			snprintf(lan_vif, sizeof lan_vif, "eth0_0.%d", r->router_vid);
-			snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)r->gem_id, r->olt_vid);
-			snprintf(br, sizeof br, "swv%d", r->router_vid);
-
-			if (prx300_vlan_netdev_add("eth0_0", lan_vif, (u16)r->router_vid) == 0)
-				prx300_track_name(g_managed_vlans, &g_n_managed_vlans,
-						  PRX300_MANAGED_VLAN_MAX, lan_vif);
-			if (prx300_vlan_netdev_add(gem_if, gem_vif, (u16)r->olt_vid) == 0)
-				prx300_track_name(g_managed_vlans, &g_n_managed_vlans,
-						  PRX300_MANAGED_VLAN_MAX, gem_vif);
-			if (prx300_bridge_ensure_cfg(br) == 0) {
-				prx300_track_name(g_managed_brs, &g_n_managed_brs,
-						  PRX300_MANAGED_BR_MAX, br);
-				(void)if_set_master(lan_vif, br);
-				(void)if_set_master(gem_vif, br);
-			}
-		} else if (!r->mc && r->router_vid == PRX300_SVC_VID_UNTAGGED &&
+			/* Case 1: Tagged <-> Tagged (unicast or explicit multicast VID translation) */
+			prx300_want_tagged(&d, gem_if, r->gem_id, r->router_vid,
+					   r->olt_vid, r->olt_pcp);
+		} else if (r->router_vid == PRX300_SVC_VID_UNTAGGED &&
 			   r->olt_vid >= 1 && r->olt_vid <= 4094) {
-			/* Case 2: Untagged on Router <-> Tagged on OLT (uvlan) */
-			char gem_vif[16];
-
-			snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)r->gem_id, r->olt_vid);
-			if (prx300_vlan_netdev_add(gem_if, gem_vif, (u16)r->olt_vid) == 0)
-				prx300_track_name(g_managed_vlans, &g_n_managed_vlans,
-						  PRX300_MANAGED_VLAN_MAX, gem_vif);
-			if (legacy_brlan) {
-				(void)if_set_master(gem_vif, "br-lan");
-			} else if (prx300_bridge_ensure_cfg("swu0") == 0) {
-				prx300_track_name(g_managed_brs, &g_n_managed_brs,
-						  PRX300_MANAGED_BR_MAX, "swu0");
-				(void)if_set_master("eth0_0", "swu0");
-				(void)if_set_master(gem_vif, "swu0");
-			}
-		} else if (!r->mc &&
-			   (r->router_vid == PRX300_SVC_VID_UNTAGGED || r->router_vid == PRX300_SVC_VID_ANY) &&
+			/* Case 2: Untagged on Router <-> Tagged on OLT */
+			prx300_want_untag(&d, gem_if, r->gem_id, r->olt_vid,
+					  r->olt_pcp, legacy_brlan);
+		} else if ((!r->mc &&
+			    (r->router_vid == PRX300_SVC_VID_UNTAGGED || r->router_vid == PRX300_SVC_VID_ANY) &&
+			    (r->olt_vid == PRX300_SVC_VID_UNTAGGED || r->olt_vid == PRX300_SVC_VID_ANY)) ||
+			   (r->mc && r->router_vid == PRX300_SVC_VID_UNTAGGED &&
+			    (r->olt_vid == PRX300_SVC_VID_UNTAGGED || r->olt_vid == PRX300_SVC_VID_ANY))) {
+			/* Case 3: Transparent Unicast or explicit untagged Multicast */
+			prx300_want_transp(&d, gem_if, legacy_brlan);
+		} else if (r->mc && r->router_vid >= 1 && r->router_vid <= 4094 &&
 			   (r->olt_vid == PRX300_SVC_VID_UNTAGGED || r->olt_vid == PRX300_SVC_VID_ANY)) {
-			/* Case 3: Transparent Unicast */
-			if (legacy_brlan) {
-				(void)if_set_master(gem_if, "br-lan");
-			} else if (prx300_bridge_ensure_cfg("sw1") == 0) {
-				prx300_track_name(g_managed_brs, &g_n_managed_brs,
-						  PRX300_MANAGED_BR_MAX, "sw1");
-				(void)if_set_master("eth0_0", "sw1");
-				(void)if_set_master(gem_if, "sw1");
+			/* Case 4a: Multicast to specific router VLAN without explicit OLT VID (e.g. mcast_vlan='43@5') */
+			char br[16];
+			prx300_want_swv(&d, r->router_vid, br);
+			if (r->olt_vid == PRX300_SVC_VID_UNTAGGED) {
+				prx300_want_port(&d, gem_if, br, true);
+			} else {
+				bool matched = false;
+				for (u32 j = 0; j < g_svc_nrules; j++) {
+					const struct prx300_svc_rule *u = &g_svc_rules[j];
+					if (!u->mc && u->router_vid == r->router_vid &&
+					    u->olt_vid >= 1 && u->olt_vid <= 4094) {
+						prx300_want_tagged(&d, gem_if, r->gem_id, r->router_vid,
+								   u->olt_vid, -1);
+						matched = true;
+					}
+				}
+				if (!matched)
+					prx300_want_tagged(&d, gem_if, r->gem_id, r->router_vid,
+							   r->router_vid, -1);
 			}
+		} else if (r->mc && r->router_vid == PRX300_SVC_VID_ANY &&
+			   r->olt_vid == PRX300_SVC_VID_ANY) {
+			/* Case 4b: Multicast GEM without OLT ME 309/310 or user mcast_vlan — mirror unicast services */
+			bool matched = false;
+			for (u32 j = 0; j < g_svc_nrules; j++) {
+				const struct prx300_svc_rule *u = &g_svc_rules[j];
+				if (u->mc)
+					continue;
+				if (u->router_vid >= 1 && u->router_vid <= 4094 &&
+				    u->olt_vid >= 1 && u->olt_vid <= 4094) {
+					prx300_want_tagged(&d, gem_if, r->gem_id, u->router_vid,
+							   u->olt_vid, -1);
+					matched = true;
+				} else if (u->router_vid == PRX300_SVC_VID_UNTAGGED &&
+					   u->olt_vid >= 1 && u->olt_vid <= 4094) {
+					prx300_want_untag(&d, gem_if, r->gem_id, u->olt_vid,
+							  -1, legacy_brlan);
+					matched = true;
+				} else if ((u->router_vid == PRX300_SVC_VID_UNTAGGED || u->router_vid == PRX300_SVC_VID_ANY) &&
+					   (u->olt_vid == PRX300_SVC_VID_UNTAGGED || u->olt_vid == PRX300_SVC_VID_ANY)) {
+					prx300_want_transp(&d, gem_if, legacy_brlan);
+					matched = true;
+				}
+			}
+			if (!matched)
+				prx300_want_transp(&d, gem_if, legacy_brlan);
 		}
 	}
+
+	/* 1. Un-enslave removed, moved, or recreating ports before deleting VLANs/bridges */
+	for (u32 i = 0u; i < g_n_cur_ports; i++) {
+		const struct prx300_port_spec *cp = &g_cur_ports[i];
+		int wp_idx = prx300_find_port_spec(d.ports, d.n_ports, cp->ifname);
+		int cv_idx = prx300_find_vlan_spec(g_cur_vlans, g_n_cur_vlans, cp->ifname);
+		int wv_idx = prx300_find_vlan_spec(d.vlans, d.n_vlans, cp->ifname);
+		bool master_chg = (wp_idx < 0) || (strcmp(cp->brname, d.ports[wp_idx].brname) != 0);
+		bool vlan_chg = (cv_idx >= 0) &&
+				(wv_idx < 0 ||
+				 !prx300_vlan_spec_equal(&g_cur_vlans[cv_idx], &d.vlans[wv_idx]) ||
+				 if_nametoindex(cp->ifname) == 0u);
+
+		if (legacy_brlan && strcmp(cp->ifname, "eth0_0") == 0)
+			continue;
+		if ((master_chg || vlan_chg) && if_nametoindex(cp->ifname) != 0u)
+			(void)if_set_master(cp->ifname, NULL);
+	}
+
+	/* 2. Delete removed or changed VLAN netdevs */
+	for (u32 i = 0u; i < g_n_cur_vlans; i++) {
+		int wv_idx = prx300_find_vlan_spec(d.vlans, d.n_vlans, g_cur_vlans[i].ifname);
+		if (wv_idx < 0 || !prx300_vlan_spec_equal(&g_cur_vlans[i], &d.vlans[wv_idx]))
+			prx300_vlan_del_clean(g_cur_vlans[i].ifname);
+	}
+
+	/* 3. Delete bridges no longer needed (now empty of ports) */
+	for (u32 i = 0u; i < g_n_managed_brs; i++) {
+		if (prx300_find_br_name(d.brs, d.n_brs, g_managed_brs[i]) < 0)
+			(void)prx300_gem_netdev_del(g_managed_brs[i]);
+	}
+
+	/* 4. Ensure base interfaces (eth0_0 + active GEMs) remain UP and PROMISC */
+	if_disable_ipv6("eth0_0");
+	(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
+	for (u32 i = 0u; i < n_base_gems; i++) {
+		if_disable_ipv6(base_gems[i]);
+		(void)if_set_flags(base_gems[i], IFF_UP | IFF_PROMISC);
+	}
+
+	/* 5. Create missing or changed VLAN subinterfaces; skip identical existing ones */
+	for (u32 i = 0u; i < d.n_vlans; i++) {
+		int cv_idx = prx300_find_vlan_spec(g_cur_vlans, g_n_cur_vlans, d.vlans[i].ifname);
+		bool exists = (if_nametoindex(d.vlans[i].ifname) != 0u);
+		if (cv_idx >= 0 && prx300_vlan_spec_equal(&g_cur_vlans[cv_idx], &d.vlans[i]) && exists) {
+			want_v_kept[i] = true;
+			continue;
+		}
+		if (exists)
+			prx300_vlan_del_clean(d.vlans[i].ifname);
+		(void)prx300_vlan_netdev_add_pcp(d.vlans[i].parent, d.vlans[i].ifname,
+						 d.vlans[i].vid, d.vlans[i].pcp);
+	}
+
+	/* 6. Ensure missing bridges; skip already active ones */
+	for (u32 i = 0u; i < d.n_brs; i++) {
+		if (prx300_find_br_name(g_managed_brs, g_n_managed_brs, d.brs[i]) >= 0 &&
+		    if_nametoindex(d.brs[i]) != 0u)
+			continue;
+		(void)prx300_bridge_ensure_cfg(d.brs[i]);
+	}
+
+	/* 7. Enslave missing, moved, or recreated bridge ports; skip unchanged ones */
+	for (u32 i = 0u; i < d.n_ports; i++) {
+		const struct prx300_port_spec *wp = &d.ports[i];
+		int wv_idx = prx300_find_vlan_spec(d.vlans, d.n_vlans, wp->ifname);
+		bool recreated = (wv_idx >= 0 && !want_v_kept[wv_idx]);
+		int cp_idx = prx300_find_port_spec(g_cur_ports, g_n_cur_ports, wp->ifname);
+		char brif_path[112];
+		bool in_br;
+
+		snprintf(brif_path, sizeof brif_path, "/sys/class/net/%s/brif/%s",
+			 wp->brname, wp->ifname);
+		in_br = (access(brif_path, F_OK) == 0);
+		if (!recreated && cp_idx >= 0 &&
+		    strcmp(g_cur_ports[cp_idx].brname, wp->brname) == 0 && in_br) {
+			if (g_cur_ports[cp_idx].isolate != wp->isolate)
+				prx300_br_port_set_isolated(wp->brname, wp->ifname, wp->isolate);
+			continue;
+		}
+		if (if_nametoindex(wp->brname) != 0u && if_nametoindex(wp->ifname) != 0u) {
+			(void)if_enslave_port(wp->ifname, wp->brname, wp->isolate);
+			if (!wp->isolate)
+				prx300_br_port_set_isolated(wp->brname, wp->ifname, false);
+		}
+	}
+
+	/* 8. Commit tracked active state */
+	g_n_cur_vlans = 0u;
+	for (u32 i = 0u; i < d.n_vlans && g_n_cur_vlans < PRX300_MANAGED_VLAN_MAX; i++) {
+		if (if_nametoindex(d.vlans[i].ifname) != 0u)
+			g_cur_vlans[g_n_cur_vlans++] = d.vlans[i];
+	}
+	g_n_managed_brs = 0u;
+	for (u32 i = 0u; i < d.n_brs; i++) {
+		if (if_nametoindex(d.brs[i]) != 0u)
+			prx300_track_name(g_managed_brs, &g_n_managed_brs,
+					  PRX300_MANAGED_BR_MAX, d.brs[i]);
+	}
+	g_n_cur_ports = 0u;
+	for (u32 i = 0u; i < d.n_ports && g_n_cur_ports < PRX300_MANAGED_PORT_MAX; i++) {
+		char brif_path[112];
+		snprintf(brif_path, sizeof brif_path, "/sys/class/net/%s/brif/%s",
+			 d.ports[i].brname, d.ports[i].ifname);
+		if (access(brif_path, F_OK) == 0)
+			g_cur_ports[g_n_cur_ports++] = d.ports[i];
+	}
 	g_svc_applied = true;
+}
+
+void prx300_igmp_ver_set(u8 ver)
+{
+	u8 norm = (ver >= 1u && ver <= 3u) ? ver : 0u;
+	const char *sval = (norm == 3u) ? "3" : "2";
+
+	if (norm == g_igmp_ver)
+		return;
+	g_igmp_ver = norm;
+	if (g_igmp_ver == 0u)
+		return;
+	for (u32 i = 0; i < g_n_managed_brs; i++)
+		br_set_sysfs(g_managed_brs[i], "multicast_igmp_version", sval);
 }
 
 void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules)
@@ -1716,7 +2169,7 @@ void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules)
 	u32 cnt = nrules > PRX300_SVC_RULE_MAX ? PRX300_SVC_RULE_MAX : nrules;
 
 	if (g_svc_applied && cnt == g_svc_nrules &&
-	    (cnt == 0u || memcmp(g_svc_rules, rules, cnt * sizeof(rules[0])) == 0))
+	    (cnt == 0u || prx300_svc_rules_equal(g_svc_rules, rules, cnt)))
 		return;
 
 	if (cnt && rules)
@@ -1976,6 +2429,77 @@ static bool prx300_extract_uci_val(const char *line, const char *key, char *out,
 	return i > 0;
 }
 
+static bool prx300_parse_npassword_env(const char *s, u8 out[36])
+{
+	char buf[128];
+	size_t len;
+
+	if (!s || !out)
+		return false;
+	memset(out, 0, 36u);
+	while (*s == ' ' || *s == '\t')
+		s++;
+	len = strlen(s);
+	while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' ||
+			   s[len - 1] == ' ' || s[len - 1] == '\t'))
+		len--;
+	if (len == 0u || len >= sizeof buf)
+		return false;
+	memcpy(buf, s, len);
+	buf[len] = '\0';
+
+	if (buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X')) {
+		const char *p = buf;
+		u32 cnt = 0u;
+		while (*p) {
+			int v;
+			if (cnt >= 10u || p[0] != '0' || (p[1] != 'x' && p[1] != 'X'))
+				break;
+			v = prx300_hex_nibble(p[2]);
+			if (v < 0)
+				break;
+			p += 3;
+			if (*p && *p != ' ' && *p != '\t') {
+				int lo = prx300_hex_nibble(*p);
+				if (lo < 0)
+					break;
+				v = (v << 4) | lo;
+				p++;
+			}
+			if (*p && *p != ' ' && *p != '\t')
+				break;
+			out[cnt++] = (u8)v;
+			while (*p == ' ' || *p == '\t')
+				p++;
+		}
+		if (*p == '\0' && cnt > 0u)
+			return true;
+		memset(out, 0, 36u);
+	}
+
+	if (len == 20u) {
+		bool all_hex = true;
+		for (size_t i = 0u; i < 10u; i++) {
+			int hi = prx300_hex_nibble(buf[i * 2u]);
+			int lo = prx300_hex_nibble(buf[i * 2u + 1u]);
+			if (hi < 0 || lo < 0) {
+				all_hex = false;
+				break;
+			}
+			out[i] = (u8)((hi << 4) | lo);
+		}
+		if (all_hex)
+			return true;
+		memset(out, 0, 36u);
+	}
+
+	if (len <= 10u) {
+		memcpy(out, buf, len);
+		return true;
+	}
+	return false;
+}
+
 static void prx300_load_uci_creds(void)
 {
 	FILE *f = fopen("/etc/config/gpon", "r");
@@ -2006,8 +2530,8 @@ static void prx300_load_uci_creds(void)
 		}
 	}
 
+	memset(g_prx300_reg, 0, sizeof g_prx300_reg);
 	if (pw[0]) {
-		memset(g_prx300_reg, 0, sizeof g_prx300_reg);
 		if (pw_hex) {
 			size_t len = strlen(pw);
 			for (size_t i = 0; i + 1 < len && (i / 2) < sizeof g_prx300_reg; i += 2) {
@@ -2022,6 +2546,13 @@ static void prx300_load_uci_creds(void)
 			if (len > sizeof g_prx300_reg)
 				len = sizeof g_prx300_reg;
 			memcpy(g_prx300_reg, pw, len);
+		}
+	} else {
+		FILE *p = popen("fw_printenv -n nPassword 2>/dev/null", "r");
+		if (p) {
+			if (fgets(val, sizeof val, p))
+				(void)prx300_parse_npassword_env(val, g_prx300_reg);
+			pclose(p);
 		}
 	}
 }
@@ -2230,6 +2761,8 @@ static bool g_prx300_ev_valid[128];
 static u16 g_prx300_ev_nrules[128];
 static bool g_prx300_meter_used[128];
 
+static void prx300_dataplane_reset(void);
+
 static void prx300_pon_init(void)
 {
 	u8 want_mode = prx300_read_uci_pon_mode();
@@ -2239,14 +2772,7 @@ static void prx300_pon_init(void)
 	prx300_load_uci_creds();
 
 	/* Clean up any stale dataplane interfaces from a previous omcid instance */
-	prx300_svc_teardown();
-	(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
-	prx300_netdev_del_matching(prx300_is_data_gem_name);
-	prx300_netdev_del_matching(prx300_is_data_tcont_name);
-	memset(g_prx300_tf_used, 0, sizeof g_prx300_tf_used);
-	memset(g_prx300_ev_valid, 0, sizeof g_prx300_ev_valid);
-	memset(g_prx300_ev_nrules, 0, sizeof g_prx300_ev_nrules);
-	memset(g_prx300_meter_used, 0, sizeof g_prx300_meter_used);
+	prx300_dataplane_reset();
 
 	/* Ensure tcont-omci, gem-omci (idx=0, MTU 2030, MAC 02:50:f1:00:00:01) and eth0_0 are UP before O5 */
 	{
@@ -2471,6 +2997,26 @@ struct prx300_gem_ent {
 static struct prx300_tcont_ent g_tconts[32];
 static struct prx300_gem_ent g_gems[256];
 
+static void prx300_dataplane_reset(void)
+{
+	prx300_svc_teardown();
+	(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+	g_mgmt_gem_id = 0u;
+	g_mgmt_vid = 0;
+	g_svc_nrules = 0u;
+	g_svc_applied = false;
+	prx300_netdev_del_matching(prx300_is_data_gem_name, true);
+	prx300_netdev_del_matching(prx300_is_data_tcont_name, false);
+	memset(g_gems, 0, sizeof g_gems);
+	memset(g_tconts, 0, sizeof g_tconts);
+	for (int i = 0; i < 32; i++)
+		g_tconts[i].alloc_id = 0xffu;
+	memset(g_prx300_tf_used, 0, sizeof g_prx300_tf_used);
+	memset(g_prx300_ev_valid, 0, sizeof g_prx300_ev_valid);
+	memset(g_prx300_ev_nrules, 0, sizeof g_prx300_ev_nrules);
+	memset(g_prx300_meter_used, 0, sizeof g_prx300_meter_used);
+}
+
 static int prx300_gem_find_by_id(u32 gem_id)
 {
 	for (int i = 1; i < 256; i++) {
@@ -2557,6 +3103,7 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 		if (b && size >= 4u) {
 			bool want_on = (get_be32(b) != 0u);
 			if (!want_on && g_prx300_line_en) {
+				prx300_dataplane_reset();
 				if (prx300_mbox_reset(g_prx300_mode) == 0) {
 					for (int i = 0; i < 40; i++) {
 						usleep(100000);
@@ -2644,6 +3191,9 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 							if (!g->used || g->is_mc || g->dir == 2u ||
 							    g->tcont_ifidx != 0u)
 								continue;
+							if (g->gem_id == g_mgmt_gem_id)
+								(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+							prx300_del_vlan_children_of(g->ifname);
 							(void)prx300_gem_netdev_del(g->ifname);
 							(void)prx300_gem_netdev_add_ext(
 								g->ifname, (u8)i, (u16)g->gem_id,
@@ -2760,8 +3310,12 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 			u32 gid = get_be32(b + 0);
 			int slot = prx300_gem_find_by_id(gid);
 			if (slot > 0) {
+				if (gid == g_mgmt_gem_id)
+					(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+				prx300_del_vlan_children_of(g_gems[slot].ifname);
 				(void)prx300_gem_netdev_del(g_gems[slot].ifname);
 				memset(&g_gems[slot], 0, sizeof g_gems[slot]);
+				g_svc_applied = false;
 			}
 		}
 		return 0;

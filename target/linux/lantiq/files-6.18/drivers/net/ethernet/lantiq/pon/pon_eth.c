@@ -18,6 +18,7 @@
 #include <linux/pon_mbox.h>
 #include <linux/rtnetlink.h>
 #include <linux/skbuff.h>
+#include <linux/workqueue.h>
 #include <net/datapath_api.h>
 #include <net/rtnetlink.h>
 
@@ -65,6 +66,7 @@ struct pon_eth_priv {
 	bool with_tx_fcs;
 	struct list_head gem_list;
 	struct list_head tcont_list;
+	struct work_struct fw_reset_work;
 	struct pon_eth_gem *gem_by_idx[PON_MAX_GEM_IDX];
 };
 
@@ -275,12 +277,14 @@ static int pon_gem_fw_add(struct pon_eth_gem *gem)
 	u32 w0 = 0, w1 = 0, w2 = 0;
 	u8 dir = gem->dir ? gem->dir : 3;
 	u16 max_sz = gem->max_size ? gem->max_size : 2048;
+	bool had_ref;
 	int ret;
 
 	/* Only push non-OMCI data GEM ports to PON FW 0x2060 */
 	if (gem->traffic_type == 1 || gem->gem_id == 0)
 		return 0;
 
+	had_ref = (gem->tcont && gem->tcont->alloc_link_ref != 0);
 	if (gem->tcont) {
 		if (!gem->tcont->alloc_link_ref)
 			pon_tcont_fw_link(gem->tcont);
@@ -312,6 +316,19 @@ static int pon_gem_fw_add(struct pon_eth_gem *gem)
 
 	ret = pon_mbox_send(PONFW_GEM_PORT_CMD_ID, PON_MBOX_D_WRITE,
 			    msg, sizeof(msg), NULL, 0);
+	if (ret < 0 && had_ref) {
+		netdev_info(gem->ndev,
+			    "0x2060 failed with cached alloc_link_ref=0x%08x (%d), refreshing T-CONT %u link\n",
+			    w2, ret, gem->tcont->alloc_id);
+		gem->tcont->alloc_link_ref = 0;
+		pon_tcont_fw_link(gem->tcont);
+		if (gem->tcont->alloc_link_ref) {
+			w2 = gem->tcont->alloc_link_ref;
+			msg[2] = w2;
+			ret = pon_mbox_send(PONFW_GEM_PORT_CMD_ID, PON_MBOX_D_WRITE,
+					    msg, sizeof(msg), NULL, 0);
+		}
+	}
 	if (ret < 0)
 		netdev_err(gem->ndev, "0x2060 GEM add failed (gem_id=%u idx=%u dir=%u alloc=%u ref=0x%08x): %d\n",
 			   gem->gem_id, gem->gem_idx, dir,
@@ -518,14 +535,33 @@ static struct rtnl_link_ops pon_tcont_link_ops = {
 	.maxtype	= IFLA_PON_TCONT_MAX,
 };
 
+static void pon_eth_fw_reset_work(struct work_struct *work)
+{
+	struct pon_eth_priv *priv = container_of(work, struct pon_eth_priv,
+						 fw_reset_work);
+	struct pon_eth_tcont *tc;
+	struct pon_eth_gem *gem;
+
+	rtnl_lock();
+	if (!netif_carrier_ok(priv->ndev)) {
+		list_for_each_entry(tc, &priv->tcont_list, list)
+			tc->alloc_link_ref = 0;
+		list_for_each_entry(gem, &priv->gem_list, list)
+			gem->fw_configured = false;
+	}
+	rtnl_unlock();
+}
+
 static void pon_eth_ploam_cb(u32 state)
 {
 	if (!g_pon_eth || !g_pon_eth->ndev)
 		return;
-	if (state == 5 || state == 50 || state == 51 || state == 52)
+	if (state == 5 || state == 50 || state == 51 || state == 52) {
 		netif_carrier_on(g_pon_eth->ndev);
-	else
+	} else {
 		netif_carrier_off(g_pon_eth->ndev);
+		schedule_work(&g_pon_eth->fw_reset_work);
+	}
 }
 
 static void pon_eth_alloc_link_cb(const void *msg, size_t len)
@@ -647,6 +683,7 @@ static int pon_eth_probe(struct platform_device *pdev)
 	priv->dp_port_id = -1;
 	INIT_LIST_HEAD(&priv->gem_list);
 	INIT_LIST_HEAD(&priv->tcont_list);
+	INIT_WORK(&priv->fw_reset_work, pon_eth_fw_reset_work);
 
 	of_property_read_u32(dev->of_node, "reg", &priv->dev_port);
 	priv->with_rx_fcs = of_property_read_bool(dev->of_node, "intel,with-rx-fcs");
@@ -689,6 +726,7 @@ static void pon_eth_remove(struct platform_device *pdev)
 	pon_mbox_alloc_id_unlink_callback_register(NULL);
 	pon_mbox_alloc_id_link_callback_register(NULL);
 	pon_mbox_ploam_state_callback_func_register(NULL);
+	cancel_work_sync(&priv->fw_reset_work);
 	g_pon_eth = NULL;
 	unregister_netdev(priv->ndev);
 	if (priv->dp_port_id >= 0) {

@@ -593,10 +593,10 @@ function status_live_groups(txt, now_ms) {
 		g.l = { link_status: (link >= 0) ? link : null, duplex: (dup >= 0) ? dup : null };
 	const los = c('pon.los'), rx = c('optic.rx_nw'), lt = c('optic.laser_c100'), dt = c('soc.die_c100');
 	const on = c('optic.tx_on'), tx = c('optic.tx_nw'), bias = c('optic.bias_ua'), mod = c('optic.mod_ua');
-	const kelvin = (x) => {                                         // ngd: (s16)K × 100 − 27315; otop: the u16 K, 0 = "not valid"
-		if (type(x) != 'int' || (x + 27315) % 100 != 0 || x + 27315 < 0)
+	const kelvin = (x) => {                                         // ngd: 0.01 degC; otop: u16 K, 0 = "not valid"
+		if (type(x) != 'int' || x + 27315 < 0)
 			return false;
-		const k = (x + 27315) / 100;
+		const k = int((x + 27315 + 50) / 100);
 		return k ? k : null;
 	};
 	const lk = kelvin(lt), dk = kelvin(dt);

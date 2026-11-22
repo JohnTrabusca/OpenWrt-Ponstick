@@ -1499,15 +1499,21 @@ function skModel(v, x) {
 			tip: [ [ ppm.get('optic.vcc_mv').label, F('optic.vcc_mv') ], [ _('Module EEPROM'), isPrx ? _('Hardware PMD I2C EEPROM (0x50 / 0x51)') : skEeprom(x && x.eeprom) ] ] },
 		router: { title: _('The router'), lines: [ linkUp === null ? '—' : (linkUp ? _('connected') : _('no link')) ], health: null,
 			tip: rows([ 'uni.link', 'uni.tx_kbps', 'uni.rx_kbps' ]) },
-		cpu: { title: 'CPU', sub: isPrx ? 'MIPS interAptiv' : 'MIPS 34Kc', lines: [ F('cpu.util_pm') ], health: skWorst([ H('cpu.util_pm'), H('soc.die_c100') ]),
-			tip: rows([ 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz', 'soc.die_c100' ]) },
+		cpu: { title: 'CPU', sub: isPrx ? 'MIPS interAptiv' : 'MIPS 34Kc', lines: [ F('cpu.util_pm') ],
+			health: skWorst(isPrx ? [ H('cpu.util_pm'), H('soc.die_c100'), H('soc.die1_c100') ] : [ H('cpu.util_pm'), H('soc.die_c100') ]),
+			tip: isPrx
+				? rows([ 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz' ]).concat([
+					[ _('CPU0 temperature'), F('soc.die_c100') ],
+					[ _('CPU1 temperature'), F('soc.die1_c100') ]
+				])
+				: rows([ 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz', 'soc.die_c100' ]) },
 		ram: { title: 'RAM', sub: isPrx ? '1 GB' : '64 MB', lines: [ _('%s available').format(F('mem.avail_kb')) ], narrow: [ F('mem.avail_kb'), _('available') ],
 			health: H('mem.avail_kb'), tip: rows([ 'mem.avail_kb', 'mem.free_kb', 'mem.cached_kb', 'mem.shmem_kb' ]) },
 		flash: { title: _('Flash'), sub: isPrx ? '128 MB' : '16 MB', lines: [ isPrx ? 'SPI-NAND' : 'SPI NOR' ], health: null,
 			tip: [ [ _('Chip'), (x && x.flash) || '—' ], [ _('Holds'), isPrx ? _('U-Boot, calibration, UBI dual-bank images') : _('U-Boot, its settings, two image slots') ] ] },
 		_laserOn: laserOn,
 		_light: !(n('pon.los') === 1 || n('optic.rx_nw') === 0),
-		_alarm: !!v.alarm || H('optic.laser_c100') === 'err' || H('soc.die_c100') === 'err'
+		_alarm: !!v.alarm || H('optic.laser_c100') === 'err' || H('soc.die_c100') === 'err' || H('soc.die1_c100') === 'err'
 	};
 }
 

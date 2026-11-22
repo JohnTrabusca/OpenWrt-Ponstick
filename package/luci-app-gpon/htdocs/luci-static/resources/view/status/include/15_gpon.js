@@ -29,7 +29,7 @@
  */
 
 const IDS = [ 'pon.state', 'pon.prev_state', 'pon.los', 'optic.rx_nw', 'optic.tx_nw', 'optic.tx_on', 'optic.laser_c100', 'soc.die_c100',
-	'uni.link', 'uni.duplex', 'uni.rx_kbps', 'uni.tx_kbps' ];
+	'soc.die1_c100', 'uni.link', 'uni.duplex', 'uni.rx_kbps', 'uni.tx_kbps' ];
 const callClockSync = rpc.declare({ object: 'luci.gpon', method: 'clock_sync', params: [ 'epoch' ] });
 const RX_LO = -36, RX_HI = -5;          /* the light bar's domain, dBm (−36: the stick's own loss-of-signal level fits, #545) */
 const DETAILS_MS = 60000;
@@ -59,7 +59,7 @@ function injectStyle() {
 		'.ppo-s { font-size:12.5px; color:var(--pp-muted-fg, inherit); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }',
 		'.ppo-dot { flex:none; width:9px; height:9px; border-radius:50%; background:var(--ppo-c, transparent); box-shadow:0 0 0 3px var(--ppo-halo, transparent) }',
 		'.ppo-dot.none { display:none }',
-		'.ppo-v[data-row="traffic"] .ppo-n > span:last-child { white-space:normal; overflow:visible }',
+		'.ppo-v[data-row="traffic"] .ppo-n > span:last-child, .ppo-v[data-row="temp"] .ppo-n > span:last-child { white-space:normal; overflow:visible }',
 		'.ppo-ds { color:var(--ppo-ds, inherit) } .ppo-us { color:var(--ppo-us, inherit) }',
 		'.ppo-bar { position:relative; height:38px; margin:.2em 0 0 }',
 		'.ppo-trk { position:absolute; left:0; right:0; top:10px; height:7px; border-radius:calc(var(--fs-radius-base, 12px) * 4 / 12); overflow:hidden; background:var(--ppo-track) }',
@@ -328,8 +328,11 @@ const card = {
 		const usSub = isNgpon2 ? _('1524 nm, upstream') : (isXpon ? _('1270 nm, upstream') : _('1310 nm, upstream'));
 		put(R.laser, on === false ? null : H('optic.tx_nw'), on === false ? _('Off') : ppm.format('optic.tx_nw', v['optic.tx_nw']),
 			on === false ? _('waits for the operator') : usSub);
-		put(R.temp, worst([ H('optic.laser_c100'), H('soc.die_c100') ]),
-			ppm.format('optic.laser_c100', v['optic.laser_c100']) + ' / ' + ppm.format('soc.die_c100', v['soc.die_c100']), _('laser / chip'));
+		const hasDie1 = v['soc.die1_c100'] !== null && v['soc.die1_c100'] !== undefined;
+		put(R.temp, worst(hasDie1 ? [ H('optic.laser_c100'), H('soc.die_c100'), H('soc.die1_c100') ] : [ H('optic.laser_c100'), H('soc.die_c100') ]),
+			ppm.format('optic.laser_c100', v['optic.laser_c100']) + ' / ' + ppm.format('soc.die_c100', v['soc.die_c100']) +
+				(hasDie1 ? ' / ' + ppm.format('soc.die1_c100', v['soc.die1_c100']) : ''),
+			hasDie1 ? _('laser / CPU0 / CPU1') : _('laser / chip'));
 		const lk = v['uni.link'];
 		put(R.link, H('uni.link'), typeof lk === 'number' ? (lk >= 2 && v['uni.duplex'] !== null ? ppm.format('uni.link', lk) + ', ' + ppm.format('uni.duplex', v['uni.duplex'])
 			: ppm.format('uni.link', lk)) : '—', _('the module\'s electrical side'));

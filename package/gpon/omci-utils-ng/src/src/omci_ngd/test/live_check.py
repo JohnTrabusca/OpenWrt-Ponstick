@@ -97,7 +97,7 @@ def golden(a):
     want = ["cpu.util_pm", "cpu.load1_x100", "cpu.ctxt_hz", "cpu.irq_hz", "mem.avail_kb", "mem.free_kb", "mem.cached_kb",
             "mem.shmem_kb", "net.conntrack", "pon.state", "pon.prev_state", "live.sample_us", "pon.los", "pon.lol",
             "optic.rx_nw", "optic.tx_nw", "optic.tx_on", "optic.bias_ua", "optic.mod_ua", "optic.laser_c100", "soc.die_c100",
-            "optic.vcc_mv", "uni.link", "uni.duplex", "uni.rx_kbps", "uni.tx_kbps", "uni.rx_pps", "uni.tx_pps"] + \
+            "soc.die1_c100", "optic.vcc_mv", "uni.link", "uni.duplex", "uni.rx_kbps", "uni.tx_kbps", "uni.rx_pps", "uni.tx_pps"] + \
         ["irq.%s_hz" % n for n in ("gtc_ds", "gtc_us", "fsqm", "tmu", "link", "config", "pma_rx", "pma_tx", "timer")] + \
         ["gtc.hec_corr_ps", "gtc.hec_uncorr_ps", "gtc.bip_ps", "gtc.fec_corr_ps", "gtc.fec_uncorr_ps", "gtc.drop_ps", "gtc.eqd",
          "psm.state", "pe.busy_pm"] + ["pe.%d.busy_pm" % p for p in range(6)] + ["pe.pool_free", "pe.view_us"] + \

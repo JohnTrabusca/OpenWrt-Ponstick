@@ -20,6 +20,7 @@
 #include "io/io.h"
 #include "mono/mono.h"
 #include "gpon/gpon.h"
+#include "gpon/prx300.h"
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
@@ -65,6 +66,8 @@ static const char P_gtca[] = ROOT "/proc/driver/onu/gtc_alarm";
  * (63 usleep_range between 64 BW-map samples): it is read by the worker THREAD below, never by the event loop */
 static const char P_tcg[] = ROOT "/proc/driver/onu/tcont_grant";
 static const char P_proc[] = ROOT "/proc";                         /* W638 §2: the irq/<n>-<name> kthreads' stat files */
+static const char P_tz0[] = ROOT "/sys/class/thermal/thermal_zone0/temp";
+static const char P_tz1[] = ROOT "/sys/class/thermal/thermal_zone1/temp";
 
 /* ---- storage: the FAST ring (300 samples x NGD_LIVE_MAX rows: 182,400 B, bss) and the read buffers. The SLOW ring (1440 x
  * up to 61 columns: ~363 KB) lives in live_slow.bin itself, mapped MAP_SHARED (r626, W713 F7/P7: one copy instead of a bss ring
@@ -476,6 +479,22 @@ static bool sce_discard(s64 *v)
 	return true;
 }
 
+static bool read_thermal_c100(const char *path, s64 *out)
+{
+	long n = read_into(path, smallbuf, sizeof smallbuf);
+	const char *p = smallbuf;
+	s64 mc = 0;
+	bool neg = false;
+	if (n <= 0) return false;
+	while (n > 0 && (*p == ' ' || *p == '\t')) { p++; n--; }
+	if (n > 0 && *p == '-') { neg = true; p++; n--; }
+	if (!ngd_live_int_file(p, (u32)n, &mc)) return false;
+	if (neg) mc = -mc;
+	if (mc <= -50000 || mc >= 150000) return false;
+	*out = mc / 10;
+	return true;
+}
+
 /* Read every row due in `mask` (bit (1 << row.per)): each source at most once. need_fl: only rows carrying one of these
  * row.fl bits (0 = every due row) — the peak-only read (W629). */
 static void read_raw(const struct ngd_live *X, struct ngd_live_raw *raw, u32 mask, u8 need_fl)
@@ -538,10 +557,24 @@ static void read_raw(const struct ngd_live *X, struct ngd_live_raw *raw, u32 mas
 			if (ty_get(&sc, TY_TX) && (ok = ngd_live_bosa_tx(sc.tx, w->op, &v))) a = (u64)v;
 			break;
 		case NGD_LS_LASER_T:
+#if defined(__mips__) && !defined(NGD_SANDBOX)
+			if (prx300_is_active()) {
+				struct prx300_ddm ddm;
+				if (prx300_ddm_read(&ddm) == 0) {
+					a = (u64)(s64)ddm.temp_c100;
+					ok = true;
+					break;
+				}
+			}
+#endif
 			if ((ok = ty_get(&sc, TY_LT))) a = (u64)ngd_live_kelvin_c100(sc.lt);
 			break;
 		case NGD_LS_DIE_T:
-			if ((ok = ty_get(&sc, TY_DT))) a = (u64)ngd_live_kelvin_c100(sc.dt);
+			if (read_thermal_c100(P_tz0, &v)) { a = (u64)v; ok = true; }
+			else if ((ok = ty_get(&sc, TY_DT))) a = (u64)ngd_live_kelvin_c100(sc.dt);
+			break;
+		case NGD_LS_DIE1_T:
+			if (read_thermal_c100(P_tz1, &v)) { a = (u64)v; ok = true; }
 			break;
 		case NGD_LS_VCC:
 			if ((ok = ty_get(&sc, TY_VCC))) a = (u64)ngd_live_vcc_mv(sc.vcc);

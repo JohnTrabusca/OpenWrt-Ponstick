@@ -33,8 +33,9 @@ PRX126 / PRX300 SFP+ 外置迁移升级说明
 2. 上传文件到棒子
 ------------------------------------------------------------------------
 
-请确保棒子的 /tmp 可用空间至少 24 MiB（24576 KiB），并在电脑端使用
-scp -O（兼容旧版 Dropbear）将脚本和固件上传至棒子的 /tmp/ 目录：
+请确保棒子的 /tmp 剩余可用空间至少 14 MiB（14336 KiB，已上传固件后；若需
+自动克隆 bootcore 另需约 7 MiB 临时空间），并在电脑端使用 scp -O（兼容旧版
+Dropbear）将脚本和固件上传至棒子的 /tmp/ 目录：
 
     scp -O prx126-upgrade.sh root@<棒子IP>:/tmp/prx126-upgrade.sh
     scp -O openwrt-lantiq-prx300-maxlinear_prx126-sfp-pon-squashfs-sysupgrade.bin root@<棒子IP>:/tmp/sysupgrade.bin

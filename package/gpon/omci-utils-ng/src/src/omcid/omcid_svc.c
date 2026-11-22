@@ -718,11 +718,15 @@ static void map_json(const struct omcid_rb_ops *rb)
 		rb->table_close(rb->u);
 	}
 	rb->array_close(rb->u);
-	/* gpon.onu.mcast_vlan (#CLONE-DELTA(owner multicast VLAN)): the VID the router gets multicast on, the operator's VID it is
-	 * for (null = every one), and whether a multicast subscriber of the router's port carries it */
+	/* gpon.onu.mcast_vlan (#CLONE-DELTA(owner multicast VLAN)): the VID the router gets multicast on, optional 802.1p PCP,
+	 * the operator's VID it is for (null = every one), and whether a subscriber or PRX300 bridge carries it */
 	if (m->compiled && m->intent.mc_router_vid) {
 		rb->table_open(rb->u, "mcast");
 		rb->u32(rb->u, "router_vid", m->intent.mc_router_vid);
+		if (m->intent.mc_router_pcp >= 0)
+			rb->u32(rb->u, "router_pcp", (u32)m->intent.mc_router_pcp);
+		else
+			rb->null(rb->u, "router_pcp");
 		if (m->intent.mc_olt_vid)
 			rb->u32(rb->u, "olt_vid", m->intent.mc_olt_vid);
 		else
@@ -732,6 +736,8 @@ static void map_json(const struct omcid_rb_ops *rb)
 	} else {
 		rb->null(rb->u, "mcast");
 	}
+	if (m->compiled && m->intent.mc_igmp_ver)
+		rb->u32(rb->u, "igmp_version", m->intent.mc_igmp_ver);
 	if (m->compiled && m->intent.mgmt_vid)
 		rb->u32(rb->u, "mgmt_vid", m->intent.mgmt_vid);
 	else
@@ -869,20 +875,28 @@ static void doc_write(void)
 
 #if defined(__mips__)
 static void prx300_svc_rule_push(struct prx300_svc_rule *rules, u32 *nr, u32 cap,
-				 u16 gid, s32 rvid, s32 ovid, bool mc)
+				 u16 gid, s32 rvid, s32 ovid, s8 rpcp, s8 opcp, bool mc)
 {
 	if (rvid == OMCID_PL_VID_NULL || ovid == OMCID_PL_VID_NULL)
 		return;
 	for (u32 k = 0; k < *nr; k++) {
 		if (rules[k].gem_id == gid &&
 		    rules[k].router_vid == rvid &&
-		    rules[k].olt_vid == ovid)
+		    rules[k].olt_vid == ovid &&
+		    rules[k].mc == mc) {
+			if (rules[k].router_pcp < 0 && rpcp >= 0)
+				rules[k].router_pcp = rpcp;
+			if (rules[k].olt_pcp < 0 && opcp >= 0)
+				rules[k].olt_pcp = opcp;
 			return;
+		}
 	}
 	if (*nr < cap) {
 		rules[*nr].gem_id = gid;
 		rules[*nr].router_vid = rvid;
 		rules[*nr].olt_vid = ovid;
+		rules[*nr].router_pcp = rpcp;
+		rules[*nr].olt_pcp = opcp;
 		rules[*nr].mc = mc;
 		(*nr)++;
 	}
@@ -958,24 +972,73 @@ static void prx300_push_service_map(void)
 				continue;
 			if (s->nds > 0u) {
 				for (u32 j = 0; j < s->nds; j++) {
+					s8 rpcp = (s->ds[j].pcp >= 0 && s->ds[j].pcp <= 7) ? s->ds[j].pcp : -1;
+					s8 opcp = -1;
 					if (mgmt_gem_id != 0u && gid == mgmt_gem_id &&
 					    s->ds[j].olt_vid == mgmt_vid)
 						continue;
+					if (!s->mc) {
+						for (u32 k = 0; k < s->nus; k++) {
+							if (s->us[k].router_vid == s->ds[j].router_vid &&
+							    s->us[k].olt_vid == s->ds[j].olt_vid &&
+							    s->us[k].pcp >= 0 && s->us[k].pcp <= 7) {
+								opcp = s->us[k].pcp;
+								break;
+							}
+						}
+						for (u32 t = 0; t < m->intent.n_tr; t++) {
+							const struct omcid_vid_map *tm = &m->intent.tr[t];
+							if ((s32)tm->from_vid == s->ds[j].router_vid &&
+							    (s32)tm->to_vid == s->ds[j].olt_vid) {
+								if (rpcp < 0 && tm->from_pcp >= 0 && tm->from_pcp <= 7)
+									rpcp = tm->from_pcp;
+								if (opcp < 0 && tm->to_pcp >= 0 && tm->to_pcp <= 7)
+									opcp = tm->to_pcp;
+							}
+						}
+					}
 					prx300_svc_rule_push(rules, &nr, 32u, gid,
 							     s->ds[j].router_vid, s->ds[j].olt_vid,
-							     s->mc);
+							     rpcp, opcp, s->mc);
 				}
 			} else if (s->nus > 0u) {
+				s8 opcp = (s->us[0].pcp >= 0 && s->us[0].pcp <= 7) ? s->us[0].pcp : -1;
 				if (mgmt_gem_id != 0u && gid == mgmt_gem_id &&
 				    s->us[0].olt_vid == mgmt_vid)
 					continue;
 				prx300_svc_rule_push(rules, &nr, 32u, gid,
 						     s->us[0].router_vid, s->us[0].olt_vid,
-						     s->mc);
+						     -1, opcp, s->mc);
 			}
 		}
 	}
+	/* Drop any untranslated identity rule (router_vid == olt_vid) when an explicit
+	 * translation rule (router_vid != olt_vid) exists for the same (mc, gem_id, olt_vid),
+	 * avoiding orphan swv<olt_vid> bridges and gem<id>.<olt_vid> port bounces. */
+	{
+		u32 keep = 0u;
+		for (u32 i = 0u; i < nr; i++) {
+			bool shadowed = false;
+			if (rules[i].router_vid == rules[i].olt_vid &&
+			    rules[i].olt_vid >= 1 && rules[i].olt_vid <= 4094) {
+				for (u32 j = 0u; j < nr; j++) {
+					if (j != i &&
+					    rules[j].mc == rules[i].mc &&
+					    rules[j].gem_id == rules[i].gem_id &&
+					    rules[j].olt_vid == rules[i].olt_vid &&
+					    rules[j].router_vid != rules[j].olt_vid) {
+						shadowed = true;
+						break;
+					}
+				}
+			}
+			if (!shadowed)
+				rules[keep++] = rules[i];
+		}
+		nr = keep;
+	}
 	prx300_mgmt_prepare(mgmt_gem_id, mgmt_vid);
+	prx300_igmp_ver_set(m->intent.mc_igmp_ver);
 	prx300_svc_sync(rules, nr);
 	prx300_mgmt_sync(mgmt_gem_id, mgmt_vid);
 }
@@ -1006,10 +1069,12 @@ int omcid_svc_intent_set(struct omci_ctx *ctx, const struct omcid_intent *in)
 {
 	struct omcid_intent prev = g_intent;
 	u32 now = ctx && ctx->run.now_ms ? (u32)ctx->run.now_ms() : 0u;
-	if (in)
+	if (in) {
 		g_intent = *in;
-	else
+	} else {
 		memset(&g_intent, 0, sizeof g_intent);
+		g_intent.mc_router_pcp = -1;
+	}
 	/* W1090: a router-side setting changed after the start (a reload: LuCI, the agent, the assistant) -> the service-level
 	 * check watches whether the router's own DHCP / PPPoE requests get answered (omcid_untag.h) */
 	if (g_started && router_side_differs(&prev, &g_intent)) {
@@ -1017,8 +1082,9 @@ int omcid_svc_intent_set(struct omci_ctx *ctx, const struct omcid_intent *in)
 		g_check_since_s = omcid_oltreq_mono();   /* (the reader matches it to ITS change: the agent's apply time) */
 	}
 	g_started = true;
-	/* gpon.onu.mcast_vlan: the multicast VLAN the router gets, programmed per subscriber port (omcid_me_mcast.c) */
-	omci_mcast_owner_vlan_set(ctx, ctx ? ctx->mib : NULL, g_intent.mc_router_vid, g_intent.mc_olt_vid);
+	/* gpon.onu.mcast_vlan / igmp_version: the multicast VLAN and IGMP version per subscriber port (omcid_me_mcast.c) */
+	omci_mcast_owner_vlan_set(ctx, ctx ? ctx->mib : NULL, g_intent.mc_router_vid, g_intent.mc_router_pcp, g_intent.mc_olt_vid);
+	omci_mcast_owner_igmp_ver_set(g_intent.mc_igmp_ver);
 	if (!ctx || !ctx->mib)
 		return 0;
 	g_dirty = false;

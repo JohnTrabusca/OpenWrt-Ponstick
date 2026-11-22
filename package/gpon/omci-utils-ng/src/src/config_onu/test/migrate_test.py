@@ -294,13 +294,13 @@ ENV_NAMES = {"nSerial", "nPassword", "omci_loid", "omci_lpwd", "sfp_a2_info", "s
 # THE SPEC of the retired options (W1133 — an independent copy of the script's RETIRED block; T pins the two equal): every option an
 # image from r600 on shipped or wrote, or a tester's kept configuration holds, that no reader of this image takes (DATA: the
 # r600-r677 images' /etc/config, LuCI forms, uci-defaults and program strings; gpon_keys.h's history; the tester reports'
-# `uci show`). Since W1133 the #672 options (iopmask, igmp_version, the recipes' and the rules' switches) are this table's too:
+# `uci show`). Since W1133 the #672 options (iopmask, the recipes' and the rules' switches) are this table's too:
 # deleting a dead option converts nothing (the user's 2026-10-29 rule forbids converters — W1036's reading, that it forbade the
 # deletion as well, is superseded by W1133's brief: the one-way rule, no unused state left).
 RETIRED_GPON = ["gtc.nDyingGaspEnable", "gtc.nDyingGaspHyst", "gtc.nDyingGaspMsg", "onu.omci_status", "onu.dual_vlan",
                 "onu.vlan_mapper_map", "onu.dual_vlan_mapper_list", "onu.tai_utc_offset", "onu.hook_debug",
                 "onu.mib_customized", "onu.override_commit", "onu.omcidrestart", "onu.totalomcidtry", "onu.mod_omcc",
-                "onu.iopmask", "onu.igmp_version", "onu.mtvlan", "onu.forceuvlan",
+                "onu.iopmask", "onu.mtvlan", "onu.forceuvlan",
                 "onu.forceme309", "onu.forcemerule", "onu.ds_split", "onu.lan_mode", "onu.mock_mibs", "onu.olt_vendor",
                 "onu.engine", "onu.engine_auto", "onu.mod_omcid"]
 RETIRED_EEPROM = ["vendor_name", "vendor_partno", "vendor_rev", "vendor_oui", "serial_no", "datecode", "addr_eeprom_0",
@@ -311,7 +311,8 @@ EXPECTED_RETIRED = ([("gpon",) + tuple(k.split(".")) for k in RETIRED_GPON] +
 # never retired: a credential (the identity settings carry over with no code, user 2026-10-29), anything the registry or a
 # shipped file names (gpon_keys_check.py K9 proves those over the real sources; these are the ones a slip would cost the line)
 NEVER_RETIRED = {"nSerial", "ploam_password", "ploam_password_fmt", "omci_loid", "omci_lpwd", "vendor_id", "equipment_id",
-                 "ont_version", "omcid_version", "omcid_version2", "omci_iop_mask", "uvlan", "tvlan", "mgmt_vlan", "omcc_version",
+                 "ont_version", "omcid_version", "omcid_version2", "omci_iop_mask", "uvlan", "tvlan", "mgmt_vlan",
+                 "igmp_version", "mcast_vlan", "omcc_version",
                  "goivalue", "overwrite", "a0_vendor_name", "a0_vendor_pn", "a0_vendor_rev", "a0_vendor_oui", "a0_vendor_sn",
                  "a0_date_code", "slow_divisor", "vlandebug"}
 R660 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "r660_config", "etc", "config")
@@ -615,12 +616,12 @@ def table_cases():
             "config gpon 'onu'\n", "config gpon 'onu'\n\toption olt_remote_debug '%s'\n" % v)},
             {"gpon.onu.olt_remote_debug": None}, logs=logs, absent_logs=absent))
     # ---- THE shipped configuration of r660 (the 2026-10-23 tester release; fixtures/r660_config, package defaults): renamed,
-    #      the vendor-default nPassword deleted, and (W1133) its #672-retired defaults iopmask '1' / igmp_version '3' and its
-    #      omci_rules file removed — each said in the log; no value carried anywhere (the 2026-10-29 rule: no converter)
+    #      the vendor-default nPassword deleted, and (W1133) its #672-retired default iopmask '1' and its omci_rules file
+    #      removed — each said in the log; gpon.onu.igmp_version is active again and kept
     r660 = {c: open(os.path.join(R660, c), "rb").read() for c in ("gpon", "nmea", "synce", "sfp_eeprom", "omci_rules")}
     L.append(T("t_r660_shipped", r660, dict(ALL, **{"gpon.ploam.nPassword": None, "gpon.onu.iopmask": None,
-                                                     "gpon.onu.igmp_version": None}),
-               logs=(LOG_RENAMED, LOG_REMOVED % "gpon.onu.iopmask", LOG_REMOVED % "gpon.onu.igmp_version",
+                                                     "gpon.onu.igmp_version": "'3'"}),
+               logs=(LOG_RENAMED, LOG_REMOVED % "gpon.onu.iopmask",
                      LOG_FILE % "/etc/config/omci_rules"),
                absent_logs=("omci_iop_mask",), gone=("config/omci_rules",)))
     L += mcast_cases()
@@ -698,6 +699,8 @@ def mcast_cases():
     gone = {"gpon.onu.mvlan": None, "gpon.onu.mvlansource": None}
     L.append(T("t_mcast_pair", onu([("mvlan", "45"), ("mvlansource", "4000")]), dict(gone, **{"gpon.onu.mcast_vlan": "'45:4000'"}),
                logs=(LOG_MCAST % "45:4000",), absent_logs=(LOG_MCAST_SET, LOG_MCAST_NONE)))
+    L.append(T("t_mcast_pcp", onu([("mvlan", "43@5"), ("mvlansource", "40")]), dict(gone, **{"gpon.onu.mcast_vlan": "'43@5:40'"}),
+               logs=(LOG_MCAST % "43@5:40",), absent_logs=(LOG_MCAST_SET, LOG_MCAST_NONE)))
     L.append(T("t_mcast_alone", onu([("mvlan", "45")]), dict(gone, **{"gpon.onu.mcast_vlan": "'45'"}), logs=(LOG_MCAST % "45",)))
     L.append(T("t_mcast_source_only", onu([("mvlansource", "4000")]), gone, logs=(LOG_MCAST_NONE,),
                absent_logs=("mcast_vlan '",)))

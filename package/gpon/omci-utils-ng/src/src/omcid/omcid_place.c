@@ -26,6 +26,9 @@
 #include "omcid_ubusapi.h" /* omcid_mib_origin: the touch of R1 runs under origin policy */
 #include <stdio.h>
 #include <string.h>
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
 
 #define PL_PORTS 48u
 #define PL_EVS   16u
@@ -2454,7 +2457,7 @@ static void mc_prof_read(const struct me *prof, struct omcid_pl_igmp *g)
 {
 	bool ext = prof->class_id != 309;
 	const u8 *pd = prof->data, *t = pd + (ext ? EMOP_D_DS_TCI : MOP_D_DS_TCI);
-	g->version = pd[MOP_D_VERSION];
+	g->version = g_map.intent.mc_igmp_ver ? g_map.intent.mc_igmp_ver : pd[MOP_D_VERSION];
 	g->us_ctrl = pd[MOP_D_US_CTRL];
 	g->us_tci = get_be16(pd + MOP_D_US_TCI);
 	g->zte = mib_me_find(M.mib, 65282, prof->instance) != NULL;
@@ -2959,14 +2962,35 @@ static void mc_describe(struct omcid_pl_svc *s, const struct pl_port *p)
 				      !prof || g->zte ? OMCID_PL_VID_NULL :
 				      g->ds_ctrl == 0 ? s->ds[i].olt_vid : mc_ds_router(g->ds_ctrl, g->ds_tci, s->ds[i].olt_vid);
 	/* gpon.onu.mcast_vlan (#CLONE-DELTA(owner multicast VLAN), omcid_me_mcast.c msc_update, which programs it on this same
-	 * subscriber): the owner's VID A replaces every VID the profile gives, "A" and "A:M" alike (DS control 4); M is a DACL row
-	 * there (mop_owner_dacl), so it is one of the rows above already. The owner's choice, as an R7 row's (bit 6) */
+	 * subscriber): the owner's VID A replaces every VID the profile gives, "A[@P]" and "A[@P]:M" alike (DS control 4 / 3); M
+	 * is a DACL row there (mop_owner_dacl), so it is one of the rows above already. On PRX300 when the OLT omitted ME 309/310,
+	 * still apply it to s->ds[] so prx300_push_service_map bridges the multicast GEM with PCP. */
 	if (sub && prof && g_map.intent.mc_router_vid) {
-		for (u8 i = 0; i < s->nds; i++)
+		for (u8 i = 0; i < s->nds; i++) {
 			s->ds[i].router_vid = g_map.intent.mc_router_vid;
+			if (g_map.intent.mc_router_pcp >= 0)
+				s->ds[i].pcp = g_map.intent.mc_router_pcp;
+		}
 		s->rules |= 1u << 6;
 		g_map.mc_owner_placed = true;
 	}
+#if defined(__mips__)
+	else if (prx300_is_active() && p && M.has_lan && p->bridge == M.lan_bridge && s->ngem && g_map.intent.mc_router_vid) {
+		if (g_map.intent.mc_olt_vid) {
+			s->nds = 0;
+			svc_vid(s->ds, &s->nds, (s32)g_map.intent.mc_router_vid, (s32)g_map.intent.mc_olt_vid,
+				g_map.intent.mc_router_pcp);
+		} else {
+			for (u8 i = 0; i < s->nds; i++) {
+				s->ds[i].router_vid = g_map.intent.mc_router_vid;
+				if (g_map.intent.mc_router_pcp >= 0)
+					s->ds[i].pcp = g_map.intent.mc_router_pcp;
+			}
+		}
+		s->rules |= 1u << 6;
+		g_map.mc_owner_placed = true;
+	}
+#endif
 	if (prof)
 		svc_vid(s->us, &s->nus, OMCID_PL_VID_ANY,
 			g->us_ctrl == 0 ? OMCID_PL_VID_ANY : g->us_ctrl <= 3 ? (s32)(g->us_tci & 0x0fffu) : OMCID_PL_VID_NULL,

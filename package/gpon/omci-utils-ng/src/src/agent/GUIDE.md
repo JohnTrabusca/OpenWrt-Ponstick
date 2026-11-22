@@ -9,8 +9,8 @@ exit 1655 exit codes and the reply envelope
 profile 6212 the module's identity to the OLT (the profile): base, stack, changes, row grammar, fields
 targets 3296 what get reads and try writes (TARGET grammar)
 safety 17048 the trial: what reverts it, verdicts, doors, attempt limit, privacy
-keys 9069 every option of the module's registry: effect of a change, owner, format
-keys.meaning 16566 what each option of the registry means (and its default)
+keys 9157 every option of the module's registry: effect of a change, owner, format
+keys.meaning 16835 what each option of the registry means (and its default)
 docs 9008 every status document: what it holds, source, writer, cadence (fields: doc.NAME)
 events 3058 omng agent events: every kind and its fields
 assist 16718 the Connection assistant's codes: stages, findings, evidence, fixes, results
@@ -21,7 +21,7 @@ monitor 5448 the read-only monitoring key (Home Assistant, Prometheus): switch, 
 files 1999 where things are on the module
 terms 2295 GPON / G.988 terms: O-states, PLOAM messages, OMCI actions and results, optic states
 me 3724 OMCI managed-entity class names (G.988) the recording decoder knows
-doc.NAME (bytes): doc.cred_change(695) doc.monitor(1256) doc.sfp_i2c(3463) doc.omci_ngd(936) doc.ngd_events(3242) doc.live(3577) doc.live_slow(3471) doc.live_inv(663) doc.qos_hw(1499) doc.vlan_hw(3593) doc.slot_inspect(782) doc.uboot_inspect(867) doc.mib(3143) doc.qos_prov(2196) doc.us_grant(1445) doc.mgmt_probe(1156) doc.flash_health(2423) doc.flash_test(1090) doc.flash_map(1745) doc.service_map(12342) doc.tv(5953) doc.slot_verify(1105) doc.omcid(11265) doc.omci_stats(1837) doc.olt_requests(3451) doc.olt_asked(2326) doc.library(1276) doc.unit_env(761) doc.unit_env_vars(422) doc.unit_env_reset(774) doc.unit_env_envtest(823) doc.unit_env_calgate(395) doc.stick_id(1778) doc.boot(702) doc.assist(2663) doc.agent(2910) doc.drops(3111) doc.defs(9555)
+doc.NAME (bytes): doc.cred_change(695) doc.monitor(1256) doc.sfp_i2c(3463) doc.omci_ngd(936) doc.ngd_events(3242) doc.live(3589) doc.live_slow(3483) doc.live_inv(663) doc.qos_hw(1499) doc.vlan_hw(3593) doc.slot_inspect(782) doc.uboot_inspect(867) doc.mib(3143) doc.qos_prov(2196) doc.us_grant(1445) doc.mgmt_probe(1156) doc.flash_health(2423) doc.flash_test(1090) doc.flash_map(1745) doc.service_map(12370) doc.tv(5953) doc.slot_verify(1105) doc.omcid(11265) doc.omci_stats(1837) doc.olt_requests(3451) doc.olt_asked(2326) doc.library(1276) doc.unit_env(761) doc.unit_env_vars(422) doc.unit_env_reset(774) doc.unit_env_envtest(823) doc.unit_env_calgate(395) doc.stick_id(1778) doc.boot(702) doc.assist(2663) doc.agent(2910) doc.drops(3111) doc.defs(9555)
 
 [start] the first calls and the last ones (workflow)
 L: n step cmd why
@@ -520,6 +520,7 @@ uci:gpon.onu.omci_log_to_console live omcid DL e:0|1
 uci:gpon.onu.failsafe_delay next_boot boot DL u:0-3600
 uci:gpon.onu.omci_record live omcid DL e:0|1|no|yes|off|on|false|true|disabled|enabled
 uci:gpon.onu.mgmt_vlan live config_onu DL mgmt also=config_onu creates the network interface mgmt (device @host, a DHCP client, firewall zone wan); clearing the option removes it
+uci:gpon.onu.mgmt_mac live omcid DL mac
 uci:sfp_eeprom.default.allow_host_boot_env live sfp_i2c DL e:0|1
 uci:sfp_eeprom.default.a0_vendor_name live sfp_i2c DL a0
 uci:sfp_eeprom.default.a0_vendor_oui live sfp_i2c DL a0
@@ -539,6 +540,7 @@ uci:gpon.onu.uvlan live omcid DL uvlan
 uci:gpon.onu.tvlan live omcid DL tvlan
 uci:gpon.onu.mc_vlan live omcid DL mcvlan
 uci:gpon.onu.mcast_vlan live omcid DL mcast
+uci:gpon.onu.igmp_version live omcid DL e:1|2|3
 uci:gpon.onu.vlandebug live config_onu L e:0|1
 uci:gpon.onu.disable_rx_los_status live config_onu L e:1
 uci:gpon.onu.ignore_rx_loss live config_onu L e:0|1
@@ -655,6 +657,7 @@ uci:gpon.onu.omci_log_to_console 1 = omcid's log also goes to the serial console
 uci:gpon.onu.failsafe_delay Seconds the boot waits before it starts omcid the first time (a recovery window)
 uci:gpon.onu.omci_record Keep the recent OMCI messages in memory (on by default); 0, no, off, false or disabled = off
 uci:gpon.onu.mgmt_vlan The management VLAN the module terminates itself (1-4094, an interface with a DHCP client); empty = none
+uci:gpon.onu.mgmt_mac MAC address for the module's management interface (pon_mgmt / TR-069, six hex pairs); empty = follows a cloned LCT MAC or derived from the module's base MAC
 uci:sfp_eeprom.default.allow_host_boot_env 1 = the router may change the module's boot settings through the EEPROM
 uci:sfp_eeprom.default.a0_vendor_name The SFP vendor name the router reads (EEPROM A0h, up to 16 printable characters, not starting with a space); empty = keep the module's
 uci:sfp_eeprom.default.a0_vendor_oui The vendor's IEEE company id the router reads (three hex bytes, e.g. 00:E0:4C); empty = keep the module's
@@ -673,7 +676,8 @@ uci:network.lct.ifname The older name of network.lct.device (a configuration fro
 uci:gpon.onu.uvlan The VLAN the router's untagged frames are sent on to the operator (0-4094), or u (they pass untagged): the service on that VLAN reaches the router untagged, the owner's choice; empty = as the OLT set up the router's port (the module never picks one)
 uci:gpon.onu.tvlan VLAN translation pairs router:operator, comma separated, e.g. 2:41,3:43,4:u,5:44@5 (VLAN 0-4094, operator side also u, @0-8 a priority; at most 16 pairs); a pair R:V is the owner's choice for the service on operator VLAN V: the router gets it on VLAN R (V:V = tagged as the operator sends it)
 uci:gpon.onu.mc_vlan How the router gets the TV (multicast): u = untagged, 0-4094 = on that VLAN (its channel requests go back to the OLT as it expects them); empty = as the OLT set it up
-uci:gpon.onu.mcast_vlan The VLAN the router gets the operator's multicast (TV) on: A = every multicast VLAN as VLAN A, A:M = the same, and the operator's multicast VLAN M admitted (multicast access list row 0, as 19.07's mvlansource) (router side first, as tvlan; VLAN 1-4094); empty = as the OLT set it up
+uci:gpon.onu.mcast_vlan The VLAN the router gets the operator's multicast (TV) on: A[@P] = every multicast VLAN as VLAN A (optional 802.1p priority P 0-7), A[@P]:M = the same, and the operator's multicast VLAN M admitted (router side first, as tvlan; VLAN 1-4094, e.g. 43@5:40); empty = as the OLT set it up
+uci:gpon.onu.igmp_version IGMP version for multicast (1, 2 or 3); empty = follow the OLT
 uci:gpon.onu.vlandebug 1 = config_onu and the monitor log the commands they run
 uci:gpon.onu.disable_rx_los_status 1 = the LAN link stays up whatever the fibre does (the shipped default); remove the option to report loss of signal to the router (never 0)
 uci:gpon.onu.ignore_rx_loss 1 = the driver ignores short PLOAM receive losses
@@ -763,8 +767,8 @@ monitor 34 age=yes /var/run/omci-ng/monitor.json | monitor | 1 s tick, written o
 sfp_i2c 143 age=yes /var/run/omci-ng/sfp_i2c.json | omci_ngd (its EEPROM module) | on host writes, saves, alarm changes; DDM at most every 5 s | the SFP EEPROM the router reads (SFF-8472 A0h/A2h): identity, DDM, thresholds, host reads/writes
 omci_ngd 24 age=yes /var/run/omci-ng/ngd.json | omci_ngd | at most every 5 s, on change; also ubus call omci_ngd status | the status daemon's own view: the omcid it follows, the OLT's identity, the OMCI recording, its link to omcid's events
 ngd_events 127 age=yes /var/run/omci-ng/events.json | omci_ngd | on a new ring entry at most every 5 s; counters within 60 s; also ubus call omci_ngd events | PLOAM / alarm / link / optic event rings of this boot (omng agent events reads them)
-live 179 age=yes /var/run/omci-ng/live_now.json | omci_ngd (live sampler) | every second while a LuCI page polls; with none, the last such sample stays (its age: get doc:live sample_age_s) and the minute history is omng agent live | live samples: m["GROUP.METRIC"][] = a series, newest last
-live_slow 149 age=yes omng agent live (ubus call omci_ngd live, watch false) | omci_ngd | one sample a minute, always; the newest 1440 (24 h) kept | the minute history of the live sampler (not a file): traffic, light, PON state, errors, alarms; omng agent live reads it
+live 180 age=yes /var/run/omci-ng/live_now.json | omci_ngd (live sampler) | every second while a LuCI page polls; with none, the last such sample stays (its age: get doc:live sample_age_s) and the minute history is omng agent live | live samples: m["GROUP.METRIC"][] = a series, newest last
+live_slow 150 age=yes omng agent live (ubus call omci_ngd live, watch false) | omci_ngd | one sample a minute, always; the newest 1440 (24 h) kept | the minute history of the live sampler (not a file): traffic, light, PON state, errors, alarms; omng agent live reads it
 live_inv 22 age=yes /var/run/omci-ng/live_inv.json | omci_ngd | at start, then when it changed | what the live sampler can read (inventory)
 qos_hw 91 age=yes omng qos_hw --json | omng qos_hw | on demand | queues, T-CONTs, GEM ports as programmed in the chip
 vlan_hw 113 age=yes omng vlan_hw --json | omng vlan_hw | on demand | what the packet engine does to VLAN tags
@@ -777,7 +781,7 @@ mgmt_probe 35 age=yes omng mgmt_probe --json | omng mgmt_probe | on demand | doe
 flash_health 78 age=yes omng flash_health --json | omng flash_health | on demand | the flash part, bit-rot, program/erase failures
 flash_test 54 age=yes /var/run/omci-ng/flash_test.json | omng flash_test | while a test runs | a flash test of a free slot
 flash_map 72 age=yes /var/run/omci-ng/flash_map.json | omng flash_map | while a job runs; omng flash_map show --json for the map | the flash layout and a running copy/backup job
-service_map 171 age=yes /var/run/omci-ng/service_map.json | omcid | every compile: 1 s after an OLT write burst, on a uvlan/tvlan/mgmt_vlan/mc_vlan change; a service's traffic (multicast, or placed nowhere): its state at once, its counts at most once a minute (read every 10 s); also ubus call omcid services | the OLT's services decoded: GEM ports, T-CONTs, VLAN steps, whether each reaches the router
+service_map 173 age=yes /var/run/omci-ng/service_map.json | omcid | every compile: 1 s after an OLT write burst, on a uvlan/tvlan/mgmt_vlan/mc_vlan change; a service's traffic (multicast, or placed nowhere): its state at once, its counts at most once a minute (read every 10 s); also ubus call omcid services | the OLT's services decoded: GEM ports, T-CONTs, VLAN steps, whether each reaches the router
 tv 143 age=yes /var/run/omci-ng/tv.json | omcid | on a compile or a join / leave (at most 1/s); counters every 60 s, every 10 s while read over ubus; none without multicast | the TV service: the OLT's set-up (source olt), the router's channels (router), the multicast core's counts (module), traffic (measured)
 slot_verify 57 age=yes /var/run/omci-ng/slot_verify.SLOT.json | omng slot_verify | on demand (read with file:, the name has a dot) | a slot's image verified against its checksums
 omcid 230 age=yes /var/run/omci-ng/omcid.json | omcid | at each start and after every MIB template load (start, OLT MIB reset) | omcid's configuration, MIB template and edits, identity presented, OLT identity, MIB state, re-registrations
@@ -1476,7 +1480,7 @@ m["pon.<los|lol>"][] i?
 m["optic.rx_nw"][] i? m=receive power; dBm = 10*log10(nW/1e6)
 m["optic.<tx_nw|tx_on|bias_ua|mod_ua>"][] i?
 m["optic.laser_c100"][] i? u=0.01C
-m["soc.die_c100"][] i? u=0.01C
+m["soc.<die_c100|die1_c100>"][] i? u=0.01C
 m["optic.vcc_mv"][] i?
 m["uni.<link|duplex|rx_kbps|tx_kbps|rx_pps|tx_pps>"][] i?
 m["irq.<gtc_ds_hz|gtc_us_hz|fsqm_hz|tmu_hz|link_hz|config_hz|pma_rx_hz|pma_tx_hz|timer_hz>"][] i?
@@ -1542,7 +1546,7 @@ m["live.sample_us"][] i?
 m["pon.los"][] i?
 m["optic.<rx_nw|tx_nw|bias_ua>"][] i?
 m["optic.laser_c100"][] i? u=0.01C
-m["soc.die_c100"][] i? u=0.01C
+m["soc.<die_c100|die1_c100>"][] i? u=0.01C
 m["optic.vcc_mv"][] i?
 m["uni.<link|rx_kbps|tx_kbps|rx_pps|tx_pps>"][] i?
 m["gtc.<hec_corr_ps|hec_uncorr_ps|bip_ps|fec_corr_ps|fec_uncorr_ps|drop_ps>"][] i? u=0.001/s
@@ -2250,9 +2254,9 @@ local.tvlan[].reason s? v=local.untag.reason's, pair_replaced m=why as a code
 local.tvlan[].carried s? v=yes|no|unknown m=a service of the OLT passes the operator-side VLAN of the pair (null while not in force)
 local.mcast o?
 local.mcast.router_vid i
-local.mcast.olt_vid i?
+local.mcast.<router_pcp|olt_vid> i?
 local.mcast.placed b
-local.mgmt_vid i?
+local.<igmp_version|mgmt_vid> i?
 local.mgmt_delivered b?
 local.mgmt_placed b? m=the management VLAN's port on the module is in force (null: no management VLAN set)
 local.mgmt_why s? m=where the management VLAN stands, in plain words

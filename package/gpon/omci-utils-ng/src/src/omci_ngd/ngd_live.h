@@ -38,11 +38,11 @@
 #define NGD_LIVE_WANT_MS 10000u        /* FAST stops this long after the last heartbeat */
 #define NGD_LIVE_FAST_CAP 300u         /* 5 min at 1 s */
 #define NGD_LIVE_SLOW_CAP 1440u        /* 24 h at 60 s */
-#define NGD_LIVE_MAX 168u              /* metric rows at most (166 since TASKS #672 F8's gem.8-15; the sandbox build adds a test row) */
-#define NGD_LIVE_SLOW_COLS 61u         /* rows kept in the SLOW (24 h) ring at most: the registry's NGD_LIVE_F_SLOW rows (54 since
+#define NGD_LIVE_MAX 172u              /* metric rows at most (167 since PRX300 soc.die1_c100; the sandbox build adds a test row) */
+#define NGD_LIVE_SLOW_COLS 62u         /* rows kept in the SLOW (24 h) ring at most: the registry's NGD_LIVE_F_SLOW rows (54 since
                                           phase 5: + the 16 per-GEM rates, orchestrator 2026-09-30; 56 since W638: + uni.speed_mbps,
                                           pon.us_grant_kbps; 59 since W659: + fsqm.peak_used, alarm.any, alarm.sets; 61 since #535:
-                                          + cpu.util0_pm, cpu.util1_pm). ⚠ ngd_live_init
+                                          + cpu.util0_pm, cpu.util1_pm; 62: + soc.die1_c100). ⚠ ngd_live_init
                                           drops K rows past this silently: ngd_live_test asserts the count */
 #define NGD_LIVE_MID_EVERY 5u          /* MID rows are read every 5th FAST sample (5 s; DESIGN §15 counter widths) */
 #define NGD_LIVE_NULL ((s32)0x80000000)
@@ -69,8 +69,9 @@ enum ngd_live_src {
 	NGD_LS_IRQ,         /* /proc/interrupts: the line whose LAST token is row.key; its count (32-bit) */
 	NGD_LS_BOSA_RX,     /* FIO_BOSA_RX_STATUS_GET 0x4020cf0c (32 B): row.op NGD_OP_LOS / _LOL / _RX_NW */
 	NGD_LS_BOSA_TX,     /* FIO_BOSA_TX_STATUS_GET 0x4018cf0d (24 B): row.op NGD_OP_TX_ON / _BIAS / _MOD / _TX_NW */
-	NGD_LS_LASER_T,     /* FIO_MM_LASER_TEMPERATURE_GET 0x4002cb03 (2 B, Kelvin): °C x 100 */
-	NGD_LS_DIE_T,       /* FIO_MM_DIE_TEMPERATURE_GET 0x4002cb02 (2 B, Kelvin): °C x 100 */
+	NGD_LS_LASER_T,     /* FIO_MM_LASER_TEMPERATURE_GET 0x4002cb03 (2 B, Kelvin): °C x 100 (or SFF-8472 DDM on PRX300) */
+	NGD_LS_DIE_T,       /* FIO_MM_DIE_TEMPERATURE_GET 0x4002cb02 / thermal_zone0: °C x 100 */
+	NGD_LS_DIE1_T,      /* /sys/class/thermal/thermal_zone1/temp (PRX300 second CPU sensor; null when absent) */
 	NGD_LS_VCC,         /* FIO_MM_DDMI_ELECTRICAL_VOLTAGE_GET 0x4004cb0a (4 B): mV */
 	NGD_LS_PSM,         /* FIO_PSM_FSM_STATE_GET 0x40080802 (8 B): state_curr */
 	NGD_LS_PE,          /* /proc/driver/onu/pe_live (DEVIATIONS B35): row.op NGD_OP_PE_* */
@@ -158,7 +159,7 @@ struct ngd_live_row {
 /* the registry (ngd_live.c): 12 phase-1 rows, then the phase-1b rows of DESIGN §16 / §16b (+ pe.view_us; pe.4 / pe.5 since
  * W629, TASKS #540), then the 16 per-GEM rows of DESIGN §17.2 (phase 5) and TASKS #672 F8's 16 (gem.8-15), then W638's 14 (the measurable "gaps"), then W659's 47
  * (TASKS #546: 6 TSE, 5 FSQM pool peak, 36 GTC alarm), then #535's 2 per-CPU rows (placed after cpu.util_pm) */
-#define NGD_LIVE_N 166u
+#define NGD_LIVE_N 167u
 #define NGD_LIVE_IRQ_SRCS 5u           /* the GPON ISR threads W638 reports: gtc_ds gtc_us tmu link config */
 extern const struct ngd_live_row ngd_live_rows[];
 /* every CLI command the sampler can send (the registry's and the inventory's), for the never-list gate (ngd_live_test) */

@@ -905,6 +905,7 @@ struct vlan_info1 {
 	 */
 	GSW_ExtendedVlanFilterTpid_t tpid; /* TPID like 0x8100, 0x8800 */
 	u16 vid; /*VLAN ID*/
+	u8 pcp; /* 802.1p priority for egress treatment */
 	/*note: user priority/CFI both don't care */
 	/* DSCP to Priority value mapping is possible */
 };

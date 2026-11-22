@@ -2417,9 +2417,9 @@ msgstr ""
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:521
 msgid ""
 "Changes the VLAN of the operator's multicast (TV) on its way to the router, as the 19.07 firmware's \"Multicast VLAN Translation\" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\n"
-"A single VLAN, e.g. 45: all multicast reaches the router on VLAN 45.\n"
-"A pair router:operator, e.g. 45:4000: the same, and the module also admits the operator's multicast on VLAN 4000 (row 0 of its multicast access list), as the 19.07 firmware's mvlan with mvlansource did.\n"
-"VLAN 1-4094. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT's multicast VLAN."
+"A single VLAN, e.g. 43 or 43@5: all multicast reaches the router on VLAN 43 (with optional 802.1p priority 0-7).\n"
+"A pair router[@0-7]:operator, e.g. 43@5:40 or 43@7:40: the same, and the module also admits the operator's multicast on VLAN 40 (row 0 of its multicast access list), as the 19.07 firmware's mvlan with mvlansource did.\n"
+"VLAN 1-4094, priority 0-7. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT's multicast VLAN."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/flash_map.js:397
@@ -3301,7 +3301,7 @@ msgid "Enter a VLAN ID from 0 to 4094, or \"u\"."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:731
-msgid "Enter a VLAN ID from 1 to 4094, or router:operator such as 45:4000."
+msgid "Enter a VLAN ID from 1 to 4094 (optionally @0-7 priority), or router[@0-7]:operator such as 43@5:40."
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/gpon.js:721
@@ -10414,7 +10414,7 @@ msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:518
 msgid ""
-"The VLAN the router receives the operator's multicast (TV) on, e.g. 45 or 45:4000"
+"The VLAN the router receives the operator's multicast (TV) on, e.g. 43@5:40 or 45:4000"
 msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:615
@@ -17463,4 +17463,31 @@ msgstr ""
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/status/include/15_gpon.js:121
 msgid "▼ marks the module's own levels, ▲ the router's."
+msgstr ""
+
+msgid "CPU0 temperature"
+msgstr ""
+
+msgid "CPU1 temperature"
+msgstr ""
+
+msgid "Temperature of the second SoC thermal zone (PRX300 CPU1)."
+msgstr ""
+
+msgid "laser / CPU0 / CPU1"
+msgstr ""
+
+msgid "IGMP version"
+msgstr ""
+
+msgid "Override the IGMP version used for multicast (IPTV). Leave automatic to follow the OLT."
+msgstr ""
+
+msgid "Automatic (OLT)"
+msgstr ""
+
+msgid "Sets the IGMP protocol version enforced for multicast channel joins (ME 309 / MCC and PRX300 multicast bridges). Leave on Automatic to follow the OLT's multicast profile."
+msgstr ""
+
+msgid "Temperature of the first SoC thermal zone (PRX300 CPU0)."
 msgstr ""

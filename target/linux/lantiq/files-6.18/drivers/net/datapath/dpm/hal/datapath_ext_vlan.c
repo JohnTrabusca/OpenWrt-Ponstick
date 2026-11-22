@@ -387,7 +387,8 @@ static int bp_add_vlan1(struct core_ops *ops, struct vlan1 *vlan,
 		vcfg->sTreatment.bAddOuterVlan = LTQ_TRUE;
 		vcfg->sTreatment.sOuterVlan.ePriorityMode =
 			GSW_EXTENDEDVLAN_TREATMENT_PRIORITY_VAL;
-		vcfg->sTreatment.sOuterVlan.ePriorityVal = 0;
+		vcfg->sTreatment.sOuterVlan.ePriorityVal =
+			vlan->outer_vlan.pcp & 7;
 		vcfg->sTreatment.sOuterVlan.eVidMode =
 			GSW_EXTENDEDVLAN_TREATMENT_VID_VAL;
 		vcfg->sTreatment.sOuterVlan.eVidVal = vlan->outer_vlan.vid;
@@ -468,7 +469,8 @@ static int bp_add_vlan2(struct core_ops *ops, struct vlan2 *vlan,
 		vcfg->sTreatment.bAddOuterVlan = LTQ_TRUE;
 		vcfg->sTreatment.sOuterVlan.ePriorityMode =
 			GSW_EXTENDEDVLAN_TREATMENT_PRIORITY_VAL;
-		vcfg->sTreatment.sOuterVlan.ePriorityVal = 0;
+		vcfg->sTreatment.sOuterVlan.ePriorityVal =
+			vlan->outer_vlan.pcp & 7;
 		vcfg->sTreatment.sOuterVlan.eVidMode =
 			GSW_EXTENDEDVLAN_TREATMENT_VID_VAL;
 		vcfg->sTreatment.sOuterVlan.eVidVal = vlan->outer_vlan.vid;
@@ -480,7 +482,8 @@ static int bp_add_vlan2(struct core_ops *ops, struct vlan2 *vlan,
 		vcfg->sTreatment.bAddInnerVlan = LTQ_TRUE;
 		vcfg->sTreatment.sInnerVlan.ePriorityMode =
 			GSW_EXTENDEDVLAN_TREATMENT_PRIORITY_VAL;
-		vcfg->sTreatment.sInnerVlan.ePriorityVal = 0;
+		vcfg->sTreatment.sInnerVlan.ePriorityVal =
+			vlan->inner_vlan.pcp & 7;
 		vcfg->sTreatment.sInnerVlan.eVidMode =
 			GSW_EXTENDEDVLAN_TREATMENT_VID_VAL;
 		vcfg->sTreatment.sInnerVlan.eVidVal = vlan->inner_vlan.vid;
