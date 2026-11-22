@@ -992,14 +992,18 @@ return view.extend({
 			self.prxDraft.set.baudrate = ev.target.value;
 			self.change();
 		} }, brOpts.map(function(b) { return E('option', { 'value': b, 'selected': b === curBr ? 'selected' : null }, [ b ]); }));
-		const curCe = (this.nenv.console_en === '0') ? '0' : '1';
+		const nUs = this.nenv.uart_select;
+		const nUp = this.nenv.uart_select_preboot;
+		const curCe = (nUs === 'off' || nUs === 'tod') ? '0'
+			: (nUs != null && nUs !== '') ? '1'
+			: (nUp === 'off' || nUp === 'tod') ? '0' : '1';
 		const ce = E('select', { 'class': 'cbi-input-select', 'aria-label': 'console_en', 'disabled': ed ? null : 'disabled', 'change': function(ev) {
 			self.prxDraft.set.console_en = ev.target.value;
 			self.change();
 		} }, [ [ '1', _('1 (enabled)') ], [ '0', _('0 (disabled)') ] ].map(function(o) {
 			return E('option', { 'value': o[0], 'selected': o[0] === curCe ? 'selected' : null }, [ o[1] ]);
 		}));
-		const curUs = (this.nenv.uart_select === 'off' || this.nenv.uart_select === 'tod') ? this.nenv.uart_select : '';
+		const curUs = (nUs === 'off' || nUs === 'tod') ? nUs : '';
 		const us = E('select', { 'class': 'cbi-input-select', 'aria-label': 'uart_select', 'disabled': ed ? null : 'disabled', 'change': function(ev) {
 			const v = ev.target.value;
 			self.prxDraft['delete'] = self.prxDraft['delete'].filter(function(k) { return k !== 'uart_select'; });
@@ -1021,8 +1025,8 @@ return view.extend({
 		return E('div', { 'class': 'gub-rows' }, [
 			this.optRow(_('Autoboot delay (seconds)'), _('How long U-Boot waits for a key on the serial console before it starts the firmware. 0 leaves no way to stop it.'), 'caution', bd),
 			this.optRow(_('Serial speed (baud)'), _('U-Boot\'s serial console speed at boot.'), 'caution', br),
-			this.optRow(_('Linux TTL console (console_en)'), _('Controls Linux runtime TTL UART GPIOs (GPIO 30 TX / GPIO 28 RX) and syncs with GPON › ONU Configuration. Applied immediately when saved.'), 'caution', ce),
-			this.optRow(_('U-Boot UART mux (uart_select)'), _('Controls U-Boot\'s uart_set_cmd during boot (flash_flash). Default keeps U-Boot serial recovery enabled; "off" disables UART via CHIPTOP IFMUX_CFG (0xB6180121=0xf8); "tod" routes pins to ToD. Applies at next boot.'), 'caution', us)
+			this.optRow(_('Linux TTL console (console_en)'), _('Controls Linux runtime TTL UART GPIOs (GPIO 30 TX / GPIO 28 RX) and syncs with uart_select and GPON › ONU Configuration. Applied immediately when saved.'), 'caution', ce),
+			this.optRow(_('U-Boot UART mux (uart_select)'), _('Controls U-Boot\'s uart_set_cmd during boot (flash_flash) and serves as the authoritative TTL UART state at Linux startup. Default keeps UART enabled; "off" disables UART via CHIPTOP IFMUX_CFG (0xB6180121=0xf8) and syncs GPIOs low.'), 'caution', us)
 		]);
 	},
 

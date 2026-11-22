@@ -2755,7 +2755,7 @@ function lineStages(d) {
 	else if (!b.total) { st3 = 'wait'; cap3 = _('nothing yet'); }
 	else if (b.err && !b.held) { st3 = 'err'; cap3 = _('not reaching the router'); }
 	else if (b.err) { st3 = 'warn'; cap3 = _('partly delivered'); }
-	else if (b.unknown) { st3 = 'wait'; cap3 = _('not confirmed yet'); }
+	else if (b.unknown && !b.held) { st3 = 'wait'; cap3 = _('not confirmed yet'); }
 	else { st3 = b.held ? 'ok' : 'info'; cap3 = b.text; }
 	const s3 = { id: 'vlan', label: _('Delivery'), state: st3, caption: cap3,
 		lanes: (b && pe && st1 === 'ok') ? b.lanes : [] };
@@ -2821,6 +2821,7 @@ function injectRouteStyle() {
 			'.gpa-rt-lane.lt-2 { --lc:var(--pp-lane-2) } .gpa-rt-lane.lk-tv { --lc:var(--pp-lane-tv) }',
 		'.gpa-rt-lane.gpa-rt-cut { width:45%; background:transparent; background:repeating-linear-gradient(90deg, var(--lc) 0 7px, transparent 7px 11px) }',
 		'.gpa-rt-lane.gpa-rt-cut::after { content:""; position:absolute; right:-3px; top:-4px; width:4px; height:12px; border-radius:1px; background:var(--lc) }',
+		'.gpa-rt-lane.gpa-rt-unk { opacity:.45 }',
 		'.gpa-rt-more { position:absolute; right:0; top:2px; font-size:11px; font-weight:700; color:var(--pp-muted-fg) }',
 		/* the words under the track */
 		/* (the words take the stage's whole width and wrap at their spaces: centred shrink-to-fit items broke words mid-way at 390 px) */
@@ -2916,7 +2917,7 @@ function route(o) {
 		const more = (S[2].lanes || []).length - lanes.length;
 		const fig3 = lanes.length ? [ E('span', { 'class': 'gpa-rt-lanes' + (h[1] ? ' gpa-rt-sw' : ''), 'style': '--gpa-d:.8s' },
 			lanes.map(function(l) {
-				return E('span', { 'class': 'gpa-rt-lane ' + (l.kind === 'tv' ? 'lk-tv' : 'lt-' + (l.tone || 0)) + (l.cut ? ' gpa-rt-cut' : '') });
+				return E('span', { 'class': 'gpa-rt-lane ' + (l.kind === 'tv' ? 'lk-tv' : 'lt-' + (l.tone || 0)) + (l.cut ? ' gpa-rt-cut' : '') + (l.status == null && !l.cut ? ' gpa-rt-unk' : '') });
 			})), more > 0 ? E('span', { 'class': 'gpa-rt-more', 'aria-hidden': 'true' }, [ '+' + more ]) : '' ]
 			: [ line(false, 'gpa-rt-cable', 4) ];
 		const s3 = stage(S[2], 2, fig3);

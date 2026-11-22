@@ -1541,9 +1541,15 @@ return view.extend({
 		const by = {};
 		this.stages().forEach(function(st) { by[st.id] = st.state; });
 		const olt = this.ctx().olt;
+		const pm = String(this.ponMode || '').toLowerCase();
+		const onuSub = (pm === 'xgspon') ? _('XGS-PON module')
+			: (pm === 'xgpon') ? _('XG-PON module')
+			: (pm === 'ngpon2') ? _('NG-PON2 module')
+			: _('GPON module');
 		const spec = gsvg.serviceLanes(m, {
 			olt: { title: olt || _('The operator'), subtitle: olt ? _('the operator') : _('operator equipment'),
 				status: by.registered === 'ok' ? 'ok' : (by.registered === 'err' ? 'err' : null) },
+			onu: { subtitle: onuSub },
 			fibre: { label: _('fibre'), style: 'fibre', status: by.light === 'err' ? 'err' : (by.light === 'warn' ? 'warn' : null) }
 		});
 		/* the TV lane opens the TV section (W1150) — only where the OLT set up multicast */

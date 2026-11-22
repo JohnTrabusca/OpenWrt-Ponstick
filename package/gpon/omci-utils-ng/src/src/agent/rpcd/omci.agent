@@ -41,7 +41,7 @@
 // its size and what to ask instead — never an empty success.
 'use strict';
 
-import { mkdtemp, open, unlink, rmdir, readfile, chmod } from 'fs';
+import { mkdtemp, open, unlink, rmdir, readfile, chmod, stat } from 'fs';
 import { cursor } from 'uci';
 import * as uloop from 'uloop';
 
@@ -164,7 +164,10 @@ function method(verb) {
 // (and its token is readable); the root password is never asked for. It names the API only and states no rule (TASKS #678: a
 // rule the owner cannot read is jargon to them; the API's own refusals ask the owner, with a plain why, when it matters —
 // agent_ref_check.py clause P)
-const PROMPT_HEAD = 'You are helping me with my GPON SFP module (MA5671A, Peter-Pon firmware) at %s.\n';
+const is_prx300 = (stat('/dev/onu0') == null && (stat('/dev/sfp_eeprom0') != null || stat('/sys/class/net/pon0') != null));
+const PROMPT_HEAD = is_prx300
+	? 'You are helping me with my XGS-PON SFP+ module (MaxLinear PRX126, Peter-Pon firmware) at %s.\n'
+	: 'You are helping me with my GPON SFP module (MA5671A, Peter-Pon firmware) at %s.\n';
 const PROMPT_LOGIN = 'Connect: JSON-RPC at http://%s/ubus, object "omci.agent", login user "%s" password "%s" (it reaches only this API and ends when I switch access off); or ssh root@%s if I give you ssh.\n';
 const PROMPT_NOLOGIN = 'Connect: ssh root@%s, or JSON-RPC at http://%s/ubus, object "omci.agent" (its own login is shown here once agent access is on).\n';
 const PROMPT_TAIL = 'Run `omng agent help`: it prints an index; fetch only the topics the task needs with `omng agent help TOPIC[,TOPIC]`.\n' +
@@ -205,7 +208,7 @@ function page(req, a) {
 	let addr = (type(a.address) == 'string' && match(a.address, /^[A-Za-z0-9.:\[\]-]{1,64}$/)) ? a.address : null;
 	if (!addr) {
 		const c = cursor();
-		addr = c.get('network', 'lct', 'ipaddr') ?? '192.168.1.10';
+		addr = c.get('network', 'lct', 'ipaddr') ?? c.get('network', 'lan', 'ipaddr') ?? '192.168.1.10';
 		if (type(addr) == 'array') addr = addr[0];
 		addr = split('' + addr, '/')[0];
 	}

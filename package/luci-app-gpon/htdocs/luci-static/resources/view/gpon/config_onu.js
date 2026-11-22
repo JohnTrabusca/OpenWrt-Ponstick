@@ -355,7 +355,10 @@ return view.extend({
 		};
 
 		/* r659 nosy pass: Simple mode has no Automatic Maintenance tab, so its description does not point there */
-		m = new form.Map('gpon', _('GPON ONU Configuration'), gpon.isExpert()
+		const liveStatus = data[12] || {};
+		const pmRaw = liveStatus.pon_mode ? String(liveStatus.pon_mode).toLowerCase() : '';
+		const ponTag = (pmRaw === 'xgspon') ? 'XGS-PON' : (pmRaw === 'xgpon') ? 'XG-PON' : (pmRaw === 'ngpon2') ? 'NG-PON2' : null;
+		m = new form.Map('gpon', ponTag ? _('%s ONU Configuration').format(ponTag) : _('GPON ONU Configuration'), gpon.isExpert()
 			? _('Identity, VLAN and interoperability settings for the OLT. "Save & Apply" does not reboot the module; only "Reboot Once" (Automatic Maintenance tab) does. Each setting\'s description says when a change takes effect: at once, when Save & Apply makes the ONU register with the OLT again (a note above the form says so before saving), or only after a manual reboot.')
 			: _('What the operator needs to let this module connect. "Save & Apply" does not reboot the module. Each setting says when a change takes effect.'));
 		m.chain('sfp_eeprom');   /* allow_host_boot_env (Advanced tab) is sfp_eeprom.default, not gpon.onu */
@@ -435,7 +438,6 @@ return view.extend({
 		}
 
 		/* ---------------------------------------------------------------- authentication */
-		const liveStatus = data[12] || {};
 		const mibTplData = data[13] || {};
 		const isPrx300 = (liveStatus.platform === 'prx300');
 
@@ -1118,14 +1120,14 @@ return view.extend({
 			? _('Checked (default): masks the RX_LOS bit (A2h byte 110 bit 1) presented in the SFP+ EEPROM to the host, so the host router keeps the SFP+ link up even without fibre.\nUnchecked: RX_LOS in A2h follows the real optical receiver state.\nApplied immediately on Save & Apply.')
 			: _('Checked (default): the module never reports RX_LOS (loss of optical signal) to the host, so the LAN link stays up and this web page stays reachable even without fibre.\nUnchecked: stock 7.5.1 behaviour — RX_LOS follows the fibre, and many hosts (e.g. some switches) drop the port while the fibre is down.\nApplied immediately on Save & Apply.'));
 
-		/* Q5: Falcon writes env asc0 (next boot) and drives console pads low; PRX126 writes env console_en and sets GPIO 28/30 immediately. */
+		/* Q5: Falcon writes env asc0 (next boot) and drives console pads low; PRX126 syncs from env uart_select at boot and writes env uart_select / console_en + GPIO 28/30 immediately. */
 		o = s.taboption('advanced', form.Flag, 'asc',
 			isPrx300 ? _('Serial Console (TTL UART)') : _('Serial Console (ASC0)'),
 			isPrx300
-				? _('Warning: enabling TTL UART TX drives SFP pin 2 and can trigger TX_FAULT on some hosts. Applied immediately and saved to U-Boot (console_en).')
+				? _('Warning: enabling TTL UART TX drives SFP pin 2 and can trigger TX_FAULT on some hosts. Syncs with U-Boot environment (uart_select / console_en) at boot and on Save & Apply.')
 				: _('Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot.'));
 		T(o, isPrx300
-			? _('The 3.3 V TTL serial console on the SFP+ edge pins (PRX126 GPIO 30 for UART TX / TX_FAULT mux, GPIO 28 for UART RX).\nStored in U-Boot environment (console_en) and applied immediately on Save & Apply via GPIO without rebooting.\nOff pulls UART TX low so hosts monitoring SFP pin 2 do not see TX_FAULT.\nU-Boot\'s own pre-Linux UART mux (uart_select) is configured separately on GPON › Boot loader.')
+			? _('The 3.3 V TTL serial console on the SFP+ edge pins (PRX126 GPIO 30 for UART TX / TX_FAULT mux, GPIO 28 for UART RX).\nSynchronized from U-Boot environment (uart_select) at boot, and applied immediately via GPIO while syncing uart_select and console_en in U-Boot on Save & Apply.\nOff sets uart_select=off and pulls UART TX low so hosts monitoring SFP pin 2 do not see TX_FAULT.')
 			: _('The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07.'));
 
 		if (!isPrx300) {

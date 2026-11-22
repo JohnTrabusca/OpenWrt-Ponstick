@@ -1497,7 +1497,16 @@ static bool stk_driver(u32 *v)
 {
 	static char b[8192];
 	int fd = open(P_ONU_STATUS, O_RDONLY | O_CLOEXEC, 0);
-	if (fd < 0) return false;
+	if (fd < 0) {
+		char rxbuf[32];
+		u64 val = 0;
+		long rn = io_read_file("/sys/class/net/gem-omci/statistics/rx_packets", rxbuf, sizeof rxbuf);
+		if (rn > 0 && parse_u64_full(rxbuf, 10, &val) == 0) {
+			if (v) *v = (u32)val;
+			return true;
+		}
+		return false;
+	}
 	long n = 0, r;
 	while (n < (long)sizeof b - 1 && ((r = read(fd, b + n, sizeof b - 1 - (size_t)n)) > 0 || (r < 0 && errno == EINTR)))
 		if (r > 0) n += r;

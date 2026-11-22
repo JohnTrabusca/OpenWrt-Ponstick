@@ -895,48 +895,94 @@ static int prx_apply_console_gpio(bool enable)
 	return 0;
 }
 
-static int prx_env_console_en(bool *is_set, bool *enabled)
+struct prx_uart_env {
+	char us[64], up[64], ce[64];
+	bool us_set, up_set, ce_set;
+	bool enabled;
+};
+
+static int prx_env_read_var(const char *name, char *buf, size_t cap, bool *is_set)
 {
-	char out[64];
-	const char *const argv[] = { "/usr/sbin/fw_printenv", "-n", "console_en", NULL };
-	int rc = co_run_capture_err(argv, out, sizeof out, 5000, PROC_NULL);
+	const char *const argv[] = { "/usr/sbin/fw_printenv", "-n", name, NULL };
+	int rc = co_run_capture_err(argv, buf, cap, 5000, PROC_NULL);
 	if (rc == 0) {
-		size_t len = strlen(out);
-		while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r' || out[len - 1] == ' '))
-			out[--len] = 0;
+		size_t len = strlen(buf);
+		while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r' || buf[len - 1] == ' '))
+			buf[--len] = 0;
 		*is_set = true;
-		*enabled = !str_eq(out, "0");
 		return 0;
 	}
+	buf[0] = 0;
 	if (rc > 0 && access("/etc/fw_env.config", R_OK) == 0) {
 		*is_set = false;
-		*enabled = true; /* stock XM_P00_0.09.01 defaults unset console_en to enabled */
 		return 0;
 	}
 	return -1;
 }
 
+static int prx_env_uart_state(struct prx_uart_env *st)
+{
+	memset(st, 0, sizeof *st);
+	if (prx_env_read_var("uart_select", st->us, sizeof st->us, &st->us_set) != 0 ||
+	    prx_env_read_var("uart_select_preboot", st->up, sizeof st->up, &st->up_set) != 0 ||
+	    prx_env_read_var("console_en", st->ce, sizeof st->ce, &st->ce_set) != 0)
+		return -1;
+
+	/* Authoritative state matches U-Boot execution (preboot -> flash_flash). */
+	if (st->us_set && (str_eq(st->us, "off") || str_eq(st->us, "tod")))
+		st->enabled = false;
+	else if (st->us_set && st->us[0])
+		st->enabled = true;
+	else if (st->up_set && (str_eq(st->up, "off") || str_eq(st->up, "tod")))
+		st->enabled = false;
+	else
+		st->enabled = true;
+	return 0;
+}
+
+static int prx_env_run_script(const char *script, size_t len)
+{
+	char tpath[64];
+	snprintf(tpath, sizeof tpath, "/tmp/prx_console.%ld", (long)getpid());
+	(void)unlink(tpath);
+	int fd = open(tpath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return -1;
+	long wn = io_write_all(fd, script, len);
+	int cls = close(fd);
+	if (wn != (long)len || cls != 0) {
+		(void)unlink(tpath);
+		return -1;
+	}
+	const char *const argv[] = { "/usr/sbin/fw_setenv", "-s", tpath, NULL };
+	int rc = co_run(argv, 10000);
+	(void)unlink(tpath);
+	return rc == 0 ? 0 : -1;
+}
+
 static int prx_console_init(void)
 {
-	bool is_set = false, en = true;
-	if (prx_env_console_en(&is_set, &en) != 0) {
-		co_log("PRX126 TTL console: unable to read U-Boot console_en.");
+	struct prx_uart_env st;
+	if (prx_env_uart_state(&st) != 0) {
+		co_log("PRX126 TTL console: unable to read U-Boot uart_select/console_en.");
 		return 1;
 	}
-	int grc = prx_apply_console_gpio(en);
+	int grc = prx_apply_console_gpio(st.enabled);
 	char asc[CO_V];
 	co_uci_get("gpon.onu.asc", asc, sizeof asc);
-	if (en && !str_eq(asc, "1")) {
+	if (st.enabled && !str_eq(asc, "1")) {
 		co_log("PRX126 TTL console enabled, syncing system config ...");
 		co_uci_set("gpon.onu.asc", "1");
 		co_uci_commit("gpon.onu.asc");
-	} else if (!en && str_eq(asc, "1")) {
+	} else if (!st.enabled && str_eq(asc, "1")) {
 		co_log("PRX126 TTL console disabled, syncing system config ...");
 		co_uci_delete("gpon.onu.asc");
 		co_uci_commit("gpon.onu.asc");
 	}
-	co_log("PRX126 TTL console %s (console_en=%s%s).",
-	       en ? "enabled" : "disabled", is_set ? (en ? "1" : "0") : "unset->1",
+	co_log("PRX126 TTL console %s (uart_select=%s, console_en=%s%s).",
+	       st.enabled ? "enabled" : "disabled",
+	       st.us_set ? (st.us[0] ? st.us : "empty") : "unset",
+	       st.ce_set ? (st.ce[0] ? st.ce : "empty") : "unset",
 	       grc == 0 ? "" : ", gpio error");
 	return grc == 0 ? 0 : 1;
 }
@@ -950,22 +996,45 @@ static int prx_console_apply(void)
 	char asc[CO_V];
 	co_uci_get("gpon.onu.asc", asc, sizeof asc);
 	bool want = str_eq(asc, "1");
-	bool is_set = false, cur_en = true;
-	int env_rc = prx_env_console_en(&is_set, &cur_en);
-	if (env_rc == 0 && (!is_set || cur_en != want)) {
-		const char *const argv[] = { "/usr/sbin/fw_setenv", "console_en", want ? "1" : "0", NULL };
-		if (co_run(argv, 5000) != 0) {
-			co_log("PRX126 TTL console: fw_setenv console_en=%s failed.", want ? "1" : "0");
+	struct prx_uart_env st;
+	int env_rc = prx_env_uart_state(&st);
+	if (env_rc == 0) {
+		char script[256];
+		size_t pos = 0;
+		const char *want_us = st.us_set ? (st.us[0] ? st.us : "empty") : "unset";
+		const char *want_ce = want ? "1" : "0";
+		if (want) {
+			if (st.us_set && (str_eq(st.us, "off") || str_eq(st.us, "tod"))) {
+				pos += (size_t)snprintf(script + pos, sizeof script - pos, "uart_select\n");
+				want_us = "unset";
+			}
+			if (st.up_set && (str_eq(st.up, "off") || str_eq(st.up, "tod")))
+				pos += (size_t)snprintf(script + pos, sizeof script - pos, "uart_select_preboot\n");
+			if (!st.ce_set || !str_eq(st.ce, "1"))
+				pos += (size_t)snprintf(script + pos, sizeof script - pos, "console_en 1\n");
+		} else {
+			if (!st.us_set || (!str_eq(st.us, "off") && !str_eq(st.us, "tod"))) {
+				pos += (size_t)snprintf(script + pos, sizeof script - pos, "uart_select off\n");
+				want_us = "off";
+			}
+			if (!st.ce_set || !str_eq(st.ce, "0"))
+				pos += (size_t)snprintf(script + pos, sizeof script - pos, "console_en 0\n");
+		}
+		if (pos > 0 && pos < sizeof script && prx_env_run_script(script, pos) != 0) {
+			co_log("PRX126 TTL console: fw_setenv sync failed.");
 			return 1;
 		}
-	} else if (env_rc != 0) {
-		co_log("PRX126 TTL console: could not read U-Boot console_en; applying GPIO state only.");
+		if (prx_apply_console_gpio(want) != 0)
+			return 1;
+		co_log("PRX126 TTL console %s (uart_select=%s, console_en=%s, applied immediately).",
+		       want ? "enabled" : "disabled", want_us, want_ce);
+		return 0;
 	}
+	co_log("PRX126 TTL console: could not read U-Boot env; applying GPIO state only.");
 	if (prx_apply_console_gpio(want) != 0)
 		return 1;
-	co_log("PRX126 TTL console %s (console_en=%s, applied immediately).",
-	       want ? "enabled" : "disabled", want ? "1" : "0");
-	return env_rc == 0 ? 0 : 1;
+	co_log("PRX126 TTL console %s (gpio only, applied immediately).", want ? "enabled" : "disabled");
+	return 1;
 }
 
 static int cmd_prx_console(const char *sub)

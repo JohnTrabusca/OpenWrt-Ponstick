@@ -539,7 +539,8 @@ function prx_uboot_val_ok(k, v) {
 }
 
 function prx_uboot_apply(changes, base) {
-	const set = changes.set ?? {}, del = changes['delete'] ?? [];
+	const set = { ...(changes.set ?? {}) };
+	let del = [ ...(changes['delete'] ?? []) ];
 	const errs = [];
 	for (let k in keys(set)) {
 		if (!UBOOT_PRX_WRITABLE[k])
@@ -556,6 +557,20 @@ function prx_uboot_apply(changes, base) {
 	const cur_h = uboot_health();
 	if (!cur_h.readable || cur_h.base !== base)
 		return { ok: false, rc: 2, status: 'base_mismatch', errors: [ 'base_mismatch' ], state: uboot_state() };
+	const has_us = exists(set, 'uart_select') || index(del, 'uart_select') >= 0;
+	const has_ce = exists(set, 'console_en') || index(del, 'console_en') >= 0;
+	if (has_us && !has_ce) {
+		set.console_en = (set.uart_select == 'off' || set.uart_select == 'tod') ? '0' : '1';
+	} else if (has_ce && !has_us) {
+		if (set.console_en == '0') {
+			set.uart_select = 'off';
+			del = filter(del, (k) => k != 'uart_select');
+		} else {
+			delete set.uart_select;
+			if (index(del, 'uart_select') < 0)
+				push(del, 'uart_select');
+		}
+	}
 	const tmp = tmp_new(UBOOT_TMP, 'uboot');
 	if (!tmp)
 		return { ok: false, rc: -1, status: 'cannot create temporary directory', errors: [], state: uboot_state() };
@@ -585,7 +600,7 @@ function prx_uboot_apply(changes, base) {
 		if (exists(rb, k))
 			push(verrs, 'verify_delete:' + k);
 	const ok = (length(verrs) == 0);
-	if (ok && (exists(set, 'console_en') || index(del, 'console_en') >= 0))
+	if (ok && (has_us || has_ce))
 		uboot_exec([ 'prx_console', 'init' ], 5);
 	return { ok: ok, rc: ok ? 0 : 4, status: ok ? 'ok' : 'verify_failed', errors: verrs, state: uboot_state() };
 }

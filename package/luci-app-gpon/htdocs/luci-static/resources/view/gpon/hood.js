@@ -551,6 +551,15 @@ return view.extend({
 	},
 
 	/* ---------------------------------------------------------------- GPON */
+	ponLabel: function() {
+		switch (this.ponMode) {
+		case 'xgspon': return 'XGS-PON';
+		case 'xgpon': return 'XG-PON';
+		case 'ngpon2': return 'NG-PON2';
+		default: return _('GPON');
+		}
+	},
+
 	secGpon: function() {
 		const P = this.P;
 		this.stepBox = E('div');
@@ -558,7 +567,7 @@ return view.extend({
 		this.gponKv = E('div');
 		this.tcBox = E('div', {}, [ E('p', { 'class': 'ppg-empty', 'data-wait': '1' }, [ _('Reading the OLT configuration…') ]) ]);
 		this.alBox = E('div');
-		return ppg.section({ id: 'gpon', icon: 'globe', title: _('GPON'), rt: [ 'pon.state', 'pon.us_grant_kbps', 'gtc.fec_corr_ps', 'gtc.bip_ps', 'gtc.hec_uncorr_ps' ],
+		return ppg.section({ id: 'gpon', icon: 'globe', title: this.ponLabel(), rt: [ 'pon.state', 'pon.us_grant_kbps', 'gtc.fec_corr_ps', 'gtc.bip_ps', 'gtc.hec_uncorr_ps' ],
 			lead: _('How the module registers with the OLT: from O1 (looking for the signal) to O5 (in service), and how clean the line is.'),
 			body: [
 				this.stepBox,
@@ -1572,7 +1581,7 @@ return view.extend({
 		});
 		this.pill = ppg.livePill(this.P);
 		this.bar = ppg.chipBar(SECTIONS.map(function(s) {
-			return { id: s[0], icon: s[1], label: (self.isPrx && s[0] === 'pe') ? _('Datapath & switch') : s[2] };
+			return { id: s[0], icon: s[1], label: (self.isPrx && s[0] === 'pe') ? _('Datapath & switch') : (s[0] === 'gpon') ? self.ponLabel() : s[2] };
 		}), { label: _('Sections of this page') });
 		const secs = [ this.secCpu(), this.secPe(), this.secGpon(), this.secOptics(), this.secSfp(), this.secTraffic(), this.secQos(), this.secFlash(),
 			this.secMemory(), this.secSoftware(sw, rel, st), this.secIdentity(info, st) ];

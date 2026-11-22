@@ -1087,13 +1087,21 @@ msgstr "/秒"
 msgid "/tmp and shared"
 msgstr "/tmp 与共享内存"
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/logger.js:314
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/logger.js:318
 msgid ""
 "/tmp is RAM on this 64 MB module: every byte the log uses is a byte the "
 "driver cannot allocate."
 msgstr ""
 "此模块只有 64 MB 内存，/tmp 就在内存里：日志多占一个字节，驱动就少一个字节可"
 "用。"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/logger.js:317
+msgid ""
+"/tmp is RAM on this module: the log is capped so it stays small and fast to "
+"download."
+msgstr ""
+"/tmp 位于模块内存中：日志大小已做上限限制，以保持归档体积小巧并便于快速下"
+"载。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/logger.js:313
 #, python-format
@@ -3527,7 +3535,7 @@ msgid ""
 "was."
 msgstr "每个处理器有三个虚拟机，每个虚拟机四个线程。颜色深浅表示忙碌程度。"
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/logger.js:309
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/logger.js:311
 msgid ""
 "Each pack reuses the compressed parts of the previous archive that did not "
 "change and checks the whole new archive before it replaces the old one. It "
@@ -3535,6 +3543,14 @@ msgid ""
 msgstr ""
 "每次打包都会复用上一个归档中未变化的压缩部分，并在替换旧归档之前校验整个新归"
 "档。打包可在任一 CPU 上运行，因此不会拖慢 GPON 驱动。"
+
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/logger.js:310
+msgid ""
+"Each pack reuses the compressed parts of the previous archive that did not "
+"change and checks the whole new archive before it replaces the old one."
+msgstr ""
+"每次打包都会复用上一个归档中未变化的压缩部分，并在替换旧归档之前校验整个新归"
+"档。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:494
 #, python-format
@@ -19368,11 +19384,11 @@ msgstr "发射光功率窗口（N1/N2a）"
 msgid "Serial Console (TTL UART)"
 msgstr "TTL 串口控制台（TTL UART）"
 
-msgid "Warning: enabling TTL UART TX drives SFP pin 2 and can trigger TX_FAULT on some hosts. Applied immediately and saved to U-Boot (console_en)."
-msgstr "警告：启用 TTL UART 发送脚会驱动 SFP 第 2 针，部分主机会将其识别为 TX_FAULT。保存后立即生效并写入 U-Boot 环境变量（console_en）。"
+msgid "Warning: enabling TTL UART TX drives SFP pin 2 and can trigger TX_FAULT on some hosts. Syncs with U-Boot environment (uart_select / console_en) at boot and on Save & Apply."
+msgstr "警告：启用 TTL UART 发送脚会驱动 SFP 第 2 针，部分主机会将其识别为 TX_FAULT。开机时与 U-Boot 环境变量（uart_select / console_en）同步，点击“保存并应用”后会立即同步环境变量与 GPIO 状态。"
 
-msgid "The 3.3 V TTL serial console on the SFP+ edge pins (PRX126 GPIO 30 for UART TX / TX_FAULT mux, GPIO 28 for UART RX).\nStored in U-Boot environment (console_en) and applied immediately on Save & Apply via GPIO without rebooting.\nOff pulls UART TX low so hosts monitoring SFP pin 2 do not see TX_FAULT.\nU-Boot's own pre-Linux UART mux (uart_select) is configured separately on GPON › Boot loader."
-msgstr "位于 SFP+ 金手指引脚的 3.3 V TTL 串口控制台（PRX126 GPIO 30 复用为 UART TX / TX_FAULT，GPIO 28 为 UART RX）。\n设置保存在 U-Boot 环境变量（console_en）中，点击“保存并应用”后会通过 GPIO 立即生效，无需重启。\n关闭时会将 UART 发送脚拉低，使监测 SFP 第 2 针的主机不再触发 TX_FAULT。\nU-Boot 引导阶段的串口复用开关（uart_select）可在“GPON › 引导加载程序”页面单独设置。"
+msgid "The 3.3 V TTL serial console on the SFP+ edge pins (PRX126 GPIO 30 for UART TX / TX_FAULT mux, GPIO 28 for UART RX).\nSynchronized from U-Boot environment (uart_select) at boot, and applied immediately via GPIO while syncing uart_select and console_en in U-Boot on Save & Apply.\nOff sets uart_select=off and pulls UART TX low so hosts monitoring SFP pin 2 do not see TX_FAULT."
+msgstr "位于 SFP+ 金手指引脚的 3.3 V TTL 串口控制台（PRX126 GPIO 30 复用为 UART TX / TX_FAULT，GPIO 28 为 UART RX）。\n开机时会根据 U-Boot 环境变量（uart_select）自动同步该开关与 GPIO 状态；在页面修改并点击“保存并应用”后，会立即通过 GPIO 生效并同步写入 U-Boot 的 uart_select 与 console_en。\n关闭后会设置 uart_select=off 并将 UART 发送脚拉低，使监测 SFP 第 2 针的主机不再触发 TX_FAULT。"
 
 msgid "Whether the Linux TTL serial console is enabled (syncs with ONU Configuration)."
 msgstr "是否启用 Linux 阶段 TTL 串口控制台（与“ONU 配置”同步）。"
@@ -19392,11 +19408,23 @@ msgstr "tod（将串口引脚复用为 ToD / 1PPS）"
 msgid "Linux TTL console (console_en)"
 msgstr "Linux TTL 串口开关（console_en）"
 
-msgid "Controls Linux runtime TTL UART GPIOs (GPIO 30 TX / GPIO 28 RX) and syncs with GPON › ONU Configuration. Applied immediately when saved."
-msgstr "控制 Linux 运行阶段的 TTL UART GPIO（GPIO 30 发送 / GPIO 28 接收），并与“GPON › ONU 配置”同步，保存后立即生效。"
+msgid "Controls Linux runtime TTL UART GPIOs (GPIO 30 TX / GPIO 28 RX) and syncs with uart_select and GPON › ONU Configuration. Applied immediately when saved."
+msgstr "控制 Linux 运行阶段的 TTL UART GPIO（GPIO 30 发送 / GPIO 28 接收），并与 uart_select 及“GPON › ONU 配置”同步，保存后立即生效。"
 
 msgid "U-Boot UART mux (uart_select)"
 msgstr "U-Boot 串口复用（uart_select）"
 
-msgid "Controls U-Boot's uart_set_cmd during boot (flash_flash). Default keeps U-Boot serial recovery enabled; \"off\" disables UART via CHIPTOP IFMUX_CFG (0xB6180121=0xf8); \"tod\" routes pins to ToD. Applies at next boot."
-msgstr "控制 U-Boot 引导脚本（flash_flash）中 uart_set_cmd 的行为。默认保持 U-Boot 串口恢复可用；\"off\" 通过 CHIPTOP IFMUX_CFG（0xB6180121=0xf8）关闭串口；\"tod\" 将引脚切换为 ToD。将在下次启动时生效。"
+msgid "Controls U-Boot's uart_set_cmd during boot (flash_flash) and serves as the authoritative TTL UART state at Linux startup. Default keeps UART enabled; \"off\" disables UART via CHIPTOP IFMUX_CFG (0xB6180121=0xf8) and syncs GPIOs low."
+msgstr "控制 U-Boot 引导脚本（flash_flash）中 uart_set_cmd 的行为，并作为 Linux 启动时 TTL 串口开关的权威状态来源。默认开启串口；\"off\" 通过 CHIPTOP IFMUX_CFG（0xB6180121=0xf8）关闭串口并在启动时同步拉低 GPIO。"
+
+msgid "XGS-PON module"
+msgstr "XGS-PON 模块"
+
+msgid "XG-PON module"
+msgstr "XG-PON 模块"
+
+msgid "NG-PON2 module"
+msgstr "NG-PON2 模块"
+
+msgid "%s ONU Configuration"
+msgstr "%s ONU 配置"
