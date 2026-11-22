@@ -18,33 +18,61 @@ platform_check_image() {
 	esac
 }
 
-prx126_select_target_bank() {
+prx126_select_inactive_bank() {
 	local active
 
 	active=$(grep -o 'rootfsname=rootfs[AB]' /proc/cmdline | sed 's/.*rootfs//')
+	if [ -z "$active" ] && command -v fw_printenv >/dev/null 2>&1; then
+		active=$(fw_printenv -n active_bank 2>/dev/null)
+	fi
 
-	# Temporarily flash into the SAME active bank so the other bank (e.g. bankB 0.0.9) stays intact
 	case "$active" in
-	B) echo "B" ;;
+	A) echo "B" ;;
 	*) echo "A" ;;
 	esac
 }
 
-prx126_get_ubi_node() {
+prx126_ubi_sysfs_dir() {
 	local vol_name="$1"
 	local dir
 
 	for dir in /sys/class/ubi/ubi0_*; do
 		if [ -f "$dir/name" ] && [ "$(cat "$dir/name")" = "$vol_name" ]; then
-			echo "/dev/${dir##*/}"
+			echo "$dir"
 			return 0
 		fi
 	done
 	return 1
 }
 
+prx126_get_ubi_node() {
+	local dir
+
+	dir=$(prx126_ubi_sysfs_dir "$1") || return 1
+	echo "/dev/${dir##*/}"
+}
+
 prx126_ubi_vol_size() {
 	ubinfo /dev/ubi0 -N "$1" 2>/dev/null | grep "Size:" | tr '(),' '   ' | awk '{print $4}'
+}
+
+prx126_ubi_data_bytes() {
+	local dir
+
+	dir=$(prx126_ubi_sysfs_dir "$1") || { echo "0"; return 1; }
+	cat "$dir/data_bytes" 2>/dev/null || echo "0"
+}
+
+prx126_ubi_avail_bytes() {
+	local avail eb
+
+	avail=$(cat /sys/class/ubi/ubi0/avail_eraseblocks 2>/dev/null)
+	eb=$(cat /sys/class/ubi/ubi0/eraseblock_size 2>/dev/null)
+	if [ -n "$avail" ] && [ -n "$eb" ]; then
+		echo $((avail * eb))
+	else
+		echo "0"
+	fi
 }
 
 prx126_ubi_mknodes() {
@@ -75,12 +103,15 @@ prx126_unmount_rootfs_data() {
 
 prx126_do_upgrade() {
 	local tar_file="$1"
-	local target_bank kernel_path rootfs_path
+	local target_bank active_bank kernel_path rootfs_path
 	local kernel_file="/tmp/kernel.bin"
 	local rootfs_file="/tmp/rootfs.bin"
-	local kernel_vol rootfs_vol kernel_size rootfs_size
-	local cur_ksize cur_rsize need_resize=0
-	local kernel_node rootfs_node data_node mtdnum
+	local bootcore_file="/tmp/bootcore.bin"
+	local kernel_vol rootfs_vol bootcore_vol bootcore_src_vol
+	local kernel_size rootfs_size cur_ksize cur_rsize cur_bcsize
+	local cur_bc_data=0 src_bc_data=0 need_bc_clone=0 need_bc_resize=0
+	local need_k_resize=0 need_r_resize=0 need_resize=0
+	local kernel_node rootfs_node bootcore_node bootcore_src_node data_node mtdnum
 
 	if [ ! -d /sys/class/ubi/ubi0 ]; then
 		mtdnum=$(find_mtd_index system_sw)
@@ -96,10 +127,17 @@ prx126_do_upgrade() {
 		return 1
 	fi
 
-	target_bank=$(prx126_select_target_bank)
+	target_bank=$(prx126_select_inactive_bank)
+	if [ "$target_bank" = "B" ]; then
+		active_bank="A"
+	else
+		active_bank="B"
+	fi
 	kernel_vol="kernel${target_bank}"
 	rootfs_vol="rootfs${target_bank}"
-	echo "PRX126 same-bank upgrade: installing to bank ${target_bank} (${kernel_vol} + ${rootfs_vol})"
+	bootcore_vol="bootcore${target_bank}"
+	bootcore_src_vol="bootcore${active_bank}"
+	echo "PRX126 dual-bank upgrade: installing to bank ${target_bank} (${kernel_vol} + ${rootfs_vol})"
 
 	tar xf "$tar_file" "$kernel_path" -O > "$kernel_file" || return 1
 	tar xf "$tar_file" "$rootfs_path" -O > "$rootfs_file" || return 1
@@ -110,34 +148,91 @@ prx126_do_upgrade() {
 	cur_rsize=$(prx126_ubi_vol_size "$rootfs_vol")
 
 	if [ -z "$cur_ksize" ] || [ "$kernel_size" -gt "$cur_ksize" ]; then
+		need_k_resize=1
 		need_resize=1
 	fi
 	if [ -z "$cur_rsize" ] || [ "$rootfs_size" -gt "$cur_rsize" ]; then
+		need_r_resize=1
 		need_resize=1
+	fi
+
+	cur_bcsize=$(prx126_ubi_vol_size "$bootcore_vol")
+	cur_bc_data=$(prx126_ubi_data_bytes "$bootcore_vol" 2>/dev/null || echo 0)
+	src_bc_data=$(prx126_ubi_data_bytes "$bootcore_src_vol" 2>/dev/null || echo 0)
+	if { [ -z "$cur_bcsize" ] || [ "$cur_bc_data" -eq 0 ]; } && [ "$src_bc_data" -gt 0 ]; then
+		bootcore_src_node=$(prx126_get_ubi_node "$bootcore_src_vol") || {
+			echo "FATAL: $bootcore_src_vol not found"
+			return 1
+		}
+		echo "Preparing to clone ${bootcore_src_vol} (${src_bc_data} bytes) to ${bootcore_vol}..."
+		head -c "$src_bc_data" "$bootcore_src_node" > "$bootcore_file" || return 1
+		need_bc_clone=1
+		if [ -z "$cur_bcsize" ] || [ "$src_bc_data" -gt "$cur_bcsize" ]; then
+			need_bc_resize=1
+			need_resize=1
+		fi
 	fi
 
 	if [ "$need_resize" -eq 1 ]; then
 		local alloc_ksize="$kernel_size"
 		local alloc_rsize="$rootfs_size"
+		local eb avail_bytes extra_bytes=0 ck cr cb
 		[ "$alloc_ksize" -lt 6291456 ] && alloc_ksize=6291456
 		[ "$alloc_rsize" -lt 10485760 ] && alloc_rsize=10485760
 
-		echo "Resizing ${kernel_vol}/${rootfs_vol} (unmounting and recreating rootfs_data for free PEBs)..."
-		prx126_unmount_rootfs_data
-		if prx126_get_ubi_node "rootfs_data" >/dev/null; then
-			ubirmvol /dev/ubi0 -N rootfs_data || return 1
+		eb=$(cat /sys/class/ubi/ubi0/eraseblock_size 2>/dev/null)
+		[ -n "$eb" ] || eb=126976
+		avail_bytes=$(prx126_ubi_avail_bytes)
+
+		if [ "$need_k_resize" -eq 1 ]; then
+			ck="${cur_ksize:-0}"
+			[ "$alloc_ksize" -gt "$ck" ] && extra_bytes=$((extra_bytes + alloc_ksize - ck + eb))
 		fi
-		if [ -z "$cur_ksize" ]; then
-			ubimkvol /dev/ubi0 -N "$kernel_vol" -s "$alloc_ksize" || return 1
-		elif [ "$kernel_size" -gt "$cur_ksize" ]; then
-			ubirsvol /dev/ubi0 -N "$kernel_vol" -s "$alloc_ksize" || return 1
+		if [ "$need_r_resize" -eq 1 ]; then
+			cr="${cur_rsize:-0}"
+			[ "$alloc_rsize" -gt "$cr" ] && extra_bytes=$((extra_bytes + alloc_rsize - cr + eb))
 		fi
-		if [ -z "$cur_rsize" ]; then
-			ubimkvol /dev/ubi0 -N "$rootfs_vol" -s "$alloc_rsize" || return 1
-		elif [ "$rootfs_size" -gt "$cur_rsize" ]; then
-			ubirsvol /dev/ubi0 -N "$rootfs_vol" -s "$alloc_rsize" || return 1
+		if [ "$need_bc_resize" -eq 1 ]; then
+			cb="${cur_bcsize:-0}"
+			[ "$src_bc_data" -gt "$cb" ] && extra_bytes=$((extra_bytes + src_bc_data - cb + eb))
 		fi
-		ubimkvol /dev/ubi0 -N rootfs_data -m || return 1
+
+		if [ "$avail_bytes" -lt "$((extra_bytes + eb * 2))" ]; then
+			echo "Resizing ${kernel_vol}/${rootfs_vol} (unmounting and removing rootfs_data for free PEBs)..."
+			prx126_unmount_rootfs_data
+			if prx126_get_ubi_node "rootfs_data" >/dev/null; then
+				ubirmvol /dev/ubi0 -N rootfs_data || return 1
+			fi
+		else
+			echo "Resizing ${kernel_vol}/${rootfs_vol} using available UBI PEBs..."
+		fi
+
+		if [ "$need_k_resize" -eq 1 ]; then
+			if [ -z "$cur_ksize" ]; then
+				ubimkvol /dev/ubi0 -N "$kernel_vol" -s "$alloc_ksize" || return 1
+			else
+				ubirsvol /dev/ubi0 -N "$kernel_vol" -s "$alloc_ksize" || return 1
+			fi
+		fi
+		if [ "$need_r_resize" -eq 1 ]; then
+			rootfs_node=$(prx126_get_ubi_node "$rootfs_vol" 2>/dev/null) || rootfs_node=""
+			[ -n "$rootfs_node" ] && ubiblock -r "$rootfs_node" 2>/dev/null || true
+			if [ -z "$cur_rsize" ]; then
+				ubimkvol /dev/ubi0 -N "$rootfs_vol" -s "$alloc_rsize" || return 1
+			else
+				ubirsvol /dev/ubi0 -N "$rootfs_vol" -s "$alloc_rsize" || return 1
+			fi
+		fi
+		if [ "$need_bc_resize" -eq 1 ]; then
+			if [ -z "$cur_bcsize" ]; then
+				ubimkvol /dev/ubi0 -N "$bootcore_vol" -s "$src_bc_data" || return 1
+			else
+				ubirsvol /dev/ubi0 -N "$bootcore_vol" -s "$src_bc_data" || return 1
+			fi
+		fi
+		if ! prx126_get_ubi_node "rootfs_data" >/dev/null; then
+			ubimkvol /dev/ubi0 -N rootfs_data -m || return 1
+		fi
 		prx126_ubi_mknodes
 	fi
 
@@ -146,16 +241,27 @@ prx126_do_upgrade() {
 
 	echo "Flashing ${kernel_vol} (${kernel_node}, ${kernel_size} bytes)..."
 	ubiupdatevol "$kernel_node" "$kernel_file" || return 1
-	echo "Releasing active rootfs mount / ubiblock before flashing ${rootfs_vol}..."
-	prx126_unmount_rootfs_data
-	for mp in $(awk '$3 == "squashfs" && $2 != "/" { print $2 }' /proc/mounts | sort -r); do
-		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
-	done
+	rm -f "$kernel_file"
+
+	echo "Releasing ubiblock on ${rootfs_vol} before flashing..."
 	ubiblock -r "$rootfs_node" 2>/dev/null || true
 	echo "Flashing ${rootfs_vol} (${rootfs_node}, ${rootfs_size} bytes)..."
 	ubiupdatevol "$rootfs_node" "$rootfs_file" || return 1
+	rm -f "$rootfs_file"
+
+	if [ "$need_bc_clone" -eq 1 ]; then
+		bootcore_node=$(prx126_get_ubi_node "$bootcore_vol") || { echo "FATAL: $bootcore_vol not found"; return 1; }
+		echo "Cloning ${bootcore_src_vol} -> ${bootcore_vol} (${bootcore_node}, ${src_bc_data} bytes)..."
+		ubiupdatevol "$bootcore_node" "$bootcore_file" || return 1
+		rm -f "$bootcore_file"
+	fi
 
 	data_node=$(prx126_get_ubi_node "rootfs_data")
+	if [ -z "$data_node" ]; then
+		ubimkvol /dev/ubi0 -N rootfs_data -m || return 1
+		prx126_ubi_mknodes
+		data_node=$(prx126_get_ubi_node "rootfs_data")
+	fi
 	if [ -n "$data_node" ]; then
 		prx126_unmount_rootfs_data
 		if [ -s "$UPGRADE_BACKUP" ]; then
@@ -176,7 +282,9 @@ prx126_do_upgrade() {
 	fi
 
 	if command -v fw_setenv >/dev/null 2>&1; then
-		echo "Switching U-Boot commit_bank & active_bank to ${target_bank}..."
+		echo "Switching U-Boot bank to ${target_bank}..."
+		fw_setenv img_activate 2>/dev/null || true
+		fw_setenv "img_valid${target_bank}" true 2>/dev/null || true
 		fw_setenv commit_bank "$target_bank" || return 1
 		fw_setenv commit_bank "$target_bank" || return 1
 		fw_setenv active_bank "$target_bank" || return 1
