@@ -596,9 +596,9 @@ function findingWords(fd) {
 			: _('None of the OLT\'s services carries the management VLAN, so the module cannot receive it. Check it on the ONU Configuration page.');
 		break;
 	case 'mgmt.vlan_local':
-		/* W784 (#604): information only — a management VLAN terminates on the stick */
-		w.title = _('The management VLAN stays on the module');
-		w.meaning = _('You set a management VLAN, so the module handles it here. By default it tries to get an address on that VLAN. For now its traffic stays on the module and does not go to the LAN.');
+		/* W784 (#604): information only — local management VLAN interface on the stick */
+		w.title = _('Management VLAN active on the module');
+		w.meaning = _('You set a management VLAN, so the module creates a local interface and tries to obtain an IP address on that VLAN by default. Depending on the OLT and bridge configuration, this VLAN may still pass through to the backend router.');
 		break;
 	case 'omcid.not_answering':
 		/* TASKS #583 (W740): the model build got no answer from omcid; the monitor restarts it by itself */
@@ -750,7 +750,7 @@ function evidenceWords(e) {
 	/* W681 (#526) */
 	case 'ev.veip_pointer': return (n('slot') != null) ? _('The module refused VLAN settings for a virtual port in slot %d (no such port here).').format(n('slot'))
 		: null;
-	case 'ev.mgmt_local': return _('A management VLAN is set, so the module keeps it and does not pass it to the LAN.');
+	case 'ev.mgmt_local': return _('A management VLAN is set, so the module handles it locally with its own management interface.');
 	/* W1071: the default policy's stored requests, read as the set-up's refusals */
 	case 'ev.veip_pointer_stored': return (n('slot') != null) ? _('The module kept, without applying, VLAN settings for a virtual port in slot %d (no such port here).').format(n('slot')) : null;
 	case 'ev.unknown_instance_stored': return (n('slot') != null) ? _('The module kept, without applying, settings for a port in slot %d (no such port here).').format(n('slot')) : null;
@@ -1276,7 +1276,8 @@ return view.extend({
 		return Promise.all([ L.resolveDefault(callAssist(false), { error: 'failed' }), L.resolveDefault(gpon.callServices(), { error: 'failed' }),
 			mode, L.resolveDefault(callOltReq(), null), gpon.loadKeyForms(), L.resolveDefault(gpon.callProfileGet(), null),
 			L.resolveDefault(uci.load('gpon').then(function() { return true; }), false), L.resolveDefault(callTv(), null),
-			mode.then(function(expert) { return (expert === true) ? L.resolveDefault(gpon.callOltAsked(), null) : null; }) ]);
+			mode.then(function(expert) { return (expert === true) ? L.resolveDefault(gpon.callOltAsked(), null) : null; }),
+			L.resolveDefault(gpon.callStatus(), null) ]);
 	},
 
 	/* ---------------------------------------------------------------- state */
@@ -1381,7 +1382,7 @@ return view.extend({
 			kids.push.apply(kids, this.trafficRows(s));
 		/* #545: the reading on the ITU window, with the levels this unit and your router act on */
 		if (s.id === 'light')
-			kids.push(gpon.lightBar({ dbm: s.code === 'light.none' ? null : (s.facts || {}).rx_dbm }));
+			kids.push(gpon.lightBar({ dbm: s.code === 'light.none' ? null : (s.facts || {}).rx_dbm, ponMode: this.ponMode }));
 		const fs = cardFindings(this.doc && this.doc.findings).filter(function(f) { return f.stage === s.id; });
 		if (fs.length) {
 			const f = fs[0];
@@ -2757,6 +2758,7 @@ return view.extend({
 		this.persona = (data[5] && data[5].persona) || null;
 		this.tv = data[7];
 		this.asked = data[8];
+		this.ponMode = (data[9] && data[9].pon_mode) || '';
 		this.uciOk = data[6] === true;   /* TASKS #717: the delivery choices read and stage gpon.onu uvlan / tvlan */
 		this.key = JSON.stringify([ assistKey(data[0]), data[1], data[3], this.persona, tvKey(data[7]), askKey(data[8]) ]);
 		this.open = {};

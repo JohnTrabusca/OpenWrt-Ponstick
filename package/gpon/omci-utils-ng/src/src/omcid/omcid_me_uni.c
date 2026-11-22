@@ -29,6 +29,18 @@
 #include <string.h>
 #include <stdio.h>
 #include <sys/socket.h>
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
+
+static inline const char *iph_dev(bool for_netifd)
+{
+#if defined(__mips__)
+	if (prx300_is_active())
+		return PRX300_MGMT_IFNAME;
+#endif
+	return for_netifd ? OMCID_NET_DEVICE : "host";
+}
 
 static bool all_zero(const u8 *p, u32 n)
 {
@@ -545,7 +557,7 @@ static const char *iph_ifname(const struct me *me)
 {
 	if (me->flags & OMCI_ME_F_NO_IF)
 		return NULL;
-	return me->instance == 0 ? "host" : NULL;
+	return me->instance == 0 ? iph_dev(false) : NULL;
 }
 
 /* OMCID-FIX(ip host via netifd) (TASKS #675, port_scoping/a4_specs/W1019_iphost_netifd.md): stock2 wrote the OLT's
@@ -631,7 +643,7 @@ static bool iph_cfg_build(struct iph_cfg *c, const u8 *nd)
 	c->n = 0;
 	memcpy(c->cid, nd + 7, 25);
 	c->cid[25] = 0;
-	c->o[c->n++] = (struct omcid_net_opt){ "device", OMCID_NET_STR, 1, { OMCID_NET_DEVICE, NULL } };
+	c->o[c->n++] = (struct omcid_net_opt){ "device", OMCID_NET_STR, 1, { iph_dev(true), NULL } };
 	if (nd[0] & 1u) {
 		c->o[c->n++] = (struct omcid_net_opt){ "proto", OMCID_NET_STR, 1, { "dhcp", NULL } };
 		if (c->cid[0])
@@ -1135,7 +1147,7 @@ static bool ip6h_cfg_build(struct ip6h_cfg *c, const u8 *nd)
 	c->n = 0;
 	if (!(nd[0] & 1u) || (st && all_zero(nd + 48, 16)))
 		return false;
-	c->o[c->n++] = (struct omcid_net_opt){ "device", OMCID_NET_STR, 1, { OMCID_NET_DEVICE, NULL } };
+	c->o[c->n++] = (struct omcid_net_opt){ "device", OMCID_NET_STR, 1, { iph_dev(true), NULL } };
 	c->o[c->n++] = (struct omcid_net_opt){ "proto", OMCID_NET_STR, 1, { st ? "static" : "dhcpv6", NULL } };
 	if (nd[7]) {
 		memcpy(c->cid, nd + 7, 25);                      /* OMCID-FIX(ip host strlen): bounded to 25 */
@@ -1211,16 +1223,17 @@ static void ip6h_shutdown(struct omci_ctx *ctx, struct mib *mib, struct me *me)
 static void ip6h_refresh(struct omci_ctx *ctx, struct mib *mib, struct me *me, u16 mask)
 {
 	const struct omcid_uni_host *h = omcid_uni_host_get();
+	const char *ifn = iph_dev(false);
 	u8 *d = me->data;
 	(void)ctx; (void)mib;
 	if ((mask & 0x4000u) && h && h->if_hwaddr) {
 		u8 mac[6];
-		if (h->if_hwaddr(h->user, "host", mac) == 0)
+		if (h->if_hwaddr(h->user, ifn, mac) == 0)
 			memcpy(d + 1, mac, 6);
 	}
 	if ((mask & 0x1000u) && h && h->if_ll6) {
 		u8 ll[16];
-		if (h->if_ll6(h->user, "host", ll) == 0)
+		if (h->if_ll6(h->user, ifn, ll) == 0)
 			memcpy(d + 32, ll, 16);
 	}
 	if (mask & 0x0010u) {
@@ -1236,7 +1249,7 @@ static void ip6h_refresh(struct omci_ctx *ctx, struct mib *mib, struct me *me, u
 			memset(duid, 0, sizeof duid);
 			duid[1] = 3;
 			duid[3] = 1;
-			if (h && h->if_hwaddr && h->if_hwaddr(h->user, "host", duid + 4) == 0)
+			if (h && h->if_hwaddr && h->if_hwaddr(h->user, ifn, duid + 4) == 0)
 				memcpy(d + 168, duid, 25);
 		}
 	}

@@ -69,6 +69,8 @@ u8 omio_start_dg(void);
 bool omio_inproc_tap_on(void);
 void omio_inproc_tap(u32 dir, const u8 *m, u32 len, u32 flags, s32 n);
 void omio_inproc_record_held(const u8 *msg, u32 len);
+void omio_prx300_recv(const u8 *msg, u32 len);
+void omio_prx300_send(int rc, const u8 *msg, u32 len);
 /* TASKS #632 (W832): omcid's OMCI counters (src/common/omci_counters.h) — a struct in THIS process's memory, counted
  * by the hook at the two OMCI ioctls; no file (lib_hook's stats page /var/run/omci-ng/stats until W832).
  *   omio_counters          read-only view (never NULL): omci_stats.json (omcid_sys_stats.c) and the detectors' seed

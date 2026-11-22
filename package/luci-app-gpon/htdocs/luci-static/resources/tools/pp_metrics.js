@@ -36,6 +36,50 @@
 
 const REG = {};
 const ORDER = [];
+let currentPonMode = 'gpon';
+
+const PON_OPTIC_PROFILES = {
+	gpon: {
+		rxDesc: _('Optical power arriving from the fibre (1490 nm, downstream).'),
+		txDesc: _('Optical power the laser sends up the fibre (1310 nm, upstream).'),
+		txMax: 8,
+		txBands: { window: true, loErr: -1, loWarn: 0.5, hiWarn: 5, hiErr: 7 }
+	},
+	xgpon: {
+		rxDesc: _('Optical power arriving from the fibre (1577 nm, downstream).'),
+		txDesc: _('Optical power the laser sends up the fibre (1270 nm, upstream).'),
+		txMax: 10,
+		txBands: { window: true, loErr: 0, loWarn: 2, hiWarn: 7, hiErr: 9 }
+	},
+	xgspon: {
+		rxDesc: _('Optical power arriving from the fibre (1577 nm, downstream).'),
+		txDesc: _('Optical power the laser sends up the fibre (1270 nm, upstream).'),
+		txMax: 10,
+		txBands: { window: true, loErr: 2, loWarn: 3, hiWarn: 9, hiErr: 10 }
+	},
+	ngpon2: {
+		rxDesc: _('Optical power arriving from the fibre (1596 nm, downstream).'),
+		txDesc: _('Optical power the laser sends up the fibre (1524 nm, upstream).'),
+		txMax: 10,
+		txBands: { window: true, loErr: 2, loWarn: 3, hiWarn: 9, hiErr: 10 }
+	}
+};
+
+function setPonMode(mode) {
+	const raw = String(mode || '').toLowerCase();
+	const key = Object.prototype.hasOwnProperty.call(PON_OPTIC_PROFILES, raw) ? raw : 'gpon';
+	if (key === currentPonMode)
+		return;
+	currentPonMode = key;
+	const prof = PON_OPTIC_PROFILES[key];
+	if (REG['optic.rx_nw'])
+		REG['optic.rx_nw'].desc = prof.rxDesc;
+	if (REG['optic.tx_nw']) {
+		REG['optic.tx_nw'].desc = prof.txDesc;
+		REG['optic.tx_nw'].max = prof.txMax;
+		REG['optic.tx_nw'].bands = prof.txBands;
+	}
+}
 
 function def(id, o) {
 	o.id = id;
@@ -517,6 +561,7 @@ function stateShort(v) {
 
 return baseclass.extend({
 	GEM_IDX_N: GEM_IDX_N,
+	setPonMode: setPonMode,
 	ids: function() { return ORDER.slice(); },
 	get: function(id) { return REG[id] || null; },
 	unitOf: function(id) { return REG[id] ? REG[id].unit : ''; },

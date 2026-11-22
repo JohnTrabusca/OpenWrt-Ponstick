@@ -15,6 +15,8 @@
 
 #define PRX300_FW_VERSION_CMD_ID	0x0001u
 #define PRX300_OPTIC_CFG_CMD_ID		0x000au
+#define PRX300_XGPON_CFG_CMD_ID		0x2003u
+#define PRX300_GPON_CFG_CMD_ID		0x200fu
 #define PRX300_PLOAMD_CFG_CMD_ID	0x201cu
 #define PRX300_PLOAM_STATE_CMD_ID	0x2024u
 #define PRX300_OMCI_IK_CMD_ID		0x2027u
@@ -64,6 +66,24 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len);
 /* Read LAN (eth0_0) link state & speed in Mbps from sysfs. */
 int prx300_lan_status(bool *up, u32 *speed_mbps);
 
+struct prx300_mac_entry {
+	u8 mac[6];
+	u32 fid;
+	u32 bp;
+	u16 subif;
+	int age;
+	bool is_static;
+	bool hit;
+};
+
+/* Query GSWIP-3.1 CTP RMON counters via /dev/switch_api/0. */
+int prx300_gsw_rmon_ctp(u16 logical_port, u32 subif_group,
+			u64 *rx_bytes, u64 *tx_bytes,
+			u32 *rx_pkts, u32 *tx_pkts);
+
+/* Read GSWIP-3.1 hardware MAC bridge table via /dev/switch_api/0. */
+int prx300_gsw_mac_table(struct prx300_mac_entry *out, u32 cap);
+
 /* Configure ONU Serial Number & Registration ID / Password via pon_mbox. */
 int prx300_cred_set(const u8 sn[8], const u8 *reg_id, u32 reg_len, u8 pon_mode);
 void prx300_cred_get(u8 sn[8], u8 reg_id[36]);
@@ -79,5 +99,24 @@ int prx300_omci_recv(int fd, bool is_packet_sock, u8 *out, u32 cap, u32 *out_len
 
 /* Translate Falcon omcid ioctls to PRX300 pon_mbox / pon_eth / SFF-8472 DDM. */
 int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size);
+
+#define PRX300_SVC_VID_UNTAGGED	(-1)
+#define PRX300_SVC_VID_ANY	(-3)
+
+struct prx300_svc_rule {
+	u16 gem_id;
+	s32 router_vid;	/* 1..4094, PRX300_SVC_VID_UNTAGGED (-1), or PRX300_SVC_VID_ANY (-3) */
+	s32 olt_vid;	/* 1..4094, PRX300_SVC_VID_UNTAGGED (-1), or PRX300_SVC_VID_ANY (-3) */
+	bool mc;
+};
+
+#define PRX300_MGMT_IFNAME	"pon_mgmt"
+
+/* Synchronize PRX300 Linux 802.1Q VLAN sub-interfaces & per-service bridges with omcid's Service Map. */
+void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules);
+
+/* Manage the standalone 802.1Q management/TR-069 virtual NIC (pon_mgmt) on its backing GEM netdev. */
+void prx300_mgmt_prepare(u16 gem_id, s32 olt_vid);
+void prx300_mgmt_sync(u16 gem_id, s32 olt_vid);
 
 #endif

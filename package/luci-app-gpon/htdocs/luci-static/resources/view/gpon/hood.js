@@ -316,7 +316,50 @@ return view.extend({
 
 	/* ---------------------------------------------------------------- SoC & CPU */
 	secCpu: function() {
-		const P = this.P;
+		const P = this.P, self = this;
+		if (this.isPrx) {
+			this.tc2 = null;
+			this.tc3 = null;
+			this.irqBox = null;
+			const mt = E('div', { 'class': 'pph-mt' }, [
+				E('div', { 'class': 'pph-vpe on' }, [ E('b', {}, [ _('Core 0 · VPE0 & VPE1 (CPU0–CPU1)') ]),
+					E('div', { 'class': 'pph-tcs' }, [ E('span', { 'class': 'pph-tc' }, [ 'CPU0' ]), E('span', { 'class': 'pph-tc' }, [ 'CPU1' ]) ]) ]),
+				E('div', { 'class': 'pph-vpe on' }, [ E('b', {}, [ _('Core 1 · VPE0 & VPE1 (CPU2–CPU3)') ]),
+					E('div', { 'class': 'pph-tcs' }, [ E('span', { 'class': 'pph-tc' }, [ 'CPU2' ]), E('span', { 'class': 'pph-tc' }, [ 'CPU3' ]) ]) ])
+			]);
+			this.cpuKv = E('div');
+			this.paintCpuKv = function() {
+				const i = P.inventory() || {};
+				dom.content(this.cpuKv, ppg.kv([
+					[ _('Processor'), i.cpu_model || 'MIPS interAptiv (multi)', _('Dual-core MIPS interAptiv with MT extension: 2 cores × 2 VPEs = 4 Linux CPUs.') ],
+					[ _('Clock'), (self.clk && self.clk.cpu) ? _('%d MHz').format(self.clk.cpu.mhz) : null ],
+					[ 'BogoMIPS', typeof i.bogomips_x100 === 'number' ? (i.bogomips_x100 / 100).toFixed(2) : null ],
+					[ _('Chip'), 'MaxLinear PRX300 / PRX126' ],
+					[ _('Kernel'), i.kernel || null ],
+					[ _('Threads for Linux'), (self.clk && self.clk.cpu && self.clk.cpu.cpus)
+						? _('%d hardware threads (2 cores × 2 VPEs, full SMP)').format(self.clk.cpu.cpus)
+						: _('4 hardware threads (2 cores × 2 VPEs, full SMP)') ],
+					[ _('SFP EEPROM'), _('Hardware I2C chip (PMD AT24C02, 0x50 / 0x51)'), _('Served directly by the physical I2C EEPROM chip on the transceiver; no CPU thread is reserved.') ]
+				]));
+			};
+			this.paintCpuKv();
+			return ppg.section({ id: 'cpu', icon: 'code', title: _('SoC & CPU'), rt: [ 'cpu.util_pm', 'cpu.util0_pm', 'cpu.util1_pm', 'cpu.load1_x100', 'cpu.irq_hz', 'cpu.ctxt_hz' ],
+				lead: _('Dual-core MIPS interAptiv (4 hardware threads) runs Linux SMP. The SFP+ EEPROM is served by a hardware PMD I2C chip, so no CPU thread is reserved.'),
+				body: [
+					this.tiles([ 'cpu.util_pm', 'cpu.util0_pm', 'cpu.util1_pm', 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz', 'cpu.irq_pm', 'soc.die_c100', 'live.sample_us' ]),
+					E('div', { 'class': 'ppg-grid' }, [
+						ppg.box(_('CPU utilisation'), [ E('div', { 'class': 'ppw-gauges' }, [
+							ppw.gauge({ live: P, id: 'cpu.util_pm', size: 140, title: _('Total (4 CPUs)') }).node,
+							ppw.gauge({ live: P, id: 'cpu.util0_pm', size: 140, title: 'CPU0' }).node ]) ]),
+						ppg.box(_('Who runs where'), [ mt, E('p', { 'class': 'ppg-note' }, [ _('Linux SMP schedules kernel interrupts, PON mailbox, GSWIP switchdev, omcid, omci_ngd, and web UI across all four hardware threads.') ]) ]),
+						ppg.box(_('SFP EEPROM'), [
+							E('p', { 'class': 'ppg-note' }, [ _('Hardware I2C chip') ]),
+							E('p', { 'class': 'ppg-note' }, [ _('No CPU thread or instruction cache way is reserved for EEPROM emulation on PRX126.') ])
+						])
+					]),
+					this.cpuKv
+				] });
+		}
 		const irq = ppg.barList({ live: P, rows: IRQS.map(function(n) { return { id: 'irq.' + n + '_hz', label: n }; }) });
 		/* #535 (W707): an SMP kernel — both VPEs are Linux CPUs; the GPON drivers run on CPU0 only (the island) and every program
 		   that calls them is kept there; our EEPROM engine runs on thread context 2 beside ONE of the CPUs (CPU1 unless overridden —
@@ -370,6 +413,19 @@ return view.extend({
 	/* ---------------------------------------------------------------- the packet engine (PE_INSIGHT_498.md §6) */
 	secPe: function() {
 		const P = this.P;
+		if (this.isPrx) {
+			this.peCells = null;
+			this.poolBox = null;
+			this.peTiles = null;
+			this.peKv = E('div');
+			return ppg.section({ id: 'pe', icon: 'sliders', title: _('Datapath & switch'),
+				rt: [ 'uni.rx_kbps', 'uni.tx_kbps', 'uni.rx_pps', 'uni.tx_pps' ],
+				lead: _('Traffic is forwarded in hardware between the PON IP and the 10GBASE-R / USXGMII host port by the GSWIP-3.1 switch and Datapath Manager (DPM) with switchdev offload.'),
+				body: [
+					this.tiles([ 'uni.rx_kbps', 'uni.tx_kbps', 'uni.rx_pps', 'uni.tx_pps', 'uni.rx_drop_ps', 'uni.tx_drop_ps' ]),
+					this.peKv
+				] });
+		}
 		this.peCells = [ 0, 1, 2, 3, 4, 5 ].map(function(p) {
 			const fill = E('i', { 'class': 'pph-pf' });
 			const val = E('span', {}, [ '—' ]);
@@ -442,6 +498,16 @@ return view.extend({
 
 	paintPe: function() {
 		const P = this.P, inv = P.inventory() || {}, self = this;
+		if (this.isPrx) {
+			dom.content(this.peKv, ppg.kv([
+				[ _('Hardware switch'), 'GSWIP-3.1 (DPM port 2 PON WAN ↔ port 4 host UNI)' ],
+				[ _('Datapath manager'), 'Intel / MaxLinear DPM (switchdev + bridge VLAN offload)' ],
+				[ _('PON IP & QoS'), this.ponMode ? String(this.ponMode).toUpperCase() + ' · PRX300 PPv4 / PON QoS' : 'PRX300 PON IP' ],
+				[ _('Active GEM ports'), Array.isArray(inv.gem_in_use) ? String(inv.gem_in_use.length) : null ],
+				[ _('Hardware offload'), _('GSWIP-3.1 switchdev (Linux bridge VLAN & FDB hardware offload)') ]
+			]));
+			return;
+		}
 		const n = typeof inv.pe_count === 'number' ? inv.pe_count : null;
 		this.peCells.forEach(function(c) {
 			const on = n === null ? c.p < 4 : c.p < n;
@@ -661,8 +727,13 @@ return view.extend({
 	secOptics: function() {
 		const P = this.P;
 		this.optKv = E('div');
+		const leadText = (this.ponMode === 'ngpon2')
+			? _('The BOSA: a photodiode for the light coming down at 1596 nm and a laser sending up at 1524 nm, on the same fibre.')
+			: (this.isXpon
+				? _('The BOSA: a photodiode for the light coming down at 1577 nm and a laser sending up at 1270 nm, on the same fibre.')
+				: _('The BOSA: a photodiode for the light coming down at 1490 nm and a laser sending up at 1310 nm, on the same fibre.'));
 		return ppg.section({ id: 'optics', icon: 'light', title: _('Optics'), rt: [ 'optic.rx_nw', 'optic.tx_nw', 'optic.bias_ua', 'optic.mod_ua', 'optic.vcc_mv' ],
-			lead: _('The BOSA: a photodiode for the light coming down at 1490 nm and a laser sending up at 1310 nm, on the same fibre.'),
+			lead: leadText,
 			body: [
 				E('div', { 'class': 'ppg-grid' }, [
 					ppg.box(_('Light in'), [ this.lightIn().node, this.lightLeg, this.lightLevels ]),
@@ -677,14 +748,17 @@ return view.extend({
 	/* #545: the Light in window with the levels this unit and the router act on (▼ the stick, ▲ the router), a legend, and every
 	 * level in a table (the ones outside the bar too) */
 	lightIn: function() {
-		const w = ppg.dbmWindow({ live: this.P, id: 'optic.rx_nw', title: _('The ITU-T class B+ window: the receiver works from −28 to −8 dBm.') });
-		this.lightLeg = E('div', {}, [ gpon.lightLegend([]) ]);
+		const w = ppg.dbmWindow({ live: this.P, id: 'optic.rx_nw',
+			title: this.isXpon
+				? _('The ITU-T N1/N2 window: the receiver works from −28 to −8 dBm.')
+				: _('The ITU-T class B+ window: the receiver works from −28 to −8 dBm.') });
+		this.lightLeg = E('div', {}, [ gpon.lightLegend([], this.ponMode) ]);
 		this.lightLevels = E('div');
 		const self = this;
 		gpon.lightLimits().then(function(lim) {
 			const list = gpon.lightMarkList(lim);
 			gpon.lightMarks(w.bar, list, w.pos, w.geo);
-			dom.content(self.lightLeg, gpon.lightLegend(list));
+			dom.content(self.lightLeg, gpon.lightLegend(list, self.ponMode));
 			dom.content(self.lightLevels, list.length ? gpon.details(_('Every level'), gpon.lightTable(lim)) : '');
 		});
 		return w;
@@ -693,12 +767,29 @@ return view.extend({
 	paintOptKv: function() {
 		const o = (this.events && this.events.ngd_events && this.events.ngd_events.optic) || {};
 		const age = o.laser_age_s;
-		const pm = (this.info && this.info.pon_mode) || null;
-		const isXpon = (pm === 'xgspon' || pm === 'xgpon');
-		dom.content(this.optKv, ppg.kv([
-			[ _('Wavelengths'), isXpon ? _('1577 nm down · 1270 nm up') : _('1490 nm down · 1310 nm up') ],
+		const pm = String((this.info && this.info.pon_mode) || this.ponMode || '').toLowerCase();
+		const isNgpon2 = (pm === 'ngpon2');
+		const isXpon = (pm === 'xgspon' || pm === 'xgpon' || isNgpon2) || this.isXpon;
+		const wl = isNgpon2 ? _('1596 nm down · 1524 nm up')
+			: (isXpon ? _('1577 nm down · 1270 nm up') : _('1490 nm down · 1310 nm up'));
+		const txLabel = (pm === 'xgpon') ? _('Transmitter window (N1/N2a)')
+			: (isXpon ? _('Transmitter window (N1/N2)') : _('Transmitter window (class B+)'));
+		const txRange = (pm === 'xgspon' || isNgpon2) ? '+4 … +9 dBm'
+			: (pm === 'xgpon') ? '+2 … +7 dBm' : '+0.5 … +5 dBm';
+		const baseRows = [
+			[ _('Wavelengths'), wl ],
 			[ isXpon ? _('Receiver window (N1/N2)') : _('Receiver window (class B+)'), '−28 … −8 dBm' ],
-			[ isXpon ? _('Transmitter window (N1/N2)') : _('Transmitter window (class B+)'), isXpon ? '+2 … +7 dBm' : '+0.5 … +5 dBm' ],
+			[ txLabel, txRange ]
+		];
+		if (this.isPrx) {
+			dom.content(this.optKv, ppg.kv(baseRows.concat([
+				[ _('Optics backend'), 'PRX300 PMD I2C (0-0050 / 0-0051)' ],
+				[ _('TX_DISABLE pin'), (this.st && typeof this.st.tx_disable === 'number')
+					? (this.st.tx_disable ? _('Active (laser off)') : _('Inactive (laser allowed)')) : null ]
+			])));
+			return;
+		}
+		dom.content(this.optKv, ppg.kv(baseRows.concat([
 			/* #531 (W629): read from the optics driver when omci_ngd subscribes (state, mode, laser age, the pin wiring), then kept
 			   up to date by its events; the two pin LEVELS have no driver call, so they are known only once an event reports them */
 			[ _('Optics state'), o.state_name || null, _('The optics driver\'s state machine; "run" = the laser is calibrated and in service.') ],
@@ -710,14 +801,16 @@ return view.extend({
 				_('The TX_FAULT pin the module raises towards the router. Known when it changes.') ],
 			[ _('TX_DISABLE pin'), o.tx_disable_wired === false ? _('not wired on this module') : o.tx_disable_pin != null ? (+o.tx_disable_pin ? _('1: the router requests the laser off') : _('0: laser allowed')) : _('no change reported'),
 				_('The router\'s laser switch. Known when it changes.') ]
-		]));
+		])));
 	},
 
 	/* ---------------------------------------------------------------- SFP host */
 	secSfp: function() {
 		this.sfpBox = E('div', {}, [ E('p', { 'class': 'ppg-empty' }, [ _('Reading the EEPROM record…') ]) ]);
 		return ppg.section({ id: 'sfp', icon: 'router', title: _('SFP host'), rt: [ 'uni.link', 'optic.vcc_mv' ],
-			lead: _('The module\'s electrical side: the SGMII lane to the router, and the SFP EEPROM the router reads to learn what it holds.'),
+			lead: this.isPrx
+				? _('The module\'s electrical side: the 10GBASE-R / USXGMII SerDes lane to the router, and the hardware SFF-8472 SFP+ EEPROM (0x50 / 0x51).')
+				: _('The module\'s electrical side: the SGMII lane to the router, and the SFP EEPROM the router reads to learn what it holds.'),
 			body: [
 				this.tiles([ 'uni.link', 'uni.duplex', 'optic.vcc_mv' ]),
 				this.sfpBox
@@ -761,7 +854,7 @@ return view.extend({
 		]) ]);
 		const a = d.a2_110 || {}, id = d.identity || {}, hw = d.host_writes || {};
 		const cmds = (d.host_commands || []).slice(0, 8);
-		dom.content(this.sfpBox, [ E('div', { 'class': 'ppg-grid' }, [
+		const boxes = [
 			ppg.box(_('What the router reads (DDM)'), [ ddm, E('p', { 'class': 'ppg-note' }, [ _('The router\'s numbers are refreshed every 5 s; the module\'s every second.') ]) ]),
 			ppg.box(_('Status bits the router sees'), [ ppg.kv([
 				[ 'RX_LOS', yesNo(a.rx_los) ], [ 'TX_FAULT', yesNo(a.tx_fault) ], [ 'TX_DISABLE', yesNo(a.tx_disable_state) ], [ _('Data not ready'), yesNo(a.data_not_ready) ],
@@ -771,14 +864,24 @@ return view.extend({
 			ppg.box(_('What the EEPROM says it is'), [ ppg.kv([
 				[ _('Vendor'), id.vendor || null ], [ _('Part number'), id.part_number || null ], [ _('Revision', 'hardware revision'), id.revision || null ],
 				[ _('Serial number'), id.vendor_sn || null ], [ _('Date code'), id.date_code || null ]
-			]) ]),
-			ppg.box(_('Writes by the router'), [ ppg.kv([
+			]) ])
+		];
+		if (this.isPrx) {
+			boxes.push(ppg.box(_('EEPROM hardware'), [ ppg.kv([
+				[ _('I2C addresses'), '0-0050 (A0h) · 0-0051 (A2h)' ],
+				[ _('Write protection'), (d.write_protect && d.write_protect.enabled) ? _('Enabled') : _('Disabled') ],
+				[ _('Nominal bit rate'), (d.br_nominal && typeof d.br_nominal.value === 'number') ? (d.br_nominal.value / 10).toFixed(1) + ' Gbit/s' : null ]
+			]) ]));
+		}
+		else {
+			boxes.push(ppg.box(_('Writes by the router'), [ ppg.kv([
 				[ _('Writes'), typeof hw.count === 'number' ? String(hw.count) : null ], [ _('Last written'), hw.last || null ]
 			]), cmds.length ? E('ol', { 'class': 'pph-tl' }, cmds.map(function(c) {
 				return E('li', {}, [ E('time', {}, [ 'A2:' + c.byte ]), tag('0x' + (+c.value).toString(16)), E('span', {}, [ c.action || '' ]) ]);
 			})) : E('p', { 'class': 'ppg-note' }, [ _('The router has sent no command.') ]) ]),
-			this.readsBox(d)
-		]) ]);
+			this.readsBox(d));
+		}
+		dom.content(this.sfpBox, [ E('div', { 'class': 'ppg-grid' }, boxes) ]);
 	},
 
 	/* #546 (W647 + W652): which parts of the EEPROM the router has read, and when (the emulator's read map, drained every second
@@ -994,12 +1097,17 @@ return view.extend({
 
 	/* ---------------------------------------------------------------- Flash */
 	secFlash: function() {
+		const isPrx = this.isPrx;
 		this.mapBox = E('div', { 'class': 'pph-map' });
 		this.slotBox = E('div', {}, [ E('p', { 'class': 'ppg-empty' }, [ _('Reading the flash…') ]) ]);
-		const lead = E('span', {}, [ _('16 MiB of SPI NOR flash: the boot loader, its settings, and two firmware images — one runs, the other waits. Inspect reads what an image holds from the flash itself.') ]);
+		const lead = E('span', {}, [ isPrx
+			? _('128 MiB of SPI-NAND flash: U-Boot, redundant U-Boot environment, GPHY firmware, factory calibration, bootcore, and UBI dual-bank firmware (system_sw).')
+			: _('16 MiB of SPI NOR flash: the boot loader, its settings, and two firmware images — one runs, the other waits. Inspect reads what an image holds from the flash itself.') ]);
 		gpon.flashPart().then(function(f) {
 			if (f && f.label)
-				dom.content(lead, _('16 MiB of SPI NOR flash (%s): the boot loader, its settings, and two firmware images — one runs, the other waits. Inspect reads what an image holds from the flash itself.').format(f.label));
+				dom.content(lead, (isPrx
+					? _('%s: U-Boot, redundant U-Boot environment, GPHY firmware, factory calibration, bootcore, and UBI dual-bank firmware (system_sw).')
+					: _('16 MiB of SPI NOR flash (%s): the boot loader, its settings, and two firmware images — one runs, the other waits. Inspect reads what an image holds from the flash itself.')).format(f.label));
 		});
 		return ppg.section({ id: 'flash', icon: 'stick', title: _('Flash'),
 			lead: lead,
@@ -1039,6 +1147,52 @@ return view.extend({
 			return;
 		}
 		const env = st.env || {}, h = st.health || {}, hs = h.slots || [];
+		if (this.isPrx) {
+			const f0 = st.slots.filter(function(x) { return x.slot === 0; })[0] || {};
+			const f1 = st.slots.filter(function(x) { return x.slot === 1; })[0] || {};
+			const parts = [
+				{ id: 'uboot', label: 'U-Boot', sub: '1 MiB', offs: 0, size: 0x100000 },
+				{ id: 'env', label: 'env A+B', sub: '512 KiB', offs: 0x100000, size: 0x80000 },
+				{ id: 'cal', label: 'cal', sub: '1 MiB', offs: 0x1c0000, size: 0x100000 },
+				{ id: 'bankA', label: 'Bank A', sub: mib(f0.size || 0), offs: 0x12c0000, size: f0.size || 0x1000000,
+					sub2: f0.present ? (f0.ok ? _('bootable') : _('not bootable')) : _('not found'),
+					status: env.img_validA === 'true' ? (f0.ok ? 'ok' : 'err') : 'off' },
+				{ id: 'bankB', label: 'Bank B', sub: mib(f1.size || 0), offs: 0x22c0000, size: f1.size || 0x1000000,
+					sub2: f1.present ? (f1.ok ? _('bootable') : _('not bootable')) : _('not found'),
+					status: env.img_validB === 'true' ? (f1.ok ? 'ok' : 'err') : 'off' }
+			];
+			const spec = { kind: 'flash', title: _('The SPI-NAND flash and dual banks'),
+				desc: _('The 128 MiB SPI-NAND flash: boot loader, redundant environment, calibration and Bank A / Bank B UBI images.'),
+				total: 0x8000000, parts: parts, windows: [] };
+			if (this.map) this.map.update(spec);
+			else this.map = gsvg.mount(this.mapBox, spec);
+			const self = this;
+			const commitBank = env.commit_bank || env.active_bank;
+			const cards = [ 0, 1 ].map(function(s) {
+				const bch = s === 0 ? 'A' : 'B';
+				const f = st.slots.filter(function(x) { return x.slot === s; })[0] || {};
+				const v = hs.filter(function(x) { return x.slot === s; })[0] || hs[s] || {};
+				const tags = [];
+				if (st.running_slot === s) tags.push(tag(_('running'), 'ok'));
+				if (commitBank === bch) tags.push(tag(_('boots next')));
+				tags.push(env['img_valid' + bch] === 'true' ? tag(_('marked valid')) : tag(_('marked invalid'), 'warn'));
+				return E('div', { 'class': 'pph-slot' }, [ E('h4', {}, [ 'Bank ' + bch ].concat(tags)), ppg.kv([
+					[ _('Holds'), f.present ? gpon.slotKindText(v.kind) : _('not found') ],
+					[ _('Volumes'), (f.dev && f.rootfs_dev) ? (f.dev + ' + ' + f.rootfs_dev) : null ],
+					[ _('Image name'), f.name || env['img_version' + bch] || null ],
+					[ _('Built'), typeof f.time === 'number' ? new Date(f.time * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : null ],
+					[ _('Kernel'), f.kernel ? mib(f.kernel) : null ],
+					[ _('Root filesystem'), f.rootfs ? mib(f.rootfs) : null ],
+					[ _('Checked'), f.present ? (f.ok ? _('bootable') : (f.reason ? gpon.slotReasonText(f.reason) : _('not bootable'))) : null ]
+				]), self.insp.part(s) ]);
+			});
+			cards.unshift(this.ubootCard());
+			dom.content(this.slotBox, [ E('div', { 'class': 'pph-slots' }, cards), this.insp.compare(), ppg.kv([
+				[ _('Running from'), st.ram_boot ? _('RAM (a test boot: nothing in the flash changes)') : (st.running_slot === 0 ? 'Bank A' : (st.running_slot === 1 ? 'Bank B' : null)) ],
+				[ _('Settings (U-Boot environment)'), h.readable ? (h.redundant ? (h.identical === false ? _('two copies, different') : _('two copies, identical')) : _('one copy')) : _('not readable') ]
+			]), E('p', { 'class': 'ppg-note' }, [ _('Change these on GPON → Boot loader.') ]) ]);
+			return;
+		}
 		const mks = /^(0[xX])?[0-9a-fA-F]{1,8}$/.test(env.max_kernel_size || '') ? parseInt(env.max_kernel_size, 16) : null;
 		const offs = [ 0xC0000, 0x800000 ];
 		const parts = [
@@ -1095,7 +1249,9 @@ return view.extend({
 		const self = this, d = this.ubootDoc;
 		const kids = [ E('h4', {}, [ 'U-Boot', tag(_('read-only')) ]) ];
 		if (!d) {
-			kids.push(E('p', { 'class': 'ppg-note' }, [ _('The boot loader in the first 256 KiB of the flash: the program that starts the module and chooses the image.') ]),
+			kids.push(E('p', { 'class': 'ppg-note' }, [ this.isPrx
+				? _('The boot loader in the first 1 MiB of the SPI-NAND flash (mtd0): the program that starts the module and chooses the bank.')
+				: _('The boot loader in the first 256 KiB of the flash: the program that starts the module and chooses the image.') ]),
 				E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, function() {
 					return L.resolveDefault(callUbootInspect(), { error: 'rpc' }).then(function(r) { self.ubootDoc = r || { error: 'rpc' }; self.paintFlash(); });
 				}) }, [ _('Inspect') ]));
@@ -1116,7 +1272,7 @@ return view.extend({
 			[ _('Built'), b.built || null ],
 			[ _('Board'), [ u.board, u.build ].filter(function(x) { return x; }).join(' · ') || null ],
 			[ _('Size'), typeof u.used_bytes === 'number' && typeof u.dev_bytes === 'number' ? _('%s used of %s').format(mib(u.used_bytes), mib(u.dev_bytes)) : null ],
-			[ _('Known build'), known || _('unrecognised'), _('Recognised by the fingerprint of its bytes.') ],
+			[ _('Known build'), known || (this.isPrx ? _('PRX126 SPI-NAND') : _('unrecognised')), _('Recognised by the fingerprint of its bytes.') ],
 			[ 'MD5', used ? E('code', { 'class': 'pph-code-i' }, [ short(used.md5) ]) : null, _('Of the bytes U-Boot uses (the rest of the partition is empty).') ],
 			[ 'SHA-256', used ? E('code', { 'class': 'pph-code-i' }, [ short(used.sha256) ]) : null ],
 			[ _('Compiler'), u.compiler || null ],
@@ -1136,7 +1292,7 @@ return view.extend({
 		return ppg.section({ id: 'memory', icon: 'building', title: _('Memory'), rt: [ 'mem.avail_kb', 'mem.free_kb', 'mem.cached_kb', 'mem.shmem_kb' ],
 			/* DEVIATIONS F-VPE1-RAM: Linux gets the stock 1 MB window back but one 16 KiB hole (mem=1008K@0x3f04000), where the
 			   SFP EEPROM engine (sfp_i2c_tc.bin, the one engine since W915) is loaded */
-			lead: _('64 MB of RAM: all of it for Linux except 16 KB, where the SFP EEPROM firmware runs.'),
+			lead: this.isPrx ? _('1 GB of RAM, all available to Linux SMP.') : _('64 MB of RAM: all of it for Linux except 16 KB, where the SFP EEPROM firmware runs.'),
 			body: [
 				E('div', { 'class': 'ppg-grid' }, [
 					ppg.box(_('Where it goes'), [ this.memBox ]),
@@ -1230,8 +1386,12 @@ return view.extend({
 			[ 'Peter-Pon', rel.PETERPON_REVISION ? rel.PETERPON_REVISION + (rel.PETERPON_BUILD_DATE ? ' · ' + rel.PETERPON_BUILD_DATE : '') : null ],
 			[ 'OpenWrt', [ osr.DISTRIB_ID, osr.DISTRIB_RELEASE, osr.DISTRIB_REVISION ].filter(function(x) { return x; }).join(' ') || osr.DISTRIB_DESCRIPTION || null ],   /* #742: the DESCRIPTION names Peter-Pon */
 			[ _('Kernel'), inv.kernel || sw.kernel || null ],
-			[ _('GPON drivers'), _('our port of the 7.5.1 drivers') + ((dev || fix) ? ' · ' + _('%s deviations and %s fixes, each written down with its reason.').format(dev || '?', fix || '?') : '') ],
-			[ _('Vendor base'), st.iop_version || null, _('The MIB templates, configuration defaults and packet-engine firmware this image takes from Wacke Cao\'s firmware (基于新版固件修改, beta 2026.08.14). omcid and the GPON tools are this firmware\'s own.') ],
+			this.isPrx
+				? [ _('PON drivers'), _('PRX300 kernel drivers (PON mailbox, DPM, GSWIP-3.1 switchdev, SerDes, PMD I2C)') ]
+				: [ _('GPON drivers'), _('our port of the 7.5.1 drivers') + ((dev || fix) ? ' · ' + _('%s deviations and %s fixes, each written down with its reason.').format(dev || '?', fix || '?') : '') ],
+			[ _('Vendor base'), st.iop_version || null, this.isPrx
+				? _('The OMCI MIB templates and configuration defaults. omcid and the PON tools are provided by omci-utils-ng.')
+				: _('The MIB templates, configuration defaults and packet-engine firmware this image takes from Wacke Cao\'s firmware (基于新版固件修改, beta 2026.08.14). omcid and the GPON tools are this firmware\'s own.') ],
 			[ 'omci-utils-ng', pk['omci-utils-ng'] || null ],
 			[ 'luci-app-gpon', pk['luci-app-gpon'] || null ],
 			[ _('Uptime'), upText ]
@@ -1265,7 +1425,7 @@ return view.extend({
 					]) ]),
 					ppg.box(_('Debug Information'), [ ppg.kv([
 						[ _('OLT Vendor'), gpon.oltText(info), _('Vendor of the OLT, detected from the OMCI traffic (HWTC = Huawei, ALCL = Nokia/Alcatel-Lucent, ZTEG = ZTE). Empty until OMCI has started.') ],
-						[ _('VLANs in Use'), info.vlan_info, _('VLAN IDs currently programmed in the packet engine (GPE).') ],
+						[ _('VLANs in Use'), info.vlan_info, this.isPrx ? _('Active VLANs and bridges currently programmed in Linux / GSWIP switchdev.') : _('VLAN IDs currently programmed in the packet engine (GPE).') ],
 						[ _('Last Reboot Cause'), rebootWords(info), _('Why the module last restarted, as U-Boot recorded it at this boot: power-on, the reset pin, the watchdog, the operator, or a restart by software (with the reason the monitor wrote down).') ],
 						[ _('Automatic Reboots'), gpon.rebootText(st), _('How many times in a row "Reboot When Not Registered" (Automatic Maintenance tab, off by default) had rebooted the module when this boot started. The monitor sets the stored count back to 0 once the ONU reaches O5. No other reboot or restart is counted here.') ]
 					]) ])
@@ -1356,6 +1516,12 @@ return view.extend({
 		ppg.injectStyle();
 		const info = data[0] || {}, st = data[1] || {}, sw = data[2] || {}, rel = data[3];
 		const self = this;
+		this.isPrx = (st.platform === 'prx300') || (info.platform === 'prx300');
+		this.ponMode = String(st.pon_mode || info.pon_mode || '').toLowerCase();
+		this.isXpon = (this.ponMode === 'xgspon' || this.ponMode === 'xgpon' || this.ponMode === 'ngpon2');
+		if (typeof ppm.setPonMode === 'function')
+			ppm.setPonMode(this.ponMode);
+		this.st = st;
 		this.P = live.page();
 		this.all = [];
 		this.charts = [];
@@ -1374,7 +1540,7 @@ return view.extend({
 		this.procs = null;
 		this.procSeen = false;
 		this.procAt = 0;
-		this.insp = pps.inspector();
+		this.insp = pps.inspector(this.isPrx ? { slotText: function(s) { return s === 0 ? 'Bank A' : 'Bank B'; } } : undefined);
 		/* #531, TASKS #640, W1063: the stick as stick_id identifies it — its model, else its board family — not the stick this image
 		   was built for (a firmware built for one stick runs on its sisters); the device tree's model only when stick_id cannot be read */
 		Promise.all([ gpon.board(), gpon.stickId() ]).then(function(r) {
@@ -1392,16 +1558,22 @@ return view.extend({
 			if (self.paintPe) self.paintPe();
 			self.paintNor();
 		});
-		this.stick = gsvg.stick({ onblock: function(n) {
-			const s = BLOCK_SEC[n];
-			const el = s && document.getElementById('ppg-' + s);
-			if (el) {
-				self.bar.select(s);
-				el.scrollIntoView({ behavior: ppt.reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+		this.stick = gsvg.stick({
+			platform: this.isPrx ? 'prx300' : 'falcon',
+			ponMode: this.ponMode,
+			onblock: function(n) {
+				const s = BLOCK_SEC[n];
+				const el = s && document.getElementById('ppg-' + s);
+				if (el) {
+					self.bar.select(s);
+					el.scrollIntoView({ behavior: ppt.reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+				}
 			}
-		} });
+		});
 		this.pill = ppg.livePill(this.P);
-		this.bar = ppg.chipBar(SECTIONS.map(function(s) { return { id: s[0], icon: s[1], label: s[2] }; }), { label: _('Sections of this page') });
+		this.bar = ppg.chipBar(SECTIONS.map(function(s) {
+			return { id: s[0], icon: s[1], label: (self.isPrx && s[0] === 'pe') ? _('Datapath & switch') : s[2] };
+		}), { label: _('Sections of this page') });
 		const secs = [ this.secCpu(), this.secPe(), this.secGpon(), this.secOptics(), this.secSfp(), this.secTraffic(), this.secQos(), this.secFlash(),
 			this.secMemory(), this.secSoftware(sw, rel, st), this.secIdentity(info, st) ];
 		this.root = E('div', { 'class': 'pph' }, [

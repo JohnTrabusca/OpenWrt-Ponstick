@@ -44,6 +44,7 @@
 				"/usr/sbin/omng flash_map backup": [ "exec" ],
 				"/usr/sbin/omng flash_map backup --part uboot_env": [ "exec" ],
 				"/usr/sbin/omng flash_map backup --part uboot": [ "exec" ],
+				"/usr/sbin/omng flash_map backup --part calibration": [ "exec" ],
 				"/usr/sbin/omng flash_map backup --part image0": [ "exec" ],
 				"/usr/sbin/omng flash_map backup --part image1": [ "exec" ]
 			},

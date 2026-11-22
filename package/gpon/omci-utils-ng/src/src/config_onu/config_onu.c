@@ -55,6 +55,9 @@
 #include "../common/omng_fwzone.h"
 #include "../sfp_i2c/sfp_img.h"
 #include "../common/omng_board.h"   /* W1178: the board fact (was stock2's is_nokia_device: `ver` ∋ "2015.04") */
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
 
 #define GOI_STAMP "/etc/optic/.goi_recovered"
 #define GOI_BACKUP_PREV "/etc/optic/goi_config.env.prev"
@@ -529,6 +532,14 @@ static void apply_mgmt_vlan(void)
 {
 	char v[CO_V], ty[CO_V], dev[CO_V];
 	u32 vid = 0;
+	bool is_prx = false;
+	const char *mgmt_dev;
+
+#if defined(__mips__)
+	is_prx = prx300_is_active();
+#endif
+	mgmt_dev = is_prx ? PRX300_MGMT_IFNAME : MGMT_DEV;
+
 	if (co_uci_pkg_err("gpon")) {          /* #574: unreadable gpon = "every option absent"; do not act on a read failure */
 		co_log("Management VLAN not reconciled: /etc/config/gpon cannot be read.");
 		return;
@@ -554,21 +565,26 @@ static void apply_mgmt_vlan(void)
 	}
 	if (!exists) {                         /* MISSING -> (re)create: this is also the self-heal of a user deletion */
 		co_uci_set("network.mgmt", "interface");
-		co_uci_set("network.mgmt.device", MGMT_DEV);
+		co_uci_set("network.mgmt.device", mgmt_dev);
 		co_uci_set("network.mgmt.proto", "dhcp");
+		if (is_prx) {
+			co_uci_set("network.mgmt.defaultroute", "1");
+			co_uci_set("network.mgmt.metric", "100");
+			co_uci_set("network.mgmt.peerdns", "0");
+		}
 		if (co_uci_commit("network") < 0) return;
 		co_log("Management VLAN %u: created interface mgmt (device %s, proto dhcp, firewall zone wan) so a DHCP "
-		       "client runs on the host port.", vid, MGMT_DEV);
+		       "client runs on the host port.", vid, mgmt_dev);
 		co_fw_zones("mgmt", true);
 		return;
 	}
-	/* EXISTS: reconcile the two invariants we own (the @host binding and the wan zone's entry); keep the user's proto */
+	/* EXISTS: reconcile the two invariants we own (the device binding and the wan zone's entry); keep the user's L3 opts */
 	co_uci_get("network.mgmt.device", dev, sizeof dev);
-	if (!str_eq(dev, MGMT_DEV)) {
-		co_uci_set("network.mgmt.device", MGMT_DEV);
+	if (!str_eq(dev, mgmt_dev)) {
+		co_uci_set("network.mgmt.device", mgmt_dev);
 		if (co_uci_commit("network") == 0)
-			co_log("Management VLAN %u: repaired interface mgmt (device " MGMT_DEV "); its addressing (proto) was left "
-			       "as configured.", vid);
+			co_log("Management VLAN %u: repaired interface mgmt (device %s); its addressing (proto) was left "
+			       "as configured.", vid, mgmt_dev);
 	}
 	co_fw_zones("mgmt", true);
 }
@@ -700,18 +716,94 @@ static int switch_locks_take(int fds[2])
 	return 0;
 }
 
+static int prx_ubi_dev_for(const char *vol_name, char *dev_out, size_t cap)
+{
+	DIR *dir = opendir("/sys/class/ubi");
+	if (!dir) return -1;
+	struct dirent *de;
+	int rc = -1;
+	while ((de = readdir(dir)) != NULL) {
+		if (strncmp(de->d_name, "ubi0_", 5) != 0) continue;
+		char sp[320], nbuf[64];
+		snprintf(sp, sizeof sp, "/sys/class/ubi/%s/name", de->d_name);
+		long n = io_read_file(sp, nbuf, sizeof nbuf - 1);
+		if (n <= 0) continue;
+		while (n > 0 && (nbuf[n - 1] == '\n' || nbuf[n - 1] == '\r')) n--;
+		nbuf[n] = 0;
+		if (str_eq(nbuf, vol_name)) {
+			snprintf(dev_out, cap, "/dev/%s", de->d_name);
+			rc = 0;
+			break;
+		}
+	}
+	closedir(dir);
+	return rc;
+}
+
+static int cmd_switch_prx300(char cur_bank)
+{
+	char tgt = (cur_bank == 'A') ? 'B' : 'A';
+	char kvol[16], rvol[16], kdev[48], rdev[48];
+	snprintf(kvol, sizeof kvol, "kernel%c", tgt);
+	snprintf(rvol, sizeof rvol, "rootfs%c", tgt);
+	if (prx_ubi_dev_for(kvol, kdev, sizeof kdev) < 0 || prx_ubi_dev_for(rvol, rdev, sizeof rdev) < 0) {
+		co_log("switch: bank%c volumes not found; nothing changed.", tgt);
+		return 1;
+	}
+	int kfd = open(kdev, O_RDONLY | O_CLOEXEC), rfd = open(rdev, O_RDONLY | O_CLOEXEC);
+	u8 kh[4] = { 0 }, rh[4] = { 0 };
+	long kn = (kfd >= 0) ? io_pread_full(kfd, kh, 4, 0) : -1;
+	long rn = (rfd >= 0) ? io_pread_full(rfd, rh, 4, 0) : -1;
+	if (kfd >= 0) close(kfd);
+	if (rfd >= 0) close(rfd);
+	if (kn != 4 || kh[0] != 0x27 || kh[1] != 0x05 || kh[2] != 0x19 || kh[3] != 0x56 ||
+	    rn != 4 || rh[0] != 'h' || rh[1] != 's' || rh[2] != 'q' || rh[3] != 's') {
+		co_log("switch: bank%c does not hold a valid bootable image; nothing changed.", tgt);
+		return 1;
+	}
+	int fds[2] = { -1, -1 };
+	if (switch_locks_take(fds)) {
+		co_log("switch: a flash job (a copy, a layout change or a flash test) is running; nothing changed.");
+		dprintf(2, "config_onu switch: a flash job is running; nothing changed\n");
+		for (int i = 0; i < 2; i++) if (fds[i] >= 0) close(fds[i]);
+		return 1;
+	}
+	char valid_key[16], tgt_str[2] = { tgt, 0 };
+	snprintf(valid_key, sizeof valid_key, "img_valid%c", tgt);
+	const char *const a1[] = { "/usr/sbin/fw_setenv", valid_key, "true", NULL };
+	const char *const a2[] = { "/usr/sbin/fw_setenv", "img_activate", NULL };
+	const char *const a3[] = { "/usr/sbin/fw_setenv", "commit_bank", tgt_str, NULL };
+	int rc = 0;
+	if (co_run(a1, 5000) != 0 || co_run(a2, 5000) != 0 || co_run(a3, 5000) != 0) {
+		co_log("switch: fw_setenv failed while committing bank%c.", tgt);
+		rc = 1;
+	} else {
+		co_log("switch: committed PRX126 U-Boot bank%c for next boot.", tgt);
+	}
+	for (int i = 0; i < 2; i++) if (fds[i] >= 0) close(fds[i]);
+	return rc;
+}
+
 static int cmd_switch_image(void)
 {
 	char mtd[4096];
 	co_dbg_exec("cat /proc/mtd | grep image | cut -c 31");
 	long n = io_read_file("/proc/mtd", mtd, sizeof mtd);
 	char c = n > 0 ? co_mtd_slot_char(mtd, (size_t)n) : 0;
-	if (!c) {
-		/* W950: the single-slot layout (`omng flash_map layout --single`): one partition, both slot definitions name it */
-		if (n > 0) co_log("switch: this module has one flash slot (the single-slot layout); nothing changed.");
-		return 0;
-	}
-	if (c != '0' && c != '1') {                     /* FIX F12: committed_image is 0 or 1 on this U-Boot */
+	if (!c || (c != '0' && c != '1')) {
+		char cmd[1024];
+		long cn = io_read_file("/proc/cmdline", cmd, sizeof cmd - 1);
+		if (cn > 0) {
+			cmd[cn] = 0;
+			if (strstr(cmd, "rootfsname=rootfsB")) return cmd_switch_prx300('B');
+			if (strstr(cmd, "rootfsname=rootfsA")) return cmd_switch_prx300('A');
+		}
+		if (!c) {
+			/* W950: the single-slot layout (`omng flash_map layout --single`): one partition, both slot definitions name it */
+			if (n > 0) co_log("switch: this module has one flash slot (the single-slot layout); nothing changed.");
+			return 0;
+		}
+		/* FIX F12: committed_image is 0 or 1 on this U-Boot */
 		co_log("switch: /proc/mtd names no image0/image1 slot; nothing changed.");
 		return 0;
 	}
@@ -737,8 +829,173 @@ static int cmd_switch_image(void)
 	return 0;
 }
 
+#if defined(__mips__)
+/* PRX126 TTL UART mux resides on gpio0 (16300000.gpio, 32 lines): offset 28 = UART_RX, offset 30 = UART_TX / TX_FAULT. */
+static long prx_gpio_base(void)
+{
+	DIR *d = opendir("/sys/class/gpio");
+	if (!d) return -1;
+	struct dirent *de;
+	long match_base = -1, fallback_base = -1;
+	while ((de = readdir(d)) != NULL) {
+		if (strncmp(de->d_name, "gpiochip", 8) != 0 || strlen(de->d_name) > 40) continue;
+		char sp[128], lb[64], bs[16], ng[16];
+		snprintf(sp, sizeof sp, "/sys/class/gpio/%s/base", de->d_name);
+		if (io_read_file(sp, bs, sizeof bs) <= 0) continue;
+		snprintf(sp, sizeof sp, "/sys/class/gpio/%s/ngpio", de->d_name);
+		if (io_read_file(sp, ng, sizeof ng) <= 0) continue;
+		long b = omng_gpio_dec(bs), n = omng_gpio_dec(ng);
+		if (b < 0 || n != 32) continue;
+		snprintf(sp, sizeof sp, "/sys/class/gpio/%s/label", de->d_name);
+		if (io_read_file(sp, lb, sizeof lb) > 0 &&
+		    (strstr(lb, "16300000.gpio") || strstr(lb, "gpiochip0") || strstr(lb, "gpio0"))) {
+			match_base = b;
+			break;
+		}
+		if (fallback_base < 0)
+			fallback_base = b;
+	}
+	closedir(d);
+	return match_base >= 0 ? match_base : fallback_base;
+}
+
+static int prx_gpio_set_dir(long num, const char *dir_str)
+{
+	char dpath[96], nbuf[32];
+	snprintf(dpath, sizeof dpath, "/sys/class/gpio/gpio%ld/direction", num);
+	if (access(dpath, F_OK) != 0) {
+		int efd = open("/sys/class/gpio/export", O_WRONLY | O_CLOEXEC);
+		if (efd < 0) return -1;
+		snprintf(nbuf, sizeof nbuf, "%ld", num);
+		long wn = io_write_all(efd, nbuf, strlen(nbuf));
+		close(efd);
+		if (wn < 0 && access(dpath, F_OK) != 0) return -1;
+	}
+	int dfd = open(dpath, O_WRONLY | O_CLOEXEC);
+	if (dfd < 0) return -1;
+	int r = io_write_str(dfd, dir_str);
+	close(dfd);
+	return r < 0 ? -1 : 0;
+}
+
+static int prx_apply_console_gpio(bool enable)
+{
+	long base = prx_gpio_base();
+	if (base < 0) {
+		co_log("PRX126 TTL console: 32-pin gpio0 controller not found.");
+		return -1;
+	}
+	int r_rx = prx_gpio_set_dir(base + 28, "high");
+	int r_tx = prx_gpio_set_dir(base + 30, enable ? "high" : "low");
+	if (r_rx != 0 || r_tx != 0) {
+		co_log("PRX126 TTL console: failed setting GPIO %ld/%ld (rc %d/%d).",
+		       base + 28, base + 30, r_rx, r_tx);
+		return -1;
+	}
+	return 0;
+}
+
+static int prx_env_console_en(bool *is_set, bool *enabled)
+{
+	char out[64];
+	const char *const argv[] = { "/usr/sbin/fw_printenv", "-n", "console_en", NULL };
+	int rc = co_run_capture_err(argv, out, sizeof out, 5000, PROC_NULL);
+	if (rc == 0) {
+		size_t len = strlen(out);
+		while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r' || out[len - 1] == ' '))
+			out[--len] = 0;
+		*is_set = true;
+		*enabled = !str_eq(out, "0");
+		return 0;
+	}
+	if (rc > 0 && access("/etc/fw_env.config", R_OK) == 0) {
+		*is_set = false;
+		*enabled = true; /* stock XM_P00_0.09.01 defaults unset console_en to enabled */
+		return 0;
+	}
+	return -1;
+}
+
+static int prx_console_init(void)
+{
+	bool is_set = false, en = true;
+	if (prx_env_console_en(&is_set, &en) != 0) {
+		co_log("PRX126 TTL console: unable to read U-Boot console_en.");
+		return 1;
+	}
+	int grc = prx_apply_console_gpio(en);
+	char asc[CO_V];
+	co_uci_get("gpon.onu.asc", asc, sizeof asc);
+	if (en && !str_eq(asc, "1")) {
+		co_log("PRX126 TTL console enabled, syncing system config ...");
+		co_uci_set("gpon.onu.asc", "1");
+		co_uci_commit("gpon.onu.asc");
+	} else if (!en && str_eq(asc, "1")) {
+		co_log("PRX126 TTL console disabled, syncing system config ...");
+		co_uci_delete("gpon.onu.asc");
+		co_uci_commit("gpon.onu.asc");
+	}
+	co_log("PRX126 TTL console %s (console_en=%s%s).",
+	       en ? "enabled" : "disabled", is_set ? (en ? "1" : "0") : "unset->1",
+	       grc == 0 ? "" : ", gpio error");
+	return grc == 0 ? 0 : 1;
+}
+
+static int prx_console_apply(void)
+{
+	if (co_uci_pkg_err("gpon")) {
+		co_log("PRX126 TTL console not changed: /etc/config/gpon cannot be read.");
+		return 1;
+	}
+	char asc[CO_V];
+	co_uci_get("gpon.onu.asc", asc, sizeof asc);
+	bool want = str_eq(asc, "1");
+	bool is_set = false, cur_en = true;
+	int env_rc = prx_env_console_en(&is_set, &cur_en);
+	if (env_rc == 0 && (!is_set || cur_en != want)) {
+		const char *const argv[] = { "/usr/sbin/fw_setenv", "console_en", want ? "1" : "0", NULL };
+		if (co_run(argv, 5000) != 0) {
+			co_log("PRX126 TTL console: fw_setenv console_en=%s failed.", want ? "1" : "0");
+			return 1;
+		}
+	} else if (env_rc != 0) {
+		co_log("PRX126 TTL console: could not read U-Boot console_en; applying GPIO state only.");
+	}
+	if (prx_apply_console_gpio(want) != 0)
+		return 1;
+	co_log("PRX126 TTL console %s (console_en=%s, applied immediately).",
+	       want ? "enabled" : "disabled", want ? "1" : "0");
+	return env_rc == 0 ? 0 : 1;
+}
+
+static int cmd_prx_console(const char *sub)
+{
+	if (!prx300_is_active()) {
+		dprintf(2, "config_onu prx_console: PRX126 target only\n");
+		return 1;
+	}
+	if (sub && str_eq(sub, "init")) return prx_console_init();
+	if (sub && str_eq(sub, "apply")) return prx_console_apply();
+	dprintf(2, "usage: config_onu prx_console init|apply\n");
+	return 2;
+}
+#else
+static int cmd_prx_console(const char *sub)
+{
+	(void)sub;
+	dprintf(2, "config_onu prx_console: PRX126 target only\n");
+	return 1;
+}
+#endif
+
 static void cmd_switch_asc(void)
 {
+#if defined(__mips__)
+	if (prx300_is_active()) {
+		(void)prx_console_apply();
+		return;
+	}
+#endif
 	char ae[CO_V], asc[CO_V];
 	co_env_get("asc0", ae, sizeof ae);
 	co_uci_get("gpon.onu.asc", asc, sizeof asc);
@@ -754,6 +1011,12 @@ static void cmd_switch_asc(void)
 
 static void cmd_init_asc(void)
 {
+#if defined(__mips__)
+	if (prx300_is_active()) {
+		(void)prx_console_init();
+		return;
+	}
+#endif
 	char ae[CO_V], asc[CO_V];
 	co_env_get("asc0", ae, sizeof ae);
 	co_uci_get("gpon.onu.asc", asc, sizeof asc);
@@ -2309,7 +2572,7 @@ static const char co_usage[] =
 	"  uboot_check FILE    what uboot_set would say about FILE's changes, nothing written\n"
 	"Run by the system: boot (the GPON start-up), init and update (when the service stops), cred_check\n"
 	"  (omcid's start), apply_rules (LuCI), omcid_restart_process (the monitor), uboot_sf (the first\n"
-	"  boot after an upgrade), host_identity (the EEPROM service, when the router writes the module's identity)\n"
+	"  boot after an upgrade), prx_console (PRX126 TTL UART init/apply), host_identity (the EEPROM service, when the router writes the module's identity)\n"
 	"  -h, --help          show this text\n";
 
 #ifdef CONFIG_ONU_SANDBOX
@@ -2377,6 +2640,7 @@ int main(int argc, char **argv, char **envp)
 	else if (str_eq(c, "uboot_undo")) return co_uboot_undo();
 	else if (str_eq(c, "uboot_check")) return co_uboot_check(argc > 2 ? argv[2] : NULL);   /* TASKS #669: the agent API */
 	else if (str_eq(c, "uboot_sf")) return co_uboot_sf(argc > 2 ? argv[2] : "");   /* W735: U-Boot's 100 MHz kernel read */
+	else if (str_eq(c, "prx_console")) return cmd_prx_console(argc > 2 ? argv[2] : NULL);
 	else if (str_eq(c, "boot")) return co_boot_verb(argc, argv);   /* TASKS #657 step B: the native bring-up (boot/) */
 	else {                                          /* stock: any verb exited 0 silently (W855) */
 		dprintf(2, "config_onu: unknown command '%s'\n%s", c, co_usage);

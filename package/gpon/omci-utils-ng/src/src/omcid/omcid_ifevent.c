@@ -24,6 +24,9 @@
 #include "omcid_alarm.h"   /* omcid_avc_send, omcid_class_avc_mask */
 #include "str/str.h"
 #include <string.h>
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
 
 /* ============================================================================================ the event's fields */
 /* (2026-10-14) The ubus wire codec that lived here is gone: the daemon receives the event through libubus
@@ -140,6 +143,10 @@ int omcid_ifevent(struct omci_ctx *ctx, struct mib *mib, const char *ifname, boo
 		inst = 0;
 	} else if (str_eq(ifname, OMCID_NET_IPHOST)) {
 		inst = 0;
+#if defined(__mips__)
+	} else if (prx300_is_active() && (str_eq(ifname, "mgmt") || str_eq(ifname, PRX300_MGMT_IFNAME))) {
+		inst = 0;
+#endif
 	} else {
 		return -16;                                      /* 0x40a5b8 -> 0xffff -> -16 */
 	}

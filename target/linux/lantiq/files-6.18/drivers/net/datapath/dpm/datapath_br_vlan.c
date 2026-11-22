@@ -16,7 +16,9 @@
 #include "datapath_swdev.h"
 #include "datapath_pce.h"
 #include <linux/if_bridge.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 #include <../net/bridge/br_private.h>
+#endif
 
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
 #define MAX_FID 64 /* Only 6 bits for FiD */
@@ -469,6 +471,8 @@ static bool is_pmapper_vlan_aware(int inst, int bp)
 	struct bridge_member_port *bmp;
 
 	bp_info = get_dp_bp_info(inst, bp);
+	if (!bp_info || !bp_info->dev)
+		return false;
 	rcu_read_lock();
 	br_dev = netdev_master_upper_dev_get_rcu(bp_info->dev);
 	if (!br_dev) {
@@ -1216,7 +1220,7 @@ static int parse_netlink_msg(struct nlmsghdr *nlh, u16 *vid,
  * By this time bridge interface is added to bridge
  */
 int dp_ndo_bridge_setlink(struct net_device *dev, struct nlmsghdr *nlh,
-			  u16 flags)
+			  u16 flags, struct netlink_ext_ack *extack)
 {
 	u16 vid = 0;
 	u16 br_flags = 0;
@@ -1252,8 +1256,9 @@ int dp_ndo_bridge_setlink(struct net_device *dev, struct nlmsghdr *nlh,
 	/* if Vland ID and Bridge Flags are not set return the original ops */
 	if (!vid && !br_flags) {
 		if (dp_dev->old_dev_ops->ndo_bridge_setlink)
-			ret = dp_dev->old_dev_ops->ndo_bridge_setlink(dev,
-								      nlh, flags);
+			ret = dp_dev->old_dev_ops->ndo_bridge_setlink(dev, nlh,
+								      flags,
+								      extack);
 		else
 			ret = -EFAULT;
 		goto EXIT;

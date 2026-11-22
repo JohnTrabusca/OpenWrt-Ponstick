@@ -115,7 +115,8 @@ return view.extend({
 			gpon.board(),
 			gpon.loadMode(),
 			gpon.flashPart(),
-			gpon.stickId()
+			gpon.stickId(),
+			L.resolveDefault(gpon.callStatus(), {})
 		]);
 	},
 
@@ -132,7 +133,7 @@ return view.extend({
 
 	/* TASKS #640: three verdicts kept apart (board family, EEPROM, maker) + the safety line; what anyone can set is shown apart and
 	   never decides. The Hardware row above stays what THIS firmware was built for. */
-	stickSection: function(boardData) {
+	stickSection: function(boardData, isPrx) {
 		const box = E('div', {}, [ E('p', { 'class': 'gpa-muted' }, [ _('Reading…') ]) ]);
 		gpon.stickId().then(function(r) {   /* TASKS #640 (STATUS_SCHEMA §33): read once per document, never polled */
 			const d = r && r.stick_id;
@@ -143,15 +144,15 @@ return view.extend({
 			const b = d.board || {}, e = d.eeprom || {}, m = d.maker || {}, u = d.user_set || {};
 			/* the commercial model when the document singles one out ("Huawei MA5671A") */
 			const model = gpon.stickModel(d, boardData);
-			const boardText = (b.verdict === 'certain') ? _('Certain: the boot loader and the flash layout both match.')
+			const boardText = (b.verdict === 'certain') ? (isPrx ? _('Certain: device tree and kernel hardware identity match MaxLinear PRX126.') : _('Certain: the boot loader and the flash layout both match.'))
 				: (b.verdict === 'likely') ? _('Likely: the boot loader or the flash layout matches.')
 				: (b.verdict === 'conflicting') ? _('The boot loader and the flash layout point to two different modules.')
 				: _('Not a module this firmware recognises.');
-			const eepText = (e.verdict === 'chip') ? _('A physical EEPROM chip answers the router.')
+			const eepText = (e.verdict === 'chip') ? (isPrx ? _('A physical I2C EEPROM chip (PMD AT24C02, 0x50/0x51) answers the router.') : _('A physical EEPROM chip answers the router.'))
 				: (e.verdict === 'emulated') ? _('No EEPROM chip: the GPON chip emulates the SFP EEPROM.')
 				: (e.verdict === 'undetermined') ? _('Not decided: no EEPROM chip answered the check, but this module\'s settings hold no stored EEPROM image, as on an Alcatel-Lucent G-010S-P. The emulated EEPROM is switched on.')
 				: _('Not measured in this start.');
-			let makerText = (m.verdict === 'factory') ? _('%s (its factory marks are in the boot loader settings).').format(m.name || m.vendor || '?')
+			let makerText = (m.verdict === 'factory') ? (isPrx ? _('%s (detected from device tree and hardware platform).') : _('%s (its factory marks are in the boot loader settings).')).format(m.name || m.vendor || '?')
 				: (m.verdict === 'probably') ? _('Probably %s (one factory mark).').format(m.name || m.vendor || '?')
 				: (m.verdict === 'conflicting') ? _('Marks of two makers: cannot tell.')
 				: null;
@@ -194,19 +195,28 @@ return view.extend({
 		return E('section', { 'class': 'ppa-sec', 'id': 'ppa-stick' }, [ E('h3', {}, [ gpon.icon('search', 22), _('This module') ]), box ]);
 	},
 
-	layers: function(rel, sw, stick, flash) {
+	layers: function(rel, sw, stick, flash, isPrx) {
 		const t = ppt.tokens(), osr = sw.openwrt || {}, pk = sw.packages || {};
 		const dev = rel.PETERPON_DEVIATIONS, fix = rel.PETERPON_FIXES;
 		const rows = [
 			[ _('GPON web pages'), pk['luci-app-gpon'] || '—', _('luci-app-gpon: the GPON pages, the live pages, this page. The page footer shows the version of LuCI itself.') ],
 			[ 'omci-utils-ng', pk['omci-utils-ng'] || '—', _('Our GPON userland: omcid, our own OMCI daemon — to the OLT it answers as the operator\'s own device would; the vendor tools rewritten (onu, optic, gtop, otop and the rest); the status files, the live sampler, the Connection assistant, the monitor. Every place it knowingly differs from the vendor\'s is written down with its reason.') ],
 			[ _('Vendor scripts and tables'), sw.iop_version || '—', _('The start-up scripts, MIB templates and settings from Wacke Cao\'s firmware (基于新版固件修改, beta 2026.08.14); every change made to them is written down with its reason.') ],
-			[ _('GPON drivers'), _('our port of the 7.5.1 drivers'), (dev || fix) ? _('%s deviations from the original drivers and %s fixes of their bugs, each written down with its reason.').format(dev || '?', fix || '?') :
-				_('Five modules: mod_onu, mod_optic, mod_onu_netdev, mod_sfp_i2c, mod_onu_led_trigger.') ],
-			[ _('Linux kernel'), sw.kernel || '—', _('With the MIPS MT patches that run the SFP EEPROM firmware on a hardware thread of its own.') ],
-			[ 'OpenWrt', [ osr.DISTRIB_ID, osr.DISTRIB_RELEASE, osr.DISTRIB_REVISION ].filter(function(x) { return x; }).join(' ') || osr.DISTRIB_DESCRIPTION || '—',   /* #742 */ _('The operating system: this is OpenWrt, for the Lantiq FALC ON target.') ],
-			[ _('Hardware'), stick || '—', (flash && flash.label) ? _('Lantiq FALC ON-S, MIPS 34Kc, 64 MB RAM, 16 MB flash (%s), a GPON BOSA.').format(flash.label)
-				: _('Lantiq FALC ON-S, MIPS 34Kc, 64 MB RAM, 16 MB flash, a GPON BOSA.') ]
+			isPrx
+				? [ _('PON drivers'), _('PRX300 kernel drivers'), _('Built-in kernel drivers: PON mailbox, Ethernet/T-CONT/GEM datapath (DPM & GSWIP-3.1 switchdev), SerDes, PMD I2C EEPROM/DDM, and hardware QoS.') ]
+				: [ _('GPON drivers'), _('our port of the 7.5.1 drivers'), (dev || fix) ? _('%s deviations from the original drivers and %s fixes of their bugs, each written down with its reason.').format(dev || '?', fix || '?') :
+					_('Five modules: mod_onu, mod_optic, mod_onu_netdev, mod_sfp_i2c, mod_onu_led_trigger.') ],
+			[ _('Linux kernel'), sw.kernel || '—', isPrx
+				? _('Linux kernel on MIPS interAptiv SMP with PRX300 PON & GSWIP-3.1 switchdev support.')
+				: _('With the MIPS MT patches that run the SFP EEPROM firmware on a hardware thread of its own.') ],
+			[ 'OpenWrt', [ osr.DISTRIB_ID, osr.DISTRIB_RELEASE, osr.DISTRIB_REVISION ].filter(function(x) { return x; }).join(' ') || osr.DISTRIB_DESCRIPTION || '—',   /* #742 */ isPrx
+				? _('The operating system: this is OpenWrt, for the MaxLinear PRX300 (Lantiq PRX126) target.')
+				: _('The operating system: this is OpenWrt, for the Lantiq FALC ON target.') ],
+			[ _('Hardware'), stick || '—', isPrx
+				? ((flash && flash.label) ? _('MaxLinear PRX126, dual-core MIPS interAptiv (4 threads), 1 GB RAM, %s, XGS-PON / GPON BOSA.').format(flash.label)
+					: _('MaxLinear PRX126, dual-core MIPS interAptiv (4 threads), 1 GB RAM, 128 MB SPI-NAND, XGS-PON / GPON BOSA.'))
+				: ((flash && flash.label) ? _('Lantiq FALC ON-S, MIPS 34Kc, 64 MB RAM, 16 MB flash (%s), a GPON BOSA.').format(flash.label)
+					: _('Lantiq FALC ON-S, MIPS 34Kc, 64 MB RAM, 16 MB flash, a GPON BOSA.')) ]
 		];
 		return E('div', { 'class': 'ppa-stack' }, rows.map(function(r, i) {
 			return E('div', { 'class': 'ppa-layer', 'style': '--ppa-c:' + t.series[(i + 1) % 8] }, [ E('b', {}, [ r[0] ]), E('span', {}, [ r[1], E('small', {}, [ r[2] ]) ]) ]);
@@ -218,6 +228,7 @@ return view.extend({
 		ppg.injectStyle();
 		gpon.injectAssistStyle();
 		const rel = data[0] || {}, sw = data[1] || {}, stick = gpon.stickName(data[2]), expert = data[3] === true;
+		const st = data[6] || {}, isPrx = st.platform === 'prx300';
 		/* W1063: the hero names the stick stick_id identifies; the Hardware row below stays what THIS firmware was built for */
 		const title = gpon.stickTitle(data[5], data[2]);
 		const t = ppt.tokens();
@@ -230,7 +241,7 @@ return view.extend({
 			E('div', { 'class': 'ppa-id' }, [
 				E('span', { 'class': 'ppg-tag' }, [ rev ? 'Peter-Pon ' + rev : 'Peter-Pon' ]),
 				date ? E('span', { 'class': 'ppg-tag' }, [ _('built %s').format(date) ]) : '',
-				E('span', { 'class': 'gpa-muted' }, [ title ? _('OpenWrt on the %s').format(title) : _('OpenWrt on a FALC ON GPON module') ])
+				E('span', { 'class': 'gpa-muted' }, [ title ? _('OpenWrt on the %s').format(title) : (isPrx ? _('OpenWrt on a PRX126 XGS-PON / GPON module') : _('OpenWrt on a FALC ON GPON module')) ])
 			])
 		]);
 		const links = LINKS.slice();
@@ -241,8 +252,8 @@ return view.extend({
 		this.root = E('div', { 'class': 'ppa' }, [
 			E('h2', {}, [ _('About Peter-Pon') ]),
 			hero,
-			E('section', { 'class': 'ppa-sec', 'id': 'ppa-layers' }, [ E('h3', {}, [ gpon.icon('stick', 22), _('What it is made of') ]), this.layers(rel, sw, stick, data[4]) ]),
-			this.stickSection(data[2]),
+			E('section', { 'class': 'ppa-sec', 'id': 'ppa-layers' }, [ E('h3', {}, [ gpon.icon('stick', 22), _('What it is made of') ]), this.layers(rel, sw, stick, data[4], isPrx) ]),
+			this.stickSection(data[2], isPrx),
 			this.mode(expert),
 			E('section', { 'class': 'ppa-sec', 'id': 'ppa-links' }, [ E('h3', {}, [ gpon.icon('link', 22), _('Links') ]),
 				E('ul', { 'class': 'ppa-links' }, links.map(function(l) {

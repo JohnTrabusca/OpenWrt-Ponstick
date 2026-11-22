@@ -47,11 +47,8 @@
 #endif
 #include <net/datapath_inst.h>
 #include <net/datapath_api_umt.h>
-#ifdef DP_SWITCHDEV_NO_HACKING
-/* Note: this header file just to let DPM compilation pass with new linux kernel
- *       without any switchdev related kernel hacking yet
- */
-#include <net/datapath_switchdev_no_hack.h>
+#ifndef DP_SWITCHDEV_NO_HACKING
+#define DP_SWITCHDEV_NO_HACKING 1
 #endif
 
 #define DP_DEBUGFS_PATH "/sys/kernel/debug/dp"

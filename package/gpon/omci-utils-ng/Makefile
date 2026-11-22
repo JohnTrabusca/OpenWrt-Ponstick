@@ -209,10 +209,13 @@ define Package/omci-utils-ng/install
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/monitor/files/monitor.init $(1)/etc/init.d/monitor
 ifdef CONFIG_TARGET_lantiq_prx300
 	$(INSTALL_BIN) ./files/prx300/omcid.init $(1)/etc/init.d/omcid
+	$(INSTALL_BIN) ./files/prx300/prx_console.init $(1)/etc/init.d/prx_console
 	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/mibs
 	$(INSTALL_CONF) ./files/prx300/gpon.config $(1)/etc/config/gpon
+	$(INSTALL_CONF) ./files/prx300/sfp_eeprom.config $(1)/etc/config/sfp_eeprom
 	$(INSTALL_DATA) ./files/prx300/mibs/*.ini $(1)/etc/mibs/
 	$(LN) prx300_1U.ini $(1)/etc/mibs/data_1g_8q_us1280_ds512.ini
+	$(LN) prx300_1V.ini $(1)/etc/mibs/data_1v_8q.ini
 endif
 	# W1025: THE way our shell scripts log (omng_say: the kernel log before logd starts, logger after) — sourced by the
 	# uci-defaults below, gpon_config_migrate and luci-app-gpon's
@@ -277,6 +280,9 @@ endef
 
 define Package/omci-utils-ng/conffiles
 /etc/config/omci_agent
+ifdef CONFIG_TARGET_lantiq_prx300
+/etc/config/sfp_eeprom
+endif
 endef
 
 define Package/omci-utils-ng-assist/install

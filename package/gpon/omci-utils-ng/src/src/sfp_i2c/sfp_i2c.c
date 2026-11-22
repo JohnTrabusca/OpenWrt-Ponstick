@@ -28,6 +28,7 @@
 #include "sfp_getopt.h"
 #include "sfp_io.h"
 #include "sfp_defaults.h"
+#include "gpon/prx300.h"
 #include "gpon_keys.h"
 #include "co_pure.h"
 #include "sid_read.h"
@@ -724,6 +725,8 @@ static void cc_boot(bool hw_present)
  * A0h stays off. The record's a0= follows. Returns the A0h address left (0..255), or -1 when it could not be read. */
 int sfp_a0_source_live(void)
 {
+	if (prx300_is_active())
+		return -1;
 	int present = -1;
 	bool rec = hw_record_reuse(&present);
 	int s = a0_source();

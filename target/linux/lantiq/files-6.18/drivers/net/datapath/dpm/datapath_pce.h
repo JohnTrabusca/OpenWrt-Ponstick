@@ -66,7 +66,7 @@ int dp_pce_rule_get_priv(struct dp_pce_blk_info *pce_blk_info,
 int dp_pce_rule_update_priv(struct dp_pce_blk_info *pce_blk_info,
 			    GSW_PCE_rule_t *pce, enum DP_PCE_RULE_UPDATE update);
 int dp_ndo_bridge_setlink(struct net_device *dev, struct nlmsghdr *nlh,
-			  u16 flags);
+			  u16 flags, struct netlink_ext_ack *extack);
 int dp_ndo_bridge_dellink(struct net_device *dev, struct nlmsghdr *nlh,
 			  u16 flags);
 int dp_gsw_copy_ctp_cfg(int inst, int bp, struct dp_subblk_info *blk_info,

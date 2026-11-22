@@ -54,12 +54,6 @@ struct dp_dev {
 	struct net_device_ops new_dev_ops;
 	const struct ethtool_ops *old_ethtool_ops;
 	struct ethtool_ops new_ethtool_ops;
-#if IS_ENABLED(CONFIG_NET_SWITCHDEV)
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
-	struct switchdev_ops *old_swdev_ops;
-	struct switchdev_ops new_swdev_ops;
-#endif
-#endif
 #if IS_ENABLED(CONFIG_INTEL_VPN)
 	struct xfrmdev_ops *old_xfrm_ops;
 	struct xfrmdev_ops new_xfrm_ops;

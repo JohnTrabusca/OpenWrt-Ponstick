@@ -244,9 +244,38 @@ const card = {
 		else this.hideBtn.setAttribute('hidden', 'hidden');
 	},
 
+	ponTitle: function(mode) {
+		switch (String(mode || '').toLowerCase()) {
+		case 'xgspon': return _('Fibre (XGS-PON)');
+		case 'xgpon': return _('Fibre (XG-PON)');
+		case 'ngpon2': return _('Fibre (NG-PON2)');
+		default: return _('Fibre (GPON)');
+		}
+	},
+
+	paintTitle: function() {
+		if (!this.node)
+			return;
+		const sec = this.node.closest('.cbi-section');
+		if (!sec)
+			return;
+		const h3 = sec.querySelector(':scope > .cbi-title > h3') || sec.querySelector(':scope > h3');
+		if (h3 && h3.firstChild && h3.firstChild.nodeType === 3) {
+			const want = this.ponTitle(this.status && this.status.pon_mode);
+			if (h3.firstChild.data !== want)
+				h3.firstChild.data = want;
+		}
+	},
+
 	paint: function() {
 		if (!this.node)
 			return;
+		const S = this.status;
+		const pm = (S && S.pon_mode) ? String(S.pon_mode).toLowerCase() : '';
+		const isNgpon2 = (pm === 'ngpon2');
+		const isXpon = (pm === 'xgspon' || pm === 'xgpon' || isNgpon2);
+		if (typeof ppm.setPonMode === 'function')
+			ppm.setPonMode(pm);
 		const t = ppt.tokens(this.node), a = t.alpha, v = this.values();
 		const s = this.node.style;
 		/* TEXT is never coloured from here: the values and the brand are the theme's --text-color-highest (CSS, its own variable), the
@@ -285,11 +314,20 @@ const card = {
 			this.mk.style.left = this.pos(isFinite(d) ? d : RX_LO);
 			this.mk.style.setProperty('--ppo-c', col[rl] || t.fg);
 		}
-		const S = this.status;
-		const isXpon = !!(S && (S.pon_mode === 'xgspon' || S.pon_mode === 'xgpon'));
+		if (S && this.stick && this.stick.platform) {
+			this.stick.platform(S.platform || '');
+			this.stick.ponMode(S.pon_mode || '');
+		}
+		if (this.bar && this.bar.setAttribute) {
+			this.bar.setAttribute('title', (isXpon
+				? _('The ITU-T N1/N2 window: the receiver works from −28 to −8 dBm.')
+				: _('The ITU-T class B+ window: the receiver works from −28 to −8 dBm.')) + ' ' +
+				_('▼ marks the module\'s own levels, ▲ the router\'s.'));
+		}
 		const on = v['optic.tx_on'] !== null ? v['optic.tx_on'] === 1 : (typeof st === 'number' ? st >= 2 && st <= 6 : null);
+		const usSub = isNgpon2 ? _('1524 nm, upstream') : (isXpon ? _('1270 nm, upstream') : _('1310 nm, upstream'));
 		put(R.laser, on === false ? null : H('optic.tx_nw'), on === false ? _('Off') : ppm.format('optic.tx_nw', v['optic.tx_nw']),
-			on === false ? _('waits for the operator') : (isXpon ? _('1270 nm, upstream') : _('1310 nm, upstream')));
+			on === false ? _('waits for the operator') : usSub);
 		put(R.temp, worst([ H('optic.laser_c100'), H('soc.die_c100') ]),
 			ppm.format('optic.laser_c100', v['optic.laser_c100']) + ' / ' + ppm.format('soc.die_c100', v['soc.die_c100']), _('laser / chip'));
 		const lk = v['uni.link'];
@@ -309,6 +347,7 @@ const card = {
 			if (S.iop_version) this.det.appendChild(E('span', {}, [ _('IOP Version') + ': ' + S.iop_version ]));
 		}
 		this.brand.textContent = this.rev ? 'Peter-Pon ' + this.rev : 'Peter-Pon';
+		this.paintTitle();
 		this.paintHide();
 	}
 };
@@ -321,22 +360,29 @@ return baseclass.extend({
 			card.build();
 		card.subscribe();
 		const P = card.P;
-		/* the first answer of the poller (at once when it already has samples), then `status` for the details line when it is a
-		 * minute old */
+		/* the first answer of the poller (at once when it already has samples), then `status` for the details line and PON mode */
 		/* #538 a: once per page, offer the browser's clock (the unit has no RTC and often no NTP); set only if > 2 min off */
 		if (!card.clockOffered) {
 			card.clockOffered = true;
 			L.resolveDefault(callClockSync(Math.round(Date.now() / 1000)), null);
 		}
-		return Promise.all([ P.latest('pon.state') ? null : P.tick(), card.release() ]).then(function() {
-			if (card.status && Date.now() - card.statusAt < DETAILS_MS)
-				return null;
-			return L.resolveDefault(gpon.callStatus(), null).then(function(st) {
-				if (st) {
-					card.status = st;
-					card.statusAt = Date.now();
+		const needStatus = !card.status || (Date.now() - card.statusAt >= DETAILS_MS);
+		return Promise.all([
+			P.latest('pon.state') ? null : P.tick(),
+			card.release(),
+			needStatus ? L.resolveDefault(gpon.callStatus(), null) : null
+		]).then(function(res) {
+			const st = res[2];
+			if (st) {
+				card.status = st;
+				card.statusAt = Date.now();
+				if (typeof ppm.setPonMode === 'function')
+					ppm.setPonMode(st.pon_mode || '');
+				if (card.stick && card.stick.platform) {
+					card.stick.platform(st.platform || '');
+					card.stick.ponMode(st.pon_mode || '');
 				}
-			});
+			}
 		});
 	},
 
@@ -347,6 +393,7 @@ return baseclass.extend({
 		if (card.node.isConnected)
 			return null;
 		card.rendered = true;
+		window.requestAnimationFrame(function() { card.paintTitle(); });
 		return card.node;
 	}
 });

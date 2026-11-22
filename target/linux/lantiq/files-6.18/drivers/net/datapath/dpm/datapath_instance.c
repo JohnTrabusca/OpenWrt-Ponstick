@@ -515,7 +515,8 @@ int dp_inst_del_dev(struct net_device *dev, int inst,
 						DP_OPS_NETDEV | DP_OPS_RESET);
 #endif
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
-			dp_register_switchdev_ops(dev, 1);
+			if (!(flag & DP_F_SUBIF_LOGICAL))
+				dp_register_switchdev_ops(dev, 1);
 #endif
 #if IS_ENABLED(CONFIG_PTP_1588_CLOCK)
 			dp_register_ptp_ioctl(dev, 1);
@@ -602,18 +603,6 @@ int dp_set_net_dev_ops_priv(struct net_device *dev, void *ops_cb,
 		ops_sz = sizeof(*dev->ethtool_ops);
 		break;
 
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
-	case DP_OPS_SWITCHDEV:
-		DP_DEBUG(DP_DBG_FLAG_OPS, "before DP_OPS_SWITCHDEV %s %d %s\n",
-			 flag & DP_OPS_RESET ? "reset" : "update",
-			 dp_dev->cb_cnt,
-			 dev->name);
-		dev_ops = (void **)&dev->switchdev_ops;
-		org_ops = (void **)&dp_dev->old_swdev_ops;
-		new_ops = &dp_dev->new_swdev_ops;
-		ops_sz = sizeof(*dev->switchdev_ops);
-		break;
-#endif
 #if IS_ENABLED(CONFIG_INTEL_VPN)
 	case DP_OPS_XFRMDEV:
 		DP_DEBUG(DP_DBG_FLAG_OPS, "before DP_OPS_XFRMDEV %s %d %s\n",

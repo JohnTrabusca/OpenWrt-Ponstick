@@ -7,6 +7,7 @@
 #include "gpon/gpon.h"
 #include "gpon/prx300.h"
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -143,16 +144,37 @@ long ngd_drv_cli(int dev, int fd, const char *cmd, char *reply, u32 cap)
 					      ls, sp);
 		}
 		if (cmd && strncmp(cmd, "lantcg", 6) == 0) {
-			unsigned long long rxb = 0, txb = 0, rxp = 0, txp = 0;
-			FILE *f;
-			if ((f = fopen("/sys/class/net/eth0_0/statistics/rx_bytes", "r"))) { (void)fscanf(f, "%llu", &rxb); fclose(f); }
-			if ((f = fopen("/sys/class/net/eth0_0/statistics/tx_bytes", "r"))) { (void)fscanf(f, "%llu", &txb); fclose(f); }
-			if ((f = fopen("/sys/class/net/eth0_0/statistics/rx_packets", "r"))) { (void)fscanf(f, "%llu", &rxp); fclose(f); }
-			if ((f = fopen("/sys/class/net/eth0_0/statistics/tx_packets", "r"))) { (void)fscanf(f, "%llu", &txp); fclose(f); }
+			u64 rxb = 0, txb = 0;
+			u32 rxp32 = 0, txp32 = 0;
+			unsigned long long rxp = 0, txp = 0;
+			if (prx300_gsw_rmon_ctp(4u, 0u, &rxb, &txb, &rxp32, &txp32) == 0) {
+				rxp = rxp32;
+				txp = txp32;
+			} else {
+				unsigned long long rxb_u = 0, txb_u = 0;
+				FILE *f;
+				if ((f = fopen("/sys/class/net/eth0_0/statistics/rx_bytes", "r"))) { (void)fscanf(f, "%llu", &rxb_u); fclose(f); rxb = rxb_u; }
+				if ((f = fopen("/sys/class/net/eth0_0/statistics/tx_bytes", "r"))) { (void)fscanf(f, "%llu", &txb_u); fclose(f); txb = txb_u; }
+				if ((f = fopen("/sys/class/net/eth0_0/statistics/rx_packets", "r"))) { (void)fscanf(f, "%llu", &rxp); fclose(f); }
+				if ((f = fopen("/sys/class/net/eth0_0/statistics/tx_packets", "r"))) { (void)fscanf(f, "%llu", &txp); fclose(f); }
+			}
 			return (long)snprintf(reply, cap,
 					      "errorcode=0 rx_bytes=%llu tx_bytes=%llu rx_frames=%llu tx_frames=%llu\n",
-					      rxb, txb, rxp, txp);
+					      (unsigned long long)rxb, (unsigned long long)txb, rxp, txp);
 		}
+		if (cmd && strncmp(cmd, "gpegtcg ", 8) == 0) {
+			unsigned long idx = strtoul(cmd + 8, NULL, 10);
+			u64 rxb = 0, txb = 0;
+			u32 rxp = 0, txp = 0;
+			if (idx < 16ul && prx300_gsw_rmon_ctp(2u, (u32)idx, &rxb, &txb, &rxp, &txp) == 0)
+				return (long)snprintf(reply, cap,
+						      "errorcode=0 rx_bytes=%llu tx_bytes=%llu rx_frames=%u tx_frames=%u\n",
+						      (unsigned long long)rxb, (unsigned long long)txb,
+						      (unsigned)rxp, (unsigned)txp);
+			return (long)snprintf(reply, cap, "errorcode=-1\n");
+		}
+		if (cmd && strncmp(cmd, "opticvg", 7) == 0)
+			return (long)snprintf(reply, cap, "errorcode=0 version=\"PRX300 PMD I2C (0-0050/0-0051)\"\n");
 		if (cmd && strncmp(cmd, "ploamsg", 7) == 0) {
 			u32 c = 1u, p = 0u, e = 0u;
 			(void)prx300_ploam_state_get(&c, &p, &e);

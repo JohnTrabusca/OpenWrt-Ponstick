@@ -35,6 +35,7 @@ const callResetGo = rpc.declare({ object: 'luci.gpon', method: 'unit_env_reset',
 const callResetCancel = rpc.declare({ object: 'luci.gpon', method: 'unit_env_reset_cancel', params: [ 'confirm' ], nobatch: true });
 const callRestorePlan = rpc.declare({ object: 'luci.gpon', method: 'unit_env_restore_plan', nobatch: true });
 const callRestoreReport = rpc.declare({ object: 'luci.gpon', method: 'unit_env_restore_report' });
+const callSlot = rpc.declare({ object: 'luci.gpon', method: 'slot' });
 
 const OWN = { load: 1, render: 1, handleFirstboot: 1, handleRestore: 1 };
 
@@ -218,8 +219,11 @@ function restoreReportNode(rep) {
 return view.extend({
 	load: function() {
 		const self = this;
-		return stockView().then(function(stock) {
+		return Promise.all([ stockView(), L.resolveDefault(callSlot(), null) ]).then(function(res) {
+			const stock = res[0], slot = res[1];
 			self.stock = stock;
+			self.slotInfo = slot;
+			self.isPrx = !!(slot && (slot.current === 'bankA' || slot.current === 'bankB' || slot.other === 'bankA' || slot.other === 'bankB'));
 			/* LuCI's class bookkeeping (__id__, __base__, __name__: read-only, assigning one throws in strict mode) is not copied */
 			Object.getOwnPropertyNames(stock).forEach(function(k) {
 				if (k !== 'constructor' && k.indexOf('__') !== 0 && !OWN[k])
@@ -230,10 +234,14 @@ return view.extend({
 	},
 
 	handleFirstboot: function(ev) {
+		if (this.isPrx)
+			return this.stock.handleFirstboot.call(this, ev);
 		return resetDialog(false);
 	},
 
 	handleRestore: function(ev) {
+		if (this.isPrx)
+			return this.stock.handleRestore.call(this, ev);
 		const self = this;
 		return ui.uploadFile('/tmp/backup.tar.gz', ev.target)
 			.then(L.bind(function(btn, res) {
@@ -260,25 +268,40 @@ return view.extend({
 	},
 
 	render: function(data) {
+		const self = this;
 		const top = E('div', { 'class': 'ppfl-top' });
-		Promise.all([ L.resolveDefault(callResetPlan(false), null), L.resolveDefault(callRestoreReport(), null) ]).then(function(x) {
-			const kids = [];
-			const p = x[0] && x[0].plan && x[0].plan.unit_env_reset, last = x[0] && x[0].last && x[0].last.unit_env_reset;
-			if (p && p.marker && p.marker.present && p.marker.this_slot) {
-				const failed = last && (last.result === 'failed' || last.result === 'refused');
-				kids.push(gpon.notice(failed ? 'err' : 'warn', [
-					E('p', {}, [ failed ? _('A reset to defaults is pending and could not finish: %s').format(last.refused ? resetRefusal(last.refused)
-						: _('the boot loader settings could not be written'))
-						: _('A reset to defaults is pending: it runs at the next start of the module.') ]),
-					(failed && !last.refused && last.env_write) ? detail(last.env_write.why) : '',
-					E('div', {}, [ btn(_('Cancel the reset'), function() { cancelReset(); }, 'cbi-button-negative') ]) ], { title: _('Reset to defaults') }));
-			}
-			kids.push(restoreReportNode(x[1]));
-			/* TASKS #671: the flash images, the full backup and which image starts are GPON › Flash — one line, the user 2026-10-28 */
-			kids.push(E('p', {}, [ _('A full backup of the flash, the two firmware images and which one starts:'), ' ',
-				E('a', { 'href': L.url('admin/gpon/flash') }, [ _('GPON › Flash') ]) ]));
-			dom.content(top, kids);
-		});
+		if (this.isPrx) {
+			const s = this.slotInfo || {};
+			const cur = (s.current === 'bankA') ? 'Bank A' : (s.current === 'bankB' ? 'Bank B' : (s.current || '?'));
+			const com = (s.committed === 'bankA') ? 'Bank A' : (s.committed === 'bankB' ? 'Bank B' : (s.committed || '?'));
+			dom.content(top, [
+				gpon.notice('info', [
+					E('p', {}, [ _('PRX126 SPI-NAND dual-bank firmware: running %s, committed at next boot %s. Upgrading via sysupgrade updates the active bank while preserving overlay settings.').format(cur, com) ]),
+					E('p', {}, [ _('For the full flash map, bank switching and full flash backup, open:'), ' ',
+						E('a', { 'href': L.url('admin/gpon/flash') }, [ _('GPON › Flash') ]) ])
+				])
+			]);
+		}
+		else {
+			Promise.all([ L.resolveDefault(callResetPlan(false), null), L.resolveDefault(callRestoreReport(), null) ]).then(function(x) {
+				const kids = [];
+				const p = x[0] && x[0].plan && x[0].plan.unit_env_reset, last = x[0] && x[0].last && x[0].last.unit_env_reset;
+				if (p && p.marker && p.marker.present && p.marker.this_slot) {
+					const failed = last && (last.result === 'failed' || last.result === 'refused');
+					kids.push(gpon.notice(failed ? 'err' : 'warn', [
+						E('p', {}, [ failed ? _('A reset to defaults is pending and could not finish: %s').format(last.refused ? resetRefusal(last.refused)
+							: _('the boot loader settings could not be written'))
+							: _('A reset to defaults is pending: it runs at the next start of the module.') ]),
+						(failed && !last.refused && last.env_write) ? detail(last.env_write.why) : '',
+						E('div', {}, [ btn(_('Cancel the reset'), function() { cancelReset(); }, 'cbi-button-negative') ]) ], { title: _('Reset to defaults') }));
+				}
+				kids.push(restoreReportNode(x[1]));
+				/* TASKS #671: the flash images, the full backup and which image starts are GPON › Flash — one line, the user 2026-10-28 */
+				kids.push(E('p', {}, [ _('A full backup of the flash, the two firmware images and which one starts:'), ' ',
+					E('a', { 'href': L.url('admin/gpon/flash') }, [ _('GPON › Flash') ]) ]));
+				dom.content(top, kids);
+			});
+		}
 		return Promise.resolve(this.stock.render.call(this, data)).then(function(node) {
 			/* below LuCI's page title, above its tabs (W853's review: above the title it read as another page's) */
 			const h = node.querySelector('h2');
@@ -286,17 +309,19 @@ return view.extend({
 				h.parentNode.insertBefore(top, h.nextSibling);
 			else
 				node.insertBefore(top, node.firstChild);
-			/* r659 nosy pass: LuCI's Restore description says the reset is "only possible with squashfs images"; this image is EROFS
-			   and the reset is ours (the dialog above) — the element showing LuCI's sentence, in the page's language, says so */
-			/* looked up through an alias on purpose: i18n-scan must not copy LuCI's msgid into our catalogue — a second translation of
-			   it would make the lookup depend on which catalogue LuCI loads first (po_work's one-translation rule), and this match
-			   needs exactly the text LuCI's own view shows */
-			const luciTr = _;
-			const stockText = luciTr('To restore configuration files, you can upload a previously generated backup archive here. To reset the firmware to its initial state, click "Perform reset" (only possible with squashfs images).');
-			node.querySelectorAll('.cbi-section-descr, .cbi-value-description, p, div').forEach(function(el) {
-				if (el.childElementCount === 0 && el.textContent.trim() === stockText)
-					el.textContent = _('To restore configuration files, upload a backup archive made on this page. To reset this module to its factory defaults, click "Perform reset".');
-			});
+			if (!self.isPrx) {
+				/* r659 nosy pass: LuCI's Restore description says the reset is "only possible with squashfs images"; this image is EROFS
+				   and the reset is ours (the dialog above) — the element showing LuCI's sentence, in the page's language, says so */
+				/* looked up through an alias on purpose: i18n-scan must not copy LuCI's msgid into our catalogue — a second translation of
+				   it would make the lookup depend on which catalogue LuCI loads first (po_work's one-translation rule), and this match
+				   needs exactly the text LuCI's own view shows */
+				const luciTr = _;
+				const stockText = luciTr('To restore configuration files, you can upload a previously generated backup archive here. To reset the firmware to its initial state, click "Perform reset" (only possible with squashfs images).');
+				node.querySelectorAll('.cbi-section-descr, .cbi-value-description, p, div').forEach(function(el) {
+					if (el.childElementCount === 0 && el.textContent.trim() === stockText)
+						el.textContent = _('To restore configuration files, upload a backup archive made on this page. To reset this module to its factory defaults, click "Perform reset".');
+				});
+			}
 			return node;
 		});
 	},

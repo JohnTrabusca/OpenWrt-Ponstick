@@ -42,9 +42,6 @@ struct bridge_id_entry_item {
 	u32 dp_port; /*DP port*/
 	u32 inst;
 	u32 priv_flag; /* to store bp dev priv flags (like IFF_NO_QUEUE) */
-#if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
-	struct switchdev_trans_item tritem;
-#endif
 };
 
 struct persist_bridge {
@@ -73,6 +70,9 @@ struct persist_bridge {
 struct persist_bridge_port {
 	struct list_head list;
 	struct net_device *dev;
+	struct net_device *base_dev;
+	bool is_logic_dev;
+	bool offloaded;
 
 	/* The following values should be initialized with the desired
 	 * default state when calling dp_swdev_bridge_port_add_rcu().
@@ -153,6 +153,10 @@ int dp_register_bport_vlan(struct br_info *br_info,
 int dp_register_br_vlan(struct br_info *br_info, int flags);
 struct pce_entry *get_pce_entry_from_ventry(struct vlan_entry *ventry,
 					    int portid, int subifid);
+struct persist_bridge *dp_persist_bridge_lookup_rcu(struct net_device *br_dev);
+struct persist_bridge_port *
+dp_persist_bridge_port_lookup_rcu(struct net_device *br_dev,
+				  struct net_device *dev);
 struct persist_bridge_port *
 dp_persist_bridge_port_add_rcu(struct net_device *br_dev,
 			       const struct persist_bridge *br_init,
@@ -160,6 +164,9 @@ dp_persist_bridge_port_add_rcu(struct net_device *br_dev,
 			       const struct persist_bridge_port *port_init);
 int dp_persist_bridge_port_del_rcu(struct net_device *br_dev,
 				   struct net_device *dev);
+bool dp_swdev_port_dev_check(const struct net_device *dev);
+int dp_ndo_get_port_parent_id(struct net_device *dev,
+			      struct netdev_phys_item_id *ppid);
 void dp_switchdev_exit(void);
 
 #endif /*DATAPATH_SWDEV_H*/

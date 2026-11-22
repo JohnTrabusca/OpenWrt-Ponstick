@@ -66,11 +66,29 @@ const UBOOT_KNOWN = [ 'bootdelay', 'baudrate', 'committed_image', 'image0_is_val
 	'magic_addr', 'magic_val', 'act_img_addr', 'gphy0_phyaddr', 'gphy1_phyaddr', 'update_image0', 'update_image1',
 	'update_openwrt', 'update_uboot', 'load_kernel', 'load_uboot', 'save_uboot', 'reset_uboot_env', 'net_nfs', 'nfsargs',
 	'nfsoptions' ];
+const UBOOT_PRX_KNOWN = [ 'commit_bank', 'active_bank', 'img_validA', 'img_validB', 'img_versionA', 'img_versionB',
+	'img_activate', 'committ_bank', 'kernel_vol', 'rootfs_vol', 'rootfsname', 'bootcore_vol', 'bootcore', 'bootfile',
+	'fullimage', 'console', 'console_en', 'cpuclk', 'mem', 'phym', 'mtdids', 'mtdparts', 'mtddevname', 'mtddevnum',
+	'partition', 'netdev', 'rootpath', 'rst_cause', 'load', 'loadaddr', 'ramargs', 'flash_nfs', 'net_flash', 'net_ram',
+	'tftp_boot', 'run_bootcore', 'run_bootcore_net', 'ubi_init', 'switchbankA', 'switchbankB', 'update', 'update_bootcore',
+	'update_fullimage', 'reset_ddr_config', 'reset_sysconfig', 'reset_uboot_config', 'set_ngi_clk', 'uart_off_cmd',
+	'uart_set_cmd', 'uart_set_preboot_cmd', 'uart_tod_cmd', 'uart_select', 'uart_select_preboot', 'lan0-xpcs-mode',
+	'lan1-xpcs-mode', 'omci_output_packets', 'first_upgrade', 'flash_end', 'Serial_num', 'u-boot', 'total_db',
+	'total_part', 'gateway' ];
+const UBOOT_PRX_WRITABLE = {
+	bootdelay: true, baudrate: true, ipaddr: true, netmask: true, gatewayip: true, serverip: true,
+	console_en: true, uart_select: true, img_validA: true, img_validB: true, omci_iop_mask: true,
+	omci_output_packets: true, 'lan0-xpcs-mode': true, 'lan1-xpcs-mode': true
+};
 const UBOOT_CHANGES_MAX = 16;          // co_uboot.h CU_MAXCH
 const UBOOT_VALUE_MAX = 4096;
 
+function is_prx300_nand() {
+	return !!stat('/sys/class/ubi/ubi0') || !!match(readfile('/proc/mtd') ?? '', /"(system_sw|ubootconfigA)"/);
+}
+
 function uboot_name_ok(n) {
-	return type(n) == 'string' && !!match(n, /^[A-Za-z0-9_]{1,63}$/);
+	return type(n) == 'string' && !!match(n, /^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/);
 }
 
 // { set: { name: value }, delete: [ name ] } -> null, or why it is refused (nothing is started for a refused request)
@@ -138,6 +156,9 @@ function uboot_split_env(text) {
 	const env = {}, unknown = [], secrets = {}, known = {};
 	for (let k in UBOOT_KNOWN)
 		known[k] = true;
+	if (is_prx300_nand())
+		for (let k in UBOOT_PRX_KNOWN)
+			known[k] = true;
 	for (let k in keys(UBOOT_SECRETS))
 		secrets[k] = { present: false, length: 0, value: null };
 	for (let line in split(text ?? '', '\n')) {
@@ -175,6 +196,196 @@ function uboot_exec(args, secs) {
 	return exec_argv(UBOOT_CO, args, { secs: secs });
 }
 
+function prx_read_str(p) {
+	const t = readfile(p);
+	return (t == null) ? null : trim(split(t, '\n')[0]);
+}
+
+function prx_read_int(p) {
+	const s = prx_read_str(p);
+	return (s != null && match(s, /^[0-9]+$/)) ? +s : null;
+}
+
+function prx_ubi_info() {
+	const mtds = [];
+	const mnames = filter(lsdir('/sys/class/mtd') ?? [], (n) => !!match(n, /^mtd[0-9]+$/));
+	sort(mnames, (a, b) => (+substr(a, 3)) - (+substr(b, 3)));
+	let flash_size = 0, running_off = 0;
+	for (let d in mnames) {
+		const p = '/sys/class/mtd/' + d;
+		const sz = prx_read_int(p + '/size') ?? 0;
+		const off_raw = prx_read_int(p + '/offset');
+		const off = (off_raw != null) ? off_raw : running_off;
+		running_off = off + sz;
+		flash_size += sz;
+		push(mtds, {
+			id: +substr(d, 3),
+			dev: d,
+			name: prx_read_str(p + '/name') ?? '',
+			offset: off,
+			size: sz,
+			erasesize: prx_read_int(p + '/erasesize') ?? 0,
+			writesize: prx_read_int(p + '/writesize') ?? 0,
+			oobsize: prx_read_int(p + '/oobsize') ?? 0,
+			flags: prx_read_str(p + '/flags'),
+			type: prx_read_str(p + '/type') ?? 'nand',
+			bad_blocks: prx_read_int(p + '/bad_blocks') ?? 0,
+			bbt_blocks: prx_read_int(p + '/bbt_blocks') ?? 0,
+			corrected_bits: prx_read_int(p + '/corrected_bits') ?? 0,
+			ecc_failures: prx_read_int(p + '/ecc_failures') ?? 0,
+			ecc_step_size: prx_read_int(p + '/ecc_step_size') ?? 0,
+			ecc_strength: prx_read_int(p + '/ecc_strength') ?? 0
+		});
+	}
+	const uroot = '/sys/class/ubi/ubi0';
+	const ubi = stat(uroot) ? {
+		mtd_num: prx_read_int(uroot + '/mtd_num'),
+		total_eraseblocks: prx_read_int(uroot + '/total_eraseblocks') ?? 0,
+		avail_eraseblocks: prx_read_int(uroot + '/avail_eraseblocks') ?? 0,
+		bad_peb_count: prx_read_int(uroot + '/bad_peb_count') ?? 0,
+		reserved_for_bad: prx_read_int(uroot + '/reserved_for_bad') ?? 0,
+		max_ec: prx_read_int(uroot + '/max_ec') ?? 0,
+		min_io_size: prx_read_int(uroot + '/min_io_size') ?? 0,
+		leb_size: 0
+	} : null;
+	const vols = [], by_name = {};
+	const vnames = filter(lsdir('/sys/class/ubi') ?? [], (n) => !!match(n, /^ubi0_[0-9]+$/));
+	sort(vnames, (a, b) => (+substr(a, 5)) - (+substr(b, 5)));
+	for (let vn in vnames) {
+		const p = '/sys/class/ubi/' + vn;
+		const nm = prx_read_str(p + '/name') ?? '';
+		const rebs = prx_read_int(p + '/reserved_ebs') ?? 0;
+		const leb = prx_read_int(p + '/usable_eb_size') ?? 0;
+		const db = prx_read_int(p + '/data_bytes') ?? 0;
+		if (ubi && leb > 0 && ubi.leb_size == 0)
+			ubi.leb_size = leb;
+		const v = {
+			vol: vn,
+			id: +substr(vn, 5),
+			name: nm,
+			type: prx_read_str(p + '/type') ?? 'dynamic',
+			data_bytes: db,
+			reserved_ebs: rebs,
+			usable_eb_size: leb,
+			size: rebs * leb,
+			corrupted: (prx_read_int(p + '/corrupted') ?? 0) != 0,
+			upd_marker: (prx_read_int(p + '/upd_marker') ?? 0) != 0
+		};
+		push(vols, v);
+		if (nm != '')
+			by_name[nm] = v;
+	}
+	if (ubi)
+		ubi.volumes_count = length(vols);
+	const slots = [];
+	for (let s = 0; s < 2; s++) {
+		const bch = (s == 0) ? 'A' : 'B';
+		const kv = by_name['kernel' + bch], rv = by_name['rootfs' + bch], bv = by_name['bootcore' + bch];
+		const present = !!(kv && rv);
+		let ksize = null, kname = null, ktime = null, rsize = null, ok = false, reason = null;
+		if (!kv || !rv) {
+			reason = 'missing_volume';
+		} else if (kv.corrupted || rv.corrupted) {
+			reason = 'corrupted_volume';
+		} else {
+			const kh = read_at('/dev/' + kv.vol, 0, 64);
+			if (!kh || length(kh) < 64 || be32(kh, 0) != 0x27051956) {
+				reason = 'bad_kernel_magic';
+			} else {
+				ktime = be32(kh, 8);
+				ksize = be32(kh, 12);
+				let raw_name = substr(kh, 32, 32);
+				const z = index(raw_name, chr(0));
+				if (z >= 0)
+					raw_name = substr(raw_name, 0, z);
+				kname = trim(raw_name);
+				const rh = read_at('/dev/' + rv.vol, 0, 64);
+				if (!rh || length(rh) < 64 || substr(rh, 0, 4) != 'hsqs') {
+					reason = 'bad_rootfs_magic';
+				} else {
+					rsize = rv.data_bytes;
+					ok = true;
+				}
+			}
+		}
+		push(slots, {
+			slot: s,
+			bank: bch,
+			present: present,
+			kvol: kv ? kv.vol : null,
+			rvol: rv ? rv.vol : null,
+			bvol: bv ? bv.vol : null,
+			size: (kv ? kv.size : 0) + (rv ? rv.size : 0),
+			span: (kv ? kv.data_bytes : 0) + (rv ? rv.data_bytes : 0),
+			kernel: ksize,
+			rootfs: rsize,
+			name: kname,
+			time: ktime,
+			ok: ok,
+			kind: ok ? 'ours' : (present ? 'bad' : 'absent'),
+			reason: reason
+		});
+	}
+	return { mtds, flash_size, ubi, vols, by_name, slots };
+}
+
+function prx_uboot_health(info) {
+	const r = exec_argv(UBOOT_PRINTENV, [], { err: true });
+	const out = r.out ?? '', err = r.err ?? '';
+	const readable = (r.rc == 0 && length(out) > 0);
+	const bad_crc = !!match(out + '\n' + err, /Bad CRC/);
+	const copies = [];
+	const cfg = readfile('/etc/fw_env.config') ?? '';
+	const envs = [];
+	for (let l in split(cfg, '\n')) {
+		l = trim(l);
+		if (l == '' || substr(l, 0, 1) == '#')
+			continue;
+		const m = match(l, /^(\/dev\/mtd[0-9]+)\s+(0x[0-9a-fA-F]+|[0-9]+)\s+(0x[0-9a-fA-F]+|[0-9]+)/);
+		if (m)
+			push(envs, { path: m[1], off: +m[2], len: +m[3] });
+	}
+	let identical = null;
+	if (length(envs) >= 2) {
+		const a = read_at(envs[0].path, envs[0].off, envs[0].len);
+		const b = read_at(envs[1].path, envs[1].off, envs[1].len);
+		if (a != null && b != null && length(a) == envs[0].len && length(b) == envs[1].len)
+			identical = (length(a) > 5 && length(b) > 5) ? (substr(a, 5) == substr(b, 5)) : (a == b);
+	}
+	for (let i = 0; i < length(envs); i++)
+		push(copies, { index: i, active: i == 0, crc_ok: readable && !bad_crc });
+	const slots = [];
+	for (let ps in info.slots) {
+		push(slots, {
+			slot: ps.slot,
+			present: ps.present,
+			dev: ps.kvol,
+			rootfs_dev: ps.rvol,
+			bootcore_dev: ps.bvol,
+			size: ps.size,
+			kernel: ps.kernel,
+			rootfs: ps.rootfs,
+			name: ps.name,
+			time: ps.time,
+			ok: ps.ok,
+			kind: ps.kind,
+			reason: ps.reason
+		});
+	}
+	return {
+		readable: readable,
+		error: readable ? null : sprintf('fw_printenv rc %d', r.rc),
+		base: sprintf('%08x', crc32(out)),
+		redundant: length(envs) >= 2,
+		identical: identical,
+		bad_crc: bad_crc,
+		used: length(out),
+		total: length(envs) ? envs[0].len : 16384,
+		copies: copies,
+		slots: slots
+	};
+}
+
 // one slot as the page draws it: config_onu's checker's verdict (`uboot_state`'s slots: ok, kind, reason, name, kernel — the ONE
 // bootability rule of the image, W909 / W903 F13: this plugin had a second checker in ucode) and the uImage's build time, which only
 // the 64-byte header holds (the page's "built …"). (2026-11-11: the verdict itself was left out, so the status page's Flash card
@@ -182,7 +393,15 @@ function uboot_exec(args, secs) {
 function uboot_slot_view(s) {
 	const r = { slot: s.slot, present: !!s.present, dev: s.dev, size: s.size, name: s.name,
 		ok: s.ok === true, kernel: s.kernel, kind: s.kind, reason: s.reason };
-	if (!s.present || type(s.dev) != 'string' || !match(s.dev, /^mtd[0-9]+$/))
+	if (s.time != null)
+		r.time = s.time;
+	if (s.rootfs != null)
+		r.rootfs = s.rootfs;
+	if (s.rootfs_dev != null)
+		r.rootfs_dev = s.rootfs_dev;
+	if (s.bootcore_dev != null)
+		r.bootcore_dev = s.bootcore_dev;
+	if (r.time != null || !s.present || type(s.dev) != 'string' || !match(s.dev, /^mtd[0-9]+$/))
 		return r;
 	const h = read_at('/dev/' + s.dev, 0, 64);
 	if (h && length(h) == 64 && be32(h, 0) == 0x27051956)
@@ -192,6 +411,8 @@ function uboot_slot_view(s) {
 
 // config_onu's `uboot_state` document (the env's health, the two slots as its checker sees them, …) or { readable: false, error }
 function uboot_health() {
+	if (is_prx300_nand())
+		return prx_uboot_health(prx_ubi_info());
 	const r = uboot_exec([ 'uboot_state' ], 30);
 	const h = jparse(trim(r.out));
 	return (type(h) == 'object') ? h : { readable: false, error: sprintf('config_onu uboot_state: rc %d', r.rc) };
@@ -205,8 +426,12 @@ function slot_state() {
 		const env = envmap(run(UBOOT_PRINTENV + ' commit_bank active_bank img_validA img_validB img_versionA img_versionB'));
 		const cb = env.commit_bank ?? env.active_bank ?? null;
 		const ob = (s.other == 'bankB') ? 'B' : 'A';
+		const oidx = (ob == 'B') ? 1 : 0;
+		const info = prx_ubi_info();
+		const ps = info.slots[oidx];
 		const ovalid = (ob == 'B') ? (env.img_validB == 'true') : (env.img_validA == 'true');
 		const over = (ob == 'B') ? (env.img_versionB ?? null) : (env.img_versionA ?? null);
+		const ok = !!(ovalid && ps && ps.ok);
 		return {
 			flash: s.flash,
 			current: s.flash ? s.current : 'ram',
@@ -215,10 +440,10 @@ function slot_state() {
 			committed: cb ? 'bank' + cb : null,
 			image0_is_valid: env.img_validA ?? null,
 			image1_is_valid: env.img_validB ?? null,
-			other_ok: ovalid,
-			other_name: over,
-			other_kind: ovalid ? 'ubi' : 'absent',
-			other_reason: ovalid ? null : 'not marked valid'
+			other_ok: ok,
+			other_name: over || (ps ? ps.name : null),
+			other_kind: (ps && ps.ok) ? 'ours' : (ps && ps.present ? 'bad' : 'absent'),
+			other_reason: !ovalid ? 'not marked valid' : (ps && !ps.ok ? (ps.reason || 'not bootable') : null)
 		};
 	}
 	const env = envmap(run(UBOOT_PRINTENV + ' committed_image image0_is_valid image1_is_valid'));
@@ -248,6 +473,7 @@ function slot_state() {
 }
 
 function uboot_state() {
+	const is_prx = is_prx300_nand();
 	const e = uboot_split_env(exec_argv(UBOOT_PRINTENV, []).out);
 	const health = uboot_health();
 	const sl = slot_names();
@@ -257,19 +483,25 @@ function uboot_state() {
 	const cmdline = trim(readfile(UBOOT_CMDLINE) ?? '');
 	const n = length(UBOOT_KERNEL_APPEND);
 	const st = stat(UBOOT_UNDO);
+	let rslot = null;
+	if (sl.flash) {
+		if (sl.current == 'image0' || sl.current == 'bankA') rslot = 0;
+		else if (sl.current == 'image1' || sl.current == 'bankB') rslot = 1;
+	}
 	return {
 		ok: !!health.readable,
+		platform: is_prx ? 'prx300' : 'falcon',
 		env: e.env,
 		unknown: e.unknown,
 		secrets: e.secrets,
 		health: health,
 		slots: slots,
-		running_slot: sl.flash ? ((sl.current == 'image0') ? 0 : ((sl.current == 'image1') ? 1 : null)) : null,
+		running_slot: rslot,
 		ram_boot: !sl.flash,
 		cmdline: cmdline,                                     // D38: as the kernel got it (ethaddr= included)
-		kernel_append: UBOOT_KERNEL_APPEND,
-		append_seen: length(cmdline) >= n && substr(cmdline, length(cmdline) - n) == UBOOT_KERNEL_APPEND,
-		undo: st ? { present: true, when: st.mtime, names: uboot_undo_names(readfile(UBOOT_UNDO)) } : { present: false }
+		kernel_append: is_prx ? '' : UBOOT_KERNEL_APPEND,
+		append_seen: is_prx ? true : (length(cmdline) >= n && substr(cmdline, length(cmdline) - n) == UBOOT_KERNEL_APPEND),
+		undo: (!is_prx && st) ? { present: true, when: st.mtime, names: uboot_undo_names(readfile(UBOOT_UNDO)) } : { present: false }
 	};
 }
 
@@ -286,6 +518,78 @@ function uboot_result(r) {
 	return { ok: r.rc == 0, rc: r.rc, status: res.status, errors: res.errors, state: uboot_state() };
 }
 
+function prx_uboot_val_ok(k, v) {
+	if (!UBOOT_PRX_WRITABLE[k])
+		return false;
+	if (k == 'bootdelay')
+		return !!match(v, /^-?[0-9]+$/) && (+v >= -2 && +v <= 60);
+	if (k == 'baudrate')
+		return index([ '9600', '19200', '38400', '57600', '115200' ], v) >= 0;
+	if (k == 'console_en')
+		return v == '0' || v == '1';
+	if (k == 'uart_select')
+		return v == 'off' || v == 'tod';
+	if (k == 'img_validA' || k == 'img_validB')
+		return v == 'true' || v == 'false';
+	if (k == 'ipaddr' || k == 'netmask' || k == 'gatewayip' || k == 'serverip')
+		return !!match(v, /^([0-9]{1,3}\.){3}[0-9]{1,3}$/);
+	if (k == 'omci_iop_mask')
+		return !!match(v, /^[0-9]+$/);
+	return !!match(v, /^[A-Za-z0-9_.:-]+$/);
+}
+
+function prx_uboot_apply(changes, base) {
+	const set = changes.set ?? {}, del = changes['delete'] ?? [];
+	const errs = [];
+	for (let k in keys(set)) {
+		if (!UBOOT_PRX_WRITABLE[k])
+			push(errs, 'not_allowed:' + k);
+		else if (!prx_uboot_val_ok(k, set[k]))
+			push(errs, 'bad_value:' + k);
+	}
+	for (let k in del) {
+		if (!UBOOT_PRX_WRITABLE[k])
+			push(errs, 'not_allowed:' + k);
+	}
+	if (length(errs))
+		return { ok: false, rc: 3, status: 'refused', errors: errs, state: uboot_state() };
+	const cur_h = uboot_health();
+	if (!cur_h.readable || cur_h.base !== base)
+		return { ok: false, rc: 2, status: 'base_mismatch', errors: [ 'base_mismatch' ], state: uboot_state() };
+	const tmp = tmp_new(UBOOT_TMP, 'uboot');
+	if (!tmp)
+		return { ok: false, rc: -1, status: 'cannot create temporary directory', errors: [], state: uboot_state() };
+	const file = tmp + '/script';
+	let txt = '';
+	for (let k in sort(keys(set)))
+		txt += k + ' ' + set[k] + '\n';
+	for (let k in del)
+		txt += k + '\n';
+	const f = open(file, 'w');
+	let wrote = false;
+	if (f) {
+		chmod(file, 0600);
+		wrote = f.write(txt) == length(txt);
+		f.close();
+	}
+	const r = wrote ? exec_argv('/usr/sbin/fw_setenv', [ '-s', file ], { err: true, secs: 20 }) : null;
+	tmp_free(tmp);
+	if (!r || r.rc != 0)
+		return { ok: false, rc: r ? r.rc : -1, status: r ? trim(r.err || r.out || 'fw_setenv failed') : 'write failed', errors: [], state: uboot_state() };
+	const rb = envmap(exec_argv(UBOOT_PRINTENV, [], { secs: 5 }).out);
+	const verrs = [];
+	for (let k in keys(set))
+		if (rb[k] !== set[k])
+			push(verrs, 'verify:' + k);
+	for (let k in del)
+		if (exists(rb, k))
+			push(verrs, 'verify_delete:' + k);
+	const ok = (length(verrs) == 0);
+	if (ok && (exists(set, 'console_en') || index(del, 'console_en') >= 0))
+		uboot_exec([ 'prx_console', 'init' ], 5);
+	return { ok: ok, rc: ok ? 0 : 4, status: ok ? 'ok' : 'verify_failed', errors: verrs, state: uboot_state() };
+}
+
 function uboot_apply(changes, base, confirm) {
 	const ce = uboot_confirm_error(confirm);
 	if (ce)
@@ -295,6 +599,8 @@ function uboot_apply(changes, base, confirm) {
 	const e = uboot_changes_error(changes);
 	if (e)
 		return { ok: false, error: e };
+	if (is_prx300_nand())
+		return prx_uboot_apply(changes, base);
 	const tmp = tmp_new(UBOOT_TMP, 'uboot');
 	if (!tmp)
 		return { ok: false, error: 'cannot create a temporary directory' };
@@ -318,6 +624,8 @@ function uboot_undo(confirm) {
 	const ce = uboot_confirm_error(confirm);
 	if (ce)
 		return { ok: false, error: ce };
+	if (is_prx300_nand())
+		return { ok: false, rc: 1, status: 'undo is not supported on PRX126 NAND', errors: [], state: uboot_state() };
 	return uboot_result(uboot_exec([ 'uboot_undo' ], 60));
 }
 // UBOOT-END
@@ -381,19 +689,34 @@ function si_cache_name(slot, key) {
 function slot_inspect(slot, force) {
 	if (slot !== 0 && slot !== 1)
 		return { error: 'bad_args' };
-	const dev = si_slot_dev(slot);
-	if (!dev)
-		return { error: 'no_slot', slot: slot };
-	const key = si_key(dev);
+	let dev, rootfs_dev = null, key, argv;
+	if (is_prx300_nand()) {
+		const ps = prx_ubi_info().slots[slot];
+		if (!ps || !ps.kvol || !ps.rvol)
+			return { error: 'no_slot', slot: slot };
+		dev = ps.kvol;
+		rootfs_dev = ps.rvol;
+		const kh = si_read(dev, 0, 64);
+		const rh = si_read(rootfs_dev, 0, 1152);
+		key = (!kh || length(kh) < 64 || be32(kh, 0) != 0x27051956) ? 'noimage'
+			: sprintf('%08x-%08x', be32(kh, 4), crc32(rh ?? ''));
+		argv = [ 'slot_inspect', '--slot', '' + slot, '--rootfs', SI_DEVDIR + '/' + rootfs_dev, SI_DEVDIR + '/' + dev ];
+	} else {
+		dev = si_slot_dev(slot);
+		if (!dev)
+			return { error: 'no_slot', slot: slot };
+		key = si_key(dev);
+		argv = [ 'slot_inspect', '--slot', '' + slot, SI_DEVDIR + '/' + dev ];
+	}
 	const cache = si_cache_name(slot, key);
 	if (!force) {
 		const d = jparse(readfile(cache));
 		if (type(d) == 'object' && d.tool == 'slot_inspect' && type(d.slot_inspect) == 'object') {
 			const st = stat(cache);
-			return { slot: slot, dev: dev, key: key, cached: true, age_s: stamp_age(cache, st), doc: d };
+			return { slot: slot, dev: dev, ...(rootfs_dev ? { rootfs_dev: rootfs_dev } : {}), key: key, cached: true, age_s: stamp_age(cache, st), doc: d };
 		}
 	}
-	const r = omng_doc(SI_BIN, [ 'slot_inspect', '--slot', '' + slot, SI_DEVDIR + '/' + dev ], 'slot_inspect', SI_TIMEOUT);
+	const r = omng_doc(SI_BIN, argv, 'slot_inspect', SI_TIMEOUT);
 	const d = r.d, out = r.out;
 	if (d == null || type(d.slot_inspect.errors) != 'array')
 		return { error: r.timed_out ? 'timeout' : 'failed', slot: slot, rc: r.rc };
@@ -416,7 +739,7 @@ function slot_inspect(slot, force) {
 				stamp(cache);
 		}
 	}
-	return { slot: slot, dev: dev, key: key, cached: false, age_s: 0, doc: d };
+	return { slot: slot, dev: dev, ...(rootfs_dev ? { rootfs_dev: rootfs_dev } : {}), key: key, cached: false, age_s: 0, doc: d };
 }
 // SLOT-INSPECT-END
 
@@ -469,6 +792,9 @@ function ubi_diff(defaults, text, rc) {
 	const known = {};
 	for (let k in UBOOT_KNOWN)
 		known[k] = true;
+	if (is_prx300_nand())
+		for (let k in UBOOT_PRX_KNOWN)
+			known[k] = true;
 	const run = {}, rorder = [];
 	let count = 0;
 	for (let line in split(text ?? '', '\n')) {
@@ -484,8 +810,10 @@ function ubi_diff(defaults, text, rc) {
 	const env = { readable: rc == 0 && count > 0, bad_crc: !!match(text ?? '', /Bad CRC/), count: count };
 	if (!env.readable)
 		env.error = (rc == 0) ? 'empty' : sprintf('fw_printenv rc %d', rc);
+	if (defaults == null)
+		return { env: env, diff: [], same: null, run_ver: run.ver ?? null };
 	const def = {}, dorder = [];
-	for (let e in (defaults ?? [])) {
+	for (let e in defaults) {
 		if (type(e) != 'object' || type(e.name) != 'string')
 			continue;
 		if (!exists(def, e.name))
@@ -513,7 +841,7 @@ function ubi_diff(defaults, text, rc) {
 	for (let k in sort(rorder))
 		if (!exists(def, k))
 			push(diff, item(k, 'added'));
-	return { env: env, diff: diff, same: same };
+	return { env: env, diff: diff, same: same, run_ver: run.ver ?? null };
 }
 
 function uboot_inspect() {
@@ -527,6 +855,8 @@ function uboot_inspect() {
 	const q = exec_argv(UBOOT_PRINTENV, [], { err: true });     // (stderr in the text: fw_printenv's "Bad CRC" warning)
 	const de = d.uboot_inspect.default_env;
 	const r = ubi_diff((type(de) == 'object') ? de.entries : null, q.out, q.rc);
+	if (d.uboot_inspect.version == null && r.run_ver != null)
+		d.uboot_inspect.version = r.run_ver;
 	return { dev: dev, doc: d, env: r.env, diff: r.diff, same: r.same, defaults: (type(de) == 'object') ? de.count : null };
 }
 // UBOOT-INSPECT-END
@@ -565,6 +895,26 @@ function flash_part() {
 	if (name != null) {
 		const model = SFC_LABELS[name] ?? uc(name);
 		label = (mfr != null) ? (SFC_MAKERS[mfr] ?? mfr) + ' ' + model : model;
+		return { name: name, jedec_id: jedec, manufacturer: mfr, label: label };
+	}
+	if (sfc_line('/sys/class/mtd/mtd0/type') == 'nand') {
+		let total = 0;
+		for (let d in (lsdir('/sys/class/mtd') ?? [])) {
+			if (!match(d, /^mtd([0-9]+)$/))
+				continue;
+			const s = sfc_line('/sys/class/mtd/' + d + '/size');
+			if (s != null && match(s, /^[0-9]+$/))
+				total += +s;
+		}
+		const size_mib = total > 0 ? int((total + 524288) / 1048576) : null;
+		return {
+			name: 'spi-nand',
+			jedec_id: null,
+			manufacturer: null,
+			label: size_mib ? sprintf('SPI-NAND (%d MiB)', size_mib) : 'SPI-NAND',
+			type: 'nand',
+			size_mib: size_mib
+		};
 	}
 	return { name: name, jedec_id: jedec, manufacturer: mfr, label: label };
 }
@@ -576,9 +926,33 @@ function clock_info() {
 	if (!clk_regs) {
 		const r = { cpu0cc: onu_reg('0x1ef00040'), infrac: onu_reg('0x1ef000bc'), ebucc: onu_reg('0x1ef000c4'),
 			sftime: onu_reg('0x18000084'), sfcon: onu_reg('0x18000080') };
+		let miss = false;
 		for (let k in r)
 			if (r[k] == null)
-				return { error: 'registers not readable (the GPON driver is not loaded)', flash: flash_part() };
+				miss = true;
+		if (miss) {
+			if (stat('/sys/kernel/debug/pon_mbox/status') || stat('/dev/switch_api/0')) {
+				const cmd = readfile('/proc/cmdline') ?? '';
+				const cm = match(cmd, /cpuclk=([0-9]+)/);
+				const hz = cm ? +cm[1] : 0;
+				const mhz = (hz >= 1000000) ? int(hz / 1000000) : 400;
+				const online = trim(readfile('/sys/devices/system/cpu/online') ?? '');
+				let threads = 0;
+				for (let rg in split(online, ','))
+					if (rg != '') {
+						const m = match(rg, /^([0-9]+)-([0-9]+)$/);
+						threads += m ? (+m[2] - +m[1] + 1) : 1;
+					}
+				return {
+					platform: 'prx300',
+					cpu: { mhz: mhz, div: 0, cpus: threads || null },
+					gpe: null,
+					nor: null,
+					flash: flash_part()
+				};
+			}
+			return { error: 'registers not readable (the GPON driver is not loaded)', flash: flash_part() };
+		}
 		clk_regs = r;
 	}
 	const c = clk_regs;
@@ -619,10 +993,55 @@ const FH_TIMEOUT = 30;
 // FLASH-HEALTH-PATHS END
 const FH_SCANS = [ 'none', 'linux', 'all' ];
 
+function flash_health_prx300() {
+	const info = prx_ubi_info();
+	const fp = flash_part();
+	let bad = 0, bbt = 0, corr = 0, fail = 0;
+	let erase = 0, write = 0, oob = 0, step = 0, strength = 0;
+	for (let m in info.mtds) {
+		bad += m.bad_blocks;
+		bbt += m.bbt_blocks;
+		corr += m.corrected_bits;
+		fail += m.ecc_failures;
+		if (erase == 0 && m.erasesize > 0) erase = m.erasesize;
+		if (write == 0 && m.writesize > 0) write = m.writesize;
+		if (oob == 0 && m.oobsize > 0) oob = m.oobsize;
+		if (step == 0 && m.ecc_step_size > 0) step = m.ecc_step_size;
+		if (strength == 0 && m.ecc_strength > 0) strength = m.ecc_strength;
+	}
+	return {
+		schema: 'omci-ng/1',
+		tool: 'flash_health',
+		flash_health: {
+			available: true,
+			supported: false,
+			platform: 'prx300',
+			part: fp ? fp.label : 'SPI-NAND',
+			errors: [],
+			nand: {
+				mtd_count: length(info.mtds),
+				total_bytes: info.flash_size,
+				erasesize: erase,
+				writesize: write,
+				oobsize: oob,
+				ecc_step_size: step,
+				ecc_strength: strength,
+				bad_blocks: bad,
+				bbt_blocks: bbt,
+				corrected_bits: corr,
+				ecc_failures: fail,
+				ubi: info.ubi
+			}
+		}
+	};
+}
+
 function flash_health(scan) {
 	const mode = (scan == null) ? 'none' : scan;
 	if (type(mode) != 'string' || index(FH_SCANS, mode) < 0)
 		return { error: 'bad_args' };
+	if (is_prx300_nand())
+		return flash_health_prx300();
 	const r = omng_doc(FH_BIN, [ 'flash_health', '--json', '--scan', mode ], 'flash_health', FH_TIMEOUT);
 	const d = r.d;
 	if (d == null || type(d.flash_health.errors) != 'array')
@@ -981,7 +1400,92 @@ function fm_layout_words(a) {
 	return [ fac ? '--factory' : '--single' ];
 }
 
+function flash_map_prx300() {
+	const info = prx_ubi_info();
+	const env = envmap(exec_argv(UBOOT_PRINTENV, [], { secs: 5 }).out);
+	const sl = slot_names();
+	const running = (sl.flash && sl.current == 'bankA') ? 0 : ((sl.flash && sl.current == 'bankB') ? 1 : null);
+	const committed_bank = env.commit_bank ?? env.active_bank ?? null;
+	const by_mtd = {};
+	for (let m in info.mtds)
+		by_mtd[m.name] = m;
+	const partitions = [];
+	if (by_mtd.uboot)
+		push(partitions, { name: 'uboot', mtd: by_mtd.uboot.dev, offset: by_mtd.uboot.offset, size: by_mtd.uboot.size });
+	if (by_mtd.ubootconfigA) {
+		const env_sz = by_mtd.ubootconfigA.size + (by_mtd.ubootconfigB ? by_mtd.ubootconfigB.size : 0);
+		push(partitions, { name: 'uboot_env', mtd: by_mtd.ubootconfigA.dev, offset: by_mtd.ubootconfigA.offset, size: env_sz });
+	}
+	if (by_mtd.calibration)
+		push(partitions, { name: 'calibration', mtd: by_mtd.calibration.dev, offset: by_mtd.calibration.offset, size: by_mtd.calibration.size });
+	const sys_off = by_mtd.system_sw ? by_mtd.system_sw.offset : 0;
+	const sys_sz = by_mtd.system_sw ? by_mtd.system_sw.size : 0;
+	const total_ebs = (info.ubi && info.ubi.total_eraseblocks > 0) ? info.ubi.total_eraseblocks : 1;
+	const leb = (info.ubi && info.ubi.leb_size > 0) ? info.ubi.leb_size : 126976;
+	const s0 = info.slots[0], s1 = info.slots[1];
+	const rd = info.by_name.rootfs_data;
+	const s0_size = s0 ? s0.size : 0, s1_size = s1 ? s1.size : 0, rd_size = rd ? rd.size : 0;
+	const s0_off = sys_off;
+	const s1_off = s0_off + s0_size;
+	const rd_off = s1_off + s1_size;
+	const add_slot = function(idx, name, off, s) {
+		const bch = (idx == 0) ? 'A' : 'B';
+		const vstr = (idx == 0) ? env.img_validA : env.img_validB;
+		const valid = (vstr == 'true' && s && s.ok) ? 1 : 0;
+		push(partitions, {
+			name: name,
+			bank: bch,
+			mtd: s ? s.kvol : null,
+			rootfs_dev: s ? s.rvol : null,
+			bootcore_dev: s ? s.bvol : null,
+			offset: off,
+			size: s ? s.size : 0,
+			image_span: s ? s.span : 0,
+			kernel: s ? s.kernel : null,
+			rootfs: s ? s.rootfs : null,
+			image_name: s ? s.name : null,
+			version: (idx == 0) ? (env.img_versionA ?? null) : (env.img_versionB ?? null),
+			valid: valid,
+			marked_valid: vstr == 'true',
+			running: running === idx,
+			committed: committed_bank === bch,
+			retired: false,
+			ok: !!(s && s.ok),
+			reason: s ? s.reason : 'absent'
+		});
+	};
+	add_slot(0, 'image0', s0_off, s0);
+	add_slot(1, 'image1', s1_off, s1);
+	if (rd)
+		push(partitions, { name: 'rootfs_data', mtd: rd.vol, offset: rd_off, size: rd_size, data_bytes: rd.data_bytes, read_only: false });
+	return {
+		schema: 'omci-ng/1',
+		tool: 'flash_map',
+		flash_map: {
+			map: {
+				platform: 'prx300',
+				flash_size: info.flash_size,
+				running: running,
+				ram_boot: !sl.flash,
+				layout: { kind: 'ubi_dual', mtd: by_mtd.system_sw ? by_mtd.system_sw.dev : 'mtd6', leb_size: leb, total_ebs: total_ebs, sys_offset: sys_off, sys_size: sys_sz },
+				partitions: partitions,
+				mtds: info.mtds,
+				ubi: info.ubi,
+				volumes: info.vols,
+				refused: {
+					copy: 'PRX126 updates banks via sysupgrade rather than raw slot copy',
+					single: 'PRX126 uses dual-bank UBI volumes',
+					factory: 'PRX126 uses dual-bank UBI volumes',
+					boundary: 'PRX126 uses dual-bank UBI volumes'
+				}
+			}
+		}
+	};
+}
+
 function flash_map() {
+	if (is_prx300_nand())
+		return flash_map_prx300();
 	return fm_answer(fm_doc([ 'show', '--json' ]));
 }
 
@@ -1029,7 +1533,7 @@ function flash_backup_plan() {
 	// another (98_gpon_board), so one file tells the sticks apart (2026-11-11: every stick's was "ma5671a-flash-…")
 	let host = replace(trim(readfile('/proc/sys/kernel/hostname') ?? ''), /[^A-Za-z0-9._-]+/g, '_');
 	if (host == '' || host == '_')
-		host = 'falcon-sfp';
+		host = is_prx300_nand() ? 'prx126-sfp' : 'falcon-sfp';
 	return { plan: r.d.flash_map.backup, exec: FM_EXEC,
 		 filename: sprintf('%s-flash-%04d%02d%02d-%02d%02d.tar', host, t.year, t.mon, t.mday, t.hour, t.min) };
 }
@@ -1090,14 +1594,28 @@ function light_limits() {
 		if (m)
 			kv[m[1]] = +m[2];
 	}
-	if (kv.errorcode !== 0)
-		return { error: 'unread' };
-	const q = function(k) {
-		const v = kv[k];
-		return (type(v) == 'int' && v > 0) ? { q17: v, nw: v * 1000000.0 / 131072 } : null;
-	};
-	return { los_set: q('los_threshold_set'), los_clear: q('los_threshold_clear'), overload: q('rx_overload_threshold'),
-		power_low: q('power_threshold_low'), power_high: q('power_threshold_high') };
+	if (kv.errorcode === 0) {
+		const q = function(k) {
+			const v = kv[k];
+			return (type(v) == 'int' && v > 0) ? { q17: v, nw: v * 1000000.0 / 131072 } : null;
+		};
+		return { los_set: q('los_threshold_set'), los_clear: q('los_threshold_clear'), overload: q('rx_overload_threshold'),
+			power_low: q('power_threshold_low'), power_high: q('power_threshold_high') };
+	}
+	const a2 = readfile('/sys/bus/i2c/devices/0-0051/eeprom');
+	if (type(a2) == 'string' && length(a2) >= 40) {
+		const be16 = (off) => ((ord(a2, off) ?? 0) << 8) | (ord(a2, off + 1) ?? 0);
+		const rx_lim = (raw) => (raw > 0 && raw < 65535)
+			? { q17: int(raw * 100.0 * 131072 / 1000000.0), nw: raw * 100.0 } : null;
+		return {
+			los_set: rx_lim(be16(34)),
+			los_clear: null,
+			overload: rx_lim(be16(32)),
+			power_low: rx_lim(be16(38)),
+			power_high: rx_lim(be16(36))
+		};
+	}
+	return { error: 'unread' };
 }
 // LIGHT-LIMITS-END
 
@@ -1139,10 +1657,130 @@ function mt_mac(c) {
 	return join(':', p);
 }
 
+function mac_table_prx300() {
+	const swdev = '/dev/switch_api/0';
+	const dppath = '/sys/kernel/debug/dp/port';
+	const ports = {};
+	const read = [ swdev ];
+	const dptxt = readfile(dppath);
+	if (type(dptxt) == 'string') {
+		push(read, dppath);
+		let side = null;
+		for (let l in split(dptxt, '\n')) {
+			const pm = match(l, /^([0-9]+):.*dp_port=([0-9]+)/);
+			if (pm) {
+				const dp = +pm[2];
+				side = (dp == 2) ? 'ani' : (dp == 4) ? 'uni' : null;
+				continue;
+			}
+			const bm = match(l, /bp=([0-9]+)\(([^)]*)\)/);
+			if (bm) {
+				const bp = +bm[1];
+				const fm = match(bm[2], /Fid=([0-9]+)/);
+				const fid = fm ? +fm[1] : null;
+				ports['' + bp] = {
+					bridge_port_index: bp,
+					bridge_index: fid,
+					tp_type: (side == 'uni' ? 0 : side == 'ani' ? 2 : null),
+					tp_pointer: null,
+					learning_enable: 1,
+					side: side,
+					entries: 0,
+					active: 0
+				};
+			}
+		}
+	}
+	const out = exec_argv(ONU, [ 'gsw_macs' ], { secs: 5 }).out ?? '';
+	if (index(out, 'errorcode=0') < 0)
+		return { error: 'unread', file: swdev };
+	const entries = [];
+	let active = 0, dynamic = 0;
+	for (let l in split(out, '\n')) {
+		const em = match(l, /^mac=([0-9a-f:]+)[ \t]+fid=([0-9]+)[ \t]+bp=([0-9]+)[ \t]+static=([01])[ \t]+age=(-?[0-9]+)[ \t]+hit=([01])[ \t]+subif=([0-9]+)/);
+		if (!em)
+			continue;
+		const fid = +em[2], is_static = (+em[4] != 0), age = +em[5], hit = (+em[6] != 0);
+		let raw_bp = +em[3], bp = raw_bp;
+		if (raw_bp >= 0x80000000) {
+			let mask = raw_bp - 0x80000000;
+			bp = 0;
+			if (mask > 0) {
+				while ((mask & 1) == 0 && bp < 31) {
+					mask >>= 1;
+					bp++;
+				}
+			}
+		}
+		const key = '' + bp;
+		let p = ports[key];
+		if (!p) {
+			p = {
+				bridge_port_index: bp,
+				bridge_index: fid,
+				tp_type: null,
+				tp_pointer: null,
+				learning_enable: 1,
+				side: null,
+				entries: 0,
+				active: 0
+			};
+			ports[key] = p;
+		}
+		const e = {
+			row: length(entries),
+			mac: em[1],
+			bridge_index: fid,
+			bridge_port_index: bp,
+			key_code: 0,
+			fid: fid,
+			learning_time_stamp: age,
+			activity: (hit || age > 0) ? 1 : 0,
+			dynamic_enable: is_static ? 0 : 1,
+			limitation: 0,
+			kind: 'mac',
+			side: p.side
+		};
+		push(entries, e);
+		p.entries++;
+		if (e.activity) {
+			p.active++;
+			active++;
+		}
+		if (e.dynamic_enable)
+			dynamic++;
+	}
+	const plist = sort(values(ports), (a, b) => a.bridge_port_index - b.bridge_port_index);
+	let behind = null;
+	if (type(dptxt) == 'string') {
+		behind = { entries: 0, active: 0 };
+		for (let p in plist)
+			if (p.side == 'uni') {
+				behind.entries += p.entries;
+				behind.active += p.active;
+			}
+	}
+	return {
+		read: read,
+		entries: entries,
+		total: length(entries),
+		active: active,
+		dynamic: dynamic,
+		other: 0,
+		skipped: 0,
+		ports: plist,
+		behind: behind,
+		learning_fail: null
+	};
+}
+
 function mac_table_read() {
 	const file = ONU_PROC + '/gpe_shortfwdmac';
-	if (!stat(file))
+	if (!stat(file)) {
+		if (stat('/dev/switch_api/0'))
+			return mac_table_prx300();
 		return { error: 'absent', file: file };
+	}
 	const text = readfile(file);
 	if (text == null || text == '')
 		return { error: 'unread', file: file };

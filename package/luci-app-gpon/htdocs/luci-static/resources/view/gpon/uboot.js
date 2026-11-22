@@ -113,6 +113,7 @@ function findingText(f, ctx) {
 	case 'override_iop': return [ _('An environment interoperability mask overrides the configured value'), _('The module uses omci_iop_mask from U-Boot before the value on ONU Configuration. Remove it to use that value.') ];
 	case 'emergency_stop': return [ _('The PLOAM emergency stop is set'), _('The ONU goes to state O7 and stays off the PON. Remove it unless it was set on purpose.') ];
 	case 'copies_differ': return [ _('The two environment copies differ'), _('Normal after a change: the older copy keeps the previous values.') ];
+	case 'ip_format': return [ _('%s is not a valid IPv4 address').format(a), _('Use dotted decimal form, for example 192.168.1.1.') ];
 	}
 	return [ f.code + (a ? ':' + a : ''), '' ];
 }
@@ -122,6 +123,12 @@ function changeInfo(k) {
 	switch (k) {
 	case 'bootdelay': return [ 'caution', _('How long U-Boot waits for a key before it starts the firmware.') ];
 	case 'baudrate': return [ 'caution', _('The serial speed of U-Boot, and of the kernel console that follows it.') ];
+	case 'console_en': return [ 'caution', _('Whether the Linux TTL serial console is enabled (syncs with ONU Configuration).') ];
+	case 'uart_select': return [ 'caution', _('Controls U-Boot UART mux before Linux starts.') ];
+	case 'ipaddr':
+	case 'netmask':
+	case 'gatewayip':
+	case 'serverip': return [ 'safe', _('Network address used by U-Boot for recovery.') ];
 	case 'committed_image': return [ 'caution', _('Which image starts at the next boot.') ];
 	case 'image0_is_valid':
 	case 'image1_is_valid': return [ 'caution', _('Whether U-Boot may boot this image.') ];
@@ -268,6 +275,7 @@ return view.extend({
 	/* ---------------------------------------------------------------- the model */
 	setState: function(st) {
 		this.st = st || {};
+		this.isPrx = (this.st.platform === 'prx300');
 		const env = Object.assign({}, this.st.env || {});
 		/* D38: the credential variables come with their values (only ethaddr reaches the boot line); a same-length placeholder
 		   only if an older backend sent the length alone */
@@ -286,6 +294,13 @@ return view.extend({
 	},
 
 	resetDraft: function() {
+		if (this.isPrx) {
+			this.prxDraft = { set: {}, 'delete': [] };
+			this.diff = {};
+			this.findings = [];
+			this.prevLine = null;
+			return;
+		}
 		const p = ub.parse(this.env);
 		this.p0 = p;
 		this.draft = {
@@ -299,7 +314,63 @@ return view.extend({
 		this.prevLine = null;
 	},
 
+	prxFindings: function(nenv) {
+		const out = [];
+		const bd = nenv.bootdelay;
+		if (bd != null && bd !== '') {
+			if (!/^-?[0-9]+$/.test(bd) || +bd < -2 || +bd > 60)
+				out.push({ level: 'error', code: 'bootdelay_format', arg: String(bd) });
+			else if (+bd < 0)
+				out.push({ level: 'danger', code: 'bootdelay_negative', arg: String(bd) });
+			else if (+bd === 0)
+				out.push({ level: 'danger', code: 'bootdelay_zero', arg: String(bd) });
+			else if (+bd > 10)
+				out.push({ level: 'info', code: 'bootdelay_long', arg: String(bd) });
+		}
+		const br = nenv.baudrate;
+		if (br != null && br !== '') {
+			if (ub.UB.BAUDS.indexOf(br) < 0)
+				out.push({ level: 'error', code: 'baud_value', arg: String(br) });
+			else if (br !== (this.env.baudrate || br))
+				out.push({ level: 'caution', code: 'baud_change', arg: String(br) });
+		}
+		[ 'ipaddr', 'netmask', 'gatewayip', 'serverip' ].forEach(function(k) {
+			const v = nenv[k];
+			if (v == null || v === '')
+				return;
+			const parts = String(v).split('.');
+			const ok = parts.length === 4 && parts.every(function(x) { return /^[0-9]{1,3}$/.test(x) && +x <= 255; });
+			if (!ok)
+				out.push({ level: 'error', code: 'ip_format', arg: k });
+		});
+		const h = this.st.health || {};
+		if (h.readable && h.redundant && h.identical === false)
+			out.push({ level: 'info', code: 'copies_differ', arg: '' });
+		return out;
+	},
+
+	derivePrx: function() {
+		const self = this, set = (this.prxDraft && this.prxDraft.set) || {}, del = (this.prxDraft && this.prxDraft['delete']) || [];
+		const d = {};
+		Object.keys(set).forEach(function(k) {
+			if (set[k] !== (self.env[k] != null ? self.env[k] : ''))
+				d[k] = set[k];
+		});
+		del.forEach(function(k) {
+			if (self.env[k] != null)
+				d[k] = null;
+		});
+		this.diff = d;
+		this.nenv = ub.applyDiff(this.env, d);
+		this.findings = this.prxFindings(this.nenv).sort(function(a, b) {
+			return (LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]) || (a.code < b.code ? -1 : 1);
+		});
+		this.base = this.prxFindings(this.env).map(ub.findingKey);
+	},
+
 	derive: function() {
+		if (this.isPrx)
+			return this.derivePrx();
 		this.diff = ub.compose(this.env, this.draft);
 		this.nenv = ub.applyDiff(this.env, this.diff);
 		this.findings = ub.validate(this.env, this.nenv, this.facts).sort(function(a, b) {
@@ -739,12 +810,12 @@ return view.extend({
 		const self = this, env = this.env, d = this.diff;
 		return Object.keys(d).sort().map(function(k) {
 			let what;
-			if (k === 'flashargs' || k === 'addmisc') {
+			if (!self.isPrx && (k === 'flashargs' || k === 'addmisc')) {
 				const a = (k === 'flashargs' ? ub.parse(env).flash.tokens : ub.parse(env).misc.tokens), b = (k === 'flashargs' ? ub.parse(self.nenv).flash.tokens : ub.parse(self.nenv).misc.tokens);
 				const add = b.filter(function(t) { return a.indexOf(t) < 0; }), rm = a.filter(function(t) { return b.indexOf(t) < 0; });
 				what = add.map(function(t) { return '+ ' + t; }).concat(rm.map(function(t) { return '− ' + t; })).join('   ') || _('order changed');
 			}
-			else if (/^boot_image[01]$/.test(k))
+			else if (!self.isPrx && /^boot_image[01]$/.test(k))
 				what = _('pass the LCT address: %s').format(/ addip /.test(d[k]) ? _('on') : _('off'));
 			else
 				what = (env[k] != null ? env[k] : _('not set')) + ' → ' + (d[k] == null ? _('removed') : d[k]);
@@ -765,8 +836,8 @@ return view.extend({
 	renderReview: function() {
 		const self = this;
 		const dangers = this.freshFindings().filter(function(f) { return f.level === 'danger'; });
-		const bs = ub.bootSlot(this.nenv);
-		const line = bs == null ? '' : ub.expand(this.nenv, bs).text + ' ' + (this.st.kernel_append || '');
+		const bs = this.isPrx ? null : ub.bootSlot(this.nenv);
+		const line = (this.isPrx || bs == null) ? '' : ub.expand(this.nenv, bs).text + ' ' + (this.st.kernel_append || '');
 		const kids = [
 			E('p', {}, [ _('These variables change. U-Boot reads them at the next boot; nothing changes before that.') ]),
 			E('ul', { 'class': 'gub-chg' }, this.changeRows())
@@ -854,12 +925,192 @@ return view.extend({
 	refresh: function() {
 		if (!this.root)
 			return;
-		dom.content(this.lineBox, this.renderLine());
-		dom.content(this.verdictBox, this.renderVerdict());
-		dom.content(this.sideBox, this.renderSide());
+		if (this.lineBox) dom.content(this.lineBox, this.isPrx ? this.renderLinePrx() : this.renderLine());
+		if (this.verdictBox) dom.content(this.verdictBox, this.isPrx ? '' : this.renderVerdict());
+		if (this.sideBox) dom.content(this.sideBox, this.renderSide());
+	},
+
+	renderLinePrx: function() {
+		const env = this.env, cmd = String(this.st.cmdline || '').trim();
+		const act = env.active_bank ? ('Bank ' + env.active_bank) : '?';
+		const com = (env.commit_bank || env.active_bank) ? ('Bank ' + (env.commit_bank || env.active_bank)) : '?';
+		const toks = cmd ? cmd.split(/\s+/).filter(function(t) { return t; }) : [];
+		const clsOf = function(t) {
+			if (/^(ubi\.mtd|rootfs|rootfstype)/.test(t)) return 'o-f';
+			if (/^ip=/.test(t)) return 'o-i';
+			if (/^mtdparts=/.test(t)) return 'o-m';
+			if (/^(console|earlycon|mem|cpuclk|ethaddr|machtype|rst_cause)=/.test(t)) return 'o-x';
+			return 'o-e';
+		};
+		const chips = E('div', { 'class': 'gub-chips' }, toks.length ? toks.map(function(t) {
+			return E('span', { 'class': 'gub-chip ' + clsOf(t) }, [ t ]);
+		}) : [ E('span', { 'class': 'gub-note' }, [ _('unavailable') ]) ]);
+		return E('div', { 'class': 'gub-term' }, [
+			E('div', { 'class': 'gub-term-head' }, [
+				E('span', { 'class': 'gub-prompt' }, [ 'PRX300 => ' ]),
+				E('span', {}, [ 'bootargs' ]),
+				E('span', {}, [ _('Active: %s · Committed: %s').format(act, com) ])
+			]),
+			chips,
+			env.ver ? E('div', { 'class': 'gub-len' }, [ env.ver ]) : ''
+		]);
+	},
+
+	renderPrxBanks: function() {
+		const env = this.env, run = this.st.running_slot;
+		const rows = [ [ 0, 'A' ], [ 1, 'B' ] ].map(function(b) {
+			const s = b[0], ch = b[1], val = env['img_valid' + ch], ver = env['img_version' + ch];
+			const st = [];
+			if (run === s) st.push(_('running'));
+			if ((env.commit_bank || env.active_bank) === ch) st.push(_('committed'));
+			st.push(val === 'true' ? _('marked valid') : (val === 'false' ? _('not valid') : _('unset')));
+			return E('tr', {}, [
+				E('td', {}, [ 'Bank ' + ch ]),
+				E('td', { 'class': 'gub-code' }, [ st.join(' · ') ]),
+				E('td', { 'class': 'gub-code' }, [ ver || _('unknown') ])
+			]);
+		});
+		return E('div', {}, [
+			E('table', { 'class': 'gub-kv' }, rows),
+			E('p', { 'class': 'gub-note' }, [ _('Bank selection and validity flags are managed on the Flash page.'), ' ',
+				E('a', { 'href': L.url('admin/gpon/flash') }, [ _('Open GPON › Flash') ]) ])
+		]);
+	},
+
+	renderPrxBehaviour: function() {
+		const self = this, ed = this.editable();
+		const bd = E('input', { 'type': 'number', 'class': 'cbi-input-text', 'min': '-2', 'max': '60',
+			'value': this.nenv.bootdelay != null ? this.nenv.bootdelay : '',
+			'aria-label': 'bootdelay', 'disabled': ed ? null : 'disabled', 'input': function(ev) {
+				self.prxDraft.set.bootdelay = ev.target.value.trim();
+				self.change();
+			} });
+		const curBr = this.nenv.baudrate;
+		const brOpts = ub.UB.BAUDS.slice();
+		if (curBr && brOpts.indexOf(curBr) < 0) brOpts.push(curBr);
+		const br = E('select', { 'class': 'cbi-input-select', 'aria-label': 'baudrate', 'disabled': ed ? null : 'disabled', 'change': function(ev) {
+			self.prxDraft.set.baudrate = ev.target.value;
+			self.change();
+		} }, brOpts.map(function(b) { return E('option', { 'value': b, 'selected': b === curBr ? 'selected' : null }, [ b ]); }));
+		const curCe = (this.nenv.console_en === '0') ? '0' : '1';
+		const ce = E('select', { 'class': 'cbi-input-select', 'aria-label': 'console_en', 'disabled': ed ? null : 'disabled', 'change': function(ev) {
+			self.prxDraft.set.console_en = ev.target.value;
+			self.change();
+		} }, [ [ '1', _('1 (enabled)') ], [ '0', _('0 (disabled)') ] ].map(function(o) {
+			return E('option', { 'value': o[0], 'selected': o[0] === curCe ? 'selected' : null }, [ o[1] ]);
+		}));
+		const curUs = (this.nenv.uart_select === 'off' || this.nenv.uart_select === 'tod') ? this.nenv.uart_select : '';
+		const us = E('select', { 'class': 'cbi-input-select', 'aria-label': 'uart_select', 'disabled': ed ? null : 'disabled', 'change': function(ev) {
+			const v = ev.target.value;
+			self.prxDraft['delete'] = self.prxDraft['delete'].filter(function(k) { return k !== 'uart_select'; });
+			if (v === '') {
+				delete self.prxDraft.set.uart_select;
+				if (self.env.uart_select != null)
+					self.prxDraft['delete'].push('uart_select');
+			} else {
+				self.prxDraft.set.uart_select = v;
+			}
+			self.change();
+		} }, [
+			[ '', _('default (UART on in U-Boot)') ],
+			[ 'off', _('off (disable UART in flash_flash)') ],
+			[ 'tod', _('tod (route UART pins to ToD / 1PPS)') ]
+		].map(function(o) {
+			return E('option', { 'value': o[0], 'selected': o[0] === curUs ? 'selected' : null }, [ o[1] ]);
+		}));
+		return E('div', { 'class': 'gub-rows' }, [
+			this.optRow(_('Autoboot delay (seconds)'), _('How long U-Boot waits for a key on the serial console before it starts the firmware. 0 leaves no way to stop it.'), 'caution', bd),
+			this.optRow(_('Serial speed (baud)'), _('U-Boot\'s serial console speed at boot.'), 'caution', br),
+			this.optRow(_('Linux TTL console (console_en)'), _('Controls Linux runtime TTL UART GPIOs (GPIO 30 TX / GPIO 28 RX) and syncs with GPON › ONU Configuration. Applied immediately when saved.'), 'caution', ce),
+			this.optRow(_('U-Boot UART mux (uart_select)'), _('Controls U-Boot\'s uart_set_cmd during boot (flash_flash). Default keeps U-Boot serial recovery enabled; "off" disables UART via CHIPTOP IFMUX_CFG (0xB6180121=0xf8); "tod" routes pins to ToD. Applies at next boot.'), 'caution', us)
+		]);
+	},
+
+	renderPrxNetwork: function() {
+		const self = this, ed = this.editable();
+		const netRows = [
+			[ 'ipaddr', _('Module U-Boot IP (ipaddr)'), _('Static U-Boot TFTP client IP address.') ],
+			[ 'netmask', _('Subnet mask (netmask)'), _('U-Boot subnet mask for recovery TFTP.') ],
+			[ 'gatewayip', _('Gateway IP (gatewayip)'), _('Default gateway for U-Boot TFTP.') ],
+			[ 'serverip', _('TFTP server IP (serverip)'), _('Host TFTP server address used by U-Boot update commands.') ]
+		].map(function(r) {
+			const k = r[0];
+			const inp = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': self.nenv[k] != null ? self.nenv[k] : '',
+				'aria-label': k, 'disabled': ed ? null : 'disabled', 'input': function(ev) {
+					self.prxDraft.set[k] = ev.target.value.trim();
+					self.change();
+				} });
+			return self.optRow(r[1], r[2], 'safe', inp);
+		});
+		const roRows = [
+			[ 'ethaddr', this.secretText('ethaddr') ],
+			[ 'Serial_num', this.env.Serial_num != null ? this.env.Serial_num : _('not set') ],
+			[ 'machtype', this.env.machtype != null ? this.env.machtype : _('not set') ],
+			[ 'cpuclk', this.env.cpuclk != null ? this.env.cpuclk : _('not set') ],
+			[ 'mem', this.env.mem != null ? this.env.mem : _('not set') ]
+		].map(function(r) {
+			return E('tr', {}, [ E('td', {}, [ r[0] ]), E('td', { 'class': 'gub-code' }, [ r[1] ]) ]);
+		});
+		return E('div', {}, [
+			E('div', { 'class': 'gub-rows' }, netRows),
+			E('table', { 'class': 'gub-kv' }, roRows)
+		]);
+	},
+
+	renderOtherPrx: function() {
+		const env = this.env;
+		const scripts = [ 'bootcmd', 'flash_flash', 'select_image', 'switchbankA', 'switchbankB', 'ubi_init', 'run_bootcore', 'run_bootcore_net',
+			'flashargs', 'addmisc', 'addip', 'preboot', 'mtdparts', 'nfsargs', 'net_flash', 'net_nfs', 'net_ram', 'ramargs', 'tftp_boot',
+			'update', 'update_uboot', 'update_bootcore', 'update_fullimage', 'reset_ddr_config', 'reset_sysconfig', 'reset_uboot_config',
+			'set_ngi_clk', 'uart_off_cmd', 'uart_set_cmd', 'uart_set_preboot_cmd', 'uart_tod_cmd' ];
+		const hw = [ 'ver', 'lan0-xpcs-mode', 'lan1-xpcs-mode', 'omci_iop_mask', 'omci_output_packets', 'rst_cause', 'ethact',
+			'kernel_vol', 'rootfs_vol', 'bootcore_vol', 'rootfsname', 'active_bank', 'commit_bank', 'bootcore', 'bootfile', 'fullimage',
+			'console', 'mtdids', 'netdev', 'loadaddr', 'fileaddr', 'filesize' ];
+		const tbl = function(list) {
+			const presentKeys = list.filter(function(k) { return env[k] != null; });
+			return presentKeys.length ? E('table', { 'class': 'gub-kv' }, presentKeys.map(function(k) {
+				return E('tr', {}, [ E('td', {}, [ k ]), E('td', { 'class': 'gub-code' }, [ env[k] ]) ]);
+			})) : E('p', { 'class': 'gub-note' }, [ _('none') ]);
+		};
+		const unk = (this.st.unknown || []).map(function(u) {
+			const cell = E('td', {}, [ _('%d characters').format(u.length), ' ', E('button', { 'class': 'btn cbi-button-neutral', 'click': function(ev) {
+				ev.target.disabled = true;
+				L.resolveDefault(callValue(u.name), null).then(function(r) {
+					dom.content(cell, (r && r.ok) ? E('span', { 'class': 'gub-code' }, [ r.value ]) : _('not shown: %s').format((r && r.error) || _('unknown error')));
+				});
+			} }, [ _('Show') ]) ]);
+			return E('tr', {}, [ E('td', {}, [ u.name ]), cell ]);
+		});
+		return E('div', {}, [
+			E('h4', {}, [ _('U-Boot\'s scripts') ]), tbl(scripts),
+			E('h4', {}, [ _('Hardware and runtime variables') ]), tbl(hw),
+			E('h4', {}, [ _('Not known to this page') ]),
+			unk.length ? E('table', { 'class': 'gub-kv' }, unk) : E('p', {}, [ _('none') ])
+		]);
+	},
+
+	renderAllPrx: function() {
+		this.derive();
+		this.lineBox = E('div', {});
+		this.verdictBox = null;
+		this.sideBox = E('aside', { 'class': 'gub-side', 'aria-label': _('Configuration check') });
+		const main = E('div', { 'class': 'gub-main' + (this.editable() ? '' : ' gub-locked') }, [
+			this.sec('stick', _('Which bank boots'), this.renderPrxBanks()),
+			this.sec('clock', _('Boot behaviour'), this.renderPrxBehaviour()),
+			this.sec('sliders', _('Network and module identity'), this.renderPrxNetwork()),
+			details(_('Everything else'), [ this.renderOtherPrx() ], this, 'other')
+		]);
+		dom.content(this.root, E('div', { 'class': 'gub-grid' }, [
+			this.renderHero(), this.renderHealth(),
+			E('section', { 'class': 'gub-sec gub-linesec' }, [ E('h3', {}, [ gpon.icon('code', 22), _('The boot line') ]), this.lineBox ]),
+			this.sideBox, main
+		]));
+		this.refresh();
 	},
 
 	renderAll: function() {
+		if (this.isPrx)
+			return this.renderAllPrx();
 		this.derive();
 		this.lineBox = E('div', {});
 		this.verdictBox = E('div', {});

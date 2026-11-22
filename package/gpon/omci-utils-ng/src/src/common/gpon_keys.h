@@ -128,6 +128,7 @@ static const struct gpon_key GPON_KEYS[] = {
 	 *  rules engine) */
 	/* TASKS #604 (W779): config_onu reconciles network.mgmt on every apply + at boot; netifd applies it */
 	{ "gpon.onu.mgmt_vlan", "change", "live", "config_onu", GK_CO, GK_DECL | GK_LUCI },
+	{ "gpon.onu.mgmt_mac", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	/* the EEPROM monitor (a module of omci_ngd since TASKS #657 C6, W933) re-reads these on an sfp_eeprom commit: omci_ngd's
 	 * procd trigger runs `/etc/init.d/omci_ngd sfp_reload` (its old SIGHUP; /etc/init.d/gpon's reload until C6, sfp_eeprom.sh's
 	 * until TASKS #657 step B) */
@@ -428,6 +429,8 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	  "Keep the recent OMCI messages in memory (on by default); 0, no, off, false or disabled = off", NULL },
 	{ "gpon.onu.mgmt_vlan", GKF_MGMT, 0u, 0u, NULL,
 	  "The management VLAN the module terminates itself (1-4094, an interface with a DHCP client); empty = none", NULL },
+	{ "gpon.onu.mgmt_mac", GKF_MAC, 0u, 0u, NULL,
+	  "MAC address for the module's management interface (pon_mgmt / TR-069, six hex pairs); empty = follows a cloned LCT MAC or derived from the module's base MAC", NULL },
 	{ "sfp_eeprom.default.allow_host_boot_env", GKF_ENUM, 0u, 0u, "0|1",
 	  "1 = the router may change the module's boot settings through the EEPROM", NULL },
 	{ "sfp_eeprom.default.a0_vendor_name", GKF_A0, 0u, 0u, NULL,

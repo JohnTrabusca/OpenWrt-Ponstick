@@ -131,8 +131,26 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			uci.load('gpon'),
-			L.resolveDefault(gpon.callGoi(), {})
-		]);
+			L.resolveDefault(gpon.callStatus(), {})
+		]).then(function(r) {
+			const st = r[1] || {};
+			if (st.platform === 'prx300') {
+				return Promise.all([
+					Promise.resolve(r[0]),
+					Promise.resolve({}),
+					Promise.resolve(st),
+					L.resolveDefault(gpon.lightLimits(), null),
+					L.resolveDefault(ppg.readJson('/var/run/omci-ng/sfp_i2c.json'), null)
+				]);
+			}
+			return Promise.all([
+				Promise.resolve(r[0]),
+				L.resolveDefault(gpon.callGoi(), {}),
+				Promise.resolve(st),
+				Promise.resolve(null),
+				Promise.resolve(null)
+			]);
+		});
 	},
 
 	/* ---------------------------------------------------------------- #539: the calibration, decoded */
@@ -255,7 +273,76 @@ return view.extend({
 		return kids;
 	},
 
+	renderPrx: function(st, lim, sfpDoc) {
+		goiStyle();
+		ppg.injectStyle();
+		const d = (sfpDoc && sfpDoc.sfp_i2c) || {}, id = d.identity || {}, dd = d.ddm || {}, th = d.thresholds || {};
+		const nwDbm = function(o) { return (o && typeof o.nw === 'number' && o.nw > 0) ? f1(10 * Math.log10(o.nw / 1e6)) + ' dBm' : null; };
+		const mwDbm = function(mw) {
+			if (mw === 0) return _('No light');
+			return (typeof mw === 'number' && mw > 0) ? f1(10 * Math.log10(mw)) + ' dBm' : '—';
+		};
+		const fx = function(v, dec, u) { return typeof v === 'number' ? v.toFixed(dec).replace('-', '−') + ' ' + u : '—'; };
+		const thVal = function(obj, key, dec, u) {
+			const o = obj && obj[key];
+			return (o && typeof o.value === 'number') ? o.value.toFixed(dec).replace('-', '−') + ' ' + u : '—';
+		};
+		const thDbm = function(obj, key) {
+			const o = obj && obj[key];
+			return (o && typeof o.dbm === 'number') ? f1(o.dbm) + ' dBm' : '—';
+		};
+		const mkRow = function(name, cur, la, lw, hw, ha) {
+			return E('tr', {}, [
+				E('td', {}, [ name ]),
+				E('td', { 'class': 'n' }, [ cur ]),
+				E('td', { 'class': 'n' }, [ la ]),
+				E('td', { 'class': 'n' }, [ lw ]),
+				E('td', { 'class': 'n' }, [ hw ]),
+				E('td', { 'class': 'n' }, [ ha ])
+			]);
+		};
+		const ddmRows = [
+			E('tr', {}, [
+				E('th', {}, [ _('Metric') ]), E('th', {}, [ _('Current') ]),
+				E('th', {}, [ _('Low alarm') ]), E('th', {}, [ _('Low warning') ]),
+				E('th', {}, [ _('High warning') ]), E('th', {}, [ _('High alarm') ])
+			]),
+			mkRow(_('Temperature'), fx(dd.temp_c, 1, '°C'), thVal(th.temperature, 'low_alarm', 1, '°C'), thVal(th.temperature, 'low_warning', 1, '°C'), thVal(th.temperature, 'high_warning', 1, '°C'), thVal(th.temperature, 'high_alarm', 1, '°C')),
+			mkRow(_('Supply voltage'), fx(dd.vcc_v, 2, 'V'), thVal(th.vcc, 'low_alarm', 2, 'V'), thVal(th.vcc, 'low_warning', 2, 'V'), thVal(th.vcc, 'high_warning', 2, 'V'), thVal(th.vcc, 'high_alarm', 2, 'V')),
+			mkRow(_('TX bias'), fx(dd.bias_ma, 2, 'mA'), thVal(th.tx_bias, 'low_alarm', 1, 'mA'), thVal(th.tx_bias, 'low_warning', 1, 'mA'), thVal(th.tx_bias, 'high_warning', 1, 'mA'), thVal(th.tx_bias, 'high_alarm', 1, 'mA')),
+			mkRow(_('TX power'), mwDbm(dd.tx_mw), thDbm(th.tx_power, 'low_alarm'), thDbm(th.tx_power, 'low_warning'), thDbm(th.tx_power, 'high_warning'), thDbm(th.tx_power, 'high_alarm')),
+			mkRow(_('RX power'), mwDbm(dd.rx_mw), thDbm(th.rx_power, 'low_alarm'), thDbm(th.rx_power, 'low_warning'), thDbm(th.rx_power, 'high_warning'), thDbm(th.rx_power, 'high_alarm'))
+		];
+		const page = E('div', { 'class': 'gpon-goi' }, [
+			E('h2', {}, [ _('Optical Calibration') ]),
+			E('p', { 'class': 'cbi-map-descr' }, [ _('On MaxLinear PRX126, optical calibration is stored in the SPI-NAND factory calibration partition (mtd4) and the transceiver\'s hardware PMD I2C EEPROM (SFF-8472, 0x50 / 0x51), rather than a Falcon U-Boot goi_config variable.') ]),
+			gpon.notice('info', E('p', {}, [ _('Factory optical calibration on PRX126 is managed by the transceiver firmware and SPI-NAND mtd4 ("calibration"). Do not erase mtd4 or overwrite factory calibration tables in A2h.') ]), { title: _('Hardware calibration (read-only)') }),
+			ppg.box(_('Calibration & transceiver hardware'), [ ppg.kv([
+				[ _('Platform'), 'MaxLinear PRX126' + (st.pon_mode ? ' (' + String(st.pon_mode).toUpperCase() + ')' : '') ],
+				[ _('Factory calibration partition'), 'mtd4 ("calibration", 1 MiB SPI-NAND)' ],
+				[ _('PMD I2C EEPROM'), '0-0050 (A0h) / 0-0051 (A2h)' ],
+				[ _('Transceiver'), [ id.vendor, id.part_number, id.revision ].filter(Boolean).join(' · ') || null ],
+				[ _('Serial & date code'), [ id.vendor_sn, id.date_code ].filter(Boolean).join(' · ') || null ]
+			]) ]),
+			ppg.box(_('Receiver thresholds (SFF-8472 A2h)'), [ ppg.kv([
+				[ _('Loss of signal below'), nwDbm(lim && lim.los_set) ],
+				[ _('Alarm: light too weak'), nwDbm(lim && lim.power_low) ],
+				[ _('Alarm: light too strong'), nwDbm(lim && lim.power_high) ],
+				[ _('Overload above'), nwDbm(lim && lim.overload) ]
+			]) ]),
+			ppg.box(_('Live DDM & transceiver thresholds (A2h)'), [ E('div', { 'class': 'gpon-goi-scroll' }, [ E('table', { 'class': 'gpon-goi-tbl' }, ddmRows) ]) ])
+		]);
+		return gpon.isExpert() ? page : E('div', {}, [ gpon.expertNote(), page ]);
+	},
+
 	render: function(data) {
+		const st = data[2] || {};
+		if (st.platform === 'prx300') {
+			this.handleSave = null;
+			this.handleSaveApply = null;
+			this.handleReset = null;
+			return this.renderPrx(st, data[3], data[4]);
+		}
 		const goi = data[1] || {};
 		const present = !!goi.present;
 		let m, s, o;

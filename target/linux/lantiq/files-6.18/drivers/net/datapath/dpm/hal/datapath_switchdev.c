@@ -386,10 +386,12 @@ int dp_swdev_bridge_port_cfg_set(struct br_info *br_item,
 			netdev_err(bport_self->dev, "Failed to remove the old dynamic MAC table entries.\n");
 
 		dp_dev->fid = CPU_FID;
-		sif->fid = CPU_FID;
+		if (!(bport_self->dev_reg_flag & LOGIC_DEV_REGISTER))
+			sif->fid = CPU_FID;
 	} else {
 		dp_dev->fid = br_item->fid;
-		sif->fid = br_item->fid;
+		if (!(bport_self->dev_reg_flag & LOGIC_DEV_REGISTER))
+			sif->fid = br_item->fid;
 	}
 
 	return DP_SUCCESS;
@@ -600,6 +602,18 @@ int dp_swdev_free_brcfg(int inst, u16 fid)
 	return DP_SUCCESS;
 }
 
+static GSW_ExtendedVlanFilterTpid_t ext_vlan_proto_to_filter_tpid(__be16 proto)
+{
+	switch (ntohs(proto)) {
+	case ETH_P_8021Q:
+		return GSW_EXTENDEDVLAN_FILTER_TPID_8021Q;
+	case ETH_P_8021AD:
+		return GSW_EXTENDEDVLAN_FILTER_TPID_VTETYPE;
+	default:
+		return GSW_EXTENDEDVLAN_FILTER_TPID_NO_FILTER;
+	}
+}
+
 int dp_gswip_ext_vlan(int inst, int vap, int ep)
 {
 	struct core_ops *gsw_ops;
@@ -608,24 +622,47 @@ int dp_gswip_ext_vlan(int inst, int vap, int ep)
 	struct pmac_port_info *port;
 	struct logic_dev *tmp = NULL;
 	int flag = 0, ret, i = 0;
+	int n1 = 0, n2 = 0;
 	int v1 = 0, v2 = 0;
 	struct dp_subif_info *sif;
 
 	gsw_ops = dp_port_prop[inst].ops[GSWIP_R];
 	port = get_dp_port_info(inst, ep);
-	vlan = kzalloc(sizeof(*vlan), GFP_ATOMIC);
-	if (!vlan)
-		return 0;
-	vlan->vlan2_list = kzalloc(sizeof(*vlan->vlan2_list), GFP_ATOMIC);
-	if (!vlan->vlan2_list)
-		goto exit;
-	vlan->vlan1_list = kzalloc(sizeof(*vlan->vlan1_list), GFP_ATOMIC);
-	if (!vlan->vlan1_list)
-		goto exit;
 	sif = get_dp_port_subif(port, vap);
+
 	list_for_each_entry (tmp, &sif->logic_dev, list) {
 		DP_DEBUG(DP_DBG_FLAG_SWDEV, "tmp dev name: %s\n",
 			 tmp->dev ? tmp->dev->name : "NULL");
+		if (!tmp->dev) {
+			pr_err("%s tmp->dev is NULL\n", __func__);
+			return DP_SUCCESS;
+		}
+		if (dp_swdev_chk_bport_in_br(tmp->dev, tmp->bp, inst))
+			continue;
+		get_vlan_via_dev(tmp->dev, &vlan_prop);
+		if (vlan_prop.num == 2)
+			n2++;
+		else if (vlan_prop.num == 1)
+			n1++;
+	}
+
+	vlan = kzalloc(sizeof(*vlan), GFP_ATOMIC);
+	if (!vlan)
+		return 0;
+	if (n2) {
+		vlan->vlan2_list = kcalloc(n2, sizeof(*vlan->vlan2_list),
+					   GFP_ATOMIC);
+		if (!vlan->vlan2_list)
+			goto exit;
+	}
+	if (n1) {
+		vlan->vlan1_list = kcalloc(n1, sizeof(*vlan->vlan1_list),
+					   GFP_ATOMIC);
+		if (!vlan->vlan1_list)
+			goto exit;
+	}
+
+	list_for_each_entry (tmp, &sif->logic_dev, list) {
 		if (!tmp->dev) {
 			pr_err("%s tmp->dev is NULL\n", __func__);
 			goto exit;
@@ -634,7 +671,7 @@ int dp_gswip_ext_vlan(int inst, int vap, int ep)
 		if (ret)
 			continue;
 		get_vlan_via_dev(tmp->dev, &vlan_prop);
-		if (vlan_prop.num == 2) {
+		if (vlan_prop.num == 2 && v2 < n2) {
 			DP_DEBUG(DP_DBG_FLAG_SWDEV,
 				 "VLAN In-proto=%x vid=%d out-proto=%x vid=%d\n",
 				 vlan_prop.in_proto,
@@ -643,21 +680,21 @@ int dp_gswip_ext_vlan(int inst, int vap, int ep)
 				 vlan_prop.out_vid);
 			vlan->vlan2_list[v2].outer_vlan.vid = vlan_prop.out_vid;
 			vlan->vlan2_list[v2].outer_vlan.tpid =
-				vlan_prop.out_proto;
+				ext_vlan_proto_to_filter_tpid(vlan_prop.out_proto);
 			vlan->vlan2_list[v2].ether_type = 0;
 			vlan->vlan2_list[v2].inner_vlan.vid = vlan_prop.in_vid;
 			vlan->vlan2_list[v2].inner_vlan.tpid =
-				vlan_prop.in_proto;
+				ext_vlan_proto_to_filter_tpid(vlan_prop.in_proto);
 			vlan->vlan2_list[v2].bp = tmp->bp;
 			v2 += 1;
-		} else if (vlan_prop.num == 1) {
+		} else if (vlan_prop.num == 1 && v1 < n1) {
 			DP_DEBUG(DP_DBG_FLAG_SWDEV,
 				 "outer VLAN proto=%x, vid=%d\n",
 				 vlan_prop.out_proto,
 				 vlan_prop.out_vid);
 			vlan->vlan1_list[v1].outer_vlan.vid = vlan_prop.out_vid;
 			vlan->vlan1_list[v1].outer_vlan.tpid =
-				vlan_prop.out_proto;
+				ext_vlan_proto_to_filter_tpid(vlan_prop.out_proto);
 			vlan->vlan1_list[v1].bp = tmp->bp;
 			v1 += 1;
 		}

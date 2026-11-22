@@ -13,6 +13,7 @@
 #include <linux/ethtool.h>
 #include <linux/types.h>
 #include <net/rtnetlink.h>
+#include <net/switchdev.h>
 
 #include <net/datapath_api.h>
 #include "datapath.h"
@@ -21,6 +22,10 @@
 #include "datapath_swdev.h"
 
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
+
+#define DP_SWDEV_BRPORT_FLAGS_SUPP                                            \
+	(BR_HAIRPIN_MODE | BR_ISOLATED | BR_LEARNING |                         \
+	 BR_MULTICAST_TO_UNICAST | BR_FLOOD | BR_MCAST_FLOOD | BR_BCAST_FLOOD)
 
 static void dp_swdev_insert_bridge_id_entry(struct br_info *);
 static void dp_swdev_remove_bridge_id_entry(struct br_info *);
@@ -32,20 +37,11 @@ static int dp_swdev_del_bport_from_list(struct br_info *br_item, int bport);
 struct hlist_head g_bridge_id_entry_hash_table[BR_ID_ENTRY_HASH_TABLE_SIZE];
 
 static struct kmem_cache *cache_br_info_list;
-static struct kmem_cache *cache_br_entry_list;
 static struct kmem_cache *cache_br_port_list;
 
 static inline u32 dp_swdev_cal_hash(const void *ptr)
 {
 	return hash_long((unsigned long)ptr, BRIDGE_ID_ENTRY_HASH_LENGTH);
-}
-
-/* dp_kfree_br_entry - used as destructor for
- * switchdev_trans_item_enqueue() API
- */
-void dp_kfree_br_entry(void const *ptr)
-{
-	kmem_cache_free(cache_br_entry_list, (void *)ptr);
 }
 
 struct hlist_head *get_dp_g_bridge_id_entry_hash_table_info(int idx)
@@ -132,7 +128,7 @@ static LIST_HEAD(persist_bridge_list);
  * dp_swdev_bridge_lookup_rcu - Fetches the persistent bridge shadow state.
  * @br_dev: The struct net_device of the bridge.
  */
-static struct persist_bridge *
+struct persist_bridge *
 dp_persist_bridge_lookup_rcu(struct net_device *br_dev)
 {
 	struct persist_bridge *br;
@@ -210,7 +206,7 @@ dp_persist_bridge_port_lookup_by_bridge_rcu(struct persist_bridge *pb,
  * @br_dev: The struct net_device of the bridge.
  * @dev: The struct net_device of the bridge port.
  */
-static struct persist_bridge_port *
+struct persist_bridge_port *
 dp_persist_bridge_port_lookup_rcu(struct net_device *br_dev,
 				  struct net_device *dev)
 {
@@ -379,7 +375,6 @@ void dp_swdev_bridge_id_entry_free(void)
 	}
 	/* need further remove other list */
 	kmem_cache_destroy(cache_br_port_list);
-	kmem_cache_destroy(cache_br_entry_list);
 	kmem_cache_destroy(cache_br_info_list);
 }
 
@@ -396,13 +391,6 @@ int dp_swdev_bridge_id_entry_init(void)
 	if (!cache_br_info_list)
 		return DP_FAILURE;
 
-	cache_br_entry_list =
-		kmem_cache_create("dp_br_entry_list",
-				  sizeof(struct bridge_id_entry_item),
-				  0, SLAB_HWCACHE_ALIGN, NULL);
-	if (!cache_br_entry_list)
-		goto ERR;
-
 	cache_br_port_list =
 		kmem_cache_create("dp_br_port_list",
 				  sizeof(struct bridge_member_port),
@@ -412,8 +400,6 @@ int dp_swdev_bridge_id_entry_init(void)
 
 	return DP_SUCCESS;
 ERR:
-	if (cache_br_entry_list)
-		kmem_cache_destroy(cache_br_entry_list);
 	if (cache_br_info_list)
 		kmem_cache_destroy(cache_br_info_list);
 	return DP_FAILURE;
@@ -475,10 +461,8 @@ static int dp_swdev_add_bport_to_list(struct br_info *br_item,
 static int dp_swdev_clr_gswip_cfg(struct bridge_id_entry_item *br_item,
 				  u8 *addr, struct net_device *dev)
 {
-	struct pmac_port_info *p_info;
 	struct inst_info *i_info;
 	struct br_info *br_info;
-	struct persist_bridge_port *pbp;
 	int ret;
 
 	if (br_item->flags == BRIDGE_NO_ACTION) {
@@ -492,7 +476,6 @@ static int dp_swdev_clr_gswip_cfg(struct bridge_id_entry_item *br_item,
 	if (!br_info)
 		goto EXIT;
 
-	p_info = get_dp_port_info(br_item->inst, br_item->dp_port);
 	i_info = &dp_port_prop[br_item->inst].info;
 
 	/* dev is the bridge port member dev */
@@ -501,10 +484,6 @@ static int dp_swdev_clr_gswip_cfg(struct bridge_id_entry_item *br_item,
 				       DP_OPS_RESET);
 
 	if (dp_swdev_del_bport_from_list(br_info, br_item->bportid))
-		goto EXIT;
-
-	pbp = dp_persist_bridge_port_lookup_rcu(br_info->dev, dev);
-	if (WARN_ON(!pbp))
 		goto EXIT;
 
 	ret = i_info->swdev_bridge_port_cfg_reset(br_info, br_item->inst,
@@ -572,72 +551,6 @@ static int dp_swdev_cfg_vlan(struct bridge_id_entry_item *br_item,
 
 		i_info->dp_cfg_vlan(br_item->inst, vap, dp_dev->ep);
 	}
-
-	return DP_SUCCESS;
-}
-
-static int dp_swdev_filter_vlan(struct net_device *dev,
-				const struct switchdev_obj *obj,
-				struct switchdev_trans *trans,
-				struct net_device *br_dev)
-{
-	struct bridge_id_entry_item *br_item;
-	struct br_info *br_info;
-	int ret = -EOPNOTSUPP;
-	dp_subif_t *subif;
-
-	if (switchdev_trans_ph_prepare(trans)) {
-		subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
-		if (!subif)
-			return DP_FAILURE;
-		if (dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0)) {
-			kfree(subif);
-			pr_err("%s get subif fail, dev (%s) not registered\n",
-			       __func__, dev->name);
-			return ret;
-		}
-
-		br_item = kmem_cache_zalloc(cache_br_entry_list, GFP_ATOMIC);
-		if (!br_item) {
-			kfree(subif);
-			return ret;
-		}
-
-		br_item->bportid = subif->bport;
-		br_item->inst = subif->inst;
-
-		rcu_read_lock();
-
-		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
-		if (br_info) {
-			br_item->dev = br_info->dev;
-			br_item->fid = br_info->fid;
-		} else {
-			rcu_read_unlock();
-
-			kmem_cache_free(cache_br_entry_list, br_item);
-			kfree(subif);
-			return ret;
-		}
-
-		switchdev_trans_item_enqueue(trans, br_item, dp_kfree_br_entry,
-					     &br_item->tritem);
-
-		rcu_read_unlock();
-		kfree(subif);
-		return DP_SUCCESS;
-	}
-
-	br_item = switchdev_trans_item_dequeue(trans);
-
-	DP_LIB_LOCK(&dp_lock);
-
-	if (br_item) {
-		dp_swdev_cfg_vlan(br_item, dev);
-		kmem_cache_free(cache_br_entry_list, br_item);
-	}
-
-	DP_LIB_UNLOCK(&dp_lock);
 
 	return DP_SUCCESS;
 }
@@ -750,55 +663,11 @@ static int dp_swdev_cfg_gswip(struct bridge_id_entry_item *br_item,
 static int dp_del_swdev_info(struct bridge_id_entry_item *br_item,
 			     struct net_device *dev, u8 *addr)
 {
-	struct pmac_port_info *p_info;
-	struct net_device *base;
-	dp_subif_t *subif;
-
 	if (br_item) {
 		dp_swdev_clr_gswip_cfg(br_item, addr, dev);
 
-		/* De-register logical dev i.e. VLAN DEV
-		 * if it is registered
-		 */
-		if (!(br_item->flags & LOGIC_DEV_REGISTER))
-			return DP_SUCCESS;
-
-		base = get_base_dev(dev, -1);
-		if (!base)
-			base = dev;
-		DP_DEBUG(DP_DBG_FLAG_SWDEV, "%s: base dev name:%s\n",
-			 __func__, base->name);
-
-		dp_swdev_cfg_vlan(br_item, dev);
-		subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
-		if (!subif)
-			return DP_FAILURE;
-
-		/* Handles de-registration of vlan dev created during add_if */
-		if (dp_get_netif_subifid(base, NULL, NULL, NULL, subif, 0)) {
-			pr_err("%s: get subif fail for %s\n",
-			       __func__, base->name);
-			kfree(subif);
-			/* Cannot return -EOPNOTSUPP in swdev commit stage */
-			return DP_SUCCESS;
-		}
-
-		p_info = get_dp_port_info(subif->inst, subif->port_id);
-
-		DP_LIB_UNLOCK(&dp_lock);
-		/* Release dp_lock here since dp_register_subif will be
-		   acquiring the dp_lock. Need to set DP_F_SUBIF_LOGICAL
-		   flag to avoid looping in dp_inst_del_dev
-		 */
-		if (dp_register_subif(p_info->owner, dev, dev->name,
-				      subif,
-				      DP_F_DEREGISTER | DP_F_SUBIF_LOGICAL)) {
-			pr_err("%s: de-register subif-%s fail\n",
-			       __func__, dev->name);
-		}
-
-		DP_LIB_LOCK(&dp_lock);
-		kfree(subif);
+		if (br_item->flags & LOGIC_DEV_REGISTER)
+			dp_swdev_cfg_vlan(br_item, dev);
 	}
 
 	return DP_SUCCESS;
@@ -806,69 +675,28 @@ static int dp_del_swdev_info(struct bridge_id_entry_item *br_item,
 
 static int dp_swdev_add_if(struct net_device *dev,
 			   const struct switchdev_attr *attr,
-			   struct switchdev_trans *trans,
 			   struct net_device *br_dev)
 {
-	struct bridge_id_entry_item *br_item;
+	struct bridge_id_entry_item br_item = { 0 };
+	struct persist_bridge_port *pbp;
 	struct pmac_port_info *p_info;
 	struct dp_subif_info *sif;
 	struct inst_info *i_info;
 	struct br_info *br_info;
-	struct net_device *base;
 	u32 flag = 0, vap;
 	dp_subif_t *subif;
-	struct dp_subif_data data = { 0 };
-	struct bp_pmapper *bp_info;
-	int br_id;
+	int br_id, ret;
 
 	subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
 	if (!subif)
-		return DP_FAILURE;
+		return -ENOMEM;
 
 	if (dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0)) {
 		DP_DEBUG(DP_DBG_FLAG_SWDEV,
-			 "%s: Get subifid failed for %s, check if vlan dev\n",
+			 "%s: Get subifid failed for %s\n",
 			 __func__, dev->name);
-
-		/* Check bridge port exists otherwise register
-		 * device with datapath  i.e. only in case of new
-		 * VLAN interface
-		 */
-		if (!is_vlan_dev(dev)) {
-			kfree(subif);
-			return -EOPNOTSUPP;
-		}
-		base = get_base_dev(dev, -1);
-		if (!base)
-			base = dev;
-		DP_DEBUG(DP_DBG_FLAG_SWDEV, "base dev name:%s\n", base->name);
-
-		if (dp_get_netif_subifid(base, NULL, NULL, NULL, subif, 0)) {
-			pr_err("%s get subif fail for %s\n",
-			       __func__, base->name);
-			kfree(subif);
-			return -EOPNOTSUPP;
-		}
-
-		subif->subif = -1;
-		p_info = get_dp_port_info(subif->inst, subif->port_id);
-		bp_info = get_dp_bp_info(subif->inst, subif->bport);
-		data.flag_ops |= DP_SUBIF_BR_DOMAIN;
-		data.domain_id = bp_info->domain_id;
-		data.domain_members = bp_info->domain_member;
-		if (dp_register_subif_ext(subif->inst, p_info->owner, dev,
-					  dev->name, subif, &data,
-					  DP_F_SUBIF_LOGICAL)) {
-			pr_err("%s register subif-%s fail\n",
-			       __func__, dev->name);
-			kfree(subif);
-			return -EOPNOTSUPP;
-		}
-
-		flag = LOGIC_DEV_REGISTER;
-
-		DP_DEBUG(DP_DBG_FLAG_SWDEV, "%s: registered subif,bp=%d port=%d\n",
-			 __func__, subif->bport, subif->port_id);
+		kfree(subif);
+		return -EOPNOTSUPP;
 	}
 
 	p_info = get_dp_port_info(subif->inst, subif->port_id);
@@ -876,97 +704,89 @@ static int dp_swdev_add_if(struct net_device *dev,
 	vap = GET_VAP(subif->subif, p_info->vap_offset, p_info->vap_mask);
 	sif = get_dp_port_subif(p_info, vap);
 
-	/* SWITCHDEV_TRANS_PREPARE phase */
-	if (switchdev_trans_ph_prepare(trans)) {
-		br_item = kmem_cache_zalloc(cache_br_entry_list, GFP_ATOMIC);
-		if (!br_item) {
-			kfree(subif);
-			/*need to check dequeue if no memory*/
-			return -ENOMEM;
-		}
-
-		br_item->dp_port = subif->port_id;
-		br_item->bportid = subif->bport;
-		br_item->inst = subif->inst;
-
-		/* dev->priv_flags should be set only for base dev */
-		if (!(flag & LOGIC_DEV_REGISTER))
-			br_item->priv_flag = dev->priv_flags;
-
-		if (!sif->cpu_port_en)
-			br_item->flags |= CPU_PORT_DISABLE;
-
-		rcu_read_lock();
-
-		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
-		if (br_info) {
-			br_item->dev = br_info->dev;
-			br_item->fid = br_info->fid;
-			br_item->flags |= flag;
-		} else {
-			br_item->flags |= ADD_BRENTRY | flag;
-			if (sif->swdev_en == 1) {
-				br_id =
-					i_info->swdev_alloc_bridge_id(br_item->inst);
-				if (br_id) {
-					/* Store bridge information to add in
-					 * the table. This info is used during
-					 * switchdev commit phase
-					 */
-					br_item->dev = br_dev;
-					br_item->fid = br_id;
-				} else {
-					pr_err("%s: Switch config failed\n",
-					       __func__);
-					kmem_cache_free(cache_br_entry_list,
-							br_item);
-					rcu_read_unlock();
-					kfree(subif);
-					return -EOPNOTSUPP;
-				}
-			} else {
-				br_item->dev = br_dev;
-			}
-		}
-
-		rcu_read_unlock();
-
-		switchdev_trans_item_enqueue(trans, br_item, dp_kfree_br_entry,
-					     &br_item->tritem);
-
+	if (!sif->swdev_en) {
 		kfree(subif);
-		return DP_SUCCESS;
+		return -EOPNOTSUPP;
 	}
 
-	/* Configure switch in commit phase and it cannot return failure*/
-	br_item = switchdev_trans_item_dequeue(trans);
-	if (br_item) {
-		DP_LIB_LOCK(&dp_lock);
+	DP_LIB_LOCK(&dp_lock);
 
-		if (sif->swdev_en)
-			dp_swdev_cfg_gswip(br_item, dev);
-
-		if (br_item->flags & LOGIC_DEV_REGISTER)
-			dp_swdev_cfg_vlan(br_item, dev);
-
+	rcu_read_lock();
+	pbp = dp_persist_bridge_port_lookup_rcu(br_dev, dev);
+	if (!pbp) {
+		rcu_read_unlock();
 		DP_LIB_UNLOCK(&dp_lock);
-		kmem_cache_free(cache_br_entry_list, br_item);
+		kfree(subif);
+		return -EOPNOTSUPP;
 	}
 
+	if (pbp->is_logic_dev)
+		flag = LOGIC_DEV_REGISTER;
+
+	br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
+	if (br_info) {
+		br_item.dev = br_info->dev;
+		br_item.fid = br_info->fid;
+		br_item.flags |= flag;
+	}
+	rcu_read_unlock();
+
+	br_item.dp_port = subif->port_id;
+	br_item.bportid = subif->bport;
+	br_item.inst = subif->inst;
+
+	/* dev->priv_flags should be set only for base dev */
+	if (!(flag & LOGIC_DEV_REGISTER))
+		br_item.priv_flag = dev->priv_flags;
+
+	if (!sif->cpu_port_en)
+		br_item.flags |= CPU_PORT_DISABLE;
+
+	if (!br_item.dev) {
+		br_item.flags |= ADD_BRENTRY | flag;
+		br_id = i_info->swdev_alloc_bridge_id(br_item.inst);
+		if (br_id <= 0) {
+			pr_err("%s: Switch config failed\n", __func__);
+			DP_LIB_UNLOCK(&dp_lock);
+			kfree(subif);
+			return -EOPNOTSUPP;
+		}
+		br_item.dev = br_dev;
+		br_item.fid = br_id;
+	}
+
+	ret = dp_swdev_cfg_gswip(&br_item, dev);
+	if (!ret && (br_item.flags & LOGIC_DEV_REGISTER))
+		dp_swdev_cfg_vlan(&br_item, dev);
+
+	if (!ret && !(br_item.flags & LOGIC_DEV_REGISTER) &&
+	    (dev->flags & IFF_UP) && i_info->dp_mac_set) {
+		i_info->dp_mac_set(0, br_item.fid, br_item.inst,
+				   (u8 *)dev->dev_addr);
+		if (!subif->subif && p_info->lct_idx &&
+		    is_valid_ether_addr(p_info->lct_link_partner_mac))
+			i_info->dp_mac_set(br_item.bportid, br_item.fid,
+					   br_item.inst,
+					   p_info->lct_link_partner_mac);
+	}
+
+	DP_LIB_UNLOCK(&dp_lock);
 	kfree(subif);
-	return DP_SUCCESS;
+	return ret < 0 ? ret : 0;
 }
 
 /* flags = DP_SWDEV_DUMMY_DEL_IF - means the call is
  *                                 from dp_deregister_subif flow
- * flags = 0 - trans pointer is from switchdev itself
+ * flags = 0 - caller is switchdev STP disable flow
  */
 static int dp_swdev_del_if(struct net_device *dev,
-			   struct switchdev_trans *trans,
 			   struct net_device *br_dev,
 			   struct bridge_id_entry_item *britem,
 			   int flags)
 {
+	struct bridge_id_entry_item local_item = {
+		.flags = BRIDGE_NO_ACTION,
+	};
 	struct bridge_id_entry_item *br_item;
 	struct bridge_member_port *bmp;
 	struct pmac_port_info *p_info;
@@ -978,62 +798,13 @@ static int dp_swdev_del_if(struct net_device *dev,
 
 	subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
 	if (!subif)
-		return DP_FAILURE;
+		return -ENOMEM;
 
 	/* Get current BR_PORT ID from DP */
 	if (dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0)) {
 		pr_err("%s: get subif failed for %s\n", __func__, dev->name);
-		/* cannot return DP_FAILURE since for VLAN case device
-		 * registration is done after this
-		 */
 		kfree(subif);
 		return -EOPNOTSUPP;
-	}
-
-	if (switchdev_trans_ph_prepare(trans)) {
-		br_item = kmem_cache_zalloc(cache_br_entry_list, GFP_ATOMIC);
-		if (!br_item) {
-			kfree(subif);
-			/* TODO need to check dequeue if no memory */
-			return -ENOMEM;
-		}
-
-		rcu_read_lock();
-
-		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
-		if (br_info) {
-			br_item->flags = BRIDGE_NO_ACTION;
-			br_item->dp_port = subif->port_id;
-			br_item->bportid = subif->bport;
-			br_item->dev = br_info->dev;
-			br_item->fid = br_info->fid;
-			br_item->inst = subif->inst;
-			bmp = get_bp_from_list(br_info, br_item->bportid);
-			if (bmp)
-				br_item->flags = bmp->dev_reg_flag;
-		} else {
-			/* Check if dev is vlan_dev,
-			 * de-register vlan device with datapath
-			 */
-			if (is_vlan_dev(dev)) {
-				br_item->flags = LOGIC_DEV_REGISTER |
-						 BRIDGE_NO_ACTION;
-				br_item->dp_port = subif->port_id;
-				br_item->inst = subif->inst;
-			} else {
-				DP_DEBUG(DP_DBG_FLAG_SWDEV,
-					 "%s: No bridge entry or bp to delete\r\n",
-					 __func__);
-				br_item->flags = BRIDGE_NO_ACTION;
-			}
-		}
-		rcu_read_unlock();
-
-		/*check return value & enqueue*/
-		switchdev_trans_item_enqueue(trans, br_item, dp_kfree_br_entry,
-					     &br_item->tritem);
-		kfree(subif);
-		return DP_SUCCESS;
 	}
 
 	p_info = get_dp_port_info(subif->inst, subif->port_id);
@@ -1042,28 +813,42 @@ static int dp_swdev_del_if(struct net_device *dev,
 	sif = get_dp_port_subif(p_info, vap);
 	addr = (u8 *)dev->dev_addr;
 
-	if (flags == DP_SWDEV_DUMMY_DEL_IF)
+	if (flags == DP_SWDEV_DUMMY_DEL_IF) {
 		br_item = britem;
-	else
-		/* Configure switch in commit phase &
-		 * it cannot return failure
-		 */
-		br_item = switchdev_trans_item_dequeue(trans);
+	} else {
+		rcu_read_lock();
+		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
+		if (br_info) {
+			local_item.dp_port = subif->port_id;
+			local_item.bportid = subif->bport;
+			local_item.dev = br_info->dev;
+			local_item.fid = br_info->fid;
+			local_item.inst = subif->inst;
+			bmp = get_bp_from_list(br_info, local_item.bportid);
+			if (bmp)
+				local_item.flags = bmp->dev_reg_flag;
+		} else {
+			DP_DEBUG(DP_DBG_FLAG_SWDEV,
+				 "%s: No bridge entry or bp to delete\n",
+				 __func__);
+		}
+		rcu_read_unlock();
+		br_item = &local_item;
+	}
 
 	if (sif->swdev_en)
 		dp_del_swdev_info(br_item, dev, addr);
 
-	if (flags != DP_SWDEV_DUMMY_DEL_IF)
-		kmem_cache_free(cache_br_entry_list, br_item);
-
 	kfree(subif);
-	return DP_SUCCESS;
+	return 0;
 }
 
 int dp_del_br_if(struct net_device *dev, struct net_device *br_dev,
 		 int inst, int bport)
 {
-	struct bridge_id_entry_item br_item;
+	struct bridge_id_entry_item br_item = {
+		.flags = BRIDGE_NO_ACTION,
+	};
 	struct bridge_member_port *bmp;
 	struct br_info *br_info;
 
@@ -1076,53 +861,53 @@ int dp_del_br_if(struct net_device *dev, struct net_device *br_dev,
 		br_item.bportid = bport;
 		br_item.inst = inst;
 		bmp = get_bp_from_list(br_info, br_item.bportid);
-		if (bmp)
+		if (bmp) {
 			br_item.flags = bmp->dev_reg_flag;
-		br_item.dp_port = br_info->dp_port;
-	} else {
-		if (is_vlan_dev(dev)) {
-			br_item.inst = inst;
-			br_item.flags = LOGIC_DEV_REGISTER |
-					BRIDGE_NO_ACTION;
-		} else {
-			DP_DEBUG(DP_DBG_FLAG_SWDEV,
-				 "%s: No bridge entry or bport to delete\r\n",
-				 __func__);
-			br_item.flags = BRIDGE_NO_ACTION;
+			br_item.dp_port = bmp->dp_port;
 		}
+	} else {
+		DP_DEBUG(DP_DBG_FLAG_SWDEV,
+			 "%s: No bridge entry or bport to delete\n",
+			 __func__);
 	}
 
 	rcu_read_unlock();
 
-	return dp_swdev_del_if(dev, NULL, br_dev, &br_item,
-			       DP_SWDEV_DUMMY_DEL_IF);
+	return dp_swdev_del_if(dev, br_dev, &br_item, DP_SWDEV_DUMMY_DEL_IF);
 }
 
-static void dp_set_bp_flags(unsigned long flags, struct persist_bridge_port *pbp)
+static void dp_set_bp_flags(struct switchdev_brport_flags flags,
+			    struct persist_bridge_port *pbp)
 {
-	pbp->flags &= ~(DP_PORT_HAIRPIN | DP_PORT_ISOLATED | DP_PORT_MULTICAST_TO_UNICAST |
-			DP_PORT_LEARNING | DP_PORT_MCAST_DEST_LOOKUP | DP_PORT_MCAST_SRC_LOOKUP |
-			DP_PORT_SOFTWARE_FWD | DP_PORT_FLOOD | DP_PORT_MCAST_FLOOD |
-			DP_PORT_BCAST_FLOOD);
+	static const struct {
+		unsigned long br_flag;
+		u32 dp_flag;
+	} flag_map[] = {
+		{ BR_HAIRPIN_MODE, DP_PORT_HAIRPIN },
+		{ BR_ISOLATED, DP_PORT_ISOLATED },
+		{ BR_MULTICAST_TO_UNICAST, DP_PORT_MULTICAST_TO_UNICAST },
+		{ BR_LEARNING, DP_PORT_LEARNING },
+		{ BR_FLOOD, DP_PORT_FLOOD },
+		{ BR_MCAST_FLOOD, DP_PORT_MCAST_FLOOD },
+		{ BR_BCAST_FLOOD, DP_PORT_BCAST_FLOOD },
+	};
+	int i;
 
-	pbp->flags |= flags & BR_HAIRPIN_MODE ? DP_PORT_HAIRPIN : 0;
-	pbp->flags |= flags & BR_ISOLATED ? DP_PORT_ISOLATED : 0;
-	pbp->flags |= flags & BR_MULTICAST_TO_UNICAST ? DP_PORT_MULTICAST_TO_UNICAST : 0;
-	pbp->flags |= flags & BR_LEARNING ? DP_PORT_LEARNING : 0;
-	pbp->flags |= flags & BR_MCAST_DEST_LOOKUP ? DP_PORT_MCAST_DEST_LOOKUP : 0;
-	pbp->flags |= flags & BR_MCAST_SRC_LOOKUP ? DP_PORT_MCAST_SRC_LOOKUP : 0;
-	pbp->flags |= flags & BR_SOFTWARE_FWD ? DP_PORT_SOFTWARE_FWD : 0;
-	pbp->flags |= flags & BR_FLOOD ? DP_PORT_FLOOD : 0;
-	pbp->flags |= flags & BR_MCAST_FLOOD ? DP_PORT_MCAST_FLOOD : 0;
-	pbp->flags |= flags & BR_BCAST_FLOOD ? DP_PORT_BCAST_FLOOD : 0;
+	for (i = 0; i < ARRAY_SIZE(flag_map); i++) {
+		if (!(flags.mask & flag_map[i].br_flag))
+			continue;
+		if (flags.val & flag_map[i].br_flag)
+			pbp->flags |= flag_map[i].dp_flag;
+		else
+			pbp->flags &= ~flag_map[i].dp_flag;
+	}
 
 	DP_DEBUG(DP_DBG_FLAG_SWDEV, "%s: dev=%s flags=0x%08x\n",
 		 __func__, pbp->dev->name, pbp->flags);
 }
 
 static int dp_swdev_port_attr_bridge_flags_set(struct net_device *dev,
-					       unsigned long flags,
-					       struct switchdev_trans *trans)
+					       struct switchdev_brport_flags flags)
 {
 	struct inst_info *i_info;
 	dp_subif_t *subif;
@@ -1133,14 +918,11 @@ static int dp_swdev_port_attr_bridge_flags_set(struct net_device *dev,
 
 	br_dev = netdev_master_upper_dev_get(dev);
 	if (!br_dev)
-		return -1;
-
-	if (switchdev_trans_ph_prepare(trans))
-		return DP_SUCCESS;
+		return -EOPNOTSUPP;
 
 	subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
 	if (!subif)
-		return DP_FAILURE;
+		return -ENOMEM;
 	if (dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0)) {
 		DP_DEBUG(DP_DBG_FLAG_SWDEV, "%s: get subif failed for %s\n",
 			 __func__, dev->name);
@@ -1156,8 +938,10 @@ static int dp_swdev_port_attr_bridge_flags_set(struct net_device *dev,
 
 	DP_LIB_LOCK(&dp_lock);
 	pbp = dp_persist_bridge_port_lookup_rcu(br_dev, dev);
-	if (WARN_ON(!pbp))
+	if (WARN_ON(!pbp)) {
+		ret = -ENODEV;
 		goto EXIT;
+	}
 
 	dp_set_bp_flags(flags, pbp);
 
@@ -1168,8 +952,10 @@ static int dp_swdev_port_attr_bridge_flags_set(struct net_device *dev,
 		goto EXIT;
 	}
 
-	ret = i_info->swdev_bridge_port_cfg_set(br_info, subif->inst,
-						subif->bport);
+	ret = i_info->swdev_bridge_cfg_set(br_info);
+	if (!ret)
+		ret = i_info->swdev_bridge_port_cfg_set(br_info, subif->inst,
+							subif->bport);
 
 EXIT:
 	DP_LIB_UNLOCK(&dp_lock);
@@ -1177,291 +963,52 @@ EXIT:
 	return ret;
 }
 
-static int dp_swdev_port_attr_bridge_flags_get(struct net_device *dev,
-					       unsigned long *flags)
+static int dp_swdev_port_attr_pre_bridge_flags(struct net_device *dev,
+					       const void *ctx,
+					       const struct switchdev_attr *attr,
+					       struct netlink_ext_ack *extack)
 {
-	dp_subif_t *subif;
-	struct net_device *br_dev;
-	struct persist_bridge_port *pbp;
-	int ret = -EOPNOTSUPP;
-
-	br_dev = netdev_master_upper_dev_get(dev);
-	if (!br_dev)
-		return -1;
-
-	subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
-	if (!subif)
-		return DP_FAILURE;
-	if (dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0)) {
-		pr_err("%s: get subif failed for %s\n", __func__, dev->name);
-		kfree(subif);
-		return -EINVAL;
-	}
-
-	pbp = dp_persist_bridge_port_lookup_rcu(br_dev, dev);
-	if (WARN_ON(!pbp))
-		goto EXIT;
-
-	*flags |= (pbp->flags & DP_PORT_HAIRPIN) ? BR_HAIRPIN_MODE : 0;
-	*flags |= (pbp->flags & DP_PORT_ISOLATED) ? BR_ISOLATED : 0;
-	*flags |= (pbp->flags & DP_PORT_MULTICAST_TO_UNICAST) ? BR_MULTICAST_TO_UNICAST : 0;
-	*flags |= (pbp->flags & DP_PORT_LEARNING) ? BR_LEARNING : 0;
-	*flags |= (pbp->flags & DP_PORT_MCAST_DEST_LOOKUP) ? BR_MCAST_DEST_LOOKUP : 0;
-	*flags |= (pbp->flags & DP_PORT_MCAST_SRC_LOOKUP) ? BR_MCAST_SRC_LOOKUP : 0;
-	*flags |= (pbp->flags & DP_PORT_SOFTWARE_FWD) ? BR_SOFTWARE_FWD : 0;
-	*flags |= (pbp->flags & DP_PORT_FLOOD) ? BR_FLOOD : 0;
-	*flags |= (pbp->flags & DP_PORT_MCAST_FLOOD) ? BR_MCAST_FLOOD : 0;
-	*flags |= (pbp->flags & DP_PORT_BCAST_FLOOD) ? BR_BCAST_FLOOD : 0;
-
-EXIT:
-	kfree(subif);
-	return ret;
-}
-
-#ifndef DP_SWITCHDEV_NO_HACKING
-static int dp_swdev_port_attr_learning_limit_set(struct net_device *dev,
-						 int learning_limit,
-						 struct switchdev_trans *trans)
-{
-	struct inst_info *i_info;
-	dp_subif_t *subif;
-	int res = -EOPNOTSUPP;
-
-	/* If we are in preperation do not execute the command */
-	if (switchdev_trans_ph_prepare(trans))
-		return DP_SUCCESS;
-
-	subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
-	if (!subif)
-		return DP_FAILURE;
-	if (dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0)) {
-		DP_DEBUG(DP_DBG_FLAG_SWDEV, "Get subif failed for %s\n",
-			 dev->name);
-		res = -EINVAL;
-		goto EXIT;
-	}
-
-	i_info = &dp_port_prop[subif->inst].info;
-	if (!i_info->swdev_port_learning_limit_set)
-		goto EXIT;
-
-	/* The maximum limited supported by the GSWIP 3.1 is 254 entries */
-	if (learning_limit > i_info->cap.max_num_learn_limit_port) {
-		netdev_err(dev, "mac learning limit (%i) too high, max: %i\n",
-			   learning_limit,
-			   i_info->cap.max_num_learn_limit_port);
-		res = -EINVAL;
-		goto EXIT;
-	}
-
-	res = i_info->swdev_port_learning_limit_set(subif->inst, subif->bport,
-						    learning_limit);
-EXIT:
-	kfree(subif);
-	return res;
-}
-
-static int dp_swdev_port_attr_avm_flood_ratelimit_set(struct net_device *br_dev,
-						      int flood_ratelimit,
-						      struct switchdev_trans *trans)
-{
-	struct br_info *br_info;
-	struct persist_bridge *pb;
-	struct inst_info *i_info;
-	int ret;
-
-	/* If we are in preparation do not execute the command */
-	if (switchdev_trans_ph_prepare(trans))
-		return DP_SUCCESS;
-
-	pb = dp_persist_bridge_lookup_rcu(br_dev);
-	if (!pb)
-		return -ENODEV;
-
-	pb->avm_flood_ratelimit = flood_ratelimit;
-
-	/* Skip reconfiguring the bridge if it is currently down. */
-	br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
-	if (!br_info)
-		return DP_SUCCESS;
-
-	i_info = get_dp_prop_info(br_info->inst);
-	ret = i_info->swdev_bridge_cfg_set(br_info);
-	if (ret)
-		return ret;
-
-	return DP_SUCCESS;
-};
-
-static int dp_swdev_bridge_attr_mcast_flood(struct net_device *bridge,
-					    enum br_mcast_flood_mode mcast_flood,
-					    struct switchdev_trans *trans)
-{
-	struct inst_info *i_info;
-	int inst;
-	int br_id;
-
-	/* If we are in preperation do not execute the command */
-	if (switchdev_trans_ph_prepare(trans))
-		return DP_SUCCESS;
-
-	/* get FID (bridge ID) */
-	br_id = dp_get_fid_by_dev(bridge, &inst);
-	if (br_id < 0) {
-		netdev_err(bridge, "no flow id found: %i\n", br_id);
-		return -ENOENT;
-	}
-
-	i_info = get_dp_prop_info(inst);
-	if (!i_info->swdev_bridge_mcast_flood)
+	if (dp_mod_exiting)
 		return -EOPNOTSUPP;
 
-	return i_info->swdev_bridge_mcast_flood(inst, br_id, mcast_flood);
+	if (attr->id != SWITCHDEV_ATTR_ID_PORT_PRE_BRIDGE_FLAGS)
+		return -EOPNOTSUPP;
+
+	if (attr->u.brport_flags.mask & ~DP_SWDEV_BRPORT_FLAGS_SUPP)
+		return -EINVAL;
+
+	return 0;
 }
-#endif /* DP_SWITCHDEV_NO_HACKING */
+
 static int dp_swdev_port_attr_set(struct net_device *dev,
+				  const void *ctx,
 				  const struct switchdev_attr *attr,
-				  struct switchdev_trans *trans)
+				  struct netlink_ext_ack *extack)
 {
 	struct net_device *br_dev;
 	int ret = -EOPNOTSUPP;
 
 	if (dp_mod_exiting)
-		return ret;
-
-	/* Find the associated bridge. BRIDGE-flags pass the bridge device
-	 * directly, while PORT-flags pass the slave device.
-	 */
-	switch (attr->id) {
-	case SWITCHDEV_ATTR_ID_BRIDGE_AGEING_TIME:
-	case SWITCHDEV_ATTR_ID_BRIDGE_VLAN_FILTERING:
-	case SWITCHDEV_ATTR_ID_BRIDGE_AVM_FLOOD_RATELIMIT:
-		br_dev = attr->orig_dev;
-		break;
-	default:
-		br_dev = netdev_master_upper_dev_get(attr->orig_dev);
-		break;
-	}
-
-	if (!br_dev)
 		return ret;
 
 	switch (attr->id) {
 	case SWITCHDEV_ATTR_ID_PORT_STP_STATE:
+		br_dev = netdev_master_upper_dev_get(attr->orig_dev);
+		if (!br_dev || !netif_is_bridge_master(br_dev))
+			return -EOPNOTSUPP;
 		if (attr->u.stp_state == BR_STATE_FORWARDING) {
-			/* STP STATE forwading or ifconfig UP - add bridge*/
-			ret = dp_swdev_add_if(attr->orig_dev, attr, trans,
-					      br_dev);
+			/* STP STATE forwarding or ifconfig UP - add bridge */
+			ret = dp_swdev_add_if(attr->orig_dev, attr, br_dev);
 		} else if (attr->u.stp_state == BR_STATE_DISABLED) {
-			/* STP STATE disabled or ifconfig DOWN - del bridge*/
+			/* STP STATE disabled or ifconfig DOWN - del bridge */
 			DP_LIB_LOCK(&dp_lock);
-			ret = dp_swdev_del_if(attr->orig_dev, trans, br_dev,
-					      NULL, 0);
+			ret = dp_swdev_del_if(attr->orig_dev, br_dev, NULL, 0);
 			DP_LIB_UNLOCK(&dp_lock);
 		}
 		break;
-	case SWITCHDEV_ATTR_ID_PORT_PRE_BRIDGE_FLAGS:
-		if (attr->u.brport_flags & ~(BR_HAIRPIN_MODE | BR_ISOLATED |
-					     BR_LEARNING |
-					     BR_MULTICAST_TO_UNICAST |
-					     BR_MCAST_DEST_LOOKUP |
-					     BR_MCAST_SRC_LOOKUP |
-					     BR_SOFTWARE_FWD |
-					     BR_FLOOD |
-					     BR_MCAST_FLOOD |
-					     BR_BCAST_FLOOD))
-			ret = -EINVAL;
-		else
-			ret = 0;
-		break;
 	case SWITCHDEV_ATTR_ID_PORT_BRIDGE_FLAGS:
-		ret = dp_swdev_port_attr_bridge_flags_set(dev,
-							  attr->u.brport_flags,
-							  trans);
-		break;
-#ifndef DP_SWITCHDEV_NO_HACKING
-	case SWITCHDEV_ATTR_ID_BRIDGE_MCAST_FLOOD:
-		ret =
-			dp_swdev_bridge_attr_mcast_flood(attr->orig_dev,
-							 attr->u.mcast_flood,
-							 trans);
-#endif
-		break;
-	case SWITCHDEV_ATTR_ID_BRIDGE_AGEING_TIME:
-		/* ret = dp_swdev_port_attr_bridge_ageing_time_set(
-		 * dp_swdev_port,
-		 * attr->u.ageing_time,
-		 * trans);
-		 */
-		break;
-	case SWITCHDEV_ATTR_ID_BRIDGE_VLAN_FILTERING:
-		/* ret = dp_swdev_port_attr_bridge_br_vlan_set(dev,
-		 * attr->orig_dev,trans);
-		 */
-		break;
-
-#ifndef DP_SWITCHDEV_NO_HACKING
-	case SWITCHDEV_ATTR_ID_PORT_LEARNING_LIMIT:
-		ret =
-			dp_swdev_port_attr_learning_limit_set(dev,
-							      attr->u.learning_limit,
-							      trans);
-		break;
-#endif
-	case SWITCHDEV_ATTR_ID_BRIDGE_AVM_FLOOD_RATELIMIT:
-		DP_LIB_LOCK(&dp_lock);
-		ret = dp_swdev_port_attr_avm_flood_ratelimit_set(br_dev,
-								 attr->u.avm_flood_ratelimit,
-								 trans);
-		DP_LIB_UNLOCK(&dp_lock);
-		break;
-	default:
-		break;
-	}
-
-	return ret;
-}
-
-static int dp_swdev_port_attr_get(struct net_device *dev,
-				  struct switchdev_attr *attr)
-{
-	struct net_device *br_dev;
-	struct br_info *br_info;
-	int ret = DP_SUCCESS;
-
-	if (dp_mod_exiting)
-		return ret;
-	br_dev = netdev_master_upper_dev_get(attr->orig_dev);
-	if (!br_dev)
-		return -EOPNOTSUPP;
-
-	switch (attr->id) {
-	case SWITCHDEV_ATTR_ID_PORT_PARENT_ID:
-		/* Default err return value "-EOPNOTSUPP"cannot be set as
-		 * this blocks bridgeport offload_fwd_mark setting at
-		 * linux bridge level("nbp_switchdev_mark_set")
-		 */
-		rcu_read_lock();
-
-		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
-		if (!br_info) {
-			rcu_read_unlock();
-			return ret;
-		}
-		attr->u.ppid.id_len = sizeof(br_info->fid);
-		memcpy(&attr->u.ppid.id, &br_info->fid, attr->u.ppid.id_len);
-
-		DP_DEBUG(DP_DBG_FLAG_SWDEV,
-			 "SWITCHDEV_ATTR_ID_PORT_PARENT_ID:%s fid=%d\n",
-			 attr->orig_dev ? attr->orig_dev->name : "NULL",
-			 br_info->fid);
-
-		rcu_read_unlock();
-		break;
-	case SWITCHDEV_ATTR_ID_PORT_BRIDGE_FLAGS:
-		ret =
-			dp_swdev_port_attr_bridge_flags_get(dev,
-							    &attr->u.brport_flags);
+		ret = dp_swdev_port_attr_bridge_flags_set(attr->orig_dev,
+							  attr->u.brport_flags);
 		break;
 	default:
 		break;
@@ -1471,39 +1018,100 @@ static int dp_swdev_port_attr_get(struct net_device *dev,
 }
 
 static int dp_swdev_port_obj_add(struct net_device *dev,
+				 const void *ctx,
 				 const struct switchdev_obj *obj,
-				 struct switchdev_trans *trans)
+				 struct netlink_ext_ack *extack)
 {
-	struct net_device *br_dev;
-	int ret = -EOPNOTSUPP;
-
-	if (dp_mod_exiting)
-		return ret;
-	DP_DEBUG(DP_DBG_FLAG_SWDEV, "%s id:%d flags:%d dev name:%s\r\n",
-		 __func__, obj->id, obj->flags, dev->name);
-
-	br_dev = netdev_master_upper_dev_get(obj->orig_dev);
-	if (!br_dev)
-		return ret;
-
-	switch (obj->id) {
-	case SWITCHDEV_OBJ_ID_PORT_VLAN:
-		ret = dp_swdev_filter_vlan(obj->orig_dev, obj, trans, br_dev);
-		break;
-	default:
-		break;
-	}
-
-	return ret;
+	return -EOPNOTSUPP;
 }
 
 static int dp_swdev_port_obj_del(struct net_device *dev,
+				 const void *ctx,
 				 const struct switchdev_obj *obj)
 {
-	DP_DEBUG(DP_DBG_FLAG_SWDEV, "\n");
-
 	return -EOPNOTSUPP;
 }
+
+bool dp_swdev_port_dev_check(const struct net_device *dev)
+{
+	return dev && dev->netdev_ops &&
+	       dev->netdev_ops->ndo_get_port_parent_id ==
+		       dp_ndo_get_port_parent_id;
+}
+
+int dp_ndo_get_port_parent_id(struct net_device *dev,
+			      struct netdev_phys_item_id *ppid)
+{
+	const struct dp_dev *dp_dev;
+	u32 sw_id;
+
+	if (!dp_swdev_port_dev_check(dev))
+		return -EOPNOTSUPP;
+
+	dp_dev = container_of(dev->netdev_ops, const struct dp_dev,
+			      new_dev_ops);
+	sw_id = (u32)(dp_dev->inst + 1);
+	ppid->id_len = sizeof(sw_id);
+	memcpy(ppid->id, &sw_id, ppid->id_len);
+	return 0;
+}
+
+static int dp_swdev_atomic_event(struct notifier_block *unused,
+				 unsigned long event, void *ptr)
+{
+	struct net_device *dev = switchdev_notifier_info_to_dev(ptr);
+	struct switchdev_notifier_port_attr_info *attr_info;
+	int err;
+
+	switch (event) {
+	case SWITCHDEV_PORT_ATTR_SET:
+		attr_info = ptr;
+		if (attr_info->attr->id !=
+		    SWITCHDEV_ATTR_ID_PORT_PRE_BRIDGE_FLAGS)
+			return NOTIFY_DONE;
+		err = switchdev_handle_port_attr_set(dev, ptr,
+						     dp_swdev_port_dev_check,
+						     dp_swdev_port_attr_pre_bridge_flags);
+		return notifier_from_errno(err);
+	default:
+		return NOTIFY_DONE;
+	}
+}
+
+static int dp_swdev_blocking_event(struct notifier_block *unused,
+				   unsigned long event, void *ptr)
+{
+	struct net_device *dev = switchdev_notifier_info_to_dev(ptr);
+	int err;
+
+	switch (event) {
+	case SWITCHDEV_PORT_ATTR_SET:
+		err = switchdev_handle_port_attr_set(dev, ptr,
+						     dp_swdev_port_dev_check,
+						     dp_swdev_port_attr_set);
+		return notifier_from_errno(err);
+	case SWITCHDEV_PORT_OBJ_ADD:
+		err = switchdev_handle_port_obj_add(dev, ptr,
+						    dp_swdev_port_dev_check,
+						    dp_swdev_port_obj_add);
+		return notifier_from_errno(err);
+	case SWITCHDEV_PORT_OBJ_DEL:
+		err = switchdev_handle_port_obj_del(dev, ptr,
+						    dp_swdev_port_dev_check,
+						    dp_swdev_port_obj_del);
+		return notifier_from_errno(err);
+	default:
+		return NOTIFY_DONE;
+	}
+}
+
+static struct notifier_block dp_swdev_atomic_nb = {
+	.notifier_call = dp_swdev_atomic_event,
+};
+
+static struct notifier_block dp_swdev_blocking_nb = {
+	.notifier_call = dp_swdev_blocking_event,
+};
 
 /* API to free bridge id from DP notifier event */
 int dp_notif_br_free(struct net_device *br_dev)
@@ -1541,7 +1149,7 @@ int dp_notif_br_alloc(struct net_device *br_dev)
 		return DP_FAILURE;
 
 	br_id = dp_info->swdev_alloc_bridge_id(0);
-	if (br_id == DP_FAILURE) {
+	if (br_id <= 0) {
 		pr_err("Switch bridge alloc failed\n");
 		return DP_FAILURE;
 	}
@@ -1577,17 +1185,12 @@ int dp_notif_br_alloc(struct net_device *br_dev)
 int dp_register_switchdev_ops(struct net_device *dev, int reset)
 {
 	struct dp_dev *dp_dev;
-	int offset[] = { offsetof(struct switchdev_ops, switchdev_port_attr_get),
-			 offsetof(struct switchdev_ops, switchdev_port_attr_set),
-			 offsetof(struct switchdev_ops, switchdev_port_obj_add),
-			 offsetof(struct switchdev_ops, switchdev_port_obj_del) };
-	void *cb[] = { &dp_swdev_port_attr_get, &dp_swdev_port_attr_set,
-		       &dp_swdev_port_obj_add, &dp_swdev_port_obj_del };
 	struct inst_info *inst_info;
-	u32 vap, flag = DP_OPS_SWITCHDEV;
+	u32 vap, flag = DP_OPS_NETDEV;
 	struct pmac_port_info *port_info;
 	struct dp_subif_info *sif;
-	int i;
+	int offset = offsetof(const struct net_device_ops,
+			      ndo_get_port_parent_id);
 
 	DP_DEBUG(DP_DBG_FLAG_OPS, "switchdev_ops %s for %s\n",
 		 reset ? "reset" : "update", dev->name);
@@ -1603,14 +1206,12 @@ int dp_register_switchdev_ops(struct net_device *dev, int reset)
 		if (reset)
 			flag |= DP_OPS_RESET;
 
-		/* switchdev ops register */
-		for (i = 0; i < ARRAY_SIZE(offset); i++) {
-			if (dp_set_net_dev_ops_priv(dp_dev->dev, cb[i],
-						    offset[i], flag)) {
-				pr_err("%s failed to register ops %d\n",
-				       __func__, i);
-				return DP_FAILURE;
-			}
+		if (dp_set_net_dev_ops_priv(dp_dev->dev,
+					    &dp_ndo_get_port_parent_id,
+					    offset, flag)) {
+			pr_err("%s failed to register ndo_get_port_parent_id\n",
+			       __func__);
+			return DP_FAILURE;
 		}
 	}
 
@@ -1619,11 +1220,39 @@ int dp_register_switchdev_ops(struct net_device *dev, int reset)
 
 void dp_switchdev_exit(void)
 {
+	unregister_switchdev_blocking_notifier(&dp_swdev_blocking_nb);
+	unregister_switchdev_notifier(&dp_swdev_atomic_nb);
 	dp_swdev_bridge_id_entry_free();
 }
 
 int dp_switchdev_init(void)
 {
-	return dp_swdev_bridge_id_entry_init();
+	int ret;
+
+	ret = dp_swdev_bridge_id_entry_init();
+	if (ret)
+		return ret;
+
+	ret = register_switchdev_notifier(&dp_swdev_atomic_nb);
+	if (ret) {
+		pr_err("%s: register_switchdev_notifier failed: %d\n",
+		       __func__, ret);
+		goto err_free;
+	}
+
+	ret = register_switchdev_blocking_notifier(&dp_swdev_blocking_nb);
+	if (ret) {
+		pr_err("%s: register_switchdev_blocking_notifier failed: %d\n",
+		       __func__, ret);
+		goto err_unreg_atomic;
+	}
+
+	return DP_SUCCESS;
+
+err_unreg_atomic:
+	unregister_switchdev_notifier(&dp_swdev_atomic_nb);
+err_free:
+	dp_swdev_bridge_id_entry_free();
+	return ret;
 }
 #endif

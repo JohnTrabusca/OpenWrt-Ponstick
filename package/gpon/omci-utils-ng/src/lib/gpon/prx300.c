@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -37,6 +38,14 @@ static int g_prx300_active = -1;
 static int g_genl_family = -1;
 static u32 g_genl_seq = 1u;
 static u32 g_last_ploam_state = 0u;
+
+static inline u32 prx300_next_seq(void)
+{
+	return __atomic_add_fetch(&g_genl_seq, 1u, __ATOMIC_RELAXED);
+}
+
+static int if_set_up(const char *ifname);
+static int if_set_down(const char *ifname);
 
 bool prx300_is_active(void)
 {
@@ -100,13 +109,14 @@ static int genl_resolve_family(int fd)
 	ssize_t n;
 	u32 seq;
 
-	if (g_genl_family > 0)
-		return g_genl_family;
+	int cached = __atomic_load_n(&g_genl_family, __ATOMIC_ACQUIRE);
+	if (cached > 0)
+		return cached;
 
 	memset(buf, 0, sizeof buf);
 	nlh = (struct nlmsghdr *)buf;
 	gh = (struct genlmsghdr *)(buf + NLMSG_HDRLEN);
-	seq = ++g_genl_seq;
+	seq = prx300_next_seq();
 
 	nlh->nlmsg_type = GENL_ID_CTRL;
 	nlh->nlmsg_flags = NLM_F_REQUEST;
@@ -140,8 +150,8 @@ static int genl_resolve_family(int fd)
 		    a.nla_len >= NLA_HDRLEN + 2) {
 			u16 fam = 0;
 			memcpy(&fam, p + NLA_HDRLEN, 2);
-			g_genl_family = (int)fam;
-			return g_genl_family;
+			__atomic_store_n(&g_genl_family, (int)fam, __ATOMIC_RELEASE);
+			return (int)fam;
 		}
 		p += NLA_ALIGN(a.nla_len);
 	}
@@ -177,7 +187,7 @@ int prx300_mbox_send(u16 cmd, u8 rw, const void *in, u32 in_len, void *out, u32 
 
 	nlh->nlmsg_type = (u16)fam;
 	nlh->nlmsg_flags = NLM_F_REQUEST;
-	nlh->nlmsg_seq = ++g_genl_seq;
+	nlh->nlmsg_seq = prx300_next_seq();
 	gh->cmd = PRX300_MBOX_C_MSG;
 	gh->version = 1;
 
@@ -246,7 +256,7 @@ int prx300_mbox_reset(u8 mode)
 	gh = (struct genlmsghdr *)(buf + NLMSG_HDRLEN);
 	nlh->nlmsg_type = (u16)fam;
 	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
-	nlh->nlmsg_seq = ++g_genl_seq;
+	nlh->nlmsg_seq = prx300_next_seq();
 	gh->cmd = PRX300_MBOX_C_RESET;
 	gh->version = 1;
 
@@ -291,9 +301,9 @@ int prx300_ploam_state_get(u32 *curr, u32 *prev, u32 *elapsed_ms)
 
 	/* PONFW 0x2024 reply: rep[1] (bytes 4..7) = current PLOAM state (O1=10..O7=70 or 0..7) */
 	u32 st = prx300_norm_ploam(rep[1] & 0xffu);
+	u32 prev_st = __atomic_exchange_n(&g_last_ploam_state, st, __ATOMIC_RELAXED);
 	if (prev)
-		*prev = g_last_ploam_state;
-	g_last_ploam_state = st;
+		*prev = prev_st;
 	if (curr)
 		*curr = st;
 	if (elapsed_ms)
@@ -361,7 +371,8 @@ int prx300_ddm_read(struct prx300_ddm *ddm)
 
 int prx300_lan_status(bool *up, u32 *speed_mbps)
 {
-	char buf[64];
+	static const char *const ifaces[] = { "eth0_0", "eth0_0_1_lct" };
+	char path[96], buf[64];
 	int fd;
 	ssize_t n;
 
@@ -370,26 +381,32 @@ int prx300_lan_status(bool *up, u32 *speed_mbps)
 	if (speed_mbps)
 		*speed_mbps = 0u;
 
-	fd = open("/sys/class/net/eth0_0/operstate", O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return -errno;
-	n = read(fd, buf, sizeof buf - 1u);
-	close(fd);
-	if (n > 0) {
-		buf[n] = '\0';
-		if (up && (strncmp(buf, "up", 2) == 0 || strncmp(buf, "unknown", 7) == 0))
-			*up = true;
-	}
-
-	fd = open("/sys/class/net/eth0_0/speed", O_RDONLY | O_CLOEXEC);
-	if (fd >= 0) {
+	for (size_t i = 0; i < sizeof(ifaces) / sizeof(ifaces[0]); i++) {
+		snprintf(path, sizeof path, "/sys/class/net/%s/operstate", ifaces[i]);
+		fd = open(path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0)
+			continue;
 		n = read(fd, buf, sizeof buf - 1u);
 		close(fd);
 		if (n > 0) {
 			buf[n] = '\0';
-			long sp = strtol(buf, NULL, 10);
-			if (sp > 0 && speed_mbps)
-				*speed_mbps = (u32)sp;
+			if (strncmp(buf, "up", 2) == 0 || strncmp(buf, "unknown", 7) == 0) {
+				if (up)
+					*up = true;
+				snprintf(path, sizeof path, "/sys/class/net/%s/speed", ifaces[i]);
+				fd = open(path, O_RDONLY | O_CLOEXEC);
+				if (fd >= 0) {
+					n = read(fd, buf, sizeof buf - 1u);
+					close(fd);
+					if (n > 0) {
+						buf[n] = '\0';
+						long sp = strtol(buf, NULL, 10);
+						if (sp > 0 && speed_mbps)
+							*speed_mbps = (u32)sp;
+					}
+				}
+				break;
+			}
 		}
 	}
 	if (up && *up && speed_mbps && *speed_mbps == 0u)
@@ -397,13 +414,194 @@ int prx300_lan_status(bool *up, u32 *speed_mbps)
 	return 0;
 }
 
+#define PRX_SWAPI_DEV "/dev/switch_api/0"
+
+struct prx_gsw_rmon_port_cnt {
+	u32 ePortType;
+	u16 nPortId;
+	u32 nSubIfIdGroup;
+	u32 bPceBypass;
+	u32 nRxExtendedVlanDiscardPkts;
+	u32 nMtuExceedDiscardPkts;
+	u32 nTxUnderSizeGoodPkts;
+	u32 nTxOversizeGoodPkts;
+	u32 nRxGoodPkts;
+	u32 nRxUnicastPkts;
+	u32 nRxBroadcastPkts;
+	u32 nRxMulticastPkts;
+	u32 nRxFCSErrorPkts;
+	u32 nRxUnderSizeGoodPkts;
+	u32 nRxOversizeGoodPkts;
+	u32 nRxUnderSizeErrorPkts;
+	u32 nRxGoodPausePkts;
+	u32 nRxOversizeErrorPkts;
+	u32 nRxAlignErrorPkts;
+	u32 nRxFilteredPkts;
+	u32 nRx64BytePkts;
+	u32 nRx127BytePkts;
+	u32 nRx255BytePkts;
+	u32 nRx511BytePkts;
+	u32 nRx1023BytePkts;
+	u32 nRxMaxBytePkts;
+	u32 nTxGoodPkts;
+	u32 nTxUnicastPkts;
+	u32 nTxBroadcastPkts;
+	u32 nTxMulticastPkts;
+	u32 nTxSingleCollCount;
+	u32 nTxMultCollCount;
+	u32 nTxLateCollCount;
+	u32 nTxExcessCollCount;
+	u32 nTxCollCount;
+	u32 nTxPauseCount;
+	u32 nTx64BytePkts;
+	u32 nTx127BytePkts;
+	u32 nTx255BytePkts;
+	u32 nTx511BytePkts;
+	u32 nTx1023BytePkts;
+	u32 nTxMaxBytePkts;
+	u32 nTxDroppedPkts;
+	u32 nTxAcmDroppedPkts;
+	u32 nRxDroppedPkts;
+	u64 nRxGoodBytes;
+	u64 nRxBadBytes;
+	u64 nTxGoodBytes;
+};
+
+struct prx_gsw_mac_table_read {
+	u32 bInitial;
+	u32 bLast;
+	u32 nFId;
+	u32 nPortId;
+	u16 nPortMap[16];
+	int nAgeTimer;
+	u16 nSVLAN_Id;
+	u32 bStaticEntry;
+	u16 nSubIfId;
+	u8 nMAC[6];
+	u8 nFilterFlag;
+	u32 bIgmpControlled;
+	u32 bEntryChanged;
+	u8 nAssociatedMAC[6];
+	u32 hitstatus;
+	u16 nTci;
+};
+
+#define PRX_GSW_RMON_PORT_GET      _IOWR('A', 0x01, struct prx_gsw_rmon_port_cnt)
+#define PRX_GSW_MAC_TABLE_ENTRY_READ _IOWR('B', 0x03, struct prx_gsw_mac_table_read)
+
+int prx300_gsw_rmon_ctp(u16 logical_port, u32 subif_group,
+			u64 *rx_bytes, u64 *tx_bytes,
+			u32 *rx_pkts, u32 *tx_pkts)
+{
+	struct prx_gsw_rmon_port_cnt cnt;
+	int fd, rc;
+
+	fd = open(PRX_SWAPI_DEV, O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+
+	memset(&cnt, 0, sizeof cnt);
+	cnt.ePortType = 2u; /* GSW_CTP_PORT */
+	cnt.nPortId = logical_port;
+	cnt.nSubIfIdGroup = subif_group;
+	cnt.bPceBypass = 0u;
+	rc = ioctl(fd, PRX_GSW_RMON_PORT_GET, &cnt);
+	if (rc < 0) {
+		int err = -errno;
+		close(fd);
+		return err;
+	}
+	if (rc > 0) {
+		close(fd);
+		return -EIO;
+	}
+
+	u64 tx_b = cnt.nTxGoodBytes;
+	u32 tx_p = cnt.nTxGoodPkts;
+
+	/* CPU-injected frames (e.g. pon_mgmt / gem-omci) bypass PCE on PON CTPs */
+	if (logical_port == 2u && tx_p == 0u) {
+		struct prx_gsw_rmon_port_cnt bypass;
+		memset(&bypass, 0, sizeof bypass);
+		bypass.ePortType = 2u;
+		bypass.nPortId = logical_port;
+		bypass.nSubIfIdGroup = subif_group;
+		bypass.bPceBypass = 1u;
+		if (ioctl(fd, PRX_GSW_RMON_PORT_GET, &bypass) == 0 && bypass.nTxGoodPkts > 0u) {
+			tx_b = bypass.nTxGoodBytes;
+			tx_p = bypass.nTxGoodPkts;
+		}
+	}
+
+	close(fd);
+	if (rx_bytes) *rx_bytes = cnt.nRxGoodBytes;
+	if (tx_bytes) *tx_bytes = tx_b;
+	if (rx_pkts) *rx_pkts = cnt.nRxGoodPkts;
+	if (tx_pkts) *tx_pkts = tx_p;
+	return 0;
+}
+
+int prx300_gsw_mac_table(struct prx300_mac_entry *out, u32 cap)
+{
+	struct prx_gsw_mac_table_read rd;
+	int fd;
+	u32 n = 0u;
+
+	fd = open(PRX_SWAPI_DEV, O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+
+	for (u32 iter = 0u; iter < 2048u; iter++) {
+		int r;
+		memset(&rd, 0, sizeof rd);
+		rd.bInitial = (iter == 0u) ? 1u : 0u;
+		r = ioctl(fd, PRX_GSW_MAC_TABLE_ENTRY_READ, &rd);
+		if (r < 0) {
+			int err = -errno;
+			close(fd);
+			return n > 0u ? (int)n : err;
+		}
+		if (r != 0 || rd.bLast != 0u)
+			break;
+		if ((rd.nMAC[0] | rd.nMAC[1] | rd.nMAC[2] | rd.nMAC[3] | rd.nMAC[4] | rd.nMAC[5]) == 0u)
+			continue;
+		if (out && n < cap) {
+			memcpy(out[n].mac, rd.nMAC, 6u);
+			out[n].fid = rd.nFId;
+			out[n].bp = rd.nPortId;
+			out[n].subif = rd.nSubIfId;
+			out[n].age = rd.nAgeTimer;
+			out[n].is_static = (rd.bStaticEntry != 0u);
+			out[n].hit = (rd.hitstatus != 0u || rd.bEntryChanged != 0u);
+			n++;
+		}
+	}
+	close(fd);
+	return (int)n;
+}
+
+static int prx300_tx_disable_write(bool dis)
+{
+	int fd = open("/sys/kernel/debug/pon_mbox/tx_disable", O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	ssize_t n = write(fd, dis ? "1\n" : "0\n", 2u);
+	int err = (n == 2) ? 0 : (n < 0 ? -errno : -EIO);
+	close(fd);
+	return err;
+}
+
 int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 {
 	u8 *b = (u8 *)buf;
 
+	if (is_optic && req == 0x2000cf06u) /* FIO_BOSA_TX_ENABLE */
+		return prx300_tx_disable_write(false);
+	if (is_optic && req == 0x2000cf07u) /* FIO_BOSA_TX_DISABLE */
+		return prx300_tx_disable_write(true);
+
 	if (!buf || !len)
 		return -EINVAL;
-	memset(buf, 0, len);
 
 	if (is_optic) {
 		struct prx300_ddm ddm;
@@ -413,6 +611,7 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 		switch (req) {
 		case 0x4020cf0cu: /* TY_RX (32 B): rx_enable @0, rssi @4, los @16, lol @20 */
 			if (len < 24u) return -EINVAL;
+			memset(buf, 0, len);
 			set_be32(b + 0, 1u);
 			set_be32(b + 4, (u32)(((u64)ddm.rx_nw * 131072ull + 500000ull) / 1000000ull));
 			set_be32(b + 16, ddm.rx_los ? 1u : 0u);
@@ -420,6 +619,7 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 			return 0;
 		case 0x4018cf0du: /* TY_TX (24 B): tx_enable @0, bias @4, mod @6, thr @12, slope @14 */
 			if (len < 16u) return -EINVAL;
+			memset(buf, 0, len);
 			set_be32(b + 0, ddm.tx_enabled ? 1u : 0u);
 			{
 				u32 bias_q8 = (u32)(((u64)ddm.bias_ua * 256ull + 500ull) / 1000ull);
@@ -437,6 +637,7 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 			return 0;
 		case 0x4002cb03u: /* TY_LT (2 B): laser temperature in Kelvin (SFP DDM) */
 			if (len < 2u) return -EINVAL;
+			memset(buf, 0, len);
 			{
 				s32 k = (ddm.temp_c100 + 27315 + 50) / 100;
 				if (k < 0) k = 0;
@@ -445,6 +646,7 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 			return 0;
 		case 0x4002cb02u: /* TY_DT (2 B): SoC die temperature in Kelvin (prefer thermal_zone0) */
 			if (len < 2u) return -EINVAL;
+			memset(buf, 0, len);
 			{
 				s32 temp_c100 = ddm.temp_c100;
 				FILE *tf = fopen("/sys/class/thermal/thermal_zone0/temp", "r");
@@ -461,6 +663,7 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 			return 0;
 		case 0x4004cb0au: /* TY_VCC (4 B): u16 @2 in V * 16384 */
 			if (len < 4u) return -EINVAL;
+			memset(buf, 0, len);
 			{
 				u32 vq14 = (u32)(((u64)ddm.vcc_mv * 16384ull + 500ull) / 1000ull);
 				if (vq14 > 0xffffu) vq14 = 0xffffu;
@@ -469,6 +672,7 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 			return 0;
 		case 0x405cc90fu: /* otop ext-status (92 B): manage@26, bias@44, rssi@60, pll@72, los@76 */
 			if (len < 80u) return -EINVAL;
+			memset(buf, 0, len);
 			b[26] = 1u; /* OMU */
 			{
 				u32 bias_q8 = (u32)(((u64)ddm.bias_ua * 256ull + 500ull) / 1000ull);
@@ -488,6 +692,7 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 	case 0x400c0604u: { /* TY_PLOAM (12 B): curr @0, prev @4, elapsed_ms @8 */
 		u32 cur = 0, prev = 0, el = 0;
 		if (len < 12u) return -EINVAL;
+		memset(buf, 0, len);
 		if (prx300_ploam_state_get(&cur, &prev, &el) < 0)
 			return -EIO;
 		set_be32(b + 0, cur);
@@ -496,9 +701,11 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 		return 0;
 	}
 	case 0x40080802u: /* TY_PSM (8 B): normal active */
+		memset(buf, 0, len);
 		return 0;
 	case GPON_FIO_ONU_VERSION_GET: { /* 480 B: 5 x 80-byte strings */
 		if (len < 400u) return -EINVAL;
+		memset(buf, 0, len);
 		if (prx300_fw_version_get((char *)(b + 0), 80u) < 0)
 			snprintf((char *)(b + 0), 80u, "PRX300 PON FW");
 		snprintf((char *)(b + 80), 80u, "pon_mbox (Linux 6.18)");
@@ -507,6 +714,10 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 		snprintf((char *)(b + 320), 80u, "pon_eth");
 		return 0;
 	}
+	case 0x80040706u: /* FIO_LAN_PORT_DISABLE */
+		return if_set_down("eth0_0_1_lct");
+	case 0x80040705u: /* FIO_LAN_PORT_ENABLE */
+		return if_set_up("eth0_0_1_lct");
 	default:
 		return -ENOTTY;
 	}
@@ -517,6 +728,7 @@ int prx300_typed_ioctl(bool is_optic, u32 req, void *buf, u32 len)
 static u8 g_prx300_sn[8] = { 'P', 'O', 'T', 'R', 0x00, 0x00, 0x00, 0x01 };
 static u8 g_prx300_reg[36];
 static u8 g_prx300_mode = PRX300_PON_MODE_XGSPON;
+static bool g_prx300_line_en = false;
 
 void prx300_cred_get(u8 sn[8], u8 reg_id[36])
 {
@@ -710,6 +922,48 @@ static int if_set_up(const char *ifname)
 	return if_set_flags(ifname, IFF_UP);
 }
 
+static int if_set_down(const char *ifname)
+{
+	struct ifreq ifr;
+	int fd, rc = 0;
+
+	fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -errno;
+	memset(&ifr, 0, sizeof ifr);
+	snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "%s", ifname);
+	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) {
+		rc = -errno;
+	} else {
+		ifr.ifr_flags &= (short)~IFF_UP;
+		if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0)
+			rc = -errno;
+	}
+	close(fd);
+	return rc;
+}
+
+static bool prx300_if_get_mac(const char *ifname, u8 mac[6])
+{
+	struct ifreq ifr;
+	int fd;
+	bool ok = false;
+
+	if (!ifname || !ifname[0])
+		return false;
+	fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return false;
+	memset(&ifr, 0, sizeof ifr);
+	snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "%s", ifname);
+	if (ioctl(fd, SIOCGIFHWADDR, &ifr) == 0) {
+		memcpy(mac, ifr.ifr_hwaddr.sa_data, 6u);
+		ok = true;
+	}
+	close(fd);
+	return ok;
+}
+
 static int if_set_mtu(const char *ifname, int mtu)
 {
 	struct ifreq ifr;
@@ -806,7 +1060,7 @@ static int if_set_master(const char *ifname, const char *master_name)
 	memset(buf, 0, sizeof buf);
 	nlh->nlmsg_type = RTM_SETLINK;
 	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
-	nlh->nlmsg_seq = ++g_genl_seq;
+	nlh->nlmsg_seq = prx300_next_seq();
 	ifi->ifi_family = AF_UNSPEC;
 	ifi->ifi_index = (int)ifidx;
 
@@ -816,7 +1070,37 @@ static int if_set_master(const char *ifname, const char *master_name)
 	return rtnl_send_ack(buf, nlh->nlmsg_len);
 }
 
-static int prx300_bridge_ensure(const char *brname)
+static void if_disable_ipv6(const char *ifname)
+{
+	char path[96];
+	FILE *f;
+
+	if (!ifname || !ifname[0])
+		return;
+	snprintf(path, sizeof path, "/proc/sys/net/ipv6/conf/%s/disable_ipv6", ifname);
+	f = fopen(path, "w");
+	if (f) {
+		fputs("1\n", f);
+		fclose(f);
+	}
+}
+
+static void br_set_sysfs(const char *brname, const char *attr, const char *val)
+{
+	char path[96];
+	FILE *f;
+
+	if (!brname || !attr || !val)
+		return;
+	snprintf(path, sizeof path, "/sys/class/net/%s/bridge/%s", brname, attr);
+	f = fopen(path, "w");
+	if (f) {
+		fprintf(f, "%s\n", val);
+		fclose(f);
+	}
+}
+
+static int prx300_bridge_ensure_cfg(const char *brname)
 {
 	u8 buf[256];
 	struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
@@ -824,49 +1108,621 @@ static int prx300_bridge_ensure(const char *brname)
 	u8 *p, *linkinfo_start;
 	int rc;
 
-	if (if_nametoindex(brname) != 0)
-		return if_set_up(brname);
+	if (if_nametoindex(brname) == 0) {
+		memset(buf, 0, sizeof buf);
+		nlh->nlmsg_type = RTM_NEWLINK;
+		nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE | NLM_F_EXCL | NLM_F_ACK;
+		nlh->nlmsg_seq = prx300_next_seq();
+		ifi->ifi_family = AF_UNSPEC;
 
-	memset(buf, 0, sizeof buf);
-	nlh->nlmsg_type = RTM_NEWLINK;
-	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE | NLM_F_EXCL | NLM_F_ACK;
-	nlh->nlmsg_seq = ++g_genl_seq;
-	ifi->ifi_family = AF_UNSPEC;
+		p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
+		p = rta_append(p, IFLA_IFNAME, brname, (u16)(strlen(brname) + 1u));
+		linkinfo_start = p;
+		p = rta_append(p, IFLA_LINKINFO, NULL, 0);
+		p = rta_append(p, IFLA_INFO_KIND, "bridge", 7u);
+		{
+			struct rtattr hdr;
+			u16 len = (u16)(p - linkinfo_start);
+			memcpy(&hdr, linkinfo_start, sizeof hdr);
+			hdr.rta_len = len;
+			memcpy(linkinfo_start, &hdr, sizeof hdr);
+		}
+		nlh->nlmsg_len = (u32)(p - buf);
 
-	p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
-	p = rta_append(p, IFLA_IFNAME, brname, (u16)(strlen(brname) + 1u));
-	linkinfo_start = p;
-	p = rta_append(p, IFLA_LINKINFO, NULL, 0);
-	p = rta_append(p, IFLA_INFO_KIND, "bridge", 7u);
-	{
-		struct rtattr hdr;
-		u16 len = (u16)(p - linkinfo_start);
-		memcpy(&hdr, linkinfo_start, sizeof hdr);
-		hdr.rta_len = len;
-		memcpy(linkinfo_start, &hdr, sizeof hdr);
+		rc = rtnl_send_ack(buf, nlh->nlmsg_len);
+		if (rc != 0 && rc != -EEXIST)
+			return rc;
 	}
-	nlh->nlmsg_len = (u32)(p - buf);
-
-	rc = rtnl_send_ack(buf, nlh->nlmsg_len);
-	if (rc == 0 || rc == -EEXIST)
-		return if_set_up(brname);
-	return rc;
+	if_disable_ipv6(brname);
+	br_set_sysfs(brname, "stp_state", "0");
+	br_set_sysfs(brname, "forward_delay", "0");
+	br_set_sysfs(brname, "multicast_snooping", "0");
+	return if_set_up(brname);
 }
 
-static void prx300_gem_attach_dataplane(const char *gem_ifname)
+static int prx300_hex_nibble(char c)
 {
-	/* If eth0_0 is NOT in br-lan (i.e. management is on eth0_0_1_lct),
-	 * use a dedicated data-plane bridge sw1 (eth0_0 + gem*).
-	 * Otherwise (legacy config where eth0_0 is in br-lan), attach to br-lan. */
-	if (access("/sys/class/net/br-lan/brif/eth0_0", F_OK) == 0) {
-		(void)if_set_master(gem_ifname, "br-lan");
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+static bool prx300_parse_mac_str(const char *s, u8 mac[6])
+{
+	if (!s)
+		return false;
+	while (*s == ' ' || *s == '\t' || *s == '\'' || *s == '"')
+		s++;
+	for (int i = 0; i < 6; i++) {
+		int hi = prx300_hex_nibble(s[i * 3]);
+		int lo = prx300_hex_nibble(s[i * 3 + 1]);
+		if (hi < 0 || lo < 0)
+			return false;
+		if (i < 5 && s[i * 3 + 2] != ':')
+			return false;
+		mac[i] = (u8)((hi << 4) | lo);
+	}
+	return true;
+}
+
+static bool prx300_mac_is_valid_unicast(const u8 mac[6])
+{
+	if ((mac[0] & 1u) != 0u)
+		return false;
+	for (int i = 0; i < 6; i++)
+		if (mac[i] != 0u)
+			return true;
+	return false;
+}
+
+static bool prx300_uci_tok(const char **sp, char *out, size_t cap)
+{
+	const char *s = *sp;
+	size_t n = 0;
+
+	while (*s == ' ' || *s == '\t')
+		s++;
+	if (!*s || *s == '\n' || *s == '\r' || *s == '#') {
+		*sp = s;
+		if (cap)
+			out[0] = '\0';
+		return false;
+	}
+	if (*s == '\'' || *s == '"') {
+		char q = *s++;
+		while (*s && *s != q && *s != '\n' && *s != '\r') {
+			if (n + 1u < cap)
+				out[n++] = *s;
+			s++;
+		}
+		if (*s == q)
+			s++;
+	} else {
+		while (*s && *s != ' ' && *s != '\t' && *s != '\n' && *s != '\r' && *s != '#') {
+			if (n + 1u < cap)
+				out[n++] = *s;
+			s++;
+		}
+	}
+	if (cap)
+		out[n] = '\0';
+	*sp = s;
+	return true;
+}
+
+static bool prx300_uci_opt_read(const char *path, const char *sec_name,
+				 const char *opt_name, char *out, size_t cap)
+{
+	FILE *f = fopen(path, "re");
+	char line[256];
+	bool in_sec = false;
+
+	if (!f)
+		return false;
+	while (fgets(line, sizeof line, f)) {
+		const char *p = line;
+		char kw[32], k[64], v[128];
+
+		if (!prx300_uci_tok(&p, kw, sizeof kw))
+			continue;
+		if (strcmp(kw, "config") == 0) {
+			in_sec = prx300_uci_tok(&p, k, sizeof k) &&
+				 prx300_uci_tok(&p, v, sizeof v) &&
+				 strcmp(v, sec_name) == 0;
+		} else if (in_sec && strcmp(kw, "option") == 0) {
+			if (prx300_uci_tok(&p, k, sizeof k) &&
+			    prx300_uci_tok(&p, v, sizeof v) &&
+			    strcmp(k, opt_name) == 0 && v[0]) {
+				snprintf(out, cap, "%s", v);
+				fclose(f);
+				return true;
+			}
+		}
+	}
+	fclose(f);
+	return false;
+}
+
+static bool prx300_uci_device_mac(const char *path, const char *dev_name,
+				   char *out, size_t cap)
+{
+	FILE *f = fopen(path, "re");
+	char line[256], cur_name[64], cur_mac[32];
+	bool in_dev = false;
+
+	if (!f)
+		return false;
+	cur_name[0] = '\0';
+	cur_mac[0] = '\0';
+	while (fgets(line, sizeof line, f)) {
+		const char *p = line;
+		char kw[32], k[64], v[128];
+
+		if (!prx300_uci_tok(&p, kw, sizeof kw))
+			continue;
+		if (strcmp(kw, "config") == 0) {
+			if (in_dev && strcmp(cur_name, dev_name) == 0 && cur_mac[0]) {
+				snprintf(out, cap, "%s", cur_mac);
+				fclose(f);
+				return true;
+			}
+			in_dev = prx300_uci_tok(&p, k, sizeof k) && strcmp(k, "device") == 0;
+			cur_name[0] = '\0';
+			cur_mac[0] = '\0';
+			if (in_dev && prx300_uci_tok(&p, v, sizeof v))
+				snprintf(cur_name, sizeof cur_name, "%s", v);
+		} else if (in_dev && strcmp(kw, "option") == 0) {
+			if (!prx300_uci_tok(&p, k, sizeof k) || !prx300_uci_tok(&p, v, sizeof v))
+				continue;
+			if (strcmp(k, "name") == 0)
+				snprintf(cur_name, sizeof cur_name, "%s", v);
+			else if (strcmp(k, "macaddr") == 0)
+				snprintf(cur_mac, sizeof cur_mac, "%s", v);
+		}
+	}
+	fclose(f);
+	if (in_dev && strcmp(cur_name, dev_name) == 0 && cur_mac[0]) {
+		snprintf(out, cap, "%s", cur_mac);
+		return true;
+	}
+	return false;
+}
+
+static void prx300_base_ethaddr(u8 base[6])
+{
+	static const u8 fallback[6] = { 0x00, 0xe0, 0x92, 0x00, 0x01, 0x40 };
+	char buf[256];
+	bool ok = false;
+	FILE *f = fopen("/proc/cmdline", "re");
+
+	if (f) {
+		if (fgets(buf, sizeof buf, f)) {
+			const char *p = strstr(buf, "ethaddr=");
+			while (p && p != buf && p[-1] != ' ' && p[-1] != '\t')
+				p = strstr(p + 8, "ethaddr=");
+			if (p)
+				ok = prx300_parse_mac_str(p + 8, base);
+		}
+		fclose(f);
+	}
+	if (!ok) {
+		FILE *p = popen("fw_printenv -n ethaddr 2>/dev/null", "r");
+		if (p) {
+			if (fgets(buf, sizeof buf, p))
+				ok = prx300_parse_mac_str(buf, base);
+			pclose(p);
+		}
+	}
+	if (!ok)
+		memcpy(base, fallback, 6u);
+}
+
+static void prx300_mgmt_mac(u8 mac[6])
+{
+	char val[64];
+	u8 base_mac[6], lct_mac[6];
+
+	/* 1. Explicit UCI gpon.onu.mgmt_mac (verbatim unicast MAC) */
+	if (prx300_uci_opt_read("/etc/config/gpon", "onu", "mgmt_mac", val, sizeof val) &&
+	    prx300_parse_mac_str(val, mac) && prx300_mac_is_valid_unicast(mac))
+		return;
+
+	/* 2. Explicit UCI network.mgmt.macaddr or device pon_mgmt macaddr */
+	if ((prx300_uci_opt_read("/etc/config/network", "mgmt", "macaddr", val, sizeof val) ||
+	     prx300_uci_device_mac("/etc/config/network", PRX300_MGMT_IFNAME, val, sizeof val)) &&
+	    prx300_parse_mac_str(val, mac) && prx300_mac_is_valid_unicast(mac))
+		return;
+
+	/* 3. Read factory U-Boot base ethaddr */
+	prx300_base_ethaddr(base_mac);
+
+	/* 4. Lantiq-compatible LCT MAC clone: if LCT/LAN MAC was customized away from ethaddr, follow it */
+	if ((prx300_uci_device_mac("/etc/config/network", "eth0_0_1_lct", val, sizeof val) &&
+	     prx300_parse_mac_str(val, lct_mac) && prx300_mac_is_valid_unicast(lct_mac) &&
+	     memcmp(lct_mac, base_mac, 6u) != 0) ||
+	    (prx300_uci_device_mac("/etc/config/network", "br-lan", val, sizeof val) &&
+	     prx300_parse_mac_str(val, lct_mac) && prx300_mac_is_valid_unicast(lct_mac) &&
+	     memcmp(lct_mac, base_mac, 6u) != 0) ||
+	    (prx300_uci_opt_read("/etc/config/network", "lct", "macaddr", val, sizeof val) &&
+	     prx300_parse_mac_str(val, lct_mac) && prx300_mac_is_valid_unicast(lct_mac) &&
+	     memcmp(lct_mac, base_mac, 6u) != 0) ||
+	    (prx300_uci_opt_read("/etc/config/network", "lan", "macaddr", val, sizeof val) &&
+	     prx300_parse_mac_str(val, lct_mac) && prx300_mac_is_valid_unicast(lct_mac) &&
+	     memcmp(lct_mac, base_mac, 6u) != 0)) {
+		memcpy(mac, lct_mac, 6u);
 		return;
 	}
-	if (prx300_bridge_ensure("sw1") == 0) {
-		(void)if_set_up("eth0_0");
-		(void)if_set_master("eth0_0", "sw1");
-		(void)if_set_master(gem_ifname, "sw1");
+
+	/* 5. Default derived MAC: base ethaddr with +1 on octet 5 */
+	memcpy(mac, base_mac, 6u);
+	mac[0] &= 0xfcu;
+	mac[5] = (mac[5] >= 0xfeu) ? (u8)(mac[5] - 1u) : (u8)(mac[5] + 1u);
+}
+
+static bool prx300_mgmt_mac_matches(void)
+{
+	u8 want_mac[6], cur_mac[6];
+
+	prx300_mgmt_mac(want_mac);
+	return prx300_if_get_mac(PRX300_MGMT_IFNAME, cur_mac) &&
+	       memcmp(cur_mac, want_mac, 6u) == 0;
+}
+
+static int prx300_vlan_netdev_add_ext(const char *parent, const char *ifname, u16 vid,
+				      const u8 *mac, bool is_mgmt)
+{
+	u8 buf[256];
+	struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+	struct ifinfomsg *ifi = (struct ifinfomsg *)(buf + NLMSG_HDRLEN);
+	u8 *p, *linkinfo_start, *infodata_start;
+	u32 link_idx;
+	int rc;
+
+	if (!parent || !parent[0] || !ifname || !ifname[0])
+		return -EINVAL;
+	if (if_nametoindex(ifname) == 0) {
+		link_idx = if_nametoindex(parent);
+		if (link_idx == 0)
+			return -ENODEV;
+
+		memset(buf, 0, sizeof buf);
+		nlh->nlmsg_type = RTM_NEWLINK;
+		nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE | NLM_F_EXCL | NLM_F_ACK;
+		nlh->nlmsg_seq = prx300_next_seq();
+		ifi->ifi_family = AF_UNSPEC;
+
+		p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
+		p = rta_append(p, IFLA_IFNAME, ifname, (u16)(strlen(ifname) + 1u));
+		p = rta_append(p, IFLA_LINK, &link_idx, 4u);
+		if (mac)
+			p = rta_append(p, IFLA_ADDRESS, mac, 6u);
+
+		linkinfo_start = p;
+		p = rta_append(p, IFLA_LINKINFO, NULL, 0);
+		p = rta_append(p, IFLA_INFO_KIND, "vlan", 5u);
+		infodata_start = p;
+		p = rta_append(p, IFLA_INFO_DATA, NULL, 0);
+		p = rta_append(p, 1u /* IFLA_VLAN_ID */, &vid, 2u);
+		{
+			struct rtattr hdr;
+			u16 len = (u16)(p - infodata_start);
+			memcpy(&hdr, infodata_start, sizeof hdr);
+			hdr.rta_len = len;
+			memcpy(infodata_start, &hdr, sizeof hdr);
+			len = (u16)(p - linkinfo_start);
+			memcpy(&hdr, linkinfo_start, sizeof hdr);
+			hdr.rta_len = len;
+			memcpy(linkinfo_start, &hdr, sizeof hdr);
+		}
+		nlh->nlmsg_len = (u32)(p - buf);
+
+		rc = rtnl_send_ack(buf, nlh->nlmsg_len);
+		if (rc != 0 && rc != -EEXIST)
+			return rc;
 	}
+	if (is_mgmt)
+		return if_set_up(ifname);
+	if_disable_ipv6(ifname);
+	return if_set_flags(ifname, IFF_UP | IFF_PROMISC);
+}
+
+static int prx300_vlan_netdev_add(const char *parent, const char *ifname, u16 vid)
+{
+	return prx300_vlan_netdev_add_ext(parent, ifname, vid, NULL, false);
+}
+
+static int prx300_vlan_mgmt_add(const char *parent, const char *ifname, u16 vid, const u8 mac[6])
+{
+	if_disable_ipv6(parent);
+	(void)if_set_flags(parent, IFF_UP | IFF_PROMISC);
+	return prx300_vlan_netdev_add_ext(parent, ifname, vid, mac, true);
+}
+
+static u16 g_mgmt_gem_id = 0u;
+static s32 g_mgmt_vid = 0;
+
+static void prx300_mgmt_apply_locked(void)
+{
+	char gem_if[16];
+	u8 mac[6];
+
+	if (g_mgmt_gem_id == 0u || g_mgmt_vid < 1 || g_mgmt_vid > 4094) {
+		(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+		return;
+	}
+
+	snprintf(gem_if, sizeof gem_if, "gem%u", (unsigned)g_mgmt_gem_id);
+	if (if_nametoindex(gem_if) == 0u)
+		return;
+
+	if (if_nametoindex(PRX300_MGMT_IFNAME) != 0u) {
+		if_disable_ipv6(gem_if);
+		(void)if_set_flags(gem_if, IFF_UP | IFF_PROMISC);
+		(void)if_set_up(PRX300_MGMT_IFNAME);
+		return;
+	}
+
+	prx300_mgmt_mac(mac);
+	(void)prx300_vlan_mgmt_add(gem_if, PRX300_MGMT_IFNAME, (u16)g_mgmt_vid, mac);
+}
+
+void prx300_mgmt_prepare(u16 gem_id, s32 olt_vid)
+{
+	bool have;
+
+	if (gem_id == 0u || olt_vid < 1 || olt_vid > 4094) {
+		gem_id = 0u;
+		olt_vid = 0;
+	}
+	have = (if_nametoindex(PRX300_MGMT_IFNAME) != 0u);
+	if (gem_id != g_mgmt_gem_id || olt_vid != g_mgmt_vid ||
+	    (gem_id == 0u && have) ||
+	    (gem_id != 0u && have && !prx300_mgmt_mac_matches())) {
+		(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+		g_mgmt_gem_id = 0u;
+		g_mgmt_vid = 0;
+	}
+}
+
+void prx300_mgmt_sync(u16 gem_id, s32 olt_vid)
+{
+	bool have;
+
+	if (gem_id == 0u || olt_vid < 1 || olt_vid > 4094) {
+		gem_id = 0u;
+		olt_vid = 0;
+	}
+	have = (if_nametoindex(PRX300_MGMT_IFNAME) != 0u);
+	if (gem_id != 0u && have && !prx300_mgmt_mac_matches()) {
+		(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+		have = false;
+	}
+	if (gem_id == g_mgmt_gem_id && olt_vid == g_mgmt_vid &&
+	    ((gem_id == 0u && !have) || (gem_id != 0u && have)))
+		return;
+
+	g_mgmt_gem_id = gem_id;
+	g_mgmt_vid = olt_vid;
+	prx300_mgmt_apply_locked();
+}
+
+#define PRX300_SVC_RULE_MAX	32u
+#define PRX300_MANAGED_VLAN_MAX	64u
+#define PRX300_MANAGED_BR_MAX	32u
+
+static struct prx300_svc_rule g_svc_rules[PRX300_SVC_RULE_MAX];
+static u32 g_svc_nrules = 0u;
+static bool g_svc_applied = false;
+static char g_managed_vlans[PRX300_MANAGED_VLAN_MAX][16];
+static u32 g_n_managed_vlans = 0u;
+static char g_managed_brs[PRX300_MANAGED_BR_MAX][16];
+static u32 g_n_managed_brs = 0u;
+
+static void prx300_track_name(char list[][16], u32 *cnt, u32 cap, const char *name)
+{
+	if (!name || !name[0])
+		return;
+	for (u32 i = 0; i < *cnt; i++) {
+		if (strcmp(list[i], name) == 0)
+			return;
+	}
+	if (*cnt < cap)
+		snprintf(list[(*cnt)++], 16u, "%s", name);
+}
+
+static bool prx300_is_digits(const char *s)
+{
+	if (!s || !s[0])
+		return false;
+	for (const char *p = s; *p; p++) {
+		if (*p < '0' || *p > '9')
+			return false;
+	}
+	return true;
+}
+
+static bool prx300_is_managed_vlan_name(const char *name)
+{
+	if (!name || !name[0])
+		return false;
+	if (strncmp(name, "eth0_0.", 7) == 0)
+		return prx300_is_digits(name + 7);
+	if (strncmp(name, "gem", 3) == 0) {
+		const char *dot = strchr(name + 3, '.');
+		if (!dot || dot == name + 3)
+			return false;
+		for (const char *p = name + 3; p < dot; p++) {
+			if (*p < '0' || *p > '9')
+				return false;
+		}
+		return prx300_is_digits(dot + 1);
+	}
+	return false;
+}
+
+static bool prx300_is_managed_br_name(const char *name)
+{
+	if (!name || !name[0])
+		return false;
+	if (strcmp(name, "swu0") == 0 || strcmp(name, "sw1") == 0)
+		return true;
+	if (strncmp(name, "swv", 3) == 0)
+		return prx300_is_digits(name + 3);
+	return false;
+}
+
+static bool prx300_is_data_gem_name(const char *name)
+{
+	return name && strncmp(name, "gem", 3) == 0 && prx300_is_digits(name + 3);
+}
+
+static bool prx300_is_data_tcont_name(const char *name)
+{
+	return name && strncmp(name, "tcont", 5) == 0 && prx300_is_digits(name + 5);
+}
+
+static void prx300_netdev_del_matching(bool (*match)(const char *))
+{
+	DIR *d;
+	struct dirent *de;
+	char names[128][16];
+	u32 cnt = 0u;
+
+	if (!match)
+		return;
+	d = opendir("/sys/class/net");
+	if (!d)
+		return;
+	while ((de = readdir(d)) != NULL && cnt < 128u) {
+		size_t len;
+		if (de->d_name[0] == '.')
+			continue;
+		len = strlen(de->d_name);
+		if (len == 0u || len >= sizeof(names[0]))
+			continue;
+		if (match(de->d_name))
+			snprintf(names[cnt++], sizeof(names[0]), "%s", de->d_name);
+	}
+	closedir(d);
+
+	for (u32 k = 0u; k < cnt; k++)
+		(void)prx300_gem_netdev_del(names[k]);
+}
+
+static void prx300_svc_teardown(void)
+{
+	bool legacy_brlan = (access("/sys/class/net/br-lan/brif/eth0_0", F_OK) == 0);
+
+	for (u32 i = 0; i < g_n_managed_vlans; i++)
+		(void)prx300_gem_netdev_del(g_managed_vlans[i]);
+	g_n_managed_vlans = 0u;
+	prx300_netdev_del_matching(prx300_is_managed_vlan_name);
+
+	if (!legacy_brlan &&
+	    (access("/sys/class/net/swu0/brif/eth0_0", F_OK) == 0 ||
+	     access("/sys/class/net/sw1/brif/eth0_0", F_OK) == 0)) {
+		(void)if_set_master("eth0_0", NULL);
+	}
+
+	for (u32 i = 0; i < g_n_managed_brs; i++)
+		(void)prx300_gem_netdev_del(g_managed_brs[i]);
+	g_n_managed_brs = 0u;
+	prx300_netdev_del_matching(prx300_is_managed_br_name);
+}
+
+static void prx300_svc_apply_locked(void)
+{
+	bool legacy_brlan;
+
+	prx300_svc_teardown();
+	if (g_svc_nrules == 0u) {
+		g_svc_applied = true;
+		return;
+	}
+
+	legacy_brlan = (access("/sys/class/net/br-lan/brif/eth0_0", F_OK) == 0);
+	if_disable_ipv6("eth0_0");
+	(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
+
+	for (u32 i = 0; i < g_svc_nrules; i++) {
+		const struct prx300_svc_rule *r = &g_svc_rules[i];
+		char gem_if[16];
+
+		snprintf(gem_if, sizeof gem_if, "gem%u", (unsigned)r->gem_id);
+		if (if_nametoindex(gem_if) == 0u)
+			continue;
+
+		if_disable_ipv6(gem_if);
+		(void)if_set_flags(gem_if, IFF_UP | IFF_PROMISC);
+
+		if (r->router_vid >= 1 && r->router_vid <= 4094 &&
+		    r->olt_vid >= 1 && r->olt_vid <= 4094) {
+			/* Case 1: Tagged <-> Tagged (with or without VID translation) */
+			char lan_vif[16], gem_vif[16], br[16];
+
+			snprintf(lan_vif, sizeof lan_vif, "eth0_0.%d", r->router_vid);
+			snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)r->gem_id, r->olt_vid);
+			snprintf(br, sizeof br, "swv%d", r->router_vid);
+
+			if (prx300_vlan_netdev_add("eth0_0", lan_vif, (u16)r->router_vid) == 0)
+				prx300_track_name(g_managed_vlans, &g_n_managed_vlans,
+						  PRX300_MANAGED_VLAN_MAX, lan_vif);
+			if (prx300_vlan_netdev_add(gem_if, gem_vif, (u16)r->olt_vid) == 0)
+				prx300_track_name(g_managed_vlans, &g_n_managed_vlans,
+						  PRX300_MANAGED_VLAN_MAX, gem_vif);
+			if (prx300_bridge_ensure_cfg(br) == 0) {
+				prx300_track_name(g_managed_brs, &g_n_managed_brs,
+						  PRX300_MANAGED_BR_MAX, br);
+				(void)if_set_master(lan_vif, br);
+				(void)if_set_master(gem_vif, br);
+			}
+		} else if (!r->mc && r->router_vid == PRX300_SVC_VID_UNTAGGED &&
+			   r->olt_vid >= 1 && r->olt_vid <= 4094) {
+			/* Case 2: Untagged on Router <-> Tagged on OLT (uvlan) */
+			char gem_vif[16];
+
+			snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)r->gem_id, r->olt_vid);
+			if (prx300_vlan_netdev_add(gem_if, gem_vif, (u16)r->olt_vid) == 0)
+				prx300_track_name(g_managed_vlans, &g_n_managed_vlans,
+						  PRX300_MANAGED_VLAN_MAX, gem_vif);
+			if (legacy_brlan) {
+				(void)if_set_master(gem_vif, "br-lan");
+			} else if (prx300_bridge_ensure_cfg("swu0") == 0) {
+				prx300_track_name(g_managed_brs, &g_n_managed_brs,
+						  PRX300_MANAGED_BR_MAX, "swu0");
+				(void)if_set_master("eth0_0", "swu0");
+				(void)if_set_master(gem_vif, "swu0");
+			}
+		} else if (!r->mc &&
+			   (r->router_vid == PRX300_SVC_VID_UNTAGGED || r->router_vid == PRX300_SVC_VID_ANY) &&
+			   (r->olt_vid == PRX300_SVC_VID_UNTAGGED || r->olt_vid == PRX300_SVC_VID_ANY)) {
+			/* Case 3: Transparent Unicast */
+			if (legacy_brlan) {
+				(void)if_set_master(gem_if, "br-lan");
+			} else if (prx300_bridge_ensure_cfg("sw1") == 0) {
+				prx300_track_name(g_managed_brs, &g_n_managed_brs,
+						  PRX300_MANAGED_BR_MAX, "sw1");
+				(void)if_set_master("eth0_0", "sw1");
+				(void)if_set_master(gem_if, "sw1");
+			}
+		}
+	}
+	g_svc_applied = true;
+}
+
+void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules)
+{
+	u32 cnt = nrules > PRX300_SVC_RULE_MAX ? PRX300_SVC_RULE_MAX : nrules;
+
+	if (g_svc_applied && cnt == g_svc_nrules &&
+	    (cnt == 0u || memcmp(g_svc_rules, rules, cnt * sizeof(rules[0])) == 0))
+		return;
+
+	if (cnt && rules)
+		memcpy(g_svc_rules, rules, cnt * sizeof(rules[0]));
+	g_svc_nrules = cnt;
+	prx300_svc_apply_locked();
 }
 
 static int prx300_tcont_netdev_add(const char *ifname, u16 tcont_idx, u16 alloc_id)
@@ -890,7 +1746,7 @@ static int prx300_tcont_netdev_add(const char *ifname, u16 tcont_idx, u16 alloc_
 	memset(buf, 0, sizeof buf);
 	nlh->nlmsg_type = RTM_NEWLINK;
 	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE | NLM_F_EXCL | NLM_F_ACK;
-	nlh->nlmsg_seq = ++g_genl_seq;
+	nlh->nlmsg_seq = prx300_next_seq();
 	ifi->ifi_family = AF_UNSPEC;
 
 	p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
@@ -945,7 +1801,7 @@ static int prx300_gem_netdev_add_ext(const char *ifname, u8 gem_idx, u16 gem_id,
 	memset(buf, 0, sizeof buf);
 	nlh->nlmsg_type = RTM_NEWLINK;
 	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE | NLM_F_EXCL | NLM_F_ACK;
-	nlh->nlmsg_seq = ++g_genl_seq;
+	nlh->nlmsg_seq = prx300_next_seq();
 	ifi->ifi_family = AF_UNSPEC;
 
 	p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
@@ -1007,7 +1863,7 @@ int prx300_gem_netdev_del(const char *ifname)
 	memset(buf, 0, sizeof buf);
 	nlh->nlmsg_type = RTM_DELLINK;
 	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
-	nlh->nlmsg_seq = ++g_genl_seq;
+	nlh->nlmsg_seq = prx300_next_seq();
 	ifi->ifi_family = AF_UNSPEC;
 	ifi->ifi_index = (int)ifidx;
 	nlh->nlmsg_len = (u32)(NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi)));
@@ -1047,76 +1903,343 @@ static u8 prx300_read_uci_pon_mode(void)
 	return mode;
 }
 
-static u8 prx300_read_kernel_pon_mode(void)
+static bool prx300_parse_sn_str(const char *s, u8 out[8])
+{
+	size_t len;
+
+	if (!s)
+		return false;
+	while (*s == ' ' || *s == '\t' || *s == '\'' || *s == '"')
+		s++;
+	len = strlen(s);
+	while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' ||
+			   s[len - 1] == ' ' || s[len - 1] == '\t' ||
+			   s[len - 1] == '\'' || s[len - 1] == '"'))
+		len--;
+
+	if (len == 12u) {
+		/* Standard 4-char ASCII vendor + 8 hex digits (e.g. ANYKEC762EE0) */
+		memcpy(out, s, 4u);
+		for (int i = 0; i < 4; i++) {
+			int hi = prx300_hex_nibble(s[4 + i * 2]);
+			int lo = prx300_hex_nibble(s[4 + i * 2 + 1]);
+			if (hi < 0 || lo < 0)
+				return false;
+			out[4 + i] = (u8)((hi << 4) | lo);
+		}
+		return true;
+	}
+	if (len == 16u) {
+		/* Raw 16 hex digits */
+		for (int i = 0; i < 8; i++) {
+			int hi = prx300_hex_nibble(s[i * 2]);
+			int lo = prx300_hex_nibble(s[i * 2 + 1]);
+			if (hi < 0 || lo < 0)
+				return false;
+			out[i] = (u8)((hi << 4) | lo);
+		}
+		return true;
+	}
+	return false;
+}
+
+static bool prx300_extract_uci_val(const char *line, const char *key, char *out, size_t cap)
+{
+	const char *p = strstr(line, key);
+	size_t i = 0;
+	char quote = 0;
+
+	if (!p)
+		return false;
+	p += strlen(key);
+	if (*p != ' ' && *p != '\t')
+		return false;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p == '\'' || *p == '"')
+		quote = *p++;
+	while (*p && i + 1u < cap) {
+		if (quote ? (*p == quote) : (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n'))
+			break;
+		out[i++] = *p++;
+	}
+	out[i] = '\0';
+	return i > 0;
+}
+
+static void prx300_load_uci_creds(void)
+{
+	FILE *f = fopen("/etc/config/gpon", "r");
+	char line[256], val[128], pw[128] = { 0 };
+	bool have_sn = false, pw_hex = false;
+
+	if (f) {
+		while (fgets(line, sizeof line, f)) {
+			if (prx300_extract_uci_val(line, "option nSerial", val, sizeof val) ||
+			    prx300_extract_uci_val(line, "option serial_number", val, sizeof val)) {
+				if (prx300_parse_sn_str(val, g_prx300_sn))
+					have_sn = true;
+			} else if (prx300_extract_uci_val(line, "option ploam_password_fmt", val, sizeof val)) {
+				pw_hex = (strcmp(val, "hex") == 0);
+			} else if (prx300_extract_uci_val(line, "option ploam_password", val, sizeof val)) {
+				snprintf(pw, sizeof pw, "%s", val);
+			}
+		}
+		fclose(f);
+	}
+
+	if (!have_sn) {
+		FILE *p = popen("fw_printenv -n nSerial 2>/dev/null", "r");
+		if (p) {
+			if (fgets(val, sizeof val, p))
+				(void)prx300_parse_sn_str(val, g_prx300_sn);
+			pclose(p);
+		}
+	}
+
+	if (pw[0]) {
+		memset(g_prx300_reg, 0, sizeof g_prx300_reg);
+		if (pw_hex) {
+			size_t len = strlen(pw);
+			for (size_t i = 0; i + 1 < len && (i / 2) < sizeof g_prx300_reg; i += 2) {
+				int hi = prx300_hex_nibble(pw[i]);
+				int lo = prx300_hex_nibble(pw[i + 1]);
+				if (hi < 0 || lo < 0)
+					break;
+				g_prx300_reg[i / 2] = (u8)((hi << 4) | lo);
+			}
+		} else {
+			size_t len = strlen(pw);
+			if (len > sizeof g_prx300_reg)
+				len = sizeof g_prx300_reg;
+			memcpy(g_prx300_reg, pw, len);
+		}
+	}
+}
+
+/* Activate or stop PON FW state machine (O1 <-> O2/O3/O4/O5) via PONFW_GPON_CFG
+ * (0x2003 76B for XG-PON/XGS-PON, 0x200f 44B for GPON). */
+static int prx300_pon_set_active(bool enable)
+{
+	int rc;
+
+	if (g_prx300_mode == PRX300_PON_MODE_GPON) {
+		u8 cfg[44];
+		memset(cfg, 0, sizeof cfg);
+		memcpy(cfg + 0, g_prx300_sn, 8u);
+		memcpy(cfg + 10, g_prx300_reg, 10u);
+		set_be16(cfg + 22, 10000u); /* t1 */
+		set_be16(cfg + 24, 1000u);  /* t2 */
+		cfg[31] = enable ? (1u << 3) : ((1u << 3) | (1u << 0)); /* dg_dis=1, stop=!enable */
+		rc = prx300_mbox_send(PRX300_GPON_CFG_CMD_ID, PRX300_MBOX_D_WRITE,
+				      cfg, sizeof cfg, NULL, 0);
+	} else {
+		u8 cfg[76];
+		memset(cfg, 0, sizeof cfg);
+		memcpy(cfg + 0, g_prx300_sn, 8u);
+		memcpy(cfg + 8, g_prx300_reg, 36u);
+		set_be16(cfg + 44, enable ? 0x0400u : 0x1400u); /* ds_fcs_en=1 (bit 10), stop=!enable (bit 12) */
+		cfg[46] = 0u;                /* plev_cap=0 */
+		/* Mode sub-id from libpon fapi_pon_gpon_cfg_set: XGPON=1, XGSPON=0 */
+		cfg[47] = (g_prx300_mode == PRX300_PON_MODE_XGPON) ? 1u : 0u;
+		set_be16(cfg + 48, 65535u);  /* ploam_timeout_0 */
+		set_be16(cfg + 50, 10000u);  /* ploam_timeout_1 */
+		set_be16(cfg + 52, 125u);    /* ploam_timeout_2 (0x007d) */
+		set_be16(cfg + 54, 25u);     /* ploam_timeout_3 (0x0019) */
+		set_be16(cfg + 56, 125u);    /* ploam_timeout_4 (0x007d) */
+		set_be16(cfg + 58, 125u);    /* ploam_timeout_5 (0x007d) */
+		set_be16(cfg + 60, 10000u);  /* ploam_timeout_6 */
+		set_be16(cfg + 62, 80u);     /* ploam_timeout_cpl */
+		set_be32(cfg + 64, 0u);      /* ploam_timeout_cpi */
+		rc = prx300_mbox_send(PRX300_XGPON_CFG_CMD_ID, PRX300_MBOX_D_WRITE,
+				      cfg, sizeof cfg, NULL, 0);
+	}
+	if (rc == 0) {
+		g_prx300_line_en = enable;
+		if (!enable)
+			g_omci_ik_valid = false;
+	}
+	return rc;
+}
+
+static int prx300_pon_activate(void)
+{
+	return prx300_pon_set_active(true);
+}
+
+static bool prx300_mbox_status_read(u8 *cur_mode, bool *serdes_ready)
 {
 	FILE *f = fopen("/sys/kernel/debug/pon_mbox/status", "r");
 	char line[128];
-	u8 mode = PRX300_PON_MODE_UNKNOWN;
+	unsigned int m = 0;
+	bool have = false;
+	bool ready = false;
 
+	if (cur_mode)
+		*cur_mode = PRX300_PON_MODE_UNKNOWN;
+	if (serdes_ready)
+		*serdes_ready = false;
 	if (!f)
-		return mode;
+		return false;
+
 	while (fgets(line, sizeof line, f)) {
-		unsigned int m = 0;
 		if (sscanf(line, "mode: %u", &m) == 1) {
-			mode = (u8)m;
-			break;
+			if (cur_mode)
+				*cur_mode = (u8)m;
+			have = true;
+		} else if (strstr(line, "serdes_ready: 1")) {
+			ready = true;
 		}
 	}
 	fclose(f);
-	return mode;
+	if (serdes_ready)
+		*serdes_ready = ready;
+	return have;
 }
+
+static bool prx300_serdes_is_ready(void)
+{
+	bool ready = false;
+	(void)prx300_mbox_status_read(NULL, &ready);
+	return ready;
+}
+
+static int prx300_reg_read(u32 addr, u32 *out)
+{
+	u8 req[8] = { 0, 0, 0, 1,
+		      (u8)(addr >> 24), (u8)(addr >> 16), (u8)(addr >> 8), (u8)addr };
+	u8 rep[16] = { 0 };
+	int n = prx300_mbox_send(0x00e1u, PRX300_MBOX_D_READ, req, sizeof req, rep, sizeof rep);
+	if (n < 12)
+		return n < 0 ? n : -EIO;
+	if (out)
+		*out = get_be32(rep + 8);
+	return 0;
+}
+
+static void prx300_pon_bringup(u8 want_mode, bool already_reset)
+{
+	struct prx300_ddm ddm;
+	bool has_signal = (prx300_ddm_read(&ddm) == 0 && !ddm.rx_los);
+	u32 clk_ps = (want_mode == PRX300_PON_MODE_GPON) ? 6430u : 3215u;
+	int max_attempts = has_signal ? 5 : 1;
+
+	for (int attempt = 0; attempt < max_attempts; attempt++) {
+		u8 cfg[24];
+		u32 r3f81 = 0u;
+		bool rx_locked = false;
+		int n;
+
+		if (attempt > 0 || !already_reset) {
+			if (prx300_mbox_reset(want_mode) == 0) {
+				for (int i = 0; i < 40; i++) {
+					usleep(100000);
+					if (prx300_serdes_is_ready())
+						break;
+				}
+			}
+		}
+
+		/* 1a. PONFW_GPIO_CFG_CMD_ID (0x001e, 4 B): gpio24_mode=1 (OPT_TX_PUP hw+fw override) */
+		{
+			u8 gcfg[4] = { 0, 0, 0, 0x04 };
+			(void)prx300_mbox_send(0x001eu, PRX300_MBOX_D_WRITE, gcfg, sizeof gcfg, NULL, 0);
+		}
+
+		/* 1a2. PONFW_IOP_CFG_CMD_ID (0x2052, 4 B): stock PRX126 default iop_mask = 18 (0x12) */
+		{
+			u8 iop[4] = { 0, 0, 0, 0x12 };
+			(void)prx300_mbox_send(0x2052u, PRX300_MBOX_D_WRITE, iop, sizeof iop, NULL, 0);
+		}
+
+		/* 1a3. PONFW_GTC_CFG_CMD_ID (0x2040, 12 B): sd_threshold=9, sf_threshold=5 */
+		if (want_mode != PRX300_PON_MODE_GPON) {
+			u8 gtc[12] = { 0x00, 0x01, 0x38, 0x80, 0x00, 0x0f, 0x30, 0x00, 0x00, 0x00, 0x00, 0x64 };
+			(void)prx300_mbox_send(PRX300_GTC_CFG_CMD_ID, PRX300_MBOX_D_WRITE, gtc, sizeof gtc, NULL, 0);
+		}
+
+		/* 1b. PONFW_OPTIC_CFG_CMD_ID (0x000a, 24 B): configure timing & loop-timing before 0x001f */
+		memset(cfg, 0, sizeof cfg);
+		n = prx300_mbox_send(PRX300_OPTIC_CFG_CMD_ID, PRX300_MBOX_D_READ, NULL, 0, cfg, sizeof cfg);
+		if (n == 24) {
+			u32 serdes_hold = 3288945u / clk_ps;
+			u32 bias_hold = 202545u / clk_ps;
+			if (serdes_hold > 0x3ffu) serdes_hold = 0x3ffu;
+			if (bias_hold > 0xffffu) bias_hold = 0xffffu;
+
+			set_be32(cfg + 0, 0u);                                    /* laser setup/hold = 0 */
+			set_be32(cfg + 4, serdes_hold & 0x3ffu);                  /* serdes hold = 3288945 ps */
+			cfg[8] = (u8)((cfg[8] & 0x3fu) | (2u << 6));              /* rogue_auto_en = 2 */
+			set_be32(cfg + 12, bias_hold & 0xffffu);                  /* bias hold = 202545 ps */
+			set_be32(cfg + 16, 0x0000ffffu);                          /* burst_idle_pattern = 0xFFFF */
+			cfg[22] = (u8)((cfg[22] & 0xc3u) | 0x08u);                /* loop_timing_power_save=0, bit 3=1 */
+			cfg[23] = (u8)((cfg[23] & 0x82u) | (0u << 5) | (3u << 3)); /* tx_pup_mode=0, tx_en_mode=3 -> 0x0818 */
+			(void)prx300_mbox_send(PRX300_OPTIC_CFG_CMD_ID, PRX300_MBOX_D_WRITE,
+					       cfg, sizeof cfg, NULL, 0);
+		}
+
+		/* Allow PLL5 loop-timing switch to settle before SerDes RX adaptation */
+		usleep(50000);
+
+		/* 1c. PONFW_SERDES_CFG_CMD_ID (0x001f, 4 B): rx_adapt_en=1 (bit 29) */
+		{
+			u8 scfg[4] = { 0x20, 0x00, 0x00, 0x00 };
+			(void)prx300_mbox_send(0x001fu, PRX300_MBOX_D_WRITE, scfg, sizeof scfg, NULL, 0);
+		}
+
+		/* 2. PONFW_OMCI_CFG_CMD_ID (0x204b, 24 B): configure 0x88b7 Ethernet OMCI framing */
+		memset(cfg, 0, sizeof cfg);
+		set_be16(cfg + 0, 0x88b7u);
+		cfg[3] = PRX300_OMCI_PROTO[0];
+		memcpy(cfg + 4, PRX300_OMCI_PROTO + 1, 4u);
+		memcpy(cfg + 10, PRX300_OMCI_MAC_PON, 6u); /* mac_sa (PON IP -> CPU) */
+		memcpy(cfg + 18, PRX300_OMCI_MAC_ONU, 6u); /* mac_da (PON IP -> CPU) */
+		(void)prx300_mbox_send(PRX300_OMCI_CFG_CMD_ID, PRX300_MBOX_D_WRITE,
+				       cfg, sizeof cfg, NULL, 0);
+
+		/* 3. Activate PON FW state machine & push credentials (0x2003 / 0x200f) */
+		(void)prx300_pon_activate();
+		(void)prx300_cred_set(g_prx300_sn, g_prx300_reg, sizeof g_prx300_reg, g_prx300_mode);
+
+		if (!has_signal)
+			break;
+
+		for (int w = 0; w < 15; w++) {
+			usleep(100000);
+			if (prx300_reg_read(0x3f81u, &r3f81) == 0 && (r3f81 & 0x10u) != 0u) {
+				rx_locked = true;
+				break;
+			}
+		}
+		if (rx_locked)
+			break;
+	}
+}
+
+static bool g_prx300_tf_used[128];
+static bool g_prx300_ev_valid[128];
+static u16 g_prx300_ev_nrules[128];
+static bool g_prx300_meter_used[128];
 
 static void prx300_pon_init(void)
 {
 	u8 want_mode = prx300_read_uci_pon_mode();
-	u8 cur_mode = prx300_read_kernel_pon_mode();
-	u32 clk_ps = (want_mode == PRX300_PON_MODE_GPON) ? 6430u : 3215u;
-	u8 cfg[24];
-	int n;
 
 	g_prx300_mode = want_mode;
-	if (cur_mode != PRX300_PON_MODE_UNKNOWN && cur_mode != want_mode) {
-		if (prx300_mbox_reset(want_mode) == 0) {
-			char ver[64];
-			for (int i = 0; i < 30; i++) {
-				usleep(100000);
-				if (prx300_fw_version_get(ver, sizeof ver) == 0)
-					break;
-			}
-		}
-	}
+	g_omci_ik_valid = false;
+	prx300_load_uci_creds();
 
-	/* 1. PONFW_OPTIC_CFG_CMD_ID (0x000a, 24 B): apply PRX126 optical transceiver timing & TX enable */
-	memset(cfg, 0, sizeof cfg);
-	n = prx300_mbox_send(PRX300_OPTIC_CFG_CMD_ID, PRX300_MBOX_D_READ, NULL, 0, cfg, sizeof cfg);
-	if (n == 24) {
-		u32 serdes_hold = 3288945u / clk_ps;
-		u32 bias_hold = 202545u / clk_ps;
-		if (serdes_hold > 0x3ffu) serdes_hold = 0x3ffu;
-		if (bias_hold > 0xffffu) bias_hold = 0xffffu;
+	/* Clean up any stale dataplane interfaces from a previous omcid instance */
+	prx300_svc_teardown();
+	(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+	prx300_netdev_del_matching(prx300_is_data_gem_name);
+	prx300_netdev_del_matching(prx300_is_data_tcont_name);
+	memset(g_prx300_tf_used, 0, sizeof g_prx300_tf_used);
+	memset(g_prx300_ev_valid, 0, sizeof g_prx300_ev_valid);
+	memset(g_prx300_ev_nrules, 0, sizeof g_prx300_ev_nrules);
+	memset(g_prx300_meter_used, 0, sizeof g_prx300_meter_used);
 
-		set_be32(cfg + 0, 0u);                                    /* laser setup/hold = 0 */
-		set_be32(cfg + 4, serdes_hold & 0x3ffu);                  /* serdes hold = 3288945 ps */
-		cfg[8] = (u8)((cfg[8] & 0x3fu) | (2u << 6));              /* rogue_auto_en = 2 */
-		set_be32(cfg + 12, bias_hold & 0xffffu);                  /* bias hold = 202545 ps */
-		set_be32(cfg + 16, 0x0000ffffu);                          /* burst_idle_pattern = 0xFFFF */
-		cfg[22] &= (u8)~((1u << 5) | (1u << 2));                  /* opt_tx_sd_pol=0, sd_polarity=0 */
-		cfg[23] = (u8)((cfg[23] & 0x82u) | (3u << 5));            /* tx_en_mode=3, tx_pup_mode=0, pse_en=0, burst_en=0 */
-		(void)prx300_mbox_send(PRX300_OPTIC_CFG_CMD_ID, PRX300_MBOX_D_WRITE,
-				       cfg, sizeof cfg, NULL, 0);
-	}
-
-	/* 2. PONFW_OMCI_CFG_CMD_ID (0x204b, 24 B): configure 0x88b7 Ethernet OMCI framing */
-	memset(cfg, 0, sizeof cfg);
-	set_be16(cfg + 0, 0x88b7u);
-	cfg[3] = PRX300_OMCI_PROTO[0];
-	memcpy(cfg + 4, PRX300_OMCI_PROTO + 1, 4u);
-	memcpy(cfg + 10, PRX300_OMCI_MAC_PON, 6u); /* mac_sa (PON IP -> CPU) */
-	memcpy(cfg + 18, PRX300_OMCI_MAC_ONU, 6u); /* mac_da (PON IP -> CPU) */
-	(void)prx300_mbox_send(PRX300_OMCI_CFG_CMD_ID, PRX300_MBOX_D_WRITE,
-			       cfg, sizeof cfg, NULL, 0);
-
-	/* 3. Create tcont-omci (idx=0) and gem-omci (idx=0, MTU 2030, MAC 02:50:f1:00:00:01, PROMISC, UP) */
+	/* Ensure tcont-omci, gem-omci (idx=0, MTU 2030, MAC 02:50:f1:00:00:01) and eth0_0 are UP before O5 */
 	(void)prx300_tcont_netdev_add("tcont-omci", 0u, 0u);
 	(void)prx300_gem_netdev_add_ext("gem-omci", 0u, 0u, if_nametoindex("tcont-omci"),
 					3u, 0u, 1u, 0u);
@@ -1136,7 +2259,13 @@ static void prx300_pon_init(void)
 	}
 	(void)if_set_mac("gem-omci", PRX300_OMCI_MAC_ONU);
 	(void)if_set_mtu("gem-omci", 2030);
+	if_disable_ipv6("gem-omci");
 	(void)if_set_flags("gem-omci", IFF_UP | IFF_PROMISC);
+	if_disable_ipv6("eth0_0");
+	(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
+
+	/* A fresh omcid starts with an empty MIB and no data GEMs, so always force a clean O1->O5 bringup. */
+	prx300_pon_bringup(want_mode, false);
 }
 
 static bool prx300_omci_ik_refresh(void)
@@ -1146,8 +2275,9 @@ static bool prx300_omci_ik_refresh(void)
 
 	memset(rep, 0, sizeof rep);
 	n = prx300_mbox_send(PRX300_OMCI_IK_CMD_ID, PRX300_MBOX_D_READ, NULL, 0, rep, sizeof rep);
-	if (n >= 16) {
-		memcpy(g_omci_ik, rep, 16u);
+	/* Reply layout: rep[0..3] = valid flag (1 in O5), rep[4..19] = 16-byte OMCI_IK */
+	if (n >= 20 && get_be32(rep) != 0u) {
+		memcpy(g_omci_ik, rep + 4, 16u);
 		g_omci_ik_valid = true;
 		return true;
 	}
@@ -1282,15 +2412,22 @@ int prx300_omci_recv(int fd, bool is_packet_sock, u8 *out, u32 cap, u32 *out_len
 	if (memcmp(omci_hdr, PRX300_OMCI_PROTO, 5u) != 0)
 		return 0;
 
-	/* Refresh OMCI_IK once we start receiving OMCI frames (implies O5) */
-	if (g_prx300_mode != PRX300_PON_MODE_GPON && !g_omci_ik_valid)
-		(void)prx300_omci_ik_refresh();
-
 	payload_len = (u32)(n - 21);
 	{
 		u16 hdr_len = get_be16(omci_hdr + 5);
 		if (hdr_len >= 14u && (u32)hdr_len <= payload_len)
 			payload_len = hdr_len;
+	}
+	/* Refresh OMCI_IK on first O5 frame or when a re-ranged session rotates keys */
+	if (g_prx300_mode != PRX300_PON_MODE_GPON && payload_len > 4u && payload_len <= cap) {
+		if (!g_omci_ik_valid) {
+			(void)prx300_omci_ik_refresh();
+		} else {
+			u8 exp_mic[4];
+			prx300_omci_cmac_mic(g_omci_ik, 0x01u, out, payload_len - 4u, exp_mic);
+			if (memcmp(exp_mic, out + payload_len - 4u, 4u) != 0)
+				(void)prx300_omci_ik_refresh();
+		}
 	}
 	/* Strip trailing 4-byte MIC/CRC32 before handing bare OMCI frame to omcid */
 	if (payload_len > 4u)
@@ -1320,6 +2457,7 @@ struct prx300_gem_ent {
 	u32 dir;
 	u32 enable;
 	u32 enc;
+	u32 tcont_ifidx;
 	char ifname[16];
 };
 
@@ -1350,7 +2488,9 @@ static int prx300_gem_alloc_slot(u32 gem_id)
 static u32 prx300_first_active_tcont_ifidx(void)
 {
 	for (int i = 0; i < 32; i++) {
-		if (g_tconts[i].used && g_tconts[i].alloc_id > 0u && g_tconts[i].ifname[0]) {
+		if (g_tconts[i].used && g_tconts[i].alloc_id > 0u &&
+		    g_tconts[i].alloc_id != 0xffu && g_tconts[i].alloc_id < 0xffffu &&
+		    g_tconts[i].ifname[0]) {
 			u32 idx = if_nametoindex(g_tconts[i].ifname);
 			if (idx != 0u)
 				return idx;
@@ -1398,6 +2538,32 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 		if (b && size >= 8u)
 			prx300_cred_get(b, NULL);
 		return 0;
+	case 0x400a0316u: /* OMCID_IOC_GTC_PW_GET (10 B) */
+		if (b && size >= 10u)
+			memcpy(b, g_prx300_reg, 10u);
+		return 0;
+	case 0x40040108u: /* OMCID_IOC_ONU_LINE_ENABLE_GET (4 B) */
+		if (b && size >= 4u)
+			set_be32(b, g_prx300_line_en ? 1u : 0u);
+		return 0;
+	case 0x80040107u: /* OMCID_IOC_ONU_LINE_ENABLE_SET (4 B) */
+		if (b && size >= 4u) {
+			bool want_on = (get_be32(b) != 0u);
+			if (!want_on && g_prx300_line_en) {
+				if (prx300_mbox_reset(g_prx300_mode) == 0) {
+					for (int i = 0; i < 40; i++) {
+						usleep(100000);
+						if (prx300_serdes_is_ready())
+							break;
+					}
+				}
+				g_prx300_line_en = false;
+				g_omci_ik_valid = false;
+			} else if (want_on && !g_prx300_line_en) {
+				prx300_pon_bringup(g_prx300_mode, true);
+			}
+		}
+		return 0;
 	case 0x80080313u: /* FIO_GTC_SERIAL_NUMBER_SET (8 B) */
 		if (b && size >= 8u)
 			(void)prx300_cred_set(b, NULL, 0u, PRX300_PON_MODE_UNKNOWN);
@@ -1429,18 +2595,17 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 		}
 		return 0;
 	}
-	case 0x8008041bu: { /* OMCID_IOC_GPE_TCONT_CREATE (8 B): tcont_idx @0, alloc_id @4 */
+	case 0x8008041bu: { /* OMCID_IOC_GPE_TCONT_CREATE (8 B): epn @0, policy @4 */
 		if (b && size >= 8u) {
 			u32 idx = get_be32(b + 0);
-			u32 aid = get_be32(b + 4);
 			if (idx < 32u) {
 				g_tconts[idx].used = true;
-				g_tconts[idx].alloc_id = aid;
+				if (g_tconts[idx].alloc_id == 0u)
+					g_tconts[idx].alloc_id = 0xffu;
+				g_tconts[idx].reg_ep = idx;
+				g_tconts[idx].pre_ep = 127u;
 				snprintf(g_tconts[idx].ifname, sizeof g_tconts[idx].ifname,
 					 "tcont%u", idx);
-				if (aid > 0u && aid < 0xffffu)
-					(void)prx300_tcont_netdev_add(g_tconts[idx].ifname,
-								      (u16)(idx + 1u), (u16)aid);
 			}
 		}
 		return 0;
@@ -1459,9 +2624,39 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 					 "tcont%u", idx);
 				if (changed)
 					(void)prx300_gem_netdev_del(g_tconts[idx].ifname);
-				if (aid > 0u && aid < 0xffffu)
+				if (aid > 0u && aid != 0xffu && aid < 0xffffu) {
+					u32 tc_ifidx;
 					(void)prx300_tcont_netdev_add(g_tconts[idx].ifname,
 								      (u16)(idx + 1u), (u16)aid);
+					tc_ifidx = if_nametoindex(g_tconts[idx].ifname);
+					/* Re-bind any unicast/US data GEM created before T-CONT Alloc-ID was set */
+					if (tc_ifidx != 0u) {
+						bool rebuilt_gem = false;
+						for (int i = 1; i < 256; i++) {
+							struct prx300_gem_ent *g = &g_gems[i];
+							if (!g->used || g->is_mc || g->dir == 2u ||
+							    g->tcont_ifidx != 0u)
+								continue;
+							(void)prx300_gem_netdev_del(g->ifname);
+							(void)prx300_gem_netdev_add_ext(
+								g->ifname, (u8)i, (u16)g->gem_id,
+								tc_ifidx, (u8)g->dir,
+								(u8)(g->enc ? 1u : 0u), 0u, 0u);
+							if_disable_ipv6(g->ifname);
+							(void)if_set_flags(g->ifname, IFF_UP | IFF_PROMISC);
+							g->tcont_ifidx = tc_ifidx;
+							rebuilt_gem = true;
+						}
+						if (rebuilt_gem) {
+							if (g_svc_nrules > 0u) {
+								g_svc_applied = false;
+								prx300_svc_apply_locked();
+							}
+							if (g_mgmt_gem_id != 0u)
+								prx300_mgmt_apply_locked();
+						}
+					}
+				}
 			}
 		}
 		return 0;
@@ -1469,14 +2664,21 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 	case 0xc010041du: { /* OMCID_IOC_GPE_TCONT_GET (16 B): idx @0 */
 		if (b && size >= 16u) {
 			u32 idx = get_be32(b + 0);
-			if (idx < 32u && g_tconts[idx].used) {
-				set_be32(b + 4, g_tconts[idx].alloc_id);
-				set_be32(b + 8, g_tconts[idx].reg_ep);
-				set_be32(b + 12, g_tconts[idx].pre_ep);
+			if (idx < 32u) {
+				if (g_tconts[idx].used) {
+					set_be32(b + 4, g_tconts[idx].alloc_id ?
+							g_tconts[idx].alloc_id : 0xffu);
+					set_be32(b + 8, g_tconts[idx].reg_ep);
+					set_be32(b + 12, g_tconts[idx].pre_ep);
+				} else {
+					set_be32(b + 4, 0xffu);
+					set_be32(b + 8, idx);
+					set_be32(b + 12, 127u);
+				}
 				return 0;
 			}
 		}
-		return -ENOENT;
+		return -EINVAL;
 	}
 	case 0x8004041eu: { /* OMCID_IOC_GPE_TCONT_DELETE (4 B): idx @0 */
 		if (b && size >= 4u) {
@@ -1484,6 +2686,7 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 			if (idx < 32u && g_tconts[idx].used) {
 				(void)prx300_gem_netdev_del(g_tconts[idx].ifname);
 				memset(&g_tconts[idx], 0, sizeof g_tconts[idx]);
+				g_tconts[idx].alloc_id = 0xffu;
 			}
 		}
 		return 0;
@@ -1504,22 +2707,26 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 			int slot = prx300_gem_alloc_slot(gid);
 			if (slot > 0) {
 				struct prx300_gem_ent *g = &g_gems[slot];
+				u32 eff_dir = dir ? dir : 3u;
+				u32 tc_ifidx = (is_mc || eff_dir == 2u) ?
+					       0u : prx300_first_active_tcont_ifidx();
 				g->used = true;
 				g->gem_id = gid;
 				g->is_omci = is_omci;
 				g->is_mc = is_mc;
-				g->dir = dir ? dir : 3u;
+				g->dir = eff_dir;
 				g->enable = en;
 				g->enc = enc;
+				g->tcont_ifidx = tc_ifidx;
 				snprintf(g->ifname, sizeof g->ifname, "gem%u", gid);
 				set_be32(b + 4, (u32)slot);
 				(void)prx300_gem_netdev_add_ext(
 					g->ifname, (u8)slot, (u16)gid,
-					is_mc ? 0u : prx300_first_active_tcont_ifidx(),
+					tc_ifidx,
 					(u8)(is_mc ? 2u : g->dir),
 					(u8)(enc ? 1u : 0u), 0u, (u8)(is_mc ? 1u : 0u));
-				/* Attach data GEM to sw1 (or legacy br-lan) for 10G SFP+ bridging */
-				prx300_gem_attach_dataplane(g->ifname);
+				if_disable_ipv6(g->ifname);
+				(void)if_set_flags(g->ifname, IFF_UP | IFF_PROMISC);
 			}
 		}
 		return 0;
@@ -1549,6 +2756,78 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 				(void)prx300_gem_netdev_del(g_gems[slot].ifname);
 				memset(&g_gems[slot], 0, sizeof g_gems[slot]);
 			}
+		}
+		return 0;
+	}
+	case 0xc118055bu: { /* OMCID_IOC_GPE_TAGGING_FILTER_CREATE (280 B): index @0 */
+		if (b && size >= 4u) {
+			u32 slot = 128u;
+			for (u32 k = 0u; k < 128u; k++) {
+				if (!g_prx300_tf_used[k]) {
+					slot = k;
+					break;
+				}
+			}
+			if (slot >= 128u)
+				return -ENOSPC;
+			g_prx300_tf_used[slot] = true;
+			set_be32(b + 0, slot);
+		}
+		return 0;
+	}
+	case 0x8004055cu: { /* OMCID_IOC_GPE_TAGGING_FILTER_DELETE (4 B): index @0 */
+		if (b && size >= 4u) {
+			u32 idx = get_be32(b + 0);
+			if (idx < 128u)
+				g_prx300_tf_used[idx] = false;
+		}
+		return 0;
+	}
+	case 0xc4140508u: { /* OMCID_IOC_GPE_EXT_VLAN_GET (1044 B): index @0, evt[1] @12, num_valid_rules @1040 */
+		if (b && size >= 16u) {
+			u32 idx = get_be32(b + 0);
+			memset(b, 0, size);
+			set_be32(b + 0, idx);
+			if (idx < 128u && g_prx300_ev_valid[idx]) {
+				set_be32(b + 12, 0x80000000u | (((idx << 6) & 0x3fffu) << 16));
+				if (size >= 1042u)
+					set_be16(b + 1040, g_prx300_ev_nrules[idx]);
+			}
+		}
+		return 0;
+	}
+	case 0x84120509u: { /* OMCID_IOC_GPE_EXT_VLAN_SET (1042/1044 B) */
+		if (b && size >= 16u) {
+			u32 idx = get_be32(b + 0);
+			if (idx < 128u) {
+				bool valid = ((get_be32(b + 12) & 0x80000000u) != 0u);
+				g_prx300_ev_valid[idx] = valid;
+				g_prx300_ev_nrules[idx] = (valid && size >= 1042u) ? get_be16(b + 1040) : 0u;
+			}
+		}
+		return 0;
+	}
+	case 0x40040410u: { /* OMCID_IOC_GPE_METER_CREATE (4 B): index @0 */
+		if (b && size >= 4u) {
+			u32 slot = 128u;
+			for (u32 k = 0u; k < 128u; k++) {
+				if (!g_prx300_meter_used[k]) {
+					slot = k;
+					break;
+				}
+			}
+			if (slot >= 128u)
+				return -ENOSPC;
+			g_prx300_meter_used[slot] = true;
+			set_be32(b + 0, slot);
+		}
+		return 0;
+	}
+	case 0x80040411u: { /* OMCID_IOC_GPE_METER_DELETE (4 B): index @0 */
+		if (b && size >= 4u) {
+			u32 idx = get_be32(b + 0);
+			if (idx < 128u)
+				g_prx300_meter_used[idx] = false;
 		}
 		return 0;
 	}

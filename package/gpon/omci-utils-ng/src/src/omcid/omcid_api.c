@@ -178,8 +178,10 @@ int omci_rx_event(struct omci_ctx *ctx, u32 *id, u8 *out, u32 cap, u32 *out_len)
 
 	if (prx300_is_active()) {
 		int got = prx300_omci_recv(ctx->onu_fd_nfc, g_prx300_omci_pkt, out, cap, out_len);
-		if (got > 0)
+		if (got > 0) {
 			*id = OMCID_EV_OMCI;
+			omio_prx300_recv(out, *out_len);
+		}
 		return got;
 	}
 
@@ -243,6 +245,7 @@ int omci_tx(struct omci_ctx *ctx, const u8 *msg, u32 len)
 	int rc;
 	if (prx300_is_active()) {
 		rc = prx300_omci_send(ctx->onu_fd_nfc, g_prx300_omci_pkt, msg, n);
+		omio_prx300_send(rc, msg, n);
 		if (rc >= 0)
 			omcid_det_tx(msg, n);
 		return rc;

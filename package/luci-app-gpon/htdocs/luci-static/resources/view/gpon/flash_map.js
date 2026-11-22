@@ -149,7 +149,10 @@ function injectStyle() {
 		'.gfm .gfm-bar > span { display:block; height:100%; background:var(--primary-color-high, #1976d2) }',
 		'.gfm .gfm-size { display:flex; gap:1em; flex-wrap:wrap; align-items:center; margin:.4em 0 }',
 		'.gfm .gfm-size input[type="range"] { flex:1 1 16em; min-width:12em }',
-		'.gfm .gfm-sub { opacity:.85 }'
+		'.gfm .gfm-sub { opacity:.85 }',
+		'.gfm .gfm-tbl { width:100%; border-collapse:collapse; margin:.4em 0 .8em; font-size:13px }',
+		'.gfm .gfm-tbl th, .gfm .gfm-tbl td { text-align:left; padding:.35em .6em .35em 0; border-bottom:1px solid var(--border-color-low, rgba(127,127,127,.2)); overflow-wrap:anywhere }',
+		'.gfm .gfm-tbl th { font-size:12px; font-weight:600; opacity:.75 }'
 	].join('\n') ]));
 }
 
@@ -158,30 +161,57 @@ return view.extend({
 		return Promise.all([ L.resolveDefault(callMap(), null), gpon.loadMode() ]);
 	},
 
+	slotLabel: function(s) {
+		return this.isPrx ? (s === 0 ? 'Bank A' : 'Bank B') : ('image' + s);
+	},
+
 	/* ---------------------------------------------------------------- the map */
 	mapSpec: function() {
 		const self = this, m = this.map || {};
-		const label = { uboot: 'U-Boot', uboot_env: 'env', image0: 'image0', image1: 'image1' };
-		const tip = { uboot: _('The boot loader'), uboot_env: _('The boot settings, the calibration and the identity of this module') };
+		const label = this.isPrx
+			? { uboot: 'U-Boot', uboot_env: 'env A+B', calibration: 'cal', image0: 'Bank A', image1: 'Bank B', rootfs_data: 'overlay' }
+			: { uboot: 'U-Boot', uboot_env: 'env', image0: 'image0', image1: 'image1' };
+		const tip = {
+			uboot: _('The boot loader'),
+			uboot_env: this.isPrx ? _('The redundant U-Boot environment (ubootconfigA + ubootconfigB)') : _('The boot settings, the calibration and the identity of this module'),
+			calibration: _('The factory optical calibration partition'),
+			rootfs_data: _('User settings overlay (UBIFS)')
+		};
 		const parts = ((m.partitions || []).filter(function(p) { return !p.alias_of; })).map(function(p) {
 			const slot = /^image[01]$/.test(p.name);
+			const lbl = label[p.name] || p.name;
+			let sub2 = null, status = null;
+			if (slot) {
+				sub2 = p.retired ? _('retired: its flash failed a test') : p.running ? _('running') : (p.valid === 1 ? _('valid') : _('not valid'));
+				status = p.retired ? 'err' : (p.valid === 1 ? 'ok' : 'off');
+			}
+			else if (p.name === 'rootfs_data' && p.data_bytes != null) {
+				sub2 = _('%s used').format(mib(p.data_bytes));
+			}
 			return {
-				id: p.name, label: label[p.name] || p.name, offs: p.offset, size: p.size, toggle: false,
+				id: p.name, label: lbl, offs: p.offset, size: p.size, toggle: false,
 				sub: mib(p.size),
-				sub2: slot ? (p.retired ? _('retired: its flash failed a test') : p.running ? _('running') : (p.valid === 1 ? _('valid') : _('not valid'))) : null,
-				status: slot ? (p.retired ? 'err' : (p.valid === 1 ? 'ok' : 'off')) : null,
-				tip: slot ? _('Firmware %s').format(p.name) : tip[p.name]
+				sub2: sub2,
+				status: status,
+				tip: slot ? _('Firmware %s').format(lbl) : (tip[p.name] || p.name)
 			};
 		});
 		const windows = [];
 		(m.partitions || []).forEach(function(p) {
-			if (p.running && p.image_span)
+			if (p.running && p.image_span) {
+				const lbl = label[p.name] || p.name;
 				windows.push({ part: p.name, offs: p.offset, size: p.size, kernel: p.image_span,
-					label: _('%s: the firmware uses %s of %s').format(p.name, mib(p.image_span), mib(p.size)), tip: '' });
+					label: _('%s: the firmware uses %s of %s').format(lbl, mib(p.image_span), mib(p.size)), tip: '' });
+			}
 		});
-		return { kind: 'flash', title: _('The flash'), desc: _('The 16 MiB flash: boot loader, boot settings and firmware images.'),
-			total: m.flash_size || 0x1000000, parts: parts, windows: windows, selected: this.sel,
-			onpart: function(id) { self.select(id); } };
+		return {
+			kind: 'flash',
+			title: this.isPrx ? _('The 128 MiB SPI-NAND flash') : _('The flash'),
+			desc: this.isPrx ? _('SPI-NAND flash: boot loader, redundant environment, calibration, Bank A, Bank B and settings overlay.')
+				: _('The 16 MiB flash: boot loader, boot settings and firmware images.'),
+			total: m.flash_size || (this.isPrx ? 0x8000000 : 0x1000000), parts: parts, windows: windows, selected: this.sel,
+			onpart: function(id) { self.select(id); }
+		};
 	},
 
 	select: function(id) {
@@ -203,19 +233,44 @@ return view.extend({
 			return;
 		}
 		const kids = [];
-		const dl = btn('cbi-button-neutral', 'download', _('Download %s').format({ uboot: 'U-Boot', uboot_env: 'env' }[id] || id),
+		const dlNames = this.isPrx
+			? { uboot: 'U-Boot', uboot_env: 'env', calibration: 'calibration', image0: 'Bank A', image1: 'Bank B' }
+			: { uboot: 'U-Boot', uboot_env: 'env' };
+		const dl = btn('cbi-button-neutral', 'download', _('Download %s').format(dlNames[id] || id),
 			ui.createHandlerFn(this, 'download', id));
 		if (id === 'uboot') {
 			kids.push(E('h3', {}, [ _('U-Boot — the boot loader') ]), this.ft.bootLoader(), E('div', { 'class': 'gfm-row' }, [ dl ]));
 		}
 		else if (id === 'uboot_env') {
-			kids.push(E('h3', {}, [ _('env — the boot settings') ]),
-				this.expert ? this.ft.envArea() : P(_('The boot settings, this module\'s optical calibration and its identity. Download a copy and keep it.')));
+			if (this.isPrx) {
+				kids.push(E('h3', {}, [ _('env — redundant U-Boot environment') ]),
+					P(_('%s at %s (%s + ubootconfigB)').format(mib(p.size), '0x' + Number(p.offset).toString(16).toUpperCase(), p.mtd || 'mtd1'), 'gfm-sub'),
+					P(_('Redundant U-Boot boot settings stored across ubootconfigA and ubootconfigB. Factory optical calibration lives separately on mtd4.')));
+			}
+			else {
+				kids.push(E('h3', {}, [ _('env — the boot settings') ]),
+					this.expert ? this.ft.envArea() : P(_('The boot settings, this module\'s optical calibration and its identity. Download a copy and keep it.')));
+			}
 			const row = [ dl ];
 			if (this.expert)
 				row.push(E('a', { 'class': 'btn gpa-btn cbi-button-neutral', 'href': L.url('admin/gpon/uboot') },
 					[ gpon.icon('sliders', 18), _('Edit boot settings…') ]));
 			kids.push(E('div', { 'class': 'gfm-row' }, row));
+		}
+		else if (id === 'calibration') {
+			kids.push(E('h3', {}, [ _('calibration — factory calibration partition') ]),
+				P(_('%s at %s (%s)').format(mib(p.size), '0x' + Number(p.offset).toString(16).toUpperCase(), p.mtd || 'mtd4'), 'gfm-sub'),
+				P(_('Read-only factory calibration partition. This firmware never modifies it; download and keep a backup copy safe.')),
+				E('div', { 'class': 'gfm-row' }, [ dl ]));
+		}
+		else if (id === 'rootfs_data') {
+			kids.push(E('h3', {}, [ _('rootfs_data — settings overlay (UBIFS)') ]),
+				P(_('%s reserved (%s used) on UBI volume %s').format(mib(p.size), mib(p.data_bytes || 0), p.mtd || 'ubi0_3'), 'gfm-sub'),
+				P(_('Writable overlay storing configuration changes and installed packages across boots and sysupgrade.')),
+				E('div', { 'class': 'gfm-row' }, [
+					E('a', { 'class': 'btn gpa-btn cbi-button-neutral', 'href': L.url('admin/system/flash') },
+						[ gpon.icon('download', 18), _('Backup / Restore settings…') ])
+				]));
 		}
 		else
 			kids.push.apply(kids, this.slotPanel(p, dl));
@@ -224,6 +279,7 @@ return view.extend({
 
 	slotPanel: function(p, dl) {
 		const m = this.map || {}, s = (p.name === 'image1') ? 1 : 0, other = !p.running;
+		const sname = this.isPrx ? this.slotLabel(s) : p.name;
 		/* a RAM boot runs no slot: nothing to write from. A slot listed from the kernel's partitions (from_kernel: the boot
 		   loader's layout is not one this page knows, W1238) is shown for reading only: what starting or erasing it does is unknown */
 		const writes = this.expert && (m.running === 0 || m.running === 1) && !p.from_kernel;
@@ -232,8 +288,11 @@ return view.extend({
 		if (p.committed) tags.push(E('span', { 'class': 'gfm-tag' }, [ _('starts at boot') ]));
 		if (p.retired) tags.push(E('span', { 'class': 'gfm-tag gpa-s-err' }, [ _('retired') ]));
 		else if (p.valid !== 1) tags.push(E('span', { 'class': 'gfm-tag gpa-s-warn' }, [ _('not valid') ]));
-		const kids = [ E('h3', {}, [ _('Firmware %s').format(p.name), E('span', { 'class': 'gfm-tags' }, tags) ]),
-			P(_('%s at %s').format(mib(p.size), '0x' + Number(p.offset).toString(16).toUpperCase()), 'gfm-sub'),
+		const sub = this.isPrx
+			? _('%s reserved (%s + %s)').format(mib(p.size), p.mtd || '?', p.rootfs_dev || '?')
+			: _('%s at %s').format(mib(p.size), '0x' + Number(p.offset).toString(16).toUpperCase());
+		const kids = [ E('h3', {}, [ _('Firmware %s').format(sname), E('span', { 'class': 'gfm-tags' }, tags) ]),
+			P(sub, 'gfm-sub'),
 			this.insp.part(s) ];
 		if (p.from_kernel)
 			kids.push(P(_('Read from the kernel\'s partition table: the boot loader uses a layout this page does not know, so it offers no changes here.'), 'gfm-sub'));
@@ -243,24 +302,55 @@ return view.extend({
 			   reads valid until the job's first step; config_onu switch refuses then too) */
 			if (p.valid === 1 && !p.committed && !p.retired && !this.jobRunning)
 				acts.push(btn('cbi-button-action', 'refresh', _('Start this one from now on'), ui.createHandlerFn(this, 'startThis', p)));
-			const why = refusal(m, 'copy');
-			acts.push(btn('cbi-button-action', 'copy', _('Copy the running firmware here'), ui.createHandlerFn(this, 'copyHere', p), why));
-			kids.push(E('div', { 'class': 'gfm-row' }, acts));
-			if (why)
-				kids.push(P(why, 'gfm-sub'));
+			if (!this.isPrx) {
+				const why = refusal(m, 'copy');
+				acts.push(btn('cbi-button-action', 'copy', _('Copy the running firmware here'), ui.createHandlerFn(this, 'copyHere', p), why));
+				if (acts.length)
+					kids.push(E('div', { 'class': 'gfm-row' }, acts));
+				if (why)
+					kids.push(P(why, 'gfm-sub'));
+			}
+			else {
+				if (acts.length)
+					kids.push(E('div', { 'class': 'gfm-row' }, acts));
+				kids.push(P(_('Firmware updates on PRX126 are performed through System › Backup / Flash Firmware (sysupgrade).'), 'gfm-sub'));
+			}
 		}
 		kids.push(this.ft.check(s));
-		if (other && writes)
+		if (other && writes && !this.isPrx)
 			kids.push(gpon.details(_('Test this part of the flash (erases it)'), this.ft.freeSlot()));
 		kids.push(E('div', { 'class': 'gfm-row' }, [ dl ]), this.insp.compare());
 		return kids;
 	},
 
+	prxTables: function() {
+		const m = this.map || {}, mtds = m.mtds || [], vols = m.volumes || [], ub = m.ubi || {};
+		const hexOff = function(n) { return '0x' + Number(n || 0).toString(16).toUpperCase().padStart(7, '0'); };
+		const mtdTbl = E('table', { 'class': 'gfm-tbl' }, [
+			E('tr', {}, [ E('th', {}, [ _('Device') ]), E('th', {}, [ _('Name') ]), E('th', {}, [ _('Offset') ]), E('th', {}, [ _('Size') ]), E('th', {}, [ _('Bad blocks') ]) ])
+		].concat(mtds.map(function(x) {
+			return E('tr', {}, [ E('td', {}, [ E('code', {}, [ x.dev ]) ]), E('td', {}, [ x.name ]),
+				E('td', {}, [ E('code', {}, [ hexOff(x.offset) ]) ]), E('td', {}, [ mib(x.size) ]), E('td', {}, [ String(x.bad_blocks || 0) ]) ]);
+		})));
+		const volTbl = E('table', { 'class': 'gfm-tbl' }, [
+			E('tr', {}, [ E('th', {}, [ _('Volume') ]), E('th', {}, [ _('Name') ]), E('th', {}, [ _('Reserved') ]), E('th', {}, [ _('Data') ]), E('th', {}, [ _('LEBs') ]) ])
+		].concat(vols.map(function(v) {
+			return E('tr', {}, [ E('td', {}, [ E('code', {}, [ v.vol ]) ]), E('td', {}, [ v.name ]),
+				E('td', {}, [ mib(v.size) ]), E('td', {}, [ mib(v.data_bytes) ]), E('td', {}, [ String(v.reserved_ebs) ]) ]);
+		})));
+		const ubiInfo = ub.total_eraseblocks
+			? P(_('UBI ubi0 (mtd%d): %d LEBs (%d B each), %d free, max erase count %d, bad PEBs %d').format(
+				ub.mtd_num != null ? ub.mtd_num : 6, ub.total_eraseblocks, ub.leb_size || 0, ub.avail_eraseblocks || 0, ub.max_ec || 0, ub.bad_peb_count || 0), 'gfm-sub')
+			: '';
+		return E('div', {}, [ E('h4', {}, [ _('SPI-NAND MTD partitions') ]), mtdTbl, E('h4', {}, [ _('UBI volumes (system_sw)') ]), ubiInfo, volTbl ]);
+	},
+
 	/* ---------------------------------------------------------------- actions */
 	startThis: function(p) {
 		const self = this;
+		const sname = this.isPrx ? this.slotLabel(p.name === 'image1' ? 1 : 0) : p.name;
 		return new Promise(function(resolve) {
-			gpon.dialog({ title: _('Start %s from now on?').format(p.name), onClose: function() { resolve(); },
+			gpon.dialog({ title: _('Start %s from now on?').format(sname), onClose: function() { resolve(); },
 				body: P(_('The module starts this firmware at every boot from now on. The running firmware stays in its slot.')),
 				actions: [ { label: _('Cancel'), cancel: true }, { label: _('Start this one'), cls: 'cbi-button-action important', fn: function(d) {
 						d.close();
@@ -270,7 +360,7 @@ return view.extend({
 								return self.reload();
 							}
 							return self.reload().then(function() {
-								return gpon.rebootDialog(_('Restart now?'), _('The module starts %s at the next boot.').format(p.name), 'partition');
+								return gpon.rebootDialog(_('Restart now?'), _('The module starts %s at the next boot.').format(sname), 'partition');
 							});
 						}));
 					} } ] });
@@ -304,7 +394,7 @@ return view.extend({
 		const self = this;
 		return L.resolveDefault(callBackupPlan(), null).then(function(pl) {
 			const all = (name === 'all');
-			const base = (pl && pl.filename) ? pl.filename.replace(/\.tar$/, '') : 'falcon-sfp-flash';
+			const base = (pl && pl.filename) ? pl.filename.replace(/\.tar$/, '') : (self.isPrx ? 'prx126-sfp-flash' : 'falcon-sfp-flash');
 			const args = all ? [ 'flash_map', 'backup' ] : [ 'flash_map', 'backup', '--part', name ];
 			const wait = gpon.dialog({ title: _('Preparing the download'), body: E('p', { 'class': 'spinning' }, [ _('Reading the flash…') ]) });
 			return fs.exec_direct(OMNG, args, 'blob').then(function(blob) {
@@ -467,16 +557,17 @@ return view.extend({
 		this.expert = !!data[1];
 		this.map = (r && r.flash_map && r.flash_map.map) || null;
 		const m = this.map || {};
+		this.isPrx = (m.platform === 'prx300');
 		const running = (m.running === 0 || m.running === 1) ? m.running : null;
-		this.insp = pps.inspector();
-		this.ft = ppf.tools({ running: running, slotText: function(s) { return 'image' + s; },
+		this.insp = pps.inspector({ slotText: function(s) { return self.slotLabel(s); } });
+		this.ft = ppf.tools({ running: running, isPrx: this.isPrx, slotText: function(s) { return self.slotLabel(s); },
 			onAttention: function(a) { self.select(a === 'env' ? 'uboot_env' : a); } });
 		const other = (part(m, 'image1') && !part(m, 'image1').alias_of) ? ((running === 0) ? 'image1' : 'image0') : 'image0';
 		this.sel = (running == null) ? null : other;
 		/* the boot settings area is read at once (Expert mode, where its panel has the area), so onAttention above can select env
 		   when it needs attention (a damaged copy, a run or its result, the backup steps started) — W952: built only on a click,
 		   the area never asked before the user had already opened it */
-		if (this.expert && this.map)
+		if (this.expert && this.map && !this.isPrx)
 			this.ft.envArea();
 
 		if (!this.map)
@@ -486,28 +577,36 @@ return view.extend({
 		const mapBox = E('div', { 'class': 'gfm-map' });
 		this.panelBox = E('div', {});
 		this.jobBox = E('div', {});
-		this.layoutNode = E('div', {}, [ this.layoutBox() ]);
+		this.layoutNode = this.isPrx ? null : E('div', {}, [ this.layoutBox() ]);
 		this.paintPanel();
+		const descr = this.isPrx
+			? _('The module\'s 128 MiB SPI-NAND flash: U-Boot, redundant environment, factory calibration, dual-bank firmware (Bank A / Bank B) and UBIFS overlay. Select a part to inspect, check or back up.')
+			: _('The module\'s flash: the boot loader, its settings and the firmware images. Select a part to see what you can do with it.');
+		const tip = this.isPrx
+			? _('One archive with the critical SPI-NAND partitions (env A+B, calibration, U-Boot, GPHY firmware, plus SHA256SUMS and manifest.json). Select Bank A or Bank B below to download each firmware bank.')
+			: _('One file with every part of the flash. The boot settings come first: they hold this module\'s optical calibration and identity, which exist nowhere else.');
 		const page = E('div', { 'class': 'cbi-map gfm' }, [
 			E('h2', {}, [ _('Flash') ]),
-			E('div', { 'class': 'cbi-map-descr' }, [ _('The module\'s flash: the boot loader, its settings and the firmware images. Select a part to see what you can do with it.') ]),
+			E('div', { 'class': 'cbi-map-descr' }, [ descr ]),
 			gpon.notice('shield', [
 				E('div', { 'class': 'gfm-row' }, [
 					btn('cbi-button-action important', 'download', _('Download a full backup'), ui.createHandlerFn(this, 'download', 'all')),
-					gpon.tipBadge(_('One file with every part of the flash. The boot settings come first: they hold this module\'s optical calibration and identity, which exist nowhere else.'))
+					gpon.tipBadge(tip)
 				])
 			], { icon: 'shield' }),
 			this.jobBox,
 			mapBox,
 			this.panelBox,
-			this.expert ? gpon.details(_('Slot sizes'), this.layoutNode) : '',
+			this.isPrx ? gpon.details(_('SPI-NAND partitions and UBI volumes'), this.prxTables())
+				: (this.expert ? gpon.details(_('Slot sizes'), this.layoutNode) : ''),
 			gpon.details(_('Flash chip health'), this.ft.health())
 		]);
 		this.svg = gsvg.mount(mapBox, this.mapSpec());
 		/* a job still running when the page opens (another tab, a reload) */
-		L.resolveDefault(callJob(), null).then(function(j) {
-			if (j && j.state === 'running') { self.jobWhat = null; self.jobRunning = true; self.paintPanel(); self.watch(); }
-		});
+		if (!this.isPrx)
+			L.resolveDefault(callJob(), null).then(function(j) {
+				if (j && j.state === 'running') { self.jobWhat = null; self.jobRunning = true; self.paintPanel(); self.watch(); }
+			});
 		return page;
 	},
 

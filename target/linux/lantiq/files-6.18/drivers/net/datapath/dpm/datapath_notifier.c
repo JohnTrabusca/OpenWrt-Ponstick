@@ -11,6 +11,8 @@
 #include <linux/module.h>
 #include <linux/types.h> /* size_t */
 #include <linux/inetdevice.h>
+#include <linux/if_vlan.h>
+#include <net/switchdev.h>
 #include <net/datapath_api.h>
 #include <net/datapath_proc_api.h>
 #include "datapath.h"
@@ -88,228 +90,452 @@ static bool has_valid_lct_link_partner(struct pmac_port_info *port)
 	return port->lct_idx && is_valid_ether_addr(port->lct_link_partner_mac);
 }
 
+#if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
+static void dp_event_mac_cfg(struct inst_info *dp_info, struct dp_dev *dp_dev,
+			     struct pmac_port_info *port, dp_subif_t *subif,
+			     u8 *addr, bool add)
+{
+	if (add) {
+		if (dp_info->dp_mac_set)
+			dp_info->dp_mac_set(0, dp_dev->fid, dp_dev->inst, addr);
+		if (!subif->subif && has_valid_lct_link_partner(port) &&
+		    dp_info->dp_mac_set)
+			dp_info->dp_mac_set(dp_dev->bp, dp_dev->fid,
+					    dp_dev->inst,
+					    port->lct_link_partner_mac);
+	} else {
+		if (dp_info->dp_mac_reset)
+			dp_info->dp_mac_reset(0, dp_dev->fid, dp_dev->inst,
+					      addr);
+		if (!subif->subif && has_valid_lct_link_partner(port) &&
+		    dp_info->dp_mac_reset)
+			dp_info->dp_mac_reset(dp_dev->bp, dp_dev->fid,
+					      dp_dev->inst,
+					      port->lct_link_partner_mac);
+	}
+}
+
+static void dp_event_set_sif_fid(struct pmac_port_info *port, int inst,
+				 struct net_device *dev, u16 fid)
+{
+	struct inst_property *prop = &dp_port_prop[inst];
+	int i;
+
+	for (i = 0; i < prop->info.cap.max_num_subif_per_port; i++) {
+		struct dp_subif_info *sif = get_dp_port_subif(port, i);
+
+		if (sif->netif == dev) {
+			DP_DEBUG(DP_DBG_FLAG_NOTIFY, "vap:%d fid:%u\n", i, fid);
+			sif->fid = fid;
+		}
+	}
+}
+
+/* Caller must hold dp_lock */
+static void dp_event_cleanup_unused_br(struct net_device *br_dev)
+{
+	struct br_info *br_info;
+	bool free_br = false;
+
+	rcu_read_lock();
+	if (!dp_persist_bridge_lookup_rcu(br_dev)) {
+		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
+		if (br_info && list_empty(&br_info->bp_list))
+			free_br = true;
+	}
+	rcu_read_unlock();
+
+	if (free_br)
+		dp_notif_br_free(br_dev);
+}
+
+static void dp_event_changeupper_link(struct net_device *dev,
+				      struct net_device *br_dev,
+				      struct netlink_ext_ack *extack)
+{
+	struct persist_bridge_port pbp_init = { 0 }, *pbp;
+	struct persist_bridge pb_init = { 0 };
+	struct dp_subif_data data = { 0 };
+	dp_subif_t *subif = NULL;
+	dp_subif_t base_subif = { 0 };
+	dp_subif_t logic_subif;
+	struct net_device *base_dev = NULL;
+	struct module *owner = NULL;
+	struct pmac_port_info *port;
+	struct dp_subif_info *sif;
+	struct inst_info *dp_info;
+	struct br_info *br_info;
+	struct dp_dev *dp_dev;
+	u8 *addr = (u8 *)dev->dev_addr;
+	bool is_logic = false;
+	bool have_br = false;
+	int inst, vap, fid = 0, err;
+
+	subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
+	if (!subif)
+		return;
+
+	DP_LIB_LOCK(&dp_lock);
+	dp_dev = dp_dev_lookup(dev);
+	if (dp_dev) {
+		if (!(dp_dev->owner & DP_OPS_OWNER_DPM))
+			goto out_unlock;
+		if (dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0))
+			goto out_unlock;
+		inst = dp_dev->inst;
+		port = get_dp_port_info(inst, dp_dev->ep);
+		vap = GET_VAP(subif->subif, port->vap_offset, port->vap_mask);
+		sif = get_dp_port_subif(port, vap);
+		if ((sif->data_flag_ops & DP_SUBIF_NON_CPU_MAC) ||
+		    sif->swdev_en != 1)
+			goto out_unlock;
+		base_dev = dev;
+	} else if (is_vlan_dev(dev)) {
+		struct pmac_port_info *base_port;
+		struct dp_subif_info *base_sif;
+		struct dp_dev *base_dp_dev;
+		struct bp_pmapper *bp_info;
+		bool cpu_port_en;
+
+		base_dev = get_base_dev(dev, -1);
+		if (!base_dev || !dp_swdev_port_dev_check(base_dev))
+			goto out_unlock;
+		base_dp_dev = dp_dev_lookup(base_dev);
+		if (!base_dp_dev || !(base_dp_dev->owner & DP_OPS_OWNER_DPM))
+			goto out_unlock;
+		if (dp_get_netif_subifid(base_dev, NULL, NULL, NULL,
+					 &base_subif, 0))
+			goto out_unlock;
+
+		base_port = get_dp_port_info(base_subif.inst,
+					     base_subif.port_id);
+		vap = GET_VAP(base_subif.subif, base_port->vap_offset,
+			      base_port->vap_mask);
+		base_sif = get_dp_port_subif(base_port, vap);
+		if ((base_sif->data_flag_ops & DP_SUBIF_NON_CPU_MAC) ||
+		    base_sif->swdev_en != 1)
+			goto out_unlock;
+
+		bp_info = get_dp_bp_info(base_subif.inst, base_subif.bport);
+		owner = base_port->owner;
+		cpu_port_en = base_sif->cpu_port_en;
+		inst = base_subif.inst;
+
+		data.flag_ops |= DP_SUBIF_BR_DOMAIN;
+		data.domain_id = bp_info->domain_id;
+		data.domain_members = bp_info->domain_member;
+		if (!cpu_port_en)
+			data.flag_ops |= DP_SUBIF_BP_CPU_DISABLE;
+
+		DP_LIB_UNLOCK(&dp_lock);
+
+		logic_subif = base_subif;
+		logic_subif.subif = -1;
+		if (dp_register_subif_ext(inst, owner, dev, dev->name,
+					  &logic_subif, &data,
+					  DP_F_SUBIF_LOGICAL)) {
+			pr_err("%s: register subif-%s fail\n",
+			       __func__, dev->name);
+			goto out_free;
+		}
+		is_logic = true;
+
+		DP_LIB_LOCK(&dp_lock);
+		dp_dev = dp_dev_lookup(dev);
+		if (!dp_dev ||
+		    dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0)) {
+			DP_LIB_UNLOCK(&dp_lock);
+			goto err_dereg_logic;
+		}
+		inst = dp_dev->inst;
+		port = get_dp_port_info(inst, dp_dev->ep);
+		vap = GET_VAP(subif->subif, port->vap_offset, port->vap_mask);
+		sif = get_dp_port_subif(port, vap);
+	} else {
+		goto out_unlock;
+	}
+
+	dp_info = get_dp_prop_info(inst);
+	if (!is_logic)
+		dp_event_mac_cfg(dp_info, dp_dev, port, subif, addr, false);
+
+	pb_init.avm_flood_ratelimit = 0;
+	pbp_init.base_dev = base_dev;
+	pbp_init.is_logic_dev = is_logic;
+	pbp_init.offloaded = false;
+	pbp_init.flags = DP_PORT_LEARNING | DP_PORT_FLOOD |
+			 DP_PORT_MCAST_FLOOD | DP_PORT_BCAST_FLOOD;
+	pbp_init.flags |= port->bp_hairpin_cap ? DP_PORT_HAIRPIN : 0;
+
+	pbp = dp_persist_bridge_port_add_rcu(br_dev, &pb_init, dev, &pbp_init);
+	if (IS_ERR(pbp)) {
+		pr_err("Failed to initialize persistent bridge port for %s on %s: %ld\n",
+		       dev->name, br_dev->name, PTR_ERR(pbp));
+		DP_LIB_UNLOCK(&dp_lock);
+		goto err_dereg_logic;
+	}
+
+	rcu_read_lock();
+	br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
+	if (br_info) {
+		have_br = true;
+		fid = br_info->fid;
+	}
+	rcu_read_unlock();
+
+	if (!have_br) {
+		fid = dp_notif_br_alloc(br_dev);
+		if (fid <= 0) {
+			pr_err("FID alloc failed in %s\n", __func__);
+			dp_persist_bridge_port_del_rcu(br_dev, dev);
+			DP_LIB_UNLOCK(&dp_lock);
+			goto err_dereg_logic;
+		}
+	}
+
+	dp_dev->fid = fid;
+	if (!is_logic) {
+		dp_event_set_sif_fid(port, inst, dev, fid);
+		if (dev->flags & IFF_UP)
+			dp_event_mac_cfg(dp_info, dp_dev, port, subif,
+					 addr, true);
+	}
+
+	DP_LIB_UNLOCK(&dp_lock);
+
+	err = switchdev_bridge_port_offload(dev, base_dev, NULL, NULL, NULL,
+					    false, extack);
+
+	DP_LIB_LOCK(&dp_lock);
+	if (!err) {
+		rcu_read_lock();
+		pbp = dp_persist_bridge_port_lookup_rcu(br_dev, dev);
+		if (pbp)
+			pbp->offloaded = true;
+		rcu_read_unlock();
+		goto out_unlock;
+	}
+
+	/* Roll back DPM state if switchdev offload failed */
+	dp_dev = dp_dev_lookup(dev);
+	if (!is_logic && dp_dev) {
+		dp_event_mac_cfg(dp_info, dp_dev, port, subif, addr, false);
+		dp_dev->fid = 0;
+		dp_event_set_sif_fid(port, inst, dev, 0);
+		if (dev->flags & IFF_UP)
+			dp_event_mac_cfg(dp_info, dp_dev, port, subif,
+					 addr, true);
+	}
+	dp_persist_bridge_port_del_rcu(br_dev, dev);
+	dp_event_cleanup_unused_br(br_dev);
+	DP_LIB_UNLOCK(&dp_lock);
+
+err_dereg_logic:
+	if (is_logic && owner)
+		dp_register_subif(owner, dev, dev->name, &base_subif,
+				  DP_F_DEREGISTER | DP_F_SUBIF_LOGICAL);
+	goto out_free;
+
+out_unlock:
+	DP_LIB_UNLOCK(&dp_lock);
+out_free:
+	kfree(subif);
+}
+
+static void dp_event_changeupper_unlink(struct net_device *dev,
+					struct net_device *br_dev)
+{
+	struct persist_bridge_port *pbp;
+	struct net_device *base_dev = NULL;
+	struct module *owner = NULL;
+	dp_subif_t base_subif = { 0 };
+	dp_subif_t *subif = NULL;
+	struct dp_dev *dp_dev;
+	struct br_info *br_info;
+	bool was_offloaded, was_logic, in_br = false;
+	bool have_base_subif = false;
+
+	subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
+	if (!subif)
+		return;
+
+	DP_LIB_LOCK(&dp_lock);
+	rcu_read_lock();
+	pbp = dp_persist_bridge_port_lookup_rcu(br_dev, dev);
+	if (!pbp) {
+		rcu_read_unlock();
+		DP_LIB_UNLOCK(&dp_lock);
+		kfree(subif);
+		return;
+	}
+	was_offloaded = pbp->offloaded;
+	was_logic = pbp->is_logic_dev;
+	base_dev = pbp->base_dev;
+	rcu_read_unlock();
+
+	dp_dev = dp_dev_lookup(dev);
+	if (dp_dev) {
+		rcu_read_lock();
+		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
+		if (br_info && get_bp_from_list(br_info, dp_dev->bp))
+			in_br = true;
+		rcu_read_unlock();
+
+		if (in_br)
+			dp_del_br_if(dev, br_dev, dp_dev->inst, dp_dev->bp);
+
+		if (!was_logic) {
+			struct pmac_port_info *port =
+				get_dp_port_info(dp_dev->inst, dp_dev->ep);
+			struct inst_info *dp_info =
+				get_dp_prop_info(dp_dev->inst);
+			u8 *addr = (u8 *)dev->dev_addr;
+
+			if (!dp_get_netif_subifid(dev, NULL, NULL, NULL,
+						  subif, 0))
+				dp_event_mac_cfg(dp_info, dp_dev, port, subif,
+						 addr, false);
+			dp_dev->fid = 0;
+			dp_event_set_sif_fid(port, dp_dev->inst, dev, 0);
+			if (dev->flags & IFF_UP)
+				dp_event_mac_cfg(dp_info, dp_dev, port, subif,
+						 addr, true);
+		}
+	}
+
+	dp_persist_bridge_port_del_rcu(br_dev, dev);
+	dp_event_cleanup_unused_br(br_dev);
+
+	if (was_logic && base_dev &&
+	    !dp_get_netif_subifid(base_dev, NULL, NULL, NULL, &base_subif, 0)) {
+		owner = get_dp_port_info(base_subif.inst,
+					 base_subif.port_id)->owner;
+		have_base_subif = true;
+	}
+	DP_LIB_UNLOCK(&dp_lock);
+
+	if (was_offloaded)
+		switchdev_bridge_port_unoffload(dev, NULL, NULL, NULL);
+
+	if (was_logic && have_base_subif && owner)
+		dp_register_subif(owner, dev, dev->name, &base_subif,
+				  DP_F_DEREGISTER | DP_F_SUBIF_LOGICAL);
+
+	kfree(subif);
+}
+#endif
+
 int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 {
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
+	struct netdev_notifier_changeupper_info *cu;
+	struct netlink_ext_ack *extack;
 	struct net_device *dev;
 	u8 *addr;
-	int i;
-	struct net_device *br_dev;
 	struct dp_dev *dp_dev;
-	struct br_info *br_info;
-	int fid, inst, vap = 0;
+	int inst, vap = 0;
 	struct pmac_port_info *port;
 	dp_subif_t *subif = NULL;
-	struct inst_property *prop;
 	struct dp_subif_info *sif;
 	struct inst_info *dp_info;
-	struct persist_bridge pb_init = { 0 };
-	struct persist_bridge_port pbp_init = { 0 }, *pbp;
-	int ret;
 
 	if (dp_late_init() <= 0)
-		return 0;
+		return NOTIFY_DONE;
 	dev = netdev_notifier_info_to_dev(ptr);
 	if (!dev)
-		return 0;
+		return NOTIFY_DONE;
+
+	if (event == NETDEV_UNREGISTER && netif_is_bridge_master(dev)) {
+		DP_LIB_LOCK(&dp_lock);
+		dp_notif_br_free(dev);
+		DP_LIB_UNLOCK(&dp_lock);
+		return NOTIFY_DONE;
+	}
+
 	addr = (u8 *)dev->dev_addr;
-	if (!addr || dev->addr_len != ETH_ALEN) /*only support ethernet */
-		return 0;
+	if (!addr || dev->addr_len != ETH_ALEN) /* only support ethernet */
+		return NOTIFY_DONE;
 	if (is_zero_ether_addr(addr)) {
 		DP_DEBUG(DP_DBG_FLAG_NOTIFY,
 			 "Skip zero mac address for %s\n", dev->name);
-		return 0;
-	}
-	DP_LIB_LOCK(&dp_lock);
-	switch (event) {
-	case NETDEV_PRECHANGEUPPER:
-		br_dev = netdev_master_upper_dev_get(dev);
-		if (!br_dev)
-			break;
-		dp_persist_bridge_port_del_rcu(br_dev, dev);
-		break;
+		return NOTIFY_DONE;
 	}
 
+	if (event == NETDEV_CHANGEUPPER) {
+		cu = ptr;
+		if (!cu || !cu->upper_dev ||
+		    !netif_is_bridge_master(cu->upper_dev))
+			return NOTIFY_DONE;
+		if (cu->linking) {
+			extack = netdev_notifier_info_to_extack(ptr);
+			dp_event_changeupper_link(dev, cu->upper_dev, extack);
+		} else {
+			dp_event_changeupper_unlink(dev, cu->upper_dev);
+		}
+		return NOTIFY_DONE;
+	}
+
+	DP_LIB_LOCK(&dp_lock);
 	dp_dev = dp_dev_lookup(dev);
 	if (!dp_dev) {
 		DP_DEBUG(DP_DBG_FLAG_NOTIFY,
 			 "datapath dev(%s) not exists!!,No mac config\n",
-			 dev ? dev->name : "NULL");
-		if ((netif_is_bridge_master(dev)) &&
-		    (event == NETDEV_UNREGISTER)) {
-			dp_notif_br_free(dev);
-		}
-
-		DP_LIB_UNLOCK(&dp_lock);
-		return 0;
+			 dev->name);
+		goto out_unlock;
 	}
 
-	if (!(dp_dev->owner & DP_OPS_OWNER_DPM)) {
-		DP_LIB_UNLOCK(&dp_lock);
-		return 0;
-	}
+	if (!(dp_dev->owner & DP_OPS_OWNER_DPM))
+		goto out_unlock;
+
 	subif = kzalloc(sizeof(*subif), GFP_ATOMIC);
-	if (!subif) {
-		DP_LIB_UNLOCK(&dp_lock);
-		return 0;
-	}
+	if (!subif)
+		goto out_unlock;
+
 	inst = dp_dev->inst;
 	port = get_dp_port_info(inst, dp_dev->ep);
 	if (dp_get_netif_subifid(dev, NULL, NULL, NULL, subif, 0)) {
 		DP_DEBUG(DP_DBG_FLAG_DBG,
 			 "get subifid fail(%s), No Mac config\n",
-			 dev ? dev->name : "NULL");
-		DP_LIB_UNLOCK(&dp_lock);
-		kfree(subif);
-		return DP_FAILURE;
+			 dev->name);
+		goto out_unlock;
 	}
 	vap = GET_VAP(subif->subif, port->vap_offset,
 		      port->vap_mask);
-	prop = &dp_port_prop[inst];
 	sif = get_dp_port_subif(port, vap);
 	if (sif->data_flag_ops & DP_SUBIF_NON_CPU_MAC) {
 		DP_DEBUG(DP_DBG_FLAG_DBG,
 			 "dev(%s) %s for %s\n",
-			 dev ? dev->name : "NULL",
+			 dev->name,
 			 "Skip Manual CPU MAC address setting",
 			 "DP_SUBIF_NON_CPU_MAC");
-		DP_LIB_UNLOCK(&dp_lock);
-		kfree(subif);
-		return DP_FAILURE;
+		goto out_unlock;
 	}
 	dp_info = get_dp_prop_info(inst);
 
 	switch (event) {
 	case NETDEV_GOING_DOWN:
+		if (sif->netif != dev)
+			break;
 		DP_DEBUG(DP_DBG_FLAG_NOTIFY,
 			 "%s%d %s%d %s%s %s%02x%02x%02x%02x%02x%02x\n",
 			 "Rem MAC with BP:",
 			 sif->bp, "FID:", dp_dev->fid,
-			 "dev:", dev ? dev->name : "NULL",
+			 "dev:", dev->name,
 			 "MAC:", addr[0], addr[1], addr[2],
 			 addr[3], addr[4], addr[5]);
-		for (i = 0; i < prop->info.cap.max_num_subif_per_port; i++) {
-			if (get_dp_port_subif(port, i)->netif == dev) {
-				vap = i;
-				sif = get_dp_port_subif(port, vap);
-				DP_DEBUG(DP_DBG_FLAG_NOTIFY, "vap:%d\n", vap);
-				sif->fid = 0;
-			}
-		}
-		dp_info->dp_mac_reset(0, dp_dev->fid, dp_dev->inst, addr);
-		if (!subif->subif && has_valid_lct_link_partner(port))
-			dp_info->dp_mac_reset(dp_dev->bp, dp_dev->fid, dp_dev->inst,
-					      port->lct_link_partner_mac);
-		/* de-register vlan device from DP if vlan interface removed
-		 * when in linux bridge
-		 */
-		br_dev = netdev_master_upper_dev_get(dev);
-		if (br_dev)
-			dp_del_br_if(dev, br_dev, dp_dev->inst, dp_dev->bp);
-		break;
-	case NETDEV_CHANGEUPPER:
-		dp_info->dp_mac_reset(0, dp_dev->fid, dp_dev->inst, addr);
-		if (!subif->subif && has_valid_lct_link_partner(port))
-			dp_info->dp_mac_reset(dp_dev->bp, dp_dev->fid, dp_dev->inst,
-					      port->lct_link_partner_mac);
-		DP_DEBUG(DP_DBG_FLAG_NOTIFY,
-			 "%s%d %s%d %s%s %s%02x%02x%02x%02x%02x%02x\n",
-			 "Rem MAC with BP:",
-			 sif->bp, "FID:", dp_dev->fid,
-			 "dev:", dev ? dev->name : "NULL",
-			 "MAC:", addr[0], addr[1], addr[2],
-			 addr[3], addr[4], addr[5]);
-		if (!netif_is_bridge_port(dev)) {
-			DP_DEBUG(DP_DBG_FLAG_NOTIFY,
-				 "chg upper:dev not a Bport\n");
-		}
-		br_dev = netdev_master_upper_dev_get(dev);
-		if (!br_dev) {
-			DP_DEBUG(DP_DBG_FLAG_NOTIFY,
-				 "chg upper:without br name\n");
-			/* Set FID to Zero when br not attached to
-			 * bport
-			 */
-			dp_dev->fid = 0;
-			sif->fid = dp_dev->fid;
-			goto dev_status;
-		}
-		pb_init.avm_flood_ratelimit = 0;
-		pbp_init.flags = DP_PORT_LEARNING | DP_PORT_FLOOD | DP_PORT_MCAST_FLOOD | DP_PORT_BCAST_FLOOD;
-		pbp_init.flags |= port->bp_hairpin_cap ? DP_PORT_HAIRPIN : 0;
-		pbp = dp_persist_bridge_port_add_rcu(br_dev, &pb_init, dev, &pbp_init);
-		if (IS_ERR(pbp)) {
-			pr_err("Failed to initialize the persistent bridge port state for %s on %s: %ld.\n",
-			       dev->name, br_dev->name, PTR_ERR(pbp));
-			return ret;
-		}
-		/* Get respective FID when bport attached to bridge
-		 */
-		DP_DEBUG(DP_DBG_FLAG_NOTIFY, "Bridge name:%s\n",
-			 br_dev ? br_dev->name : "NULL");
-		br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
-		if (sif->swdev_en == 1) {
-			if (br_info) {
-				dp_dev->fid = br_info->fid;
-			} else {
-				fid = dp_notif_br_alloc(br_dev);
-				if (fid > 0) {
-					dp_dev->fid = fid;
-				} else {
-					kfree(subif);
-					pr_err("FID alloc failed in %s\r\n",
-					       __func__);
-					DP_LIB_UNLOCK(&dp_lock);
-					return 0;
-				}
-			}
-		} else {
-			dp_dev->fid = 0;
-		}
-		for (i = 0; i < prop->info.cap.max_num_subif_per_port; i++) {
-			if (get_dp_port_subif(port, i)->netif == dev) {
-				vap = i;
-				sif = get_dp_port_subif(port, vap);
-				DP_DEBUG(DP_DBG_FLAG_NOTIFY, "vap:%d\n", vap);
-				sif->fid = dp_dev->fid;
-			}
-		}
-	dev_status:
-		if (dev->flags & IFF_UP) {
-			DP_DEBUG(DP_DBG_FLAG_NOTIFY,
-				 "%s%s%d%s%d %s%s %s%02x%02x%02x%02x%02x%02x\n",
-				 "link UP,",
-				 "ADD MAC with BP:",
-				 sif->bp, " FID:", dp_dev->fid,
-				 "dev:", dev ? dev->name : "NULL",
-				 "MAC:", addr[0], addr[1], addr[2],
-				 addr[3], addr[4], addr[5]);
-			/* Note: For Linux network device's mac address,
-			 *       its bridge port should be CPU port, not its
-			 *       mapped bridge port in GSWIP
-			 */
-			dp_info->dp_mac_set(0, dp_dev->fid, dp_dev->inst, addr);
-			if (!subif->subif && has_valid_lct_link_partner(port))
-				dp_info->dp_mac_set(dp_dev->bp, dp_dev->fid, dp_dev->inst,
-						    port->lct_link_partner_mac);
-		} else {
-			DP_DEBUG(DP_DBG_FLAG_NOTIFY, "DEV:%s %s %s\n",
-				 dev ? dev->name : "NULL",
-				 "link down", "No MAC configuration");
-		}
+		dp_event_mac_cfg(dp_info, dp_dev, port, subif, addr, false);
 		break;
 	case NETDEV_UP:
+		if (sif->netif != dev)
+			break;
 		DP_DEBUG(DP_DBG_FLAG_NOTIFY,
 			 "%s%d %s%d %s%s %s%02x%02x%02x%02x%02x%02x\n",
 			 "ADD MAC with BP:",
 			 sif->bp, "FID:", dp_dev->fid,
-			 "dev:", dev ? dev->name : "NULL",
+			 "dev:", dev->name,
 			 "MAC:", addr[0], addr[1], addr[2],
 			 addr[3], addr[4], addr[5]);
-		dp_info->dp_mac_set(0, dp_dev->fid, dp_dev->inst, addr);
-		if (!subif->subif && has_valid_lct_link_partner(port))
-			dp_info->dp_mac_set(dp_dev->bp, dp_dev->fid, dp_dev->inst,
-					    port->lct_link_partner_mac);
+		dp_event_mac_cfg(dp_info, dp_dev, port, subif, addr, true);
 		break;
 	case NETDEV_UNREGISTER:
 		DP_DEBUG(DP_DBG_FLAG_NOTIFY,
@@ -328,10 +554,12 @@ int dp_event(struct notifier_block *this, unsigned long event, void *ptr)
 	default:
 		break;
 	}
+
+out_unlock:
 	kfree(subif);
 	DP_LIB_UNLOCK(&dp_lock);
 #endif
-	return 0;
+	return NOTIFY_DONE;
 }
 
 BLOCKING_NOTIFIER_HEAD(dp_evt_notif_list);

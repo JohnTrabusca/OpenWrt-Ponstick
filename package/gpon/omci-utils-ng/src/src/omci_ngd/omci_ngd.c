@@ -142,6 +142,10 @@ static struct { struct ngd_state st; u32 tr[3]; bool valid; struct ngd_ub_view u
 /* driver events (step 2d) */
 static struct ngd_ev evm;                 /* the decoded model (rings, counters) */
 static int dev_fd[2] = { -1, -1 };        /* our own /dev/onu0, /dev/optic0 handles */
+#ifndef NGD_SANDBOX
+static u32 prx_ploam_cur;
+static bool prx_ploam_known;
+#endif
 static bool dev_logged[2];                /* the one "not subscribed" line was written */
 static u64 sub_next_ms;                   /* next subscription attempt while a device is not subscribed */
 static u64 optic_next_ms;                 /* the optic fd is not polled before this */
@@ -261,9 +265,11 @@ static void mod_start(int i)
 static void mods_start(void)
 {
 #ifdef NGD_MODULES
-	if (prx300_is_active())
-		return; /* PRX300 runs SFP I2C in kernel ACA FW and PMD calibration in hardware */
 	ngd_mod_process_init();
+	if (prx300_is_active()) {
+		mod_start(MOD_SFP); /* PRX300 runs SFP EEPROM monitor; PMD calibration is in hardware */
+		return;
+	}
 	for (int i = 0; i < MOD__N; i++) mod_start(i);
 #endif
 }
@@ -511,7 +517,15 @@ static void subscribe(u64 now)
 		evm.dirty = true;
 		if (d == NGD_DEV_ONU) {
 			u32 ps[3];
-			if (ngd_drv_ploam_state(fd, ps) == 0) ngd_ev_seed_state(&evm, now, ps[0], ps[1], ps[2]);
+			if (ngd_drv_ploam_state(fd, ps) == 0) {
+				ngd_ev_seed_state(&evm, now, ps[0], ps[1], ps[2]);
+#ifndef NGD_SANDBOX
+				if (prx300_is_active()) {
+					prx_ploam_cur = ps[0];
+					prx_ploam_known = true;
+				}
+#endif
+			}
 		} else {
 			optic_next_ms = 0;
 			optic_seed(fd, now);
@@ -832,6 +846,36 @@ static void drain_dev(int d, u64 now)
 	if (d == NGD_DEV_OPTIC) optic_next_ms = now + NGD_EV_OPTIC_MIN_MS;
 	else if (guard)                               /* W1144: after the reads — the guardian's evidence that we READ */
 		__atomic_store_n(&guard->drained, __atomic_load_n(&guard->drained, __ATOMIC_RELAXED) + 1u, __ATOMIC_RELEASE);
+}
+
+static void prx300_ev_poll(u64 now)
+{
+#ifndef NGD_SANDBOX
+	u32 pst = 0;
+	if (!prx300_is_active() || !evm.onu.subscribed)
+		return;
+	if (prx300_ploam_state_get(&pst, NULL, NULL) != 0)
+		return;
+	if (!prx_ploam_known) {
+		ngd_ev_seed_state(&evm, now, pst, 0u, 0u);
+		prx_ploam_cur = pst;
+		prx_ploam_known = true;
+		return;
+	}
+	if (pst != prx_ploam_cur) {
+		u8 el[20];
+		set_be32(el, NGD_ONU_EV_STATE);
+		set_be32(el + 4, 12u);
+		set_be32(el + 8, pst);
+		set_be32(el + 12, prx_ploam_cur);
+		set_be32(el + 16, 0u);
+		prx_ploam_cur = pst;
+		ngd_ev_onu(&evm, now, el, sizeof el, false);
+		ngd_drop_scan(&drop, &evm, now, drop_wall_off());
+	}
+#else
+	(void)now;
+#endif
 }
 
 /* The live sampler's yield (TASKS #498, ngd_live_set_yield): between two 8 KiB chunks of a live file, the heartbeat and a
@@ -1393,9 +1437,14 @@ static int run(void)
 		now = mono_ms();
 		if (force || now >= next_check) {
 			cfg_refresh(force);
+#ifdef NGD_MODULES
+			if (force && prx300_is_active())
+				(void)ngd_mod_signal(&mods[MOD_SFP], SIGHUP);
+#endif
 			ngd_ub_retry_obj();                       /* W895: the object, when this connection could not add it */
 			next_check = now + NGD_CHECK_MS;
 			if (st_lazy) st_dirty = true;
+			prx300_ev_poll(now);
 			ngd_ev_tick(&evm, now);
 #ifdef NGD_SANDBOX
 			{	/* TEST BUILD ONLY: ./looks counts the 2-s looks (integ.py looks_after; the stats page's clock word,

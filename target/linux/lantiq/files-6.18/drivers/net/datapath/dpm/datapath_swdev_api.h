@@ -12,6 +12,7 @@
 #define DATAPATH_SWIHDEV_API_H
 
 int dp_switchdev_init(void);
+void dp_switchdev_exit(void);
 int dp_register_switchdev_ops(struct net_device *dev, int reset);
 int dp_del_br_if(struct net_device *dev, struct net_device *br_dev,
 		 int inst, int bport);

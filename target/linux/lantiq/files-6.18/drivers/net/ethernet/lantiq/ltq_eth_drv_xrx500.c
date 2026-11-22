@@ -1169,7 +1169,8 @@ static int ltq_eth_init(struct net_device *dev)
 	if (priv->lct_en == 1) {
 		if (priv->lct_link_partner_mac)
 			memcpy(data.lct_link_partner_mac, priv->lct_link_partner_mac, ETH_ALEN);
-		data.flag_ops |= DP_F_DATA_LCT_SUBIF;
+		data.flag_ops |= DP_F_DATA_LCT_SUBIF | DP_SUBIF_SWDEV;
+		data.swdev_en_flag = 0;
 	}
 
 	ret = dp_register_subif_ext(0, priv->owner,

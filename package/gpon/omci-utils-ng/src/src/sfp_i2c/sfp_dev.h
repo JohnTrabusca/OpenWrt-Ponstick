@@ -29,6 +29,9 @@
 #define SFP_NR_WP_RANGE_CLEAR 0x80045305u
 #define SFP_NR_WP_MASK_SET 0x82845309u
 #define SFP_NR_WP_MASK_GET 0xc284530au
+#define SFP_NR_PRX_WR_GET 0xc1045306u
+#define SFP_NR_PRX_WP_MASK_SET 0x81045309u
+#define SFP_NR_PRX_WP_MASK_GET 0xc104530au
 
 int dev_sfp_fd(int minor);                                   /* lazy open, cached; < 0 on failure */
 int dev_set(int minor, const u8 *data, u32 len, u32 start);

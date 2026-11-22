@@ -125,6 +125,7 @@ struct sid_in {
 /* ---- the verdicts ---- */
 struct sid_mtdpart { u32 size_k; bool rest; };
 struct sid_out {
+	bool is_prx300;
 	/* board */
 	const char *board_verdict;         /* certain | likely | unknown | conflicting */
 	int board_row;                     /* the row the verdict names, -1 none */

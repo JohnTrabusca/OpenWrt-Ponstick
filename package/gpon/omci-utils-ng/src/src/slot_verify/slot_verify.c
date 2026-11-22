@@ -28,6 +28,8 @@
 #include "uenv/uenv.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -48,20 +50,79 @@ static struct ft_facts F;
 static struct sv_run R;
 static struct si S;
 static u8 cmp_a[65536], cmp_b[65536];
+static char g_rdev[48];
+static bool g_is_ubi;
 
 struct dev {
-	int fd;
+	int kfd, rfd;
+	u64 rbase, rsize;
 };
+
+static u64 dev_file_size(int fd, const char *path)
+{
+	if (fd < 0) return 0;
+	s64 sz = lseek(fd, 0, SEEK_END);
+	if (sz > 0) return (u64)sz;
+	if (path && strncmp(path, "/dev/ubi", 8) == 0) {
+		const char *bn = strrchr(path, '/');
+		bn = bn ? bn + 1 : path;
+		char sp[96], buf[64];
+		snprintf(sp, sizeof sp, "%s/sys/class/ubi/%s/data_bytes", SV_ROOT, bn);
+		long n = io_read_file(sp, buf, sizeof buf - 1);
+		if (n > 0) {
+			buf[n] = 0;
+			return (u64)strtoull(buf, NULL, 10);
+		}
+	}
+	return 0;
+}
 
 static long dev_pread(void *ctx, void *buf, u32 n, u64 off)
 {
 	struct dev *d = ctx;
+	int fd = d->kfd;
+	u64 foff = off;
+	u32 chunk = n;
+	if (d->rfd >= 0 && off >= d->rbase) {
+		fd = d->rfd;
+		foff = off - d->rbase;
+	} else if (d->rfd >= 0 && (u64)n > d->rbase - off) {
+		chunk = (u32)(d->rbase - off);
+	}
 	for (;;) {
-		long r = pread(d->fd, buf, n, (s64)off);
+		long r = pread(fd, buf, chunk, (s64)foff);
 		if (r < 0) r = -errno;
 		if (r == -EINTR) continue;
 		return r;
 	}
+}
+
+static int prx_ubi_find_vol(const char *vol_name, char *dev_out, size_t dev_cap, u64 *bytes_out)
+{
+	DIR *dir = opendir(SV_ROOT "/sys/class/ubi");
+	if (!dir) return -1;
+	struct dirent *de;
+	int rc = -1;
+	while ((de = readdir(dir)) != NULL) {
+		if (strncmp(de->d_name, "ubi0_", 5) != 0) continue;
+		char sp[320], nbuf[64], sbuf[64];
+		snprintf(sp, sizeof sp, SV_ROOT "/sys/class/ubi/%s/name", de->d_name);
+		long n = io_read_file(sp, nbuf, sizeof nbuf - 1);
+		if (n <= 0) continue;
+		while (n > 0 && (nbuf[n - 1] == '\n' || nbuf[n - 1] == '\r')) n--;
+		nbuf[n] = 0;
+		if (!str_eq(nbuf, vol_name)) continue;
+		snprintf(sp, sizeof sp, SV_ROOT "/sys/class/ubi/%s/data_bytes", de->d_name);
+		long sn = io_read_file(sp, sbuf, sizeof sbuf - 1);
+		if (sn <= 0) break;
+		sbuf[sn] = 0;
+		*bytes_out = (u64)strtoull(sbuf, NULL, 10);
+		snprintf(dev_out, dev_cap, "/dev/%s", de->d_name);
+		rc = 0;
+		break;
+	}
+	closedir(dir);
+	return rc;
 }
 
 static int usage_fd(int fd);
@@ -102,9 +163,18 @@ static void gather(void)
 	if (!omng_uenv_open(&x, SV_ENV_CFG, SV_ENV_LOCK, fl, false, 10000, "slot_verify")) {
 		const char *c = uenv_getvar(&x.e, "committed_image");
 		F.committed = str_eq(c, "0") ? 0 : str_eq(c, "1") ? 1 : -1;
+		if (F.committed < 0) {
+			const char *cb = uenv_getvar(&x.e, "commit_bank");
+			if (!cb || !cb[0]) cb = uenv_getvar(&x.e, "active_bank");
+			F.committed = str_eq(cb, "A") ? 0 : str_eq(cb, "B") ? 1 : -1;
+		}
 		for (int s = 0; s < 2; s++) {
 			const char *v = uenv_getvar(&x.e, s ? "image1_is_valid" : "image0_is_valid");
 			F.valid[s] = str_eq(v, "0") ? 0 : str_eq(v, "1") ? 1 : -1;
+			if (F.valid[s] < 0) {
+				const char *iv = uenv_getvar(&x.e, s ? "img_validB" : "img_validA");
+				F.valid[s] = str_eq(iv, "true") ? 1 : str_eq(iv, "false") ? 0 : -1;
+			}
 		}
 		const char *b = uenv_getvar(&x.e, "flash_bad");
 		if (b && b[0]) {
@@ -149,6 +219,48 @@ static int resolve(const char *want)
 		R.retired = F.flash_bad_present && ft_bad_names(F.flash_bad, slot);
 		snprintf(R.dev, sizeof R.dev, "/dev/mtd%u", m->idx);
 		return 0;
+	}
+	/* PRX126 SPI-NAND UBI dual-bank fallback */
+	if (F.cmdline_read && (strstr(cmd_buf, "rootfsname=rootfsA") || strstr(cmd_buf, "rootfsname=rootfsB"))) {
+		s32 booted = strstr(cmd_buf, "rootfsname=rootfsB") ? 1 : 0;
+		s32 uslot = -1;
+		if (str_eq(want, "running")) uslot = booted;
+		else if (str_eq(want, "free")) uslot = 1 - booted;
+		else if (str_eq(want, "0")) uslot = 0;
+		else if (str_eq(want, "1")) uslot = 1;
+		if (uslot < 0) return -1;
+		char kvol[16], rvol[16], kdev[48], kpath[64];
+		u64 ksize = 0, rsize = 0;
+		snprintf(kvol, sizeof kvol, "kernel%c", uslot ? 'B' : 'A');
+		snprintf(rvol, sizeof rvol, "rootfs%c", uslot ? 'B' : 'A');
+		if (prx_ubi_find_vol(kvol, kdev, sizeof kdev, &ksize) == 0 &&
+		    prx_ubi_find_vol(rvol, g_rdev, sizeof g_rdev, &rsize) == 0) {
+			u64 rbase = ksize;
+			snprintf(kpath, sizeof kpath, SV_ROOT "%s", kdev);
+			int kfd = open(kpath, O_RDONLY | O_CLOEXEC | O_LARGEFILE);
+			if (kfd >= 0) {
+				u8 h[64];
+				long got = io_pread_full(kfd, h, sizeof h, 0);
+				if (got == (long)sizeof h && ksize >= 64u && h[0] == 0x27 && h[1] == 0x05 && h[2] == 0x19 && h[3] == 0x56) {
+					u32 usz = ((u32)h[12] << 24) | ((u32)h[13] << 16) | ((u32)h[14] << 8) | h[15];
+					if (64u + (u64)usz <= ksize) rbase = 64u + (u64)usz;
+				}
+				close(kfd);
+			}
+			R.slot = uslot;
+			R.mtd = -1;
+			R.slot_off = 0;
+			R.slot_size = rbase + rsize;
+			R.booted = booted == uslot;
+			R.committed_known = F.committed == 0 || F.committed == 1;
+			R.committed = F.committed == uslot;
+			R.valid_known = F.valid[uslot] == 0 || F.valid[uslot] == 1;
+			R.valid = F.valid[uslot] == 1;
+			R.retired = false;
+			strlcpy(R.dev, kdev, sizeof R.dev);
+			g_is_ubi = true;
+			return 0;
+		}
 	}
 	return -1;
 }
@@ -297,17 +409,33 @@ int main(int argc, char **argv, char **envp)
 			      m + SI_IN_CAP + SI_OUT_CAP + SI_XZ_CAP + SI_META_CAP,
 			      (char *)m + SI_IN_CAP + SI_OUT_CAP + SI_XZ_CAP + SI_META_CAP + SI_ARENA_CAP,
 			      cache == MAP_FAILED ? NULL : cache, cache == MAP_FAILED ? 0 : SV_CACHE_CAP };
-	char path[48];
+	char path[48], rpath[64];
 	snprintf(path, sizeof path, SV_ROOT "%s", R.dev);
-	struct dev d = { open(path, O_RDONLY | O_CLOEXEC | O_LARGEFILE) };
+	struct dev d = { open(path, O_RDONLY | O_CLOEXEC | O_LARGEFILE), -1, 0, 0 };
+	if (g_is_ubi) {
+		snprintf(rpath, sizeof rpath, SV_ROOT "%s", g_rdev);
+		d.rfd = open(rpath, O_RDONLY | O_CLOEXEC | O_LARGEFILE);
+	}
 	u64 deadline = t0 + timeout_ms;
 	struct si_io io = { dev_pread, &d, 0, mono_ms, deadline };
-	if (d.fd >= 0) {
-		s64 sz = lseek(d.fd, 0, SEEK_END);
-		io.size = sz > 0 ? (u64)sz : 0;
+	if (d.kfd >= 0 && (!g_is_ubi || d.rfd >= 0)) {
+		u64 ksize = dev_file_size(d.kfd, R.dev);
+		if (g_is_ubi) {
+			u8 h[64];
+			d.rsize = dev_file_size(d.rfd, g_rdev);
+			d.rbase = ksize;
+			if (io_pread_full(d.kfd, h, sizeof h, 0) == (long)sizeof h && ksize >= 64u &&
+			    h[0] == 0x27 && h[1] == 0x05 && h[2] == 0x19 && h[3] == 0x56) {
+				u32 usz = ((u32)h[12] << 24) | ((u32)h[13] << 16) | ((u32)h[14] << 8) | h[15];
+				if (64u + (u64)usz <= ksize) d.rbase = 64u + (u64)usz;
+			}
+			io.size = d.rbase + d.rsize;
+		} else {
+			io.size = ksize;
+		}
 	}
 	si_init(&S, &io, &mem);
-	if (d.fd < 0) {
+	if (d.kfd < 0 || (g_is_ubi && d.rfd < 0)) {
 		si_error(&S, "open_failed");
 	} else if (io.size != R.slot_size) {
 		si_error(&S, "device_size");
@@ -322,7 +450,7 @@ int main(int argc, char **argv, char **envp)
 			sv_walk_tree(&S, ops, fs, &R.w);
 			R.walked = true;
 		}
-		if (S.rootfs_type && S.rootfs_sized) {
+		if (!g_is_ubi && S.rootfs_type && S.rootfs_sized) {
 			u8 h[8];
 			R.overlay_off = R.slot_off + ((S.rootfs_off + S.rootfs_bytes + 0xffffu) & ~(u64)0xffffu);
 			if (R.overlay_off < R.slot_off + R.slot_size && dev_pread(&d, h, 8, R.overlay_off - R.slot_off) == 8) {
@@ -335,10 +463,11 @@ int main(int argc, char **argv, char **envp)
 				R.overlay_off = 0;
 			}
 		}
-		if (ecc && R.ecc.supported) ecc_scan(deadline);
+		if (!g_is_ubi && ecc && R.ecc.supported) ecc_scan(deadline);
 		if (R.cmp_file) compare(&d);
 	}
-	if (d.fd >= 0) close(d.fd);
+	if (d.kfd >= 0) close(d.kfd);
+	if (d.rfd >= 0) close(d.rfd);
 	R.cost_ms = (u32)(mono_ms() - t0);
 
 	strbuf sb;

@@ -49,6 +49,10 @@
 			reusable;
 			linux,cma-default;
 		};
+
+		bootcore@3e000000 {
+			reg = <0x3e000000 0x2000000>;
+		};
 	};
 
 	/*

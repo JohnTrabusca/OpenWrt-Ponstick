@@ -136,7 +136,7 @@ static int proc_brvlan_dump(struct seq_file *s, int pos)
 	struct vlan_entry *vlan;
 	struct hlist_head *head;
 	struct pce_entry *pce;
-	dp_subif_t *subif;
+	dp_subif_t *subif = NULL;
 	int i, vap;
 	bool entry;
 
@@ -187,6 +187,7 @@ static int proc_brvlan_dump(struct seq_file *s, int pos)
 					 subif, 0)) {
 			seq_printf(s, "%s: dp_get_netif_subifid failed\n",
 				   __func__);
+			kfree(subif);
 			return DP_FAILURE;
 		}
 		port_info = get_dp_port_info(subif->inst, subif->port_id);

@@ -2780,9 +2780,16 @@ static int subif_platform_set_unexplicit(int inst, int port_id,
 	if (flags & DP_F_DEREGISTER) {
 		dp_gsw_free_bp(inst, logic_dev->bp);
 	} else {
+		struct pmac_port_info *port_info =
+			get_dp_port_info(inst, port_id);
+		int vap = GET_VAP(logic_dev->ctp, port_info->vap_offset,
+				  port_info->vap_mask);
+
 		logic_dev->bp =
-			dp_gsw_alloc_bp(inst, port_id, logic_dev->ctp,
+			dp_gsw_alloc_bp(inst, port_id, vap,
 					CPU_FID, CPU_BP, flags);
+		if (logic_dev->bp < 0)
+			return DP_FAILURE;
 	}
 
 	return DP_SUCCESS;

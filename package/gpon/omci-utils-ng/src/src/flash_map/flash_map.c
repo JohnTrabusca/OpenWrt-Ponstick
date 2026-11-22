@@ -43,6 +43,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -1394,10 +1395,240 @@ static int put(const void *d, u32 n)
 	return io_write_all(1, d, n) == (long)n ? 0 : -EIO;
 }
 
+static bool is_prx300_nand(void)
+{
+	return F.mtd_read && mtd_row_find(F.m, F.nm, "system_sw") >= 0 && mtd_row_find(F.m, F.nm, "calibration") >= 0;
+}
+
+static int prx_ubi_find(const char *vol_name, char *dev_out, size_t cap, u32 *size_out)
+{
+	DIR *dir = opendir(FM_ROOT "/sys/class/ubi");
+	if (!dir) return -1;
+	struct dirent *de;
+	int rc = -1;
+	while ((de = readdir(dir)) != NULL) {
+		if (strncmp(de->d_name, "ubi0_", 5) != 0) continue;
+		char sp[320], nbuf[64], sbuf[64];
+		snprintf(sp, sizeof sp, FM_ROOT "/sys/class/ubi/%s/name", de->d_name);
+		long n = io_read_file(sp, nbuf, sizeof nbuf - 1);
+		if (n <= 0) continue;
+		while (n > 0 && (nbuf[n - 1] == '\n' || nbuf[n - 1] == '\r')) n--;
+		nbuf[n] = 0;
+		if (!str_eq(nbuf, vol_name)) continue;
+		snprintf(sp, sizeof sp, FM_ROOT "/sys/class/ubi/%s/data_bytes", de->d_name);
+		long sn = io_read_file(sp, sbuf, sizeof sbuf - 1);
+		if (sn <= 0) break;
+		sbuf[sn] = 0;
+		u64 bytes = (u64)strtoull(sbuf, NULL, 10);
+		if (bytes > 0xffffffffull) break;
+		*size_out = (u32)bytes;
+		snprintf(dev_out, cap, FM_ROOT "/dev/%s", de->d_name);
+		rc = 0;
+		break;
+	}
+	closedir(dir);
+	return rc;
+}
+
+static int cmd_backup_prx300(const char *part, bool raw, bool plan, bool sums)
+{
+	struct prx_bpart {
+		const char *group, *file;
+		char dev[64];
+		u32 off, size;
+		bool in_all, live;
+	} P[10];
+	u32 np = 0;
+	const struct { const char *mtd_name, *group, *file; bool in_all; } mlist[] = {
+		{ "ubootconfigA", "uboot_env",    "ubootconfigA.bin", true },
+		{ "ubootconfigB", "uboot_env",    "ubootconfigB.bin", true },
+		{ "calibration",  "calibration",  "calibration.bin",  true },
+		{ "uboot",        "uboot",        "uboot.bin",        true },
+		{ "gphyfirmware", "gphyfirmware", "gphyfirmware.bin", true }
+	};
+	for (u32 i = 0; i < ARRAY_LEN(mlist); i++) {
+		int idx = mtd_row_find(F.m, F.nm, mlist[i].mtd_name);
+		if (idx < 0 || np >= ARRAY_LEN(P)) continue;
+		P[np].group = mlist[i].group;
+		P[np].file = mlist[i].file;
+		snprintf(P[np].dev, sizeof P[np].dev, FM_ROOT "/dev/mtd%u", F.m[idx].idx);
+		P[np].off = F.m[idx].offset >= 0 ? (u32)F.m[idx].offset : 0u;
+		P[np].size = F.m[idx].size;
+		P[np].in_all = mlist[i].in_all;
+		P[np].live = false;
+		np++;
+	}
+	int run_slot = strstr(cmd_buf, "rootfsname=rootfsB") ? 1 : (strstr(cmd_buf, "rootfsname=rootfsA") ? 0 : -1);
+	for (int s = 0; s < 2; s++) {
+		const char *grp = s ? "image1" : "image0";
+		const char *vols[2] = { s ? "kernelB" : "kernelA", s ? "rootfsB" : "rootfsA" };
+		const char *fnames[2] = { s ? "kernelB.bin" : "kernelA.bin", s ? "rootfsB.bin" : "rootfsA.bin" };
+		for (int v = 0; v < 2; v++) {
+			char udev[64];
+			u32 usz = 0;
+			if (np < ARRAY_LEN(P) && prx_ubi_find(vols[v], udev, sizeof udev, &usz) == 0 && usz > 0) {
+				P[np].group = grp;
+				P[np].file = fnames[v];
+				strlcpy(P[np].dev, udev, sizeof P[np].dev);
+				P[np].off = 0;
+				P[np].size = usz;
+				P[np].in_all = false;
+				P[np].live = (run_slot == s);
+				np++;
+			}
+		}
+	}
+	u32 sel = 0;
+	bool all = str_eq(part, "all");
+	for (u32 i = 0; i < np; i++) {
+		if ((all && P[i].in_all) || (!all && str_eq(part, P[i].group)))
+			sel |= 1u << i;
+	}
+	if (!sel || (raw && (all || __builtin_popcount(sel) != 1))) {
+		dprintf(2, "flash_map: backup --part is all, uboot_env, uboot, calibration, image0 or image1 (single-member with --raw), not '%s'\n", part);
+		return 2;
+	}
+	u8 dig[10][SHA256_LEN];
+	u32 now = (u32)time(NULL);
+	if (plan) {
+		strbuf sb;
+		sb_init(&sb, out, sizeof out);
+		omng_env_open(&sb, "flash_map", "omci-utils-ng flash_map " FM_VERSION, getpid());
+		sb_puts(&sb, ",\"flash_map\":{\"backup\":{\"parts\":[");
+		u64 total = 0;
+		bool first = true;
+		for (u32 i = 0; i < np; i++) {
+			if (!(sel & (1u << i))) continue;
+			if (!first) sb_putc(&sb, ',');
+			first = false;
+			sb_puts(&sb, "{\"name\":");
+			omng_json_str(&sb, P[i].group);
+			sb_puts(&sb, ",\"file\":");
+			omng_json_str(&sb, P[i].file);
+			sb_printf(&sb, ",\"offset\":%u,\"size\":%u,\"live\":", P[i].off, P[i].size);
+			omng_json_bool(&sb, P[i].live);
+			sb_putc(&sb, '}');
+			total += ((u64)P[i].size + 511ull) & ~511ull;
+		}
+		u32 members = (u32)__builtin_popcount(sel);
+		sb_printf(&sb, "],\"tar_bytes\":%llu,\"layout\":\"ubi_dual\",\"command\":\"/usr/sbin/omng flash_map backup\"}}",
+			  (unsigned long long)(total + 512ull * (members + 2) + 2048ull + 1024ull +
+					       (members * 100ull + 1023ull) / 512 * 512));
+		omng_env_close(&sb, 0, now);
+		return io_write_all(1, sb.buf, sb.len) == (long)sb.len ? 0 : 2;
+	}
+	static char prx_sumtxt[2048], prx_man[4096];
+	strbuf ss;
+	sb_init(&ss, prx_sumtxt, sizeof prx_sumtxt);
+	for (u32 i = 0; i < np; i++) {
+		if (!(sel & (1u << i))) continue;
+		if (!raw && !sums) {
+			u8 thdr[512];
+			fm_tar_header(thdr, P[i].file, P[i].size, now);
+			if (put(thdr, 512)) return 2;
+		}
+		int fd = open(P[i].dev, O_RDONLY | O_CLOEXEC | O_LARGEFILE);
+		if (fd < 0) {
+			dprintf(2, "flash_map: cannot open %s (%s)\n", P[i].dev, strerror(errno));
+			return 2;
+		}
+		struct sha256 c;
+		sha256_init(&c);
+		u32 done = 0;
+		while (done < P[i].size) {
+			u32 want = P[i].size - done < FM_BLOCK ? P[i].size - done : FM_BLOCK;
+			long rr = read(fd, blk_a, want);
+			if (rr < 0 && errno == EINTR) continue;
+			if (rr <= 0) {
+				close(fd);
+				dprintf(2, "flash_map: reading %s failed at %u\n", P[i].dev, done);
+				return 2;
+			}
+			sha256_update(&c, blk_a, (u32)rr);
+			if (!sums && put(blk_a, (u32)rr)) {
+				close(fd);
+				return 2;
+			}
+			done += (u32)rr;
+		}
+		close(fd);
+		u32 padn = (512u - (P[i].size % 512u)) % 512u;
+		if (!raw && !sums && padn) {
+			u8 zpad[512];
+			memset(zpad, 0, padn);
+			if (put(zpad, padn)) return 2;
+		}
+		sha256_final(&c, dig[i]);
+		char hx[65];
+		hex(dig[i], hx);
+		sb_printf(&ss, "%s  %s\n", hx, P[i].file);
+	}
+	if (raw) return 0;
+	if (sums) {
+		strbuf sb;
+		sb_init(&sb, out, sizeof out);
+		omng_env_open(&sb, "flash_map", "omci-utils-ng flash_map " FM_VERSION, getpid());
+		sb_puts(&sb, ",\"flash_map\":{\"sums\":[");
+		bool first = true;
+		for (u32 i = 0; i < np; i++) {
+			if (!(sel & (1u << i))) continue;
+			char hx[65];
+			hex(dig[i], hx);
+			if (!first) sb_putc(&sb, ',');
+			first = false;
+			sb_puts(&sb, "{\"name\":");
+			omng_json_str(&sb, P[i].file);
+			sb_printf(&sb, ",\"size\":%u,\"sha256\":\"%s\"}", P[i].size, hx);
+		}
+		sb_puts(&sb, "]}");
+		omng_env_close(&sb, 0, now);
+		return io_write_all(1, sb.buf, sb.len) == (long)sb.len ? 0 : 2;
+	}
+	u64 flash_total = 0;
+	for (u32 i = 0; i < F.nm; i++) flash_total += F.m[i].size;
+	strbuf mb;
+	sb_init(&mb, prx_man, sizeof prx_man);
+	sb_printf(&mb, "{\"schema\":\"omci-ng/1\",\"tool\":\"flash_map\",\"backup\":{\"flash_size\":%llu,\"layout\":\"ubi_dual\",\"running\":",
+		  (unsigned long long)flash_total);
+	ival(&mb, run_slot);
+	sb_puts(&mb, ",\"parts\":[");
+	bool first = true;
+	for (u32 i = 0; i < np; i++) {
+		if (!(sel & (1u << i))) continue;
+		char hx[65];
+		hex(dig[i], hx);
+		if (!first) sb_putc(&mb, ',');
+		first = false;
+		sb_puts(&mb, "{\"name\":");
+		omng_json_str(&mb, P[i].group);
+		sb_printf(&mb, ",\"file\":\"%s\",\"offset\":%u,\"size\":%u,\"sha256\":\"%s\"", P[i].file, P[i].off, P[i].size, hx);
+		if (P[i].live) sb_puts(&mb, ",\"live\":true");
+		sb_putc(&mb, '}');
+	}
+	sb_puts(&mb, "]}}\n");
+	if (!sb_ok(&ss) || !sb_ok(&mb)) return 2;
+	const struct { const char *n; const char *d; u32 l; } T[2] = {
+		{ "SHA256SUMS", ss.buf, ss.len },
+		{ "manifest.json", mb.buf, mb.len }
+	};
+	for (u32 i = 0; i < 2; i++) {
+		u8 thdr[512];
+		fm_tar_header(thdr, T[i].n, T[i].l, now);
+		if (put(thdr, 512) || put(T[i].d, T[i].l)) return 2;
+		u32 padn = (512u - (T[i].l % 512u)) % 512u;
+		memset(thdr, 0, sizeof thdr);
+		if (padn && put(thdr, padn)) return 2;
+	}
+	memset(blk_a, 0, 1024);
+	return put(blk_a, 1024) ? 2 : 0;
+}
+
 static int cmd_backup(const char *part, bool raw, bool plan, bool sums)
 {
 	J.verb = "backup", J.mode = plan ? "plan" : "run";
 	gather();
+	if (is_prx300_nand())
+		return cmd_backup_prx300(part, raw, plan, sums);
 	struct bpart P[6];
 	u32 np = backup_parts(P), sel = 0;
 	bool all = str_eq(part, "all");

@@ -240,19 +240,19 @@ static s32 json_a0(const char *j, u32 n)
 	return -1;
 }
 
-/* one printable string directly inside sfp_i2c.json's identity object; escapes and nested content are not identity text */
-static bool json_identity_text(const char *j, u32 n, const char *name, char *out, u32 cap)
+/* one printable string directly inside a named sfp_i2c.json object; escapes and nested content are not identity text */
+static bool json_obj_text(const char *j, u32 n, const char *object, const char *name, char *out, u32 cap)
 {
-	static const char object[] = "\"identity\":";
 	char key[40];
-	if (!j || snprintf(key, sizeof key, "\"%s\":", name) >= (int)sizeof key) return false;
-	for (u32 i = 0; i + sizeof object - 1 < n; i++) {
-		if (memcmp(j + i, object, sizeof object - 1)) continue;
-		u32 end = i + sizeof object - 1;
+	size_t olen = strlen(object);
+	if (!j || !olen || snprintf(key, sizeof key, "\"%s\":", name) >= (int)sizeof key) return false;
+	for (u32 i = 0; i + olen < n; i++) {
+		if (memcmp(j + i, object, olen)) continue;
+		u32 end = i + (u32)olen;
 		while (end < n && j[end] != '}') end++;
 		if (end == n) return false;
 		u32 kl = (u32)strlen(key);
-		for (u32 p = i + sizeof object - 1; p + kl < end; p++) {
+		for (u32 p = i + (u32)olen; p + kl < end; p++) {
 			if (memcmp(j + p, key, kl)) continue;
 			p += kl;
 			while (p < end && j[p] == ' ') p++;
@@ -270,6 +270,11 @@ static bool json_identity_text(const char *j, u32 n, const char *name, char *out
 		return false;
 	}
 	return false;
+}
+
+static bool json_identity_text(const char *j, u32 n, const char *name, char *out, u32 cap)
+{
+	return json_obj_text(j, n, "\"identity\":", name, out, cap);
 }
 
 static void eval_eeprom(const struct sid_in *in, struct sid_out *o)
@@ -466,13 +471,19 @@ static bool eeprom_decided(const struct sid_out *o)
 	return str_eq(o->eeprom_verdict, "chip") || str_eq(o->eeprom_verdict, "emulated");
 }
 
+static bool bytes_have(const char *buf, u32 len, const char *s)
+{
+	u32 ml = (u32)strlen(s);
+	if (!buf || len < ml) return false;
+	for (u32 j = 0; j + ml <= len; j++)
+		if (!memcmp(buf + j, s, ml)) return true;
+	return false;
+}
+
 /* the DT model holds `s` */
 static bool dt_model_has(const struct sid_in *in, const char *s)
 {
-	u32 ml = (u32)strlen(s);
-	for (u32 j = 0; j + ml <= in->dt_model_len; j++)
-		if (!memcmp(in->dt_model + j, s, ml)) return true;
-	return false;
+	return bytes_have(in->dt_model, in->dt_model_len, s);
 }
 
 static int a0_pn_char(char c)
@@ -519,6 +530,43 @@ void sid_eval(const struct sid_in *in, struct sid_out *o)
 	memset(o, 0, sizeof *o);
 	for (u32 i = 0; i < in->nerrs; i++) sid_error(o, in->errs[i]);
 	if (in->env_cut) sid_error(o, "env_truncated");
+	if (dt_model_has(in, "PRX126") || dt_model_has(in, "PRX300") ||
+	    bytes_have(in->cmdline, in->cmdline_len, "machtype=PRX126")) {
+		o->is_prx300 = true;
+		o->uboot_row = o->map_row = o->board_row = -1;
+		o->uboot_known = in->uboot_read;
+		o->nparts = sid_mtdparts(in->cmdline, in->cmdline_len, o->parts, SID_MAX_PARTS,
+					 &o->mtdparts, &o->mtdparts_len);
+		o->map_source = o->nparts ? "uboot" : "none";
+		o->board_verdict = "certain";
+		o->model = "MaxLinear PRX126 SFP PON";
+		o->model_basis = "board";
+		o->eeprom_verdict = "chip";
+		o->eeprom_basis = "sysfs_i2c";
+		o->record = "absent";
+		o->rec_a0 = -1;
+		o->rec_acks = -1;
+		o->json_a0 = json_a0(in->sfp_json, in->sfp_json_len);
+		o->safety = "ok";
+		o->maker_verdict = "factory";
+		o->maker_vendor = "MXL";
+		eval_user(in, o);
+		if (!json_obj_text(in->sfp_json, in->sfp_json_len, "\"identity_original\":", "vendor",
+				   o->physical_vendor, sizeof o->physical_vendor))
+			(void)json_identity_text(in->sfp_json, in->sfp_json_len, "vendor",
+						 o->physical_vendor, sizeof o->physical_vendor);
+		o->physical_identity =
+			json_obj_text(in->sfp_json, in->sfp_json_len, "\"identity_original\":", "part_number",
+				      o->physical_pn, sizeof o->physical_pn) ||
+			json_identity_text(in->sfp_json, in->sfp_json_len, "part_number",
+					   o->physical_pn, sizeof o->physical_pn);
+		if (json_identity_text(in->sfp_json, in->sfp_json_len, "vendor",
+				       o->eeprom_vendor, sizeof o->eeprom_vendor) ||
+		    json_identity_text(in->sfp_json, in->sfp_json_len, "part_number",
+				       o->eeprom_pn, sizeof o->eeprom_pn))
+			o->eeprom_text = true;
+		return;
+	}
 	eval_board(in, o);
 	eval_eeprom(in, o);
 	eval_maker(in, o);
@@ -641,20 +689,26 @@ void sid_render_json(const struct sid_in *in, const struct sid_out *o, const str
 	sb_puts(sb, ",\"board\":{\"verdict\":");
 	jstr(sb, o->board_verdict);
 	sb_puts(sb, ",\"id\":");
-	jstr(sb, b ? b->id : NULL);
+	jstr(sb, b ? b->id : (o->is_prx300 ? "prx126" : NULL));
 	sb_puts(sb, ",\"name\":");
-	jstr(sb, b ? b->name : NULL);
+	jstr(sb, b ? b->name : (o->is_prx300 ? "MaxLinear PRX126 SFP PON" : NULL));
 	sb_puts(sb, ",\"models\":[");
-	for (u32 i = 0; b && i < b->nmodels; i++) {
-		if (i) sb_putc(sb, ',');
-		omng_json_str(sb, b->models[i]);
-	}
-	sb_puts(sb, "],\"fits\":[");
-	for (u32 i = 0, n = 0; b && i < b->nmodels; i++)
-		if (model_fits(o, b, i)) {
-			if (n++) sb_putc(sb, ',');
+	if (o->is_prx300)
+		omng_json_str(sb, "MaxLinear PRX126 SFP PON");
+	else
+		for (u32 i = 0; b && i < b->nmodels; i++) {
+			if (i) sb_putc(sb, ',');
 			omng_json_str(sb, b->models[i]);
 		}
+	sb_puts(sb, "],\"fits\":[");
+	if (o->is_prx300)
+		omng_json_str(sb, "MaxLinear PRX126 SFP PON");
+	else
+		for (u32 i = 0, n = 0; b && i < b->nmodels; i++)
+			if (model_fits(o, b, i)) {
+				if (n++) sb_putc(sb, ',');
+				omng_json_str(sb, b->models[i]);
+			}
 	sb_puts(sb, "],\"uboot\":{\"read\":");
 	omng_json_bool(sb, in->uboot_read);
 	sb_puts(sb, ",\"dev\":");
@@ -739,7 +793,7 @@ void sid_render_json(const struct sid_in *in, const struct sid_out *o, const str
 	jstr(sb, o->maker_vendor);
 	const struct sid_vendor_row *mv = o->maker_vendor ? vendor_row(o->maker_vendor, (u32)strlen(o->maker_vendor)) : NULL;
 	sb_puts(sb, ",\"name\":");
-	jstr(sb, mv ? mv->name : NULL);
+	jstr(sb, mv ? mv->name : (o->is_prx300 ? "MaxLinear" : NULL));
 	sb_puts(sb, ",\"aka\":");
 	jstr(sb, mv ? mv->aka : NULL);
 	sb_puts(sb, ",\"marks\":[");
@@ -807,7 +861,9 @@ void sid_render_text(const struct sid_in *in, const struct sid_out *o, strbuf *s
 {
 	const struct sid_board_row *b = o->board_row >= 0 ? &SID_BOARDS[o->board_row] : NULL;
 	sb_puts(sb, "Board:   ");
-	if (b) {
+	if (o->is_prx300) {
+		sb_puts(sb, "MaxLinear PRX126 SFP PON (MaxLinear PRX126 SFP PON) - certain (PRX300 devicetree/cmdline)\n");
+	} else if (b) {
 		sb_printf(sb, "%s (", b->name);
 		for (u32 i = 0; i < b->nmodels; i++) sb_printf(sb, "%s%s", i ? " / " : "", b->models[i]);
 		sb_printf(sb, ") - %s", o->board_verdict);
@@ -826,6 +882,7 @@ void sid_render_text(const struct sid_in *in, const struct sid_out *o, strbuf *s
 	if (o->model) {
 		const char *why = str_eq(o->model_basis, "eeprom_identity") ? "the physical EEPROM's part number" :
 				  str_eq(o->model_basis, "maker") ? "the board's model whose maker the factory marks name" :
+				  str_eq(o->model_basis, "board") ? "MaxLinear PRX126 board" :
 				  "the only model of this board its EEPROM fits";
 		sb_printf(sb, "Model:   %s - %s\n", o->model, why);
 	}
@@ -846,7 +903,9 @@ void sid_render_text(const struct sid_in *in, const struct sid_out *o, strbuf *s
 	else if (str_eq(o->eeprom_basis, "a0_address")) sb_puts(sb, " - from the A0h address the EEPROM service started with\n");
 	else if (str_eq(o->probe, "nobus")) sb_puts(sb, " - this boot's EEPROM check could not open the I2C bus\n");
 	else sb_puts(sb, " - no EEPROM check has run this boot\n");
-	if (b) {
+	if (o->is_prx300) {
+		sb_puts(sb, "Fits:    MaxLinear PRX126 SFP PON\n");
+	} else if (b) {
 		sb_puts(sb, "Fits:    ");
 		for (u32 i = 0, n = 0; i < b->nmodels; i++)
 			if (model_fits(o, b, i)) sb_printf(sb, "%s%s", n++ ? ", " : "", b->models[i]);
@@ -855,7 +914,8 @@ void sid_render_text(const struct sid_in *in, const struct sid_out *o, strbuf *s
 	sb_puts(sb, "Maker:   ");
 	const struct sid_vendor_row *mv = o->maker_vendor ? vendor_row(o->maker_vendor, (u32)strlen(o->maker_vendor)) : NULL;
 	if (str_eq(o->maker_verdict, "factory") || str_eq(o->maker_verdict, "probably")) {
-		sb_printf(sb, "%s %s%s%s%s", str_eq(o->maker_verdict, "factory") ? "factory:" : "probably", mv ? mv->name : o->maker_vendor,
+		sb_printf(sb, "%s %s%s%s%s", str_eq(o->maker_verdict, "factory") ? "factory:" : "probably",
+			  mv ? mv->name : (o->is_prx300 ? "MaxLinear" : o->maker_vendor),
 			  mv && mv->aka ? " (" : "", mv && mv->aka ? mv->aka : "", mv && mv->aka ? ")" : "");
 	} else if (str_eq(o->maker_verdict, "conflicting"))
 		sb_puts(sb, "conflicting factory marks");

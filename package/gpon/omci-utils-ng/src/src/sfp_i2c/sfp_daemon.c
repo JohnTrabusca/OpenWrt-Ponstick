@@ -53,6 +53,7 @@
 #include "sfp_flt.h"
 #include "sfp_io.h"
 #include "sfp_defaults.h"
+#include "gpon/prx300.h"
 #include "sfp_rd.h"
 #include "ucf/ucf.h"
 #include "omng_status.h"
@@ -1121,8 +1122,230 @@ static void on_signal(int sig)
 	                                                                   * the host's — a later stop byte changes nothing here) */
 }
 
+#define PRX_PHYS_A0_PATH "/sys/bus/i2c/devices/0-0050/eeprom"
+#define PRX_PHYS_A2_PATH "/sys/bus/i2c/devices/0-0051/eeprom"
+
+static u8 prx_a0_factory[256];
+static bool prx_a0_factory_ok;
+static bool prx_hide_rx_los = true;
+
+static int prx_read_sys(const char *path, u8 *buf, u32 len, u32 off)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC, 0);
+	if (fd < 0) return -1;
+	u32 got = 0;
+	while (got < len) {
+		ssize_t r = pread(fd, buf + got, len - got, (off_t)(off + got));
+		if (r < 0) {
+			if (errno == EINTR) continue;
+			close(fd);
+			return -1;
+		}
+		if (r == 0) break;
+		got += (u32)r;
+	}
+	close(fd);
+	return got == len ? 0 : -1;
+}
+
+static bool prx_hide_rx_los_read(void)
+{
+	char v[16];
+	if (ucf_get_str("gpon.onu.disable_rx_los_status", v, sizeof v) == 0 && str_eq(v, "0"))
+		return false;
+	return true;
+}
+
+static void prx_apply_config(const char *why)
+{
+	u8 img[256], base[64], cur[96];
+	u8 want[SFP_A0V_N][SFP_A0V_MAXLEN];
+	u32 refused = 0, set;
+	u8 ovr = 0;
+	int src;
+	u8 want_br;
+
+	prx_hide_rx_los = prx_hide_rx_los_read();
+
+	if (prx_a0_factory_ok) {
+		memcpy(img, prx_a0_factory, sizeof img);
+	} else {
+		memset(img, 0, sizeof img);
+		(void)dev_get(0, img, sizeof img, 0);
+	}
+	memcpy(base, img, sizeof base);
+	sfp_cc_fix(base, 0, NULL);
+
+	memset(want, 0, sizeof want);
+	set = sfp_a0v_config(want, &refused, false);
+	if (set)
+		(void)sfp_a0v_apply(img, want, set);
+
+	src = sfp_br_config(&ovr, false);
+	want_br = (src == SFP_BR_SRC_OVERRIDE) ? ovr : base[SFP_BR_OFF];
+	(void)sfp_br_put(img, want_br, base);
+
+	memset(&D.br, 0, sizeof D.br);
+	D.br.src = src;
+	D.br.lane = -1;
+	memcpy(D.br.base, base, sizeof D.br.base);
+	D.br.value = img[SFP_BR_OFF];
+	D.br.applied = (D.br.value != base[SFP_BR_OFF]);
+	D.br_valid = true;
+
+	if (dev_get(0, cur, sizeof cur, 0) < 0 || memcmp(cur, img, sizeof cur) != 0) {
+		int r = dev_set(0, img, 96, 0);
+		if (r) slog(LOG_ERR, "%s: failed to update ACA A0h EEPROM (ret=%d)", why, r);
+		else slog(LOG_NOTICE, "%s: updated ACA A0h EEPROM from sfp_eeprom config (BR=%u00 MBd)", why, (unsigned)img[SFP_BR_OFF]);
+	}
+
+	wp_sync(why);
+	identity_refresh();
+	D.tail_dirty = true;
+	explicit_bzero(want, sizeof want);
+}
+
+static void prx_ddm_pass(void)
+{
+	u32 pst = 0;
+	u8 b[24];
+
+	if (prx300_ploam_state_get(&pst, NULL, NULL) == 0)
+		D.ploam = pst;
+
+	if (prx_read_sys(PRX_PHYS_A2_PATH, b, sizeof b, 96u) == 0) {
+		u16 al = (u16)(b[16] << 8 | b[17]);
+		u16 wa = (u16)(b[20] << 8 | b[21]);
+		u8 st110 = (u8)(b[14] & 0x87u);
+
+		if (prx_hide_rx_los)
+			st110 &= (u8)~0x02u;
+
+		(void)dev_set(1, b, 10, 96);
+		if (dev_masked8(1, 110, st110, 0x87u) == 0) {
+			D.b110 = (u8)((D.b110 & ~0x87u) | st110);
+			D.b110_valid = true;
+		}
+		(void)dev_set(1, b + 16, 2, 112);
+		(void)dev_set(1, b + 20, 2, 116);
+
+		for (int i = 0; i < 5; i++)
+			D.ddm[i] = (u16)(b[2 * i] << 8 | b[2 * i + 1]);
+		D.alarms = al;
+		D.warnings = wa;
+		D.ddm_valid = true;
+		D.ddm_fail = 0;
+
+		if (!D.quiet || D.print_once) {
+			sfp_print_values("Realtime Values", false, D.ddm);
+			if (al) OUT("Alarms:  \t0x%04X\n", al);
+			if (wa) OUT("Warnings:\t0x%04X\n", wa);
+			D.print_once = false;
+		}
+	} else {
+		if (++D.ddm_fail >= DDM_FAIL_NULL)
+			D.ddm_valid = false;
+	}
+	status_tick();
+}
+
+static int prx300_sfp_daemon(int ctl)
+{
+	u8 phys_a2[96], cur_a2[40];
+	struct pollfd pf[1];
+	u64 last_ddm;
+	bool due = true;
+
+	memset(&D, 0, sizeof D);
+	D.optic = -1;
+	D.onu = -1;
+	D.quiet = true;
+	D.run = true;
+	D.vpe1.state = -1;
+	D.t0 = mono_ms();
+	D.pid = getpid();
+
+	mkdir("/var/run", 0755);
+	mkdir(OMNG_STATUS_DIR, 0755);
+
+	prx_a0_factory_ok = (prx_read_sys(PRX_PHYS_A0_PATH, prx_a0_factory, sizeof prx_a0_factory, 0u) == 0);
+	if (!prx_a0_factory_ok && dev_get(0, prx_a0_factory, sizeof prx_a0_factory, 0u) >= 0)
+		prx_a0_factory_ok = true;
+	if (prx_a0_factory_ok) {
+		memcpy(D.a0orig, prx_a0_factory, sizeof D.a0orig);
+		D.a0orig_valid = true;
+	}
+
+	if (prx_read_sys(PRX_PHYS_A2_PATH, phys_a2, sizeof phys_a2, 0u) == 0) {
+		if (dev_get(1, cur_a2, sizeof cur_a2, 0u) < 0 || sfp_thresholds_zero(cur_a2))
+			(void)dev_set(1, phys_a2, sizeof phys_a2, 0u);
+	}
+
+	for (int m = 0; m < 2; m++) {
+		if (dev_addr_get(m, &D.addr[m]) != 0 || D.addr[m] == 0u)
+			D.addr[m] = (m == 0) ? 0x50u : 0x51u;
+	}
+	sfp_read_thresholds(D.thr);
+	D.processing_ok = (dev_processing(1) == 0);
+
+	prx_apply_config("start");
+	prx_ddm_pass();
+
+	D.now = mono_ms();
+	last_ddm = D.now;
+	due = false;
+	pf[0].fd = ctl;
+	pf[0].events = POLLIN;
+	pf[0].revents = 0;
+
+	slog(LOG_INFO, "PRX300 SFP EEPROM monitoring started (A0@0x%02X A2@0x%02X)", D.addr[0], D.addr[1]);
+
+	while (D.run) {
+		if (due) {
+			prx_ddm_pass();
+			sio_reap();
+			last_ddm = D.now;
+			due = false;
+		}
+		u64 elapsed = D.now - last_ddm;
+		int tmo = elapsed >= 1000u ? 0 : (int)(1000u - elapsed);
+		int k = sio_poll(pf, 1, tmo);
+		D.now = mono_ms();
+		if (k > 0 && pf[0].revents) {
+			u8 b[16];
+			long nr;
+			while ((nr = read(ctl, b, sizeof b)) > 0) {
+				for (long i = 0; i < nr; i++) {
+					if (b[i] == SIGHUP) {
+						prx_apply_config("SIGHUP");
+						due = true;
+					} else if (b[i] == SIGUSR1) {
+						D.quiet = !D.quiet;
+					} else if (b[i] == SIGUSR2) {
+						D.print_once = true;
+						due = true;
+					} else {
+						D.run = false;
+					}
+				}
+			}
+			if (nr == 0)
+				D.run = false;
+		}
+		if (D.now - last_ddm >= 1000u)
+			due = true;
+	}
+
+	status_publish(true);
+	dev_close_all();
+	slog(LOG_INFO, "PRX300 SFP EEPROM monitoring stopped");
+	return 0;
+}
+
 int sfp_daemon(int ctl)
 {
+	if (prx300_is_active())
+		return prx300_sfp_daemon(ctl);
 	env_lock_wait_ms(ENV_LOCK_WAIT_CLI_MS);       /* W933: the start-up's env reads wait as the verbs do (the process's main set it) */
 	D.quiet = true;
 	D.txp_prev = 1;

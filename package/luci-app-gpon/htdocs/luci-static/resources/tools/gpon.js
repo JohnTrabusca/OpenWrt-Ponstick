@@ -387,6 +387,8 @@ function stickModel(sid, brd) {
 		return 'Nokia G-010S-A';
 	} else if (bd.id === 'tw') {
 		return 'Zyxel PMG3000-D20B';
+	} else if (bd.id === 'prx126') {
+		return 'MaxLinear PRX126 SFP PON';
 	}
 
 	const fits = Array.isArray(bd.fits) ? bd.fits.filter(function(f) { return typeof f === 'string' && f !== ''; }) : [];
@@ -1859,12 +1861,16 @@ function lightMarks(bar, list, pos, geo) {
 }
 
 /* the legend under a bar: "▼ the stick's own levels · ▲ your router's" (only the halves that are present) */
-function lightLegend(list) {
+function lightLegend(list, ponMode) {
 	injectLightStyle();
+	const pm = String(ponMode || '').toLowerCase();
+	const isXpon = (pm === 'xgspon' || pm === 'xgpon' || pm === 'ngpon2');
 	const st = (list || []).some(function(k) { return k.who === 'stick'; }), rt = (list || []).some(function(k) { return k.who === 'router'; });
 	if (!st && !rt)
-		return E('p', { 'class': 'gpl-leg' }, [ _('The coloured zones are the ITU-T class B+ window (−28 … −8 dBm).') ]);
-	const kids = [ _('Coloured zones: the ITU-T class B+ window.') + ' ' ];
+		return E('p', { 'class': 'gpl-leg' }, [ isXpon
+			? _('The coloured zones are the ITU-T N1/N2 window (−28 … −8 dBm).')
+			: _('The coloured zones are the ITU-T class B+ window (−28 … −8 dBm).') ]);
+	const kids = [ (isXpon ? _('Coloured zones: the ITU-T N1/N2 window.') : _('Coloured zones: the ITU-T class B+ window.')) + ' ' ];
 	if (st) kids.push(E('span', { 'class': 'gpl-k st', 'aria-hidden': 'true' }), _('the module\'s own levels') + (rt ? ' · ' : ''));
 	if (rt) kids.push(E('span', { 'class': 'gpl-k rt', 'aria-hidden': 'true' }), _('the router\'s levels'));
 	kids.push(' ' + _('(point at a mark, or Tab to it, for its name)'));
@@ -1874,10 +1880,14 @@ function lightLegend(list) {
 /* a static bar (no live data): the ITU window, the reading, the unit's levels — for a page that has one reading (Connection) */
 function lightBar(o) {
 	injectLightStyle();
+	const pm = String((o && o.ponMode) || '').toLowerCase();
+	const isXpon = (pm === 'xgspon' || pm === 'xgpon' || pm === 'ngpon2');
 	const lo = -36, hi = -4;
 	const pos = function(d) { return ((Math.max(lo, Math.min(hi, d)) - lo) / (hi - lo) * 100).toFixed(2) + '%'; };
 	const zones = [ [ lo, -28, 'err' ], [ -28, -24, 'warn' ], [ -24, -8, 'ok' ], [ -8, hi, 'err' ] ];
-	const bar = E('div', { 'class': 'gpl-bar', 'title': _('The ITU-T class B+ window: the receiver works from −28 to −8 dBm.') }, [
+	const bar = E('div', { 'class': 'gpl-bar', 'title': isXpon
+		? _('The ITU-T N1/N2 window: the receiver works from −28 to −8 dBm.')
+		: _('The ITU-T class B+ window: the receiver works from −28 to −8 dBm.') }, [
 		E('div', { 'class': 'gpl-trk' }, zones.map(function(z) {
 			return E('span', { 'class': 'gpl-z ' + z[2], 'style': 'left:' + pos(z[0]) + ';right:calc(100% - ' + pos(z[1]) + ')' });
 		})),
@@ -1891,7 +1901,7 @@ function lightBar(o) {
 	lightLimits().then(function(lim) {
 		const list = lightMarkList(lim);
 		lightMarks(bar, list, pos, { lo: lo, hi: hi, top: 9, h: 8 });
-		leg.replaceChildren(lightLegend(list));
+		leg.replaceChildren(lightLegend(list, pm));
 		/* hover and focus are the marks' only labels; on a phone the table is how they are read */
 		if (list.length)
 			tab.replaceChildren(details(_('Every level'), lightTable(lim)));

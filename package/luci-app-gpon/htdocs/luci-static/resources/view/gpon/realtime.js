@@ -184,9 +184,15 @@ function mergeCsv(texts) {
 }
 
 return view.extend({
-	render: function() {
+	load: function() {
+		return L.resolveDefault(gpon.callStatus(), null);
+	},
+
+	render: function(st) {
 		injectStyle();
 		ppg.injectStyle();
+		if (typeof ppm.setPonMode === 'function')
+			ppm.setPonMode((st && st.pon_mode) || '');
 		const self = this;
 		this.P = live.page();
 		this.win = '5m';

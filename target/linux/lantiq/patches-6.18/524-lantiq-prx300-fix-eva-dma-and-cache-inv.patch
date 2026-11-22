@@ -1,0 +1,74 @@
+From: Wacke <wackejohn@gmail.com>
+Subject: [PATCH] lantiq: prx300: fix EVA arch_dma_set_uncached, ioremap LOW512 guard, and r4k_dma_cache_inv edge lines
+
+1. Under PRX300/GRX500 1 GB EVA (PHYS_OFFSET=0x20000000, UNCAC_BASE=0xa0000000),
+   arch_dma_set_uncached() previously computed (__pa(addr) + UNCAC_BASE),
+   overflowing into 0xc0000000+ (VMALLOC/KSEG2) instead of KSEG1 (0xa0000000).
+   Use CKSEG1ADDR(paddr) for the lower 256 MiB DDR window (0x20000000..0x2fffffff)
+   mapped uncached at 0xa0000000..0xafffffff, matching AVM 4.9.
+
+2. In ioremap_prot(), guard the IS_LOW512 KSEG1 fast-path on CONFIG_SOC_GRX500 so
+   physical addresses < 0x10000000 do not alias into DDR via EVA SegCtl1 CFG2
+   (0xa0000000..0xafffffff).
+
+3. In r4k_dma_cache_inv(), when primary D-cache is non-inclusive, writeback and
+   invalidate partial/unaligned start and end cache lines before
+   blast_inv_dcache_range(), matching mips_sc_inv() and preventing silent zeroing
+   or loss of adjacent fields sharing a 32-byte L1 D-cache line.
+
+--- a/arch/mips/mm/dma-noncoherent.c
++++ b/arch/mips/mm/dma-noncoherent.c
+@@ -6,6 +6,7 @@
+  */
+ #include <linux/dma-direct.h>
+ #include <linux/dma-map-ops.h>
++#include <linux/err.h>
+ #include <linux/highmem.h>
+ 
+ #include <asm/cache.h>
+@@ -52,5 +53,14 @@ void arch_dma_prep_coherent(struct page
+ 
+ void *arch_dma_set_uncached(void *addr, size_t size)
+ {
++	if (IS_ENABLED(CONFIG_SOC_GRX500)) {
++		phys_addr_t paddr = __pa(addr);
++
++		if (paddr >= PHYS_OFFSET &&
++		    paddr + size <= PHYS_OFFSET + 0x10000000)
++			return (void *)CKSEG1ADDR(paddr);
++		return ERR_PTR(-ENOMEM);
++	}
++
+ 	return (void *)(__pa(addr) + UNCAC_BASE);
+ }
+--- a/arch/mips/mm/ioremap.c
++++ b/arch/mips/mm/ioremap.c
+@@ -68,7 +68,8 @@ void __iomem *ioremap_prot(phys_addr_t p
+ 	 * Map uncached objects in the low 512mb of address space using KSEG1,
+ 	 * otherwise map using page tables.
+ 	 */
+ 	if (IS_LOW512(phys_addr) && IS_LOW512(last_addr) &&
++	    (!IS_ENABLED(CONFIG_SOC_GRX500) || phys_addr >= 0x10000000) &&
+ 	    flags == _CACHE_UNCACHED)
+ 		return (void __iomem *) CKSEG1ADDR(phys_addr);
+ 
+--- a/arch/mips/mm/c-r4k.c
++++ b/arch/mips/mm/c-r4k.c
+@@ -856,7 +856,17 @@ static void r4k_dma_cache_inv(unsigned l
+ 	if (!r4k_op_needs_ipi(R4K_INDEX) && size >= dcache_size) {
+ 		r4k_blast_dcache();
+ 	} else {
++		unsigned long lsize = cpu_dcache_line_size();
++		unsigned long almask = ~(lsize - 1);
++
+ 		R4600_HIT_CACHEOP_WAR_IMPL;
++		if (lsize) {
++			if (addr & (lsize - 1))
++				cache_op(Hit_Writeback_Inv_D, addr & almask);
++			if ((addr + size) & (lsize - 1))
++				cache_op(Hit_Writeback_Inv_D,
++					 (addr + size - 1) & almask);
++		}
+ 		blast_inv_dcache_range(addr, addr + size);
+ 	}
+ 	preempt_enable();

@@ -23,6 +23,19 @@ struct priv_ext_vlan {
 	u32 bp[1];
 };
 
+static GSW_ExtendedVlanTreatmentTpid_t
+ext_vlan_filter_to_treat_tpid(GSW_ExtendedVlanFilterTpid_t tpid)
+{
+	switch (tpid) {
+	case GSW_EXTENDEDVLAN_FILTER_TPID_8021Q:
+		return GSW_EXTENDEDVLAN_TREATMENT_8021Q;
+	case GSW_EXTENDEDVLAN_FILTER_TPID_VTETYPE:
+		return GSW_EXTENDEDVLAN_TREATMENT_VTETYPE;
+	default:
+		return GSW_EXTENDEDVLAN_TREATMENT_8021Q;
+	}
+}
+
 /* Supporting Functions */
 static int update_vlan0(struct core_ops *ops, u32 bp,
 			GSW_EXTENDEDVLAN_config_t *vcfg)
@@ -34,6 +47,7 @@ static int update_vlan0(struct core_ops *ops, u32 bp,
 	vcfg->nExtendedVlanBlockId = block;
 	vcfg->nEntryIndex = 0;
 	vcfg->sFilter.sOuterVlan.eType = GSW_EXTENDEDVLAN_FILTER_TYPE_NO_TAG;
+	vcfg->sFilter.sInnerVlan.eType = GSW_EXTENDEDVLAN_FILTER_TYPE_NO_FILTER;
 	vcfg->sFilter.eEtherType = GSW_EXTENDEDVLAN_FILTER_ETHERTYPE_NO_FILTER;
 	vcfg->sTreatment.bReassignBridgePort = LTQ_TRUE;
 	vcfg->sTreatment.nNewBridgePortId = bp;
@@ -58,6 +72,7 @@ static int update_vlan0(struct core_ops *ops, u32 bp,
 	memset(vcfg, 0, sizeof(*vcfg));
 	vcfg->nExtendedVlanBlockId = block;
 	vcfg->nEntryIndex = 2;
+	vcfg->sFilter.sOuterVlan.eType = GSW_EXTENDEDVLAN_FILTER_TYPE_NO_FILTER;
 	vcfg->sFilter.sInnerVlan.eType = GSW_EXTENDEDVLAN_FILTER_TYPE_DEFAULT;
 	vcfg->sFilter.eEtherType = GSW_EXTENDEDVLAN_FILTER_ETHERTYPE_NO_FILTER;
 	vcfg->sTreatment.bReassignBridgePort = LTQ_TRUE;
@@ -203,8 +218,8 @@ static int update_vlan2(struct core_ops *ops, int base, int num,
 
 static int update_ctp(struct core_ops *ops, struct ext_vlan_info *vlan)
 {
-	static GSW_CTP_portConfig_t *ctp = NULL;
-	static GSW_EXTENDEDVLAN_config_t *vcfg = NULL;
+	GSW_CTP_portConfig_t *ctp = NULL;
+	GSW_EXTENDEDVLAN_config_t *vcfg = NULL;
 	GSW_return_t ret;
 	ltq_bool_t enable;
 	u32 block;
@@ -302,7 +317,7 @@ static int update_ctp(struct core_ops *ops, struct ext_vlan_info *vlan)
 	if (ret < 0)
 		goto UPDATE_ERROR;
 
-	i += vlan->n_vlan1;
+	i += vlan->n_vlan1 * 2;
 	ret = update_vlan1(ops, i, vlan->n_vlan1_drop,
 			   vlan->vlan1_drop_list, 1, vcfg);
 
@@ -376,7 +391,8 @@ static int bp_add_vlan1(struct core_ops *ops, struct vlan1 *vlan,
 		vcfg->sTreatment.sOuterVlan.eVidMode =
 			GSW_EXTENDEDVLAN_TREATMENT_VID_VAL;
 		vcfg->sTreatment.sOuterVlan.eVidVal = vlan->outer_vlan.vid;
-		vcfg->sTreatment.sOuterVlan.eTpid = vlan->outer_vlan.tpid;
+		vcfg->sTreatment.sOuterVlan.eTpid =
+			ext_vlan_filter_to_treat_tpid(vlan->outer_vlan.tpid);
 		vcfg->sTreatment.sOuterVlan.eDei =
 			GSW_EXTENDEDVLAN_TREATMENT_DEI_0;
 
@@ -456,7 +472,8 @@ static int bp_add_vlan2(struct core_ops *ops, struct vlan2 *vlan,
 		vcfg->sTreatment.sOuterVlan.eVidMode =
 			GSW_EXTENDEDVLAN_TREATMENT_VID_VAL;
 		vcfg->sTreatment.sOuterVlan.eVidVal = vlan->outer_vlan.vid;
-		vcfg->sTreatment.sOuterVlan.eTpid = vlan->outer_vlan.tpid;
+		vcfg->sTreatment.sOuterVlan.eTpid =
+			ext_vlan_filter_to_treat_tpid(vlan->outer_vlan.tpid);
 		vcfg->sTreatment.sOuterVlan.eDei =
 			GSW_EXTENDEDVLAN_TREATMENT_DEI_0;
 
@@ -467,7 +484,8 @@ static int bp_add_vlan2(struct core_ops *ops, struct vlan2 *vlan,
 		vcfg->sTreatment.sInnerVlan.eVidMode =
 			GSW_EXTENDEDVLAN_TREATMENT_VID_VAL;
 		vcfg->sTreatment.sInnerVlan.eVidVal = vlan->inner_vlan.vid;
-		vcfg->sTreatment.sInnerVlan.eTpid = vlan->inner_vlan.tpid;
+		vcfg->sTreatment.sInnerVlan.eTpid =
+			ext_vlan_filter_to_treat_tpid(vlan->inner_vlan.tpid);
 		vcfg->sTreatment.sInnerVlan.eDei =
 			GSW_EXTENDEDVLAN_TREATMENT_DEI_0;
 
@@ -541,42 +559,18 @@ static int bp_rm_vlan(struct core_ops *ops, u32 bp,
 		return 0;
 }
 
-static int bp_diff(u32 *bp0, u32 num_bp0, u32 *bp1)
-{
-	u32 i, j;
-
-	for (i = 0; i < num_bp0; i++) {
-		for (j = 0; j < num_bp0 && bp0[j] != bp1[i]; j++)
-			;
-		if (j >= num_bp0)
-			break;
-	}
-	return i;
-}
-
 /* Function for VLAN configure */
 int set_gswip_ext_vlan(struct core_ops *ops, struct ext_vlan_info *vlan,
 		       int flag)
 {
 	static GSW_BRIDGE_portConfig_t bpcfg;
 
-	int ret;
+	int ret = 0;
 	struct priv_ext_vlan *old_priv, *new_priv;
 	size_t new_priv_size;
-	int i, j;
+	u32 i, j;
 
-	/* Assumptions:
-	 * 1. Every time this function is called, one and only one "vlan" is
-	 *    added or removed. No replacement happens.
-	 * 2. The content of 2 vlan_list (not vlan_drop_list) keeps sequence.
-	 *    Only one new item is inserted or removed. No re-ordering happens.
-	 * 3. Bridge ports are not freed before this function is called. This
-	 *    is not compulsary. Just in case any resource free function
-	 *    such as free VLAN block, disable VLAN from bridge port, fails.
-	 * 4. In egress, assume packet at bridge port has no VLAN before
-	 *    Extended VLAN processing to save 2 Extended VLAN entries. This
-	 *    can be changed later if required.
-	 */
+	/* Reconcile CTP ingress table and per-BP egress tables on each change */
 	DP_DEBUG(DP_DBG_FLAG_SWDEV, "ext vlan info bp=%d logic=%d subif=%d\n",
 		 vlan->bp, vlan->logic_port, vlan->subif_grp);
 	ret = update_ctp(ops, vlan);
@@ -603,30 +597,46 @@ int set_gswip_ext_vlan(struct core_ops *ops, struct ext_vlan_info *vlan,
 	/* remember pointer to old private data */
 	old_priv = vlan->priv;
 
-	if (!old_priv) {
-		/* no old private data, vlan is added */
-		ret = bp_add_vlan(ops, vlan, 0, &bpcfg);
-	} else if (old_priv->num_bp < new_priv->num_bp) {
-		/* vlan added */
-		i = bp_diff(old_priv->bp, old_priv->num_bp, new_priv->bp);
-
-		ret = bp_add_vlan(ops, vlan, i, &bpcfg);
-	} else if (old_priv->num_bp > new_priv->num_bp) {
-		/* vlan removed */
-		i = bp_diff(new_priv->bp, new_priv->num_bp, old_priv->bp);
-
-		bp_rm_vlan(ops, old_priv->bp[i], &bpcfg);
-		ret = 0;
-	} else {
-		ret = 0;
+	if (old_priv) {
+		for (i = 0; i < old_priv->num_bp; i++) {
+			for (j = 0; j < new_priv->num_bp; j++) {
+				if (old_priv->bp[i] == new_priv->bp[j])
+					break;
+			}
+			if (j == new_priv->num_bp)
+				bp_rm_vlan(ops, old_priv->bp[i], &bpcfg);
+		}
 	}
 
-	/* return new private data in vlan structure */
-	vlan->priv = new_priv;
+	ret = 0;
+	for (i = 0; i < new_priv->num_bp; i++) {
+		bool found = false;
+
+		if (old_priv) {
+			for (j = 0; j < old_priv->num_bp; j++) {
+				if (old_priv->bp[j] == new_priv->bp[i]) {
+					found = true;
+					break;
+				}
+			}
+		}
+		if (!found) {
+			ret = bp_add_vlan(ops, vlan, (int)i, &bpcfg);
+			if (ret)
+				break;
+		}
+	}
+
+	if (new_priv->num_bp == 0) {
+		devm_kfree(&g_dp_dev->dev, new_priv);
+		vlan->priv = NULL;
+	} else {
+		vlan->priv = new_priv;
+	}
 
 	/* free old private data if any */
 	if (old_priv)
-		devm_kfree(&g_dp_dev->dev, (old_priv));
+		devm_kfree(&g_dp_dev->dev, old_priv);
 	return ret;
 }
 #endif

@@ -29,6 +29,7 @@
 #include <string.h>
 #if defined(__mips__)
 #include "slog/slog.h"
+#include "gpon/prx300.h"
 #include <syslog.h>
 #include <unistd.h>
 #endif
@@ -866,11 +867,128 @@ static void doc_write(void)
 #endif
 }
 
+#if defined(__mips__)
+static void prx300_svc_rule_push(struct prx300_svc_rule *rules, u32 *nr, u32 cap,
+				 u16 gid, s32 rvid, s32 ovid, bool mc)
+{
+	if (rvid == OMCID_PL_VID_NULL || ovid == OMCID_PL_VID_NULL)
+		return;
+	for (u32 k = 0; k < *nr; k++) {
+		if (rules[k].gem_id == gid &&
+		    rules[k].router_vid == rvid &&
+		    rules[k].olt_vid == ovid)
+			return;
+	}
+	if (*nr < cap) {
+		rules[*nr].gem_id = gid;
+		rules[*nr].router_vid = rvid;
+		rules[*nr].olt_vid = ovid;
+		rules[*nr].mc = mc;
+		(*nr)++;
+	}
+}
+
+static void prx300_push_service_map(void)
+{
+	const struct omcid_pl_map *m;
+	struct prx300_svc_rule rules[32];
+	u32 nr = 0u;
+	u16 mgmt_gem_id = 0u;
+	s32 mgmt_vid = 0;
+
+	if (!prx300_is_active())
+		return;
+	m = omcid_place_map();
+	if (!m || !m->compiled)
+		return;
+
+	if (m->intent.mgmt_vid >= 1u && m->intent.mgmt_vid <= 4094u) {
+		for (u32 i = 0; i < m->nsvc && mgmt_gem_id == 0u; i++) {
+			const struct omcid_pl_svc *s = &m->svc[i];
+			if (s->video || s->absent_uni || !s->ngem || s->mc || s->gem[0].id == 0u)
+				continue;
+			for (u32 k = 0; k < s->plan.nvids && k < 12u; k++) {
+				if (s->plan.vids[k] == m->intent.mgmt_vid) {
+					mgmt_gem_id = s->gem[0].id;
+					break;
+				}
+			}
+			for (u32 j = 0; j < s->nds && mgmt_gem_id == 0u; j++) {
+				if (s->ds[j].olt_vid == (s32)m->intent.mgmt_vid)
+					mgmt_gem_id = s->gem[0].id;
+			}
+			for (u32 j = 0; j < s->nus && mgmt_gem_id == 0u; j++) {
+				if (s->us[j].olt_vid == (s32)m->intent.mgmt_vid)
+					mgmt_gem_id = s->gem[0].id;
+			}
+		}
+		if (mgmt_gem_id == 0u) {
+			for (u32 i = 0; i < m->nsvc; i++) {
+				const struct omcid_pl_svc *s = &m->svc[i];
+				if (s->video || s->absent_uni || !s->ngem || s->mc || s->gem[0].id == 0u)
+					continue;
+				if (s->plan.any) {
+					mgmt_gem_id = s->gem[0].id;
+					break;
+				}
+			}
+		}
+		if (mgmt_gem_id != 0u)
+			mgmt_vid = (s32)m->intent.mgmt_vid;
+	} else if (m->intent.mgmt_vid == 0u) {
+		for (u32 i = 0; i < m->nsvc; i++) {
+			const struct omcid_pl_svc *s = &m->svc[i];
+			if (s->video || s->absent_uni || s->mc || !s->ngem || s->gem[0].id == 0u)
+				continue;
+			if (s->host.has && s->host.kept != NULL && s->plan.nvids > 0u) {
+				mgmt_gem_id = s->gem[0].id;
+				mgmt_vid = (s32)s->plan.vids[0];
+				break;
+			}
+		}
+	}
+
+	for (u32 i = 0; i < m->nsvc; i++) {
+		const struct omcid_pl_svc *s = &m->svc[i];
+		if (s->video || s->absent_uni || !s->ngem)
+			continue;
+		for (u32 g = 0; g < s->ngem; g++) {
+			u16 gid = s->gem[g].id;
+			if (gid == 0u)
+				continue;
+			if (s->nds > 0u) {
+				for (u32 j = 0; j < s->nds; j++) {
+					if (mgmt_gem_id != 0u && gid == mgmt_gem_id &&
+					    s->ds[j].olt_vid == mgmt_vid)
+						continue;
+					prx300_svc_rule_push(rules, &nr, 32u, gid,
+							     s->ds[j].router_vid, s->ds[j].olt_vid,
+							     s->mc);
+				}
+			} else if (s->nus > 0u) {
+				if (mgmt_gem_id != 0u && gid == mgmt_gem_id &&
+				    s->us[0].olt_vid == mgmt_vid)
+					continue;
+				prx300_svc_rule_push(rules, &nr, 32u, gid,
+						     s->us[0].router_vid, s->us[0].olt_vid,
+						     s->mc);
+			}
+		}
+	}
+	prx300_mgmt_prepare(mgmt_gem_id, mgmt_vid);
+	prx300_svc_sync(rules, nr);
+	prx300_mgmt_sync(mgmt_gem_id, mgmt_vid);
+}
+#endif
+
 static int compile(struct omci_ctx *ctx, u32 now_ms)
 {
 	int rc = omcid_place_compile(ctx, &g_intent, now_ms);
 	g_updated_s = omcid_oltreq_mono();
 	doc_write();
+#if defined(__mips__)
+	prx300_push_service_map();
+#endif
 	return rc;
 }
 

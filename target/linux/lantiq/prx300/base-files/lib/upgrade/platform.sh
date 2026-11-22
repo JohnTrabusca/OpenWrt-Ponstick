@@ -1,7 +1,7 @@
 PART_NAME=firmware
 REQUIRE_IMAGE_METADATA=1
 
-RAMFS_COPY_BIN='fw_printenv fw_setenv ubinfo tr head mknod sort'
+RAMFS_COPY_BIN='fw_printenv fw_setenv ubinfo ubiblock tr head mknod sort'
 RAMFS_COPY_DATA='/etc/fw_env.config /var/lock/fw_printenv.lock'
 
 platform_check_image() {
@@ -18,13 +18,14 @@ platform_check_image() {
 	esac
 }
 
-prx126_select_inactive_bank() {
+prx126_select_target_bank() {
 	local active
 
 	active=$(grep -o 'rootfsname=rootfs[AB]' /proc/cmdline | sed 's/.*rootfs//')
 
+	# Temporarily flash into the SAME active bank so the other bank (e.g. bankB 0.0.9) stays intact
 	case "$active" in
-	A) echo "B" ;;
+	B) echo "B" ;;
 	*) echo "A" ;;
 	esac
 }
@@ -95,10 +96,10 @@ prx126_do_upgrade() {
 		return 1
 	fi
 
-	target_bank=$(prx126_select_inactive_bank)
+	target_bank=$(prx126_select_target_bank)
 	kernel_vol="kernel${target_bank}"
 	rootfs_vol="rootfs${target_bank}"
-	echo "PRX126 dual-bank upgrade: installing to bank ${target_bank} (${kernel_vol} + ${rootfs_vol})"
+	echo "PRX126 same-bank upgrade: installing to bank ${target_bank} (${kernel_vol} + ${rootfs_vol})"
 
 	tar xf "$tar_file" "$kernel_path" -O > "$kernel_file" || return 1
 	tar xf "$tar_file" "$rootfs_path" -O > "$rootfs_file" || return 1
@@ -145,6 +146,12 @@ prx126_do_upgrade() {
 
 	echo "Flashing ${kernel_vol} (${kernel_node}, ${kernel_size} bytes)..."
 	ubiupdatevol "$kernel_node" "$kernel_file" || return 1
+	echo "Releasing active rootfs mount / ubiblock before flashing ${rootfs_vol}..."
+	prx126_unmount_rootfs_data
+	for mp in $(awk '$3 == "squashfs" && $2 != "/" { print $2 }' /proc/mounts | sort -r); do
+		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+	done
+	ubiblock -r "$rootfs_node" 2>/dev/null || true
 	echo "Flashing ${rootfs_vol} (${rootfs_node}, ${rootfs_size} bytes)..."
 	ubiupdatevol "$rootfs_node" "$rootfs_file" || return 1
 

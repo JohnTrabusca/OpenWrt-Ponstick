@@ -274,6 +274,29 @@ void omio_inproc_record_held(const u8 *msg, u32 len)
 	(void)omio_record(OMIO_DIR_UP, OMIO_TRF_DROPPED | OMIO_TRF_INTERNAL, msg, len);
 }
 
+void omio_prx300_recv(const u8 *msg, u32 len)
+{
+	if (!msg || !len)
+		return;
+	omio_count(&g_counts, OMIO_DIR_DOWN, msg, len);
+	omcid_api_omci_count(OMIO_DIR_DOWN, msg, len);
+	(void)omio_record(OMIO_DIR_DOWN, 0, msg, len);
+}
+
+void omio_prx300_send(int rc, const u8 *msg, u32 len)
+{
+	if (rc < 0) {
+		g_counts.send_fail++;
+		omcid_api_omci_send_failed();
+		return;
+	}
+	if (!msg || !len)
+		return;
+	omio_count(&g_counts, OMIO_DIR_UP, msg, len);
+	omcid_api_omci_count(OMIO_DIR_UP, msg, len);
+	(void)omio_record(OMIO_DIR_UP, 0, msg, len);
+}
+
 /* The two OMCI ids. Out of line so that ioctl() itself stays a frameless tail jump for every other request. */
 static __attribute__((noinline)) int omci_ioctl(int fd, unsigned long request, void *arg, ioctl_fn next)
 {

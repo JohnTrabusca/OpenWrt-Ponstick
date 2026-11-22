@@ -270,7 +270,7 @@ struct omcid_cfg {
 	/* TASKS #672 (W970 §2.1, W972): the local intent — gpon.onu.uvlan / tvlan / mgmt_vlan as read (vi_core.c's sizes) and
 	 * parsed by omcid_svc_intent_parse at every resolve; the daemon hands `intent` to omcid_svc_intent_set when this
 	 * configuration comes into force. The reload's plan names a change of them LIVE (W970 §1.3 (2)) */
-	char uvlan[64], tvlan[256], mgmt_vlan[64], mcast_vlan[64];
+	char uvlan[64], tvlan[256], mgmt_vlan[64], mgmt_mac[32], mcast_vlan[64];
 	char mc_vlan[64];            /* TASKS #740 (W1160): gpon.onu.mc_vlan, the TV's delivery (omcid_svc_intent_parse_mc) */
 	struct omcid_intent intent;
 	int  intent_rc;              /* omcid_svc_intent_parse's answer: < 0 = a text it refused */

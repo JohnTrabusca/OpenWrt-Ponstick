@@ -309,6 +309,8 @@ void omcid_rl_plan(struct omcid_rl_plan *p, const struct omcid_cfg *a, const str
 		live_add(p, "tvlan");
 	if (sdiff(a->mgmt_vlan, b->mgmt_vlan))
 		live_add(p, "mgmt_vlan");
+	if (sdiff(a->mgmt_mac, b->mgmt_mac))
+		live_add(p, "mgmt_mac");
 	if (sdiff(a->mcast_vlan, b->mcast_vlan))
 		live_add(p, "mcast_vlan");   /* omcid_svc_intent_set sets every subscriber port's multicast VLAN again */
 

@@ -183,6 +183,7 @@ function facts(doc) {
 function inspector(o) {
 	injectStyle();
 	o = o || {};
+	const slotName = (typeof o.slotText === 'function') ? o.slotText : imageName;
 	const S = [ 0, 1 ].map(function() { return { busy: false, reply: null, error: null, readAt: null, t0: 0, open: false, filter: '' }; });
 	const parts = [ null, null ];
 	let cmpOn = false, cmpNode = null, timer = null;
@@ -257,7 +258,7 @@ function inspector(o) {
 			const kind = !marking ? '' : (!(p.name in om) ? 'only' : (om[p.name] !== p.version ? 'differ' : ''));
 			return E('tr', { 'class': kind, 'data-name': String(p.name).toLowerCase() }, [
 				E('td', {}, [ p.name, kind === 'only' ? E('span', { 'class': 'pps-mk only' }, [ _('only here') ]) : '',
-					kind === 'differ' ? E('span', { 'class': 'pps-mk differ', 'title': _('%s has %s').format(imageName(1 - slot), om[p.name]) }, [ _('other: %s').format(om[p.name]) ]) : '' ]),
+					kind === 'differ' ? E('span', { 'class': 'pps-mk differ', 'title': _('%s has %s').format(slotName(1 - slot), om[p.name]) }, [ _('other: %s').format(om[p.name]) ]) : '' ]),
 				E('td', { 'class': 'v' }, [ p.version || '' ]) ]);
 		});
 		const input = E('input', { 'type': 'search', 'class': 'cbi-input-text', 'placeholder': _('Filter packages'), 'aria-label': _('Filter packages'), 'value': S[slot].filter });
@@ -337,7 +338,7 @@ function inspector(o) {
 		else if (cmpOn) {
 			const fa = facts(a), fb = facts(b);
 			kids.push(E('div', { 'class': 'pps-hscroll' }, [ E('table', { 'class': 'pps-cmp-t' }, [
-				E('tr', {}, [ E('th', {}, [ '' ]), E('th', {}, [ imageName(0) ]), E('th', {}, [ imageName(1) ]) ])
+				E('tr', {}, [ E('th', {}, [ '' ]), E('th', {}, [ slotName(0) ]), E('th', {}, [ slotName(1) ]) ])
 			].concat(fa.map(function(f, i) {
 				const va = [ f[2], f[3] ].filter(function(x) { return x; }).join(' · '), vb = [ fb[i][2], fb[i][3] ].filter(function(x) { return x; }).join(' · ');
 				return E('tr', { 'class': va !== vb ? 'd' : '', 'data-k': f[0] }, [ E('td', {}, [ f[1] ]), E('td', {}, [ va || '—' ]), E('td', {}, [ vb || '—' ]) ]);
@@ -346,23 +347,23 @@ function inspector(o) {
 			if (pa && pb) {
 				const d = diff(pa, pb);
 				kids.push(E('div', { 'class': 'pps-sum' }, [
-					E('span', {}, [ _('Only in %s: %d').format(imageName(0), d.onlyA.length) ]),
-					E('span', {}, [ _('Only in %s: %d').format(imageName(1), d.onlyB.length) ]),
+					E('span', {}, [ _('Only in %s: %d').format(slotName(0), d.onlyA.length) ]),
+					E('span', {}, [ _('Only in %s: %d').format(slotName(1), d.onlyB.length) ]),
 					E('span', {}, [ _('Different versions: %d').format(d.differ.length) ]),
 					E('span', {}, [ _('The same: %d').format(d.same) ]) ]));
 				const col = function(title, list, fmt) {
 					return E('div', {}, [ E('h5', {}, [ title ]), list.length ? E('ul', {}, list.map(fmt)) : E('p', { 'class': 'pps-note' }, [ _('none') ]) ]);
 				};
 				kids.push(E('div', { 'class': 'pps-cols' }, [
-					col(_('Only in %s').format(imageName(0)), d.onlyA, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.version || '' ]) ]); }),
-					col(_('Only in %s').format(imageName(1)), d.onlyB, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.version || '' ]) ]); }),
+					col(_('Only in %s').format(slotName(0)), d.onlyA, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.version || '' ]) ]); }),
+					col(_('Only in %s').format(slotName(1)), d.onlyB, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.version || '' ]) ]); }),
 					col(_('Different versions'), d.differ, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.a + ' → ' + p.b ]) ]); })
 				]));
 				kids.push(E('p', { 'class': 'pps-note' }, [ _('The package lists above mark the same rows.') ]));
 			}
 			else
 				kids.push(E('p', { 'class': 'pps-note' }, [ !pa && !pb ? _('Neither image keeps a package list, so only the facts above can be compared.')
-					: _('%s keeps no package list (the stock firmware has none), so the packages cannot be compared.').format(imageName(pa ? 1 : 0)) ]));
+					: _('%s keeps no package list (the stock firmware has none), so the packages cannot be compared.').format(slotName(pa ? 1 : 0)) ]));
 		}
 		dom_content(cmpNode, kids);
 	}

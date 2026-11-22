@@ -1403,6 +1403,18 @@ function ident_me_get() {
 	return out;
 }
 
+function prx_a0_trim(s, off, n) {
+	let end = off + n;
+	while (end > off) {
+		const c = ord(s, end - 1) ?? 0;
+		if (c == 0x20 || c == 0x00 || c == 0xff)
+			end--;
+		else
+			break;
+	}
+	return substr(s, off, end - off);
+}
+
 function identity() {
 	const r = { omcid: { running: false }, library: { loaded: false }, eeprom: null };
 	const pid = omcid_pid();
@@ -1411,6 +1423,45 @@ function identity() {
 		for (let k, v in ident_me_get())
 			r.omcid[k] = v;
 		r.library = ident_doc(omcid_doc(pid));         // TASKS #621: omcid applies the saved identity itself
+	}
+	const prx = prx300_pon_status();
+	if (prx.is_prx300) {
+		const vid = r.omcid.vendor_id ?? '00000000';
+		const eqid = r.omcid.equipment_id ?? hexbytes('', 0, 20);
+		const doc = jparse(readfile('/var/run/omci-ng/sfp_i2c.json'));
+		const id = (type(doc) == 'object' && type(doc.sfp_i2c) == 'object' && type(doc.sfp_i2c.identity) == 'object')
+			? doc.sfp_i2c.identity : null;
+		if (id) {
+			r.eeprom = {
+				vendor_id: vid,
+				equipment_id: eqid,
+				vendor: id.vendor ?? '',
+				vendor_oui: id.vendor_oui ?? '00:00:00',
+				part_number: id.part_number ?? '',
+				revision: id.revision ?? '',
+				vendor_sn: id.vendor_sn ?? '',
+				date_code: id.date_code ?? '',
+				stored: true
+			};
+		} else {
+			const raw = readfile('/sys/bus/i2c/devices/0-0050/eeprom');
+			if (type(raw) == 'string' && length(raw) >= 96) {
+				r.eeprom = {
+					vendor_id: vid,
+					equipment_id: eqid,
+					vendor: prx_a0_trim(raw, 20, 16),
+					vendor_oui: sprintf('%02X:%02X:%02X', ord(raw, 37) ?? 0, ord(raw, 38) ?? 0, ord(raw, 39) ?? 0),
+					part_number: prx_a0_trim(raw, 40, 16),
+					revision: prx_a0_trim(raw, 56, 4),
+					vendor_sn: prx_a0_trim(raw, 68, 16),
+					date_code: prx_a0_trim(raw, 84, 8),
+					stored: true
+				};
+			} else {
+				r.eeprom = { vendor_id: vid, equipment_id: eqid, stored: false };
+			}
+		}
+		return r;
 	}
 	const env = envmap(exec_argv('/usr/sbin/fw_printenv', [ 'sfp_a2_info' ], { secs: 5 }).out);
 	r.eeprom = a2_fields(env.sfp_a2_info);
@@ -2267,7 +2318,92 @@ function qos_hw_gem_args() {
 	return svcmap_gem_args(QOS_HW_SVCMAP);
 }
 
+function qos_hw_prx300() {
+	const tconts = [], gem_ports = [], tc_map = {}, gem_meta = {};
+	const sm = jparse(readfile(QOS_HW_SVCMAP));
+	const add_tc = (alloc) => {
+		if (alloc == null)
+			return null;
+		const k = '' + alloc;
+		if (!(k in tc_map)) {
+			const idx = length(tconts);
+			tc_map[k] = idx;
+			push(tconts, { idx: idx, alloc_id: alloc });
+		}
+		return tc_map[k];
+	};
+	if (type(sm) == 'object') {
+		for (let t in (type(sm.tconts) == 'array' ? sm.tconts : []))
+			if (type(t) == 'object')
+				add_tc(t.alloc_id);
+		for (let s in (type(sm.services) == 'array' ? sm.services : [])) {
+			if (type(s) != 'object' || type(s.gem_ports) != 'array')
+				continue;
+			for (let gp in s.gem_ports) {
+				if (type(gp) != 'object' || type(gp.id) != 'int')
+					continue;
+				const ds = gp.direction ?? (s.mc ? 'down' : 'both');
+				const dir = (ds == 'up') ? 1 : (ds == 'down') ? 2 : 3;
+				const tc_idx = (type(gp.tcont) == 'object') ? add_tc(gp.tcont.alloc_id) : null;
+				gem_meta['' + gp.id] = { dir: dir, tc_idx: tc_idx, is_mc: !!s.mc };
+			}
+		}
+	}
+	const dp = readfile('/sys/kernel/debug/dp/port');
+	if (type(dp) == 'string') {
+		let in_pon = false;
+		for (let l in split(dp, '\n')) {
+			const pm = match(l, /^([0-9]+):.*dp_port=([0-9]+)/);
+			if (pm) {
+				in_pon = (+pm[2] == 2);
+				continue;
+			}
+			if (!in_pon)
+				continue;
+			const sm_l = match(l, /subif=0x([0-9a-fA-F]+).*device_name=([^\s,)]+)/);
+			if (!sm_l)
+				continue;
+			const subif = hex(sm_l[1]), dev = sm_l[2];
+			if (dev == 'gem-omci') {
+				push(gem_ports, { idx: subif, id: 0, is_omci: true, direction: 3, enable: 1 });
+			} else {
+				const gm = match(dev, /^gem([0-9]+)$/);
+				if (!gm)
+					continue;
+				const gid = +gm[1], meta = gem_meta['' + gid];
+				const ent = {
+					idx: subif,
+					id: gid,
+					is_omci: false,
+					is_mc: meta ? meta.is_mc : (gid == 65534),
+					direction: meta ? meta.dir : 3,
+					enable: 1
+				};
+				if (meta && meta.tc_idx != null)
+					ent.us = { tcont: meta.tc_idx };
+				push(gem_ports, ent);
+			}
+		}
+	}
+	return {
+		tconts: tconts,
+		gem_ports: gem_ports,
+		queues: [],
+		schedulers: [],
+		shapers: [],
+		meters: [],
+		egress_ports: [],
+		calls: 0,
+		errors: [],
+		cost_ms: 0,
+		gem_source: 'dp_port',
+		age_s: 0
+	};
+}
+
 function qos_hw_get() {
+	if (prx300_pon_status().is_prx300)
+		return qos_hw_prx300();
 	const now = uptime();
 	if (qos_hw_text != null && now - qos_hw_ts < QOS_HW_CACHE_S)
 		return { ...json(qos_hw_text).qos_hw, gem_source: qos_hw_src, age_s: int(now - qos_hw_ts) };
@@ -3001,6 +3137,13 @@ const methods = {
 			const sw = exec_argv(BIN_CONFIG_ONU, [ 'switch' ], { secs: 15 });
 			if (sw.rc == 1)
 				return { ok: false, error: 'a flash job (a copy, a slot size change or a flash test) is running; try again when it has finished' };
+			if (s.other == 'bankA' || s.other == 'bankB') {
+				if (sw.rc != 0)
+					return { ok: false, error: trim(sw.err || sw.out || sprintf('config_onu switch failed (rc %d)', sw.rc)) };
+				const v = trim(exec_argv('/usr/sbin/fw_printenv', [ '-n', 'commit_bank' ], { secs: 5 }).out ?? '');
+				const committed = length(v) ? ('bank' + v) : null;
+				return (committed == s.other) ? { ok: true, committed: committed } : { ok: false, error: sprintf('commit_bank is still %s', committed ?? '?') };
+			}
 			const env = envmap(exec_argv('/usr/sbin/fw_printenv', [ 'committed_image' ], { secs: 5 }).out);
 			const committed = (env.committed_image != null) ? 'image' + env.committed_image : null;
 			return (committed == s.other) ? { ok: true, committed: committed } : { ok: false, error: sprintf('committed_image is still %s', committed ?? '?') };

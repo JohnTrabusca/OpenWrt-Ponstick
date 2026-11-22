@@ -33,8 +33,9 @@ struct pon_eth_tcont {
 	struct net_device *ndev;
 	struct pon_eth_priv *master;
 	struct list_head list;
-	u16 tcont_idx;
+	u16 tcont_idx;		/* qos_idx: 0 = OMCI, 1..63 = data T-CONT */
 	u16 alloc_id;
+	u16 alloc_idx;
 	u32 alloc_link_ref;
 };
 
@@ -85,6 +86,12 @@ static int32_t pon_eth_dp_rx(struct net_device *rxif, struct net_device *txif,
 {
 	struct net_device *ndev = rxif;
 
+	if (!skb || skb->len <= sizeof(struct pmac_rx_hdr)) {
+		if (skb)
+			dev_kfree_skb_any(skb);
+		return 0;
+	}
+
 	if (!ndev && g_pon_eth) {
 		if (g_pon_eth->gem_by_idx[0])
 			ndev = g_pon_eth->gem_by_idx[0]->ndev;
@@ -95,6 +102,9 @@ static int32_t pon_eth_dp_rx(struct net_device *rxif, struct net_device *txif,
 		dev_kfree_skb_any(skb);
 		return 0;
 	}
+
+	/* Strip 8-byte PMAC header prepended by DPM before L2 framing */
+	skb_pull(skb, sizeof(struct pmac_rx_hdr));
 
 	skb->dev = ndev;
 	skb->protocol = eth_type_trans(skb, ndev);
@@ -145,6 +155,16 @@ static netdev_tx_t pon_gem_start_xmit(struct sk_buff *skb,
 		return NETDEV_TX_OK;
 	}
 
+	if (skb_put_padto(skb, ETH_ZLEN)) {
+		ndev->stats.tx_dropped++;
+		return NETDEV_TX_OK;
+	}
+
+	((struct dma_tx_desc_1 *)&skb->DW1)->field.ep = gem->subif.port_id;
+	((struct dma_tx_desc_0 *)&skb->DW0)->field.dest_sub_if_id =
+		gem->subif.subif;
+	len = skb->len;
+
 	ret = dp_xmit(ndev, &gem->subif, skb, len, 0);
 	if (ret == DP_SUCCESS) {
 		ndev->stats.tx_packets++;
@@ -155,9 +175,21 @@ static netdev_tx_t pon_gem_start_xmit(struct sk_buff *skb,
 	return NETDEV_TX_OK;
 }
 
+static void pon_gem_uninit(struct net_device *ndev)
+{
+	struct pon_eth_gem *gem = netdev_priv(ndev);
+
+	if (gem->subif_registered) {
+		dp_register_subif_ext(0, pon_eth_owner(), ndev, ndev->name,
+				      &gem->subif, NULL, DP_F_DEREGISTER);
+		gem->subif_registered = false;
+	}
+}
+
 static const struct net_device_ops pon_gem_ops = {
 	.ndo_open		= pon_eth_open,
 	.ndo_stop		= pon_eth_stop,
+	.ndo_uninit		= pon_gem_uninit,
 	.ndo_start_xmit		= pon_gem_start_xmit,
 	.ndo_set_mac_address	= eth_mac_addr,
 };
@@ -201,19 +233,67 @@ static struct pon_eth_tcont *pon_tcont_find_by_ifindex(struct pon_eth_priv *mast
 	return NULL;
 }
 
+static int pon_tcont_fw_link(struct pon_eth_tcont *tc)
+{
+	u32 req, rep[2] = { 0 };
+	int ret;
+
+	if (!tc || !tc->alloc_id || !tc->tcont_idx)
+		return 0;
+
+	/* 0x2063 READ: byte0=qos_idx (tcont_idx), bit23=1 (link), bits13:0=alloc_id */
+	req = ((u32)(tc->tcont_idx & 0xff) << 24) | BIT(23) | (tc->alloc_id & 0x3fff);
+	ret = pon_mbox_send(PONFW_ALLOC_ID_LINK_CMD_ID, PON_MBOX_D_READ,
+			    &req, sizeof(req), rep, sizeof(rep));
+	if (ret < 0) {
+		netdev_err(tc->ndev, "0x2063 link qos_idx=%u alloc_id=%u failed: %d\n",
+			   tc->tcont_idx, tc->alloc_id, ret);
+		return ret;
+	}
+	if (ret != sizeof(rep)) {
+		netdev_err(tc->ndev, "0x2063 link qos_idx=%u alloc_id=%u short reply: %d\n",
+			   tc->tcont_idx, tc->alloc_id, ret);
+		return -EIO;
+	}
+
+	tc->alloc_idx = rep[1] & 0xff;
+	if (rep[0] & BIT(22)) { /* byte 1 bit 6 (0x40) = linked */
+		tc->alloc_link_ref = rep[1];
+		netdev_info(tc->ndev, "T-CONT linked: qos_idx=%u alloc_id=%u alloc_idx=%u ref=0x%08x\n",
+			    tc->tcont_idx, tc->alloc_id, tc->alloc_idx, tc->alloc_link_ref);
+		return 0;
+	}
+
+	netdev_info(tc->ndev, "T-CONT link pending PLOAM: qos_idx=%u alloc_id=%u (rep=%08x %08x)\n",
+		    tc->tcont_idx, tc->alloc_id, rep[0], rep[1]);
+	return -EAGAIN;
+}
+
 static int pon_gem_fw_add(struct pon_eth_gem *gem)
 {
 	u32 msg[3] = { 0 };
 	u32 w0 = 0, w1 = 0, w2 = 0;
 	u8 dir = gem->dir ? gem->dir : 3;
 	u16 max_sz = gem->max_size ? gem->max_size : 2048;
+	int ret;
 
 	/* Only push non-OMCI data GEM ports to PON FW 0x2060 */
 	if (gem->traffic_type == 1 || gem->gem_id == 0)
 		return 0;
 
-	if (!gem->tcont)
-		dir = 2; /* DS-only if no T-CONT linked */
+	if (gem->tcont) {
+		if (!gem->tcont->alloc_link_ref)
+			pon_tcont_fw_link(gem->tcont);
+		if (gem->tcont->alloc_link_ref) {
+			w1 |= ((u32)(gem->tcont->alloc_id & 0x3fff) << 16);
+			w2 = gem->tcont->alloc_link_ref;
+		} else {
+			/* DS-only until ALLOC_ID_LINK completes over PLOAM */
+			dir = 2;
+		}
+	} else {
+		dir = 2;
+	}
 
 	w0 |= ((u32)gem->gem_id << 16);
 	w0 |= ((u32)(gem->traffic_type & 0x3) << 14);
@@ -224,39 +304,34 @@ static int pon_gem_fw_add(struct pon_eth_gem *gem)
 		w0 |= (u32)gem->gem_idx;
 	}
 
-	if (gem->tcont) {
-		if (!gem->tcont->alloc_link_ref && gem->tcont->tcont_idx) {
-			u32 req = gem->tcont->tcont_idx & 0x3f;
-			u32 rep[2] = { 0 };
-
-			if (pon_mbox_send(PONFW_ALLOC_ID_READ_CMD_ID,
-					  PON_MBOX_D_READ, &req, sizeof(req),
-					  rep, sizeof(rep)) == sizeof(rep)) {
-				gem->tcont->alloc_link_ref = rep[1];
-			}
-		}
-		w1 |= ((u32)(gem->tcont->alloc_id & 0x3fff) << 16);
-		w2 = gem->tcont->alloc_link_ref;
-	}
 	w1 |= (u32)(max_sz & 0x3fff);
 
 	msg[0] = w0;
 	msg[1] = w1;
 	msg[2] = w2;
 
-	return pon_mbox_send(PONFW_GEM_PORT_CMD_ID, PON_MBOX_D_WRITE,
-			     msg, sizeof(msg), NULL, 0);
+	ret = pon_mbox_send(PONFW_GEM_PORT_CMD_ID, PON_MBOX_D_WRITE,
+			    msg, sizeof(msg), NULL, 0);
+	if (ret < 0)
+		netdev_err(gem->ndev, "0x2060 GEM add failed (gem_id=%u idx=%u dir=%u alloc=%u ref=0x%08x): %d\n",
+			   gem->gem_id, gem->gem_idx, dir,
+			   gem->tcont ? gem->tcont->alloc_id : 0, w2, ret);
+	else
+		netdev_info(gem->ndev, "Mapped GEM id=%u idx=%u dir=%u alloc=%u ref=0x%08x\n",
+			    gem->gem_id, gem->gem_idx, dir,
+			    gem->tcont ? gem->tcont->alloc_id : 0, w2);
+	return ret;
 }
 
 static void pon_gem_fw_del(struct pon_eth_gem *gem)
 {
-	u32 msg[2] = { 0 };
+	u32 msg;
 
 	if (!gem->fw_configured)
 		return;
-	msg[0] = gem->gem_idx & 0x3fff;
+	msg = gem->gem_id & 0xffff;
 	pon_mbox_send(PONFW_GEM_PORT_REMOVE_CMD_ID, PON_MBOX_D_WRITE,
-		      msg, sizeof(msg), NULL, 0);
+		      &msg, sizeof(msg), NULL, 0);
 	gem->fw_configured = false;
 }
 
@@ -312,7 +387,11 @@ static int pon_gem_newlink(struct net_device *ndev,
 
 	gem->subif.port_id = master->dp_port_id;
 	gem->subif.subif = gem->gem_idx;
-	sdata.ctp_dev = ndev;
+	sdata.deq_port_idx = gem->tcont ? (s8)gem->tcont->tcont_idx : 0;
+	if (gem->traffic_type == 1) {
+		sdata.flag_ops |= DP_SUBIF_SWDEV;
+		sdata.swdev_en_flag = 0;
+	}
 	ret = dp_register_subif_ext(0, pon_eth_owner(), ndev, ndev->name,
 				    &gem->subif, &sdata, 0);
 	if (ret != DP_SUCCESS) {
@@ -320,6 +399,9 @@ static int pon_gem_newlink(struct net_device *ndev,
 		unregister_netdevice(ndev);
 		return -EIO;
 	}
+
+	netdev_info(ndev, "Registered GEM subif=%u gem_id=%u deq_port_idx=%d q_id=%d\n",
+		    gem->gem_idx, gem->gem_id, sdata.deq_port_idx, sdata.q_id);
 
 	if (pon_gem_fw_add(gem) >= 0 && gem->gem_id != 0 && gem->traffic_type == 0)
 		gem->fw_configured = true;
@@ -336,11 +418,6 @@ static void pon_gem_dellink(struct net_device *ndev, struct list_head *head)
 	struct pon_eth_priv *master = gem->master;
 
 	pon_gem_fw_del(gem);
-	if (gem->subif_registered) {
-		dp_register_subif_ext(0, pon_eth_owner(), ndev, ndev->name,
-				      &gem->subif, NULL, DP_F_DEREGISTER);
-		gem->subif_registered = false;
-	}
 	if (master && master->gem_by_idx[gem->gem_idx] == gem) {
 		master->gem_by_idx[gem->gem_idx] = NULL;
 		list_del(&gem->list);
@@ -392,6 +469,7 @@ static int pon_tcont_newlink(struct net_device *ndev,
 {
 	struct pon_eth_tcont *tc = netdev_priv(ndev);
 	struct nlattr **data = params->data;
+	int ret;
 
 	if (!g_pon_eth)
 		return -ENODEV;
@@ -403,22 +481,29 @@ static int pon_tcont_newlink(struct net_device *ndev,
 	tc->alloc_id = (data && data[IFLA_PON_TCONT_ID]) ?
 		       nla_get_u16(data[IFLA_PON_TCONT_ID]) : 0;
 
-	if (tc->alloc_id) {
-		u32 req = tc->alloc_id & 0xffff;
-		u32 rep = 0;
-
-		pon_mbox_send(PONFW_ALLOC_ID_CMD_ID, PON_MBOX_D_WRITE,
-			      &req, sizeof(req), &rep, sizeof(rep));
-	}
+	ret = register_netdevice(ndev);
+	if (ret)
+		return ret;
 
 	list_add_tail(&tc->list, &g_pon_eth->tcont_list);
-	return register_netdevice(ndev);
+	pon_tcont_fw_link(tc);
+	return 0;
 }
 
 static void pon_tcont_dellink(struct net_device *ndev, struct list_head *head)
 {
 	struct pon_eth_tcont *tc = netdev_priv(ndev);
 
+	if (tc->alloc_link_ref) {
+		u32 msg[2] = {
+			tc->alloc_id & 0x3fff,
+			tc->alloc_link_ref,
+		};
+
+		pon_mbox_send(PONFW_ALLOC_ID_UNLINK_CMD_ID, PON_MBOX_D_WRITE,
+			      msg, sizeof(msg), NULL, 0);
+		tc->alloc_link_ref = 0;
+	}
 	list_del(&tc->list);
 	unregister_netdevice_queue(ndev, head);
 }
@@ -437,10 +522,65 @@ static void pon_eth_ploam_cb(u32 state)
 {
 	if (!g_pon_eth || !g_pon_eth->ndev)
 		return;
-	if (state == 5 || state == 50 || state == 51)
+	if (state == 5 || state == 50 || state == 51 || state == 52)
 		netif_carrier_on(g_pon_eth->ndev);
 	else
 		netif_carrier_off(g_pon_eth->ndev);
+}
+
+static void pon_eth_alloc_link_cb(const void *msg, size_t len)
+{
+	const u8 *b = msg;
+	struct pon_eth_tcont *tc;
+	struct pon_eth_gem *gem;
+	u16 alloc_id;
+
+	if (!g_pon_eth || !msg || len < 8)
+		return;
+
+	alloc_id = ((u16)(b[2] & 0x3f) << 8) | b[3];
+
+	rtnl_lock();
+	list_for_each_entry(tc, &g_pon_eth->tcont_list, list) {
+		if (tc->alloc_id != alloc_id)
+			continue;
+		if (!tc->alloc_link_ref)
+			pon_tcont_fw_link(tc);
+		if (tc->alloc_link_ref) {
+			list_for_each_entry(gem, &g_pon_eth->gem_list, list) {
+				if (gem->tcont != tc)
+					continue;
+				if (pon_gem_fw_add(gem) >= 0 &&
+				    gem->gem_id != 0 && gem->traffic_type == 0)
+					gem->fw_configured = true;
+			}
+		}
+	}
+	rtnl_unlock();
+}
+
+static void pon_eth_alloc_unlink_cb(const void *msg, size_t len, u8 seq)
+{
+	const u8 *b = msg;
+	struct pon_eth_tcont *tc;
+	u16 alloc_id;
+	u32 ref;
+
+	if (g_pon_eth && msg && len >= 8) {
+		alloc_id = ((u16)(b[2] & 0x3f) << 8) | b[3];
+		ref = ((u32)b[4] << 24) | ((u32)b[5] << 16) |
+		      ((u32)b[6] << 8) | b[7];
+
+		rtnl_lock();
+		list_for_each_entry(tc, &g_pon_eth->tcont_list, list) {
+			if (tc->alloc_id == alloc_id &&
+			    (!tc->alloc_link_ref || tc->alloc_link_ref == ref))
+				tc->alloc_link_ref = 0;
+		}
+		rtnl_unlock();
+	}
+
+	pon_mbox_send_ack(PONFW_ALLOC_ID_UNLINK_CMD_ID, PON_MBOX_D_WRITE, seq);
 }
 
 static int pon_eth_register_dp_port(struct pon_eth_priv *priv)
@@ -535,6 +675,8 @@ static int pon_eth_probe(struct platform_device *pdev)
 	netif_carrier_off(ndev);
 	g_pon_eth = priv;
 	pon_mbox_ploam_state_callback_func_register(pon_eth_ploam_cb);
+	pon_mbox_alloc_id_link_callback_register(pon_eth_alloc_link_cb);
+	pon_mbox_alloc_id_unlink_callback_register(pon_eth_alloc_unlink_cb);
 	dev_info(dev, "PRX300 PON Ethernet master %s ready (DPM port %d)\n",
 		 ndev->name, priv->dp_port_id);
 	return 0;
@@ -544,6 +686,8 @@ static void pon_eth_remove(struct platform_device *pdev)
 {
 	struct pon_eth_priv *priv = platform_get_drvdata(pdev);
 
+	pon_mbox_alloc_id_unlink_callback_register(NULL);
+	pon_mbox_alloc_id_link_callback_register(NULL);
 	pon_mbox_ploam_state_callback_func_register(NULL);
 	g_pon_eth = NULL;
 	unregister_netdev(priv->ndev);

@@ -29,6 +29,9 @@
 #include <errno.h>
 #include <unistd.h>
 #include <signal.h>
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
 
 #ifndef MP_SANDBOX
 #include <sys/socket.h>
@@ -134,6 +137,17 @@ static long read_netdev(u32 n)
 }
 static long read_status(void)
 {
+#if defined(__mips__) && !defined(MP_SANDBOX)
+	if (prx300_is_active()) {
+		u32 st = 0u;
+		strbuf sb;
+		if (prx300_ploam_state_get(&st, NULL, NULL) != 0)
+			return -1;
+		sb_init(&sb, status_buf, sizeof status_buf);
+		sb_printf(&sb, "current state = %u\n", st);
+		return sb_ok(&sb) ? (long)sb.len : -1;
+	}
+#endif
 	return io_read_file("/proc/driver/onu/status", status_buf, sizeof status_buf);
 }
 static int read_carrier(const char *dev, bool *carrier)
@@ -167,10 +181,10 @@ static int read_link(const char *dev, struct mp_link *lk)
 	strlcpy(ifr.ifr_name, dev, IFNAMSIZ);
 	if (ioctl(fd, SIOCGIFADDR, &ifr) == 0) {
 		const struct sockaddr_in *sin = (const struct sockaddr_in *)(void *)&ifr.ifr_addr;
-		u32 a = sin->sin_addr.s_addr;                            /* network byte order */
+		const u8 *ipb = (const u8 *)&sin->sin_addr.s_addr;       /* network byte order */
 		strbuf sb;
 		sb_init(&sb, lk->ipv4, sizeof lk->ipv4);
-		sb_printf(&sb, "%u.%u.%u.%u", a & 0xff, (a >> 8) & 0xff, (a >> 16) & 0xff, (a >> 24) & 0xff);
+		sb_printf(&sb, "%u.%u.%u.%u", ipb[0], ipb[1], ipb[2], ipb[3]);
 		lk->leased = sb_ok(&sb);
 	}
 	close(fd);
@@ -232,6 +246,10 @@ int main(int argc, char **argv, char **envp)
 	run.state = -1;
 	run.iface = MP_IFACE_DEFAULT;
 	run.device = MP_DEV_DEFAULT;
+#if defined(__mips__) && !defined(MP_SANDBOX)
+	if (prx300_is_active())
+		run.device = PRX300_MGMT_IFNAME;
+#endif
 
 	for (int i = 1; i < argc; i++) {
 		if (str_eq(argv[i], "--window") && i + 1 < argc) {

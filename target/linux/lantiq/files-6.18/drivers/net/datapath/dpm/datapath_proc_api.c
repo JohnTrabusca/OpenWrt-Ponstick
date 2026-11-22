@@ -40,7 +40,7 @@ static void *dp_seq_next(struct seq_file *s, void *v, loff_t *pos)
 {
 	struct dp_proc_file_entry *p = s->private;
 
-	*pos = p->pos;
+	(*pos)++;
 
 	if (p->pos >= 0)
 		return p;

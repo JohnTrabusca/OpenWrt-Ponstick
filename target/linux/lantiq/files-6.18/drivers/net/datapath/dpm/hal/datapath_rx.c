@@ -324,12 +324,25 @@ static int dp_handle_lct(struct pmac_port_info *dp_port,
 		return -1;
 	}
 
-	/* Unicast: deliver exclusively to LCT if dst MAC matches LCT MAC
-	 * (or optional configured link-partner src MAC). */
-	if (!ether_addr_equal(ethhdr->h_dest, lct_dev->dev_addr) &&
-	    (!is_valid_ether_addr(dp_port->lct_link_partner_mac) ||
-	     !ether_addr_equal(ethhdr->h_source, dp_port->lct_link_partner_mac)))
-		return -1;
+	/* Unicast: deliver exclusively to LCT if dst MAC matches LCT MAC,
+	 * its bridge master MAC (e.g. br-lan), or configured link-partner src MAC. */
+	{
+		struct net_device *master;
+		bool match = ether_addr_equal(ethhdr->h_dest, lct_dev->dev_addr);
+
+		if (!match) {
+			master = netdev_master_upper_dev_get_rcu(lct_dev);
+			if (master && ether_addr_equal(ethhdr->h_dest, master->dev_addr))
+				match = true;
+		}
+		if (!match &&
+		    is_valid_ether_addr(dp_port->lct_link_partner_mac) &&
+		    ether_addr_equal(ethhdr->h_source, dp_port->lct_link_partner_mac))
+			match = true;
+
+		if (!match)
+			return -1;
+	}
 
 	DP_DEBUG(DP_DBG_FLAG_PAE, "LCT unicast pkt sent lct(%s)\n",
 		 lct_dev->name);

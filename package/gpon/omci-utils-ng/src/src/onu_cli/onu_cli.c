@@ -256,7 +256,59 @@ static int parse_options(int argc, char **argv)
 static int prx300_onu_cli(int argc, char **argv)
 {
 	if (argc < 2 || strcmp(argv[1], "help") == 0) {
-		dprintf(1, "errorcode=0 commands: ploamsg lanpsg ddm mbox\n");
+		dprintf(1, "errorcode=0 commands: ploamsg lanpsg lantcg gpegtcg gsw_macs ddm reg regw mbox\n");
+		return 0;
+	}
+	if (strcmp(argv[1], "lantcg") == 0) {
+		u64 rxb = 0, txb = 0;
+		u32 rxp32 = 0, txp32 = 0;
+		unsigned long long rxp = 0, txp = 0;
+		if (prx300_gsw_rmon_ctp(4u, 0u, &rxb, &txb, &rxp32, &txp32) == 0) {
+			rxp = rxp32;
+			txp = txp32;
+		} else {
+			unsigned long long rxb_u = 0, txb_u = 0;
+			FILE *f;
+			if ((f = fopen("/sys/class/net/eth0_0/statistics/rx_bytes", "r"))) { (void)fscanf(f, "%llu", &rxb_u); fclose(f); rxb = rxb_u; }
+			if ((f = fopen("/sys/class/net/eth0_0/statistics/tx_bytes", "r"))) { (void)fscanf(f, "%llu", &txb_u); fclose(f); txb = txb_u; }
+			if ((f = fopen("/sys/class/net/eth0_0/statistics/rx_packets", "r"))) { (void)fscanf(f, "%llu", &rxp); fclose(f); }
+			if ((f = fopen("/sys/class/net/eth0_0/statistics/tx_packets", "r"))) { (void)fscanf(f, "%llu", &txp); fclose(f); }
+		}
+		if (!g_silence)
+			dprintf(1, "errorcode=0 rx_bytes=%llu tx_bytes=%llu rx_frames=%llu tx_frames=%llu\n",
+				(unsigned long long)rxb, (unsigned long long)txb, rxp, txp);
+		return 0;
+	}
+	if (strcmp(argv[1], "gpegtcg") == 0 && argc >= 3) {
+		unsigned long idx = strtoul(argv[2], NULL, 10);
+		u64 rxb = 0, txb = 0;
+		u32 rxp = 0, txp = 0;
+		if (idx >= 16ul || prx300_gsw_rmon_ctp(2u, (u32)idx, &rxb, &txb, &rxp, &txp) < 0) {
+			dprintf(1, "errorcode=-1\n");
+			return -1;
+		}
+		if (!g_silence)
+			dprintf(1, "errorcode=0 rx_bytes=%llu tx_bytes=%llu rx_frames=%u tx_frames=%u\n",
+				(unsigned long long)rxb, (unsigned long long)txb, (unsigned)rxp, (unsigned)txp);
+		return 0;
+	}
+	if (strcmp(argv[1], "gsw_macs") == 0) {
+		static struct prx300_mac_entry ents[512];
+		int n = prx300_gsw_mac_table(ents, (u32)(sizeof ents / sizeof ents[0]));
+		if (n < 0) {
+			dprintf(1, "errorcode=%d\n", n);
+			return -1;
+		}
+		if (!g_silence) {
+			dprintf(1, "errorcode=0 count=%d\n", n);
+			for (int i = 0; i < n; i++) {
+				const struct prx300_mac_entry *e = &ents[i];
+				dprintf(1, "mac=%02x:%02x:%02x:%02x:%02x:%02x fid=%u bp=%u static=%u age=%d hit=%u subif=%u\n",
+					e->mac[0], e->mac[1], e->mac[2], e->mac[3], e->mac[4], e->mac[5],
+					(unsigned)e->fid, (unsigned)e->bp, e->is_static ? 1u : 0u,
+					e->age, e->hit ? 1u : 0u, (unsigned)e->subif);
+			}
+		}
 		return 0;
 	}
 	if (strcmp(argv[1], "ploamsg") == 0) {
@@ -296,6 +348,35 @@ static int prx300_onu_cli(int argc, char **argv)
 			dprintf(1, "errorcode=0 temp_c100=%d vcc_mv=%u bias_ua=%u tx_nw=%u rx_nw=%u tx_en=%u rx_los=%u\n",
 				ddm.temp_c100, ddm.vcc_mv, ddm.bias_ua, ddm.tx_nw, ddm.rx_nw,
 				ddm.tx_enabled ? 1u : 0u, ddm.rx_los ? 1u : 0u);
+		return 0;
+	}
+	if (strcmp(argv[1], "reg") == 0 && argc >= 3) {
+		u32 addr = (u32)strtoul(argv[2], NULL, 0);
+		u8 req[8] = { 0, 0, 0, 1,
+			      (u8)(addr >> 24), (u8)(addr >> 16), (u8)(addr >> 8), (u8)addr };
+		u8 rep[16] = { 0 };
+		int n = prx300_mbox_send(0x00e1u, PRX300_MBOX_D_READ, req, sizeof req, rep, sizeof rep);
+		if (n < 12) {
+			dprintf(1, "errorcode=%d\n", n < 0 ? n : -1);
+			return -1;
+		}
+		u32 val = ((u32)rep[8] << 24) | ((u32)rep[9] << 16) | ((u32)rep[10] << 8) | rep[11];
+		dprintf(1, "errorcode=0 addr=0x%x data=0x%08x\n", addr, val);
+		return 0;
+	}
+	if (strcmp(argv[1], "regw") == 0 && argc >= 4) {
+		u32 addr = (u32)strtoul(argv[2], NULL, 0);
+		u32 val = (u32)strtoul(argv[3], NULL, 0);
+		u8 req[12] = { 0, 0, 0, 1,
+			       (u8)(addr >> 24), (u8)(addr >> 16), (u8)(addr >> 8), (u8)addr,
+			       (u8)(val >> 24), (u8)(val >> 16), (u8)(val >> 8), (u8)val };
+		u8 rep[16] = { 0 };
+		int n = prx300_mbox_send(0x00e1u, PRX300_MBOX_D_WRITE, req, sizeof req, rep, sizeof rep);
+		if (n < 0) {
+			dprintf(1, "errorcode=%d\n", n);
+			return -1;
+		}
+		dprintf(1, "errorcode=0 addr=0x%x data=0x%08x\n", addr, val);
 		return 0;
 	}
 	if (strcmp(argv[1], "mbox") == 0 && argc >= 3) {

@@ -140,6 +140,7 @@ const ONU_MODE = {
 	"tvlan": {},
 	"_tvlan_status": {},
 	"mgmt_vlan": {},
+	"mgmt_mac": {},
 	"_mgmt_status": {},
 	"vlandebug": { "def": [ null, "0" ] },
 	"olt_fw_download": { "def": [ null, "pretend" ] },
@@ -1045,14 +1046,23 @@ return view.extend({
 			return E('div', { 'id': this.cbid(section_id) }, [ line ].concat(refusedLines('mcast_vlan')));
 		};
 
-		/* #604 (W779/W780): terminate the operator management VLAN on the module and DHCP an address on it (the mgmt-vlan
+		/* #604 (W779/W780): run a local DHCP client on the module on the operator management VLAN (the mgmt-vlan
 		 * recipe + the ip-host-port step build the CPU/IP-host bridge port; config_onu runs DHCP on a managed network.mgmt
 		 * interface on the host netdev). A DIFFERENT VID from the internet PVID. Declared live (RK_DECL). */
-		o = s.taboption('vlan', form.Value, 'mgmt_vlan', _('Management VLAN (terminate on module)'),
-			_('Terminate the operator\'s management VLAN on the module and get it a DHCP address (1-4094). Some operators withhold internet until this VLAN has an IP.'));
+		o = s.taboption('vlan', form.Value, 'mgmt_vlan', _('Management VLAN (local DHCP on module)'),
+			_('Attach a local DHCP client on the module to the operator\'s management VLAN (1-4094). Some operators withhold internet until this VLAN has an IP.'));
 		o.validate = gpon.vKey('gpon.onu.mgmt_vlan');
-		T(o, _('Some operators put a separate "management" VLAN on the line (for their TR-069 / ACS management) and will not grant internet service until the module obtains an IP address on it. Enter that VLAN here — a DIFFERENT VLAN from the internet PVID above — and the module terminates it itself: it adds a CPU bridge port on the GPON chip for this VLAN and runs a DHCP client on it, so the operator sees the VLAN get an address and opens service. The internet VLAN on the Ethernet port is not affected.\nThe module creates and manages its own "mgmt" network interface for this — set the VLAN here, not on the Network → Interfaces page; changes made there are reverted. Leave empty to turn it off.') +
+		T(o, _('Some operators put a separate "management" VLAN on the line (for their TR-069 / ACS management) and will not grant internet service until the module obtains an IP address on it. Enter that VLAN here — a DIFFERENT VLAN from the internet PVID above — and the module creates a local interface for this VLAN and runs a DHCP client on it so the operator sees it get an address and opens service. The internet VLAN on the Ethernet port is not affected (depending on the OLT and bridge mode, this management VLAN may still pass through to the backend router).\nThe module creates and manages its own "mgmt" network interface for this — set the VLAN here, not on the Network → Interfaces page; changes made there are reverted. Leave empty to turn it off.') +
 			((eff('gpon.onu.mgmt_vlan') === 'live') ? '\n' + _('Applied at once on Save & Apply.') : ''));
+
+		if (isPrx300) {
+			o = s.taboption('vlan', form.Value, 'mgmt_mac', _('Management Interface MAC'),
+				_('Custom MAC address for the module\'s TR-069 / management interface (pon_mgmt, xx:xx:xx:xx:xx:xx). Leave empty to follow a cloned LCT MAC or derive from the base MAC.'));
+			o.depends({ mgmt_vlan: /[0-9]/ });
+			o.placeholder = 'aa:bb:cc:dd:ee:ff';
+			o.validate = gpon.vKey('gpon.onu.mgmt_mac');
+			T(o, _('Sets the MAC address used by the module\'s management interface (pon_mgmt) and OMCI IP Host ME 134 without altering U-Boot ethaddr.\nIf left empty, cloning an operator ONT MAC on the LCT interface (eth0_0_1_lct / br-lan in Network → Interfaces → Devices) is also automatically followed by pon_mgmt; otherwise it derives from the module\'s factory base MAC.\nApplied at once on Save & Apply without interrupting internet VLANs.'));
+		}
 
 		/* #604: the live state of the managed mgmt interface (data[4]) — so "enabled but no IP" (the operator may then
 		 * withhold internet) is visible where the VLAN is set, not a silent dead link. Shown only when a VID is set. */
@@ -1061,6 +1071,8 @@ return view.extend({
 		o.renderWidget = function(section_id) {
 			const net = data[4];
 			const addr = net ? net.getIPAddr() : null;
+			const dev = (isPrx300 && net && net.getDevice) ? net.getDevice() : null;
+			const devMac = (dev && dev.getMAC) ? dev.getMAC() : null;
 			const kids = [];
 			/* W1010: in force or not (local.mgmt_placed / mgmt_why), then the DHCP address on it */
 			if (svcLocal && svcLocal.mgmt_placed === false)
@@ -1068,6 +1080,8 @@ return view.extend({
 					: stLine('err', _('Not in force.'), svcLocal.mgmt_why));
 			kids.push(addr ? stLine('ok', _('Has address %s — the management VLAN is up.').format(addr.split('/')[0]))
 				: stLine('err', _('No address yet. The operator may withhold internet until this VLAN gets one. Check the line is up and the VLAN is correct.')));
+			if (devMac)
+				kids.push(stLine('ok', _('Active MAC address: %s').format(devMac)));
 			return E('div', { 'id': this.cbid(section_id) }, kids.concat(refusedLines('mgmt_vlan')));
 		};
 
@@ -1100,72 +1114,80 @@ return view.extend({
 		 * the OLT sees beyond the label values; failsafe_delay and omci_record, the other hidden settings of TASKS #486 P6, stay below) */
 
 		o = s.taboption('advanced', form.Flag, 'disable_rx_los_status', _('LAN Always Enabled'), _('Keep the LAN link up whatever the fibre state. Applied immediately, no reboot.'));
-		T(o, _('Checked (default): the module never reports RX_LOS (loss of optical signal) to the host, so the LAN link stays up and this web page stays reachable even without fibre.\nUnchecked: stock 7.5.1 behaviour — RX_LOS follows the fibre, and many hosts (e.g. some switches) drop the port while the fibre is down.\nApplied immediately on Save & Apply.'));
+		T(o, isPrx300
+			? _('Checked (default): masks the RX_LOS bit (A2h byte 110 bit 1) presented in the SFP+ EEPROM to the host, so the host router keeps the SFP+ link up even without fibre.\nUnchecked: RX_LOS in A2h follows the real optical receiver state.\nApplied immediately on Save & Apply.')
+			: _('Checked (default): the module never reports RX_LOS (loss of optical signal) to the host, so the LAN link stays up and this web page stays reachable even without fibre.\nUnchecked: stock 7.5.1 behaviour — RX_LOS follows the fibre, and many hosts (e.g. some switches) drop the port while the fibre is down.\nApplied immediately on Save & Apply.'));
 
-		/* OURS (TASKS #567, user 2026-10-07): read by config_onu's driver-knob phase (co_knobs.c), at boot and on Save & Apply
-		   (#621 Step 4's one transaction), which writes mod_onu's lan_exc_policer parameter
-		   (#FAITHFUL-DEVIATION(lan exception policer), DEVIATIONS B45). Only '1' switches the limit on; absent or '0' = off. */
-		o = s.taboption('advanced', form.Flag, 'lan_policer', _('Limit LAN Traffic to the Module'), _('Limit what the LAN sends to the module itself (this web page, SSH). Off by default; applied immediately.'));
-		T(o, _('Everything the router or computer sends to the module itself — this web page, SSH, the craft terminal — reaches the module\'s processor through a separate path in the packet engine. The stock firmware limits that path with a meter that omcid sets up (8000000 / 240000); on this module it lets about 1,000 frames per second through, so a page load could lose up to half of its frames and stall for a second now and then.\nOff (default): that path is not limited.\nOn: the ONU driver limits it with the two values below, whatever omcid sets.\nYour internet traffic between the fibre and the LAN never takes this path and is not affected either way. Applied immediately on Save & Apply.'));
+		/* Q5: Falcon writes env asc0 (next boot) and drives console pads low; PRX126 writes env console_en and sets GPIO 28/30 immediately. */
+		o = s.taboption('advanced', form.Flag, 'asc',
+			isPrx300 ? _('Serial Console (TTL UART)') : _('Serial Console (ASC0)'),
+			isPrx300
+				? _('Warning: enabling TTL UART TX drives SFP pin 2 and can trigger TX_FAULT on some hosts. Applied immediately and saved to U-Boot (console_en).')
+				: _('Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot.'));
+		T(o, isPrx300
+			? _('The 3.3 V TTL serial console on the SFP+ edge pins (PRX126 GPIO 30 for UART TX / TX_FAULT mux, GPIO 28 for UART RX).\nStored in U-Boot environment (console_en) and applied immediately on Save & Apply via GPIO without rebooting.\nOff pulls UART TX low so hosts monitoring SFP pin 2 do not see TX_FAULT.\nU-Boot\'s own pre-Linux UART mux (uart_select) is configured separately on GPON › Boot loader.')
+			: _('The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07.'));
 
-		o = s.taboption('advanced', form.Value, 'lan_policer_cir', _('Limit: Committed Rate'), _('In the meter\'s own units. Empty = 8000000, omcid\'s value (about 1,000 frames per second).'));
-		o.depends('lan_policer', '1');
-		o.placeholder = '8000000';
-		o.validate = gpon.vKey('gpon.onu.lan_policer_cir');
-		T(o, _('The sustained rate of the limit, in the units of the packet engine\'s meter (omcid uses 8000000; measured on this module, that passes about 1,000 frames per second whatever their size). Higher lets more through. From 3 to 312500000.'));
+		if (!isPrx300) {
+			/* OURS (TASKS #567, user 2026-10-07): read by config_onu's driver-knob phase (co_knobs.c), at boot and on Save & Apply
+			   (#621 Step 4's one transaction), which writes mod_onu's lan_exc_policer parameter
+			   (#FAITHFUL-DEVIATION(lan exception policer), DEVIATIONS B45). Only '1' switches the limit on; absent or '0' = off. */
+			o = s.taboption('advanced', form.Flag, 'lan_policer', _('Limit LAN Traffic to the Module'), _('Limit what the LAN sends to the module itself (this web page, SSH). Off by default; applied immediately.'));
+			T(o, _('Everything the router or computer sends to the module itself — this web page, SSH, the craft terminal — reaches the module\'s processor through a separate path in the packet engine. The stock firmware limits that path with a meter that omcid sets up (8000000 / 240000); on this module it lets about 1,000 frames per second through, so a page load could lose up to half of its frames and stall for a second now and then.\nOff (default): that path is not limited.\nOn: the ONU driver limits it with the two values below, whatever omcid sets.\nYour internet traffic between the fibre and the LAN never takes this path and is not affected either way. Applied immediately on Save & Apply.'));
 
-		o = s.taboption('advanced', form.Value, 'lan_policer_cbs', _('Limit: Burst Size'), _('In the meter\'s own units. Empty = 240000, omcid\'s value.'));
-		o.depends('lan_policer', '1');
-		o.placeholder = '240000';
-		o.validate = gpon.vKey('gpon.onu.lan_policer_cbs');
-		T(o, _('How much may arrive at once above the committed rate before the limit drops frames, in the meter\'s units (omcid uses 240000). From 1 to 1048575.'));
+			o = s.taboption('advanced', form.Value, 'lan_policer_cir', _('Limit: Committed Rate'), _('In the meter\'s own units. Empty = 8000000, omcid\'s value (about 1,000 frames per second).'));
+			o.depends('lan_policer', '1');
+			o.placeholder = '8000000';
+			o.validate = gpon.vKey('gpon.onu.lan_policer_cir');
+			T(o, _('The sustained rate of the limit, in the units of the packet engine\'s meter (omcid uses 8000000; measured on this module, that passes about 1,000 frames per second whatever their size). Higher lets more through. From 3 to 312500000.'));
 
-		/* OURS (W1154, the user 2026-11-07: "we don't want the management lan to be capped at all"): read by config_onu's driver-knob
-		   phase (co_knobs.c co_knob_host_shaper), at boot and on Save & Apply, which writes mod_onu's host_shaper parameter
-		   (#FAITHFUL-DEVIATION(host path shaper), DEVIATIONS B54: 7.5.1 caps this path at 512 kbit/s). Only '1' sets a limit. */
-		o = s.taboption('advanced', form.Flag, 'host_shaper', _('Limit Operator Traffic to the Module'), _('Limit what the operator sends to the module\'s own address (its management, e.g. TR-069). Off by default; applied immediately.'));
-		T(o, _('An operator can reach the module itself over the fibre, on a management VLAN (for example for TR-069). The stock firmware limits that path to 512 kbit/s; this module does not by default.\nOn: the ONU driver limits it with the two values below.\nThe internet, TV and voice reaching the router never take this path, nor do this web page and SSH from the router. Applied immediately on Save & Apply.'));
+			o = s.taboption('advanced', form.Value, 'lan_policer_cbs', _('Limit: Burst Size'), _('In the meter\'s own units. Empty = 240000, omcid\'s value.'));
+			o.depends('lan_policer', '1');
+			o.placeholder = '240000';
+			o.validate = gpon.vKey('gpon.onu.lan_policer_cbs');
+			T(o, _('How much may arrive at once above the committed rate before the limit drops frames, in the meter\'s units (omcid uses 240000). From 1 to 1048575.'));
 
-		o = s.taboption('advanced', form.Value, 'host_shaper_rate', _('Limit: Rate (kbit/s)'), _('Empty = 512, the stock firmware\'s limit.'));
-		o.depends('host_shaper', '1');
-		o.placeholder = '512';
-		o.validate = gpon.vKey('gpon.onu.host_shaper_rate');
-		T(o, _('The sustained rate of the limit, in kbit/s. From 20 to 2500000.'));
+			/* OURS (W1154, the user 2026-11-07: "we don't want the management lan to be capped at all"): read by config_onu's driver-knob
+			   phase (co_knobs.c co_knob_host_shaper), at boot and on Save & Apply, which writes mod_onu's host_shaper parameter
+			   (#FAITHFUL-DEVIATION(host path shaper), DEVIATIONS B54: 7.5.1 caps this path at 512 kbit/s). Only '1' sets a limit. */
+			o = s.taboption('advanced', form.Flag, 'host_shaper', _('Limit Operator Traffic to the Module'), _('Limit what the operator sends to the module\'s own address (its management, e.g. TR-069). Off by default; applied immediately.'));
+			T(o, _('An operator can reach the module itself over the fibre, on a management VLAN (for example for TR-069). The stock firmware limits that path to 512 kbit/s; this module does not by default.\nOn: the ONU driver limits it with the two values below.\nThe internet, TV and voice reaching the router never take this path, nor do this web page and SSH from the router. Applied immediately on Save & Apply.'));
 
-		o = s.taboption('advanced', form.Value, 'host_shaper_burst', _('Limit: Burst (bytes)'), _('Empty = 2048, the stock firmware\'s value.'));
-		o.depends('host_shaper', '1');
-		o.placeholder = '2048';
-		o.validate = gpon.vKey('gpon.onu.host_shaper_burst');
-		T(o, _('How many bytes may arrive at once above the rate before the limit holds them back. From 1 to 16777215.'));
+			o = s.taboption('advanced', form.Value, 'host_shaper_rate', _('Limit: Rate (kbit/s)'), _('Empty = 512, the stock firmware\'s limit.'));
+			o.depends('host_shaper', '1');
+			o.placeholder = '512';
+			o.validate = gpon.vKey('gpon.onu.host_shaper_rate');
+			T(o, _('The sustained rate of the limit, in kbit/s. From 20 to 2500000.'));
 
-		o = s.taboption('advanced', form.Flag, 'ignore_rx_loss', _('Ignore PLOAM RX Loss'), _('Only if the log shows "PLOAM Rx - message lost" with short drops.'));
-		T(o, _('Tells the ONU driver to ignore "PLOAM Rx - message lost" events instead of restarting the link. Enable only if the system log shows that message together with short disconnections.'));
+			o = s.taboption('advanced', form.Value, 'host_shaper_burst', _('Limit: Burst (bytes)'), _('Empty = 2048, the stock firmware\'s value.'));
+			o.depends('host_shaper', '1');
+			o.placeholder = '2048';
+			o.validate = gpon.vKey('gpon.onu.host_shaper_burst');
+			T(o, _('How many bytes may arrive at once above the rate before the limit holds them back. From 1 to 16777215.'));
 
-		/* OURS (TASKS #605, W872): read by config_onu's driver-knob phase (co_knobs.c co_knob_sn_power_cycling), at boot and on
-		   Save & Apply (#621 Step 4's one transaction), which writes mod_onu's sn_power_cycling parameter
-		   (#FAITHFUL-DEVIATION(sn power cycling), DEVIATIONS B51). Only '1' switches it on; absent or '0' = off. The Connection
-		   page offers it (reg.power_stepping) when the stick sends its serial number and gets no ONU-ID. */
-		o = s.taboption('advanced', form.Flag, 'sn_power_cycling', _('Discovery Power Stepping'), _('Until the OLT assigns an ONU-ID, try full, -3 dB and -6 dB launch power in turn. Off by default; applied immediately.'));
-		T(o, _('For an OLT that requests serial numbers but never registers this module: its burst may reach the OLT too weak or too strong.\nOn: while the module has no ONU-ID, the ONU driver steps its launch power full, -3 dB, -6 dB, full again, every 10 serial number responses, starting from the level the OLT requested, until the OLT assigns an ONU-ID. The OLT\'s later power commands are obeyed as usual.\nOff (default): the launch power stays at the level the OLT requested, as in the stock firmware.\nOff by default because, on an OLT that already receives the module, it only slows registration and changes the power while the OLT measures it. Applied immediately on Save & Apply.'));
+			o = s.taboption('advanced', form.Flag, 'ignore_rx_loss', _('Ignore PLOAM RX Loss'), _('Only if the log shows "PLOAM Rx - message lost" with short drops.'));
+			T(o, _('Tells the ONU driver to ignore "PLOAM Rx - message lost" events instead of restarting the link. Enable only if the system log shows that message together with short disconnections.'));
 
-		/* Q5: config_onu writes env asc0, which U-Boot reads at boot; off (1) also has `config_onu boot ocal` drive the console
-		 * pads low once Linux runs, as the 19.07 firmware's load_ocal.sh did (cb_steps.c cb_step_ocal_env). A Nokia's off is 3,
-		 * which that arm never acted on (2026-11-11). */
-		o = s.taboption('advanced', form.Flag, 'asc', _('Serial Console (ASC0)'), _('Warning: the console pins can trigger TX_FAULT on some hosts. Applies after a reboot.'));
-		T(o, _('The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07.'));
+			/* OURS (TASKS #605, W872): read by config_onu's driver-knob phase (co_knobs.c co_knob_sn_power_cycling), at boot and on
+			   Save & Apply (#621 Step 4's one transaction), which writes mod_onu's sn_power_cycling parameter
+			   (#FAITHFUL-DEVIATION(sn power cycling), DEVIATIONS B51). Only '1' switches it on; absent or '0' = off. The Connection
+			   page offers it (reg.power_stepping) when the stick sends its serial number and gets no ONU-ID. */
+			o = s.taboption('advanced', form.Flag, 'sn_power_cycling', _('Discovery Power Stepping'), _('Until the OLT assigns an ONU-ID, try full, -3 dB and -6 dB launch power in turn. Off by default; applied immediately.'));
+			T(o, _('For an OLT that requests serial numbers but never registers this module: its burst may reach the OLT too weak or too strong.\nOn: while the module has no ONU-ID, the ONU driver steps its launch power full, -3 dB, -6 dB, full again, every 10 serial number responses, starting from the level the OLT requested, until the OLT assigns an ONU-ID. The OLT\'s later power commands are obeyed as usual.\nOff (default): the launch power stays at the level the OLT requested, as in the stock firmware.\nOff by default because, on an OLT that already receives the module, it only slows registration and changes the power while the OLT measures it. Applied immediately on Save & Apply.'));
 
-		/* sfp_eeprom.default.allow_host_boot_env (omci-utils-ng sfp_i2c, DECISIONS.md D6): 1/true/on/yes = allowed */
-		o = s.taboption('advanced', form.Flag, 'allow_host_boot_env', _('Host May Change Boot Settings'), (eff('sfp_eeprom.default.allow_host_boot_env') === 'live')
-			? _('Let the host router\'s EEPROM commands change U-Boot settings. Off by default; applied at once.')
-			: _('Let the host router\'s EEPROM commands change U-Boot settings. Off by default; reboot to apply.'));
-		o.uciconfig = 'sfp_eeprom';
-		o.ucisection = 'default';
-		o.load = function(section_id) {   /* sfp_i2c also accepts true/on/yes: show those as checked */
-			const v = uci.get('sfp_eeprom', 'default', 'allow_host_boot_env');
-			return (v === '1' || v === 'true' || v === 'on' || v === 'yes') ? '1' : '0';
-		};
-		T(o, _('A host router can write command bytes into the module\'s emulated SFP EEPROM (A2 byte 230: time of day / 1PPS; byte 245: serial console). Besides the driver settings, those commands would change U-Boot variables that decide how the module boots (preboot, asc0 and related).\nThe module always applies the driver part; the boot-environment part only when this is on — otherwise it refuses it and logs that it did. Off by default.') + '\n' +
-			((eff('sfp_eeprom.default.allow_host_boot_env') === 'live') ? _('Applied at once on Save & Apply.') : _('Read when the sfp_i2c daemon starts: reboot to apply.')));
+			/* sfp_eeprom.default.allow_host_boot_env (omci-utils-ng sfp_i2c, DECISIONS.md D6): 1/true/on/yes = allowed */
+			o = s.taboption('advanced', form.Flag, 'allow_host_boot_env', _('Host May Change Boot Settings'), (eff('sfp_eeprom.default.allow_host_boot_env') === 'live')
+				? _('Let the host router\'s EEPROM commands change U-Boot settings. Off by default; applied at once.')
+				: _('Let the host router\'s EEPROM commands change U-Boot settings. Off by default; reboot to apply.'));
+			o.uciconfig = 'sfp_eeprom';
+			o.ucisection = 'default';
+			o.load = function(section_id) {   /* sfp_i2c also accepts true/on/yes: show those as checked */
+				const v = uci.get('sfp_eeprom', 'default', 'allow_host_boot_env');
+				return (v === '1' || v === 'true' || v === 'on' || v === 'yes') ? '1' : '0';
+			};
+			T(o, _('A host router can write command bytes into the module\'s emulated SFP EEPROM (A2 byte 230: time of day / 1PPS; byte 245: serial console). Besides the driver settings, those commands would change U-Boot variables that decide how the module boots (preboot, asc0 and related).\nThe module always applies the driver part; the boot-environment part only when this is on — otherwise it refuses it and logs that it did. Off by default.') + '\n' +
+				((eff('sfp_eeprom.default.allow_host_boot_env') === 'live') ? _('Applied at once on Save & Apply.') : _('Read when the sfp_i2c daemon starts: reboot to apply.')));
+		}
 
 		/* ---------------------------------------------------------------- the module's SFP EEPROM vendor fields (IO4, W680)
 		 * What the HOST router reads from the module (SFF-8472 page A0h). omci-utils-ng's sfp_i2c applies
@@ -1179,17 +1201,21 @@ return view.extend({
 		const boardData = data[11] || {};
 		const stickModel = gpon.stickModel(stickIdRes, boardData) || '';
 		const eepromVerdict = gpon.stickEeprom(stickIdRes);
-		const isPhysical = (eepromVerdict === 'chip') ||
+		const isPhysical = isPrx300 ? false : (
+			(eepromVerdict === 'chip') ||
 			(sfpDoc.eeprom_addr && sfpDoc.eeprom_addr[0] === 255) ||
 			(stickModel.indexOf('Alcatel') >= 0 || stickModel.indexOf('G-010S-P') >= 0 || stickModel.indexOf('G-010S-A') >= 0) ||
-			(boardData.hostname === 'Alcatel-Lucent' || boardData.hostname === 'NOKIA');
+			(boardData.hostname === 'Alcatel-Lucent' || boardData.hostname === 'NOKIA')
+		);
 		const a0ByChip = isPhysical;
 		const a0Now = sfpDoc.identity || null;
 		const a0Orig = sfpDoc.identity_original || null;
 		const a0Apply = (eff('sfp_eeprom.default.a0_vendor_name') === 'live')
 			? _('Saved into the module immediately; the router reads the new value the next time it reads the module (unplug and re-insert it, or restart the router\'s SFP port).')
 			: _('This module\'s sfp_i2c does not apply these fields.');
-		const a0Keep = _('Empty keeps what the module presents now. Clearing a field does not bring back the original: type the original value to go back.');
+		const a0Keep = isPrx300
+			? _('Empty keeps the factory value from the module\'s internal EEPROM chip; clearing an override restores the factory value.')
+			: _('Empty keeps what the module presents now. Clearing a field does not bring back the original: type the original value to go back.');
 		const a0Desc = function(key) {
 			if (!a0Now)
 				return _('What the router reads now is unknown: the sfp_i2c daemon has not read the module yet.');
@@ -1262,13 +1288,17 @@ return view.extend({
 		o.uciconfig = 'sfp_eeprom';
 		o.ucisection = 'default';
 		o.rmempty = true;
-		o.placeholder = _('Automatic: follow the link');
+		o.placeholder = isPrx300 ? _('Automatic: factory (10.0 Gbit/s)') : _('Automatic: follow the link');
 		o.value('factory', _('Factory: what the module was made with'));
+		if (isPrx300)
+			o.value('100', brWords(100));
 		o.value('25', brWords(25));
 		o.value('12', brWords(12));
 		o.validate = gpon.vKey('sfp_eeprom.default.a0_br_nominal');
 		o.readonly = a0ByChip;
-		T(o, _('The bit rate the module tells the router (EEPROM page A0h, in units of 100 Mbit/s). This module was made saying 1.2 Gbit/s although it runs at 2.5 Gbit/s, so a router that trusts that value links at 1 Gbit/s.\nAutomatic (empty, the default): 2.5 Gbit/s, unless the U-Boot setting sgmii_mode makes the link 1 Gbit/s.\nFactory: what the module was made with.\nIf the router does not link after a change, choose Factory.') + '\n' + a0Apply);
+		T(o, (isPrx300
+			? _('The bit rate the module tells the router (EEPROM page A0h, in units of 100 Mbit/s).\nAutomatic / Factory (empty, the default): uses the factory value stored in the internal EEPROM chip (10.0 Gbit/s).\nChoose a specific value only if a router or switch expects another advertised rate.')
+			: _('The bit rate the module tells the router (EEPROM page A0h, in units of 100 Mbit/s). This module was made saying 1.2 Gbit/s although it runs at 2.5 Gbit/s, so a router that trusts that value links at 1 Gbit/s.\nAutomatic (empty, the default): 2.5 Gbit/s, unless the U-Boot setting sgmii_mode makes the link 1 Gbit/s.\nFactory: what the module was made with.\nIf the router does not link after a change, choose Factory.')) + '\n' + a0Apply);
 		if (isPhysical) {
 			o.readonly = true;
 			o.disabled = true;
@@ -1298,24 +1328,26 @@ return view.extend({
 			o.cfgvalue = function() { return '0'; };
 		}
 
-		/* W1244 (SFP-A0-SRC; DEVIATIONS §G): sfp_eeprom.default.a0_source — who answers the router at A0h: auto (absent, the
-		 * default: the module's EEPROM check at start), chip (the emulated A0h off: a G-010S-P / G-010S-A whose chip the check
-		 * misses; sfp_i2c ignores it on a module stick_id knows has no chip) or emulated (ignored on a board known to carry one).
-		 * Applied at once: the EEPROM monitor's reload moves the A0h address on Save & Apply (config_onu declares it live; an
-		 * older backend without the declaration gets applyText's words). Expert only (ONU_MODE: no simple tab) */
-		const srcApply = (eff('sfp_eeprom.default.a0_source') === 'live')
-			? _('Applied at once on Save & Apply; the router reads the identity from the new source the next time it reads the module (unplug and re-insert it, or restart the router\'s SFP port).')
-			: gpon.applyText(caps, 'sfp_eeprom.default.a0_source');
-		o = s.taboption('sfp', form.ListValue, 'a0_source', _('Identity Source'), _('Who gives the router the module\'s identity (EEPROM page A0h).'));
-		o.uciconfig = 'sfp_eeprom';
-		o.ucisection = 'default';
-		o.value('auto', _('Automatic'));
-		o.value('chip', _('The module\'s own EEPROM chip'));
-		o.value('emulated', _('Emulated'));
-		o.default = 'auto';
-		o.retain = true;
-		o.validate = gpon.vKey('sfp_eeprom.default.a0_source');
-		T(o, _('Automatic (the default): when it starts, the module looks for an EEPROM chip of its own. When one answers, the router reads the identity from that chip; otherwise from the emulated EEPROM.\nThe module\'s own EEPROM chip: for a module whose chip the check does not find. The emulated identity is switched off, and the fields above no longer reach the router. A module known to have no chip ignores this choice.\nEmulated: the router always reads the emulated identity. A module known to have its own chip ignores this choice.') + '\n' + srcApply);
+		if (!isPrx300) {
+			/* W1244 (SFP-A0-SRC; DEVIATIONS §G): sfp_eeprom.default.a0_source — who answers the router at A0h: auto (absent, the
+			 * default: the module's EEPROM check at start), chip (the emulated A0h off: a G-010S-P / G-010S-A whose chip the check
+			 * misses; sfp_i2c ignores it on a module stick_id knows has no chip) or emulated (ignored on a board known to carry one).
+			 * Applied at once: the EEPROM monitor's reload moves the A0h address on Save & Apply (config_onu declares it live; an
+			 * older backend without the declaration gets applyText's words). Expert only (ONU_MODE: no simple tab) */
+			const srcApply = (eff('sfp_eeprom.default.a0_source') === 'live')
+				? _('Applied at once on Save & Apply; the router reads the identity from the new source the next time it reads the module (unplug and re-insert it, or restart the router\'s SFP port).')
+				: gpon.applyText(caps, 'sfp_eeprom.default.a0_source');
+			o = s.taboption('sfp', form.ListValue, 'a0_source', _('Identity Source'), _('Who gives the router the module\'s identity (EEPROM page A0h).'));
+			o.uciconfig = 'sfp_eeprom';
+			o.ucisection = 'default';
+			o.value('auto', _('Automatic'));
+			o.value('chip', _('The module\'s own EEPROM chip'));
+			o.value('emulated', _('Emulated'));
+			o.default = 'auto';
+			o.retain = true;
+			o.validate = gpon.vKey('sfp_eeprom.default.a0_source');
+			T(o, _('Automatic (the default): when it starts, the module looks for an EEPROM chip of its own. When one answers, the router reads the identity from that chip; otherwise from the emulated EEPROM.\nThe module\'s own EEPROM chip: for a module whose chip the check does not find. The emulated identity is switched off, and the fields above no longer reach the router. A module known to have no chip ignores this choice.\nEmulated: the router always reads the emulated identity. A module known to have its own chip ignores this choice.') + '\n' + srcApply);
+		}
 
 		/* TASKS #620: omcid applies both at once on its reload (omci_log_level = omcid_dbg_level_set, the pipe's `dls`; the log
 		 * target reopened) — config_onu declares them live. The switch "Custom OMCI Log Level" (mod_omci_log_level) is gone: omcid
@@ -1323,8 +1355,11 @@ return view.extend({
 		 * disabled — at an upgrade and after a restore, W927). */
 		const liveText = function(key) { return (eff(key) === 'live') ? '\n' + _('Applied at once, without interrupting service.') : ''; };
 		o = s.taboption('advanced', form.Flag, 'omci_log_to_console', _('OMCI Log to Console'), _('Send omcid\'s log to the serial console.'));
-		o.depends('asc', '1');
-		T(o, _('Sends omcid\'s log to the serial console instead of /tmp/log/omcid_debug. Requires the serial console.') + liveText('gpon.onu.omci_log_to_console'));
+		if (!isPrx300)
+			o.depends('asc', '1');
+		T(o, (isPrx300
+			? _('Sends omcid\'s log to the serial console instead of /tmp/log/omcid_debug.')
+			: _('Sends omcid\'s log to the serial console instead of /tmp/log/omcid_debug. Requires the serial console.')) + liveText('gpon.onu.omci_log_to_console'));
 
 		/* omcid's levels (7.5.1, ours the same): 0 MSG … 3 ERR (default) … 4 OFF; 5-7 are refused by omcid (the field offered 1-7 as
 		   "1 = errors only … 7 = everything" until 2026-10-15 — inverted, DESIGN_NATIVE_CONFIG F1; the migration table
@@ -1377,15 +1412,17 @@ return view.extend({
 		o = s.taboption('maint', form.Flag, 'vlandebug', _('Command Log'), _('Log the commands config_onu and the GPON monitor run, and their failures, to the system log.'));
 		T(o, _('For troubleshooting: config_onu\'s commands and their failures appear in the system log (Status → System Log) each time it runs, and the monitor\'s commands during its first five rounds after start-up. omcid does not read it. Leave off otherwise.'));
 
-		/* OURS (W446): read by config_onu's driver-knob phase (co_knobs.c co_knob_o1_watchdog), at boot and on
-		   Save & Apply (#621 Step 4's one transaction). Only '1' arms it: an absent key and '0' both mean off. */
-		o = s.taboption('maint', form.Flag, 'o1_watchdog', _('Reboot When Stuck in O1'), _('Reboot cleanly if fibre light is present but the ONU cannot synchronise with the OLT for about 2 minutes. Off by default; applied immediately.'));
-		T(o, _('Arms the ONU driver\'s "stuck in O1" watchdog. It fires when an optical signal is present but the ONU stays in the O1 (initial) state — it cannot lock onto the OLT\'s downstream signal — for about 2 minutes. The module then logs "Reboot forced due GTC stuck in O1" and reboots cleanly.\nIt does not fire on a plain fibre loss (no light), nor while the ONU is registering or registered (O2-O5).\nOff by default: if the cause persists after the restart (for example a degraded or incompatible fibre signal), the module keeps rebooting every few minutes. Only calibrated modules can arm it. Applied immediately on Save & Apply.'));
+		if (!isPrx300) {
+			/* OURS (W446): read by config_onu's driver-knob phase (co_knobs.c co_knob_o1_watchdog), at boot and on
+			   Save & Apply (#621 Step 4's one transaction). Only '1' arms it: an absent key and '0' both mean off. */
+			o = s.taboption('maint', form.Flag, 'o1_watchdog', _('Reboot When Stuck in O1'), _('Reboot cleanly if fibre light is present but the ONU cannot synchronise with the OLT for about 2 minutes. Off by default; applied immediately.'));
+			T(o, _('Arms the ONU driver\'s "stuck in O1" watchdog. It fires when an optical signal is present but the ONU stays in the O1 (initial) state — it cannot lock onto the OLT\'s downstream signal — for about 2 minutes. The module then logs "Reboot forced due GTC stuck in O1" and reboots cleanly.\nIt does not fire on a plain fibre loss (no light), nor while the ONU is registering or registered (O2-O5).\nOff by default: if the cause persists after the restart (for example a degraded or incompatible fibre signal), the module keeps rebooting every few minutes. Only calibrated modules can arm it. Applied immediately on Save & Apply.'));
 
-		/* OURS (W448): read by config_onu's driver-knob phase (co_knobs.c), at boot and on Save & Apply (#621
-		   Step 4's one transaction). Only '1' switches the reboot on: an absent key and '0' both mean log only. */
-		o = s.taboption('maint', form.Flag, 'lan_watchdog', _('Reboot When LAN Upstream Is Stuck'), _('Reboot cleanly if the path from the LAN port towards the fibre stops passing packets after receive errors. Off by default (the event is only logged); applied immediately.'));
-		T(o, _('Decides what the ONU driver\'s LAN traffic watchdog does. The watchdog is always running: every second it checks the LAN port, and when the Ethernet receiver has reported both an oversized frame and an input overflow and, one second later, the upstream packet counter has not moved at all, it logs "LAN upstream traffic stuck!".\nOn: the module then reboots cleanly (once).\nOff (default): the event is only logged, at most once a minute, and the module keeps running. The stock firmware instead freezes the driver until the hardware watchdog resets the module.\nOff by default because the check can also trip when a burst of bad frames is followed by one quiet second, and a reboot would then take a working link down. Applied immediately on Save & Apply.'));
+			/* OURS (W448): read by config_onu's driver-knob phase (co_knobs.c), at boot and on Save & Apply (#621
+			   Step 4's one transaction). Only '1' switches the reboot on: an absent key and '0' both mean log only. */
+			o = s.taboption('maint', form.Flag, 'lan_watchdog', _('Reboot When LAN Upstream Is Stuck'), _('Reboot cleanly if the path from the LAN port towards the fibre stops passing packets after receive errors. Off by default (the event is only logged); applied immediately.'));
+			T(o, _('Decides what the ONU driver\'s LAN traffic watchdog does. The watchdog is always running: every second it checks the LAN port, and when the Ethernet receiver has reported both an oversized frame and an input overflow and, one second later, the upstream packet counter has not moved at all, it logs "LAN upstream traffic stuck!".\nOn: the module then reboots cleanly (once).\nOff (default): the event is only logged, at most once a minute, and the module keeps running. The stock firmware instead freezes the driver until the hardware watchdog resets the module.\nOff by default because the check can also trip when a burst of bad frames is followed by one quiet second, and a reboot would then take a working link down. Applied immediately on Save & Apply.'));
+		}
 
 		o = s.taboption('maint', form.Flag, 'tryreboot', _('Reboot When Not Registered'), _('Reboot if the ONU stays out of O5 after the fibre is connected.'));
 		T(o, _('Reboots the module when it stays out of the O5 (operation) state after the fibre is connected, up to the attempt limit below. Off by default. A check that cannot read the driver does not count. Read by the monitor service.'));
@@ -1438,17 +1475,19 @@ return view.extend({
 		o.validate = gpon.vKey('gpon.onu.los_restore_window');
 		T(o, _('The 5 losses must fall within this many seconds, and the signal must be back before this time, counted from the first of them, has passed. 10-86400; default 600 (10 minutes). Read by the monitor service.'));
 
-		o = s.taboption('maint', form.Flag, 'cop_reboot', _('Reboot on COP Error'), _('Reboot when the packet engine\'s COP check reports an error. Off by default.'));
-		T(o, _('Reboots the module when the ONU driver\'s packet-engine coprocessor (COP) check (onu gpetr 10 1) returns an error code below -4000. Off by default: the error is only logged. Read by the monitor service.'));
+		if (!isPrx300) {
+			o = s.taboption('maint', form.Flag, 'cop_reboot', _('Reboot on COP Error'), _('Reboot when the packet engine\'s COP check reports an error. Off by default.'));
+			T(o, _('Reboots the module when the ONU driver\'s packet-engine coprocessor (COP) check (onu gpetr 10 1) returns an error code below -4000. Off by default: the error is only logged. Read by the monitor service.'));
 
-		/* OURS (TASKS #465, user decision Q7): gpon.onu.fifo_overflow_action, read by the monitor; absent = restart
-		   (IMPL_MONITOR.md §12). The stock firmware always rebooted. */
-		o = s.taboption('maint', form.ListValue, 'fifo_overflow_action', _('On Event Queue Overflow'), _('What the monitor does when omcid stops reading the ONU driver\'s event queue. Default: restart omcid.'));
-		o.value('restart', _('Restart omcid (default)'));
-		o.value('reboot', _('Reboot the module'));
-		o.value('log', _('Only log it'));
-		o.default = 'restart';
-		T(o, _('The ONU driver hands its events (PLOAM, alarms, link changes) to each program that reads them through a queue; when a reader stops reading, its queue overflows and the kernel log shows "FIFO[device] overflow". This option decides what happens when more than 25 NEW such lines appear.\nRestart omcid (default): omcid, the reader that has no guard of its own (omci-utils-ng\'s omci_ngd suspends its own queue), is restarted. The ONU registers with the OLT again, and service stops until the OLT has set it up again; at most once every 5 minutes.\nReboot the module: the whole module restarts (about 75 seconds), as the stock firmware always did.\nOnly log it: one log line per episode, nothing else.\nApplied within a second on Save & Apply.'));
+			/* OURS (TASKS #465, user decision Q7): gpon.onu.fifo_overflow_action, read by the monitor; absent = restart
+			   (IMPL_MONITOR.md §12). The stock firmware always rebooted. */
+			o = s.taboption('maint', form.ListValue, 'fifo_overflow_action', _('On Event Queue Overflow'), _('What the monitor does when omcid stops reading the ONU driver\'s event queue. Default: restart omcid.'));
+			o.value('restart', _('Restart omcid (default)'));
+			o.value('reboot', _('Reboot the module'));
+			o.value('log', _('Only log it'));
+			o.default = 'restart';
+			T(o, _('The ONU driver hands its events (PLOAM, alarms, link changes) to each program that reads them through a queue; when a reader stops reading, its queue overflows and the kernel log shows "FIFO[device] overflow". This option decides what happens when more than 25 NEW such lines appear.\nRestart omcid (default): omcid, the reader that has no guard of its own (omci-utils-ng\'s omci_ngd suspends its own queue), is restarted. The ONU registers with the OLT again, and service stops until the OLT has set it up again; at most once every 5 minutes.\nReboot the module: the whole module restarts (about 75 seconds), as the stock firmware always did.\nOnly log it: one log line per episode, nothing else.\nApplied within a second on Save & Apply.'));
+		}
 
 		o = s.taboption('maint', form.Flag, 'enable_txstatus', _('Laser Auto Re-enable'), _('The monitor service switches the laser back on when it finds it off.'));
 		o.load = anyValue;
@@ -1457,13 +1496,15 @@ return view.extend({
 		o = s.taboption('maint', form.Flag, 'rebootlog', _('Save Debug Log Before Reboot'), _('Keep a debug log in /root/ across automatic reboots.'));
 		T(o, _('Saves a debug log to /root/ before an automatic reboot, so the cause can be read afterwards. It is written to flash, so enable it only while investigating.'));
 
-		o = s.taboption('maint', form.Flag, 'rebootdirect', _('Reboot Once'), _('Save & Apply reboots the module once, after the delay below (a delay must be set).'));
-		T(o, _('A one-shot action: when a delay is set below, Save & Apply reboots the module after that many seconds; without a delay nothing happens. The setting clears itself at the next boot.'));
+		if (!isPrx300) {
+			o = s.taboption('maint', form.Flag, 'rebootdirect', _('Reboot Once'), _('Save & Apply reboots the module once, after the delay below (a delay must be set).'));
+			T(o, _('A one-shot action: when a delay is set below, Save & Apply reboots the module after that many seconds; without a delay nothing happens. The setting clears itself at the next boot.'));
 
-		o = s.taboption('maint', form.Value, 'rebootwait', _('Reboot Delay'), _('Seconds; 60-300 recommended.'));
-		o.depends('rebootdirect', '1');
-		o.validate = gpon.vKey('gpon.onu.rebootwait');
-		T(o, _('Seconds to wait before the one-shot reboot. 60-300 is recommended.'));
+			o = s.taboption('maint', form.Value, 'rebootwait', _('Reboot Delay'), _('Seconds; 60-300 recommended.'));
+			o.depends('rebootdirect', '1');
+			o.validate = gpon.vKey('gpon.onu.rebootwait');
+			T(o, _('Seconds to wait before the one-shot reboot. 60-300 is recommended.'));
+		}
 
 		return m.render();
 	}

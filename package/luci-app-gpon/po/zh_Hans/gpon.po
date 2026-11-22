@@ -1464,10 +1464,8 @@ msgid "A local VLAN setting cannot be applied"
 msgstr "无法应用本地 VLAN 设置"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:753
-msgid ""
-"A management VLAN is set, so the module keeps it and does not pass it to the "
-"LAN."
-msgstr "已设置管理 VLAN，因此模块保留该 VLAN，不将其传到 LAN。"
+msgid "A management VLAN is set, so the module handles it locally with its own management interface."
+msgstr "已设置管理 VLAN，模块已使用本地管理接口对其进行处理。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/uboot.js:96
 msgid "A negative autoboot delay stops automatic starting"
@@ -6284,9 +6282,9 @@ msgstr "把新固件设为启动固件"
 msgid "Managed entities"
 msgstr "管理实体"
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:962
-msgid "Management VLAN (terminate on module)"
-msgstr "管理 VLAN（在模块上终结）"
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1052
+msgid "Management VLAN (local DHCP on module)"
+msgstr "管理 VLAN（模块本地获取 IP）"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:970
 msgid "Management VLAN status"
@@ -9810,26 +9808,9 @@ msgstr ""
 "连接并报告运营商的版本，因此运营商不会再次发送。不会向闪存写入任何内容。拒"
 "绝：模块应答下载失败。有些运营商会因此反复重发。"
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:965
-msgid ""
-"Some operators put a separate \"management\" VLAN on the line (for their "
-"TR-069 / ACS management) and will not grant internet service until the "
-"module obtains an IP address on it. Enter that VLAN here — a DIFFERENT VLAN "
-"from the internet PVID above — and the module terminates it itself: it adds "
-"a CPU bridge port on the GPON chip for this VLAN and runs a DHCP client on "
-"it, so the operator sees the VLAN get an address and opens service. The "
-"internet VLAN on the Ethernet port is not affected. The module creates and "
-"manages its own \"mgmt\" network interface for this — set the VLAN here, not "
-"on the Network → Interfaces page; changes made there are reverted. Leave "
-"empty to turn it off."
-msgstr ""
-"有些运营商在线路上单独放一个“管理”VLAN（用于他们的 TR-069 / ACS 管理），在模"
-"块没有在其上获得 IP 地址之前不会开通上网服务。在这里填入该 VLAN——一个不同于上"
-"面上网 PVID 的 VLAN——模块会自己终结它：它在 GPON 芯片上为该 VLAN 添加一个 "
-"CPU 网桥端口，并在其上运行 DHCP 客户端，这样运营商就能看到该 VLAN 拿到地址并"
-"开通服务。以太网口上的上网 VLAN 不受影响。模块会为此创建并管理自己的“mgmt”网"
-"络接口——请在这里设置该 VLAN，而不是在 Network → Interfaces 页面上设置；在那里"
-"做的改动会被还原。留空即可关闭。"
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1055
+msgid "Some operators put a separate \"management\" VLAN on the line (for their TR-069 / ACS management) and will not grant internet service until the module obtains an IP address on it. Enter that VLAN here — a DIFFERENT VLAN from the internet PVID above — and the module creates a local interface for this VLAN and runs a DHCP client on it so the operator sees it get an address and opens service. The internet VLAN on the Ethernet port is not affected (depending on the OLT and bridge mode, this management VLAN may still pass through to the backend router).\nThe module creates and manages its own \"mgmt\" network interface for this — set the VLAN here, not on the Network → Interfaces page; changes made there are reverted. Leave empty to turn it off."
+msgstr "有些运营商在线路上单独放一个“管理”VLAN（用于 TR-069 / ACS 管理），在模块拿到该 VLAN 的 IP 地址之前不会开通上网服务。在这里填入该 VLAN（需与上面上网 PVID 不同），模块会为该 VLAN 建立本地管理接口并运行 DHCP 客户端，让运营商看到设备拿到地址后放通业务。以太网口上的上网 VLAN 不受影响（视 OLT 下发规则和桥接模式而定，该管理 VLAN 仍可能透传到后端路由）。\n模块会自动创建并管理自己的“mgmt”网络接口——请在这里设置该 VLAN，不要在「网络 → 接口」页面手动修改，那里的改动会被还原。留空即可关闭。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:862
 msgid "Some services do not reach the router"
@@ -10241,13 +10222,9 @@ msgstr "激光器封装的温度。"
 msgid "Temperatures"
 msgstr "温度"
 
-#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:963
-msgid ""
-"Terminate the operator's management VLAN on the module and get it a DHCP "
-"address (1-4094). Some operators withhold internet until this VLAN has an IP."
-msgstr ""
-"在模块上终结运营商的管理 VLAN，并为它获取一个 DHCP 地址（1-4094）。有些运营商"
-"在该 VLAN 拿到 IP 之前不放通上网。"
+#: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1053
+msgid "Attach a local DHCP client on the module to the operator's management VLAN (1-4094). Some operators withhold internet until this VLAN has an IP."
+msgstr "在模块本地为运营商的管理 VLAN 运行 DHCP 客户端以获取 IP（1-4094）。有些运营商在该 VLAN 拿到 IP 之前不放通上网。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/tools/pp_flash.js:504
 msgid "Test"
@@ -12231,8 +12208,8 @@ msgid "The management VLAN does not reach the module"
 msgstr "管理 VLAN 未到达模块"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:600
-msgid "The management VLAN stays on the module"
-msgstr "管理 VLAN 保留在模块上"
+msgid "Management VLAN active on the module"
+msgstr "管理 VLAN 已在模块本地启用"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:1145
 msgid ""
@@ -15412,13 +15389,8 @@ msgid "YYMMDD, optionally followed by a 1-2 character lot code."
 msgstr "YYMMDD，可在后面加 1–2 个字符的批次代码。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/connection.js:601
-msgid ""
-"You set a management VLAN, so the module handles it here. By default it "
-"tries to get an address on that VLAN. For now its traffic stays on the "
-"module and does not go to the LAN."
-msgstr ""
-"已设置管理 VLAN，因此模块在本地处理它。默认情况下，模块会尝试在该 VLAN 上获取"
-"地址。目前其流量保留在模块上，不会进入 LAN。"
+msgid "You set a management VLAN, so the module creates a local interface and tries to obtain an IP address on that VLAN by default. Depending on the OLT and bridge configuration, this VLAN may still pass through to the backend router."
+msgstr "已设置管理 VLAN，模块会为其建立本地接口并默认尝试在该 VLAN 上通过 DHCP 获取地址。视 OLT 规则与桥接模式而定，该 VLAN 仍可能透传到后端路由。"
 
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/profile.js:187
 msgid "Zero bytes"
@@ -18837,3 +18809,594 @@ msgstr "发射光功率窗口（N1/N2）"
 
 msgid "Active optical PON standard running on the PRX300 PON IP."
 msgstr "PRX300 PON IP 当前运行的光纤制式。"
+
+msgid "Management Interface MAC"
+msgstr "管理接口 MAC 地址"
+
+msgid "Custom MAC address for the module's TR-069 / management interface (pon_mgmt, xx:xx:xx:xx:xx:xx). Leave empty to follow a cloned LCT MAC or derive from the base MAC."
+msgstr "用于模块 TR-069 / 管理接口（pon_mgmt）的自定义 MAC 地址（格式 xx:xx:xx:xx:xx:xx）。留空则自动跟随 LCT 接口克隆的光猫 MAC，或从出厂基础 MAC 派生。"
+
+msgid "Sets the MAC address used by the module's management interface (pon_mgmt) and OMCI IP Host ME 134 without altering U-Boot ethaddr.\nIf left empty, cloning an operator ONT MAC on the LCT interface (eth0_0_1_lct / br-lan in Network → Interfaces → Devices) is also automatically followed by pon_mgmt; otherwise it derives from the module's factory base MAC.\nApplied at once on Save & Apply without interrupting internet VLANs."
+msgstr "设置模块管理接口（pon_mgmt）及 OMCI IP Host ME 134 使用的 MAC 地址，不会修改 U-Boot 中的 ethaddr。\n留空时，若在 网络 → 接口 → 设备 中修改了 LCT 接口（eth0_0_1_lct / br-lan）的 MAC 地址（如克隆原厂光猫 MAC），pon_mgmt 也会自动跟随；否则从模块出厂基础 MAC 自动派生。\n点击「保存并应用」后立即生效，不会中断上网 VLAN。"
+
+msgid "Active MAC address: %s"
+msgstr "当前生效 MAC 地址：%s"
+
+msgid "Checked (default): masks the RX_LOS bit (A2h byte 110 bit 1) presented in the SFP+ EEPROM to the host, so the host router keeps the SFP+ link up even without fibre.\nUnchecked: RX_LOS in A2h follows the real optical receiver state.\nApplied immediately on Save & Apply."
+msgstr "选中（默认）：屏蔽呈现给上级路由器的 SFP+ EEPROM（A2h 字节 110 位 1）中的 RX_LOS 信号丢失标志，使上级路由器在无光纤时也保持 SFP+ 端口在线。\n取消选中：A2h 中的 RX_LOS 跟随真实光接收器状态。\n保存并应用后立即生效。"
+
+msgid "Empty keeps the factory value from the module's internal EEPROM chip; clearing an override restores the factory value."
+msgstr "留空则使用模块内置物理 EEPROM 芯片的出厂值；清空已覆盖的字段将恢复为出厂值。"
+
+msgid "Automatic: factory (10.0 Gbit/s)"
+msgstr "自动：出厂默认值 (10.0 Gbit/s)"
+
+msgid "The bit rate the module tells the router (EEPROM page A0h, in units of 100 Mbit/s).\nAutomatic / Factory (empty, the default): uses the factory value stored in the internal EEPROM chip (10.0 Gbit/s).\nChoose a specific value only if a router or switch expects another advertised rate."
+msgstr "模块通过 EEPROM A0h 页向路由器通告的标称速率（单位 100 Mbit/s）。\n自动 / 出厂值（默认留空）：使用内置 EEPROM 芯片的出厂速率值（10.0 Gbit/s）。\n仅当上级路由器或交换机要求特定通告速率时才需手动选择。"
+
+msgid "Sends omcid's log to the serial console instead of /tmp/log/omcid_debug."
+msgstr "将 omcid 的调试日志输出到串口控制台，而不是 /tmp/log/omcid_debug。"
+
+msgid "Light arrives at 1577 nm and leaves at 1270 nm, on the same fibre."
+msgstr "同一根光纤上传送：1577 nm 下行光信号进入模块，1270 nm 上行激光信号发出。"
+
+msgid "XGS-PON MAC"
+msgstr "XGS-PON MAC"
+
+msgid "switch engine"
+msgstr "硬件交换引擎"
+
+msgid "Hardware PMD I2C EEPROM (0x50 / 0x51)"
+msgstr "硬件 PMD I2C EEPROM（0x50 / 0x51）"
+
+msgid "U-Boot, calibration, UBI dual-bank images"
+msgstr "U-Boot、出厂校准数据、UBI 双分区固件镜像"
+
+msgid "PON / GSWIP / Linux"
+msgstr "PON / GSWIP / Linux"
+
+msgid "Linux / omci_ngd"
+msgstr "Linux / omci_ngd"
+
+msgid "1577 nm · light down"
+msgstr "1577 nm · 下行光信号"
+
+msgid "1270 nm · laser up"
+msgstr "1270 nm · 上行激光"
+
+msgid "Certain: device tree and kernel hardware identity match MaxLinear PRX126."
+msgstr "已确定：设备树与内核硬件标识均匹配 MaxLinear PRX126。"
+
+msgid "A physical I2C EEPROM chip (PMD AT24C02, 0x50/0x51) answers the router."
+msgstr "由物理 I2C EEPROM 芯片（PMD AT24C02，0x50/0x51）直接响应路由器。"
+
+msgid "%s (detected from device tree and hardware platform)."
+msgstr "%s（由设备树与硬件平台标识检测得到）。"
+
+msgid "PON drivers"
+msgstr "PON 驱动"
+
+msgid "PRX300 kernel drivers"
+msgstr "PRX300 内核驱动"
+
+msgid "Built-in kernel drivers: PON mailbox, Ethernet/T-CONT/GEM datapath (DPM & GSWIP-3.1 switchdev), SerDes, PMD I2C EEPROM/DDM, and hardware QoS."
+msgstr "内核内置驱动：PON 邮箱、以太网/T-CONT/GEM 数据通路（DPM 与 GSWIP-3.1 switchdev）、SerDes、PMD I2C EEPROM/DDM 及硬件 QoS。"
+
+msgid "Linux kernel on MIPS interAptiv SMP with PRX300 PON & GSWIP-3.1 switchdev support."
+msgstr "运行于 MIPS interAptiv SMP 多核架构的 Linux 内核，支持 PRX300 PON 与 GSWIP-3.1 switchdev 硬件卸载。"
+
+msgid "The operating system: this is OpenWrt, for the MaxLinear PRX300 (Lantiq PRX126) target."
+msgstr "操作系统：面向 MaxLinear PRX300（Lantiq PRX126）平台的 OpenWrt。"
+
+msgid "MaxLinear PRX126, dual-core MIPS interAptiv (4 threads), 1 GB RAM, %s, XGS-PON / GPON BOSA."
+msgstr "MaxLinear PRX126，双核 MIPS interAptiv（4 硬件线程），1 GB 内存，%s，XGS-PON / GPON BOSA 光组件。"
+
+msgid "MaxLinear PRX126, dual-core MIPS interAptiv (4 threads), 1 GB RAM, 128 MB SPI-NAND, XGS-PON / GPON BOSA."
+msgstr "MaxLinear PRX126，双核 MIPS interAptiv（4 硬件线程），1 GB 内存，128 MB SPI-NAND 闪存，XGS-PON / GPON BOSA 光组件。"
+
+msgid "OpenWrt on a PRX126 XGS-PON / GPON module"
+msgstr "运行在 PRX126 XGS-PON / GPON 光模块上的 OpenWrt"
+
+msgid "Metric"
+msgstr "指标"
+
+msgid "Current"
+msgstr "当前值"
+
+msgid "Low alarm"
+msgstr "低告警"
+
+msgid "Low warning"
+msgstr "低警告"
+
+msgid "High warning"
+msgstr "高警告"
+
+msgid "High alarm"
+msgstr "高告警"
+
+msgid "TX bias"
+msgstr "发射偏置电流"
+
+msgid "TX power"
+msgstr "发射光功率"
+
+msgid "RX power"
+msgstr "接收光功率"
+
+msgid "On MaxLinear PRX126, optical calibration is stored in the SPI-NAND factory calibration partition (mtd4) and the transceiver's hardware PMD I2C EEPROM (SFF-8472, 0x50 / 0x51), rather than a Falcon U-Boot goi_config variable."
+msgstr "在 MaxLinear PRX126 平台上，光学出厂校准存储在 SPI-NAND 的出厂校准分区（mtd4）及光模块硬件 PMD I2C EEPROM（SFF-8472，0x50 / 0x51）中，而不使用 Falcon 平台的 U-Boot goi_config 变量。"
+
+msgid "Factory optical calibration on PRX126 is managed by the transceiver firmware and SPI-NAND mtd4 (\"calibration\"). Do not erase mtd4 or overwrite factory calibration tables in A2h."
+msgstr "PRX126 的出厂光学校准由光器件固件与 SPI-NAND mtd4（\"calibration\"）管理。切勿擦除 mtd4 或覆写 A2h 页中的出厂校准表。"
+
+msgid "Hardware calibration (read-only)"
+msgstr "硬件出厂校准（只读）"
+
+msgid "Calibration & transceiver hardware"
+msgstr "校准与光器件硬件信息"
+
+msgid "Platform"
+msgstr "硬件平台"
+
+msgid "Factory calibration partition"
+msgstr "出厂校准分区"
+
+msgid "PMD I2C EEPROM"
+msgstr "PMD I2C EEPROM"
+
+msgid "Transceiver"
+msgstr "光收发器"
+
+msgid "Serial & date code"
+msgstr "序列号与生产日期码"
+
+msgid "Receiver thresholds (SFF-8472 A2h)"
+msgstr "接收机门限（SFF-8472 A2h）"
+
+msgid "Live DDM & transceiver thresholds (A2h)"
+msgstr "实时 DDM 与光模块告警门限（A2h）"
+
+msgid "Core 0 · VPE0 & VPE1 (CPU0–CPU1)"
+msgstr "核心 0 · VPE0 与 VPE1（CPU0–CPU1）"
+
+msgid "Core 1 · VPE0 & VPE1 (CPU2–CPU3)"
+msgstr "核心 1 · VPE0 与 VPE1（CPU2–CPU3）"
+
+msgid "Dual-core MIPS interAptiv with MT extension: 2 cores × 2 VPEs = 4 Linux CPUs."
+msgstr "带多线程（MT）扩展的双核 MIPS interAptiv：2 物理核心 × 2 VPE = 4 个 Linux 逻辑处理器。"
+
+msgid "%d hardware threads (2 cores × 2 VPEs, full SMP)"
+msgstr "%d 个硬件线程（2 核心 × 2 VPE，完整 SMP 对称多处理）"
+
+msgid "4 hardware threads (2 cores × 2 VPEs, full SMP)"
+msgstr "4 个硬件线程（2 核心 × 2 VPE，完整 SMP 对称多处理）"
+
+msgid "Hardware I2C chip (PMD AT24C02, 0x50 / 0x51)"
+msgstr "独立硬件 I2C 芯片（PMD AT24C02，0x50 / 0x51）"
+
+msgid "Served directly by the physical I2C EEPROM chip on the transceiver; no CPU thread is reserved."
+msgstr "由光模块上的物理 I2C EEPROM 芯片直接响应路由器读取，不占用任何 CPU 硬件线程。"
+
+msgid "Dual-core MIPS interAptiv (4 hardware threads) runs Linux SMP. The SFP+ EEPROM is served by a hardware PMD I2C chip, so no CPU thread is reserved."
+msgstr "双核 MIPS interAptiv（4 硬件线程）完整运行 Linux SMP；SFP+ EEPROM 由物理 PMD I2C 芯片处理，无需保留专用 CPU 线程。"
+
+msgid "Total (4 CPUs)"
+msgstr "总计（4 核）"
+
+msgid "Linux SMP schedules kernel interrupts, PON mailbox, GSWIP switchdev, omcid, omci_ngd, and web UI across all four hardware threads."
+msgstr "Linux SMP 将内核中断、PON 邮箱、GSWIP switchdev、omcid、omci_ngd 与 Web 界面自动调度至全部 4 个硬件线程。"
+
+msgid "Hardware I2C chip"
+msgstr "硬件 I2C 芯片"
+
+msgid "No CPU thread or instruction cache way is reserved for EEPROM emulation on PRX126."
+msgstr "PRX126 无需为模拟 EEPROM 保留 CPU 线程或指令缓存路（I-Cache way）。"
+
+msgid "Datapath & switch"
+msgstr "数据通路与交换芯片"
+
+msgid "Traffic is forwarded in hardware between the PON IP and the 10GBASE-R / USXGMII host port by the GSWIP-3.1 switch and Datapath Manager (DPM) with switchdev offload."
+msgstr "业务流量通过 GSWIP-3.1 硬件交换引擎与数据通路管理器（DPM）结合 switchdev 硬件卸载，在 PON IP 与 10GBASE-R / USXGMII 主机端口间直接转发。"
+
+msgid "Hardware switch"
+msgstr "硬件交换芯片"
+
+msgid "Datapath manager"
+msgstr "数据通路管理器"
+
+msgid "PON IP & QoS"
+msgstr "PON IP 与 QoS"
+
+msgid "Active GEM ports"
+msgstr "活跃 GEM 端口数"
+
+msgid "Hardware offload"
+msgstr "硬件卸载"
+
+msgid "GSWIP-3.1 switchdev (Linux bridge VLAN & FDB hardware offload)"
+msgstr "GSWIP-3.1 switchdev（Linux 网桥 VLAN 与 FDB 硬件卸载）"
+
+msgid "The BOSA: a photodiode for the light coming down at 1577 nm and a laser sending up at 1270 nm, on the same fibre."
+msgstr "BOSA 光收发组件：在同一根光纤上，光电二极管接收 1577 nm 下行光，激光器发射 1270 nm 上行光。"
+
+msgid "The ITU-T N1/N2 window: the receiver works from −28 to −8 dBm."
+msgstr "ITU-T N1/N2 光功率窗口：接收机工作范围为 −28 至 −8 dBm。"
+
+msgid "Optics backend"
+msgstr "光学控制后端"
+
+msgid "Active (laser off)"
+msgstr "已激活（关闭发射）"
+
+msgid "Inactive (laser allowed)"
+msgstr "未激活（允许发射）"
+
+msgid "The module's electrical side: the 10GBASE-R / USXGMII SerDes lane to the router, and the hardware SFF-8472 SFP+ EEPROM (0x50 / 0x51)."
+msgstr "模块的电接口侧：连接路由器的 10GBASE-R / USXGMII SerDes 高速通道，以及硬件 SFF-8472 SFP+ EEPROM（0x50 / 0x51）。"
+
+msgid "EEPROM hardware"
+msgstr "EEPROM 硬件状态"
+
+msgid "I2C addresses"
+msgstr "I2C 设备地址"
+
+msgid "Write protection"
+msgstr "写保护状态"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Nominal bit rate"
+msgstr "标称通告速率"
+
+msgid "128 MiB of SPI-NAND flash: U-Boot, redundant U-Boot environment, GPHY firmware, factory calibration, bootcore, and UBI dual-bank firmware (system_sw)."
+msgstr "128 MiB SPI-NAND 闪存：包含 U-Boot、双份冗余环境变量、GPHY 固件、出厂校准、bootcore 及 UBI 双分区固件镜像（system_sw）。"
+
+msgid "%s: U-Boot, redundant U-Boot environment, GPHY firmware, factory calibration, bootcore, and UBI dual-bank firmware (system_sw)."
+msgstr "%s：包含 U-Boot、双份冗余环境变量、GPHY 固件、出厂校准、bootcore 及 UBI 双分区固件镜像（system_sw）。"
+
+msgid "1 GB of RAM, all available to Linux SMP."
+msgstr "1 GB 系统内存，全部由 Linux SMP 管理使用。"
+
+msgid "PRX300 kernel drivers (PON mailbox, DPM, GSWIP-3.1 switchdev, SerDes, PMD I2C)"
+msgstr "PRX300 内核驱动（PON 邮箱、DPM、GSWIP-3.1 switchdev、SerDes、PMD I2C）"
+
+msgid "The OMCI MIB templates and configuration defaults. omcid and the PON tools are provided by omci-utils-ng."
+msgstr "OMCI MIB 模板与默认配置参数；omcid 与 PON 管理工具由 omci-utils-ng 提供。"
+
+msgid "Active VLANs and bridges currently programmed in Linux / GSWIP switchdev."
+msgstr "当前在 Linux 与 GSWIP switchdev 中生效的 VLAN 与网桥映射关系。"
+
+msgid "Reads the whole image and checks it. Nothing is written."
+msgstr "读取整个固件镜像并校验完整性，不进行任何写入操作。"
+
+msgid "Chip: %s (SPI-NAND with UBI wear-leveling)."
+msgstr "闪存芯片：%s（SPI-NAND，启用 UBI 损耗均衡）。"
+
+msgid "No bad blocks and no uncorrectable ECC errors (%d corrected bit errors recorded)."
+msgstr "未发现坏块，也无不可纠正的 ECC 错误（已记录并纠正 %d 次位翻转）。"
+
+msgid "%d bad block(s), %d uncorrectable ECC failure(s), %d corrected bit error(s)."
+msgstr "发现 %d 个坏块，%d 次不可纠正的 ECC 错误，%d 次已纠正的位翻转。"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Reads sysfs counters only; nothing is written."
+msgstr "仅读取内核 sysfs 计数器，不进行任何写入操作。"
+
+msgid "NAND geometry:"
+msgstr "NAND 闪存参数："
+
+msgid "erase %d KiB · page %d B · OOB %d B · ECC %d-bit / %d B"
+msgstr "擦除块 %d KiB · 页大小 %d B · OOB %d B · ECC %d-bit / %d B"
+
+msgid "MTD counters:"
+msgstr "MTD 统计："
+
+msgid "bad blocks %d · BBT blocks %d · corrected bits %d · ECC failures %d"
+msgstr "坏块 %d · BBT 块 %d · 已纠错位 %d · ECC 失败 %d"
+
+msgid "UBI (ubi0):"
+msgstr "UBI（ubi0）："
+
+msgid "%d eraseblocks (%d B LEB) · max erase count %d · bad PEBs %d · reserved %d · volumes %d"
+msgstr "共 %d 个擦除块（LEB %d B）· 最大擦除次数 %d · 坏 PEB %d · 保留 %d · 卷数量 %d"
+
+msgid "The first 1 MiB of the SPI-NAND flash (mtd0) holds U-Boot, the program that starts the module. This firmware never writes it: recovery over the serial cable depends on it, so it has no write test."
+msgstr "SPI-NAND 闪存前 1 MiB（mtd0）存放用于引导模块的 U-Boot 程序。本固件绝不会对其进行写入操作：串口线救砖依赖它，因此不提供写入测试。"
+
+msgid "Read-only U-Boot partition %s (%d bytes)."
+msgstr "只读 U-Boot 分区 %s（共 %d 字节）。"
+
+msgid "The redundant U-Boot environment (ubootconfigA + ubootconfigB)"
+msgstr "双份冗余 U-Boot 环境变量（ubootconfigA + ubootconfigB）"
+
+msgid "The factory optical calibration partition"
+msgstr "出厂光学参数校准分区"
+
+msgid "User settings overlay (UBIFS)"
+msgstr "用户配置 Overlay 分区（UBIFS）"
+
+msgid "%s used"
+msgstr "已用 %s"
+
+msgid "The 128 MiB SPI-NAND flash"
+msgstr "128 MiB SPI-NAND 闪存"
+
+msgid "SPI-NAND flash: boot loader, redundant environment, calibration, Bank A, Bank B and settings overlay."
+msgstr "SPI-NAND 闪存：引导程序、双份冗余环境变量、出厂校准、Bank A、Bank B 及配置 Overlay。"
+
+msgid "env — redundant U-Boot environment"
+msgstr "env — 双份冗余 U-Boot 环境变量"
+
+msgid "%s at %s (%s + ubootconfigB)"
+msgstr "%s，起始地址 %s（%s + ubootconfigB）"
+
+msgid "Redundant U-Boot boot settings stored across ubootconfigA and ubootconfigB. Factory optical calibration lives separately on mtd4."
+msgstr "双份冗余 U-Boot 引导配置，分别保存于 ubootconfigA 与 ubootconfigB；出厂光学校准参数独立存放在 mtd4 中。"
+
+msgid "calibration — factory calibration partition"
+msgstr "calibration — 出厂校准分区"
+
+msgid "%s at %s (%s)"
+msgstr "%s，起始地址 %s（%s）"
+
+msgid "Read-only factory calibration partition. This firmware never modifies it; download and keep a backup copy safe."
+msgstr "只读出厂校准分区。本固件绝不会修改它；请下载并妥善保管备份。"
+
+msgid "rootfs_data — settings overlay (UBIFS)"
+msgstr "rootfs_data — 配置与数据 Overlay（UBIFS）"
+
+msgid "%s reserved (%s used) on UBI volume %s"
+msgstr "共预留 %s（已用 %s），位于 UBI 卷 %s"
+
+msgid "Writable overlay storing configuration changes and installed packages across boots and sysupgrade."
+msgstr "可写叠加层分区，用于在重启及 sysupgrade 升级后持久化保存配置变更与已安装软件包。"
+
+msgid "Backup / Restore settings…"
+msgstr "备份 / 恢复配置…"
+
+msgid "%s reserved (%s + %s)"
+msgstr "已预留 %s（%s + %s）"
+
+msgid "Firmware updates on PRX126 are performed through System › Backup / Flash Firmware (sysupgrade)."
+msgstr "PRX126 的固件升级请通过“系统 › 备份/升级固件”（sysupgrade）完成。"
+
+msgid "Device"
+msgstr "设备"
+
+msgid "Offset"
+msgstr "偏移量"
+
+msgid "Bad blocks"
+msgstr "坏块数"
+
+msgid "Volume"
+msgstr "UBI 卷"
+
+msgid "Reserved"
+msgstr "预留大小"
+
+msgid "Data"
+msgstr "有效数据"
+
+msgid "LEBs"
+msgstr "逻辑块数"
+
+msgid "UBI ubi0 (mtd%d): %d LEBs (%d B each), %d free, max erase count %d, bad PEBs %d"
+msgstr "UBI ubi0（mtd%d）：共 %d 个 LEB（每个 %d B），空闲 %d，最大擦除次数 %d，坏 PEB %d"
+
+msgid "SPI-NAND MTD partitions"
+msgstr "SPI-NAND MTD 分区列表"
+
+msgid "UBI volumes (system_sw)"
+msgstr "UBI 卷列表（system_sw）"
+
+msgid "The module's 128 MiB SPI-NAND flash: U-Boot, redundant environment, factory calibration, dual-bank firmware (Bank A / Bank B) and UBIFS overlay. Select a part to inspect, check or back up."
+msgstr "模块内置 128 MiB SPI-NAND 闪存：包含 U-Boot、双份冗余环境变量、出厂校准、双分区固件（Bank A / Bank B）以及 UBIFS 配置 Overlay。点击任意分区即可检查、校验或下载备份。"
+
+msgid "One archive with the critical SPI-NAND partitions (env A+B, calibration, U-Boot, GPHY firmware, plus SHA256SUMS and manifest.json). Select Bank A or Bank B below to download each firmware bank."
+msgstr "单个归档文件包含关键的 SPI-NAND 分区（双份环境变量、出厂校准、U-Boot、GPHY 固件，以及 SHA256SUMS 和 manifest.json）；点击下方 Bank A / Bank B 可分别下载各固件分区镜像。"
+
+msgid "SPI-NAND partitions and UBI volumes"
+msgstr "SPI-NAND 分区与 UBI 卷详情"
+
+msgid "PRX126 SPI-NAND dual-bank firmware: running %s, committed at next boot %s. Upgrading via sysupgrade updates the active bank while preserving overlay settings."
+msgstr "PRX126 SPI-NAND 双分区固件：当前运行 %s，下次启动将进入 %s。通过 sysupgrade 刷写固件将更新当前分区并保留 Overlay 用户配置。"
+
+msgid "For the full flash map, bank switching and full flash backup, open:"
+msgstr "如需查看完整闪存映射、切换启动分区或下载完整闪存备份，请打开："
+
+msgid "An environment MIB file overrides the configured value"
+msgstr "环境变量中的 MIB 文件设置覆盖了配置页面选项"
+
+msgid "The module uses mib_file from U-Boot before the choice on ONU Configuration. Remove it to use that choice."
+msgstr "模块优先使用 U-Boot 环境变量中的 mib_file，而不是 ONU 配置页面上的选项。移除它后将恢复使用配置页面选项。"
+
+msgid "An environment interoperability mask overrides the configured value"
+msgstr "环境变量中的互操作性掩码覆盖了配置页面选项"
+
+msgid "The module uses omci_iop_mask from U-Boot before the value on ONU Configuration. Remove it to use that value."
+msgstr "模块优先使用 U-Boot 环境变量中的 omci_iop_mask，而不是 ONU 配置页面上的值。移除它后将恢复使用配置页面设置。"
+
+msgid "%s is not a valid IPv4 address"
+msgstr "%s 不是有效的 IPv4 地址"
+
+msgid "Use dotted decimal form, for example 192.168.1.1."
+msgstr "请使用点分十进制格式，例如 192.168.1.1。"
+
+msgid "Whether U-Boot serial console output is enabled."
+msgstr "控制 U-Boot 串口控制台输出是否启用。"
+
+msgid "Network address used by U-Boot for recovery."
+msgstr "U-Boot 恢复和 TFTP 下载时使用的网络地址。"
+
+msgid "unavailable"
+msgstr "不可用"
+
+msgid "Active: %s · Committed: %s"
+msgstr "当前运行：%s · 下次启动：%s"
+
+msgid "unset"
+msgstr "未设置"
+
+msgid "Bank selection and validity flags are managed on the Flash page."
+msgstr "启动分区选择与有效标记在“闪存”页面中进行管理。"
+
+msgid "1 (enabled)"
+msgstr "1（启用）"
+
+msgid "0 (disabled)"
+msgstr "0（禁用）"
+
+msgid "U-Boot's serial console speed at boot."
+msgstr "U-Boot 引导阶段使用的串口波特率。"
+
+msgid "Serial console (console_en)"
+msgstr "串口控制台开关（console_en）"
+
+msgid "Controls U-Boot serial console output flag in the environment."
+msgstr "控制环境变量中的 U-Boot 串口控制台输出标志位。"
+
+msgid "Module U-Boot IP (ipaddr)"
+msgstr "模块 U-Boot IP（ipaddr）"
+
+msgid "Static U-Boot TFTP client IP address."
+msgstr "U-Boot 执行 TFTP 恢复时模块自身的静态 IP 地址。"
+
+msgid "Subnet mask (netmask)"
+msgstr "子网掩码（netmask）"
+
+msgid "U-Boot subnet mask for recovery TFTP."
+msgstr "U-Boot 执行 TFTP 恢复时使用的子网掩码。"
+
+msgid "Gateway IP (gatewayip)"
+msgstr "网关地址（gatewayip）"
+
+msgid "Default gateway for U-Boot TFTP."
+msgstr "U-Boot 执行 TFTP 恢复时使用的默认网关。"
+
+msgid "TFTP server IP (serverip)"
+msgstr "TFTP 服务器地址（serverip）"
+
+msgid "Host TFTP server address used by U-Boot update commands."
+msgstr "U-Boot 升级命令连接的主机 TFTP 服务器 IP 地址。"
+
+msgid "Hardware and runtime variables"
+msgstr "硬件与运行时环境变量"
+
+msgid "Which bank boots"
+msgstr "启动分区选择"
+
+msgid "Network and module identity"
+msgstr "网络参数与模块标识"
+
+msgid "The SPI-NAND flash and dual banks"
+msgstr "SPI-NAND 闪存与双固件分区"
+
+msgid "The 128 MiB SPI-NAND flash: boot loader, redundant environment, calibration and Bank A / Bank B UBI images."
+msgstr "128 MiB SPI-NAND 闪存：包含引导程序、冗余环境变量、出厂校准以及 Bank A / Bank B UBI 固件镜像。"
+
+msgid "Volumes"
+msgstr "所在 UBI 卷"
+
+msgid "The boot loader in the first 1 MiB of the SPI-NAND flash (mtd0): the program that starts the module and chooses the bank."
+msgstr "位于 SPI-NAND 闪存前 1 MiB（mtd0）的引导加载程序：用于启动模块并决定引导哪个固件分区。"
+
+msgid "PRX126 SPI-NAND"
+msgstr "PRX126 SPI-NAND"
+
+msgid "Optical power arriving from the fibre (1577 nm, downstream)."
+msgstr "从光纤到达的光功率（1577 nm，下行）。"
+
+msgid "Optical power the laser sends up the fibre (1270 nm, upstream)."
+msgstr "激光器发往光纤的光功率（1270 nm，上行）。"
+
+msgid "Optical power arriving from the fibre (1596 nm, downstream)."
+msgstr "从光纤到达的光功率（1596 nm，下行）。"
+
+msgid "Optical power the laser sends up the fibre (1524 nm, upstream)."
+msgstr "激光器发往光纤的光功率（1524 nm，上行）。"
+
+msgid "Fibre (XGS-PON)"
+msgstr "光纤（XGS-PON）"
+
+msgid "Fibre (XG-PON)"
+msgstr "光纤（XG-PON）"
+
+msgid "Fibre (NG-PON2)"
+msgstr "光纤（NG-PON2）"
+
+msgid "1524 nm, upstream"
+msgstr "1524 nm，上行"
+
+msgid "XG-PON MAC"
+msgstr "XG-PON MAC"
+
+msgid "NG-PON2 MAC"
+msgstr "NG-PON2 MAC"
+
+msgid "Light arrives at 1596 nm and leaves at 1524 nm, on the same fibre."
+msgstr "同一根光纤上传送：1596 nm 下行光信号进入模块，1524 nm 上行激光信号发出。"
+
+msgid "1596 nm · light down"
+msgstr "1596 nm · 下行光信号"
+
+msgid "1524 nm · laser up"
+msgstr "1524 nm · 上行激光"
+
+msgid "The coloured zones are the ITU-T N1/N2 window (−28 … −8 dBm)."
+msgstr "彩色区域为 ITU-T N1/N2 光功率窗口（−28 … −8 dBm）。"
+
+msgid "Coloured zones: the ITU-T N1/N2 window."
+msgstr "彩色区域：ITU-T N1/N2 光功率窗口。"
+
+msgid "The BOSA: a photodiode for the light coming down at 1596 nm and a laser sending up at 1524 nm, on the same fibre."
+msgstr "BOSA 光收发组件：在同一根光纤上，光电二极管接收 1596 nm 下行光，激光器发射 1524 nm 上行光。"
+
+msgid "1596 nm down · 1524 nm up"
+msgstr "下行 1596 nm · 上行 1524 nm"
+
+msgid "Transmitter window (N1/N2a)"
+msgstr "发射光功率窗口（N1/N2a）"
+
+msgid "Serial Console (TTL UART)"
+msgstr "TTL 串口控制台（TTL UART）"
+
+msgid "Warning: enabling TTL UART TX drives SFP pin 2 and can trigger TX_FAULT on some hosts. Applied immediately and saved to U-Boot (console_en)."
+msgstr "警告：启用 TTL UART 发送脚会驱动 SFP 第 2 针，部分主机会将其识别为 TX_FAULT。保存后立即生效并写入 U-Boot 环境变量（console_en）。"
+
+msgid "The 3.3 V TTL serial console on the SFP+ edge pins (PRX126 GPIO 30 for UART TX / TX_FAULT mux, GPIO 28 for UART RX).\nStored in U-Boot environment (console_en) and applied immediately on Save & Apply via GPIO without rebooting.\nOff pulls UART TX low so hosts monitoring SFP pin 2 do not see TX_FAULT.\nU-Boot's own pre-Linux UART mux (uart_select) is configured separately on GPON › Boot loader."
+msgstr "位于 SFP+ 金手指引脚的 3.3 V TTL 串口控制台（PRX126 GPIO 30 复用为 UART TX / TX_FAULT，GPIO 28 为 UART RX）。\n设置保存在 U-Boot 环境变量（console_en）中，点击“保存并应用”后会通过 GPIO 立即生效，无需重启。\n关闭时会将 UART 发送脚拉低，使监测 SFP 第 2 针的主机不再触发 TX_FAULT。\nU-Boot 引导阶段的串口复用开关（uart_select）可在“GPON › 引导加载程序”页面单独设置。"
+
+msgid "Whether the Linux TTL serial console is enabled (syncs with ONU Configuration)."
+msgstr "是否启用 Linux 阶段 TTL 串口控制台（与“ONU 配置”同步）。"
+
+msgid "Controls U-Boot UART mux before Linux starts."
+msgstr "控制进入 Linux 之前 U-Boot 阶段的串口复用方式。"
+
+msgid "default (UART on in U-Boot)"
+msgstr "默认（U-Boot 串口开启）"
+
+msgid "off (disable UART in flash_flash)"
+msgstr "off（在 flash_flash 阶段关闭串口）"
+
+msgid "tod (route UART pins to ToD / 1PPS)"
+msgstr "tod（将串口引脚复用为 ToD / 1PPS）"
+
+msgid "Linux TTL console (console_en)"
+msgstr "Linux TTL 串口开关（console_en）"
+
+msgid "Controls Linux runtime TTL UART GPIOs (GPIO 30 TX / GPIO 28 RX) and syncs with GPON › ONU Configuration. Applied immediately when saved."
+msgstr "控制 Linux 运行阶段的 TTL UART GPIO（GPIO 30 发送 / GPIO 28 接收），并与“GPON › ONU 配置”同步，保存后立即生效。"
+
+msgid "U-Boot UART mux (uart_select)"
+msgstr "U-Boot 串口复用（uart_select）"
+
+msgid "Controls U-Boot's uart_set_cmd during boot (flash_flash). Default keeps U-Boot serial recovery enabled; \"off\" disables UART via CHIPTOP IFMUX_CFG (0xB6180121=0xf8); \"tod\" routes pins to ToD. Applies at next boot."
+msgstr "控制 U-Boot 引导脚本（flash_flash）中 uart_set_cmd 的行为。默认保持 U-Boot 串口恢复可用；\"off\" 通过 CHIPTOP IFMUX_CFG（0xB6180121=0xf8）关闭串口；\"tod\" 将引脚切换为 ToD。将在下次启动时生效。"
