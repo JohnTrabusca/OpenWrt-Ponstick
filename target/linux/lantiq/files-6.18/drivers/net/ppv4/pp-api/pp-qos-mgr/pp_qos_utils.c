@@ -2596,8 +2596,8 @@ void update_wsp_info(struct pp_qos_dev *qdev)
 	struct wsp_queue_t *wsp_info;
 	u32 num_enahnced_wsp_queues;
 
-	wsp_info = qdev->hwconf.wsp_queues_ddr_virt + 4;
-	memset(wsp_info, 0, qdev->hwconf.wsp_queues_sz);
+	memset(qdev->hwconf.wsp_queues_ddr_virt, 0, qdev->hwconf.wsp_queues_sz);
+	wsp_info = qdev->hwconf.wsp_queues_ddr_virt + sizeof(u32);
 	get_wsp_info(qdev, wsp_info, QOS_ENHANCED_WSP_MAX_QUEUES,
 		     &num_enahnced_wsp_queues);
 
