@@ -3592,7 +3592,8 @@ static void svc_columns(const struct omcid_intent *in)
 		} else if (host && s->host.kept == host_kept[HK_MGMT]) {
 			s->purpose = "management";
 			s->purpose_src = "mgmt_vlan";
-		} else if (in->mgmt_vid && g_map.mgmt_placed && p && p->bridge == M.lan_bridge && port_takes(p->me, in->mgmt_vid)) {
+		} else if (in->mgmt_vid && g_map.mgmt_placed && p && p->bridge == M.lan_bridge &&
+			   !s->plan.any && s->plan.nvids == 1 && port_takes(p->me, in->mgmt_vid)) {
 			s->purpose = "management";
 			s->purpose_src = "mgmt_vlan";
 		}
