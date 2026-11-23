@@ -1493,6 +1493,89 @@ static int prx300_vlan_mgmt_add(const char *parent, const char *ifname, u16 vid,
 
 static u16 g_mgmt_gem_id = 0u;
 static s32 g_mgmt_vid = 0;
+static s32 g_mgmt_rvid = 0;
+
+static bool prx300_mgmt_is_bridge(void)
+{
+	return access("/sys/class/net/" PRX300_MGMT_IFNAME "/bridge", F_OK) == 0;
+}
+
+static void prx300_mgmt_del_locked(void)
+{
+	DIR *d = opendir("/sys/class/net/" PRX300_MGMT_IFNAME "/brif");
+	if (d) {
+		struct dirent *de;
+		char ports[16][16];
+		u32 cnt = 0u;
+		while ((de = readdir(d)) != NULL && cnt < 16u) {
+			if (de->d_name[0] == '.' || strlen(de->d_name) >= sizeof(ports[0]))
+				continue;
+			snprintf(ports[cnt++], sizeof(ports[0]), "%s", de->d_name);
+		}
+		closedir(d);
+		for (u32 i = 0u; i < cnt; i++) {
+			(void)if_set_master(ports[i], NULL);
+			(void)prx300_gem_netdev_del(ports[i]);
+		}
+	}
+	if (g_mgmt_rvid >= 1 && g_mgmt_rvid <= 4094) {
+		char lan_vif[16];
+		snprintf(lan_vif, sizeof lan_vif, "eth0_0.%d", g_mgmt_rvid);
+		if (if_nametoindex(lan_vif) != 0u) {
+			(void)if_set_master(lan_vif, NULL);
+			(void)prx300_gem_netdev_del(lan_vif);
+		}
+	}
+	if (g_mgmt_gem_id != 0u && g_mgmt_vid >= 1 && g_mgmt_vid <= 4094) {
+		char gem_vif[16];
+		snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)g_mgmt_gem_id, g_mgmt_vid);
+		if (if_nametoindex(gem_vif) != 0u) {
+			(void)if_set_master(gem_vif, NULL);
+			(void)prx300_gem_netdev_del(gem_vif);
+		}
+	}
+	(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+}
+
+static int prx300_mgmt_bridge_create(const u8 mac[6])
+{
+	u8 buf[256];
+	struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+	struct ifinfomsg *ifi = (struct ifinfomsg *)(buf + NLMSG_HDRLEN);
+	u8 *p, *linkinfo_start;
+	int rc;
+
+	if (if_nametoindex(PRX300_MGMT_IFNAME) == 0u) {
+		memset(buf, 0, sizeof buf);
+		nlh->nlmsg_type = RTM_NEWLINK;
+		nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE | NLM_F_EXCL | NLM_F_ACK;
+		nlh->nlmsg_seq = prx300_next_seq();
+		ifi->ifi_family = AF_UNSPEC;
+
+		p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
+		p = rta_append(p, IFLA_IFNAME, PRX300_MGMT_IFNAME, (u16)(strlen(PRX300_MGMT_IFNAME) + 1u));
+		linkinfo_start = p;
+		p = rta_append(p, IFLA_LINKINFO, NULL, 0);
+		p = rta_append(p, IFLA_INFO_KIND, "bridge", 7u);
+		{
+			struct rtattr hdr;
+			u16 len = (u16)(p - linkinfo_start);
+			memcpy(&hdr, linkinfo_start, sizeof hdr);
+			hdr.rta_len = len;
+			memcpy(linkinfo_start, &hdr, sizeof hdr);
+		}
+		nlh->nlmsg_len = (u32)(p - buf);
+
+		rc = rtnl_send_ack(buf, nlh->nlmsg_len);
+		if (rc != 0 && rc != -EEXIST)
+			return rc;
+	}
+	br_set_sysfs(PRX300_MGMT_IFNAME, "stp_state", "0");
+	br_set_sysfs(PRX300_MGMT_IFNAME, "forward_delay", "0");
+	br_set_sysfs(PRX300_MGMT_IFNAME, "multicast_snooping", "0");
+	(void)if_set_mac(PRX300_MGMT_IFNAME, mac);
+	return if_set_up(PRX300_MGMT_IFNAME);
+}
 
 static void prx300_mgmt_apply_locked(void)
 {
@@ -1500,7 +1583,7 @@ static void prx300_mgmt_apply_locked(void)
 	u8 mac[6];
 
 	if (g_mgmt_gem_id == 0u || g_mgmt_vid < 1 || g_mgmt_vid > 4094) {
-		(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+		prx300_mgmt_del_locked();
 		return;
 	}
 
@@ -1508,54 +1591,101 @@ static void prx300_mgmt_apply_locked(void)
 	if (if_nametoindex(gem_if) == 0u)
 		return;
 
-	if (if_nametoindex(PRX300_MGMT_IFNAME) != 0u) {
+	if (g_mgmt_rvid >= 1 && g_mgmt_rvid <= 4094) {
+		char gem_vif[16], lan_vif[16];
+		char p1[112], p2[112];
+
+		snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)g_mgmt_gem_id, g_mgmt_vid);
+		snprintf(lan_vif, sizeof lan_vif, "eth0_0.%d", g_mgmt_rvid);
+		if (if_nametoindex(PRX300_MGMT_IFNAME) != 0u && !prx300_mgmt_is_bridge())
+			prx300_mgmt_del_locked();
+
+		if_disable_ipv6("eth0_0");
+		(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
 		if_disable_ipv6(gem_if);
 		(void)if_set_flags(gem_if, IFF_UP | IFF_PROMISC);
+
+		prx300_mgmt_mac(mac);
+		(void)prx300_mgmt_bridge_create(mac);
+		if (if_nametoindex(gem_vif) == 0u)
+			(void)prx300_vlan_netdev_add_pcp(gem_if, gem_vif, (u16)g_mgmt_vid, -1);
+		if (if_nametoindex(lan_vif) == 0u)
+			(void)prx300_vlan_netdev_add_pcp("eth0_0", lan_vif, (u16)g_mgmt_rvid, -1);
+
+		snprintf(p1, sizeof p1, "/sys/class/net/" PRX300_MGMT_IFNAME "/brif/%s", gem_vif);
+		snprintf(p2, sizeof p2, "/sys/class/net/" PRX300_MGMT_IFNAME "/brif/%s", lan_vif);
+		if (access(p1, F_OK) != 0)
+			(void)if_enslave_port(gem_vif, PRX300_MGMT_IFNAME, true);
+		if (access(p2, F_OK) != 0)
+			(void)if_enslave_port(lan_vif, PRX300_MGMT_IFNAME, false);
 		(void)if_set_up(PRX300_MGMT_IFNAME);
 		return;
+	}
+
+	if (if_nametoindex(PRX300_MGMT_IFNAME) != 0u) {
+		if (prx300_mgmt_is_bridge()) {
+			prx300_mgmt_del_locked();
+		} else {
+			if_disable_ipv6(gem_if);
+			(void)if_set_flags(gem_if, IFF_UP | IFF_PROMISC);
+			(void)if_set_up(PRX300_MGMT_IFNAME);
+			return;
+		}
 	}
 
 	prx300_mgmt_mac(mac);
 	(void)prx300_vlan_mgmt_add(gem_if, PRX300_MGMT_IFNAME, (u16)g_mgmt_vid, mac);
 }
 
-void prx300_mgmt_prepare(u16 gem_id, s32 olt_vid)
+void prx300_mgmt_prepare(u16 gem_id, s32 olt_vid, s32 router_vid)
 {
-	bool have;
+	bool have, want_br, is_br;
 
 	if (gem_id == 0u || olt_vid < 1 || olt_vid > 4094) {
 		gem_id = 0u;
 		olt_vid = 0;
+		router_vid = 0;
 	}
+	if (router_vid < 1 || router_vid > 4094)
+		router_vid = 0;
 	have = (if_nametoindex(PRX300_MGMT_IFNAME) != 0u);
-	if (gem_id != g_mgmt_gem_id || olt_vid != g_mgmt_vid ||
+	want_br = (gem_id != 0u && router_vid != 0);
+	is_br = have && prx300_mgmt_is_bridge();
+	if (gem_id != g_mgmt_gem_id || olt_vid != g_mgmt_vid || router_vid != g_mgmt_rvid ||
 	    (gem_id == 0u && have) ||
-	    (gem_id != 0u && have && !prx300_mgmt_mac_matches())) {
-		(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+	    (gem_id != 0u && have && (is_br != want_br || !prx300_mgmt_mac_matches()))) {
+		prx300_mgmt_del_locked();
 		g_mgmt_gem_id = 0u;
 		g_mgmt_vid = 0;
+		g_mgmt_rvid = 0;
 	}
 }
 
-void prx300_mgmt_sync(u16 gem_id, s32 olt_vid)
+void prx300_mgmt_sync(u16 gem_id, s32 olt_vid, s32 router_vid)
 {
-	bool have;
+	bool have, want_br, is_br;
 
 	if (gem_id == 0u || olt_vid < 1 || olt_vid > 4094) {
 		gem_id = 0u;
 		olt_vid = 0;
+		router_vid = 0;
 	}
+	if (router_vid < 1 || router_vid > 4094)
+		router_vid = 0;
 	have = (if_nametoindex(PRX300_MGMT_IFNAME) != 0u);
-	if (gem_id != 0u && have && !prx300_mgmt_mac_matches()) {
-		(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+	want_br = (gem_id != 0u && router_vid != 0);
+	is_br = have && prx300_mgmt_is_bridge();
+	if (gem_id != 0u && have && (is_br != want_br || !prx300_mgmt_mac_matches())) {
+		prx300_mgmt_del_locked();
 		have = false;
 	}
-	if (gem_id == g_mgmt_gem_id && olt_vid == g_mgmt_vid &&
+	if (gem_id == g_mgmt_gem_id && olt_vid == g_mgmt_vid && router_vid == g_mgmt_rvid &&
 	    ((gem_id == 0u && !have) || (gem_id != 0u && have)))
 		return;
 
 	g_mgmt_gem_id = gem_id;
 	g_mgmt_vid = olt_vid;
+	g_mgmt_rvid = router_vid;
 	prx300_mgmt_apply_locked();
 }
 
@@ -3000,9 +3130,10 @@ static struct prx300_gem_ent g_gems[256];
 static void prx300_dataplane_reset(void)
 {
 	prx300_svc_teardown();
-	(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+	prx300_mgmt_del_locked();
 	g_mgmt_gem_id = 0u;
 	g_mgmt_vid = 0;
+	g_mgmt_rvid = 0;
 	g_svc_nrules = 0u;
 	g_svc_applied = false;
 	prx300_netdev_del_matching(prx300_is_data_gem_name, true);
@@ -3192,7 +3323,7 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 							    g->tcont_ifidx != 0u)
 								continue;
 							if (g->gem_id == g_mgmt_gem_id)
-								(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+								prx300_mgmt_del_locked();
 							prx300_del_vlan_children_of(g->ifname);
 							(void)prx300_gem_netdev_del(g->ifname);
 							(void)prx300_gem_netdev_add_ext(
@@ -3311,7 +3442,7 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 			int slot = prx300_gem_find_by_id(gid);
 			if (slot > 0) {
 				if (gid == g_mgmt_gem_id)
-					(void)prx300_gem_netdev_del(PRX300_MGMT_IFNAME);
+					prx300_mgmt_del_locked();
 				prx300_del_vlan_children_of(g_gems[slot].ifname);
 				(void)prx300_gem_netdev_del(g_gems[slot].ifname);
 				memset(&g_gems[slot], 0, sizeof g_gems[slot]);

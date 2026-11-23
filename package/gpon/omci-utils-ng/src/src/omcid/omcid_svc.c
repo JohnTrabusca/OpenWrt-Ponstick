@@ -909,6 +909,7 @@ static void prx300_push_service_map(void)
 	u32 nr = 0u;
 	u16 mgmt_gem_id = 0u;
 	s32 mgmt_vid = 0;
+	s32 mgmt_rvid = 0;
 
 	if (!prx300_is_active())
 		return;
@@ -975,8 +976,12 @@ static void prx300_push_service_map(void)
 					s8 rpcp = (s->ds[j].pcp >= 0 && s->ds[j].pcp <= 7) ? s->ds[j].pcp : -1;
 					s8 opcp = -1;
 					if (mgmt_gem_id != 0u && gid == mgmt_gem_id &&
-					    s->ds[j].olt_vid == mgmt_vid)
+					    s->ds[j].olt_vid == mgmt_vid) {
+						if (s->ds[j].router_vid >= 1 && s->ds[j].router_vid <= 4094 &&
+						    (mgmt_rvid == 0 || s->ds[j].router_vid != mgmt_vid))
+							mgmt_rvid = s->ds[j].router_vid;
 						continue;
+					}
 					if (!s->mc) {
 						for (u32 k = 0; k < s->nus; k++) {
 							if (s->us[k].router_vid == s->ds[j].router_vid &&
@@ -1004,8 +1009,12 @@ static void prx300_push_service_map(void)
 			} else if (s->nus > 0u) {
 				s8 opcp = (s->us[0].pcp >= 0 && s->us[0].pcp <= 7) ? s->us[0].pcp : -1;
 				if (mgmt_gem_id != 0u && gid == mgmt_gem_id &&
-				    s->us[0].olt_vid == mgmt_vid)
+				    s->us[0].olt_vid == mgmt_vid) {
+					if (s->us[0].router_vid >= 1 && s->us[0].router_vid <= 4094 &&
+					    (mgmt_rvid == 0 || s->us[0].router_vid != mgmt_vid))
+						mgmt_rvid = s->us[0].router_vid;
 					continue;
+				}
 				prx300_svc_rule_push(rules, &nr, 32u, gid,
 						     s->us[0].router_vid, s->us[0].olt_vid,
 						     -1, opcp, s->mc);
@@ -1037,10 +1046,10 @@ static void prx300_push_service_map(void)
 		}
 		nr = keep;
 	}
-	prx300_mgmt_prepare(mgmt_gem_id, mgmt_vid);
+	prx300_mgmt_prepare(mgmt_gem_id, mgmt_vid, mgmt_rvid);
 	prx300_igmp_ver_set(m->intent.mc_igmp_ver);
 	prx300_svc_sync(rules, nr);
-	prx300_mgmt_sync(mgmt_gem_id, mgmt_vid);
+	prx300_mgmt_sync(mgmt_gem_id, mgmt_vid, mgmt_rvid);
 }
 #endif
 

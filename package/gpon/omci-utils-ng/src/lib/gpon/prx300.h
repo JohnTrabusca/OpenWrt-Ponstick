@@ -120,8 +120,11 @@ void prx300_igmp_ver_set(u8 ver);
 /* Synchronize PRX300 Linux 802.1Q VLAN sub-interfaces & per-service bridges with omcid's Service Map. */
 void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules);
 
-/* Manage the standalone 802.1Q management/TR-069 virtual NIC (pon_mgmt) on its backing GEM netdev. */
-void prx300_mgmt_prepare(u16 gem_id, s32 olt_vid);
-void prx300_mgmt_sync(u16 gem_id, s32 olt_vid);
+/* Manage the management/TR-069 virtual NIC (pon_mgmt) on its backing GEM netdev.
+ * When router_vid is 1..4094, pon_mgmt is created as a bridge containing both
+ * gem<id>.<olt_vid> and eth0_0.<router_vid> so the VLAN passes through to the
+ * backend router while the module also runs local DHCP on pon_mgmt. */
+void prx300_mgmt_prepare(u16 gem_id, s32 olt_vid, s32 router_vid);
+void prx300_mgmt_sync(u16 gem_id, s32 olt_vid, s32 router_vid);
 
 #endif
