@@ -1162,7 +1162,7 @@ int mac_init(void *pdev)
 	gswss_set_eee_cap(pdev, EEE_CAP_OFF);
 
 	/* Tell adaption layer to remove FCS in Rx Direction */
-	gswss_set_mac_rxfcs_op(pdev, MODE3);
+	gswss_set_mac_rxfcs_op(pdev, pdata->rx_fcs_mode & 3);
 
 	/* Insert Dummy Special tag from GSWIP Subsys
 	 * Bug Fix for Insertion was not getting hit in PCE rule
@@ -1175,7 +1175,7 @@ int mac_init(void *pdev)
 	 * PMAC is now set as no dummy FCS addition @ Tx,
 	 * Otherwise Insertion case will have 4 Extra Byte 0's
 	 */
-	gswss_set_mac_txfcs_rm_op(pdev, (TX_FCS_NO_REMOVE % 4));
+	gswss_set_mac_txfcs_rm_op(pdev, pdata->tx_fcs_rm & 3);
 
 	/* By default, setting FDMA does not remove (GSW Init)
 	 * TX Special Tag and adaption layer to remove instead

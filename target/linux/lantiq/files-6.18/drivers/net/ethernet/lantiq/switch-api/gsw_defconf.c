@@ -327,6 +327,45 @@ int gsw_qos_def_config(struct core_ops *ops)
 			    SDMA_FCTHR5_THR5_SIZE, 0x2FF);
 	ops->gsw_common_ops.RegisterSet(ops, &reg);
 
+	/* Raise SDMA global flow control thresholds 1 and 2 from 0 to 0x3FF
+	 * and per-port flow control thresholds 8 and 9 from 0x18/0x1E to
+	 * 0x300/0x380 to prevent premature 802.3x PAUSE frame storms on XGMAC.
+	 */
+	reg.nRegAddr = SDMA_FCTHR1_THR1_OFFSET;
+	ops->gsw_common_ops.RegisterGet(ops, &reg);
+	CLEAR_FILL_CTRL_REG(reg.nData, SDMA_FCTHR1_THR1_SHIFT,
+			    SDMA_FCTHR1_THR1_SIZE, 0x3FF);
+	ops->gsw_common_ops.RegisterSet(ops, &reg);
+
+	reg.nRegAddr = SDMA_FCTHR2_THR2_OFFSET;
+	ops->gsw_common_ops.RegisterGet(ops, &reg);
+	CLEAR_FILL_CTRL_REG(reg.nData, SDMA_FCTHR2_THR2_SHIFT,
+			    SDMA_FCTHR2_THR2_SIZE, 0x3FF);
+	ops->gsw_common_ops.RegisterSet(ops, &reg);
+
+	for (j = 0; j < 12; j++) {
+		reg.nRegAddr = SDMA_PFCTHR8_THR8_OFFSET30 + 2 * j;
+		ops->gsw_common_ops.RegisterGet(ops, &reg);
+		CLEAR_FILL_CTRL_REG(reg.nData, SDMA_PFCTHR8_THR8_SHIFT,
+				    SDMA_PFCTHR8_THR8_SIZE, 0x300);
+		ops->gsw_common_ops.RegisterSet(ops, &reg);
+
+		reg.nRegAddr = SDMA_PFCTHR9_THR9_OFFSET30 + 2 * j;
+		ops->gsw_common_ops.RegisterGet(ops, &reg);
+		CLEAR_FILL_CTRL_REG(reg.nData, SDMA_PFCTHR9_THR9_SHIFT,
+				    SDMA_PFCTHR9_THR9_SIZE, 0x380);
+		ops->gsw_common_ops.RegisterSet(ops, &reg);
+	}
+
+	/* Disable SDMA flow control backpressure on Port 3 and Port 4 */
+	for (j = 3; j < 5; j++) {
+		reg.nRegAddr = SDMA_PCTRL_FCEN_OFFSET + 6 * j;
+		ops->gsw_common_ops.RegisterGet(ops, &reg);
+		CLEAR_FILL_CTRL_REG(reg.nData, SDMA_PCTRL_FCEN_SHIFT,
+				    SDMA_PCTRL_FCEN_SIZE, 0);
+		ops->gsw_common_ops.RegisterSet(ops, &reg);
+	}
+
 	return 0;
 }
 
@@ -400,8 +439,10 @@ static int pmac_ig_cfg(struct core_ops *ops, u8 pmacid, u8 dpu)
 		}
 
 		/* Set IGP = 1 for PMAC 1 */
-		if (pmacid == 1)
+		if (pmacid == 1) {
+			ig_cfg.bSpIdDefault = 1;
 			ig_cfg.defPmacHdr[2] = 0x10;
+		}
 
 		ops->gsw_pmac_ops.Pmac_Ig_CfgSet(ops, &ig_cfg);
 	}
@@ -438,6 +479,7 @@ int pmac_get_ig_cfg(struct core_ops *ops, u8 pmacid)
  */
 static int pmac_eg_cfg(struct core_ops *ops, u8 pmacid, u8 dpu)
 {
+	ethsw_api_dev_t *gswdev = GSW_PDATA_GET(ops);
 	GSW_PMAC_Eg_Cfg_t eg_cfg;
 	int i = 0, j = 0, k = 0, m = 0;
 	u8 dst_start = 0, dst_end = 0;
@@ -521,7 +563,15 @@ static int pmac_eg_cfg(struct core_ops *ops, u8 pmacid, u8 dpu)
 					eg_cfg.bMpe2Flag = ((j & 3) >> 1);
 					eg_cfg.bMpe1Flag = (j & 1);
 					eg_cfg.nFlowIDMsb = k;
-					eg_cfg.bFcsEna = 1;
+					if (gswdev && gswdev->pmac_padding_fcs_mode) {
+						if ((pmacid == 0 && m == 0) ||
+						    (eg_cfg.bMpe2Flag && !eg_cfg.bMpe1Flag))
+							eg_cfg.bFcsEna = 1;
+						else
+							eg_cfg.bFcsEna = 0;
+					} else {
+						eg_cfg.bFcsEna = 1;
+					}
 
 					/* MPE flag (10b) is extraction to CPU */
 					if ((j & 3) == 2)
@@ -576,6 +626,7 @@ int pmac_get_eg_cfg(struct core_ops *ops, u8 pmacid, u8 dst_port)
 
 static int pmac_glbl_cfg(struct core_ops *ops, u8 pmacid)
 {
+	ethsw_api_dev_t *gswdev = GSW_PDATA_GET(ops);
 	GSW_PMAC_Glbl_Cfg_t glbl_cfg;
 
 	/* Do the GSWIP PMAC configuration */
@@ -588,6 +639,13 @@ static int pmac_glbl_cfg(struct core_ops *ops, u8 pmacid)
 	glbl_cfg.bTxFCSDis = 0;
 	glbl_cfg.bRxFCSDis = 0;
 	glbl_cfg.eShortFrmChkType = GSW_PMAC_SHORT_LEN_ENA_UNTAG;
+	if (gswdev && gswdev->pmac_padding_fcs_mode) {
+		glbl_cfg.bPadEna = 1;
+		glbl_cfg.bVPadEna = 1;
+		glbl_cfg.bSVPadEna = 1;
+		glbl_cfg.bAPadEna = 1;
+		glbl_cfg.eShortFrmChkType = GSW_PMAC_SHORT_LEN_DIS;
+	}
 	glbl_cfg.bLongFrmChkDis = 1;
 	glbl_cfg.bProcFlagsEgCfgEna = 1;
 	glbl_cfg.eProcFlagsEgCfg = GSW_PMAC_PROC_FLAGS_MIX;

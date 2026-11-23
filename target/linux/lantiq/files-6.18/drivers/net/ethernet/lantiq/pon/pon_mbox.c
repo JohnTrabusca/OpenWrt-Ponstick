@@ -258,7 +258,10 @@ static int prx300_serdes_basic_init(struct pon_mbox_priv *priv)
 	ret = regmap_update_bits(priv->chiptop, 0x120, 1, 0);
 	if (ret)
 		return ret;
-	ret = regmap_update_bits(priv->cgu, 0x124, 0x20000000, 1);
+	ret = regmap_update_bits(priv->cgu, 0x124, 0x20000000, 0x20000000);
+	if (ret)
+		return ret;
+	ret = regmap_update_bits(priv->cgu, 0x140, 0x10000000, 0x10000000);
 	if (ret)
 		return ret;
 	return regmap_update_bits(priv->cgu, 0x124, 0x40000000, 0);

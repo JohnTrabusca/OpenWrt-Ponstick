@@ -1026,6 +1026,7 @@ typedef struct {
 	u32 ext_switch; /* External Switch or Internal Switch */
 	u32 devid; /* Device id, device instance number */
 	u32 eg_sptag; /*Special Tag Insertion Enable/Disable */
+	u32 pmac_padding_fcs_mode; /* PMAC padding / FCS mode from DT */
 	u32 prod_id; /* Product id, get each SOC ID */
 
 #ifdef __KERNEL__

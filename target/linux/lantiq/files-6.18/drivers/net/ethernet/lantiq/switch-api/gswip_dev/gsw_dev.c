@@ -363,6 +363,8 @@ static int gsw_add_switchdev(struct gsw_cell *gsw_dev_cell, u32 devid)
 			     &switch_pdata->devid);
 	of_property_read_u32(gsw_dev_cell->of_node, "intel,eg-sptag",
 			     &switch_pdata->eg_sptag);
+	of_property_read_u32(gsw_dev_cell->of_node, "intel,pmac-padding-fcs-mode",
+			     &switch_pdata->pmac_padding_fcs_mode);
 #ifndef CONFIG_OF
 
 	if (gsw_dev[devid].prod_id == GRX500) {

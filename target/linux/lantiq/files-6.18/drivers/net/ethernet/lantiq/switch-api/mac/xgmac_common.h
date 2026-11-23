@@ -579,6 +579,8 @@ struct mac_prv_data {
 	/* Special Tag Operation mode */
 	u32 tx_sptag;
 	u32 rx_sptag;
+	u32 tx_fcs_rm;
+	u32 rx_fcs_mode;
 
 	/* MAC IRQ handler */
 	struct mac_irq_hdl *irq_hdl;

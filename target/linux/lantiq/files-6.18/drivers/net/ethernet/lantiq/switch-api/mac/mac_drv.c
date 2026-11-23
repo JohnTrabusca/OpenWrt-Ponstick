@@ -209,6 +209,20 @@ static int mac_probe(struct platform_device *pdev)
 	if (ret < 0)
 		dev_dbg(dev, "Default RX  direction Special tag mode\n");
 
+	ret = of_property_read_u32(dev->of_node, "intel,rx-fcs-mode",
+				   &pdata->rx_fcs_mode);
+	if (ret < 0) {
+		dev_dbg(dev, "Default RX FCS mode\n");
+		pdata->rx_fcs_mode = 15;
+	}
+
+	ret = of_property_read_u32(dev->of_node, "intel,tx-fcs-rm",
+				   &pdata->tx_fcs_rm);
+	if (ret < 0) {
+		dev_dbg(dev, "Default TX FCS RM mode\n");
+		pdata->tx_fcs_rm = 4;
+	}
+
 	pdata->pdev = pdev;
 	pdata->dev = dev;
 

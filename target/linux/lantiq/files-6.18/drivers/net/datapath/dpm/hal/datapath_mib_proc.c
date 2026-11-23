@@ -814,6 +814,8 @@ void print_gswip_specific_count(struct seq_file *s, struct dp_mib *dp_count,
 		pr_info("Enter valid option(dump:%d)\n", dump_type);
 		break;
 	}
+	if (seq_has_overflowed(s))
+		return;
 exit:
 	single_dump = 0;
 	*pos = -1;
@@ -823,9 +825,13 @@ exit:
 static void free_mib_count_res(struct dp_mib *dp_count)
 {
 	kfree(dp_count->ctp);
+	dp_count->ctp = NULL;
 	kfree(dp_count->ctp_bypass);
+	dp_count->ctp_bypass = NULL;
 	kfree(dp_count->bp);
+	dp_count->bp = NULL;
 	kfree(dp_count->xgmac);
+	dp_count->xgmac = NULL;
 }
 
 int proc_mib_count_dump(struct seq_file *s, int pos)
@@ -876,6 +882,8 @@ int proc_mib_count_dump(struct seq_file *s, int pos)
 	}
 	if (single_dump) {
 		print_gswip_specific_count(s, dp_count, &pos);
+		if (seq_has_overflowed(s))
+			return pos;
 		goto exit;
 	}
 	if (dp_count->blk == 0) {
