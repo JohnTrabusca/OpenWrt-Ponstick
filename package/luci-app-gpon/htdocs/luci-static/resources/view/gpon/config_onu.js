@@ -142,6 +142,12 @@ const ONU_MODE = {
 	"mgmt_vlan": {},
 	"mgmt_mac": {},
 	"_mgmt_status": {},
+	"lct_vlan": {},
+	"lct_vlan_mode": { "def": [ null, "extra" ] },
+	"lct_vlan_proto": { "def": [ null, "dhcp" ] },
+	"lct_vlan_ipaddr": {},
+	"lct_vlan_gateway": {},
+	"_lct_vlan_status": {},
 	"vlandebug": { "def": [ null, "0" ] },
 	"olt_fw_download": { "def": [ null, "pretend" ] },
 	"olt_fw_guard": { "def": [ null, "1" ] },
@@ -261,7 +267,9 @@ return view.extend({
 			sfpJson.then(function(j) { return (j && j.sfp_i2c && Array.isArray(j.sfp_i2c.eeprom_addr)) ? null : gpon.stickId(); }),
 			gpon.board(),
 			L.resolveDefault(gpon.callStatus(), {}),
-			L.resolveDefault(gpon.callMibTemplates(), {})
+			L.resolveDefault(gpon.callMibTemplates(), {}),
+			L.resolveDefault(network.getNetwork('lct_vlan'), null),
+			L.resolveDefault(network.getNetwork('lan'), null)
 		]);
 	},
 
@@ -1097,6 +1105,121 @@ return view.extend({
 				kids.push(stLine('ok', _('Active MAC address: %s').format(devMac)));
 			return E('div', { 'id': this.cbid(section_id) }, kids.concat(refusedLines('mgmt_vlan')));
 		};
+
+		if (isPrx300) {
+			o = s.taboption('vlan', form.Value, 'lct_vlan', _('LCT Management VLAN (Router SFP+ Port)'),
+				_('Dedicated VLAN ID (1-4094) on eth0_0_1_lct to access this module\'s Web UI / SSH from the router\'s SFP+ trunk port. Leave empty for untagged LAN only.'));
+			const lctVlanOpt = o;
+			o.placeholder = '100';
+			o.validate = gpon.vKey('gpon.onu.lct_vlan');
+			T(o, _('Creates a router-side management VLAN subinterface lct.<vid> on eth0_0_1_lct so you can reach LuCI / SSH over a dedicated VLAN while keeping GPON data traffic isolated on other VLANs.\nThis is local LAN management on eth0_0_1_lct (different from the operator TR-069 Management VLAN above). Do not reuse a PON service VLAN ID.\nApplied at once on Save & Apply without interrupting internet services.'));
+
+			o = s.taboption('vlan', form.ListValue, 'lct_vlan_mode', _('LCT VLAN Mode'),
+				_('Choose whether to add a separate VLAN management interface or move the LAN bridge onto the VLAN.'));
+			const lctModeOpt = o;
+			o.depends({ lct_vlan: /[0-9]/ });
+			o.value('extra', _('Additional interface (keep untagged LAN)'));
+			o.value('replace', _('Replace LAN port (tagged VLAN only)'));
+			o.default = 'extra';
+			o.rmempty = true;
+			o.validate = gpon.vKey('gpon.onu.lct_vlan_mode');
+			T(o, _('Additional interface (default): adds an independent "lct_vlan" interface on lct.<vid> (eth0_0_1_lct) in the LAN firewall zone while keeping untagged br-lan (192.168.11.x / fallback IP) reachable.\nReplace LAN port: moves br-lan\'s port from untagged eth0_0_1_lct to lct.<vid>, disabling untagged management access immediately on Save & Apply (configure the router\'s matching VLAN first so you do not lose access).'));
+
+			o = s.taboption('vlan', form.ListValue, 'lct_vlan_proto', _('LCT VLAN Protocol'),
+				_('IP addressing mode for the additional lct_vlan interface.'));
+			const lctProtoOpt = o;
+			o.depends({ lct_vlan: /[0-9]/, lct_vlan_mode: 'extra' });
+			o.value('dhcp', _('DHCP client'));
+			o.value('static', _('Static address'));
+			o.default = 'dhcp';
+			o.rmempty = true;
+			o.validate = gpon.vKey('gpon.onu.lct_vlan_proto');
+			T(o, _('DHCP client (default): requests an IPv4 address from the host router on the LCT management VLAN.\nStatic address: assigns a fixed management IPv4 address configured below.'));
+
+			o = s.taboption('vlan', form.Value, 'lct_vlan_ipaddr', _('LCT VLAN IPv4 Address'),
+				_('Static IPv4 address with prefix length, e.g. 192.168.100.2/24 (defaults to /24 if omitted).'));
+			o.depends({ lct_vlan: /[0-9]/, lct_vlan_mode: 'extra', lct_vlan_proto: 'static' });
+			o.placeholder = '192.168.100.2/24';
+			o.validate = function(section_id, value) {
+				const vidVal = String(lctVlanOpt.formvalue(section_id) || '').trim();
+				const modeVal = lctModeOpt.formvalue(section_id) || 'extra';
+				const protoVal = lctProtoOpt.formvalue(section_id) || 'dhcp';
+				if (vidVal !== '' && modeVal === 'extra' && protoVal === 'static' && (value == null || String(value).trim() === ''))
+					return _('Enter a static IPv4 address for the LCT VLAN interface, e.g. 192.168.100.2/24.');
+				return gpon.vKey('gpon.onu.lct_vlan_ipaddr')(section_id, value);
+			};
+			T(o, _('Static IPv4 address assigned to the lct_vlan interface (lct.<vid> on eth0_0_1_lct). Use a subnet different from the untagged LAN (br-lan) to avoid routing conflicts.'));
+
+			o = s.taboption('vlan', form.Value, 'lct_vlan_gateway', _('LCT VLAN IPv4 Gateway'),
+				_('Optional IPv4 gateway for the static lct_vlan interface, e.g. 192.168.100.1.'));
+			o.depends({ lct_vlan: /[0-9]/, lct_vlan_mode: 'extra', lct_vlan_proto: 'static' });
+			o.placeholder = '192.168.100.1';
+			o.validate = gpon.vKey('gpon.onu.lct_vlan_gateway');
+			T(o, _('Optional default gateway IPv4 address for the static lct_vlan interface. Leave empty if accessing the module from the same VLAN subnet only.'));
+
+			o = s.taboption('vlan', form.DummyValue, '_lct_vlan_status', _('LCT VLAN Status'));
+			o.depends({ lct_vlan: /[0-9]/ });
+			o.renderWidget = function(section_id) {
+				const savedVidStr = String(uci.get('gpon', section_id, 'lct_vlan') || '').trim();
+				const savedVid = /^[0-9]+$/.test(savedVidStr) ? parseInt(savedVidStr, 10) : 0;
+				const mode = uci.get('gpon', section_id, 'lct_vlan_mode') || 'extra';
+				const kids = [];
+
+				if (savedVid < 1 || savedVid > 4094) {
+					kids.push(stLine('wait', _('Not saved yet. Click Save & Apply to activate the LCT VLAN interface.')));
+					return E('div', { 'id': this.cbid(section_id) }, kids);
+				}
+
+				const wantIf = 'lct.' + savedVid;
+				const mgmtVidStr = String(uci.get('gpon', section_id, 'mgmt_vlan') || '').trim();
+				const mgmtVid = /^[0-9]+$/.test(mgmtVidStr) ? parseInt(mgmtVidStr, 10) : 0;
+				let conflict = (mgmtVid === savedVid);
+				if (!conflict && svcMap && Array.isArray(svcMap.services)) {
+					conflict = svcMap.services.some(function(sv) {
+						const rv = sv && sv.router ? sv.router.vid : null;
+						return rv != null && /^[0-9]+$/.test(String(rv)) && parseInt(rv, 10) === savedVid;
+					});
+				}
+				if (conflict)
+					kids.push(stLine('err', _('Conflicts with PON service VLAN %d — GSWIP will divert VLAN %d frames away from LCT. Choose an unused VLAN ID.').format(savedVid, savedVid)));
+
+				if (mode === 'replace') {
+					const lanNet = data[15];
+					const addr = lanNet ? lanNet.getIPAddr() : null;
+					const dev = (lanNet && lanNet.getDevice) ? lanNet.getDevice() : null;
+					const ports = (dev && dev.getPorts) ? dev.getPorts() : null;
+					const devName = dev ? dev.getName() : '';
+					const hasPort = (devName === wantIf) || (Array.isArray(ports) && ports.some(function(p) { return p && p.getName && p.getName() === wantIf; }));
+					const devMac = (dev && dev.getMAC) ? dev.getMAC() : null;
+
+					if (hasPort && lanNet && lanNet.isUp && lanNet.isUp())
+						kids.push(stLine('ok', _('LAN bridge is running on tagged device %s (untagged LCT disabled).').format(wantIf)));
+					else
+						kids.push(stLine('wait', _('Waiting for LAN bridge to attach tagged device %s.').format(wantIf)));
+					if (addr)
+						kids.push(stLine('ok', _('Active IPv4 address on LAN: %s').format(addr)));
+					if (devMac)
+						kids.push(stLine('ok', _('Active MAC address: %s').format(devMac)));
+				} else {
+					const lctNet = data[14];
+					const addr = lctNet ? lctNet.getIPAddr() : null;
+					const dev = (lctNet && lctNet.getL2Device) ? (lctNet.getL2Device() || lctNet.getDevice()) : null;
+					const devName = dev ? dev.getName() : wantIf;
+					const devMac = (dev && dev.getMAC) ? dev.getMAC() : null;
+
+					if (addr)
+						kids.push(stLine('ok', _('Interface %s is up with IPv4 address %s (untagged LAN remains active).').format(devName, addr)));
+					else if (lctNet && lctNet.isUp && lctNet.isUp())
+						kids.push(stLine('wait', _('Interface %s is up, no IPv4 address assigned yet (untagged LAN remains active).').format(devName)));
+					else
+						kids.push(stLine('wait', _('Waiting for interface %s to come up (untagged LAN remains active).').format(wantIf)));
+					if (devMac)
+						kids.push(stLine('ok', _('Active MAC address: %s').format(devMac)));
+				}
+
+				return E('div', { 'id': this.cbid(section_id) }, kids);
+			};
+		}
 
 		/* ---------------------------------------------------------------- advanced */
 		/* D35 (TASKS #622, user 2026-10-15): ME 158 "ONU remote debug" is always in omcid's MIB, answered, never run and logged

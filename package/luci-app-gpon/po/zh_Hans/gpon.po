@@ -19455,3 +19455,93 @@ msgstr "设置强制用于组播频道加入的 IGMP 协议版本（ME 309 / MCC
 
 msgid "Temperature of the first SoC thermal zone (PRX300 CPU0)."
 msgstr "第一个 SoC 热区温度（PRX300 CPU0）。"
+
+msgid "Enter an IPv4 address with optional prefix length, such as 192.168.100.2/24 (no leading zeros)."
+msgstr "请输入 IPv4 地址，可附带前缀长度，例如 192.168.100.2/24（不要包含前导零）。"
+
+msgid "LCT Management VLAN (Router SFP+ Port)"
+msgstr "LCT 管理 VLAN（路由器 SFP+ 口）"
+
+msgid "Dedicated VLAN ID (1-4094) on eth0_0_1_lct to access this module's Web UI / SSH from the router's SFP+ trunk port. Leave empty for untagged LAN only."
+msgstr "在 eth0_0_1_lct 上划分专用 VLAN（1-4094），便于模块插入路由器 SFP+ Trunk 口后通过指定 VLAN 访问 Web 管理界面或 SSH。留空则仅使用不带标签的 LAN。"
+
+msgid "Creates a router-side management VLAN subinterface lct.<vid> on eth0_0_1_lct so you can reach LuCI / SSH over a dedicated VLAN while keeping GPON data traffic isolated on other VLANs.\nThis is local LAN management on eth0_0_1_lct (different from the operator TR-069 Management VLAN above). Do not reuse a PON service VLAN ID.\nApplied at once on Save & Apply without interrupting internet services."
+msgstr "在连接上级路由器 SFP+ 口的 eth0_0_1_lct 上创建管理 VLAN 子接口 lct.<vid>，可在独立 VLAN 中访问模块的 LuCI / SSH，与其他上网业务 VLAN 隔离。\n此项为 eth0_0_1_lct 上的本地管理通道（不同于上方运营商 TR-069 管理 VLAN），请勿与任何 PON 业务 VLAN 冲突。\n点击「保存并应用」后立即生效，不会中断上网业务。"
+
+msgid "LCT VLAN Mode"
+msgstr "LCT VLAN 模式"
+
+msgid "Choose whether to add a separate VLAN management interface or move the LAN bridge onto the VLAN."
+msgstr "选择新增独立的 VLAN 管理接口，或将原 LAN 网桥端口切换为该 VLAN 子接口。"
+
+msgid "Additional interface (keep untagged LAN)"
+msgstr "新增独立接口（保留无标签 LAN）"
+
+msgid "Replace LAN port (tagged VLAN only)"
+msgstr "替换 LAN 端口（仅允许带标签 VLAN）"
+
+msgid "Additional interface (default): adds an independent \"lct_vlan\" interface on lct.<vid> (eth0_0_1_lct) in the LAN firewall zone while keeping untagged br-lan (192.168.11.x / fallback IP) reachable.\nReplace LAN port: moves br-lan's port from untagged eth0_0_1_lct to lct.<vid>, disabling untagged management access immediately on Save & Apply (configure the router's matching VLAN first so you do not lose access)."
+msgstr "新增独立接口（默认）：在 LAN 防火墙区域新建基于 lct.<vid>（底层 eth0_0_1_lct）的 \"lct_vlan\" 接口，同时保留无标签 br-lan 的管理访问作为兜底。\n替换 LAN 端口：将 br-lan 桥接端口由 eth0_0_1_lct 替换为 lct.<vid>，保存后将立即关闭无标签管理入口（请先在路由器侧配置好对应 VLAN，以免失联）。"
+
+msgid "LCT VLAN Protocol"
+msgstr "LCT VLAN 协议"
+
+msgid "IP addressing mode for the additional lct_vlan interface."
+msgstr "新增 lct_vlan 接口的 IP 地址获取方式。"
+
+msgid "DHCP client"
+msgstr "DHCP 客户端"
+
+msgid "Static address"
+msgstr "静态地址"
+
+msgid "DHCP client (default): requests an IPv4 address from the host router on the LCT management VLAN.\nStatic address: assigns a fixed management IPv4 address configured below."
+msgstr "DHCP 客户端（默认）：通过 LCT 管理 VLAN 向上级路由器请求 IPv4 地址。\n静态地址：为 lct_vlan 接口指定下方配置的固定 IPv4 地址。"
+
+msgid "LCT VLAN IPv4 Address"
+msgstr "LCT VLAN IPv4 地址"
+
+msgid "Static IPv4 address with prefix length, e.g. 192.168.100.2/24 (defaults to /24 if omitted)."
+msgstr "静态 IPv4 地址及前缀长度，例如 192.168.100.2/24（省略前缀长度时默认 /24）。"
+
+msgid "Enter a static IPv4 address for the LCT VLAN interface, e.g. 192.168.100.2/24."
+msgstr "请输入 LCT VLAN 接口的静态 IPv4 地址，例如 192.168.100.2/24。"
+
+msgid "Static IPv4 address assigned to the lct_vlan interface (lct.<vid> on eth0_0_1_lct). Use a subnet different from the untagged LAN (br-lan) to avoid routing conflicts."
+msgstr "分配给 lct_vlan 接口（lct.<vid>，底层 eth0_0_1_lct）的静态 IPv4 地址。建议使用与无标签 LAN（br-lan）不同的网段，以避免路由冲突。"
+
+msgid "LCT VLAN IPv4 Gateway"
+msgstr "LCT VLAN IPv4 网关"
+
+msgid "Optional IPv4 gateway for the static lct_vlan interface, e.g. 192.168.100.1."
+msgstr "静态 lct_vlan 接口的可选 IPv4 网关，例如 192.168.100.1。"
+
+msgid "Optional default gateway IPv4 address for the static lct_vlan interface. Leave empty if accessing the module from the same VLAN subnet only."
+msgstr "静态 lct_vlan 接口的可选默认网关 IPv4 地址。若仅在同一 VLAN 网段内访问模块，可留空。"
+
+msgid "LCT VLAN Status"
+msgstr "LCT VLAN 状态"
+
+msgid "Not saved yet. Click Save & Apply to activate the LCT VLAN interface."
+msgstr "尚未保存。点击「保存并应用」以启用 LCT VLAN 接口。"
+
+msgid "Conflicts with PON service VLAN %d — GSWIP will divert VLAN %d frames away from LCT. Choose an unused VLAN ID."
+msgstr "与 PON 业务 VLAN %d 冲突 — GSWIP 会将 VLAN %d 数据帧导向 PON 业务而非 LCT，请更换未占用的 VLAN ID。"
+
+msgid "LAN bridge is running on tagged device %s (untagged LCT disabled)."
+msgstr "LAN 网桥已运行在带标签设备 %s 上（无标签 LCT 已停用）。"
+
+msgid "Waiting for LAN bridge to attach tagged device %s."
+msgstr "正在等待 LAN 网桥挂载带标签设备 %s。"
+
+msgid "Active IPv4 address on LAN: %s"
+msgstr "LAN 当前生效 IPv4 地址：%s"
+
+msgid "Interface %s is up with IPv4 address %s (untagged LAN remains active)."
+msgstr "接口 %s 已启用，IPv4 地址：%s（无标签 LAN 仍保持可用）。"
+
+msgid "Interface %s is up, no IPv4 address assigned yet (untagged LAN remains active)."
+msgstr "接口 %s 已启用，暂未获取到 IPv4 地址（无标签 LAN 仍保持可用）。"
+
+msgid "Waiting for interface %s to come up (untagged LAN remains active)."
+msgstr "正在等待接口 %s 启动（无标签 LAN 仍保持可用）。"

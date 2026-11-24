@@ -271,6 +271,35 @@ static int dp_lct_pkt_cnt(struct pmac_port_info *dp_port, bool unicast,
 	return DP_SUCCESS;
 }
 
+/* Match LCT destination MAC against eth0_0_1_lct or any direct/bridged upper
+ * device (e.g. lct.<vid> or br-lan).
+ */
+static bool dp_lct_match_addr(struct net_device *lct_dev, const u8 *dst_mac)
+{
+	struct net_device *upper, *master;
+	struct list_head *iter;
+	bool match = false;
+
+	if (ether_addr_equal(dst_mac, lct_dev->dev_addr))
+		return true;
+
+	rcu_read_lock();
+	netdev_for_each_upper_dev_rcu(lct_dev, upper, iter) {
+		if (ether_addr_equal(dst_mac, upper->dev_addr)) {
+			match = true;
+			break;
+		}
+		master = netdev_master_upper_dev_get_rcu(upper);
+		if (master && ether_addr_equal(dst_mac, master->dev_addr)) {
+			match = true;
+			break;
+		}
+	}
+	rcu_read_unlock();
+
+	return match;
+}
+
 /* For multicast/broadcast pkt, clone and send skb to LCT dev
  * For unicast pkt, send to LCT dev if addr matched
  * Return: 0 for unicast pkt if addr matched and skb is consumed otherwise
@@ -316,6 +345,9 @@ static int dp_handle_lct(struct pmac_port_info *dp_port,
 
 		if (clone) {
 			clone->dev = lct_dev;
+#if IS_ENABLED(CONFIG_NET_SWITCHDEV)
+			clone->offload_fwd_mark = 0;
+#endif
 			dp_lct_pkt_cnt(dp_port, false, clone, offset);
 			UP_STATS(mib->rx_fn_rxif_pkt);
 			MIB_G_STATS_INC(rx_rxif_pkts);
@@ -325,28 +357,19 @@ static int dp_handle_lct(struct pmac_port_info *dp_port,
 	}
 
 	/* Unicast: deliver exclusively to LCT if dst MAC matches LCT MAC,
-	 * its bridge master MAC (e.g. br-lan), or configured link-partner src MAC. */
-	{
-		struct net_device *master;
-		bool match = ether_addr_equal(ethhdr->h_dest, lct_dev->dev_addr);
-
-		if (!match) {
-			master = netdev_master_upper_dev_get_rcu(lct_dev);
-			if (master && ether_addr_equal(ethhdr->h_dest, master->dev_addr))
-				match = true;
-		}
-		if (!match &&
-		    is_valid_ether_addr(dp_port->lct_link_partner_mac) &&
-		    ether_addr_equal(ethhdr->h_source, dp_port->lct_link_partner_mac))
-			match = true;
-
-		if (!match)
-			return -1;
-	}
+	 * an 802.1Q/bridge upper device MAC (e.g. lct.<vid> or br-lan),
+	 * or configured link-partner src MAC. */
+	if (!dp_lct_match_addr(lct_dev, ethhdr->h_dest) &&
+	    (!is_valid_ether_addr(dp_port->lct_link_partner_mac) ||
+	     !ether_addr_equal(ethhdr->h_source, dp_port->lct_link_partner_mac)))
+		return -1;
 
 	DP_DEBUG(DP_DBG_FLAG_PAE, "LCT unicast pkt sent lct(%s)\n",
 		 lct_dev->name);
 	skb->dev = lct_dev;
+#if IS_ENABLED(CONFIG_NET_SWITCHDEV)
+	skb->offload_fwd_mark = 0;
+#endif
 	dp_lct_pkt_cnt(dp_port, true, skb, offset);
 	UP_STATS(mib->rx_fn_rxif_pkt);
 	MIB_G_STATS_INC(rx_rxif_pkts);
