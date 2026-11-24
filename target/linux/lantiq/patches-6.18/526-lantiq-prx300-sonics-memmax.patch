@@ -1,0 +1,35 @@
+From: wackejohn <cao88yu@gmail.com>
+Subject: [PATCH] memory: add Sonics MemMax DDR scheduler driver for PRX300
+
+Port the Sonics MemMax DDR memory scheduler driver from FRITZ!Box 5530
+(PRX300) to Linux 6.18 so the interAptiv CPU/MPE cluster can be configured
+as the sole priority thread on the DDR bus arbiter, preventing partial
+packet corruption under heavy routing load.
+
+Signed-off-by: wackejohn <cao88yu@gmail.com>
+--- a/drivers/memory/Kconfig
++++ b/drivers/memory/Kconfig
+@@ -242,6 +242,14 @@
+ 	    - chip select selection override.
+ 	    - the time between 2 transactions in multiplexed mode.
+ 
++config SONICS_MEMMAX
++	tristate "Sonics MemMax DDR memory scheduler"
++	depends on OF
++	select REGMAP_MMIO
++	help
++	  Driver for the Sonics MemMax DDR memory scheduler on Intel/MaxLinear
++	  PRX300 SoCs.
++
+ source "drivers/memory/samsung/Kconfig"
+ source "drivers/memory/tegra/Kconfig"
+ 
+--- a/drivers/memory/Makefile
++++ b/drivers/memory/Makefile
+@@ -31,5 +31,6 @@
+ obj-$(CONFIG_TI_EMIF_SRAM)	+= ti-emif-sram.o
+ obj-$(CONFIG_FPGA_DFL_EMIF)	+= dfl-emif.o
++obj-$(CONFIG_SONICS_MEMMAX)	+= sonics-memmax.o
+ 
+ ti-emif-sram-objs		:= ti-emif-pm.o ti-emif-sram-pm.o
+ 

@@ -11,6 +11,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/interrupt-controller/mips-gic.h>
+#include <dt-bindings/memory/sonics-memmax.h>
 #include <dt-bindings/net/intel,gswss.h>
 #include <dt-bindings/net/lantiq,prx300-eth.h>
 
@@ -589,7 +590,8 @@
 			intel,bm-buff-size = <0x800 0x2800 0x800 0x2800>;
 			intel,bm-buff-num-a1 = <0x2000>;
 			intel,bm-buff-size-a1 = <0x1000>;
-			intel,bm-buff-split = <0x2 0x2>;
+			/* Share buffer pools across DS and US for higher burst tolerance */
+			intel,bm-buff-split = <0x0 0x0>;
 			intel,re-insertion = <1>;
 
 			DQ0: cpu-port0 {
@@ -862,6 +864,32 @@
 					type = "critical";
 				};
 			};
+		};
+	};
+
+	ssx1_0@12000000 {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "lantiq,ssx", "simple-bus";
+		ranges = <0x0 0x12000000 0x1000000>;
+
+		memmax@200000 {
+			compatible = "sonics,memmax";
+			reg = <0x200000 0x200>;
+
+			sonics,memmax-threads = <7>, <6>, <0>, <1>, <2>, <3>, <4>, <5>;
+			sonics,memmax-thread-names = "interaptiv", "bootcore-eip123", "misc",
+						     "pc1", "pc2", "dma-1t-2r", "dma-1r-2t",
+						     "dmades-1tr-2tr";
+
+			/* Configure interAptiv as the sole priority thread to prevent
+			 * partially modified packets under heavy MPE routing load.
+			 */
+			sonics,memmax-thread-qos-mode = <SONICS_MEMMAX_QOS_PRIORITY>,
+							<SONICS_MEMMAX_QOS_ALLOCATED_BANDWIDTH>;
+			sonics,memmax-thread-request-group-size = <4>;
+			sonics,memmax-thread-words-per-period = <0x16>;
+			sonics,memmax-thread-words-per-period-max = <4>;
 		};
 	};
 };
