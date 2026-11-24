@@ -126,6 +126,41 @@ Dropbear）将脚本和固件上传至棒子的 /tmp/ 目录：
 系统会自动在 Bank A 与 Bank B 之间交替刷写非活动分区，按需调整卷大小并
 保留用户配置。
 
+4.4 通过 U-Boot 串口 / TFTP 刷写 fullimage（双槽全量刷写 / 救砖）
+
+编译产物已直接提供 U-Boot update_fullimage 兼容的三合一完整镜像：
+
+    openwrt-lantiq-prx300-maxlinear_prx126-sfp-pon-squashfs-fullimage.img
+
+该镜像按 PRX300 U-Boot 要求的 16 字节边界打包了 Kernel + MIPS 4Kec Bootcore
++ UGW RootFS，不含 U-Boot（mtd0），不会改动引导分区和环境变量。
+
+刷写步骤：
+1. 将 openwrt-lantiq-prx300-maxlinear_prx126-sfp-pon-squashfs-fullimage.img
+   放入本机 TFTP 根目录（可按需重命名为较短文件名）。
+2. 通过串口中断进入 U-Boot 命令行，确认/设置 TFTP 地址与文件名后执行：
+
+    setenv serverip <TFTP服务器IP>
+    setenv ipaddr <棒子IP>
+    setenv fullimage openwrt-lantiq-prx300-maxlinear_prx126-sfp-pon-squashfs-fullimage.img
+    run update_fullimage
+    reset
+
+说明：
+- run update_fullimage 会依次重建并刷写 Bank B 与 Bank A 的 kernel /
+  bootcore / rootfs 共 6 个 UBI 卷；刷写过程中会看到 3 组子镜像头：
+  [MIPS OpenWrt Linux-6.18.x]、[MIPS 4Kec Bootcore]、[UGW RootFS]。
+- 关于 rootfs_data（配置分区）：
+  * 若当前 U-Boot 环境变量中的 update_fullimage 未包含 ubi remove rootfs_data，
+    则不会清空 rootfs_data，原有 OpenWrt 6.18 配置会被保留；
+  * 若从原厂/8311（Linux 4.9）首次刷入、或需要全新初始化配置，可在 U-Boot
+    中执行 run reset_sysconfig（或进系统后执行 firstboot）重建 rootfs_data。
+- 若原棒子为 8311 固件且 bootcmd 中含 ubi remove rootfs_data，首次刷完后请
+  在 U-Boot 中顺带恢复标准启动命令：
+
+    setenv bootcmd 'run flash_flash'
+    saveenv
+
 ------------------------------------------------------------------------
 5. 参数速查
 ------------------------------------------------------------------------
@@ -176,7 +211,6 @@ Dropbear）将脚本和固件上传至棒子的 /tmp/ 目录：
 
     fw_setenv img_activate
     fw_setenv commit_bank A
-    fw_setenv commit_bank A
     fw_setenv active_bank A
 
 2. 重启切回 Linux 4.9 后如进入串口 Failsafe（提示 UBIFS format version 5
@@ -196,13 +230,16 @@ Dropbear）将脚本和固件上传至棒子的 /tmp/ 目录：
 
     uname -a
     cat /proc/cmdline
+    cat /sys/devices/system/cpu/isolated
     fw_printenv commit_bank active_bank img_activate bootcmd
     ubinfo -a
     uci show network.lan
 
 预期可见：
-- 内核为 Linux OpenWrt 6.18.60，/proc/cmdline 中的 rootfsname= 指向刚刷入
+- 内核为 Linux OpenWrt 6.18.x，/proc/cmdline 中的 rootfsname= 指向刚刷入
   的新槽位（rootfsA 或 rootfsB）；
+- /sys/devices/system/cpu/isolated 为 2（cpu2 已隔离，Core 1 独占给 cpu3
+  上的 MPE 硬件加速固件）；
 - commit_bank 与 active_bank 均为新槽位，img_activate 未定义，bootcmd 为
   run flash_flash；
 - 目标槽位 kernel >= 6.0 MiB、rootfs >= 10.0 MiB，rootfs_data 正常挂载于
