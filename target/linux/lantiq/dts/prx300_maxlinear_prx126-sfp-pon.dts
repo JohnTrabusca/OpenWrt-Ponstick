@@ -22,8 +22,10 @@
 	model = "MaxLinear PRX126 SFP PON";
 
 	chosen {
-		/* no earlycon: EARLY_PRINTK's prom_putchar already prints from prom_init */
-		bootargs = "console=ttyLTQ0,115200";
+		/* no earlycon: EARLY_PRINTK's prom_putchar already prints from prom_init
+		 * Keep cpu2 online so Core 1's ITC init runs during cps_init_secondary(),
+		 * then isolate cpu2 from scheduler and IRQs so Core 1 is dedicated to MPEFW (cpu3). */
+		bootargs = "console=ttyLTQ0,115200 isolcpus=domain,managed_irq,2 irqaffinity=0,1";
 		stdout-path = "serial0:115200n8";
 	};
 
