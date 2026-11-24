@@ -164,6 +164,19 @@ static void mpe_mangle_eth(const struct flow_action_entry *act,
 	if (offset > 8 || (offset & 1))
 		return;
 
+#ifdef __BIG_ENDIAN
+	/*
+	 * nf_flow_table_offload.c builds the 16-bit half-word ETH mangles at
+	 * offset 4 using host-endian masks (~0xffff0000 with val16 << 16 for
+	 * eth_src[0..1], and ~0x0000ffff with val16 for eth_dst[4..5]), which
+	 * assumes little-endian layout and swaps bytes 4..5 with 6..7 on BE.
+	 */
+	if (offset == 4 && (mask == 0xffff0000 || mask == 0x0000ffff)) {
+		val = rol32(val, 16);
+		mask = rol32(mask, 16);
+	}
+#endif
+
 	memcpy(buf, p->eth_dst, ETH_ALEN);
 	memcpy(buf + ETH_ALEN, p->eth_src, ETH_ALEN);
 
@@ -502,7 +515,7 @@ static int mpe_flow_replace(struct flow_cls_offload *f)
 		if (p.pppoe_push && p.odev->mtu > PPPOE_SES_HLEN)
 			a->mtu = (p.odev->mtu - PPPOE_SES_HLEN) + 1;
 		else
-			a->mtu = p.odev->mtu + 1;
+			a->mtu = p.odev->mtu + (pull_l2_len - ETH_HLEN) + 1;
 	}
 
 	/* NAT */
