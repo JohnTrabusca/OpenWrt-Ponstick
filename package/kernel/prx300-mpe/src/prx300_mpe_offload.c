@@ -73,7 +73,7 @@ struct mpe_flow_parse {
 	u8 vlan_pop_num;
 
 	bool pppoe_push;
-	__be16 pppoe_sid;
+	u16 pppoe_sid;
 
 	__be16 src_port;
 	__be16 dst_port;
@@ -330,6 +330,8 @@ static int mpe_flow_replace(struct flow_cls_offload *f)
 		pull_l2_len += VLAN_HLEN;
 	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_CVLAN))
 		pull_l2_len += VLAN_HLEN;
+	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_PPPOE))
+		pull_l2_len += PPPOE_SES_HLEN;
 
 	flow_action_for_each(i, act, &rule->action) {
 		switch (act->id) {
@@ -479,7 +481,7 @@ static int mpe_flow_replace(struct flow_cls_offload *f)
 			ph->ver = 1;
 			ph->type = 1;
 			ph->code = 0;
-			ph->sid = p.pppoe_sid;
+			ph->sid = htons(p.pppoe_sid);
 			ph->length = htons(2); /* PPP protocol field length */
 			pos += sizeof(*ph);
 
@@ -497,7 +499,10 @@ static int mpe_flow_replace(struct flow_cls_offload *f)
 		a->templ_len = push_l2_len;
 		a->pkt_len_delta = (int)push_l2_len - (int)pull_l2_len;
 		a->in_eth_iphdr_offset = push_l2_len;
-		a->mtu = p.odev->mtu + 1;
+		if (p.pppoe_push && p.odev->mtu > PPPOE_SES_HLEN)
+			a->mtu = (p.odev->mtu - PPPOE_SES_HLEN) + 1;
+		else
+			a->mtu = p.odev->mtu + 1;
 	}
 
 	/* NAT */

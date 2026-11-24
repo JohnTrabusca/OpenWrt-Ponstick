@@ -1,0 +1,56 @@
+From: wackejohn <cao88yu@gmail.com>
+Subject: [PATCH] netfilter: nf_flow_table_offload: expose ingress PPPoE key for HW offload
+
+Populate FLOW_DISSECTOR_KEY_PPPOE in nf_flow_rule_match() when an ingress
+tuple carries an ETH_P_PPP_SES encapsulation header so hardware flow
+offload drivers (such as PRX300 MPE) know the ingress L2 length includes
+the 8-byte PPPoE session header when computing header length deltas.
+
+Signed-off-by: wackejohn <cao88yu@gmail.com>
+--- a/include/net/netfilter/nf_flow_table.h
++++ b/include/net/netfilter/nf_flow_table.h
+@@ -25,6 +25,7 @@
+ 	struct flow_dissector_key_basic			basic;
+ 	struct flow_dissector_key_vlan			vlan;
+ 	struct flow_dissector_key_vlan			cvlan;
++	struct flow_dissector_key_pppoe			pppoe;
+ 	union {
+ 		struct flow_dissector_key_ipv4_addrs	ipv4;
+ 		struct flow_dissector_key_ipv6_addrs	ipv6;
+--- a/net/netfilter/nf_flow_table_offload.c
++++ b/net/netfilter/nf_flow_table_offload.c
+@@ -97,6 +97,7 @@
+ 	struct nf_flow_key *key = &match->key;
+ 	struct ip_tunnel_info *tun_info;
+ 	bool vlan_encap = false;
++	int i;
+ 
+ 	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_META, meta);
+ 	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_CONTROL, control);
+@@ -149,6 +150,26 @@
+ 		}
+ 	}
+ 
++	for (i = 0; i < tuple->encap_num; i++) {
++		if (tuple->in_vlan_ingress & BIT(i))
++			continue;
++
++		if (tuple->encap[i].proto == htons(ETH_P_PPP_SES)) {
++			NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_PPPOE,
++					  pppoe);
++			key->pppoe.session_id = htons(tuple->encap[i].id);
++			key->pppoe.type = htons(ETH_P_PPP_SES);
++			key->pppoe.ppp_proto = tuple->l3proto == AF_INET ?
++					       htons(PPP_IP) : htons(PPP_IPV6);
++			mask->pppoe.session_id = htons(0xffff);
++			mask->pppoe.type = htons(0xffff);
++			mask->pppoe.ppp_proto = htons(0xffff);
++			match->dissector.used_keys |=
++				BIT_ULL(FLOW_DISSECTOR_KEY_PPPOE);
++			break;
++		}
++	}
++
+ 	switch (tuple->l3proto) {
+ 	case AF_INET:
+ 		key->control.addr_type = FLOW_DISSECTOR_KEY_IPV4_ADDRS;
