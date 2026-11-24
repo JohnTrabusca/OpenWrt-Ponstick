@@ -73,6 +73,7 @@
 		cpu@0 {
 			device_type = "cpu";
 			compatible = "mti,interaptiv";
+			default-OS = "LINUX";
 			reg = <0>;
 			clocks = <&cpuclk>;
 		};
@@ -80,21 +81,33 @@
 		cpu@1 {
 			device_type = "cpu";
 			compatible = "mti,interaptiv";
+			default-OS = "LINUX";
 			reg = <1>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 203 IRQ_TYPE_EDGE_RISING>;
+			vmb-fw-ipi = <200>;
 			clocks = <&cpuclk>;
 		};
 
 		cpu@2 {
 			device_type = "cpu";
 			compatible = "mti,interaptiv";
+			default-OS = "LINUX";
 			reg = <2>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 204 IRQ_TYPE_EDGE_RISING>;
+			vmb-fw-ipi = <201>;
 			clocks = <&cpuclk>;
 		};
 
 		cpu@3 {
 			device_type = "cpu";
 			compatible = "mti,interaptiv";
+			default-OS = "MPEFW";
 			reg = <3>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 205 IRQ_TYPE_EDGE_RISING>;
+			vmb-fw-ipi = <202>;
 			clocks = <&cpuclk>;
 		};
 	};
@@ -456,7 +469,7 @@
 				clocks = <&cgu0 PRX300_CLK_SW>, <&cgu0 PRX300_GCLK_SWITCH>;
 				clock-names = "freq", "gate";
 				gsw_mode = <1>; /* 1 - 10G short cut */
-				intel,gsw-globalpce-rules = <64>;
+				intel,gsw-globalpce-rules = <256>;
 				intel,gsw-aging-timeout = <30>;
 				intel,gsw-devid = <0>;
 				intel,pmac-padding-fcs-mode = <1>;
@@ -582,6 +595,10 @@
 			DQ0: cpu-port0 {
 				intel,deq-port = <0 2>;
 			};
+
+			DQ3: cpu-port3 {
+				intel,deq-port = <3 4>;
+			};
 		};
 
 		eth: eth@a00000 {
@@ -618,6 +635,16 @@
 					avm,name = "eth0_0_1_lct";
 				};
 			};
+		};
+
+		mpe: mpe@1000000 {
+			#address-cells = <1>;
+			#size-cells = <1>;
+			compatible = "lantiq,mpe-xrx500";
+			reg = <0x1000000 0x200000>;
+			dtlk_vpe_num = <1>;
+			interrupt-parent = <&gic>;
+			interrupts = <GIC_SHARED 246 IRQ_TYPE_EDGE_RISING>;
 		};
 	};
 	i2c_gpio: i2c-gpio {

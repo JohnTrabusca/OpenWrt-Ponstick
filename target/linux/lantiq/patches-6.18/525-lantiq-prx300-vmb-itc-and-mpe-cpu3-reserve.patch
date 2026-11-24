@@ -1,0 +1,107 @@
+From: wackejohn <cao88yu@gmail.com>
+Subject: [PATCH] lantiq: prx300: wire VMB/ITC and reserve non-LINUX VPEs (MPEFW)
+
+1. Add CONFIG_LTQ_ITC and CONFIG_LTQ_VMB under arch/mips/lantiq/Kconfig and
+   build lantiq-itc.o / lantiq-vmb.o under arch/mips/lantiq/grx500/Makefile.
+2. In arch/mips/kernel/cps-vec.S, skip mips_cps_core_init / mips_cps_boot_vpes
+   when Core 1 entered coherent from U-Boot SPL's VMB IBL (s7 != 0), so that
+   Core 1 VPE 1 (cpu3) stays untouched in IBL_IN_WAIT for MPEFW.
+3. In arch/mips/kernel/smp-cps.c, skip CPUs whose DT default-OS property is
+   not "LINUX" (e.g. "MPEFW" on cpu3), and initialize Core 1's ITC block when
+   cpu2 comes online.
+---
+--- a/arch/mips/lantiq/Kconfig
++++ b/arch/mips/lantiq/Kconfig
+@@ -70,6 +70,18 @@ config DT_PRX126
+ 	select BUILTIN_DTB
+ endchoice
+ 
++config LTQ_ITC
++	bool "Lantiq/MaxLinear MIPS Inter-Thread Communication (ITC)"
++	depends on SOC_GRX500
++	default y
++
++config LTQ_VMB
++	bool "Lantiq/MaxLinear VPE Management Block (VMB)"
++	depends on SOC_GRX500 && LTQ_ITC
++	default y
++	help
++	  VPE Management Block for launching bare-metal MPE firmware on cpu3.
++
+ config PCI_LANTIQ
+ 	bool "PCI Support"
+ 	depends on SOC_XWAY && PCI
+--- a/arch/mips/lantiq/grx500/Makefile
++++ b/arch/mips/lantiq/grx500/Makefile
+@@ -1,2 +1,4 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ obj-y := prom.o irq.o time.o reset.o
++obj-$(CONFIG_LTQ_ITC) += lantiq-itc.o
++obj-$(CONFIG_LTQ_VMB) += lantiq-vmb.o
+--- a/arch/mips/kernel/cps-vec.S
++++ b/arch/mips/kernel/cps-vec.S
+@@ -132,8 +132,8 @@ LEAF(mips_cps_core_boot)
+ 1:	jal	mips_cps_get_bootcfg
+ 	 nop
+ 
+-	/* Skip core-level init only if we are not VPE 0 */
+-	bnez	t9, 1f
++	/* Skip core-level init if we started up coherent (keeps VPE1 in VMB IBL) */
++	bnez	s7, 1f
+ 	 nop
+ 
+ 	/* Perform any further required core-level initialisation */
+--- a/arch/mips/kernel/smp-cps.c
++++ b/arch/mips/kernel/smp-cps.c
+@@ -8,6 +8,7 @@
+ #include <linux/delay.h>
+ #include <linux/io.h>
+ #include <linux/memblock.h>
++#include <linux/of.h>
+ #include <linux/sched/task_stack.h>
+ #include <linux/sched/hotplug.h>
+ #include <linux/slab.h>
+@@ -26,6 +27,9 @@
+ #include <asm/smp-cps.h>
+ #include <asm/time.h>
+ #include <asm/uasm.h>
++#ifdef CONFIG_LTQ_ITC
++#include <asm/ltq_itc.h>
++#endif
+ 
+ #define BEV_VEC_SIZE	0x500
+ #define BEV_VEC_ALIGN	0x1000
+@@ -254,6 +258,23 @@ static void __init cps_smp_setup(void)
+ 
+ 	/* Indicate present CPUs (CPU being synonymous with VPE) */
+ 	for (v = 0; v < min_t(unsigned, nvpes, NR_CPUS); v++) {
++		if (IS_ENABLED(CONFIG_SOC_GRX500) && v > 0) {
++			char path[20];
++			struct device_node *np;
++			const char *os = NULL;
++
++			snprintf(path, sizeof(path), "/cpus/cpu@%u", v);
++			np = of_find_node_by_path(path);
++			if (np) {
++				of_property_read_string(np, "default-OS", &os);
++				of_node_put(np);
++				if (os && strcmp(os, "LINUX") != 0) {
++					pr_info("PRX300 VMB: reserving cpu %u for %s\n",
++						v, os);
++					continue;
++				}
++			}
++		}
+ 		set_cpu_possible(v, true);
+ 		set_cpu_present(v, true);
+ 		__cpu_number_map[v] = v;
+@@ -754,6 +775,9 @@ static void cps_init_secondary(void)
+ 		unsigned int vmb_intr = 200 + (core * 2 - 1);
+ 
+ 		write_gic_rmask(vmb_intr);
++#ifdef CONFIG_LTQ_ITC
++		itc_init();
++#endif
+ 	}
+ 
+ 	if (cpu_has_veic)

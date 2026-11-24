@@ -114,6 +114,25 @@ static u32 g_eth_switch_mode;
 static struct ltq_net_soc_data g_soc_data;
 static struct net_device *eth_dev[NUM_ETH_INF][SUB_IF];
 
+int (*prx300_mpe_setup_tc_hook)(struct net_device *dev,
+				enum tc_setup_type type, void *type_data);
+EXPORT_SYMBOL(prx300_mpe_setup_tc_hook);
+
+int prx300_eth_setup_tc(struct net_device *dev, enum tc_setup_type type,
+			void *type_data);
+int prx300_eth_setup_tc(struct net_device *dev, enum tc_setup_type type,
+			void *type_data)
+{
+	int (*fn)(struct net_device *, enum tc_setup_type, void *);
+
+	fn = READ_ONCE(prx300_mpe_setup_tc_hook);
+	if (!fn)
+		return -EOPNOTSUPP;
+
+	return fn(dev, type, type_data);
+}
+EXPORT_SYMBOL(prx300_eth_setup_tc);
+
 static const struct net_device_ops ltq_eth_drv_ops = {
 	.ndo_init = ltq_eth_init,
 	.ndo_open = ltq_eth_open,
@@ -124,6 +143,7 @@ static const struct net_device_ops ltq_eth_drv_ops = {
 	.ndo_change_mtu = ltq_change_mtu,
 	.ndo_get_stats64 = ltq_get_stats,
 	.ndo_tx_timeout = ltq_tx_timeout,
+	.ndo_setup_tc = prx300_eth_setup_tc,
 };
 
 static struct notifier_block netdevice_notifier = {
@@ -2414,6 +2434,8 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 	} else {
 		pr_info("%s: rx csum offload is disabled !\n", __func__);
 	}
+	hw->devs[hw->num_devs]->features |= NETIF_F_HW_TC;
+	hw->devs[hw->num_devs]->hw_features |= NETIF_F_HW_TC;
 	ltq_eth_drv_eth_addr_setup(hw->devs[hw->num_devs], priv->id);
 
 	/* register the actual device */

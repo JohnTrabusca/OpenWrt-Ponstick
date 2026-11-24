@@ -188,12 +188,16 @@ static void pon_gem_uninit(struct net_device *ndev)
 	}
 }
 
+extern int prx300_eth_setup_tc(struct net_device *dev, enum tc_setup_type type,
+			       void *type_data);
+
 static const struct net_device_ops pon_gem_ops = {
 	.ndo_open		= pon_eth_open,
 	.ndo_stop		= pon_eth_stop,
 	.ndo_uninit		= pon_gem_uninit,
 	.ndo_start_xmit		= pon_gem_start_xmit,
 	.ndo_set_mac_address	= eth_mac_addr,
+	.ndo_setup_tc		= prx300_eth_setup_tc,
 };
 
 enum {
@@ -356,6 +360,8 @@ static void pon_gem_setup(struct net_device *ndev)
 {
 	ether_setup(ndev);
 	ndev->netdev_ops = &pon_gem_ops;
+	ndev->features |= NETIF_F_HW_TC;
+	ndev->hw_features |= NETIF_F_HW_TC;
 	ndev->max_mtu = 4095;
 	eth_hw_addr_random(ndev);
 }
