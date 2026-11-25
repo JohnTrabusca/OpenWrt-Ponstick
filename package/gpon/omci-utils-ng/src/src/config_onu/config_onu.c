@@ -1037,14 +1037,77 @@ static int prx_console_apply(void)
 	return 1;
 }
 
+static int prx_cpuclk_init(void)
+{
+	char val[64];
+	bool is_set = false;
+	if (prx_env_read_var("cpu_boost", val, sizeof val, &is_set) != 0)
+		return 1;
+	bool boost = is_set && str_eq(val, "1");
+	char uci_val[CO_V];
+	co_uci_get("gpon.onu.cpu_boost", uci_val, sizeof uci_val);
+	if (boost && !str_eq(uci_val, "1")) {
+		co_log("PRX126 CPU 800 MHz enabled in U-Boot (cpu_boost=1), syncing system config ...");
+		co_uci_set("gpon.onu.cpu_boost", "1");
+		co_uci_commit("gpon.onu.cpu_boost");
+	} else if (!boost && str_eq(uci_val, "1")) {
+		co_log("PRX126 CPU 400 MHz stock in U-Boot (cpu_boost=%s), syncing system config ...",
+		       is_set && val[0] ? val : "unset");
+		co_uci_delete("gpon.onu.cpu_boost");
+		co_uci_commit("gpon.onu.cpu_boost");
+	}
+	return 0;
+}
+
+static int prx_cpuclk_apply(void)
+{
+	if (co_uci_pkg_err("gpon"))
+		return 1;
+	char uci_val[CO_V], env_val[64], fa[512];
+	bool is_set = false, fa_set = false;
+	co_uci_get("gpon.onu.cpu_boost", uci_val, sizeof uci_val);
+	bool want = str_eq(uci_val, "1");
+	if (prx_env_read_var("cpu_boost", env_val, sizeof env_val, &is_set) != 0) {
+		co_log("PRX126 CPU frequency: unable to read U-Boot cpu_boost.");
+		return 1;
+	}
+	bool cur = is_set && str_eq(env_val, "1");
+	bool need_fa = false;
+	if (want && prx_env_read_var("flashargs", fa, sizeof fa, &fa_set) == 0 &&
+	    fa_set && fa[0] && !strstr(fa, "cpu_boost="))
+		need_fa = true;
+	if (want == cur && !need_fa)
+		return 0;
+	char script[640];
+	size_t pos = 0;
+	pos += (size_t)snprintf(script + pos, sizeof script - pos,
+				"cpu_boost %s\n", want ? "1" : "0");
+	if (need_fa && pos < sizeof script)
+		pos += (size_t)snprintf(script + pos, sizeof script - pos,
+					"flashargs %s cpu_boost=${cpu_boost}\n", fa);
+	if (pos >= sizeof script || prx_env_run_script(script, pos) != 0) {
+		co_log("PRX126 CPU frequency: fw_setenv cpu_boost failed.");
+		return 1;
+	}
+	co_log("PRX126 CPU frequency set to %s MHz (cpu_boost=%s), reboot required.",
+	       want ? "800" : "400", want ? "1" : "0");
+	return 0;
+}
+
 static int cmd_prx_console(const char *sub)
 {
 	if (!prx300_is_active()) {
 		dprintf(2, "config_onu prx_console: PRX126 target only\n");
 		return 1;
 	}
-	if (sub && str_eq(sub, "init")) return prx_console_init();
-	if (sub && str_eq(sub, "apply")) return prx_console_apply();
+	if (sub && str_eq(sub, "init")) {
+		(void)prx_cpuclk_init();
+		return prx_console_init();
+	}
+	if (sub && str_eq(sub, "apply")) {
+		(void)prx_cpuclk_apply();
+		return prx_console_apply();
+	}
 	dprintf(2, "usage: config_onu prx_console init|apply\n");
 	return 2;
 }
@@ -1062,6 +1125,7 @@ static void cmd_switch_asc(void)
 #if defined(__mips__)
 	if (prx300_is_active()) {
 		(void)prx_console_apply();
+		(void)prx_cpuclk_apply();
 		return;
 	}
 #endif
@@ -1083,6 +1147,7 @@ static void cmd_init_asc(void)
 #if defined(__mips__)
 	if (prx300_is_active()) {
 		(void)prx_console_init();
+		(void)prx_cpuclk_init();
 		return;
 	}
 #endif

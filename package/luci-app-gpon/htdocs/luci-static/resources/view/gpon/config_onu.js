@@ -161,6 +161,7 @@ const ONU_MODE = {
 	"host_shaper_rate": {},
 	"host_shaper_burst": {},
 	"asc": { "def": [ null, "0" ] },
+	"cpu_boost": { "def": [ null, "0" ] },
 	"allow_host_boot_env": { "uci": "sfp_eeprom.default", "def": [ null, "0", "no", "off", "false" ] },
 	"a0_vendor_name": { "uci": "sfp_eeprom.default" },
 	"a0_vendor_oui": { "uci": "sfp_eeprom.default" },
@@ -1263,6 +1264,13 @@ return view.extend({
 		T(o, isPrx300
 			? _('The 3.3 V TTL serial console on the SFP+ edge pins (PRX126 GPIO 30 for UART TX / TX_FAULT mux, GPIO 28 for UART RX).\nSynchronized from U-Boot environment (uart_select) at boot, and applied immediately via GPIO while syncing uart_select and console_en in U-Boot on Save & Apply.\nOff sets uart_select=off and pulls UART TX low so hosts monitoring SFP pin 2 do not see TX_FAULT.')
 			: _('The serial console of the module (3.3 V TTL UART on the SFP edge pins). Some hosts read those pins as TX_FAULT.\nIt is stored in the U-Boot environment (asc0) and applies from the next boot. Off silences U-Boot, and once the system has started the console pins become plain outputs held low, as on the 19.07 firmware, so the serial console stops answering. On a Nokia G-010S-A off is stored as 3, which only U-Boot acts on, as on 19.07.'));
+
+		if (isPrx300) {
+			o = s.taboption('advanced', form.Flag, 'cpu_boost',
+				_('CPU Overclock (800 MHz)'),
+				_('Boost PRX126 CPU clock from 400 MHz to 800 MHz (QSPI stays at 200 MHz). Syncs with U-Boot environment (cpu_boost); reboot to apply.'));
+			T(o, _('Off (default): stock 400 MHz CPU clock (cpu_boost=0).\nOn: boosts PLL0A from 800 MHz to 1600 MHz for 800 MHz CPU clock while keeping QSPI flash at 200 MHz (cpu_boost=1). Increases heat slightly under heavy load.\nStored in U-Boot environment (cpu_boost) and takes effect after a reboot.'));
+		}
 
 		if (!isPrx300) {
 			/* OURS (TASKS #567, user 2026-10-07): read by config_onu's driver-knob phase (co_knobs.c), at boot and on Save & Apply

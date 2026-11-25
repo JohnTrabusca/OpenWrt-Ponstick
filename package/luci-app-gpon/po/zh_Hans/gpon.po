@@ -19545,3 +19545,12 @@ msgstr "接口 %s 已启用，暂未获取到 IPv4 地址（无标签 LAN 仍保
 
 msgid "Waiting for interface %s to come up (untagged LAN remains active)."
 msgstr "正在等待接口 %s 启动（无标签 LAN 仍保持可用）。"
+
+msgid "CPU Overclock (800 MHz)"
+msgstr "CPU 超频（800 MHz）"
+
+msgid "Boost PRX126 CPU clock from 400 MHz to 800 MHz (QSPI stays at 200 MHz). Syncs with U-Boot environment (cpu_boost); reboot to apply."
+msgstr "将 PRX126 CPU 主频从 400 MHz 提升至 800 MHz（QSPI 保持 200 MHz）。与 U-Boot 环境变量（cpu_boost）同步，重启生效。"
+
+msgid "Off (default): stock 400 MHz CPU clock (cpu_boost=0).\nOn: boosts PLL0A from 800 MHz to 1600 MHz for 800 MHz CPU clock while keeping QSPI flash at 200 MHz (cpu_boost=1). Increases heat slightly under heavy load.\nStored in U-Boot environment (cpu_boost) and takes effect after a reboot."
+msgstr "关闭（默认）：原厂 400 MHz CPU 主频（cpu_boost=0）。\n开启：将 PLL0A 从 800 MHz 提升至 1600 MHz，实现 800 MHz CPU 主频，同时保持 QSPI 闪存为原厂 200 MHz（cpu_boost=1）。高负载下发热量会略有增加。\n保存至 U-Boot 环境变量（cpu_boost），重启后生效。"

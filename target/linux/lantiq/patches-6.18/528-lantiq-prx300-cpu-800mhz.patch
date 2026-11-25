@@ -1,22 +1,28 @@
 From: wackejohn <cao88yu@gmail.com>
-Subject: [PATCH] MIPS: lantiq: prx300: boost PLL0A to 1600 MHz for 800 MHz CPU on PRX126
+Subject: [PATCH] MIPS: lantiq: prx300: optional 800 MHz CPU boost via cpu_boost=1
 
 On PRX126 SFP PON sticks, stock U-Boot configures PLL0A to 800 MHz
-(mult=20, ref_div=1) with cpu_div=/2 (400 MHz) and qspi_div=/4 (200 MHz).
-When the device tree requests an 800 MHz CPU clock, boost PLL0A to
-1600 MHz (mult=40, ref_div=1) during early plat_time_init() before timer
-calibration, while adjusting qspi_div from /4 (3) to /8 (6) so the QSPI
-flash clock remains at its stock 200 MHz.
+(mult=20, ref_div=1) with cpu_div=/2 (400 MHz) and qspi_div=/4 (200 MHz),
+and overwrites the cpuclk env variable in RAM to 400000000 at every boot.
+
+Keep the stock 400 MHz CPU clock by default. When cpu_boost=1 is passed
+on the kernel command line (via U-Boot env cpu_boost=1 and flashargs
+cpu_boost=${cpu_boost}), boost PLL0A to 1600 MHz (mult=40, ref_div=1)
+before of_clk_init() while adjusting qspi_div from /4 (3) to /8 (6) so
+QSPI stays at 200 MHz, and update /clock-cpu's clock-frequency property
+to 800 MHz so earlycpu, GIC timer, watchdog, and mips_hpt_frequency all
+calibrate accurately.
 
 Signed-off-by: wackejohn <cao88yu@gmail.com>
 ---
 --- a/arch/mips/lantiq/grx500/time.c
 +++ b/arch/mips/lantiq/grx500/time.c
-@@ -11,8 +11,47 @@
+@@ -11,8 +11,58 @@
  #include <linux/clocksource.h>
  #include <linux/init.h>
  #include <linux/of.h>
 +#include <linux/io.h>
++#include <linux/string.h>
  #include <asm/time.h>
  
 +#define PRX300_CGU_BASE		0x16200000
@@ -24,14 +30,16 @@ Signed-off-by: wackejohn <cao88yu@gmail.com>
 +#define PRX300_PLL0A_CFG1	0x08
 +#define PRX300_PLL0A_CFG2	0x0c
 +
-+static void __init prx300_try_boost_800mhz(unsigned long target_hz)
++static void __init prx300_try_boost_800mhz(void)
 +{
++	struct device_node *np;
++	struct property *prop;
 +	void __iomem *cgu;
 +	u32 cfg1, cfg2, mult, qspi_div;
 +	int i;
 +
-+	if (target_hz != 800000000UL ||
-+	    !of_machine_is_compatible("maxlinear,prx126-sfp-pon"))
++	if (!of_machine_is_compatible("maxlinear,prx126-sfp-pon") ||
++	    !strstr(boot_command_line, "cpu_boost=1"))
 +		return;
 +
 +	cgu = ioremap(PRX300_CGU_BASE, 0x20);
@@ -55,17 +63,25 @@ Signed-off-by: wackejohn <cao88yu@gmail.com>
 +		pr_info("prx300: PLL0A boosted 800MHz -> 1600MHz (CPU 800MHz, QSPI 200MHz)\n");
 +	}
 +	iounmap(cgu);
++
++	np = of_find_node_by_path("/clock-cpu");
++	if (np) {
++		prop = of_find_property(np, "clock-frequency", NULL);
++		if (prop && prop->value && prop->length == sizeof(__be32))
++			*(__be32 *)prop->value = cpu_to_be32(800000000U);
++		of_node_put(np);
++	}
 +}
 +
  /* CCRes: CP0 Count advances once per this many CPU cycles */
  static inline u32 get_counter_resolution(void)
  {
-@@ -52,6 +91,8 @@
- 	cpuclk = clk_get_rate(clk);
- 	clk_put(clk);
+@@ -36,6 +86,8 @@
+ 	unsigned long cpuclk;
+ 	struct clk *clk;
  
-+	prx300_try_boost_800mhz(cpuclk);
++	prx300_try_boost_800mhz();
 +
- 	mips_hpt_frequency = cpuclk / get_counter_resolution();
- 	write_c0_compare(read_c0_count());
- 	pr_info("CPU Clock: %luHz  mips_hpt_frequency %uHz\n", cpuclk,
+ 	of_clk_init(NULL);
+ 
+ 	np = of_get_cpu_node(0, NULL);
