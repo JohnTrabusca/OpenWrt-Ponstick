@@ -1,0 +1,71 @@
+From: wackejohn <cao88yu@gmail.com>
+Subject: [PATCH] MIPS: lantiq: prx300: boost PLL0A to 1600 MHz for 800 MHz CPU on PRX126
+
+On PRX126 SFP PON sticks, stock U-Boot configures PLL0A to 800 MHz
+(mult=20, ref_div=1) with cpu_div=/2 (400 MHz) and qspi_div=/4 (200 MHz).
+When the device tree requests an 800 MHz CPU clock, boost PLL0A to
+1600 MHz (mult=40, ref_div=1) during early plat_time_init() before timer
+calibration, while adjusting qspi_div from /4 (3) to /8 (6) so the QSPI
+flash clock remains at its stock 200 MHz.
+
+Signed-off-by: wackejohn <cao88yu@gmail.com>
+---
+--- a/arch/mips/lantiq/grx500/time.c
++++ b/arch/mips/lantiq/grx500/time.c
+@@ -11,8 +11,47 @@
+ #include <linux/clocksource.h>
+ #include <linux/init.h>
+ #include <linux/of.h>
++#include <linux/io.h>
+ #include <asm/time.h>
+ 
++#define PRX300_CGU_BASE		0x16200000
++#define PRX300_PLL0A_CFG0	0x04
++#define PRX300_PLL0A_CFG1	0x08
++#define PRX300_PLL0A_CFG2	0x0c
++
++static void __init prx300_try_boost_800mhz(unsigned long target_hz)
++{
++	void __iomem *cgu;
++	u32 cfg1, cfg2, mult, qspi_div;
++	int i;
++
++	if (target_hz != 800000000UL ||
++	    !of_machine_is_compatible("maxlinear,prx126-sfp-pon"))
++		return;
++
++	cgu = ioremap(PRX300_CGU_BASE, 0x20);
++	if (!cgu)
++		return;
++
++	cfg1 = readl(cgu + PRX300_PLL0A_CFG1);
++	cfg2 = readl(cgu + PRX300_PLL0A_CFG2);
++	mult = cfg2 & 0xfff;
++	if (mult == 20) {
++		/* Keep QSPI at 200 MHz when doubling PLL0A (800 -> 1600 MHz): div /4 (3) -> /8 (6) */
++		qspi_div = (cfg1 >> 12) & 0xf;
++		if (qspi_div == 3)
++			writel((cfg1 & ~(0xf << 12)) | (6 << 12), cgu + PRX300_PLL0A_CFG1);
++
++		writel((cfg2 & ~0xfff) | BIT(28) | 40, cgu + PRX300_PLL0A_CFG2);
++		for (i = 0; i < 100000; i++) {
++			if (readl(cgu + PRX300_PLL0A_CFG0) & BIT(0))
++				break;
++		}
++		pr_info("prx300: PLL0A boosted 800MHz -> 1600MHz (CPU 800MHz, QSPI 200MHz)\n");
++	}
++	iounmap(cgu);
++}
++
+ /* CCRes: CP0 Count advances once per this many CPU cycles */
+ static inline u32 get_counter_resolution(void)
+ {
+@@ -52,6 +91,8 @@
+ 	cpuclk = clk_get_rate(clk);
+ 	clk_put(clk);
+ 
++	prx300_try_boost_800mhz(cpuclk);
++
+ 	mips_hpt_frequency = cpuclk / get_counter_resolution();
+ 	write_c0_compare(read_c0_count());
+ 	pr_info("CPU Clock: %luHz  mips_hpt_frequency %uHz\n", cpuclk,
