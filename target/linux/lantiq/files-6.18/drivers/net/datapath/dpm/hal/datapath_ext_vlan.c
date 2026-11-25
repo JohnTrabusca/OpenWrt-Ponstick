@@ -221,8 +221,8 @@ static int update_ctp(struct core_ops *ops, struct ext_vlan_info *vlan)
 	GSW_CTP_portConfig_t *ctp = NULL;
 	GSW_EXTENDEDVLAN_config_t *vcfg = NULL;
 	GSW_return_t ret;
-	ltq_bool_t enable;
-	u32 block;
+	ltq_bool_t enable, igmp_enable;
+	u32 block, igmp_block;
 	GSW_EXTENDEDVLAN_alloc_t alloc;
 	int i;
 
@@ -236,7 +236,8 @@ static int update_ctp(struct core_ops *ops, struct ext_vlan_info *vlan)
 
 	ctp->nLogicalPortId = vlan->logic_port;
 	ctp->nSubIfIdGroup = vlan->subif_grp;
-	ctp->eMask = GSW_CTP_PORT_CONFIG_MASK_INGRESS_VLAN;
+	ctp->eMask = GSW_CTP_PORT_CONFIG_MASK_INGRESS_VLAN |
+		     GSW_CTP_PORT_CONFIG_MASK_INGRESS_VLAN_IGMP;
 	ret = ops->gsw_ctp_ops.CTP_PortConfigGet(ops, ctp);
 
 	if (ret != GSW_statusOk) {
@@ -246,13 +247,16 @@ static int update_ctp(struct core_ops *ops, struct ext_vlan_info *vlan)
 
 	enable = ctp->bIngressExtendedVlanEnable;
 	block = ctp->nIngressExtendedVlanBlockId;
+	igmp_enable = ctp->bIngressExtendedVlanIgmpEnable;
+	igmp_block = ctp->nIngressExtendedVlanBlockIdIgmp;
 
 	/* disable previous vlan block operation,if enabled and
 	 * free the previous allocated vlan blocks
 	 * so that new vlan block can be allocated and configured to ctp
 	 */
-	if (enable) {
+	if (enable || igmp_enable) {
 		ctp->bIngressExtendedVlanEnable = LTQ_FALSE;
+		ctp->bIngressExtendedVlanIgmpEnable = LTQ_FALSE;
 		ret = ops->gsw_ctp_ops.CTP_PortConfigSet(ops, ctp);
 		if (ret != GSW_statusOk) {
 			kfree(ctp);
@@ -261,11 +265,22 @@ static int update_ctp(struct core_ops *ops, struct ext_vlan_info *vlan)
 		}
 		DP_DEBUG(DP_DBG_FLAG_SWDEV,
 			 "ingress VLAN operation disabled in ctp\n");
-		alloc.nExtendedVlanBlockId = block;
-		ret = ops->gsw_extvlan_ops.ExtendedVlan_Free(ops, &alloc);
-		if (ret != GSW_statusOk) {
-			kfree(ctp);
-			return -EIO;
+		if (enable) {
+			alloc.nExtendedVlanBlockId = block;
+			ret = ops->gsw_extvlan_ops.ExtendedVlan_Free(ops, &alloc);
+			if (ret != GSW_statusOk) {
+				kfree(ctp);
+				return -EIO;
+			}
+		}
+		if (igmp_enable && (!enable || igmp_block != block)) {
+			memset(&alloc, 0, sizeof(GSW_EXTENDEDVLAN_alloc_t));
+			alloc.nExtendedVlanBlockId = igmp_block;
+			ret = ops->gsw_extvlan_ops.ExtendedVlan_Free(ops, &alloc);
+			if (ret != GSW_statusOk) {
+				kfree(ctp);
+				return -EIO;
+			}
 		}
 	}
 	memset(&alloc, 0, sizeof(GSW_EXTENDEDVLAN_alloc_t));
@@ -327,6 +342,9 @@ static int update_ctp(struct core_ops *ops, struct ext_vlan_info *vlan)
 	ctp->bIngressExtendedVlanEnable = LTQ_TRUE;
 	ctp->nIngressExtendedVlanBlockId = alloc.nExtendedVlanBlockId;
 	ctp->nIngressExtendedVlanBlockSize = 0;
+	ctp->bIngressExtendedVlanIgmpEnable = LTQ_TRUE;
+	ctp->nIngressExtendedVlanBlockIdIgmp = alloc.nExtendedVlanBlockId;
+	ctp->nIngressExtendedVlanBlockSizeIgmp = 0;
 	ret = ops->gsw_ctp_ops.CTP_PortConfigSet(ops, ctp);
 	kfree(ctp);
 	kfree(vcfg);

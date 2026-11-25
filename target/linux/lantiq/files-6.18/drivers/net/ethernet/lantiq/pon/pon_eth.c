@@ -414,6 +414,13 @@ static int pon_gem_newlink(struct net_device *ndev,
 	if (gem->traffic_type == 1) {
 		sdata.flag_ops |= DP_SUBIF_SWDEV;
 		sdata.swdev_en_flag = 0;
+	} else if (gem->mc) {
+		/* Downstream multicast GEM is hardware-bridged directly in
+		 * GSWIP (CTP ingress ExtVLAN -> BP -> LAN BP egress ExtVLAN).
+		 * Exclude CPU port from its bridge port map so high-rate
+		 * multicast streams never punt to CPU 0.
+		 */
+		sdata.flag_ops |= DP_SUBIF_BP_CPU_DISABLE;
 	}
 	ret = dp_register_subif_ext(0, pon_eth_owner(), ndev, ndev->name,
 				    &gem->subif, &sdata, 0);
