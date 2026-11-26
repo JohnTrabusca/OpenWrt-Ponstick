@@ -764,6 +764,7 @@
 		flash@0 {
 			compatible = "spi-nand";
 			reg = <0>;
+			linux,mtd-name = "nand.0";
 			spi-max-frequency = <25000000>;
 			spi-tx-bus-width = <1>;
 			spi-rx-bus-width = <1>;

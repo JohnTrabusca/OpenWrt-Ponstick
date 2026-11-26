@@ -1,0 +1,32 @@
+From: OpenWrt PRX300 port
+Subject: [PATCH] mtd: spi-nand: take the MTD name from the device tree
+
+Adds support for a "linux,mtd-name" property on a spi-nand flash node, so the
+board can give the MTD master the name its boot loader uses in mtdparts=.
+
+On PRX126 SFP PON sticks, different vendors ship different SPI-NAND layouts
+via U-Boot's kernel command line:
+  - WAS-110 / ref: mtdparts=nand.0:...,108m(system_sw),-(res)
+  - Potrontec:     mtdparts=nand.0:...,102m(system_sw),6m(ptdata),-(res)
+
+Without linux,mtd-name = "nand.0", spinand_probe() leaves mtd->name unset and
+mtd_set_dev_defaults() names it "spi0.0", causing cmdlinepart to ignore
+U-Boot's mtdparts= and fall back to the fixed-partitions table in DT. On
+Potrontec units, that extends system_sw by 6 MiB into the separate ptdata UBI
+partition (PEB 816), causing ubi_attach to fail with bad image_seq (-22).
+
+With linux,mtd-name set in DT, cmdlinepart matches U-Boot's mtdparts= first
+and falls back to fixed-partitions when no mtdparts= is provided.
+
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -1743,6 +1743,9 @@ static int spinand_probe(struct spi_mem
+ 	if (ret)
+ 		return ret;
+ 
++	of_property_read_string(mtd_get_of_node(mtd), "linux,mtd-name",
++				&mtd->name);
++
+ 	ret = mtd_device_register(mtd, NULL, 0);
+ 	if (ret)
+ 		goto err_spinand_cleanup;
