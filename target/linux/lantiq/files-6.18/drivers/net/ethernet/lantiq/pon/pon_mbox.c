@@ -376,6 +376,8 @@ static int prx300_serdes_init(struct pon_mbox_priv *priv)
 		return -EINVAL;
 
 	priv->serdes_ready = false;
+	if (priv->tx_disable_gpio)
+		gpiod_set_value_cansleep(priv->tx_disable_gpio, 1);
 	m = &prx300_serdes_modes[priv->mode];
 
 	/* Configure PON APP SerDes rate & PLL parameters */
@@ -468,6 +470,8 @@ static int prx300_serdes_init(struct pon_mbox_priv *priv)
 	}
 
 	priv->serdes_ready = true;
+	if (priv->tx_disable_gpio)
+		gpiod_set_value_cansleep(priv->tx_disable_gpio, 0);
 	dev_info(priv->dev, "PON optical SerDes initialized (mode=%u)\n", priv->mode);
 	return 0;
 }
@@ -1457,11 +1461,11 @@ static int pon_mbox_probe(struct platform_device *pdev)
 		return PTR_ERR(priv->clk_freq);
 
 	priv->tx_disable_gpio = devm_gpiod_get_optional(dev, "tx-disable",
-							GPIOD_OUT_LOW);
+							GPIOD_OUT_HIGH);
 	if (IS_ERR(priv->tx_disable_gpio))
 		return PTR_ERR(priv->tx_disable_gpio);
 	if (priv->tx_disable_gpio)
-		dev_info(dev, "PON laser TX enabled (tx-disable GPIO deasserted)\n");
+		dev_info(dev, "PON laser TX muted until SerDes ready (tx-disable asserted)\n");
 
 	reset_control_deassert(priv->rst_wanss);
 	reset_control_deassert(priv->rst_ponip);

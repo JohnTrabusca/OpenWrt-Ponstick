@@ -365,7 +365,8 @@ int prx300_ddm_read(struct prx300_ddm *ddm)
 	ddm->bias_ua = (u32)ddm->raw_bias * 2u;
 	ddm->tx_nw = (u32)ddm->raw_tx * 100u;
 	ddm->rx_nw = (u32)ddm->raw_rx * 100u;
-	ddm->tx_enabled = !(ddm->status_ctrl & 0x80u) && ddm->raw_tx > 0u;
+	/* Treat <= 0.9 uW (-30 dBm, e.g. 1-LSB 0x0001 = -39.9 dBm ADC floor) as off */
+	ddm->tx_enabled = !(ddm->status_ctrl & 0x80u) && ddm->raw_tx >= 10u;
 	ddm->rx_los = (ddm->status_ctrl & 0x02u) != 0u || ddm->raw_rx == 0u;
 	return 0;
 }
