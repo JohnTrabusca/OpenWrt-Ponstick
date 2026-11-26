@@ -2998,6 +2998,17 @@ static void prx300_pon_bringup(u8 want_mode, bool already_reset)
 					       cfg, sizeof cfg, NULL, 0);
 		}
 
+		/* Deassert tx-disable only after tx_en_mode/tx_pup_mode are programmed
+		 * (prevents Potrontec inverted-BEN boot laser emission without tripping O7). */
+		{
+			int tfd = open("/sys/kernel/debug/pon_mbox/tx_disable", O_WRONLY);
+			if (tfd >= 0) {
+				ssize_t _wr = write(tfd, "0\n", 2u);
+				(void)_wr;
+				close(tfd);
+			}
+		}
+
 		/* Allow PLL5 loop-timing switch to settle before SerDes RX adaptation */
 		usleep(50000);
 

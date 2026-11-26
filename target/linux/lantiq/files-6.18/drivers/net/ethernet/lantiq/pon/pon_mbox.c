@@ -1457,11 +1457,11 @@ static int pon_mbox_probe(struct platform_device *pdev)
 		return PTR_ERR(priv->clk_freq);
 
 	priv->tx_disable_gpio = devm_gpiod_get_optional(dev, "tx-disable",
-							GPIOD_OUT_LOW);
+							GPIOD_OUT_HIGH);
 	if (IS_ERR(priv->tx_disable_gpio))
 		return PTR_ERR(priv->tx_disable_gpio);
 	if (priv->tx_disable_gpio)
-		dev_info(dev, "PON laser TX enabled (tx-disable GPIO deasserted)\n");
+		dev_info(dev, "PON laser TX muted at boot (tx-disable asserted until optic cfg)\n");
 
 	reset_control_deassert(priv->rst_wanss);
 	reset_control_deassert(priv->rst_ponip);
