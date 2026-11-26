@@ -170,7 +170,19 @@ static int run_cwmp_session(struct tr069_runtime *rt,
 			    const struct tr069_event *events, int nevents)
 {
 	if (!rt->cfg.acs_url[0]) {
+		char opt43_url[256] = "";
+		if (read_small_file("/var/run/omci-ng/tr069_opt43_url",
+				    opt43_url, sizeof(opt43_url)) &&
+		    opt43_url[0]) {
+			snprintf(rt->cfg.acs_url, sizeof(rt->cfg.acs_url),
+				 "%s", opt43_url);
+			tr069_log("INFO", "Using DHCP Option 43 ACS URL: %s",
+				  rt->cfg.acs_url);
+		}
+	}
+	if (!rt->cfg.acs_url[0]) {
 		snprintf(rt->last_result, sizeof(rt->last_result), "no_acs_url");
+		tr069_status_write(rt);
 		return -1;
 	}
 

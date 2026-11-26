@@ -41,9 +41,11 @@ define Package/tr069d/conffiles
 endef
 
 define Package/tr069d/install
-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config
+	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config $(1)/etc/udhcpc.user.d
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/tr069d $(1)/usr/sbin/tr069d
+	$(INSTALL_BIN) ./files/tr069-ctl $(1)/usr/sbin/tr069-ctl
 	$(INSTALL_BIN) ./files/tr069d.init $(1)/etc/init.d/tr069d
+	$(INSTALL_BIN) ./files/tr069-opt43.sh $(1)/etc/udhcpc.user.d/tr069-opt43.sh
 	$(INSTALL_CONF) ./files/tr069.config $(1)/etc/config/tr069
 endef
 
