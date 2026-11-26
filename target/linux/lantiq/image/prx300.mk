@@ -24,7 +24,7 @@ define Device/maxlinear_prx126-sfp-pon
   DEVICE_VENDOR := MaxLinear
   DEVICE_MODEL := PRX126 SFP PON
   KERNEL := kernel-bin | append-dtb | lzma | pad-to 16 | uImage lzma
-  DEVICE_PACKAGES := omci-utils-ng omci-utils-ng-assist gpon-pon-watch ethtool kmod-prx300-mpe luci-ssl luci-app-gpon \
+  DEVICE_PACKAGES := omci-utils-ng omci-utils-ng-assist gpon-pon-watch tr069d ethtool kmod-prx300-mpe luci-ssl luci-app-gpon \
 	luci-theme-footstrap luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn \
 	luci-i18n-package-manager-zh-cn luci-i18n-footstrap-zh-cn luci-i18n-gpon-zh-cn
   IMAGES := sysupgrade.bin fullimage.img
