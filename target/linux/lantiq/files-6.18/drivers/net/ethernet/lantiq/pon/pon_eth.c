@@ -414,11 +414,13 @@ static int pon_gem_newlink(struct net_device *ndev,
 	if (gem->traffic_type == 1) {
 		sdata.flag_ops |= DP_SUBIF_SWDEV;
 		sdata.swdev_en_flag = 0;
-	} else if (gem->mc) {
-		/* Downstream multicast GEM is hardware-bridged directly in
-		 * GSWIP (CTP ingress ExtVLAN -> BP -> LAN BP egress ExtVLAN).
-		 * Exclude CPU port from its bridge port map so high-rate
-		 * multicast streams never punt to CPU 0.
+	} else if (gem->mc || (gem->dir == 2 && !gem->tcont)) {
+		/* Downstream-only multicast GEM (omcid creates it with dir=2,
+		 * tcont=NULL before ME 281 marks is_mc=1) is hardware-bridged
+		 * directly in GSWIP (CTP ingress ExtVLAN -> BP -> LAN BP
+		 * egress ExtVLAN). Exclude CPU port 0 from its bridge port map
+		 * so high-rate multicast streams never punt to CPU 0 or get
+		 * duplicated by the Linux software bridge.
 		 */
 		sdata.flag_ops |= DP_SUBIF_BP_CPU_DISABLE;
 	}
