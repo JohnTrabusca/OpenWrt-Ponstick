@@ -565,9 +565,11 @@ function status_rx_text(rx) {
 // "--" exactly when bias and modulation are both 0. Otherwise the digits come from ngd's rounded nW, otop's from a float32:
 // equal but at a rounding boundary of the last printed digit (W890 §1.1)
 function status_tx_text(on, tx, bias, mod) {
-	if (type(bias) != 'int' || type(mod) != 'int')
+	if (on === 0)
+		return '--mW --dBm';
+	if (type(bias) != 'int')
 		return null;
-	if (bias == 0 && mod == 0)
+	if (bias == 0 && (type(mod) != 'int' || mod == 0))
 		return '--mW --dBm';
 	if (on !== 1 || type(tx) != 'int' || tx <= 0)
 		return null;
