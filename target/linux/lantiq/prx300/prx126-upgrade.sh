@@ -728,6 +728,9 @@ BC_SIZE=$(sh_quote "$BC_SIZE")
 BC_SRC_VOL=$(sh_quote "$BC_SRC_VOL")
 BC_TGT_VOL=$(sh_quote "$BC_TGT_VOL")
 RESET_BOOTCMD=$(sh_quote "$RESET_BOOTCMD")
+NEW_BOOTCMD=$(sh_quote "$NEW_BOOTCMD")
+FIX_FLASHARGS=$(sh_quote "$FIX_FLASHARGS")
+NEW_FLASHARGS=$(sh_quote "$NEW_FLASHARGS")
 HAS_BACKUP=$(sh_quote "$HAS_BACKUP")
 EOF
 
@@ -988,10 +991,16 @@ fi
 
 log "Updating U-Boot environment for bank ${TARGET_BANK}..."
 if [ "$RESET_BOOTCMD" -eq 1 ]; then
-	log "Resetting 8311 bootcmd to 'run flash_flash'..."
-	fw_setenv bootcmd "run flash_flash" || abort_flash "fw_setenv bootcmd (1) failed"
-	fw_setenv bootcmd "run flash_flash" || abort_flash "fw_setenv bootcmd (2) failed"
-	[ "$(read_fwenv bootcmd || echo "")" = "run flash_flash" ] || abort_flash "bootcmd verification failed"
+	log "Sanitizing U-Boot bootcmd -> '${NEW_BOOTCMD}'..."
+	fw_setenv bootcmd "$NEW_BOOTCMD" || abort_flash "fw_setenv bootcmd (1) failed"
+	fw_setenv bootcmd "$NEW_BOOTCMD" || abort_flash "fw_setenv bootcmd (2) failed"
+	[ "$(read_fwenv bootcmd || echo "")" = "$NEW_BOOTCMD" ] || abort_flash "bootcmd verification failed"
+fi
+if [ "$FIX_FLASHARGS" -eq 1 ]; then
+	log "Updating U-Boot flashargs -> '${NEW_FLASHARGS}'..."
+	fw_setenv flashargs "$NEW_FLASHARGS" || abort_flash "fw_setenv flashargs (1) failed"
+	fw_setenv flashargs "$NEW_FLASHARGS" || abort_flash "fw_setenv flashargs (2) failed"
+	[ "$(read_fwenv flashargs || echo "")" = "$NEW_FLASHARGS" ] || abort_flash "flashargs verification failed"
 fi
 fw_setenv img_activate 2>/dev/null || true
 fw_setenv "img_valid${TARGET_BANK}" true 2>/dev/null || true
@@ -1162,7 +1171,9 @@ for cmd in tar awk grep sed wc fw_printenv fw_setenv ubiupdatevol ubimkvol ubirs
 	command -v "$cmd" >/dev/null 2>&1 || die "Required tool '$cmd' not found"
 done
 [ -r /etc/fw_env.config ] || die "/etc/fw_env.config not found or unreadable"
-fw_printenv >/dev/null 2>&1 || die "fw_printenv failed; cannot read U-Boot environment safely"
+FW_ENV_DUMP=$(fw_printenv 2>&1) || die "fw_printenv failed; cannot read U-Boot environment safely"
+printf '%s\n' "$FW_ENV_DUMP" | grep -qi "Bad CRC" \
+	&& die "U-Boot environment has Bad CRC (using default env); refusing to modify env to avoid bricking"
 
 if command -v sha256sum >/dev/null 2>&1; then
 	HASH_CMD="sha256sum"
@@ -1321,11 +1332,48 @@ if { [ -z "$CUR_BCSIZE" ] || [ "$CUR_BC_DATA" -eq 0 ] 2>/dev/null; } && [ "$SRC_
 	fi
 fi
 
-# Check 8311 destructive bootcmd
-CUR_BOOTCMD=$(read_fwenv bootcmd)
+# Validate critical U-Boot environment macros and sanitize destructive settings
+CUR_BOOTCMD=$(read_fwenv bootcmd || echo "")
+CUR_FLASH_FLASH=$(read_fwenv flash_flash || echo "")
+CUR_SELECT_IMAGE=$(read_fwenv select_image || echo "")
+CUR_SWITCHBANK=$(read_fwenv "switchbank${TARGET_BANK}" || echo "")
+CUR_UBI_INIT=$(read_fwenv ubi_init || echo "")
+CUR_FLASHARGS=$(read_fwenv flashargs || echo "")
+CUR_MTDPARTS=$(read_fwenv mtdparts || echo "")
+CUR_MACHTYPE=$(read_fwenv machtype || echo "")
+CUR_IMG_ACTIVATE=$(read_fwenv img_activate || echo "")
+
+[ -n "$CUR_FLASH_FLASH" ] || die "U-Boot env missing 'flash_flash'; refusing to flash"
+[ -n "$CUR_SELECT_IMAGE" ] || die "U-Boot env missing 'select_image'; refusing to flash"
+[ -n "$CUR_SWITCHBANK" ] || die "U-Boot env missing 'switchbank${TARGET_BANK}'; refusing to flash"
+[ -n "$CUR_UBI_INIT" ] || die "U-Boot env missing 'ubi_init'; refusing to flash"
+[ -n "$CUR_FLASHARGS" ] || die "U-Boot env missing 'flashargs'; refusing to flash"
+case "$CUR_MTDPARTS" in
+	*system_sw*) ;;
+	*) warn "U-Boot env 'mtdparts' does not mention 'system_sw' ('${CUR_MTDPARTS:-unset}')" ;;
+esac
+
 RESET_BOOTCMD=0
+NEW_BOOTCMD="$CUR_BOOTCMD"
 case "$CUR_BOOTCMD" in
-	*"ubi remove rootfs_data"*) RESET_BOOTCMD=1 ;;
+	""|*"ubi remove rootfs_data"*)
+		RESET_BOOTCMD=1
+		NEW_BOOTCMD=$(printf '%s' "$CUR_BOOTCMD" | sed -E 's/(run[[:space:]]+ubi_init[[:space:]]*;[[:space:]]*)?ubi[[:space:]]+remove[[:space:]]+rootfs_data[[:space:]]*;?[[:space:]]*//g' | sed -E 's/^[[:space:];]+|[[:space:];]+$//g')
+		[ -n "$NEW_BOOTCMD" ] || NEW_BOOTCMD="run flash_flash"
+		;;
+esac
+
+FIX_FLASHARGS=0
+NEW_FLASHARGS="$CUR_FLASHARGS"
+case "$CUR_FLASHARGS" in
+	*"rootfstype=ubifs"*)
+		FIX_FLASHARGS=1
+		NEW_FLASHARGS=$(printf '%s' "$CUR_FLASHARGS" | sed 's/rootfstype=ubifs/rootfstype=squashfs/g')
+		;;
+	*"rootfstype=squashfs"*) ;;
+	*)
+		warn "U-Boot 'flashargs' does not explicitly set rootfstype=squashfs ('${CUR_FLASHARGS}')"
+		;;
 esac
 
 # Migration config
@@ -1350,10 +1398,16 @@ echo "                      ${HASH_CMD}=${KERNEL_HASH}"
 echo "RootFS              : ${ROOTFS_SIZE} B -> vol ${RVOL} (cur=${CUR_RSIZE:-none}, target=${ALLOC_RSIZE}, resize=${NEED_R_RESIZE})"
 echo "                      ${HASH_CMD}=${ROOTFS_HASH}"
 echo "Bootcore            : clone=${NEED_BC_CLONE} (${BC_SRC_VOL} -> ${BC_TGT_VOL}, cur=${CUR_BCSIZE:-none}, data=${CUR_BC_DATA} B)"
+echo "U-Boot Env Check    : CRC=OK, machtype=${CUR_MACHTYPE:-unset}, img_activate=${CUR_IMG_ACTIVATE:-empty}, macros=OK"
 if [ "$RESET_BOOTCMD" -eq 1 ]; then
-	echo "U-Boot bootcmd      : WILL RESET '${CUR_BOOTCMD}' -> 'run flash_flash'"
+	echo "U-Boot bootcmd      : WILL SANITIZE '${CUR_BOOTCMD}' -> '${NEW_BOOTCMD}'"
 else
 	echo "U-Boot bootcmd      : keep '${CUR_BOOTCMD}'"
+fi
+if [ "$FIX_FLASHARGS" -eq 1 ]; then
+	echo "U-Boot flashargs    : WILL FIX '${CUR_FLASHARGS}' -> '${NEW_FLASHARGS}'"
+else
+	echo "U-Boot flashargs    : keep '${CUR_FLASHARGS}'"
 fi
 if [ "$OPT_KEEP_IP" -eq 1 ] && [ -n "$MIG_IP" ]; then
 	echo "Management IP       : preserve ${MIG_IP}/${MIG_PREFIX} (mask ${MIG_MASK}, gw=${MIG_GW:-none})"
