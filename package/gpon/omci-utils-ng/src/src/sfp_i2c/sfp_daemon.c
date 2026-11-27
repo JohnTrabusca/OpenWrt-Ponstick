@@ -1124,9 +1124,12 @@ static void on_signal(int sig)
 
 #define PRX_PHYS_A0_PATH "/sys/bus/i2c/devices/0-0050/eeprom"
 #define PRX_PHYS_A2_PATH "/sys/bus/i2c/devices/0-0051/eeprom"
+#define PRX_PHYS_A0_ALT  "/sys/bus/i2c/devices/0-004e/eeprom"
+#define PRX_PHYS_A2_ALT  "/sys/bus/i2c/devices/0-004f/eeprom"
 
 static u8 prx_a0_factory[256];
 static bool prx_a0_factory_ok;
+static bool prx_phys_a0_seeded;
 static bool prx_hide_rx_los = true;
 
 static int prx_read_sys(const char *path, u8 *buf, u32 len, u32 off)
@@ -1205,6 +1208,20 @@ static void prx_apply_config(const char *why)
 	explicit_bzero(want, sizeof want);
 }
 
+static int prx_read_phys_a0(u8 *buf, u32 len, u32 off)
+{
+	if (prx_read_sys(PRX_PHYS_A0_PATH, buf, len, off) == 0)
+		return 0;
+	return prx_read_sys(PRX_PHYS_A0_ALT, buf, len, off);
+}
+
+static int prx_read_phys_a2(u8 *buf, u32 len, u32 off)
+{
+	if (prx_read_sys(PRX_PHYS_A2_PATH, buf, len, off) == 0)
+		return 0;
+	return prx_read_sys(PRX_PHYS_A2_ALT, buf, len, off);
+}
+
 static void prx_ddm_pass(void)
 {
 	u32 pst = 0;
@@ -1213,7 +1230,25 @@ static void prx_ddm_pass(void)
 	if (prx300_ploam_state_get(&pst, NULL, NULL) == 0)
 		D.ploam = pst;
 
-	if (prx_read_sys(PRX_PHYS_A2_PATH, b, sizeof b, 96u) == 0) {
+	int rc = prx_read_phys_a2(b, sizeof b, 96u);
+	if (rc != 0) {
+		prx300_at24_ensure_bound();
+		rc = prx_read_phys_a2(b, sizeof b, 96u);
+	}
+	if (rc == 0) {
+		if (!prx_phys_a0_seeded && prx_read_phys_a0(prx_a0_factory, sizeof prx_a0_factory, 0u) == 0) {
+			u8 phys_a2[96], cur_a2[40];
+			prx_a0_factory_ok = true;
+			prx_phys_a0_seeded = true;
+			memcpy(D.a0orig, prx_a0_factory, sizeof D.a0orig);
+			D.a0orig_valid = true;
+			if (prx_read_phys_a2(phys_a2, sizeof phys_a2, 0u) == 0) {
+				if (dev_get(1, cur_a2, sizeof cur_a2, 0u) < 0 || sfp_thresholds_zero(cur_a2))
+					(void)dev_set(1, phys_a2, sizeof phys_a2, 0u);
+			}
+			sfp_read_thresholds(D.thr);
+			prx_apply_config("at24_late_bind");
+		}
 		u16 al = (u16)(b[16] << 8 | b[17]);
 		u16 wa = (u16)(b[20] << 8 | b[21]);
 		u8 st110 = (u8)(b[14] & 0x87u);
@@ -1268,7 +1303,9 @@ static int prx300_sfp_daemon(int ctl)
 	mkdir("/var/run", 0755);
 	mkdir(OMNG_STATUS_DIR, 0755);
 
-	prx_a0_factory_ok = (prx_read_sys(PRX_PHYS_A0_PATH, prx_a0_factory, sizeof prx_a0_factory, 0u) == 0);
+	prx300_at24_ensure_bound();
+	prx_phys_a0_seeded = (prx_read_phys_a0(prx_a0_factory, sizeof prx_a0_factory, 0u) == 0);
+	prx_a0_factory_ok = prx_phys_a0_seeded;
 	if (!prx_a0_factory_ok && dev_get(0, prx_a0_factory, sizeof prx_a0_factory, 0u) >= 0)
 		prx_a0_factory_ok = true;
 	if (prx_a0_factory_ok) {
@@ -1276,7 +1313,7 @@ static int prx300_sfp_daemon(int ctl)
 		D.a0orig_valid = true;
 	}
 
-	if (prx_read_sys(PRX_PHYS_A2_PATH, phys_a2, sizeof phys_a2, 0u) == 0) {
+	if (prx_read_phys_a2(phys_a2, sizeof phys_a2, 0u) == 0) {
 		if (dev_get(1, cur_a2, sizeof cur_a2, 0u) < 0 || sfp_thresholds_zero(cur_a2))
 			(void)dev_set(1, phys_a2, sizeof phys_a2, 0u);
 	}

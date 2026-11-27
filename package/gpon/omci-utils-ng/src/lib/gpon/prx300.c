@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <syslog.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -332,6 +333,35 @@ int prx300_fw_version_get(char *out, u32 cap)
 	return 0;
 }
 
+void prx300_at24_ensure_bound(void)
+{
+	static const char *const devs[] = { "0-0050", "0-0051", "0-004e", "0-004f" };
+	static time_t last_try = 0;
+
+	if (access("/sys/bus/i2c/devices/0-0051/eeprom", F_OK) == 0 ||
+	    access("/sys/bus/i2c/devices/0-004f/eeprom", F_OK) == 0)
+		return;
+
+	struct timespec ts;
+	time_t now = (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) ? ts.tv_sec : 0;
+	if (last_try != 0 && now != 0 && (now - last_try) < 3)
+		return;
+	last_try = now ? now : 1;
+
+	for (size_t i = 0; i < sizeof(devs) / sizeof(devs[0]); i++) {
+		char ep[64];
+		snprintf(ep, sizeof ep, "/sys/bus/i2c/devices/%s/eeprom", devs[i]);
+		if (access(ep, F_OK) == 0)
+			continue;
+		int fd = open("/sys/bus/i2c/drivers/at24/bind", O_WRONLY | O_CLOEXEC);
+		if (fd < 0)
+			return;
+		ssize_t wn = write(fd, devs[i], strlen(devs[i]));
+		(void)wn;
+		close(fd);
+	}
+}
+
 int prx300_ddm_read(struct prx300_ddm *ddm)
 {
 	u8 a2[16];
@@ -341,6 +371,8 @@ int prx300_ddm_read(struct prx300_ddm *ddm)
 	if (!ddm)
 		return -EINVAL;
 	memset(ddm, 0, sizeof *ddm);
+
+	prx300_at24_ensure_bound();
 
 	/* Prefer live physical PMD EEPROM (0-0051 on Potrontec/WAS-110, 0-004f on EVA_PON)
 	 * over cached /dev/sfp_eeprom1; test pread() since at24 creates sysfs even on NACK. */
@@ -2870,6 +2902,8 @@ static void prx300_detect_optic_modes(u8 *tx_en_mode, u8 *tx_pup_mode, u8 *gpio2
 	const char *name = "potron";
 	u8 en = 3u, pup = 0u, g24 = 1u;
 	bool matched = false;
+
+	prx300_at24_ensure_bound();
 
 	{
 		static const char *const a2_paths[] = {

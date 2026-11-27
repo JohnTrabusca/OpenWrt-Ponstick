@@ -57,6 +57,9 @@ int prx300_ploam_state_get(u32 *curr, u32 *prev, u32 *elapsed_ms);
 /* Query PON firmware version string via PONFW_FW_VERSION_CMD_ID. */
 int prx300_fw_version_get(char *out, u32 cap);
 
+/* Rebind at24 PMD EEPROM drivers (0-0050/51, 0-004e/4f) if boot-time probe missed them. */
+void prx300_at24_ensure_bound(void);
+
 /* Read SFF-8472 DDM telemetry from physical PMD EEPROM (0-0051 / /dev/sfp_eeprom1). */
 int prx300_ddm_read(struct prx300_ddm *ddm);
 
