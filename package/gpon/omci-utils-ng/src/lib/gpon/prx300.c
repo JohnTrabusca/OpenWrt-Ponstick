@@ -55,6 +55,7 @@ bool prx300_is_active(void)
 			g_prx300_active = 0;
 		else if (access("/dev/sfp_eeprom0", F_OK) == 0 ||
 			 access("/sys/bus/i2c/devices/0-0050/eeprom", F_OK) == 0 ||
+			 access("/sys/bus/i2c/devices/0-004e/eeprom", F_OK) == 0 ||
 			 access("/sys/class/net/pon0", F_OK) == 0)
 			g_prx300_active = 1;
 		else
@@ -341,17 +342,30 @@ int prx300_ddm_read(struct prx300_ddm *ddm)
 		return -EINVAL;
 	memset(ddm, 0, sizeof *ddm);
 
-	/* Prefer live physical PMD EEPROM (0-0051) over cached /dev/sfp_eeprom1 */
-	fd = open("/sys/bus/i2c/devices/0-0051/eeprom", O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		fd = open("/dev/sfp_eeprom1", O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return -errno;
-
-	n = pread(fd, a2, sizeof a2, 96);
-	close(fd);
+	/* Prefer live physical PMD EEPROM (0-0051 on Potrontec/WAS-110, 0-004f on EVA_PON)
+	 * over cached /dev/sfp_eeprom1; test pread() since at24 creates sysfs even on NACK. */
+	static const char *const paths[] = {
+		"/sys/bus/i2c/devices/0-0051/eeprom",
+		"/sys/bus/i2c/devices/0-004f/eeprom",
+		"/dev/sfp_eeprom1",
+	};
+	n = -1;
+	int last_err = ENOENT;
+	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		fd = open(paths[i], O_RDONLY | O_CLOEXEC);
+		if (fd < 0) {
+			last_err = errno;
+			continue;
+		}
+		n = pread(fd, a2, sizeof a2, 96);
+		if (n < 0)
+			last_err = errno;
+		close(fd);
+		if (n >= 15)
+			break;
+	}
 	if (n < 15)
-		return n < 0 ? -errno : -EIO;
+		return n < 0 ? -last_err : -EIO;
 
 	ddm->raw_temp = get_be16(a2 + 0);
 	ddm->raw_vcc = get_be16(a2 + 2);
@@ -2858,27 +2872,36 @@ static void prx300_detect_optic_modes(u8 *tx_en_mode, u8 *tx_pup_mode, u8 *gpio2
 	bool matched = false;
 
 	{
-		int fd = open("/sys/bus/i2c/devices/0-0051/eeprom", O_RDONLY);
-		if (fd >= 0) {
-			u8 hdr[56];
-			ssize_t r = read(fd, hdr, sizeof hdr);
+		static const char *const a2_paths[] = {
+			"/sys/bus/i2c/devices/0-0051/eeprom",
+			"/sys/bus/i2c/devices/0-004f/eeprom",
+		};
+		u8 hdr[56];
+		ssize_t r = -1;
+		for (size_t i = 0; i < sizeof(a2_paths) / sizeof(a2_paths[0]); i++) {
+			int fd = open(a2_paths[i], O_RDONLY | O_CLOEXEC);
+			if (fd < 0)
+				continue;
+			r = read(fd, hdr, sizeof hdr);
 			close(fd);
-			if (r == (ssize_t)sizeof hdr) {
-				char hash[65];
-				prx300_sha256_56(hdr, hash);
-				if (strcmp(hash, "cbd13cd3cea10e799c3ae93733f0ab5d7f1f3f48598111164e46634b2aaccb40") == 0) {
-					name = "potron";
-					en = 3u; pup = 0u; g24 = 1u;
-					matched = true;
-				} else if (strcmp(hash, "e5804f95828218c3ed61ce649bfdc9ed7eb41364a81ad900a08050e3fc77b21d") == 0) {
-					name = "fullvision";
-					en = 3u; pup = 0u; g24 = 1u;
-					matched = true;
-				} else if (strcmp(hash, "d28ab047c3574a085ee78f087ad8ab96ae3a75f4bc3ee8c286fae6fa374b0055") == 0) {
-					name = "bfw";
-					en = 0u; pup = 1u; g24 = 0u;
-					matched = true;
-				}
+			if (r == (ssize_t)sizeof hdr)
+				break;
+		}
+		if (r == (ssize_t)sizeof hdr) {
+			char hash[65];
+			prx300_sha256_56(hdr, hash);
+			if (strcmp(hash, "cbd13cd3cea10e799c3ae93733f0ab5d7f1f3f48598111164e46634b2aaccb40") == 0) {
+				name = "potron";
+				en = 3u; pup = 0u; g24 = 1u;
+				matched = true;
+			} else if (strcmp(hash, "e5804f95828218c3ed61ce649bfdc9ed7eb41364a81ad900a08050e3fc77b21d") == 0) {
+				name = "fullvision";
+				en = 3u; pup = 0u; g24 = 1u;
+				matched = true;
+			} else if (strcmp(hash, "d28ab047c3574a085ee78f087ad8ab96ae3a75f4bc3ee8c286fae6fa374b0055") == 0) {
+				name = "bfw";
+				en = 0u; pup = 1u; g24 = 0u;
+				matched = true;
 			}
 		}
 	}

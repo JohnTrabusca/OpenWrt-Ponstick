@@ -659,7 +659,8 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		/* Optical WAN transceiver EEPROM (A0h / A2h) */
+		/* Optical WAN transceiver EEPROM (A0h / A2h): 0x50/0x51 on Potrontec/WAS-110,
+		 * 0x4e/0x4f on PRX126_SFP_EVA_PON boards. */
 		sfp_eeprom_a0: eeprom@50 {
 			compatible = "atmel,24c02";
 			reg = <0x50>;
@@ -668,6 +669,18 @@
 		sfp_eeprom_a2: eeprom@51 {
 			compatible = "atmel,24c02";
 			reg = <0x51>;
+		};
+
+		sfp_eeprom_eva_a0: eeprom@4e {
+			compatible = "atmel,24c02";
+			reg = <0x4e>;
+			pagesize = <16>;
+		};
+
+		sfp_eeprom_eva_a2: eeprom@4f {
+			compatible = "atmel,24c02";
+			reg = <0x4f>;
+			pagesize = <16>;
 		};
 	};
 

@@ -842,7 +842,8 @@ static int prx_detect(void)
 	return access("/sys/kernel/debug/pon_mbox/status", F_OK) == 0 ||
 	       access("/sys/class/net/pon0", F_OK) == 0 ||
 	       access("/dev/sfp_eeprom0", F_OK) == 0 ||
-	       access("/sys/bus/i2c/devices/0-0050/eeprom", F_OK) == 0;
+	       access("/sys/bus/i2c/devices/0-0050/eeprom", F_OK) == 0 ||
+	       access("/sys/bus/i2c/devices/0-004e/eeprom", F_OK) == 0;
 }
 
 static uint8_t *prx_nla_append(uint8_t *p, uint16_t type, const void *val, uint16_t len)
@@ -1012,14 +1013,29 @@ static int prx_ploam_get(uint32_t *curr, uint32_t *prev, unsigned long *elapsed_
 
 static int prx_ddm_read(struct prx_ddm *d)
 {
+	static const char *const paths[] = {
+		"/sys/bus/i2c/devices/0-0051/eeprom",
+		"/sys/bus/i2c/devices/0-004f/eeprom",
+		"/dev/sfp_eeprom1",
+	};
 	uint8_t a2[16];
+	ssize_t n = -1;
+	int last_err = ENOENT;
 	memset(d, 0, sizeof *d);
-	int fd = open("/sys/bus/i2c/devices/0-0051/eeprom", O_RDONLY | O_CLOEXEC);
-	if (fd < 0) fd = open("/dev/sfp_eeprom1", O_RDONLY | O_CLOEXEC);
-	if (fd < 0) return -errno;
-	ssize_t n = pread(fd, a2, sizeof a2, 96);
-	close(fd);
-	if (n < 15) return n < 0 ? -errno : -EIO;
+	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		int fd = open(paths[i], O_RDONLY | O_CLOEXEC);
+		if (fd < 0) {
+			last_err = errno;
+			continue;
+		}
+		n = pread(fd, a2, sizeof a2, 96);
+		if (n < 0)
+			last_err = errno;
+		close(fd);
+		if (n >= 15)
+			break;
+	}
+	if (n < 15) return n < 0 ? -last_err : -EIO;
 	d->raw_temp = (uint16_t)(((uint16_t)a2[0] << 8) | a2[1]);
 	d->raw_vcc = (uint16_t)(((uint16_t)a2[2] << 8) | a2[3]);
 	d->raw_bias = (uint16_t)(((uint16_t)a2[4] << 8) | a2[5]);
@@ -1031,7 +1047,7 @@ static int prx_ddm_read(struct prx_ddm *d)
 	d->bias_ua = (uint32_t)d->raw_bias * 2u;
 	d->tx_nw = (uint32_t)d->raw_tx * 100u;
 	d->rx_nw = (uint32_t)d->raw_rx * 100u;
-	d->tx_en = !(d->status_ctrl & 0x80u) && d->raw_tx > 0u;
+	d->tx_en = !(d->status_ctrl & 0x80u) && d->raw_tx >= 10u;
 	d->rx_los = (d->status_ctrl & 0x02u) != 0u || d->raw_rx == 0u;
 	d->p1490 = (uint32_t)(((uint64_t)d->rx_nw * 131072ull + 500000ull) / 1000000ull);
 	return 0;
