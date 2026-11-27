@@ -1,0 +1,42 @@
+#!/bin/sh
+# Sanitize U-Boot bootcmd on PRX126 sticks previously running 8311 firmware
+# (which may contain "ubi remove rootfs_data" and wipe /overlay on every boot),
+# and ensure a rootfs_data UBI volume exists for persistent UCI configuration.
+
+if command -v fw_printenv >/dev/null 2>&1 && command -v fw_setenv >/dev/null 2>&1; then
+	bootcmd=$(fw_printenv -n bootcmd 2>/dev/null)
+	case "$bootcmd" in
+		*"ubi remove rootfs_data"*)
+			new_bootcmd=$(printf '%s' "$bootcmd" | sed -E 's/(run[[:space:]]+ubi_init[[:space:]]*;[[:space:]]*)?ubi[[:space:]]+remove[[:space:]]+rootfs_data[[:space:]]*;?[[:space:]]*//g' | sed -E 's/^[[:space:];]+|[[:space:];]+$//g')
+			[ -n "$new_bootcmd" ] || new_bootcmd="run flash_flash"
+			logger -t prx300-env "Sanitizing U-Boot bootcmd: '$bootcmd' -> '$new_bootcmd'"
+			fw_setenv bootcmd "$new_bootcmd" 2>/dev/null || true
+			;;
+	esac
+fi
+
+if [ -c /dev/ubi0 ] && command -v ubimkvol >/dev/null 2>&1; then
+	has_data=0
+	for d in /sys/class/ubi/ubi0_*; do
+		if [ -f "$d/name" ] && [ "$(cat "$d/name" 2>/dev/null)" = "rootfs_data" ]; then
+			has_data=1
+			break
+		fi
+	done
+	if [ "$has_data" -eq 0 ]; then
+		avail=$(cat /sys/class/ubi/ubi0/avail_eraseblocks 2>/dev/null || echo 0)
+		eb=$(cat /sys/class/ubi/ubi0/eraseblock_size 2>/dev/null || echo 0)
+		free_bytes=$((avail * eb))
+		if [ "$free_bytes" -ge 4194304 ]; then
+			if [ "$free_bytes" -gt 33554432 ]; then
+				ubimkvol /dev/ubi0 -N rootfs_data -s 32MiB >/dev/null 2>&1 && \
+					logger -t prx300-env "Created missing rootfs_data UBI volume (32MiB)"
+			else
+				ubimkvol /dev/ubi0 -N rootfs_data -m >/dev/null 2>&1 && \
+					logger -t prx300-env "Created missing rootfs_data UBI volume (max avail)"
+			fi
+		fi
+	fi
+fi
+
+exit 0

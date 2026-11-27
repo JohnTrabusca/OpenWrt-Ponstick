@@ -282,6 +282,18 @@ prx126_do_upgrade() {
 	fi
 
 	if command -v fw_setenv >/dev/null 2>&1; then
+		if command -v fw_printenv >/dev/null 2>&1; then
+			local cur_bootcmd new_bootcmd
+			cur_bootcmd=$(fw_printenv -n bootcmd 2>/dev/null)
+			case "$cur_bootcmd" in
+				*"ubi remove rootfs_data"*)
+					new_bootcmd=$(printf '%s' "$cur_bootcmd" | sed -E 's/(run[[:space:]]+ubi_init[[:space:]]*;[[:space:]]*)?ubi[[:space:]]+remove[[:space:]]+rootfs_data[[:space:]]*;?[[:space:]]*//g' | sed -E 's/^[[:space:];]+|[[:space:];]+$//g')
+					[ -n "$new_bootcmd" ] || new_bootcmd="run flash_flash"
+					echo "Sanitizing U-Boot bootcmd -> ${new_bootcmd}"
+					fw_setenv bootcmd "$new_bootcmd" 2>/dev/null || true
+					;;
+			esac
+		fi
 		echo "Switching U-Boot bank to ${target_bank}..."
 		fw_setenv img_activate 2>/dev/null || true
 		fw_setenv "img_valid${target_bank}" true 2>/dev/null || true
