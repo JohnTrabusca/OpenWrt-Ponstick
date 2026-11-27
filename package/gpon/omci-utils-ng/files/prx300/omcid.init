@@ -302,6 +302,35 @@ reconcile_mgmt_iface() {
 	return 0
 }
 
+reconcile_pon0_mac() {
+	[ -d /sys/class/net/pon0 ] || return 0
+	local mac cur
+	mac=$(uci -q get gpon.onu.pon_mac)
+	if [ -z "$mac" ]; then
+		# Respect explicit /etc/config/network device pon0 macaddr if configured
+		local sec
+		for sec in $(uci -q show network | sed -n "s/^network\.\([^.=]*\)\.name='pon0'$/\1/p"); do
+			mac=$(uci -q get "network.$sec.macaddr")
+			[ -n "$mac" ] && break
+		done
+	fi
+	if [ -z "$mac" ]; then
+		mac=$(sed -n 's/.*ethaddr=\([0-9a-fA-F:]*\).*/\1/p' /proc/cmdline)
+		[ -z "$mac" ] && mac=$(fw_printenv -n ethaddr 2>/dev/null)
+	fi
+	mac=$(printf '%s' "$mac" | tr 'A-F' 'a-f')
+	case "$mac" in
+	[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;;
+	*) return 0 ;;
+	esac
+	cur=$(cat /sys/class/net/pon0/address 2>/dev/null | tr 'A-F' 'a-f')
+	if [ "$cur" != "$mac" ]; then
+		ip link set dev pon0 address "$mac" >/dev/null 2>&1 || \
+			ifconfig pon0 hw ether "$mac" >/dev/null 2>&1
+	fi
+	return 0
+}
+
 start_service() {
 	if [ ! -f /var/run/omci-ng/omcid.json ]; then
 		local delay
@@ -316,6 +345,7 @@ start_service() {
 			;;
 		esac
 	fi
+	reconcile_pon0_mac
 	reconcile_mgmt_iface
 	reconcile_lct_vlan
 	/usr/sbin/omci_ngd --prepare >/dev/null 2>&1 || mkdir -p /var/run/omci-ng
@@ -334,6 +364,7 @@ service_triggers() {
 
 reload_service() {
 	local cur_mode want_mode
+	reconcile_pon0_mac
 	reconcile_mgmt_iface
 	reconcile_lct_vlan
 	/usr/sbin/config_onu prx_console apply

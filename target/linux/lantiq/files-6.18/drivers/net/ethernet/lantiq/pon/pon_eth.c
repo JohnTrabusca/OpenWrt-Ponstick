@@ -137,9 +137,10 @@ static netdev_tx_t pon_eth_start_xmit(struct sk_buff *skb,
 }
 
 static const struct net_device_ops pon_eth_master_ops = {
-	.ndo_open	= pon_eth_open,
-	.ndo_stop	= pon_eth_stop,
-	.ndo_start_xmit	= pon_eth_start_xmit,
+	.ndo_open		= pon_eth_open,
+	.ndo_stop		= pon_eth_stop,
+	.ndo_start_xmit		= pon_eth_start_xmit,
+	.ndo_set_mac_address	= eth_mac_addr,
 };
 
 /* ---- GEM netdevice (RTNL link type "gem") ---- */
@@ -690,6 +691,7 @@ static int pon_eth_probe(struct platform_device *pdev)
 
 	SET_NETDEV_DEV(ndev, dev);
 	ndev->netdev_ops = &pon_eth_master_ops;
+	ndev->priv_flags |= IFF_LIVE_ADDR_CHANGE;
 	eth_hw_addr_random(ndev);
 
 	priv = netdev_priv(ndev);

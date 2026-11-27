@@ -129,6 +129,7 @@ static const struct gpon_key GPON_KEYS[] = {
 	/* TASKS #604 (W779): config_onu reconciles network.mgmt on every apply + at boot; netifd applies it */
 	{ "gpon.onu.mgmt_vlan", "change", "live", "config_onu", GK_CO, GK_DECL | GK_LUCI },
 	{ "gpon.onu.mgmt_mac", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
+	{ "gpon.onu.pon_mac", "change", "live", "netifd", "owrt:package/gpon/omci-utils-ng/files/prx300/omcid.init", GK_DECL | GK_LUCI },
 	{ "gpon.onu.lct_vlan", "change", "live", "netifd", "owrt:package/gpon/omci-utils-ng/files/prx300/omcid.init", GK_DECL | GK_LUCI },
 	{ "gpon.onu.lct_vlan_mode", "change", "live", "netifd", "owrt:package/gpon/omci-utils-ng/files/prx300/omcid.init", GK_DECL | GK_LUCI },
 	{ "gpon.onu.lct_vlan_proto", "change", "live", "netifd", "owrt:package/gpon/omci-utils-ng/files/prx300/omcid.init", GK_DECL | GK_LUCI },
@@ -437,6 +438,8 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	  "The management VLAN the module terminates itself (1-4094, an interface with a DHCP client); empty = none", NULL },
 	{ "gpon.onu.mgmt_mac", GKF_MAC, 0u, 0u, NULL,
 	  "MAC address for the module's management interface (pon_mgmt / TR-069, six hex pairs); empty = follows a cloned LCT MAC or derived from the module's base MAC", NULL },
+	{ "gpon.onu.pon_mac", GKF_MAC, 0u, 0u, NULL,
+	  "MAC address for the PRX300 PON interface pon0 (six hex pairs, for MAC-authenticated OLTs); empty = uses the module's U-Boot ethaddr", NULL },
 	{ "gpon.onu.lct_vlan", GKF_MGMT, 0u, 0u, NULL,
 	  "Local management (LCT) VLAN ID on the router-side SFP+ port (1-4094); empty = untagged only", NULL },
 	{ "gpon.onu.lct_vlan_mode", GKF_ENUM, 0u, 0u, "extra|replace",

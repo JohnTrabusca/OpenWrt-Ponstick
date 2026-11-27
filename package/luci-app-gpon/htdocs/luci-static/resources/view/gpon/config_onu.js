@@ -120,6 +120,7 @@ function T(o, text) { return gpon.tip(o, text); }
  * shows them; the others are hidden in Simple mode. */
 const ONU_MODE = {
 	"pon_mode": { "simple": "basic", "def": [ null, "xgspon" ] },
+	"pon_mac": { "simple": "basic" },
 	"nSerial": { "simple": "basic" },
 	"omci_loid": { "simple": "basic" },
 	"omci_lpwd": { "simple": "basic" },
@@ -462,6 +463,12 @@ return view.extend({
 			o.default = 'xgspon';
 			o.rmempty = false;
 			T(o, _('Selects the optical PON standard and firmware loaded into the PRX300 PON IP (XGS-PON, XG-PON or GPON).\nSave & Apply reloads omcid and resets the PON IP into the selected mode.'));
+
+			o = s.taboption('basic', form.Value, 'pon_mac', _('PON Interface MAC (pon0)'),
+				_('Custom MAC address for the PON interface pon0 (xx:xx:xx:xx:xx:xx), used by MAC-authenticated OLTs. Leave empty to use U-Boot ethaddr.'));
+			o.placeholder = 'aa:bb:cc:dd:ee:ff';
+			o.validate = gpon.vKey('gpon.onu.pon_mac');
+			T(o, _('Sets the MAC address of the PRX300 PON master interface (pon0) for OLTs that authenticate by MAC address.\nApplied immediately on Save & Apply without rebooting.'));
 		}
 
 		o = s.taboption('basic', form.Value, 'nSerial', _('GPON SN'), _('The serial number this ONU presents to the OLT.'));

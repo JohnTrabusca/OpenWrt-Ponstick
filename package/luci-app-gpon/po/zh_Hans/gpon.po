@@ -18829,6 +18829,15 @@ msgstr "PRX300 PON IP 当前运行的光纤制式。"
 msgid "Management Interface MAC"
 msgstr "管理接口 MAC 地址"
 
+msgid "PON Interface MAC (pon0)"
+msgstr "PON 接口 MAC 地址 (pon0)"
+
+msgid "Custom MAC address for the PON interface pon0 (xx:xx:xx:xx:xx:xx), used by MAC-authenticated OLTs. Leave empty to use U-Boot ethaddr."
+msgstr "自定义 PON 口 (pon0) 的 MAC 地址（格式 xx:xx:xx:xx:xx:xx），用于 MAC 认证的 OLT。留空则默认使用 U-Boot 的 ethaddr。"
+
+msgid "Sets the MAC address of the PRX300 PON master interface (pon0) for OLTs that authenticate by MAC address.\nApplied immediately on Save & Apply without rebooting."
+msgstr "为 MAC 认证的 OLT 设置 PRX300 PON 主接口 (pon0) 的 MAC 地址。\n点击“保存并应用”后立即生效，无需重启。"
+
 msgid "Custom MAC address for the module's TR-069 / management interface (pon_mgmt, xx:xx:xx:xx:xx:xx). Leave empty to follow a cloned LCT MAC or derive from the base MAC."
 msgstr "用于模块 TR-069 / 管理接口（pon_mgmt）的自定义 MAC 地址（格式 xx:xx:xx:xx:xx:xx）。留空则自动跟随 LCT 接口克隆的光猫 MAC，或从出厂基础 MAC 派生。"
 
