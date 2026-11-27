@@ -103,6 +103,10 @@ int prx300_omci_recv(int fd, bool is_packet_sock, u8 *out, u32 cap, u32 *out_len
 /* Translate Falcon omcid ioctls to PRX300 pon_mbox / pon_eth / SFF-8472 DDM. */
 int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size);
 
+/* Periodic watchdog called by omcid: if stuck in O1 with valid optical RX signal
+ * (e.g. after fiber unplug/replug or booting dark), re-run PON SerDes/FW bringup. */
+void prx300_link_recovery_tick(u64 now_ms);
+
 #define PRX300_SVC_VID_UNTAGGED	(-1)
 #define PRX300_SVC_VID_ANY	(-3)
 

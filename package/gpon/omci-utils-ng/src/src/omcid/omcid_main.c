@@ -83,6 +83,7 @@
 #include "proc/proc.h"
 #include "evloop/evloop.h"
 #include "slog/slog.h"
+#include "gpon/prx300.h"
 #include "gpon/gpon.h"
 #include "json/json.h"                /* --check-profile: the template a profile document names */
 #include "../common/omng_draft.h"      /* W1230: profile_resolve's draft */
@@ -2046,6 +2047,7 @@ int main(int argc, char **argv)
 			omcid_svc_tick(&g_ctx, (u32)mono_ms());
 			omcid_tv_tick(&g_ctx, (u32)mono_ms());    /* W1150: tv.json (after the map this pass compiled) */
 			omcid_asked_tick(mono_ms());              /* W1158: olt_asked.json when the ledger moved (at most every 5 s) */
+			prx300_link_recovery_tick(mono_ms());     /* PRX300: re-init SerDes/FW if stuck in O1 after fiber replug */
 		}
 	}
 

@@ -3104,6 +3104,51 @@ static void prx300_pon_bringup(u8 want_mode, bool already_reset)
 	}
 }
 
+void prx300_link_recovery_tick(u64 now_ms)
+{
+	static u64 last_poll_ms = 0;
+	static u64 o1_light_since_ms = 0;
+	static u64 last_recover_ms = 0;
+	u32 cur = 0u, r3f81 = 0u;
+	struct prx300_ddm ddm;
+
+	if (!prx300_is_active() || !g_prx300_line_en) {
+		o1_light_since_ms = 0;
+		return;
+	}
+	if (last_poll_ms && now_ms - last_poll_ms < 2000u)
+		return;
+	last_poll_ms = now_ms;
+
+	if (prx300_ploam_state_get(&cur, NULL, NULL) < 0)
+		return;
+	if (cur >= 2u) {
+		o1_light_since_ms = 0;
+		return;
+	}
+	if (prx300_ddm_read(&ddm) < 0 || ddm.rx_los) {
+		o1_light_since_ms = 0;
+		return;
+	}
+	if (!o1_light_since_ms) {
+		o1_light_since_ms = now_ms;
+		return;
+	}
+	if (now_ms - o1_light_since_ms < 6000u)
+		return;
+	if (last_recover_ms && now_ms - last_recover_ms < 20000u)
+		return;
+
+	(void)prx300_reg_read(0x3f81u, &r3f81);
+	syslog(LOG_NOTICE,
+	       "[prx300] stuck in O%u with RX signal (%u nW, r3f81=0x%x) for %us -> re-initializing PON SerDes/FW",
+	       cur, ddm.rx_nw, r3f81, (unsigned)((now_ms - o1_light_since_ms) / 1000u));
+	last_recover_ms = now_ms;
+	o1_light_since_ms = 0;
+	g_omci_ik_valid = false;
+	prx300_pon_bringup(g_prx300_mode, false);
+}
+
 static bool g_prx300_tf_used[128];
 static bool g_prx300_ev_valid[128];
 static u16 g_prx300_ev_nrules[128];
