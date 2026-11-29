@@ -484,6 +484,7 @@ static void cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_i
 	(void)uget(io, "gpon.onu.mc_vlan", c->mc_vlan, sizeof c->mc_vlan);   /* TASKS #740: the TV's delivery */
 	(void)uget(io, "gpon.onu.mcast_vlan", c->mcast_vlan, sizeof c->mcast_vlan);   /* user 2026-11-11: 19.07's mvlan */
 	(void)uget(io, "gpon.onu.igmp_version", c->igmp_version, sizeof c->igmp_version);
+	(void)uget(io, "gpon.onu.nto1_vlan", c->nto1_vlan, sizeof c->nto1_vlan);
 	c->intent_rc = omcid_svc_intent_parse(c->uvlan, c->tvlan, c->mgmt_vlan, &c->intent);
 	if (omcid_svc_intent_parse_mc(c->mc_vlan, &c->intent) < 0)
 		c->intent_rc = -1;
@@ -491,6 +492,12 @@ static void cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_i
 		c->intent_rc = -1;
 	if (omcid_intent_igmp_parse(c->igmp_version, &c->intent) < 0)
 		c->intent_rc = -1;
+	if (str_eq(c->nto1_vlan, "1"))
+		c->intent.nto1_vlan = 1u;
+	else if (str_eq(c->nto1_vlan, "0"))
+		c->intent.nto1_vlan = 0u;
+	else
+		c->intent.nto1_vlan = 2u; /* auto */
 	/* W1153 / W1189 (TASKS #734): the owner's choice of the profile (the base, the stack) and the changes over it — read
 	 * here, resolved by omcid_profile_resolve below */
 	(void)uget(io, "gpon.onu.persona", c->persona_opt, sizeof c->persona_opt);

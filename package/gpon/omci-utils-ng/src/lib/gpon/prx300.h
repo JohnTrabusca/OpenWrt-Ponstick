@@ -124,6 +124,9 @@ struct prx300_svc_rule {
 /* Configure desired IGMP version (0 = auto/default, 1..3 = explicit) on managed PRX300 bridges. */
 void prx300_igmp_ver_set(u8 ver);
 
+/* Enable or disable N:1 shared-VLAN bridge mode (multiple eth0_0.<rvid> sharing one swv<ovid> with gem<id>.<ovid>). */
+void prx300_nto1_mode_set(bool enable);
+
 /* Synchronize PRX300 Linux 802.1Q VLAN sub-interfaces & per-service bridges with omcid's Service Map. */
 void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules);
 

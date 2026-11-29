@@ -1046,8 +1046,41 @@ static void prx300_push_service_map(void)
 		}
 		nr = keep;
 	}
+	/* Ensure all N:1 tvlan pairs (multiple router VIDs -> same OLT VID) are pushed for PRX300 shared-VLAN bridging */
+	bool nto1_en = (m->intent.nto1_vlan == 1u);
+	if (m->intent.nto1_vlan == 2u) {
+		for (u32 t1 = 0; t1 < m->intent.n_tr && !nto1_en; t1++) {
+			if (m->intent.tr[t1].to_pcp == 15) continue;
+			for (u32 t2 = t1 + 1u; t2 < m->intent.n_tr; t2++) {
+				if (m->intent.tr[t2].to_pcp != 15 &&
+				    m->intent.tr[t1].to_vid == m->intent.tr[t2].to_vid &&
+				    m->intent.tr[t1].from_vid != m->intent.tr[t2].from_vid) {
+					nto1_en = true;
+					break;
+				}
+			}
+		}
+	}
+	if (nto1_en) {
+		u32 base_nr = nr;
+		for (u32 t = 0; t < m->intent.n_tr; t++) {
+			const struct omcid_vid_map *tm = &m->intent.tr[t];
+			if (tm->to_pcp == 15 || tm->from_vid < 1u || tm->to_vid < 1u)
+				continue;
+			for (u32 r = 0; r < base_nr; r++) {
+				if (!rules[r].mc && rules[r].olt_vid == (s32)tm->to_vid) {
+					s8 rp = (tm->from_pcp >= 0 && tm->from_pcp <= 7) ? tm->from_pcp : -1;
+					s8 op = (tm->to_pcp >= 0 && tm->to_pcp <= 7) ? tm->to_pcp : -1;
+					prx300_svc_rule_push(rules, &nr, 32u, rules[r].gem_id,
+							     (s32)tm->from_vid, (s32)tm->to_vid,
+							     rp, op, false);
+				}
+			}
+		}
+	}
 	prx300_mgmt_prepare(mgmt_gem_id, mgmt_vid, mgmt_rvid);
 	prx300_igmp_ver_set(m->intent.mc_igmp_ver);
+	prx300_nto1_mode_set(nto1_en);
 	prx300_svc_sync(rules, nr);
 	prx300_mgmt_sync(mgmt_gem_id, mgmt_vid, mgmt_rvid);
 }

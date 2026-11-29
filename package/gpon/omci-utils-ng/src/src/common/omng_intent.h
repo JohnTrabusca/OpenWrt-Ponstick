@@ -28,7 +28,7 @@ struct omcid_intent_ref { char opt[16], text[28], why[96]; };
  * mc_olt_vid the operator's multicast VID it applies to, 0 = every one), gpon.onu.igmp_version (0 = follow OLT, 1..3 = force) */
 struct omcid_intent { u8 has_untag; struct omcid_vid_map untag; u8 n_tr; struct omcid_vid_map tr[OMCID_INTENT_TR_MAX];
 		      u16 mgmt_vid; u8 has_mc, mc_untag; u16 mc_vid; u16 mc_router_vid, mc_olt_vid;
-		      s8 mc_router_pcp; u8 mc_igmp_ver;
+		      s8 mc_router_pcp; u8 mc_igmp_ver; u8 nto1_vlan;
 		      u8 n_ref; struct omcid_intent_ref ref[OMCID_INTENT_REF_MAX]; };
 
 /* the three option texts as read (NULL or "" = unset) -> *out (always written). The grammar is vi_core.c's (the recipe's

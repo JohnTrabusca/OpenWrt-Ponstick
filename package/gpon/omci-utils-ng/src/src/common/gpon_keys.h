@@ -189,6 +189,7 @@ static const struct gpon_key GPON_KEYS[] = {
 	{ "gpon.onu.mc_vlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	{ "gpon.onu.mcast_vlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	{ "gpon.onu.igmp_version", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
+	{ "gpon.onu.nto1_vlan", "change", "live", "omcid", GK_OMC, GK_DECL | GK_LUCI },
 	/* config_onu's own debug lines (stock2's [config_onu cmd] syslogs) and the monitor's (its reader: mon_core.c) */
 	{ "gpon.onu.vlandebug", "change", "live", "config_onu", GK_CO, GK_LUCI },
 	/* G · the driver knobs: config_onu's driver-knob phase, ONE owner (F9), at boot and at every Save & Apply (co_knobs.c) */
@@ -490,6 +491,8 @@ static const struct gpon_key_form GPON_KEY_FORM[] = {
 	  "The VLAN the router gets the operator's multicast (TV) on: A[@P] = every multicast VLAN as VLAN A (optional 802.1p priority P 0-7), A[@P]:M = the same, and the operator's multicast VLAN M admitted (router side first, as tvlan; VLAN 1-4094, e.g. 43@5:40); empty = as the OLT set it up", NULL },
 	{ "gpon.onu.igmp_version", GKF_ENUM, 0u, 0u, "1|2|3",
 	  "IGMP version for multicast (1, 2 or 3); empty = follow the OLT", NULL },
+	{ "gpon.onu.nto1_vlan", GKF_ENUM, 0u, 0u, "auto|1|0",
+	  "N:1 VLAN mode (shared-VLAN MAC learning): auto = enable when tvlan maps multiple router VLANs to one OLT VLAN; 1 = force on; 0 = off (1:1)", NULL },
 	{ "gpon.onu.vlandebug", GKF_ENUM, 0u, 0u, "0|1",
 	  "1 = config_onu and the monitor log the commands they run", NULL },
 	{ "gpon.onu.disable_rx_los_status", GKF_ENUM, 0u, 0u, "1",

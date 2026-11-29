@@ -1139,6 +1139,7 @@ static void if_disable_ipv6(const char *ifname)
 }
 
 static u8 g_igmp_ver = 0u;
+static bool g_nto1_mode = false;
 
 static void br_set_sysfs(const char *brname, const char *attr, const char *val)
 {
@@ -2095,6 +2096,37 @@ static void prx300_want_tagged(struct prx300_svc_desired *d, const char *gem_if,
 	prx300_want_port(d, gem_vif, br, true);
 }
 
+static void prx300_want_tagged_nto1(struct prx300_svc_desired *d, const char *gem_if,
+				    u16 gem_id, s32 rvid, s32 ovid, s8 gpcp)
+{
+	char gem_vif[16], lan_vif[16], br[16];
+	s8 lan_pcp = prx300_lan_pcp_for_vid(rvid);
+
+	snprintf(gem_vif, sizeof gem_vif, "gem%u.%d", (unsigned)gem_id, ovid);
+	snprintf(lan_vif, sizeof lan_vif, "eth0_0.%d", rvid);
+	snprintf(br, sizeof br, "swv%d", ovid);
+	prx300_want_vlan(d, "eth0_0", lan_vif, (u16)rvid, lan_pcp);
+	prx300_want_vlan(d, gem_if, gem_vif, (u16)ovid, gpcp);
+	prx300_want_br(d, br);
+	/* Router VLAN ports are isolated from each other; GEM port is non-isolated so MAC learning works both ways */
+	prx300_want_port(d, lan_vif, br, true);
+	prx300_want_port(d, gem_vif, br, false);
+}
+
+static bool prx300_rule_is_nto1(u16 gem_id, s32 ovid, s32 rvid)
+{
+	if (!g_nto1_mode)
+		return false;
+	for (u32 j = 0; j < g_svc_nrules; j++) {
+		const struct prx300_svc_rule *o = &g_svc_rules[j];
+		if (!o->mc && o->gem_id == gem_id && o->olt_vid == ovid &&
+		    o->router_vid >= 1 && o->router_vid <= 4094 &&
+		    o->router_vid != rvid)
+			return true;
+	}
+	return false;
+}
+
 static void prx300_want_untag(struct prx300_svc_desired *d, const char *gem_if,
 			      u16 gem_id, s32 ovid, s8 gpcp, bool legacy_brlan)
 {
@@ -2153,9 +2185,13 @@ static void prx300_svc_apply_locked(void)
 
 		if (r->router_vid >= 1 && r->router_vid <= 4094 &&
 		    r->olt_vid >= 1 && r->olt_vid <= 4094) {
-			/* Case 1: Tagged <-> Tagged (unicast or explicit multicast VID translation) */
-			prx300_want_tagged(&d, gem_if, r->gem_id, r->router_vid,
-					   r->olt_vid, r->olt_pcp);
+			/* Case 1: Tagged <-> Tagged (N:1 shared bridge when multiple router VIDs share one OLT VID) */
+			if (!r->mc && prx300_rule_is_nto1(r->gem_id, r->olt_vid, r->router_vid))
+				prx300_want_tagged_nto1(&d, gem_if, r->gem_id, r->router_vid,
+							r->olt_vid, r->olt_pcp);
+			else
+				prx300_want_tagged(&d, gem_if, r->gem_id, r->router_vid,
+						   r->olt_vid, r->olt_pcp);
 		} else if (r->router_vid == PRX300_SVC_VID_UNTAGGED &&
 			   r->olt_vid >= 1 && r->olt_vid <= 4094) {
 			/* Case 2: Untagged on Router <-> Tagged on OLT */
@@ -2340,6 +2376,14 @@ void prx300_igmp_ver_set(u8 ver)
 		return;
 	for (u32 i = 0; i < g_n_managed_brs; i++)
 		br_set_sysfs(g_managed_brs[i], "multicast_igmp_version", sval);
+}
+
+void prx300_nto1_mode_set(bool enable)
+{
+	if (g_nto1_mode != enable) {
+		g_nto1_mode = enable;
+		g_svc_applied = false;
+	}
 }
 
 void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules)
