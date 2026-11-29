@@ -20154,3 +20154,117 @@ msgstr "强制开启（N:1 MAC 学习）"
 
 msgid "Off (1:1 VLAN mode)"
 msgstr "关闭（1:1 VLAN 模式）"
+
+msgid " and "
+msgstr " 和 "
+
+msgid "A host router can write command bytes into the module's emulated SFP EEPROM (A2 byte 230: time of day / 1PPS; byte 245: serial console). Besides the driver settings, those commands would change U-Boot variables that decide how the module boots (preboot, asc0 and related).\nThe module always applies the driver part; the boot-environment part only when this is on — otherwise it refuses it and logs that it did. Off by default."
+msgstr "宿主路由器可向模块的模拟 SFP EEPROM 写入控制字节（A2 字节 230：时间同步/1PPS；字节 245：串口控制台）。除驱动设置外，这些命令还可能修改决定模块启动行为的 U-Boot 变量（如 preboot、asc0 等）。\n驱动部分始终生效；启动环境变量仅在开启此项时才允许写入，否则拒绝并记录日志。默认关闭。"
+
+msgid "A recovery window: during these seconds after boot the module stays off the operator's network, so this web page can be reached to undo a setting that made the OLT reject or disconnect the module.\nIt applies from the next boot."
+msgstr "恢复窗口期：开机后的这段时间内模块暂不接入运营商光路，方便访问此 Web 页面撤销导致 OLT 拒收或断连的错误配置。\n下次重启后生效。"
+
+msgid "An operator can reach the module itself over the fibre, on a management VLAN (for example for TR-069). The stock firmware limits that path to 512 kbit/s; this module does not by default.\nOn: the ONU driver limits it with the two values below.\nThe internet, TV and voice reaching the router never take this path, nor do this web page and SSH from the router. Applied immediately on Save & Apply."
+msgstr "运营商可通过光纤上的管理 VLAN（如 TR-069）访问模块自身。原厂固件默认将该通道限速为 512 kbit/s，本固件默认不限速。\n开启：由 ONU 驱动按下方两个参数限速。\n路由器的宽带、IPTV、语音流量以及从路由器访问本 Web/SSH 均不走此通道。保存并应用后立即生效。"
+
+msgid "Arms the ONU driver's \"stuck in O1\" watchdog. It fires when an optical signal is present but the ONU stays in the O1 (initial) state — it cannot lock onto the OLT's downstream signal — for about 2 minutes. The module then logs \"Reboot forced due GTC stuck in O1\" and reboots cleanly.\nIt does not fire on a plain fibre loss (no light), nor while the ONU is registering or registered (O2-O5).\nOff by default: if the cause persists after the restart (for example a degraded or incompatible fibre signal), the module keeps rebooting every few minutes. Only calibrated modules can arm it. Applied immediately on Save & Apply."
+msgstr "启用 ONU 驱动的“卡在 O1 状态”看门狗。当存在光信号但 ONU 持续停留在 O1 初始态（无法锁定 OLT 下行信号）约 2 分钟时，模块将记录日志并平滑重启。\n纯断纤（无光）或已进入注册/在线状态（O2-O5）时不会触发。\n默认关闭：若光路衰减或制式不兼容等根因持续存在，开启后会导致每隔几分钟循环重启。仅已完成校准的模块可启用。保存并应用后立即生效。"
+
+msgid "Automatic (the default): when it starts, the module looks for an EEPROM chip of its own. When one answers, the router reads the identity from that chip; otherwise from the emulated EEPROM.\nThe module's own EEPROM chip: for a module whose chip the check does not find. The emulated identity is switched off, and the fields above no longer reach the router. A module known to have no chip ignores this choice.\nEmulated: the router always reads the emulated identity. A module known to have its own chip ignores this choice."
+msgstr "自动（默认）：启动时自动探测是否存在物理 EEPROM 芯片；若存在则由物理芯片应答路由器，否则使用模拟 EEPROM。\n模块自身 EEPROM 芯片：适用于自动探测漏检物理芯片的模块，将关闭模拟 A0h（上方字段不再发往路由器）；已知无芯片的模块会忽略此项。\n模拟：始终由模拟 EEPROM 应答；已知带物理芯片的模块会忽略此项。"
+
+msgid "Checked (default): the module never reports RX_LOS (loss of optical signal) to the host, so the LAN link stays up and this web page stays reachable even without fibre.\nUnchecked: stock 7.5.1 behaviour — RX_LOS follows the fibre, and many hosts (e.g. some switches) drop the port while the fibre is down.\nApplied immediately on Save & Apply."
+msgstr "勾选（默认）：不向宿主路由器上报 RX_LOS（光信号丢失），即使未插光纤，网口链路与本管理页面依然保持在线。\n取消勾选：恢复原厂 7.5.1 行为，RX_LOS 跟随光纤状态，部分交换机/路由器在断纤时会关闭该端口。\n保存并应用后立即生效。"
+
+msgid "Decides what the ONU driver's LAN traffic watchdog does. The watchdog is always running: every second it checks the LAN port, and when the Ethernet receiver has reported both an oversized frame and an input overflow and, one second later, the upstream packet counter has not moved at all, it logs \"LAN upstream traffic stuck!\".\nOn: the module then reboots cleanly (once).\nOff (default): the event is only logged, at most once a minute, and the module keeps running. The stock firmware instead freezes the driver until the hardware watchdog resets the module.\nOff by default because the check can also trip when a burst of bad frames is followed by one quiet second, and a reboot would then take a working link down. Applied immediately on Save & Apply."
+msgstr "控制 ONU 驱动 LAN 流量看门狗的动作。看门狗每秒检查一次 LAN 口：当检测到超长帧与接收溢出且下一秒上行包计数停滞时，会记录“LAN upstream traffic stuck!”。\n开启：平滑重启模块一次。\n关闭（默认）：仅记录日志（每分钟最多一次），保持运行（原厂固件会卡死驱动直至硬件看门狗复位）。\n默认关闭以避免偶发异常帧误触发重启。保存并应用后立即生效。"
+
+msgid "Each OMCI message is kept in full, with its time, in a 128 KiB log in RAM that is lost at every reboot. The Connection and MIB pages read it.\nOnly what leaves the module is masked: the PON logger's report and the Connection page's recordings \"for sharing\" always leave out the serial number, the LOID and the passwords; without consent to personal data the report also masks identity and address values, keeping the service structure."
+msgstr "每条 OMCI 报文均带时间戳完整保存在内存中（128 KiB 环形缓冲，重启清空），供“连接”与“MIB”页面读取。\n仅导出离开模块的数据会被脱敏：PON 日志报告及“分享用”抓包始终剔除序列号、LOID 和密码；未勾选个人数据授权时还会隐藏身份与地址字段，仅保留业务结构。"
+
+msgid "Everything the router or computer sends to the module itself — this web page, SSH, the craft terminal — reaches the module's processor through a separate path in the packet engine. The stock firmware limits that path with a meter that omcid sets up (8000000 / 240000); on this module it lets about 1,000 frames per second through, so a page load could lose up to half of its frames and stall for a second now and then.\nOff (default): that path is not limited.\nOn: the ONU driver limits it with the two values below, whatever omcid sets.\nYour internet traffic between the fibre and the LAN never takes this path and is not affected either way. Applied immediately on Save & Apply."
+msgstr "路由器或电脑发往模块自身的流量（Web 页面、SSH 等）经由独立管理通道进入 CPU。原厂固件用 omcid 限速器（8000000 / 240000）限制约 1000 帧/秒，可能导致加载网页偶发丢包卡顿。\n关闭（默认）：不限制管理通道。\n开启：由 ONU 驱动按下方两个参数限速。\n光纤与 LAN 之间的正常上网流量不走此通道，不受影响。保存并应用后立即生效。"
+
+msgid "For an OLT that requests serial numbers but never registers this module: its burst may reach the OLT too weak or too strong.\nOn: while the module has no ONU-ID, the ONU driver steps its launch power full, -3 dB, -6 dB, full again, every 10 serial number responses, starting from the level the OLT requested, until the OLT assigns an ONU-ID. The OLT's later power commands are obeyed as usual.\nOff (default): the launch power stays at the level the OLT requested, as in the stock firmware.\nOff by default because, on an OLT that already receives the module, it only slows registration and changes the power while the OLT measures it. Applied immediately on Save & Apply."
+msgstr "用于解决 OLT 反复请求 SN 却无法注册的情况（上行突发发光功率偏强或偏弱）。\n开启：在未分配 ONU-ID 期间，驱动每发送 10 次 SN 响应即按 满功率 → -3 dB → -6 dB 循环步进调节发光功率，直至注册成功。\n关闭（默认）：按原厂行为固定使用 OLT 请求的功率。\n正常可注册线路请保持关闭，以免拖慢注册速度。保存并应用后立即生效。"
+
+msgid "Frames arriving untagged from the router are tagged with this VLAN towards the operator, and the tag is removed on the way back.\nLeave empty and the module decides: it keeps the operator's own rule when that reaches a service, and otherwise finds the VLAN itself (the Connection page shows which). Set a value only to override it.\nEnter \"u\" to forward them without a tag."
+msgstr "路由器发来的无标签帧在发往运营商方向时会打上此 VLAN 标签，下行返回时自动剥离。\n留空由模块自动决定（优先沿用运营商规则，否则自动识别）。仅需覆盖时填写；输入 \"u\" 表示保持无标签透传。"
+
+msgid "How the VEIP is numbered in the OMCI MIB file omcid loads.\nStock: the VEIP and the hidden Ethernet port behind it are instance 0x0101 (slot 1, port 1), as in the stock firmware.\nPRX126 / 8311: the numbering of the WAS-110 module with the 8311 firmware (MaxLinear PRX126): the VEIP and its hidden Ethernet port are 0x0e01 (slot 14), its cardholder and circuit pack 0x010e, and the VEIP has no TCP/UDP configuration (0xffff). Traffic still goes to the router on the same Ethernet port; only what the OLT sees changes.\nIgnored when a MIB file is chosen explicitly. If \"Ethernet Port Slot\" (below) is set, it gives the slot instead of 14."
+msgstr "指定 omcid 加载的 MIB 中 VEIP 的编号方式。\n原厂（Stock）：VEIP 与内部以太网口为实例 0x0101（槽位 1 端口 1）。\nPRX126 / 8311：采用 WAS-110 / 8311 风格编号（槽位 14，实例 0x0e01，卡槽/电路板 0x010e）。实际流量仍走同一网口，仅改变 OLT 看到的 OMCI 结构。\n手动指定 MIB 模板时忽略此项；若下方设置了“以太网口槽位”，则优先使用该槽位号。"
+
+msgid "Maps VLANs on the router side to VLANs on the operator side, as comma-separated pairs \"router:operator\".\nExample 2:41,3:43,4:u,5:44@5 — router VLAN 2 goes out as operator VLAN 41, 3 as 43, 4 untagged, and 5 as 44 with 802.1p priority 5.\nVLAN 0-4094, \"u\" = untagged, \"@0-7\" = priority, \"@8\" = the router's priority. At most 16 pairs.\nUntagged frames from the router pass unchanged unless a PVID is set."
+msgstr "将路由器侧 VLAN 映射到运营商侧 VLAN，格式为逗号分隔的“路由器:运营商”对。\n示例 2:41,3:43,4:u,5:44@5 — 路由器 VLAN 2 映射为运营商 41，3 映射为 43，4 去标签，5 映射为 44 且 802.1p 优先级为 5。\nVLAN 取值 0-4094，\"u\" 表示去标签，\"@0-7\" 指定优先级，\"@8\" 保留原优先级，最多 16 组。\n未设置 PVID 时，路由器的无标签帧保持不变。"
+
+msgid "Nothing to try: the settings already hold these values."
+msgstr "无需试用：设置中已经是这些值。"
+
+msgid "Nothing travels on the extra set-up, so no action is needed."
+msgstr "额外的配置上没有任何流量，因此无需任何操作。"
+
+msgid "Some OLTs (ZTE) provision several internet connections on the ONT, one per IP host. This module offers one; it answers for the extra ones as the device it presents would, and the Connection page offers the number when it matters.\nThe extra IP hosts only answer the operator: the module runs no connection on them, the router does."
+msgstr "部分中兴等 OLT 会为光猫下发多个 IP Host 连接。本模块默认提供 1 个，额外 IP Host 仅用于按目标光猫行为应答 OLT，模块自身不在其上拨号，业务仍由后端路由器承载。"
+
+msgid "Some operators check both images: the running one (image 0) and the one before it (image 1). Set this to the second version the original ONT reported. An empty field sends the Software Version above in both images, or omcid's own versions when that is empty too.\n\"\\0\" is a zero byte (padding at the end), \"\\xHH\" any byte."
+msgstr "部分运营商会同时校验双分区软件版本（当前镜像 0 与备用镜像 1）。此处填写原光猫上报的第二个版本号；留空则双分区均发送上方的软件版本（若上方也留空则使用 omcid 默认版本）。\n支持 \"\\0\" 末尾补零与 \"\\xHH\" 十六进制字节。"
+
+msgid "Some operators push their own firmware to the ONU. This firmware never installs it: the current firmware and settings are kept.\nDownload and keep it (the default): the module accepts the download, checks it and keeps a copy in memory, available for download on the Connection page, when there is enough free memory. When the operator then asks the module to start the new firmware, the module connects again and reports the operator's version, so the operator does not send it again. Nothing is written to flash.\nRefuse: the module answers that the download failed. Some operators then send it again and again."
+msgstr "部分运营商会通过 OMCI 向光猫推送固件。本固件绝不会真的刷写，始终保留当前系统与配置。\n下载并暂存（默认）：接受下载并在内存足够时暂存（可在“连接”页导出），当 OLT 要求激活时重连并伪报新版本号，避免反复推送，绝不写闪存。\n拒绝：直接回复下载失败（部分 OLT 可能会持续重试推送）。"
+
+msgid "Text: the password as you type it, up to 10 printable characters (letters, digits, space and symbols). A shorter password is padded with 0x00 bytes to 10.\nHex: all 10 bytes as 20 hex digits, for a password the operator supplies in hex or one with bytes that are not printable characters (0x00 included). Spaces or colons between the pairs are allowed. Written as 0x followed by fewer than 20 digits (as Nokia ONTs take it, for example 0x1234), it is padded with zeros to 10 bytes.\nChanging the format rewrites the password in the new format when it can, so the bytes stay the same. The line under the password shows the 10 bytes the ONU will send."
+msgstr "文本模式：直接输入最多 10 个可打印字符，不足 10 字节末尾自动补 0x00。\n十六进制模式：输入 20 位十六进制数（10 字节），支持空格/冒号分隔，或以 0x 开头短写（如 0x1234，自动补零至 10 字节）。\n切换格式时会自动等价转换，输入框下方实时预览实际发送的 10 字节。"
+
+msgid "The GPON serial number the ONU announces to the OLT during activation. Most OLTs authorise ONUs by this SN, so it must match what the operator registered — usually the SN on the label of the operator's original ONT.\nFormat: 4-letter vendor code + 8 hex digits (HWTC1234ABCD), or the 16-hex-digit form (485754431234ABCD), which is converted automatically.\nLeave empty to keep the SN already stored in this module. Save & Apply also writes it to the emulated SFP EEPROM and the U-Boot environment.\nA serial number the router writes into the module replaces this setting.\nWarning: two ONUs with the same SN on one OLT conflict."
+msgstr "激活时向 OLT 上报的 GPON 序列号（SN），通常需与原厂光猫背面标签一致。\n格式：4 位厂商字母 + 8 位十六进制（如 HWTC1234ABCD），或 16 位纯十六进制（自动转换）。\n留空保持当前 SN；保存并应用会同步写入模拟 EEPROM 与 U-Boot 环境。\n警告：同一 OLT 下不可存在两个相同 SN 的光猫。"
+
+msgid "The Logical ONU ID, used by OLTs that authenticate by LOID instead of (or in addition to) the SN — common with some operators in Asia. Copy it from the operator's original ONT or provisioning data.\nLeave empty if the operator authenticates by SN or PLOAM password: a LOID set here is always sent to the OLT. Up to 24 characters."
+msgstr "逻辑光猫标识（LOID），用于按 LOID 认证的运营商（国内电信/联通/移动常见），请从原光猫或装维资料复制。\n若仅使用 SN 或 PLOAM 密码认证请留空。最多 24 个字符。"
+
+msgid "The OLT finds the module's Ethernet port by an address: the slot it sits in and the port on that slot — slot 1, port 1 here. Operators whose own ONTs number the port differently (slot 10 is common) look for it there. The services reach the router either way: only what the OLT sees changes.\nLeave it empty unless the Connection page says the OLT requested another slot; it then names the number to enter.\nThe number is written into the MIB file omcid loads (the Ethernet port, its card and its downstream queues)."
+msgstr "OLT 通过槽位号和端口号定位光猫以太网口（默认槽位 1 端口 1）。部分运营商光猫使用其他槽位号（如槽位 10）。修改此项仅改变 OLT 看到的 OMCI 结构，不影响业务到达路由器。\n除非“连接”页提示 OLT 请求了其他槽位，否则请留空。"
+
+msgid "The OLT reads a hardware version for the whole ONU (the ONT Version above) and again for every card in it (OMCI ME 6, circuit pack: the PON card, the Ethernet card and any other), where the MIB file has its own values. Some OLTs compare them and refuse the module when the ONT Version was copied from the operator's ONT.\n\"Version = ONT Version\" copies the ONT Version to every card. The third choice also copies the vendor and equipment ID, when all three are set above.\nUse it only if the operator refuses the module after you set the ONT identity. It does nothing while the ONT Version is empty."
+msgstr "OLT 除读取整机硬件版本（上方 ONT 版本）外，还会读取每张板卡的版本（OMCI ME 6 电路板）。部分 OLT 会比对两者一致性。\n“版本 = ONT 版本”会将 ONT 版本同步到所有板卡；第三项还会一并同步厂商 ID 与设备 ID。\n仅在修改身份后被 OLT 拒收时启用；ONT 版本为空时不生效。"
+
+msgid "The OLT reads this number to decide how to set up the module's upload queues.\n0: each queue in priority order. 1: each queue gets a fixed share of the upload speed. 2: both. By default this module reports 2.\nA wrong value can leave uploads slow or not working. Change it only if the operator names a value, or if uploads fail while everything else works.\nSeen in the wild: T&W's firmware sends 2 to Huawei equipment and 0 to other equipment; Vivo and Movistar lines use 1."
+msgstr "OLT 读取此值以决定上行队列调度方式。\n0：严格优先级；1：固定带宽限速；2：两者结合（默认）。\n填错可能导致上行限速或断流，仅在明确要求或上行异常时修改。"
+
+msgid "The OMCI model of this ONU's Ethernet port.\nPPTP: a physical Ethernet UNI (ME 11) — the classic bridged SFU model most OLTs expect.\nVEIP: a virtual Ethernet interface point (ME 329) — the router/HGU model some OLTs require.\nPick the type the operator's original ONT used. Each type has one MIB template that omcid loads when it starts.\nOther shipped templates (some operators' variants number the Ethernet port in another slot or use another set of upstream schedulers) are chosen with \"MIB Template\" on the ONT Profile page (Expert mode). The MIB page shows which template is in use."
+msgstr "光猫以太网口的 OMCI 模型：\nPPTP：物理以太网口（ME 11），经典桥接 SFU 模式；\nVEIP：虚拟以太网接口（ME 329），常见于路由型 HGU 光猫。\n请与原光猫类型保持一致；其他专用模板可在专家模式的“ONT 配置模板”页选择。"
+
+msgid "The ONU driver hands its events (PLOAM, alarms, link changes) to each program that reads them through a queue; when a reader stops reading, its queue overflows and the kernel log shows \"FIFO[device] overflow\". This option decides what happens when more than 25 NEW such lines appear.\nRestart omcid (default): omcid, the reader that has no guard of its own (omci-utils-ng's omci_ngd suspends its own queue), is restarted. The ONU registers with the OLT again, and service stops until the OLT has set it up again; at most once every 5 minutes.\nReboot the module: the whole module restarts (about 75 seconds), as the stock firmware always did.\nOnly log it: one log line per episode, nothing else.\nApplied within a second on Save & Apply."
+msgstr "当 ONU 驱动事件队列溢出（内核日志出现大量 \"FIFO[device] overflow\"）超过 25 次时的处理策略：\n重启 omcid（默认）：仅重启 omcid 并重新注册（每 5 分钟最多一次）；\n重启模块：整机重启（约 75 秒，原厂行为）；\n仅记录日志：不执行重启。\n保存并应用后 1 秒内生效。"
+
+msgid "The PLOAM password (registration ID) that the OLT may request during activation. Needed only when the operator authenticates by password.\nThe ONU always sends exactly 10 bytes. Text format: up to 10 printable characters (letters, digits, space and symbols), padded with 0x00 bytes. Hex format: 20 hex digits, all 10 bytes, or 0x followed by fewer, padded with zeros. The line under the field shows the bytes that will be sent.\nSave & Apply also stores it in the emulated SFP EEPROM and the U-Boot environment (nPassword). A password the router writes into the module replaces this setting."
+msgstr "激活时 OLT 可能请求的 PLOAM 密码（注册 ID），仅在运营商使用密码认证时填写。\n固定发送 10 字节（文本模式最多 10 字符补零；十六进制模式 20 位或 0x 短写补零）。保存并应用会同步写入模拟 EEPROM 与 U-Boot 环境（nPassword）。"
+
+msgid "The Vendor ID and Equipment ID are not those of the chosen model: the OLT may refuse the module."
+msgstr "Vendor ID 和 Equipment ID 与所选型号不符：OLT 可能拒绝此模块。"
+
+msgid "The bit rate the module tells the router (EEPROM page A0h, in units of 100 Mbit/s). This module was made saying 1.2 Gbit/s although it runs at 2.5 Gbit/s, so a router that trusts that value links at 1 Gbit/s.\nAutomatic (empty, the default): 2.5 Gbit/s, unless the U-Boot setting sgmii_mode makes the link 1 Gbit/s.\nFactory: what the module was made with.\nIf the router does not link after a change, choose Factory."
+msgstr "通过 EEPROM A0h 页向路由器通告的标称速率（单位 100 Mbit/s）。部分模块出厂标称 1.2G 导致路由器仅协商到 1G。\n自动（留空，默认）：通告 2.5 Gbit/s（除非 sgmii_mode 强制为 1G）。\n出厂值：保留模块原始值。若修改后无法建链请改回出厂值。"
+
+msgid "The engine chooses the device from the identity, and the OLT gets that device's answers. Choose another one only if the operator refuses the module with the automatic choice.\nA device whose Vendor ID and Equipment ID are not the ones on this tab may make the OLT refuse the module."
+msgstr "引擎会根据身份自动匹配目标光猫设备并按其规则应答 OLT。仅在自动选择被拒收时手动更换；若所选设备的厂商/型号与本页身份不一致，可能导致 OLT 拒收。"
+
+msgid "The equipment ID (model) the OLT reads from this ONU (OMCI ME 257 ONU2-G), e.g. the model of the operator's original ONT; a model the module knows also decides how it answers the OLT. Up to 20 bytes, padded with zero bytes. Default SPGMAC: what omcid sends when none is set, and what an empty field sends.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again.\n\"\\0\" is a zero byte (only as padding at the end), \"\\xHH\" any byte."
+msgstr "OLT 读取的设备型号（OMCI ME 257 ONU2-G），如原光猫型号；最多 20 字节，末尾补零，留空默认发送 SPGMAC。\n保存并应用后将重新向 OLT 注册。支持 \"\\0\" 末尾补零与 \"\\xHH\" 任意字节。"
+
+msgid "The equipment ID, ONT version and software versions have a fixed length. A shorter text typed on this page is filled with zero bytes. Some operators' ONTs fill it with spaces, and equipment that compares the whole field then expects spaces.\nUse Spaces only if the operator refuses the module although the identity values are right."
+msgstr "设备型号、ONT 版本与软件版本为定长字段，短于定长时默认补零字节。部分运营商光猫使用空格填充；仅在身份值正确但仍被 OLT 拒收时改用“空格填充”。"
+
+msgid "The hardware version the OLT reads from this ONU (OMCI ME 256 ONU-G), copied from the original ONT. Up to 14 bytes, padded with zero bytes. Default CC4.A: the version in omcid's MIB file. An empty field sends omcid's own version from its MIB file.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again so that the OLT reads it.\n\"\\0\" is a zero byte (padding at the end), \"\\xHH\" any byte."
+msgstr "OLT 读取的硬件版本（OMCI ME 256 ONU-G），从原光猫复制。最多 14 字节，末尾补零，留空发送 MIB 默认值（CC4.A）。\n保存并应用后重新注册生效。支持 \"\\0\" 与 \"\\xHH\"。"
+
+msgid "The interoperability (IOP) mask omcid gets when it starts, one switch per bit. What each bit does was read from the omcid program:\n0x01 — omcid forwards multicast (IPTV) joins the OLT has not authorized and handles multicast without a VLAN (the Alcatel-Lucent behaviour).\n0x02 — when the OLT sets a T-CONT's allocation ID to 0xFF or 0xFFFF, omcid keeps the upstream allocation instead of ending it (omcid logs \"IOP option to skip Alloc-IDs termination upon T-CONT deactivation\").\n0x04 — the extended VLAN rule programming re-reads each rule the OLT sends; the exact effect is not fully decoded.\n0x08 — the downstream extended-VLAN treatment, next to the message \"Can't set IOP DS ExtVLAN action\": two fields are cleared, not fully decoded.\n0x10 — when the OLT sets a traffic descriptor, omcid multiplies its rates (CIR/PIR) by 125, so the OLT's numbers are read as kbit/s.\n0x20 — enables common-IP handling for extended VLAN rules, with Layer 2 metering only."
+msgstr "omcid 启动时的互操作性（IOP）掩码，按位控制：\n0x01 — 转发未授权 IPTV 组播加入并支持无 VLAN 组播（阿尔卡特行为）；\n0x02 — T-CONT Alloc-ID 设为 0xFF/0xFFFF 时保留上行分配不终止；\n0x04 — 扩展 VLAN 规则编程时重读 OLT 下发规则；\n0x08 — 下行扩展 VLAN 兼容处理；\n0x10 — 流量描述符速率（CIR/PIR）按 125 倍换算（kbit/s）；\n0x20 — 启用扩展 VLAN 通用 IP 处理（仅二层计量）。"
+
+msgid "The software version the OLT reads from this ONU (OMCI ME 7, software image), copied from the original ONT, for OLTs that accept only the versions of their own ONTs. Up to 14 bytes. An empty field sends omcid's own version.\nomcid sends the saved value.\n\"\\0\" is a zero byte (padding at the end), \"\\xHH\" any byte."
+msgstr "OLT 读取的软件版本（OMCI ME 7 软件镜像），用于校验版本号的 OLT。最多 14 字节，留空发送 omcid 默认版本。支持 \"\\0\" 与 \"\\xHH\"。"
+
+msgid "The vendor code the OLT reads from this ONU (OMCI ME 256 ONU-G, 4 bytes), e.g. HWTC for Huawei, ALCL for Nokia/Alcatel, ZTEG for ZTE. Default SPGA: what omcid sends when none is set, and what an empty field sends.\nomcid sends the saved value; Save & Apply makes the ONU register with the OLT again.\n\"\\0\" is a zero byte (padding at the end), \"\\xHH\" any byte."
+msgstr "OLT 读取的 4 字节厂商代码（OMCI ME 256 ONU-G），如华为 HWTC、诺基亚/阿朗 ALCL、中兴 ZTEG。留空默认发送 SPGA。\n保存并应用后重新注册生效。支持 \"\\0\" 与 \"\\xHH\"。"
+
+msgid "What the module answers when the OLT requests something it cannot carry out.\nAccept and store: the module answers done and keeps the request; the Connection page lists it.\nRefuse: the module answers that it cannot do it.\nAs the model: the rule of the operator's ONT model above."
+msgstr "当 OLT 下发本模块不支持的请求时的应答方式：\n接受并记录：回复成功并记录请求（在“连接”页查看）；\n拒绝：回复不支持；\n跟随型号：采用上方所选光猫型号的默认策略。"
