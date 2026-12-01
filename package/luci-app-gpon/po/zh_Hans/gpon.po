@@ -6511,6 +6511,9 @@ msgstr "组播（电视）"
 msgid "Multicast VLAN"
 msgstr "组播 VLAN"
 
+msgid "Multicast VLAN -> Auth VLAN (IPTV)"
+msgstr "组播 VLAN 转换为认证 VLAN (IPTV)"
+
 #: package/luci-app-gpon/htdocs/luci-static/resources/view/gpon/config_onu.js:525
 msgid "Multicast VLAN status"
 msgstr "组播 VLAN 状态"
