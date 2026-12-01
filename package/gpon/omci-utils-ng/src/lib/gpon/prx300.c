@@ -3157,14 +3157,20 @@ static void prx300_pon_bringup(u8 want_mode, bool already_reset)
 			break;
 
 		for (int w = 0; w < 60; w++) {
+			u32 cur = 0u;
 			usleep(25000);
-			if (prx300_reg_read(0x3f81u, &r3f81) == 0 && (r3f81 & 0x10u) != 0u) {
+			/* Require actual downstream frame sync (PLOAM >= O2), not just r3f81 bit 4:
+			 * on BFW/WAS-110 optics r3f81=0x225110 sets bit 4 even while wedged in O1. */
+			if (prx300_ploam_state_get(&cur, NULL, NULL) == 0 && cur >= 2u) {
 				rx_locked = true;
 				break;
 			}
 		}
 		if (rx_locked)
 			break;
+		(void)prx300_reg_read(0x3f81u, &r3f81);
+		syslog(LOG_INFO, "[prx300] bringup attempt %d/%d still O1 (r3f81=0x%x), retrying",
+		       attempt + 1, max_attempts, r3f81);
 	}
 }
 
@@ -3200,7 +3206,7 @@ void prx300_link_recovery_tick(u64 now_ms)
 	}
 	if (now_ms - o1_light_since_ms < 6000u)
 		return;
-	if (last_recover_ms && now_ms - last_recover_ms < 20000u)
+	if (last_recover_ms && now_ms - last_recover_ms < 10000u)
 		return;
 
 	(void)prx300_reg_read(0x3f81u, &r3f81);
