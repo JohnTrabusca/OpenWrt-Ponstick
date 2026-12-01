@@ -2149,8 +2149,11 @@ static void prx300_want_transp(struct prx300_svc_desired *d, const char *gem_if,
 	if (legacy_brlan) {
 		prx300_want_port(d, gem_if, "br-lan", true);
 	} else {
+		int eidx = prx300_find_port_spec(d->ports, d->n_ports, "eth0_0");
+		if (eidx >= 0 && strcmp(d->ports[eidx].brname, "sw1") != 0)
+			return;
 		prx300_want_br(d, "sw1");
-		if (prx300_find_port_spec(d->ports, d->n_ports, "eth0_0") < 0)
+		if (eidx < 0)
 			prx300_want_port(d, "eth0_0", "sw1", false);
 		prx300_want_port(d, gem_if, "sw1", true);
 	}
@@ -2159,7 +2162,7 @@ static void prx300_want_transp(struct prx300_svc_desired *d, const char *gem_if,
 static void prx300_svc_apply_locked(void)
 {
 	static struct prx300_svc_desired d;
-	bool legacy_brlan;
+	bool legacy_brlan, has_untag = false;
 	bool want_v_kept[PRX300_MANAGED_VLAN_MAX];
 	char base_gems[32][16];
 	u32 n_base_gems = 0u;
@@ -2173,6 +2176,21 @@ static void prx300_svc_apply_locked(void)
 	memset(&d, 0, sizeof d);
 	memset(want_v_kept, 0, sizeof want_v_kept);
 	legacy_brlan = (access("/sys/class/net/br-lan/brif/eth0_0", F_OK) == 0);
+
+	/* Detect whether any active rule claims untagged eth0_0 via swu0 (e.g. uvlan PVID),
+	 * so a co-existing transparent (any->any) rule cannot hijack the base GEM into an orphan sw1. */
+	for (u32 i = 0; i < g_svc_nrules; i++) {
+		const struct prx300_svc_rule *r = &g_svc_rules[i];
+		char gem_if[16];
+		if (r->router_vid == PRX300_SVC_VID_UNTAGGED &&
+		    r->olt_vid >= 1 && r->olt_vid <= 4094) {
+			snprintf(gem_if, sizeof gem_if, "gem%u", (unsigned)r->gem_id);
+			if (if_nametoindex(gem_if) != 0u) {
+				has_untag = true;
+				break;
+			}
+		}
+	}
 
 	for (u32 i = 0; i < g_svc_nrules; i++) {
 		const struct prx300_svc_rule *r = &g_svc_rules[i];
@@ -2203,7 +2221,8 @@ static void prx300_svc_apply_locked(void)
 			   (r->mc && r->router_vid == PRX300_SVC_VID_UNTAGGED &&
 			    (r->olt_vid == PRX300_SVC_VID_UNTAGGED || r->olt_vid == PRX300_SVC_VID_ANY))) {
 			/* Case 3: Transparent Unicast or explicit untagged Multicast */
-			prx300_want_transp(&d, gem_if, legacy_brlan);
+			if (!has_untag)
+				prx300_want_transp(&d, gem_if, legacy_brlan);
 		} else if (r->mc && r->router_vid >= 1 && r->router_vid <= 4094 &&
 			   (r->olt_vid == PRX300_SVC_VID_UNTAGGED || r->olt_vid == PRX300_SVC_VID_ANY)) {
 			/* Case 4a: Multicast to specific router VLAN without explicit OLT VID (e.g. mcast_vlan='43@5') */
@@ -2244,13 +2263,14 @@ static void prx300_svc_apply_locked(void)
 					prx300_want_untag(&d, gem_if, r->gem_id, u->olt_vid,
 							  -1, legacy_brlan);
 					matched = true;
-				} else if ((u->router_vid == PRX300_SVC_VID_UNTAGGED || u->router_vid == PRX300_SVC_VID_ANY) &&
+				} else if (!has_untag &&
+					   (u->router_vid == PRX300_SVC_VID_UNTAGGED || u->router_vid == PRX300_SVC_VID_ANY) &&
 					   (u->olt_vid == PRX300_SVC_VID_UNTAGGED || u->olt_vid == PRX300_SVC_VID_ANY)) {
 					prx300_want_transp(&d, gem_if, legacy_brlan);
 					matched = true;
 				}
 			}
-			if (!matched)
+			if (!matched && !has_untag)
 				prx300_want_transp(&d, gem_if, legacy_brlan);
 		}
 	}
