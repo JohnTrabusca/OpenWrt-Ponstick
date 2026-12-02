@@ -104,6 +104,8 @@ int prx300_omci_recv(int fd, bool is_packet_sock, u8 *out, u32 cap, u32 *out_len
 
 /* Translate Falcon omcid ioctls to PRX300 pon_mbox / pon_eth / SFF-8472 DDM. */
 int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size);
+/* Hint the exact T-CONT index (0..31) for a unicast GEM port before/on GEM_PORT_ADD/SET. */
+void prx300_gem_tcont_hint(u16 gem_port_id, int tcont_idx);
 
 /* Periodic watchdog called by omcid: if stuck in O1 with valid optical RX signal
  * (e.g. after fiber unplug/replug or booting dark), re-run PON SerDes/FW bringup. */

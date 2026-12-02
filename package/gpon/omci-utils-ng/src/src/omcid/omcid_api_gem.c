@@ -24,6 +24,9 @@
 #include "omcid_qos.h"   /* the QoS group finishes the T-CONT and GEM-CTP legs (TASKS #375) */
 #include "omcid_uni.h"   /* the LAN-port helpers (@0x446234 / @0x446624 / @0x4466b8) and map 31 for the 266 port walk */
 #include "omcid_persona.h"   /* W1079: a failed driver request marks the RESOURCE REFUSAL's cause */
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
 #include "base/base.h"
 #include <string.h>
 
@@ -110,6 +113,15 @@ int omci_api_gem_port_network_ctp_update(struct omci_ctx *ctx, u16 me_id, u16 ge
 	u8 tm;
 	int rc;
 	(void)tcont_ptr;
+#if defined(__mips__)
+	if (prx300_is_active() && (direction & 1u) && tcont_ptr != 0u && tcont_ptr != 0xffffu) {
+		u32 tc_idx = 0u;
+		if (omci_qos_map_index_get(ctx, QOS_MAP_TCONT, tcont_ptr, &tc_idx) == OMCI_API_SUCCESS)
+			prx300_gem_tcont_hint(gem_port_id, (int)tc_idx);
+		else
+			prx300_gem_tcont_hint(gem_port_id, (int)(tcont_ptr & 0xffu));
+	}
+#endif
 	memset(&g, 0, sizeof g);
 	if (omci_qos_map_index_get(ctx, QOS_MAP_GEMCTP, me_id, &v) != OMCI_API_SUCCESS) {
 		g.gem_port_id = gem_port_id;

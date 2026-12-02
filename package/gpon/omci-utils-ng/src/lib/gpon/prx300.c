@@ -3505,12 +3505,15 @@ struct prx300_gem_ent {
 	u32 dir;
 	u32 enable;
 	u32 enc;
+	int tcont_idx;
 	u32 tcont_ifidx;
 	char ifname[16];
 };
 
 static struct prx300_tcont_ent g_tconts[32];
 static struct prx300_gem_ent g_gems[256];
+static u16 g_gem_tcont_hint_gid;
+static int g_gem_tcont_hint_idx = -1;
 
 static void prx300_dataplane_reset(void)
 {
@@ -3524,6 +3527,10 @@ static void prx300_dataplane_reset(void)
 	prx300_netdev_del_matching(prx300_is_data_gem_name, true);
 	prx300_netdev_del_matching(prx300_is_data_tcont_name, false);
 	memset(g_gems, 0, sizeof g_gems);
+	for (int i = 0; i < 256; i++)
+		g_gems[i].tcont_idx = -1;
+	g_gem_tcont_hint_gid = 0u;
+	g_gem_tcont_hint_idx = -1;
 	memset(g_tconts, 0, sizeof g_tconts);
 	for (int i = 0; i < 32; i++)
 		g_tconts[i].alloc_id = 0xffu;
@@ -3566,6 +3573,29 @@ static u32 prx300_first_active_tcont_ifidx(void)
 		}
 	}
 	return 0u;
+}
+
+static u32 prx300_tcont_ifidx_for(int tcont_idx)
+{
+	if (tcont_idx >= 0 && tcont_idx < 32) {
+		if (g_tconts[tcont_idx].used && g_tconts[tcont_idx].alloc_id > 0u &&
+		    g_tconts[tcont_idx].alloc_id != 0xffu && g_tconts[tcont_idx].alloc_id < 0xffffu &&
+		    g_tconts[tcont_idx].ifname[0])
+			return if_nametoindex(g_tconts[tcont_idx].ifname);
+		return 0u;
+	}
+	return prx300_first_active_tcont_ifidx();
+}
+
+void prx300_gem_tcont_hint(u16 gem_port_id, int tcont_idx)
+{
+	if (!prx300_is_active() || gem_port_id == 0u || tcont_idx < 0 || tcont_idx >= 32)
+		return;
+	g_gem_tcont_hint_gid = gem_port_id;
+	g_gem_tcont_hint_idx = tcont_idx;
+	int slot = prx300_gem_find_by_id(gem_port_id);
+	if (slot > 0)
+		g_gems[slot].tcont_idx = tcont_idx;
 }
 
 /* ---- PRX300 omcid Falcon-ioctl translator ---- */
@@ -3716,8 +3746,9 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 						bool rebuilt_gem = false;
 						for (int i = 1; i < 256; i++) {
 							struct prx300_gem_ent *g = &g_gems[i];
-							if (!g->used || g->is_mc || g->dir == 2u ||
-							    g->tcont_ifidx != 0u)
+							bool match_tcont = (g->tcont_idx == (int)idx && g->tcont_ifidx != tc_ifidx) ||
+									   (g->tcont_idx < 0 && g->tcont_ifidx == 0u);
+							if (!g->used || g->is_mc || g->dir == 2u || !match_tcont)
 								continue;
 							if (g->gem_id == g_mgmt_gem_id)
 								prx300_mgmt_del_locked();
@@ -3792,9 +3823,24 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 			int slot = prx300_gem_alloc_slot(gid);
 			if (slot > 0) {
 				struct prx300_gem_ent *g = &g_gems[slot];
+				bool was_used = g->used;
+				u32 old_tc = g->tcont_ifidx;
 				u32 eff_dir = dir ? dir : 3u;
+				if (!was_used)
+					g->tcont_idx = -1;
+				if (g_gem_tcont_hint_gid == (u16)gid && g_gem_tcont_hint_idx >= 0) {
+					g->tcont_idx = g_gem_tcont_hint_idx;
+					g_gem_tcont_hint_gid = 0u;
+					g_gem_tcont_hint_idx = -1;
+				}
 				u32 tc_ifidx = (is_mc || eff_dir == 2u) ?
-					       0u : prx300_first_active_tcont_ifidx();
+					       0u : prx300_tcont_ifidx_for(g->tcont_idx);
+				if (was_used && old_tc != tc_ifidx) {
+					if (g->gem_id == g_mgmt_gem_id)
+						prx300_mgmt_del_locked();
+					prx300_del_vlan_children_of(g->ifname);
+					(void)prx300_gem_netdev_del(g->ifname);
+				}
 				g->used = true;
 				g->gem_id = gid;
 				g->is_omci = is_omci;
@@ -3812,6 +3858,14 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 					(u8)(enc ? 1u : 0u), 0u, (u8)(is_mc ? 1u : 0u));
 				if_disable_ipv6(g->ifname);
 				(void)if_set_flags(g->ifname, IFF_UP | IFF_PROMISC);
+				if (was_used && old_tc != tc_ifidx) {
+					if (g_svc_nrules > 0u) {
+						g_svc_applied = false;
+						prx300_svc_apply_locked();
+					}
+					if (g_mgmt_gem_id != 0u)
+						prx300_mgmt_apply_locked();
+				}
 			}
 		}
 		return 0;
