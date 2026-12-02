@@ -786,6 +786,48 @@ void prx300_cred_get(u8 sn[8], u8 reg_id[36])
 		memcpy(reg_id, g_prx300_reg, 36u);
 }
 
+int prx300_cred_hw_read(u8 sn[8], u8 reg_id[36], u8 *mode_out)
+{
+	u8 mode = PRX300_PON_MODE_XGSPON;
+	u8 rep[44];
+	int n;
+	FILE *f = fopen("/sys/kernel/debug/pon_mbox/status", "r");
+	if (f) {
+		char line[128];
+		while (fgets(line, sizeof line, f)) {
+			unsigned m = 0;
+			if (sscanf(line, "mode: %u", &m) == 1 && m >= 1u && m <= 3u) {
+				mode = (u8)m;
+				break;
+			}
+		}
+		fclose(f);
+	}
+	if (mode_out)
+		*mode_out = mode;
+	memset(rep, 0, sizeof rep);
+	if (mode == PRX300_PON_MODE_GPON) {
+		n = prx300_mbox_send(PRX300_GPON_CRED_CMD_ID, PRX300_MBOX_D_READ, NULL, 0, rep, 20u);
+		if (n < 20)
+			return n < 0 ? n : -EPROTO;
+		if (sn)
+			memcpy(sn, rep, 8u);
+		if (reg_id) {
+			memset(reg_id, 0, 36u);
+			memcpy(reg_id, rep + 10, 10u);
+		}
+		return 0;
+	}
+	n = prx300_mbox_send(PRX300_XGPON_CRED_CMD_ID, PRX300_MBOX_D_READ, NULL, 0, rep, 44u);
+	if (n < 44)
+		return n < 0 ? n : -EPROTO;
+	if (sn)
+		memcpy(sn, rep, 8u);
+	if (reg_id)
+		memcpy(reg_id, rep + 8, 36u);
+	return 0;
+}
+
 int prx300_cred_set(const u8 sn[8], const u8 *reg_id, u32 reg_len, u8 pon_mode)
 {
 	u8 payload[44];

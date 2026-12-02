@@ -90,6 +90,8 @@ int prx300_gsw_mac_table(struct prx300_mac_entry *out, u32 cap);
 /* Configure ONU Serial Number & Registration ID / Password via pon_mbox. */
 int prx300_cred_set(const u8 sn[8], const u8 *reg_id, u32 reg_len, u8 pon_mode);
 void prx300_cred_get(u8 sn[8], u8 reg_id[36]);
+/* Read active ONU Serial Number & Registration ID / Password directly from PON FW (0x2055/0x2056). */
+int prx300_cred_hw_read(u8 sn[8], u8 reg_id[36], u8 *mode_out);
 
 /* Create/delete a pon_eth RTNL "gem" netdevice on pon0 and bring it UP. */
 int prx300_gem_netdev_add(const char *ifname, u8 gem_idx, u16 gem_id);

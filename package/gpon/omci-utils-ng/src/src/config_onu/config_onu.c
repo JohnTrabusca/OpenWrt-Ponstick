@@ -2731,6 +2731,55 @@ static int co_sbx_verb(const char *c, int argc, char **argv)
 }
 #endif
 
+static int cmd_hw_cred(void)
+{
+	if (!prx300_is_active())
+		return 1;
+	u8 sn[8], reg[36], mode = 0;
+	if (prx300_cred_hw_read(sn, reg, &mode) != 0)
+		return 1;
+	char sn_s[20], pw_s[64], pw_hex[24];
+	bool ascii_ven = true;
+	for (int i = 0; i < 4; i++) {
+		if (!((sn[i] >= 'A' && sn[i] <= 'Z') || (sn[i] >= '0' && sn[i] <= '9')))
+			ascii_ven = false;
+	}
+	if (ascii_ven)
+		snprintf(sn_s, sizeof sn_s, "%c%c%c%c%02X%02X%02X%02X",
+			 sn[0], sn[1], sn[2], sn[3], sn[4], sn[5], sn[6], sn[7]);
+	else
+		snprintf(sn_s, sizeof sn_s, "%02X%02X%02X%02X%02X%02X%02X%02X",
+			 sn[0], sn[1], sn[2], sn[3], sn[4], sn[5], sn[6], sn[7]);
+	snprintf(pw_hex, sizeof pw_hex, "%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x",
+		 reg[0], reg[1], reg[2], reg[3], reg[4],
+		 reg[5], reg[6], reg[7], reg[8], reg[9]);
+	int fmt = co_ploam_notation(reg, pw_s, sizeof pw_s);
+	const char *mstr = mode == 1u ? "gpon" : mode == 2u ? "xgpon" : "xgspon";
+	char out[256];
+	size_t n = (size_t)snprintf(out, sizeof out,
+				    "{\"source\":\"pon_fw\",\"mode\":\"%s\",\"sn\":\"%s\",\"pw_hex\":\"%s\",",
+				    mstr, sn_s, pw_hex);
+	if (!pw_s[0]) {
+		n += (size_t)snprintf(out + n, sizeof out - n, "\"pw\":null,\"pw_fmt\":null}\n");
+	} else {
+		n += (size_t)snprintf(out + n, sizeof out - n, "\"pw\":\"");
+		for (const char *p = pw_s; *p && n + 4 < sizeof out; p++) {
+			if (*p == '"' || *p == '\\')
+				out[n++] = '\\';
+			out[n++] = *p;
+		}
+		n += (size_t)snprintf(out + n, sizeof out - n, "\",\"pw_fmt\":\"%s\"}\n",
+				      fmt == 1 ? "hex" : "text");
+	}
+	explicit_bzero(reg, sizeof reg);
+	explicit_bzero(pw_s, sizeof pw_s);
+	explicit_bzero(pw_hex, sizeof pw_hex);
+	ssize_t _w = write(1, out, n);
+	(void)_w;
+	explicit_bzero(out, sizeof out);
+	return 0;
+}
+
 int main(int argc, char **argv, char **envp);
 int main(int argc, char **argv, char **envp)
 {
@@ -2775,6 +2824,7 @@ int main(int argc, char **argv, char **envp)
 	else if (str_eq(c, "uboot_check")) return co_uboot_check(argc > 2 ? argv[2] : NULL);   /* TASKS #669: the agent API */
 	else if (str_eq(c, "uboot_sf")) return co_uboot_sf(argc > 2 ? argv[2] : "");   /* W735: U-Boot's 100 MHz kernel read */
 	else if (str_eq(c, "prx_console")) return cmd_prx_console(argc > 2 ? argv[2] : NULL);
+	else if (str_eq(c, "hw_cred")) return cmd_hw_cred();
 	else if (str_eq(c, "boot")) return co_boot_verb(argc, argv);   /* TASKS #657 step B: the native bring-up (boot/) */
 	else {                                          /* stock: any verb exited 0 silently (W855) */
 		dprintf(2, "config_onu: unknown command '%s'\n%s", c, co_usage);

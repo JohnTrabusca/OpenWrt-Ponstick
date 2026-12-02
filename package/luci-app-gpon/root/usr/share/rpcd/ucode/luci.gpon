@@ -1129,18 +1129,23 @@ function info() {
 		return set ? u : (envv ?? null);
 	};
 	const prx = prx300_pon_status();
-	const u_sn = cu.get('gpon', 'onu', 'nSerial');
-	const u_sn_s = (type(u_sn) == 'string' && trim(u_sn) != '') ? trim(u_sn) : null;
-	const u_pw = cu.get('gpon', 'onu', 'ploam_password');
-	const u_pw_set = (type(u_pw) == 'string' && u_pw != '');
-	const u_pw_fmt = cu.get('gpon', 'onu', 'ploam_password_fmt');
-	const u_pw_is_hex = (type(u_pw_fmt) == 'string' && trim(u_pw_fmt) == 'hex');
+	let hw_cred = null;
+	if (prx.is_prx300) {
+		const hr = exec_argv('/usr/sbin/config_onu', [ 'hw_cred' ], { secs: 3 });
+		if (hr.rc == 0 && hr.out) {
+			try {
+				const parsed = json(hr.out);
+				if (type(parsed) == 'object')
+					hw_cred = parsed;
+			} catch (e) {}
+		}
+	}
 	const r = {
-		gpon_sn: u_sn_s ?? env.nSerial ?? env.Serial_num ?? null,
+		gpon_sn: hw_cred ? (hw_cred.sn ?? null) : (env.nSerial ?? env.Serial_num ?? null),
 		loid: cred(0, 'omci_loid', env.omci_loid),
 		loid_pwd: cred(1, 'omci_lpwd', env.omci_lpwd),
-		ploam_pwd: u_pw_set ? u_pw : (pw ? pw.value : null),
-		ploam_pwd_fmt: u_pw_set ? (u_pw_is_hex ? 'hex' : 'text') : (pw ? pw.fmt : null), // 'text' | 'hex' (the ONU page's notation of the same 10 bytes)
+		ploam_pwd: hw_cred ? (hw_cred.pw ?? null) : (pw ? pw.value : null),
+		ploam_pwd_fmt: hw_cred ? (hw_cred.pw_fmt ?? null) : (pw ? pw.fmt : null), // 'text' | 'hex' (read from PON FW on PRX300)
 		firmware: si.firmware,
 		iop_version: si.iop_version,
 		active_bank: sl.flash ? sl.current : 'ram',
