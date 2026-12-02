@@ -17,6 +17,9 @@ int dp_swdev_bridge_port_cfg_set(struct br_info *br_item,
 int dp_swdev_bridge_port_cfg_reset(struct br_info *br_item,
 				   int inst, int bport);
 int dp_swdev_bridge_cfg_set(struct br_info *br_item);
+int dp_swdev_mdb_set(int inst, u16 fid, const u8 addr[ETH_ALEN],
+		     const u16 port_map[16]);
+int dp_swdev_mdb_del(int inst, u16 fid, const u8 addr[ETH_ALEN]);
 int dp_swdev_free_brcfg(int inst, u16 fid);
 int dp_gswip_ext_vlan(int inst, int vap, int ep);
 int dp_swdev_port_learning_limit_set(int inst, int bport, int learning_limit);

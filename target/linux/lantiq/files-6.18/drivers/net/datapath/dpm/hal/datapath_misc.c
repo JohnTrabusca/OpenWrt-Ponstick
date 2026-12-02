@@ -3101,6 +3101,8 @@ int register_dp_capability(int flag)
 	cap->info.swdev_bridge_cfg_set = dp_swdev_bridge_cfg_set;
 	cap->info.swdev_bridge_port_cfg_reset = dp_swdev_bridge_port_cfg_reset;
 	cap->info.swdev_bridge_port_cfg_set = dp_swdev_bridge_port_cfg_set;
+	cap->info.swdev_mdb_set = dp_swdev_mdb_set;
+	cap->info.swdev_mdb_del = dp_swdev_mdb_del;
 	cap->info.dp_mac_set = dp_gsw_add_mac_entry;
 	cap->info.dp_mac_reset = dp_gsw_del_mac_entry;
 	cap->info.dp_mac_reset_port = dp_gsw_del_mac_port;

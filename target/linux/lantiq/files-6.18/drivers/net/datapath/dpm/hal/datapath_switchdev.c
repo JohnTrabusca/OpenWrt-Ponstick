@@ -429,6 +429,84 @@ int dp_swdev_bridge_port_cfg_reset(struct br_info *br_item,
 	return DP_SUCCESS;
 }
 
+static void dp_swdev_igmp_trap_enable(int inst)
+{
+	static bool igmp_trap_done;
+	struct core_ops *gsw_ops;
+	GSW_multicastSnoopCfg_t scfg;
+
+	if (igmp_trap_done)
+		return;
+
+	gsw_ops = dp_port_prop[inst].ops[GSWIP_R];
+	if (!gsw_ops || !gsw_ops->gsw_multicast_ops.Multicast_SnoopCfgSet)
+		return;
+
+	memset(&scfg, 0, sizeof(scfg));
+	scfg.eIGMP_Mode = GSW_MULTICAST_SNOOP_MODE_FORWARD;
+	scfg.bIGMPv3 = 1;
+	scfg.eForwardPort = GSW_PORT_FORWARD_CPU;
+	scfg.bCrossVLAN = 0;
+
+	if (gsw_ops->gsw_multicast_ops.Multicast_SnoopCfgSet(gsw_ops, &scfg) ==
+	    GSW_statusOk) {
+		igmp_trap_done = true;
+		DP_DEBUG(DP_DBG_FLAG_SWDEV,
+			 "%s: enabled GSWIP IGMP/MLD CPU trap (inst=%d)\n",
+			 __func__, inst);
+	}
+}
+
+int dp_swdev_mdb_set(int inst, u16 fid, const u8 addr[ETH_ALEN],
+		     const u16 port_map[16])
+{
+	struct core_ops *gsw_ops;
+	GSW_MAC_tableAdd_t mac_add;
+
+	gsw_ops = dp_port_prop[inst].ops[GSWIP_R];
+	if (!gsw_ops || !gsw_ops->gsw_swmac_ops.MAC_TableEntryAdd)
+		return -EOPNOTSUPP;
+
+	memset(&mac_add, 0, sizeof(mac_add));
+	mac_add.nFId = fid;
+	mac_add.nPortId = 0x80000000;
+	mac_add.bStaticEntry = 1;
+	memcpy(mac_add.nMAC, addr, ETH_ALEN);
+	memcpy(mac_add.nPortMap, port_map, sizeof(mac_add.nPortMap));
+
+	if (gsw_ops->gsw_swmac_ops.MAC_TableEntryAdd(gsw_ops, &mac_add) !=
+	    GSW_statusOk) {
+		pr_err("%s: MAC_TableEntryAdd failed fid=%u mac=%pM\n",
+		       __func__, fid, addr);
+		return -EIO;
+	}
+
+	return 0;
+}
+
+int dp_swdev_mdb_del(int inst, u16 fid, const u8 addr[ETH_ALEN])
+{
+	struct core_ops *gsw_ops;
+	GSW_MAC_tableRemove_t mac_rm;
+
+	gsw_ops = dp_port_prop[inst].ops[GSWIP_R];
+	if (!gsw_ops || !gsw_ops->gsw_swmac_ops.MAC_TableEntryRemove)
+		return -EOPNOTSUPP;
+
+	memset(&mac_rm, 0, sizeof(mac_rm));
+	mac_rm.nFId = fid;
+	memcpy(mac_rm.nMAC, addr, ETH_ALEN);
+
+	if (gsw_ops->gsw_swmac_ops.MAC_TableEntryRemove(gsw_ops, &mac_rm) !=
+	    GSW_statusOk) {
+		pr_err("%s: MAC_TableEntryRemove failed fid=%u mac=%pM\n",
+		       __func__, fid, addr);
+		return -EIO;
+	}
+
+	return 0;
+}
+
 int dp_swdev_bridge_cfg_set(struct br_info *br_item)
 {
 	GSW_BRIDGE_config_t brcfg = { 0 };
@@ -438,6 +516,7 @@ int dp_swdev_bridge_cfg_set(struct br_info *br_item)
 	struct persist_bridge_port *pbp;
 	bool sw_broadcast = false, sw_multicast = false,
 	     sw_unknown_unicast = false;
+	bool mc_snooping = br_item->persist->mc_snooping;
 
 	sw_broadcast = br_item->persist->avm_flood_ratelimit != 0;
 	sw_multicast = br_item->persist->avm_flood_ratelimit != 0;
@@ -454,12 +533,18 @@ int dp_swdev_bridge_cfg_set(struct br_info *br_item)
 		sw_unknown_unicast |= !(pbp->flags & DP_PORT_FLOOD);
 	}
 
+	if (mc_snooping)
+		dp_swdev_igmp_trap_enable(br_item->inst);
+
 	gsw_ops = dp_port_prop[br_item->inst].ops[GSWIP_R];
 
 	brcfg.nBridgeId = br_item->fid;
 	brcfg.eMask = GSW_BRIDGE_CONFIG_MASK_FORWARDING_MODE;
 	brcfg.eForwardBroadcast = sw_broadcast ? GSW_BRIDGE_FORWARD_CPU : GSW_BRIDGE_FORWARD_FLOOD;
-	brcfg.eForwardUnknownMulticastIp = sw_multicast ? GSW_BRIDGE_FORWARD_CPU : GSW_BRIDGE_FORWARD_FLOOD;
+	if (mc_snooping)
+		brcfg.eForwardUnknownMulticastIp = GSW_BRIDGE_FORWARD_DISCARD;
+	else
+		brcfg.eForwardUnknownMulticastIp = sw_multicast ? GSW_BRIDGE_FORWARD_CPU : GSW_BRIDGE_FORWARD_FLOOD;
 	brcfg.eForwardUnknownMulticastNonIp = sw_multicast ? GSW_BRIDGE_FORWARD_CPU : GSW_BRIDGE_FORWARD_FLOOD;
 	brcfg.eForwardUnknownUnicast = sw_unknown_unicast ? GSW_BRIDGE_FORWARD_CPU : GSW_BRIDGE_FORWARD_FLOOD;
 	if (gsw_ops->gsw_brdg_ops.Bridge_ConfigSet(gsw_ops, &brcfg)) {

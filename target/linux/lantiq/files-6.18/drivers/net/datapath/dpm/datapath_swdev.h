@@ -54,6 +54,7 @@ struct persist_bridge {
 	 * dp_swdev_bridge_add_rcu().
 	 */
 	int avm_flood_ratelimit;
+	bool mc_snooping;
 };
 
 #define DP_PORT_ISOLATED		BIT(0)
@@ -80,6 +81,12 @@ struct persist_bridge_port {
 	u32 flags;
 };
 
+struct dp_mdb_entry {
+	struct list_head list;
+	u8 addr[ETH_ALEN];
+	u16 port_map[16];
+};
+
 struct br_info {
 	struct hlist_node br_hlist;
 	struct net_device *dev; /* bridge dev */
@@ -89,6 +96,7 @@ struct br_info {
 	u32 inst;
 	u32 dp_port;
 	struct list_head bp_list;
+	struct list_head mdb_list;
 	bool br_vlan_en; /* VLAN Enabled for this bridge */
 	u32 max_vlan_limit; /* Max Vlan allowed for this bridge */
 	u32 max_brid_limit; /* Max Brid allowed for this bridge */

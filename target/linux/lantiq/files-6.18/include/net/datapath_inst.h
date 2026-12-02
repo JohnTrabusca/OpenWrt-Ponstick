@@ -168,6 +168,9 @@ struct inst_info {
 					 int bport);
 	int (*swdev_bridge_port_cfg_reset)(struct br_info *br_item,
 					   int inst, int bport);
+	int (*swdev_mdb_set)(int inst, u16 fid, const u8 addr[ETH_ALEN],
+			     const u16 port_map[16]);
+	int (*swdev_mdb_del)(int inst, u16 fid, const u8 addr[ETH_ALEN]);
 	int (*swdev_port_learning_limit_set)(int inst, int bport,
 					     int learning_limit);
 	int (*dp_mac_set)(int bport, int fid, int inst, u8 *addr);

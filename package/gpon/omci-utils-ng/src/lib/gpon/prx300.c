@@ -1244,19 +1244,25 @@ static void br_set_sysfs(const char *brname, const char *attr, const char *val)
 	}
 }
 
-static void prx300_br_port_set_isolated(const char *brname, const char *ifname, bool on)
+static void prx300_br_port_set_sysfs(const char *brname, const char *ifname,
+				     const char *attr, const char *val)
 {
-	char path[112];
+	char path[128];
 	FILE *f;
 
-	if (!brname || !brname[0] || !ifname || !ifname[0])
+	if (!brname || !brname[0] || !ifname || !ifname[0] || !attr || !val)
 		return;
-	snprintf(path, sizeof path, "/sys/class/net/%s/brif/%s/isolated", brname, ifname);
+	snprintf(path, sizeof path, "/sys/class/net/%s/brif/%s/%s", brname, ifname, attr);
 	f = fopen(path, "w");
 	if (f) {
-		fputs(on ? "1\n" : "0\n", f);
+		fprintf(f, "%s\n", val);
 		fclose(f);
 	}
+}
+
+static void prx300_br_port_set_isolated(const char *brname, const char *ifname, bool on)
+{
+	prx300_br_port_set_sysfs(brname, ifname, "isolated", on ? "1" : "0");
 }
 
 static int if_enslave_port(const char *ifname, const char *brname, bool isolate)
@@ -2161,6 +2167,44 @@ static bool prx300_svc_rules_equal(const struct prx300_svc_rule *a,
 	return true;
 }
 
+static void prx300_br_classify(const struct prx300_svc_desired *d, const char *brname,
+			       bool *has_mc, bool *has_uc)
+{
+	*has_mc = false;
+	*has_uc = false;
+	for (u32 i = 0u; i < d->n_ports; i++) {
+		const struct prx300_port_spec *wp = &d->ports[i];
+		unsigned long gid;
+		char *end = NULL;
+
+		if (strcmp(wp->brname, brname) != 0)
+			continue;
+		if (strncmp(wp->ifname, "gem", 3) != 0)
+			continue;
+		gid = strtoul(wp->ifname + 3, &end, 10);
+		if (!end || end == wp->ifname + 3 || (*end != '\0' && *end != '.'))
+			continue;
+		for (u32 j = 0u; j < g_svc_nrules; j++) {
+			if ((unsigned long)g_svc_rules[j].gem_id != gid)
+				continue;
+			if (g_svc_rules[j].mc)
+				*has_mc = true;
+			else
+				*has_uc = true;
+		}
+	}
+}
+
+static void prx300_br_apply_mcast_cfg(const char *brname, bool has_mc, bool has_uc)
+{
+	br_set_sysfs(brname, "multicast_snooping", has_mc ? "1" : "0");
+	if (has_mc) {
+		br_set_sysfs(brname, "multicast_querier", has_uc ? "0" : "1");
+		br_set_sysfs(brname, "multicast_igmp_version",
+			     g_igmp_ver == 3u ? "3" : "2");
+	}
+}
+
 static void prx300_want_swv(struct prx300_svc_desired *d, s32 rvid, char br_out[16])
 {
 	char lan_vif[16];
@@ -2416,12 +2460,16 @@ static void prx300_svc_apply_locked(void)
 						 d.vlans[i].vid, d.vlans[i].pcp);
 	}
 
-	/* 6. Ensure missing bridges; skip already active ones */
+	/* 6. Ensure missing bridges and apply multicast snooping policy */
 	for (u32 i = 0u; i < d.n_brs; i++) {
-		if (prx300_find_br_name(g_managed_brs, g_n_managed_brs, d.brs[i]) >= 0 &&
-		    if_nametoindex(d.brs[i]) != 0u)
-			continue;
-		(void)prx300_bridge_ensure_cfg(d.brs[i]);
+		bool has_mc = false, has_uc = false;
+
+		prx300_br_classify(&d, d.brs[i], &has_mc, &has_uc);
+		if (prx300_find_br_name(g_managed_brs, g_n_managed_brs, d.brs[i]) < 0 ||
+		    if_nametoindex(d.brs[i]) == 0u)
+			(void)prx300_bridge_ensure_cfg(d.brs[i]);
+		if (if_nametoindex(d.brs[i]) != 0u)
+			prx300_br_apply_mcast_cfg(d.brs[i], has_mc, has_uc);
 	}
 
 	/* 7. Enslave missing, moved, or recreated bridge ports; skip unchanged ones */
@@ -2431,8 +2479,9 @@ static void prx300_svc_apply_locked(void)
 		bool recreated = (wv_idx >= 0 && !want_v_kept[wv_idx]);
 		int cp_idx = prx300_find_port_spec(g_cur_ports, g_n_cur_ports, wp->ifname);
 		char brif_path[112];
-		bool in_br;
+		bool in_br, has_mc = false, has_uc = false;
 
+		prx300_br_classify(&d, wp->brname, &has_mc, &has_uc);
 		snprintf(brif_path, sizeof brif_path, "/sys/class/net/%s/brif/%s",
 			 wp->brname, wp->ifname);
 		in_br = (access(brif_path, F_OK) == 0);
@@ -2440,12 +2489,18 @@ static void prx300_svc_apply_locked(void)
 		    strcmp(g_cur_ports[cp_idx].brname, wp->brname) == 0 && in_br) {
 			if (g_cur_ports[cp_idx].isolate != wp->isolate)
 				prx300_br_port_set_isolated(wp->brname, wp->ifname, wp->isolate);
-			continue;
-		}
-		if (if_nametoindex(wp->brname) != 0u && if_nametoindex(wp->ifname) != 0u) {
+		} else if (if_nametoindex(wp->brname) != 0u && if_nametoindex(wp->ifname) != 0u) {
 			(void)if_enslave_port(wp->ifname, wp->brname, wp->isolate);
 			if (!wp->isolate)
 				prx300_br_port_set_isolated(wp->brname, wp->ifname, false);
+		}
+		if (has_mc && access(brif_path, F_OK) == 0) {
+			if (strncmp(wp->ifname, "gem", 3) == 0)
+				prx300_br_port_set_sysfs(wp->brname, wp->ifname,
+							 "multicast_router", "2");
+			else
+				prx300_br_port_set_sysfs(wp->brname, wp->ifname,
+							 "multicast_fast_leave", "1");
 		}
 	}
 

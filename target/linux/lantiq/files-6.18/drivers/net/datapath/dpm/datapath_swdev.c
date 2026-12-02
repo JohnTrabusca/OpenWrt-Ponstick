@@ -161,6 +161,7 @@ dp_persist_bridge_add_rcu(struct net_device *br_dev,
 	*br = *br_init;
 
 	br->dev = br_dev;
+	br->mc_snooping = br_multicast_enabled(br_dev);
 	INIT_LIST_HEAD(&br->bp_list);
 
 	list_add_rcu(&br->list, &persist_bridge_list);
@@ -458,6 +459,61 @@ static int dp_swdev_add_bport_to_list(struct br_info *br_item,
 	return DP_SUCCESS;
 }
 
+static bool dp_mdb_portmap_empty(const u16 port_map[16])
+{
+	int i;
+
+	for (i = 0; i < 16; i++) {
+		if (port_map[i])
+			return false;
+	}
+	return true;
+}
+
+static void dp_swdev_mdb_purge_bport(struct br_info *br_info, int bport)
+{
+	struct inst_info *i_info = &dp_port_prop[br_info->inst].info;
+	struct dp_mdb_entry *entry, *tmp;
+
+	if (bport < 0 || bport >= 256)
+		return;
+
+	list_for_each_entry_safe(entry, tmp, &br_info->mdb_list, list) {
+		u16 bit = BIT(bport & 15);
+		int word = bport >> 4;
+
+		if (!(entry->port_map[word] & bit))
+			continue;
+
+		entry->port_map[word] &= ~bit;
+		if (dp_mdb_portmap_empty(entry->port_map)) {
+			if (i_info->swdev_mdb_del)
+				i_info->swdev_mdb_del(br_info->inst,
+						      br_info->fid,
+						      entry->addr);
+			list_del(&entry->list);
+			kfree(entry);
+		} else if (i_info->swdev_mdb_set) {
+			i_info->swdev_mdb_set(br_info->inst, br_info->fid,
+					      entry->addr, entry->port_map);
+		}
+	}
+}
+
+static void dp_swdev_mdb_flush_all(struct br_info *br_info)
+{
+	struct inst_info *i_info = &dp_port_prop[br_info->inst].info;
+	struct dp_mdb_entry *entry, *tmp;
+
+	list_for_each_entry_safe(entry, tmp, &br_info->mdb_list, list) {
+		if (i_info->swdev_mdb_del)
+			i_info->swdev_mdb_del(br_info->inst, br_info->fid,
+					      entry->addr);
+		list_del(&entry->list);
+		kfree(entry);
+	}
+}
+
 static int dp_swdev_clr_gswip_cfg(struct bridge_id_entry_item *br_item,
 				  u8 *addr, struct net_device *dev)
 {
@@ -478,6 +534,8 @@ static int dp_swdev_clr_gswip_cfg(struct bridge_id_entry_item *br_item,
 
 	i_info = &dp_port_prop[br_item->inst].info;
 
+	dp_swdev_mdb_purge_bport(br_info, br_item->bportid);
+
 	/* dev is the bridge port member dev */
 	if (i_info->vlan_aware_flag)
 		dp_register_bport_vlan(br_info, dev, br_item->bportid,
@@ -489,6 +547,7 @@ static int dp_swdev_clr_gswip_cfg(struct bridge_id_entry_item *br_item,
 	ret = i_info->swdev_bridge_port_cfg_reset(br_info, br_item->inst,
 						  br_item->bportid);
 	if (ret == DEL_BRENTRY) {
+		dp_swdev_mdb_flush_all(br_info);
 		i_info->swdev_free_brcfg(br_item->inst, br_item->fid);
 
 		if (i_info->vlan_aware_flag)
@@ -596,6 +655,7 @@ static int dp_swdev_cfg_gswip(struct bridge_id_entry_item *br_item,
 		br_info->dev = br_item->dev;
 
 		INIT_LIST_HEAD(&br_info->bp_list);
+		INIT_LIST_HEAD(&br_info->mdb_list);
 		INIT_LIST_HEAD(&br_info->br_vlan_list);
 
 		ret = i_info->swdev_bridge_cfg_set(br_info);
@@ -1010,10 +1070,127 @@ static int dp_swdev_port_attr_set(struct net_device *dev,
 		ret = dp_swdev_port_attr_bridge_flags_set(attr->orig_dev,
 							  attr->u.brport_flags);
 		break;
+	case SWITCHDEV_ATTR_ID_BRIDGE_MC_DISABLED: {
+		struct persist_bridge *pb;
+		struct br_info *br_info;
+		struct inst_info *i_info;
+		bool snooping = !attr->u.mc_disabled;
+
+		br_dev = attr->orig_dev;
+		if (!br_dev || !netif_is_bridge_master(br_dev))
+			return -EOPNOTSUPP;
+
+		DP_LIB_LOCK(&dp_lock);
+		pb = dp_persist_bridge_lookup_rcu(br_dev);
+		if (pb && pb->mc_snooping != snooping) {
+			pb->mc_snooping = snooping;
+			br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
+			if (br_info) {
+				i_info = &dp_port_prop[br_info->inst].info;
+				i_info->swdev_bridge_cfg_set(br_info);
+			}
+		}
+		DP_LIB_UNLOCK(&dp_lock);
+		ret = 0;
+		break;
+	}
 	default:
 		break;
 	}
 
+	return ret;
+}
+
+static int dp_swdev_port_mdb_update(struct net_device *orig_dev,
+				    const struct switchdev_obj_port_mdb *mdb,
+				    bool add)
+{
+	struct net_device *br_dev;
+	struct br_info *br_info;
+	struct inst_info *i_info;
+	struct dp_mdb_entry *entry, *found = NULL;
+	dp_subif_t *subif;
+	int bp, word, ret = 0;
+	u16 bit;
+
+	if (!orig_dev || netif_is_bridge_master(orig_dev))
+		return 0;
+
+	br_dev = netdev_master_upper_dev_get(orig_dev);
+	if (!br_dev || !netif_is_bridge_master(br_dev))
+		return -EOPNOTSUPP;
+
+	subif = kzalloc(sizeof(*subif), GFP_KERNEL);
+	if (!subif)
+		return -ENOMEM;
+
+	if (dp_get_netif_subifid(orig_dev, NULL, NULL, NULL, subif, 0)) {
+		kfree(subif);
+		return 0;
+	}
+
+	bp = subif->bport;
+	kfree(subif);
+	if (bp < 0 || bp >= 256)
+		return -EINVAL;
+
+	word = bp >> 4;
+	bit = BIT(bp & 15);
+
+	DP_LIB_LOCK(&dp_lock);
+	br_info = dp_swdev_bridge_entry_lookup_rcu(br_dev);
+	if (!br_info) {
+		DP_LIB_UNLOCK(&dp_lock);
+		return 0;
+	}
+
+	i_info = &dp_port_prop[br_info->inst].info;
+	if (!i_info->swdev_mdb_set || !i_info->swdev_mdb_del) {
+		DP_LIB_UNLOCK(&dp_lock);
+		return -EOPNOTSUPP;
+	}
+
+	list_for_each_entry(entry, &br_info->mdb_list, list) {
+		if (ether_addr_equal(entry->addr, mdb->addr)) {
+			found = entry;
+			break;
+		}
+	}
+
+	if (add) {
+		if (!found) {
+			found = kzalloc(sizeof(*found), GFP_ATOMIC);
+			if (!found) {
+				DP_LIB_UNLOCK(&dp_lock);
+				return -ENOMEM;
+			}
+			ether_addr_copy(found->addr, mdb->addr);
+			list_add_tail(&found->list, &br_info->mdb_list);
+		}
+		if (!(found->port_map[word] & bit)) {
+			found->port_map[word] |= bit;
+			ret = i_info->swdev_mdb_set(br_info->inst,
+						    br_info->fid,
+						    found->addr,
+						    found->port_map);
+		}
+	} else if (found && (found->port_map[word] & bit)) {
+		found->port_map[word] &= ~bit;
+		if (dp_mdb_portmap_empty(found->port_map)) {
+			ret = i_info->swdev_mdb_del(br_info->inst,
+						    br_info->fid,
+						    found->addr);
+			list_del(&found->list);
+			kfree(found);
+		} else {
+			ret = i_info->swdev_mdb_set(br_info->inst,
+						    br_info->fid,
+						    found->addr,
+						    found->port_map);
+		}
+	}
+
+	DP_LIB_UNLOCK(&dp_lock);
 	return ret;
 }
 
@@ -1022,6 +1199,14 @@ static int dp_swdev_port_obj_add(struct net_device *dev,
 				 const struct switchdev_obj *obj,
 				 struct netlink_ext_ack *extack)
 {
+	if (dp_mod_exiting)
+		return -EOPNOTSUPP;
+
+	if (obj->id == SWITCHDEV_OBJ_ID_PORT_MDB)
+		return dp_swdev_port_mdb_update(obj->orig_dev,
+						SWITCHDEV_OBJ_PORT_MDB(obj),
+						true);
+
 	return -EOPNOTSUPP;
 }
 
@@ -1029,6 +1214,14 @@ static int dp_swdev_port_obj_del(struct net_device *dev,
 				 const void *ctx,
 				 const struct switchdev_obj *obj)
 {
+	if (dp_mod_exiting)
+		return -EOPNOTSUPP;
+
+	if (obj->id == SWITCHDEV_OBJ_ID_PORT_MDB)
+		return dp_swdev_port_mdb_update(obj->orig_dev,
+						SWITCHDEV_OBJ_PORT_MDB(obj),
+						false);
+
 	return -EOPNOTSUPP;
 }
 
@@ -1162,6 +1355,7 @@ int dp_notif_br_alloc(struct net_device *br_dev)
 		}
 
 		INIT_LIST_HEAD(&br_info->bp_list);
+		INIT_LIST_HEAD(&br_info->mdb_list);
 		INIT_LIST_HEAD(&br_info->br_vlan_list);
 		br_info->dev = br_dev;
 		br_info->fid = br_id;
