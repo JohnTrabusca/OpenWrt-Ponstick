@@ -1129,12 +1129,18 @@ function info() {
 		return set ? u : (envv ?? null);
 	};
 	const prx = prx300_pon_status();
+	const u_sn = cu.get('gpon', 'onu', 'nSerial');
+	const u_sn_s = (type(u_sn) == 'string' && trim(u_sn) != '') ? trim(u_sn) : null;
+	const u_pw = cu.get('gpon', 'onu', 'ploam_password');
+	const u_pw_set = (type(u_pw) == 'string' && u_pw != '');
+	const u_pw_fmt = cu.get('gpon', 'onu', 'ploam_password_fmt');
+	const u_pw_is_hex = (type(u_pw_fmt) == 'string' && trim(u_pw_fmt) == 'hex');
 	const r = {
-		gpon_sn: env.nSerial ?? env.Serial_num ?? null,
+		gpon_sn: u_sn_s ?? env.nSerial ?? env.Serial_num ?? null,
 		loid: cred(0, 'omci_loid', env.omci_loid),
 		loid_pwd: cred(1, 'omci_lpwd', env.omci_lpwd),
-		ploam_pwd: pw ? pw.value : null,
-		ploam_pwd_fmt: pw ? pw.fmt : null,              // 'text' | 'hex' (the ONU page's notation of the same 10 bytes)
+		ploam_pwd: u_pw_set ? u_pw : (pw ? pw.value : null),
+		ploam_pwd_fmt: u_pw_set ? (u_pw_is_hex ? 'hex' : 'text') : (pw ? pw.fmt : null), // 'text' | 'hex' (the ONU page's notation of the same 10 bytes)
 		firmware: si.firmware,
 		iop_version: si.iop_version,
 		active_bank: sl.flash ? sl.current : 'ram',
