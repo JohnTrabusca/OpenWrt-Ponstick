@@ -18,12 +18,14 @@
 #define PRX300_XGPON_CFG_CMD_ID		0x2003u
 #define PRX300_GPON_CFG_CMD_ID		0x200fu
 #define PRX300_PLOAMD_CFG_CMD_ID	0x201cu
+#define PRX300_GTC_STATUS_CMD_ID	0x2023u
 #define PRX300_PLOAM_STATE_CMD_ID	0x2024u
 #define PRX300_OMCI_IK_CMD_ID		0x2027u
 #define PRX300_GTC_CFG_CMD_ID		0x2040u
 #define PRX300_OMCI_CFG_CMD_ID		0x204bu
 #define PRX300_XGPON_CRED_CMD_ID	0x2055u
 #define PRX300_GPON_CRED_CMD_ID		0x2056u
+#define PRX300_FEC_COUNTERS_CMD_ID	0x2081u
 
 struct prx300_ddm {
 	s32 temp_c100;		/* temperature in 0.01 degC */
@@ -53,6 +55,27 @@ int prx300_mbox_reset(u8 mode);
 
 /* Query current PLOAM state (normalized to 0..7) via PONFW_PLOAM_STATE_CMD_ID. */
 int prx300_ploam_state_get(u32 *curr, u32 *prev, u32 *elapsed_ms);
+
+/* Query live GTC status (ONU-ID, EqD, response time, DS/US FEC) via PONFW 0x2023. */
+struct prx300_gtc_status {
+	u32 onu_id;
+	u32 eqd;
+	u32 response_time;
+	u32 psm_state;
+	u32 gtc_stat;
+	bool ds_fec;
+	bool us_fec;
+};
+int prx300_gtc_status_get(struct prx300_gtc_status *st);
+
+/* Query live FEC / GTC counters via PONFW 0x2081. */
+struct prx300_fec_counters {
+	u64 words_corr;
+	u64 words_uncorr;
+	u64 bytes_corr;
+	u64 fec_sec;
+};
+int prx300_fec_counters_get(struct prx300_fec_counters *fc);
 
 /* Query PON firmware version string via PONFW_FW_VERSION_CMD_ID. */
 int prx300_fw_version_get(char *out, u32 cap);

@@ -333,6 +333,52 @@ int prx300_fw_version_get(char *out, u32 cap)
 	return 0;
 }
 
+int prx300_gtc_status_get(struct prx300_gtc_status *st)
+{
+	u8 rep[52];
+	int n;
+
+	if (!st)
+		return -EINVAL;
+	memset(rep, 0, sizeof rep);
+	n = prx300_mbox_send(PRX300_GTC_STATUS_CMD_ID, PRX300_MBOX_D_READ, NULL, 0, rep, sizeof rep);
+	if (n < 36)
+		return n < 0 ? n : -EPROTO;
+
+	memset(st, 0, sizeof *st);
+	st->response_time = get_be32(rep + 8);
+	st->gtc_stat = get_be32(rep + 12);
+	st->psm_state = get_be32(rep + 20);
+	{
+		u32 fec = get_be32(rep + 24);
+		st->ds_fec = (fec & 1u) != 0u;
+		st->us_fec = ((fec >> 1) & 1u) != 0u;
+	}
+	st->onu_id = get_be32(rep + 28);
+	st->eqd = get_be32(rep + 32);
+	return 0;
+}
+
+int prx300_fec_counters_get(struct prx300_fec_counters *fc)
+{
+	u8 rep[68];
+	int n;
+
+	if (!fc)
+		return -EINVAL;
+	memset(rep, 0, sizeof rep);
+	n = prx300_mbox_send(PRX300_FEC_COUNTERS_CMD_ID, PRX300_MBOX_D_READ, NULL, 0, rep, sizeof rep);
+	if (n < 56)
+		return n < 0 ? n : -EPROTO;
+
+	memset(fc, 0, sizeof *fc);
+	fc->words_corr = ((u64)rep[15] << 32) | (u64)get_be32(rep + 16);
+	fc->words_uncorr = ((u64)rep[23] << 32) | (u64)get_be32(rep + 24);
+	fc->bytes_corr = ((u64)rep[31] << 32) | (u64)get_be32(rep + 32);
+	fc->fec_sec = (u64)get_be32(rep + 52);
+	return 0;
+}
+
 void prx300_at24_ensure_bound(void)
 {
 	static const char *const devs[] = { "0-0050", "0-0051", "0-004e", "0-004f" };

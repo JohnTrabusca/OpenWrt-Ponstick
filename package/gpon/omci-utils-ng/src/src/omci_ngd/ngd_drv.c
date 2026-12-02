@@ -182,6 +182,33 @@ long ngd_drv_cli(int dev, int fd, const char *cmd, char *reply, u32 cap)
 					      "errorcode=0 curr_state=%u previous_state=%u elapsed_msec=%u\n",
 					      c, p, e);
 		}
+		if (cmd && strncmp(cmd, "gtcsg", 5) == 0) {
+			struct prx300_gtc_status st;
+			if (prx300_gtc_status_get(&st) == 0)
+				return (long)snprintf(reply, cap,
+						      "errorcode=0 onu_id=%u ds_fec_enable=%u us_fec_enable=%u onu_response_time=%u\n",
+						      st.onu_id, st.ds_fec ? 1u : 0u, st.us_fec ? 1u : 0u,
+						      st.response_time);
+			return (long)snprintf(reply, cap, "errorcode=-1\n");
+		}
+		if (cmd && strncmp(cmd, "gtcrg", 5) == 0) {
+			struct prx300_gtc_status st;
+			if (prx300_gtc_status_get(&st) == 0)
+				return (long)snprintf(reply, cap,
+						      "errorcode=0 ranged_delay=%u\n", st.eqd);
+			return (long)snprintf(reply, cap, "errorcode=-1\n");
+		}
+		if (cmd && strncmp(cmd, "gtctcg", 6) == 0) {
+			struct prx300_fec_counters fc;
+			if (prx300_fec_counters_get(&fc) == 0)
+				return (long)snprintf(reply, cap,
+						      "errorcode=0 bip=0 fec_error_corr=%llu fec_words_corr=%llu fec_words_uncorr=%llu "
+						      "hec_error_corr=0 hec_error_uncorr=0 rx_gem_frames_dropped=0\n",
+						      (unsigned long long)fc.bytes_corr,
+						      (unsigned long long)fc.words_corr,
+						      (unsigned long long)fc.words_uncorr);
+			return (long)snprintf(reply, cap, "errorcode=-1\n");
+		}
 		/* Unsupported Falcon CLI verb: return non-negative errorcode=-1 so live handle stays open */
 		return (long)snprintf(reply, cap, "errorcode=-1\n");
 	}
