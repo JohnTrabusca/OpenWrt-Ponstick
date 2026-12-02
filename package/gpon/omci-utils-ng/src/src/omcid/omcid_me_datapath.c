@@ -19,6 +19,9 @@
  */
 #include "omcid.h"
 #include "omcid_qos.h"   /* the QoS group finishes ME 262 / 268 (TASKS #375) */
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
 #include "omcid_mcast.h" /* omci_api_gem_interworking_tp_op_state_get (stock2 @0x43b378), ported for ME 281 */
 #include "base/base.h"
 #include <string.h>
@@ -382,6 +385,10 @@ static enum omci_result gemctp_update(struct omci_ctx *ctx, struct mib *mib, str
 	}
 	if (!mib_me_find(mib, 277, ds_pq))
 		ds_pq = 0xffffu;
+#if defined(__mips__)
+	if (prx300_is_active())
+		prx300_gem_enc_hint(get_be16(d), d[15] & 0x3u);
+#endif
 	rc = omci_api_gem_port_network_ctp_update(ctx, me->instance,
 						  get_be16(d),    /* attr1 Port id value */
 						  get_be16(d + 2),    /* attr2 T-CONT ptr */

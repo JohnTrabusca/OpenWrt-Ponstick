@@ -20271,3 +20271,24 @@ msgstr "OLT 读取的 4 字节厂商代码（OMCI ME 256 ONU-G），如华为 HW
 
 msgid "What the module answers when the OLT requests something it cannot carry out.\nAccept and store: the module answers done and keeps the request; the Connection page lists it.\nRefuse: the module answers that it cannot do it.\nAs the model: the rule of the operator's ONT model above."
 msgstr "当 OLT 下发本模块不支持的请求时的应答方式：\n接受并记录：回复成功并记录请求（在“连接”页查看）；\n拒绝：回复不支持；\n跟随型号：采用上方所选光猫型号的默认策略。"
+
+msgid "Authentication Method"
+msgstr "认证方式"
+
+msgid "Choose either LOID or PLOAM Password (mutually exclusive). GPON SN is always sent independently."
+msgstr "在 LOID 与 PLOAM 密码之间二选一（互斥）。GPON SN 始终独立发送，不受此项限制。"
+
+msgid "None (SN only)"
+msgstr "无（仅 SN）"
+
+msgid "LOID + LOID Password (CheckCode)"
+msgstr "LOID + LOID 密码（CheckCode）"
+
+msgid "LOID authentication and PLOAM Password authentication are mutually exclusive. Switching modes hides and clears the other method's credentials on Save & Apply. GPON SN is always sent regardless of this choice."
+msgstr "LOID 认证与 PLOAM 密码认证互斥。切换方式并在点击「保存并应用」后，会自动隐藏并清空另一组凭据。无论选择哪一项，GPON SN 始终正常发送。"
+
+msgid "VLAN %s is already configured in VLAN Translation (tvlan). PVID and VLAN Translation are mutually exclusive for the same VLAN."
+msgstr "VLAN %s 已在 VLAN 转换 (tvlan) 中配置。同一个 VLAN 不能同时配置 PVID 和 VLAN 转换（互斥）。"
+
+msgid "VLAN %s is already configured as PVID (uvlan). PVID and VLAN Translation are mutually exclusive for the same VLAN."
+msgstr "VLAN %s 已配置为 PVID (uvlan)。同一个 VLAN 不能同时配置 PVID 和 VLAN 转换（互斥）。"

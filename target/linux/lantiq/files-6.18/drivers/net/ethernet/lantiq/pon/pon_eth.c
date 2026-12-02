@@ -335,12 +335,12 @@ static int pon_gem_fw_add(struct pon_eth_gem *gem)
 		}
 	}
 	if (ret < 0)
-		netdev_err(gem->ndev, "0x2060 GEM add failed (gem_id=%u idx=%u dir=%u alloc=%u ref=0x%08x): %d\n",
-			   gem->gem_id, gem->gem_idx, dir,
+		netdev_err(gem->ndev, "0x2060 GEM add failed (gem_id=%u idx=%u dir=%u enc=%u alloc=%u ref=0x%08x): %d\n",
+			   gem->gem_id, gem->gem_idx, dir, gem->enc,
 			   gem->tcont ? gem->tcont->alloc_id : 0, w2, ret);
 	else
-		netdev_info(gem->ndev, "Mapped GEM id=%u idx=%u dir=%u alloc=%u ref=0x%08x\n",
-			    gem->gem_id, gem->gem_idx, dir,
+		netdev_info(gem->ndev, "Mapped GEM id=%u idx=%u dir=%u enc=%u alloc=%u ref=0x%08x\n",
+			    gem->gem_id, gem->gem_idx, dir, gem->enc,
 			    gem->tcont ? gem->tcont->alloc_id : 0, w2);
 	return ret;
 }
@@ -458,11 +458,46 @@ static void pon_gem_dellink(struct net_device *ndev, struct list_head *head)
 	unregister_netdevice_queue(ndev, head);
 }
 
+static int pon_gem_changelink(struct net_device *ndev,
+			      struct nlattr *tb[], struct nlattr *data[],
+			      struct netlink_ext_ack *extack)
+{
+	struct pon_eth_gem *gem = netdev_priv(ndev);
+	bool changed = false;
+
+	if (!data)
+		return 0;
+
+	if (data[IFLA_PON_GEM_ENC]) {
+		u8 enc = nla_get_u8(data[IFLA_PON_GEM_ENC]) & 0x3;
+		if (gem->enc != enc) {
+			gem->enc = enc;
+			changed = true;
+		}
+	}
+	if (data[IFLA_PON_GEM_DIR]) {
+		u8 dir = nla_get_u8(data[IFLA_PON_GEM_DIR]) & 0x3;
+		if (dir && gem->dir != dir) {
+			gem->dir = dir;
+			changed = true;
+		}
+	}
+
+	if (changed && gem->gem_id != 0 && gem->traffic_type == 0) {
+		int ret = pon_gem_fw_add(gem);
+		if (ret < 0)
+			return ret;
+		gem->fw_configured = true;
+	}
+	return 0;
+}
+
 static struct rtnl_link_ops pon_gem_link_ops = {
 	.kind		= "gem",
 	.priv_size	= sizeof(struct pon_eth_gem),
 	.setup		= pon_gem_setup,
 	.newlink	= pon_gem_newlink,
+	.changelink	= pon_gem_changelink,
 	.dellink	= pon_gem_dellink,
 	.policy		= pon_gem_policy,
 	.maxtype	= IFLA_PON_GEM_MAX,

@@ -2344,9 +2344,22 @@ static void prx300_svc_apply_locked(void)
 						   r->olt_vid, r->olt_pcp);
 		} else if (r->router_vid == PRX300_SVC_VID_UNTAGGED &&
 			   r->olt_vid >= 1 && r->olt_vid <= 4094) {
-			/* Case 2: Untagged on Router <-> Tagged on OLT */
-			prx300_want_untag(&d, gem_if, r->gem_id, r->olt_vid,
-					  r->olt_pcp, legacy_brlan);
+			/* Case 2: Untagged on Router <-> Tagged on OLT.
+			 * If another rule for the same GEM + OLT VID already bridges it
+			 * tagged (e.g. tvlan overrides an overlapping uvlan), do not
+			 * steal gem<id>.<olt_vid> back into swu0. */
+			bool shadowed = false;
+			for (u32 j = 0; j < g_svc_nrules; j++) {
+				const struct prx300_svc_rule *o = &g_svc_rules[j];
+				if (o->gem_id == r->gem_id && o->olt_vid == r->olt_vid &&
+				    o->router_vid >= 1 && o->router_vid <= 4094) {
+					shadowed = true;
+					break;
+				}
+			}
+			if (!shadowed)
+				prx300_want_untag(&d, gem_if, r->gem_id, r->olt_vid,
+						  r->olt_pcp, legacy_brlan);
 		} else if ((!r->mc &&
 			    (r->router_vid == PRX300_SVC_VID_UNTAGGED || r->router_vid == PRX300_SVC_VID_ANY) &&
 			    (r->olt_vid == PRX300_SVC_VID_UNTAGGED || r->olt_vid == PRX300_SVC_VID_ANY)) ||
@@ -2684,6 +2697,48 @@ static int prx300_gem_netdev_add_ext(const char *ifname, u8 gem_idx, u16 gem_id,
 	if (rc == 0 || rc == -EEXIST)
 		return (traffic_type == 1u) ? 0 : if_set_up(ifname);
 	return rc;
+}
+
+static int prx300_gem_netdev_change_enc(const char *ifname, u8 enc)
+{
+	u8 buf[256];
+	struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+	struct ifinfomsg *ifi = (struct ifinfomsg *)(buf + NLMSG_HDRLEN);
+	u8 *p, *linkinfo_start, *infodata_start;
+	u32 ifidx = if_nametoindex(ifname);
+
+	if (!ifidx)
+		return -ENODEV;
+
+	memset(buf, 0, sizeof buf);
+	nlh->nlmsg_type = RTM_NEWLINK;
+	nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+	nlh->nlmsg_seq = prx300_next_seq();
+	ifi->ifi_family = AF_UNSPEC;
+	ifi->ifi_index = (int)ifidx;
+
+	p = buf + NLMSG_HDRLEN + NLMSG_ALIGN(sizeof(*ifi));
+	linkinfo_start = p;
+	p = rta_append(p, IFLA_LINKINFO, NULL, 0);
+	p = rta_append(p, IFLA_INFO_KIND, "gem", 4u);
+	infodata_start = p;
+	p = rta_append(p, IFLA_INFO_DATA, NULL, 0);
+	enc &= 0x3u;
+	p = rta_append(p, 5u /* IFLA_PON_GEM_ENC */, &enc, 1u);
+	{
+		struct rtattr hdr;
+		u16 len = (u16)(p - infodata_start);
+		memcpy(&hdr, infodata_start, sizeof hdr);
+		hdr.rta_len = len;
+		memcpy(infodata_start, &hdr, sizeof hdr);
+		len = (u16)(p - linkinfo_start);
+		memcpy(&hdr, linkinfo_start, sizeof hdr);
+		hdr.rta_len = len;
+		memcpy(linkinfo_start, &hdr, sizeof hdr);
+	}
+	nlh->nlmsg_len = (u32)(p - buf);
+
+	return rtnl_send_ack(buf, nlh->nlmsg_len);
 }
 
 int prx300_gem_netdev_add(const char *ifname, u8 gem_idx, u16 gem_id)
@@ -3688,6 +3743,9 @@ static u32 prx300_tcont_ifidx_for(int tcont_idx)
 	return prx300_first_active_tcont_ifidx();
 }
 
+static u16 g_gem_enc_hint_gid = 0u;
+static int g_gem_enc_hint_ring = -1;
+
 void prx300_gem_tcont_hint(u16 gem_port_id, int tcont_idx)
 {
 	if (!prx300_is_active() || gem_port_id == 0u || tcont_idx < 0 || tcont_idx >= 32)
@@ -3697,6 +3755,14 @@ void prx300_gem_tcont_hint(u16 gem_port_id, int tcont_idx)
 	int slot = prx300_gem_find_by_id(gem_port_id);
 	if (slot > 0)
 		g_gems[slot].tcont_idx = tcont_idx;
+}
+
+void prx300_gem_enc_hint(u16 gem_port_id, u8 enc_ring)
+{
+	if (!prx300_is_active() || gem_port_id == 0u)
+		return;
+	g_gem_enc_hint_gid = gem_port_id;
+	g_gem_enc_hint_ring = (int)(enc_ring & 0x3u);
 }
 
 /* ---- PRX300 omcid Falcon-ioctl translator ---- */
@@ -3858,7 +3924,7 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 							(void)prx300_gem_netdev_add_ext(
 								g->ifname, (u8)i, (u16)g->gem_id,
 								tc_ifidx, (u8)g->dir,
-								(u8)(g->enc ? 1u : 0u), 0u, 0u);
+								(u8)(g->enc & 0x3u), 0u, 0u);
 							if_disable_ipv6(g->ifname);
 							(void)if_set_flags(g->ifname, IFF_UP | IFF_PROMISC);
 							g->tcont_ifidx = tc_ifidx;
@@ -3926,6 +3992,7 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 				struct prx300_gem_ent *g = &g_gems[slot];
 				bool was_used = g->used;
 				u32 old_tc = g->tcont_ifidx;
+				u32 old_enc = g->enc;
 				u32 eff_dir = dir ? dir : 3u;
 				if (!was_used)
 					g->tcont_idx = -1;
@@ -3933,6 +4000,13 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 					g->tcont_idx = g_gem_tcont_hint_idx;
 					g_gem_tcont_hint_gid = 0u;
 					g_gem_tcont_hint_idx = -1;
+				}
+				if (g_gem_enc_hint_gid == (u16)gid && g_gem_enc_hint_ring >= 0) {
+					enc = (u32)(g_gem_enc_hint_ring & 0x3);
+					g_gem_enc_hint_gid = 0u;
+					g_gem_enc_hint_ring = -1;
+				} else if (was_used && enc == 0u && old_enc != 0u) {
+					enc = old_enc;
 				}
 				u32 tc_ifidx = (is_mc || eff_dir == 2u) ?
 					       0u : prx300_tcont_ifidx_for(g->tcont_idx);
@@ -3948,7 +4022,7 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 				g->is_mc = is_mc;
 				g->dir = eff_dir;
 				g->enable = en;
-				g->enc = enc;
+				g->enc = enc & 0x3u;
 				g->tcont_ifidx = tc_ifidx;
 				snprintf(g->ifname, sizeof g->ifname, "gem%u", gid);
 				set_be32(b + 4, (u32)slot);
@@ -3956,7 +4030,9 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 					g->ifname, (u8)slot, (u16)gid,
 					tc_ifidx,
 					(u8)(is_mc ? 2u : g->dir),
-					(u8)(enc ? 1u : 0u), 0u, (u8)(is_mc ? 1u : 0u));
+					(u8)(g->enc & 0x3u), 0u, (u8)(is_mc ? 1u : 0u));
+				if (was_used && old_tc == tc_ifidx && old_enc != g->enc)
+					(void)prx300_gem_netdev_change_enc(g->ifname, (u8)(g->enc & 0x3u));
 				if_disable_ipv6(g->ifname);
 				(void)if_set_flags(g->ifname, IFF_UP | IFF_PROMISC);
 				if (was_used && old_tc != tc_ifidx) {
