@@ -2439,7 +2439,7 @@ static void cmd_reload(void)
 	 * co_pw_config) — no `sfp_i2c -g` before it any more (until W922 its env mirror was what omcid and the boot read, and a
 	 * failed -g held the credentials back from omcid); the env anchors were written in step 1 (anchors_persist). */
 	u8 probe[8];
-	bool live = co_onu_typed(FIO_GTC_SN_GET, probe, 8) == 0;
+	bool live = prx300_is_active() || co_onu_typed(FIO_GTC_SN_GET, probe, 8) == 0;
 	explicit_bzero(probe, sizeof probe);
 	(void)loid;
 	(void)pw;

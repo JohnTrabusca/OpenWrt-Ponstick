@@ -2775,13 +2775,23 @@ static void prx300_load_uci_creds(void)
 	memset(g_prx300_reg, 0, sizeof g_prx300_reg);
 	if (pw[0]) {
 		if (pw_hex) {
-			size_t len = strlen(pw);
-			for (size_t i = 0; i + 1 < len && (i / 2) < sizeof g_prx300_reg; i += 2) {
-				int hi = prx300_hex_nibble(pw[i]);
-				int lo = prx300_hex_nibble(pw[i + 1]);
+			const char *p = pw;
+			size_t out_i = 0;
+			while (*p == ' ' || *p == '\t')
+				p++;
+			if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
+				p += 2;
+			while (*p && out_i < sizeof g_prx300_reg) {
+				while (*p == ' ' || *p == '\t' || *p == ':' || *p == '-')
+					p++;
+				if (!p[0] || !p[1])
+					break;
+				int hi = prx300_hex_nibble(p[0]);
+				int lo = prx300_hex_nibble(p[1]);
 				if (hi < 0 || lo < 0)
 					break;
-				g_prx300_reg[i / 2] = (u8)((hi << 4) | lo);
+				g_prx300_reg[out_i++] = (u8)((hi << 4) | lo);
+				p += 2;
 			}
 		} else {
 			size_t len = strlen(pw);
@@ -3583,13 +3593,25 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 		}
 		return 0;
 	case 0x80080313u: /* FIO_GTC_SERIAL_NUMBER_SET (8 B) */
-		if (b && size >= 8u)
-			(void)prx300_cred_set(b, NULL, 0u, PRX300_PON_MODE_UNKNOWN);
+		if (b && size >= 8u) {
+			if (g_prx300_line_en)
+				(void)prx300_cred_set(b, NULL, 0u, PRX300_PON_MODE_UNKNOWN);
+			else
+				memcpy(g_prx300_sn, b, 8u);
+		}
 		return 0;
 	case 0x800a0315u: /* FIO_GTC_PASSWORD_SET (10 B) */
 	case 0x80240315u: /* FIO_GTC_PASSWORD_SET (36 B) */
-		if (b && size >= 10u)
-			(void)prx300_cred_set(NULL, b, size, PRX300_PON_MODE_UNKNOWN);
+		if (b && size >= 10u) {
+			if (g_prx300_line_en) {
+				(void)prx300_cred_set(NULL, b, size, PRX300_PON_MODE_UNKNOWN);
+			} else {
+				u32 copy = size < sizeof g_prx300_reg ? size : (u32)sizeof g_prx300_reg;
+				memcpy(g_prx300_reg, b, copy);
+				if (copy < sizeof g_prx300_reg)
+					memset(g_prx300_reg + copy, 0, sizeof g_prx300_reg - copy);
+			}
+		}
 		return 0;
 	case 0x402c0304u: { /* OMCID_IOC_GTC_STATUS_GET (44 B) */
 		u32 cur = 1u;
