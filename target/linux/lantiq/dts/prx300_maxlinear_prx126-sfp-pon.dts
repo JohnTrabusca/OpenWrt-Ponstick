@@ -338,7 +338,6 @@
 				compatible = "intel,prx300-pon";
 				reg = <0>;
 				status = "okay";
-				intel,with-rx-fcs;
 			};
 		};
 
@@ -460,8 +459,6 @@
 				macsec = <0>;
 				phy-type = "ethernet";
 				mac_idx = <4>;
-				intel,rx-fcs-mode = <2>;
-				intel,tx-fcs-rm = <1>;
 				rxfifo_err_thresh = <2>;
 				xpcs = <&lan_xpcs1>;
 			};
@@ -481,7 +478,6 @@
 				intel,gsw-globalpce-rules = <256>;
 				intel,gsw-aging-timeout = <30>;
 				intel,gsw-devid = <0>;
-				intel,pmac-padding-fcs-mode = <1>;
 			};
 		};
 
