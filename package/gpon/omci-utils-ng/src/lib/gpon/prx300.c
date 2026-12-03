@@ -2453,6 +2453,9 @@ static void prx300_svc_apply_locked(void)
 
 	/* 4. Ensure base interfaces (eth0_0 + active GEMs) remain UP and PROMISC */
 	if_disable_ipv6("eth0_0");
+	/* Align eth0_0 hardware MTU with ME 11 Max frame size (2000 - 18 = 1982,
+	 * matching 8311 libponnet.so) so 1500B IPoE + VLAN/QinQ frames pass cleanly. */
+	(void)if_set_mtu("eth0_0", 1982);
 	(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
 	for (u32 i = 0u; i < n_base_gems; i++) {
 		if_disable_ipv6(base_gems[i]);
@@ -3466,6 +3469,9 @@ static void prx300_pon_init(void)
 	if_disable_ipv6("gem-omci");
 	(void)if_set_flags("gem-omci", IFF_UP | IFF_PROMISC);
 	if_disable_ipv6("eth0_0");
+	/* Align eth0_0 hardware MTU with ME 11 Max frame size (2000 - 18 = 1982,
+	 * matching 8311 libponnet.so) so 1500B IPoE + VLAN/QinQ frames pass cleanly. */
+	(void)if_set_mtu("eth0_0", 1982);
 	(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
 
 	/* A fresh omcid starts with an empty MIB and no data GEMs, so always force a clean O1->O5 bringup. */

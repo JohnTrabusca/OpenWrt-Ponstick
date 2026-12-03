@@ -3152,18 +3152,18 @@ static void prx300_gsw_ext_config(void *cdev)
 	gsw_w32(cdev, FDMA_STETYPE_ETYPE_OFFSET,
 		FDMA_STETYPE_ETYPE_SHIFT,
 		FDMA_STETYPE_ETYPE_SIZE, 0x88C4);
-	/* maximum jumbo frame length: 1518 + 2x vlan (4) + special tag (8) */
+	/* maximum jumbo frame length: allow up to 2048B (ME 11 2000B + QinQ + SPTAG + FCS) */
 	gsw_w32(cdev, MAC_FLEN_LEN_OFFSET, MAC_FLEN_LEN_SHIFT,
-		MAC_FLEN_LEN_SIZE, 1534);
+		MAC_FLEN_LEN_SIZE, 2048);
 	for (port_idx = 0; port_idx < gswdev->tpnum; port_idx++) {
 		/** Disable learning on the port specified. */
 		gsw_w32(cdev, (PCE_PCTRL_3_LNDIS_OFFSET + (0xA * port_idx)),
 			PCE_PCTRL_3_LNDIS_SHIFT,
 			PCE_PCTRL_3_LNDIS_SIZE, 1);
-		/* Disable jumbo frames except for port 4 */
+		/* Enable jumbo frames on PON WAN (port 2) and SFP+ LAN (port 4) */
 		gsw_w32(cdev, MAC_CTRL_2_MLEN_OFFSET + (0xC * port_idx),
 			MAC_CTRL_2_MLEN_SHIFT, MAC_CTRL_2_MLEN_SIZE,
-			(port_idx == 4));
+			(port_idx == 2 || port_idx == 4));
 	}
 	/* Use default port Forwarding */
 	gsw_w32(cdev, PCE_GCTRL_0_NOPM_OFFSET,

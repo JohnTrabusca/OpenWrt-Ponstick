@@ -281,7 +281,7 @@ static int pon_gem_fw_add(struct pon_eth_gem *gem)
 	u32 msg[3] = { 0 };
 	u32 w0 = 0, w1 = 0, w2 = 0;
 	u8 dir = gem->dir ? gem->dir : 3;
-	u16 max_sz = gem->max_size ? gem->max_size : 2048;
+	u16 max_sz = gem->max_size ? gem->max_size : 4095;
 	bool had_ref;
 	int ret;
 
@@ -394,7 +394,7 @@ static int pon_gem_newlink(struct net_device *ndev,
 			    nla_get_u8(data[IFLA_PON_GEM_TRAFFIC_TYPE]) :
 			    (gem->gem_idx == 0 ? 1 : 0);
 	gem->max_size = (data && data[IFLA_PON_GEM_MAX_SIZE]) ?
-			nla_get_u16(data[IFLA_PON_GEM_MAX_SIZE]) : 2048;
+			nla_get_u16(data[IFLA_PON_GEM_MAX_SIZE]) : 4095;
 	gem->mc = (data && data[IFLA_PON_GEM_MC]) ?
 		  nla_get_u8(data[IFLA_PON_GEM_MC]) : 0;
 	if (data && data[IFLA_PON_GEM_TCONT]) {

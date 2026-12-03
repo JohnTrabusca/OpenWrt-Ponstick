@@ -12,6 +12,7 @@
 #include <linux/types.h> /* size_t */
 #include <linux/etherdevice.h>
 #include <linux/ethtool.h>
+#include <linux/if_vlan.h>
 #include <linux/proc_fs.h>
 #include <linux/etherdevice.h> /* eth_type_trans */
 #include <linux/delay.h>
@@ -1047,11 +1048,14 @@ static int ltq_change_mtu(struct net_device *dev, int new_mtu)
 
 			/* In OMCI daemon, need to use ifconfig to set mtu to
 			 * [L2 Maximum Frame Size - 18] ex: (1518 - 18 = 1500)
-			 * 18 bytes is the ETH header and FCS
+			 * 18 bytes is the ETH header and FCS; add VLAN_HLEN
+			 * headroom so 802.1Q-tagged 1500B IPoE frames do not
+			 * clip on the GSWSS MAC_MTU boundary.
 			 */
 			if (ops)
 				ops->set_mtu(ops,
-					     (new_mtu + ETH_HLEN + ETH_FCS_LEN));
+					     (new_mtu + ETH_HLEN + ETH_FCS_LEN +
+					      VLAN_HLEN));
 		}
 	} else {
 		/* set the max pkt length on the switch */
@@ -1207,6 +1211,8 @@ static int ltq_eth_init(struct net_device *dev)
 
 	/* get the minimum MTU and call the change mtu */
 	dp_get_mtu_size(dev, &g_soc_data.mtu_limit);
+	dev->min_mtu = LTQ_ETH_MIN_MTU;
+	dev->max_mtu = g_soc_data.mtu_limit;
 
 	if (!(dev->mtu > LTQ_ETH_MIN_MTU && dev->mtu < g_soc_data.mtu_limit))
 		dev->mtu = g_soc_data.mtu_limit;
@@ -2263,6 +2269,8 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 			 hw->num_devs);
 		return -ENOMEM;
 	}
+	dev->min_mtu = LTQ_ETH_MIN_MTU;
+	dev->max_mtu = LTQ_ETH_MAX_DATA_LEN;
 
 	hw->devs[hw->num_devs] = dev;
 
@@ -2473,6 +2481,8 @@ static int xrx500_of_iface(struct xrx500_hw *hw, struct device_node *iface,
 				pr_debug("allocated failed for interface %d\n", idx);
 				continue;
 			}
+			eth_dev[hw->num_devs][idx]->min_mtu = LTQ_ETH_MIN_MTU;
+			eth_dev[hw->num_devs][idx]->max_mtu = LTQ_ETH_MAX_DATA_LEN;
 			priv_sub = netdev_priv(eth_dev[hw->num_devs][idx]);
 			priv_sub->ethtool_flags |= ETHTOOL_FLAG_BP_CPU_ENABLE;
 			priv_sub->dp_port_id = dp_port_id_param;
