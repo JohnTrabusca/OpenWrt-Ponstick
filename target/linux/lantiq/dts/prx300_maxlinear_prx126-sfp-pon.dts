@@ -587,13 +587,13 @@
 			clocks = <&cgu0 PRX300_CLK_NGI>, <&cgu0 PRX300_GCLK_CQEM>;
 			clock-names = "freq", "cbm";
 			intel,syscon = <&sysconf>;
-			/* Scaled for 256 MiB / CMA pool (13 MiB total across 4 pools; 2 KiB Pool 0/2 for 6.18 skb_shared_info) */
-			intel,bm-buff-num = <0x800 0x100 0x800 0x100>;
+			/* 156 MiB across 4 pools (55,296 buffers; 2 KiB Pool 0/2 for 6.18 skb_shared_info) inside 192 MiB CMA */
+			intel,bm-buff-num = <0x4000 0x800 0x8000 0x1000>;
 			intel,bm-buff-size = <0x800 0x2800 0x800 0x2800>;
 			intel,bm-buff-num-a1 = <0x2000>;
 			intel,bm-buff-size-a1 = <0x1000>;
-			/* Share buffer pools across DS and US for higher burst tolerance */
-			intel,bm-buff-split = <0x0 0x0>;
+			/* Match stock/8311 DS/US buffer pool split so heavy bursts do not starve opposite direction */
+			intel,bm-buff-split = <0x02 0x02>;
 			intel,re-insertion = <1>;
 
 			DQ0: cpu-port0 {

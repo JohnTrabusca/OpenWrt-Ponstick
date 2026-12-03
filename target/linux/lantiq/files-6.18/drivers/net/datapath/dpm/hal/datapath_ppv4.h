@@ -16,7 +16,7 @@
 #define MAX_PP_CHILD_PER_NODE 8 /* Maximum queue per scheduler */
 #define MAX_Q_PER_PORT 32 /* Maximum queue per port */
 #define INV_RESV_IDX 0xFFFF /* Invalid reserved resource index */
-#define DEF_QRED_MAX_ALLOW 0x400 /* max qocc in queue */
+#define DEF_QRED_MAX_ALLOW 0x2000 /* max qocc in queue (8192 pkts for multi-Gbps bursts) */
 #define DEF_QRED_MIN_ALLOW 0x40 /* minqocc in queue */
 #define DEF_QRED_SLOP_GREEN 30 /* green slop in queue */
 #define DEF_QRED_SLOP_YELLOW 70 /* yellow slop in queue */
