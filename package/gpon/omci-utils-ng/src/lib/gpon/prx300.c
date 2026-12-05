@@ -2459,6 +2459,7 @@ static void prx300_svc_apply_locked(void)
 	(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
 	for (u32 i = 0u; i < n_base_gems; i++) {
 		if_disable_ipv6(base_gems[i]);
+		(void)if_set_mtu(base_gems[i], 1982);
 		(void)if_set_flags(base_gems[i], IFF_UP | IFF_PROMISC);
 	}
 
@@ -2475,6 +2476,8 @@ static void prx300_svc_apply_locked(void)
 		(void)prx300_vlan_netdev_add_pcp(d.vlans[i].parent, d.vlans[i].ifname,
 						 d.vlans[i].vid, d.vlans[i].pcp);
 	}
+	for (u32 i = 0u; i < d.n_vlans; i++)
+		(void)if_set_mtu(d.vlans[i].ifname, 1982);
 
 	/* 6. Ensure missing bridges and apply multicast snooping policy */
 	for (u32 i = 0u; i < d.n_brs; i++) {
@@ -2519,6 +2522,10 @@ static void prx300_svc_apply_locked(void)
 							 "multicast_fast_leave", "1");
 		}
 	}
+
+	/* 7b. Raise bridge MTU so software forwarding passes 1518B VLAN frames */
+	for (u32 i = 0u; i < d.n_brs; i++)
+		(void)if_set_mtu(d.brs[i], 1982);
 
 	/* 8. Commit tracked active state */
 	g_n_cur_vlans = 0u;
@@ -2646,8 +2653,12 @@ static int prx300_gem_netdev_add_ext(const char *ifname, u8 gem_idx, u16 gem_id,
 
 	if (!ifname || !ifname[0])
 		return -EINVAL;
-	if (if_nametoindex(ifname) != 0)
-		return (traffic_type == 1u) ? 0 : if_set_up(ifname);
+	if (if_nametoindex(ifname) != 0) {
+		if (traffic_type == 1u)
+			return 0;
+		(void)if_set_mtu(ifname, 1982);
+		return if_set_up(ifname);
+	}
 
 	link_idx = if_nametoindex("pon0");
 	if (link_idx == 0)
@@ -2666,6 +2677,12 @@ static int prx300_gem_netdev_add_ext(const char *ifname, u8 gem_idx, u16 gem_id,
 	if (traffic_type == 1u) {
 		u32 mtu = 2030u;
 		p = rta_append(p, IFLA_ADDRESS, PRX300_OMCI_MAC_ONU, 6u);
+		p = rta_append(p, IFLA_MTU, &mtu, 4u);
+	} else {
+		/* Data GEM MTU = ME 11 max frame (2000) - 18, set before
+		 * dp_register_subif_ext() so PPv4 GPID max_pkt_size = 1996.
+		 */
+		u32 mtu = 1982u;
 		p = rta_append(p, IFLA_MTU, &mtu, 4u);
 	}
 

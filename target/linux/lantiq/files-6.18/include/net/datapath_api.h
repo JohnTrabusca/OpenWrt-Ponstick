@@ -1017,6 +1017,9 @@ enum dp_port_data_flag {
 					       * GSWIP second loop redirect to
 					       * PMAC 1 will be configured
 					       */
+	DP_F_DATA_RX_FCS_PRESENT = BIT(11), /*!< Incoming CPU RX skb carries
+					     * 4-byte Ethernet FCS to trim
+					     */
 };
 
 /*! @brief typedef struct dp_port_data */

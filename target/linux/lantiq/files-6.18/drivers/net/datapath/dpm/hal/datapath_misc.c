@@ -1889,6 +1889,8 @@ static int port_platform_set(int inst, u8 ep, struct dp_port_data *data,
 	if ((is_xpon(flags)) || (data->flag_ops & DP_F_DATA_NO_LOOP))
 		port_info->loop_dis = 1;
 
+	port_info->f_rx_fcs = !!(data && (data->flag_ops & DP_F_DATA_RX_FCS_PRESENT));
+
 	if (flags & DP_F_FAST_WLAN)
 		port_info->bp_hairpin_cap = 1;
 

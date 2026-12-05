@@ -554,6 +554,9 @@ int _dp_rx(struct sk_buff *skb, u32 flags)
 		if (!dp_port->f_ptp)
 			__pskb_trim(skb, skb->len - DP_TS_HDRLEN);
 	}
+	if (dp_port->f_rx_fcs && (!is_xpon(dp_port->alloc_flags) || !dp_port->f_ptp) &&
+	    skb->len > ETH_FCS_LEN)
+		__pskb_trim(skb, skb->len - ETH_FCS_LEN);
 
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_HAL_GSWIP32)
 	/* Remove PMAC and PreL2 Flag before send to network stack */

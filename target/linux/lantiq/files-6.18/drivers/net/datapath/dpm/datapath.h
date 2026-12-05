@@ -748,6 +748,7 @@ struct pmac_port_info {
 	u32 res_qid_base; /* Base entry for the device's reserved Q */
 	u32 num_resv_q; /* Num of reserved Q per device */
 	u32 f_ptp : 1; /* PTP1588 support enablement */
+	u32 f_rx_fcs : 1; /* RX skb carries 4-byte Ethernet FCS to trim */
 #if IS_ENABLED(CONFIG_INTEL_DATAPATH_SWITCHDEV)
 	u32 swdev_en; /* switchdev enable/disable flag for port */
 #endif

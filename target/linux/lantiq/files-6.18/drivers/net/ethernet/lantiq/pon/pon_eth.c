@@ -189,6 +189,27 @@ static void pon_gem_uninit(struct net_device *ndev)
 	}
 }
 
+static int pon_gem_change_mtu(struct net_device *ndev, int new_mtu)
+{
+	struct pon_eth_gem *gem = netdev_priv(ndev);
+	int ret;
+
+	if (ndev->mtu == new_mtu)
+		return 0;
+
+	if (gem->subif_registered) {
+		ret = dp_set_mtu_size(ndev, (u32)new_mtu);
+		if (ret != DP_SUCCESS) {
+			netdev_err(ndev, "%s new_mtu = %d failed (dp_set_mtu_size=%d)\n",
+				   __func__, new_mtu, ret);
+			return -EINVAL;
+		}
+	}
+
+	WRITE_ONCE(ndev->mtu, new_mtu);
+	return 0;
+}
+
 extern int prx300_eth_setup_tc(struct net_device *dev, enum tc_setup_type type,
 			       void *type_data);
 
@@ -198,6 +219,7 @@ static const struct net_device_ops pon_gem_ops = {
 	.ndo_uninit		= pon_gem_uninit,
 	.ndo_start_xmit		= pon_gem_start_xmit,
 	.ndo_set_mac_address	= eth_mac_addr,
+	.ndo_change_mtu		= pon_gem_change_mtu,
 	.ndo_setup_tc		= prx300_eth_setup_tc,
 };
 
@@ -363,6 +385,7 @@ static void pon_gem_setup(struct net_device *ndev)
 	ndev->netdev_ops = &pon_gem_ops;
 	ndev->features |= NETIF_F_HW_TC;
 	ndev->hw_features |= NETIF_F_HW_TC;
+	ndev->min_mtu = ETH_MIN_MTU;
 	ndev->max_mtu = 4095;
 	eth_hw_addr_random(ndev);
 }
