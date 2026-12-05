@@ -13,6 +13,12 @@ if command -v fw_printenv >/dev/null 2>&1 && command -v fw_setenv >/dev/null 2>&
 			fw_setenv bootcmd "$new_bootcmd" 2>/dev/null || true
 			;;
 	esac
+
+	bootdelay=$(fw_printenv -n bootdelay 2>/dev/null)
+	if [ "$bootdelay" = "0" ]; then
+		logger -t prx300-env "Raising U-Boot bootdelay: 0 -> 5"
+		fw_setenv bootdelay 5 2>/dev/null || true
+	fi
 fi
 
 if [ -c /dev/ubi0 ] && command -v ubimkvol >/dev/null 2>&1; then

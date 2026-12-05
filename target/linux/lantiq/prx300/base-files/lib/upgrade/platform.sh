@@ -293,6 +293,13 @@ prx126_do_upgrade() {
 					fw_setenv bootcmd "$new_bootcmd" 2>/dev/null || true
 					;;
 			esac
+
+			local cur_bootdelay
+			cur_bootdelay=$(fw_printenv -n bootdelay 2>/dev/null)
+			if [ "$cur_bootdelay" = "0" ]; then
+				echo "Raising U-Boot bootdelay: 0 -> 5"
+				fw_setenv bootdelay 5 2>/dev/null || true
+			fi
 		fi
 		echo "Switching U-Boot bank to ${target_bank}..."
 		fw_setenv img_activate 2>/dev/null || true
