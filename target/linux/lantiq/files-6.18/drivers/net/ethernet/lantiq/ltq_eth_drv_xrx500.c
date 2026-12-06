@@ -1108,6 +1108,22 @@ static int ltq_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	len = skb->len;
 
+	/* When the egress XGMAC runs in CPC=3 (Replace CRC) mode to replace
+	 * the 4-byte PON-side FCS on hardware-bridged downstream frames,
+	 * CPU-originated TX must carry a 4-byte placeholder FCS for XGMAC to
+	 * overwrite so LCT/host frames are not truncated by 4 bytes.
+	 */
+	{
+		struct mac_ops *mops = gsw_get_mac_ops(0, priv->dp_subif.port_id);
+
+		if (mops && mops->get_fcsgen && mops->get_fcsgen(mops) == 3) {
+			if (skb_put_padto(skb, skb->len + ETH_FCS_LEN)) {
+				priv->stats.tx_dropped++;
+				return 0;
+			}
+		}
+	}
+
 	if (dev->features & NETIF_F_HW_CSUM) {
 		ret = dp_xmit(dev, &priv->dp_subif, skb, skb->len,
 			      DP_TX_CAL_CHKSUM);
