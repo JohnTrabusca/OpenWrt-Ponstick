@@ -768,7 +768,10 @@ static void read_str(const char *path, char *out, size_t n);
 #define PRX_MBOX_A_ACK		3u
 #define PRX_MBOX_A_DATA		4u
 #define PRX_FW_VERSION_CMD	0x0001u
+#define PRX_RX_ETH_CNT_CMD	0x008bu
+#define PRX_TX_ETH_CNT_CMD	0x008cu
 #define PRX_PLOAM_STATE_CMD	0x2024u
+#define PRX_GEM_PORT_CNT_CMD	0x2087u
 #define PRX_SWAPI_DEV		"/dev/switch_api/0"
 
 struct prx_ddm {
@@ -897,9 +900,10 @@ static int prx_genl_resolve(int fd)
 	return -ENOENT;
 }
 
-/* Read-only Generic Netlink mailbox query (PRX_MBOX_D_READ only). */
-static int prx_mbox_read(uint16_t cmd, void *out, size_t out_cap)
+/* Read-only Generic Netlink mailbox query (PRX_MBOX_D_READ only), with optional request payload. */
+static int prx_mbox_read_in(uint16_t cmd, const void *in, size_t in_len, void *out, size_t out_cap)
 {
+	if (in_len > 512u) return -EMSGSIZE;
 	int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_GENERIC);
 	if (fd < 0) return -errno;
 	struct sockaddr_nl sa;
@@ -925,6 +929,8 @@ static int prx_mbox_read(uint16_t cmd, void *out, size_t out_cap)
 	p = prx_nla_append(p, PRX_MBOX_A_RW, &rw, 1u);
 	p = prx_nla_append(p, PRX_MBOX_A_CMD, &cmd, 2u);
 	p = prx_nla_append(p, PRX_MBOX_A_ACK, &ack, 1u);
+	if (in && in_len)
+		p = prx_nla_append(p, PRX_MBOX_A_DATA, in, (uint16_t)in_len);
 	nlh->nlmsg_len = (uint32_t)(p - buf);
 	if (send(fd, buf, nlh->nlmsg_len, 0) < 0) { int e = -errno; close(fd); return e; }
 	ssize_t n = recv(fd, buf, sizeof buf, 0);
@@ -950,6 +956,17 @@ static int prx_mbox_read(uint16_t cmd, void *out, size_t out_cap)
 		p += NLA_ALIGN(a.nla_len);
 	}
 	return 0;
+}
+
+static int prx_mbox_read(uint16_t cmd, void *out, size_t out_cap)
+{
+	return prx_mbox_read_in(cmd, NULL, 0, out, out_cap);
+}
+
+static inline uint64_t prx_u40_be(const uint8_t *p)
+{
+	return ((uint64_t)p[0] << 32) | ((uint64_t)p[1] << 24) |
+	       ((uint64_t)p[2] << 16) | ((uint64_t)p[3] << 8) | p[4];
 }
 
 static uint32_t prx_norm_ploam(uint32_t raw)
@@ -4182,13 +4199,13 @@ static void reply_field(char *dst, size_t cap, const char *reply, const char *ke
 static void emit_gem_traffic(struct sb *b)
 {
 	if (prx300_mode) {
-		sb_puts(b, "===== per-GEM traffic (PRX300 GSWIP CTP + PON netdevs) =====\n");
+		sb_puts(b, "===== per-GEM traffic (PRX300 GSWIP CTP + PON FW + PON netdevs) =====\n");
 		char base[600]; snprintf(base, sizeof base, "%s/sys/class/net", sys_root);
 		DIR *d = opendir(base);
 		if (d) {
 			char *names[64]; int n = 0; struct dirent *de;
 			while ((de = readdir(d)) && n < 64) {
-				if (!strcmp(de->d_name, "pon0") || !strncmp(de->d_name, "gem-", 4) || !strncmp(de->d_name, "tcont-", 6))
+				if (!strcmp(de->d_name, "pon0") || !strncmp(de->d_name, "gem", 3) || !strncmp(de->d_name, "tcont", 5))
 					names[n++] = strdup(de->d_name);
 			}
 			closedir(d);
@@ -4207,9 +4224,42 @@ static void emit_gem_traffic(struct sb *b)
 		}
 		for (uint32_t idx = 0; idx < 16; idx++) {
 			uint64_t rxb = 0, txb = 0; uint32_t rxp = 0, txp = 0;
-			if (prx_gsw_rmon_ctp(2u, idx, &rxb, &txb, &rxp, &txp) == 0 && (idx == 0 || rxp || txp))
+			int ctp_active = (prx_gsw_rmon_ctp(2u, idx, &rxb, &txb, &rxp, &txp) == 0 && (idx == 0 || rxp || txp));
+			if (ctp_active)
 				sb_printf(b, "gem ctp_idx=%u rx_bytes=%llu tx_bytes=%llu rx_frames=%u tx_frames=%u\n",
 				          idx, (unsigned long long)rxb, (unsigned long long)txb, rxp, txp);
+			uint8_t req[4] = { 0, 0, 0, (uint8_t)idx };
+			uint8_t gre[64] = { 0 };
+			if (prx_mbox_read_in(PRX_GEM_PORT_CNT_CMD, req, sizeof req, gre, sizeof gre) >= 60) {
+				uint64_t tf = prx_u40_be(gre + 15), tfr = prx_u40_be(gre + 7), tb = prx_u40_be(gre + 23);
+				uint64_t rf = prx_u40_be(gre + 39), rfr = prx_u40_be(gre + 31), rb = prx_u40_be(gre + 47);
+				uint64_t ke = prx_u40_be(gre + 55);
+				if (idx == 0 || ctp_active || tf || rf || ke) {
+					sb_printf(b, "pon_fw_gem idx=%u tx_frames=%llu tx_fragments=%llu tx_bytes=%llu rx_frames=%llu rx_fragments=%llu rx_bytes=%llu key_errors=%llu\n",
+					          idx, (unsigned long long)tf, (unsigned long long)tfr, (unsigned long long)tb,
+					          (unsigned long long)rf, (unsigned long long)rfr, (unsigned long long)rb,
+					          (unsigned long long)ke);
+					if (idx > 0) {
+						uint8_t er[104] = { 0 }, et[80] = { 0 };
+						if (prx_mbox_read_in(PRX_RX_ETH_CNT_CMD, req, sizeof req, er, sizeof er) >= 100)
+							sb_printf(b, "pon_fw_eth_rx idx=%u bytes=%llu lt64=%llu f64=%llu f65_127=%llu f128_255=%llu f256_511=%llu f512_1023=%llu f1024_1518=%llu gt1518=%llu fcs_err=%llu fcs_bytes=%llu too_long=%llu\n",
+							          idx, (unsigned long long)prx_u40_be(er + 7),
+							          (unsigned long long)prx_u40_be(er + 15), (unsigned long long)prx_u40_be(er + 23),
+							          (unsigned long long)prx_u40_be(er + 31), (unsigned long long)prx_u40_be(er + 39),
+							          (unsigned long long)prx_u40_be(er + 47), (unsigned long long)prx_u40_be(er + 55),
+							          (unsigned long long)prx_u40_be(er + 63), (unsigned long long)prx_u40_be(er + 71),
+							          (unsigned long long)prx_u40_be(er + 79), (unsigned long long)prx_u40_be(er + 87),
+							          (unsigned long long)prx_u40_be(er + 95));
+						if (prx_mbox_read_in(PRX_TX_ETH_CNT_CMD, req, sizeof req, et, sizeof et) >= 76)
+							sb_printf(b, "pon_fw_eth_tx idx=%u bytes=%llu lt64=%llu f64=%llu f65_127=%llu f128_255=%llu f256_511=%llu f512_1023=%llu f1024_1518=%llu gt1518=%llu\n",
+							          idx, (unsigned long long)prx_u40_be(et + 7),
+							          (unsigned long long)prx_u40_be(et + 15), (unsigned long long)prx_u40_be(et + 23),
+							          (unsigned long long)prx_u40_be(et + 31), (unsigned long long)prx_u40_be(et + 39),
+							          (unsigned long long)prx_u40_be(et + 47), (unsigned long long)prx_u40_be(et + 55),
+							          (unsigned long long)prx_u40_be(et + 63), (unsigned long long)prx_u40_be(et + 71));
+					}
+				}
+			}
 		}
 		return;
 	}

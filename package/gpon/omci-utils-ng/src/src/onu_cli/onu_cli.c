@@ -381,8 +381,32 @@ static int prx300_onu_cli(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "mbox") == 0 && argc >= 3) {
 		u16 cmd = (u16)strtoul(argv[2], NULL, 0);
+		u8 in[64] = { 0 };
+		u32 in_len = 0;
+		if (argc >= 4) {
+			const char *s = argv[3];
+			size_t slen = strlen(s);
+			if (slen >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+				s += 2;
+				slen -= 2;
+			}
+			if (slen % 2 != 0 || slen / 2 > sizeof in) {
+				dprintf(1, "errorcode=-22\n");
+				return -1;
+			}
+			for (size_t i = 0; i < slen; i += 2) {
+				char hb[3] = { s[i], s[i + 1], '\0' };
+				char *ep = NULL;
+				unsigned long b = strtoul(hb, &ep, 16);
+				if (!ep || *ep != '\0') {
+					dprintf(1, "errorcode=-22\n");
+					return -1;
+				}
+				in[in_len++] = (u8)b;
+			}
+		}
 		u8 rep[128];
-		int n = prx300_mbox_send(cmd, PRX300_MBOX_D_READ, NULL, 0, rep, sizeof rep);
+		int n = prx300_mbox_send(cmd, PRX300_MBOX_D_READ, in_len ? in : NULL, in_len, rep, sizeof rep);
 		if (n < 0) {
 			dprintf(1, "errorcode=%d\n", n);
 			return -1;
@@ -391,6 +415,72 @@ static int prx300_onu_cli(int argc, char **argv)
 		for (int i = 0; i < n; i++)
 			dprintf(1, "%02x", rep[i]);
 		dprintf(1, "\n");
+		return 0;
+	}
+	if ((strcmp(argv[1], "gpcg") == 0 || strcmp(argv[1], "gem_port_counters_get") == 0) && argc >= 3) {
+		u8 idx = (u8)strtoul(argv[2], NULL, 0);
+		u8 req[4] = { 0, 0, 0, idx };
+		u8 rep[64] = { 0 };
+		int n = prx300_mbox_send(0x2087u, PRX300_MBOX_D_READ, req, sizeof req, rep, sizeof rep);
+		if (n < 60) {
+			dprintf(1, "errorcode=%d\n", n < 0 ? n : -1);
+			return -1;
+		}
+		u64 tx_frags = ((u64)rep[7]  << 32) | ((u64)rep[8]  << 24) | ((u64)rep[9]  << 16) | ((u64)rep[10] << 8) | rep[11];
+		u64 tx_frms  = ((u64)rep[15] << 32) | ((u64)rep[16] << 24) | ((u64)rep[17] << 16) | ((u64)rep[18] << 8) | rep[19];
+		u64 tx_bytes = ((u64)rep[23] << 32) | ((u64)rep[24] << 24) | ((u64)rep[25] << 16) | ((u64)rep[26] << 8) | rep[27];
+		u64 rx_frags = ((u64)rep[31] << 32) | ((u64)rep[32] << 24) | ((u64)rep[33] << 16) | ((u64)rep[34] << 8) | rep[35];
+		u64 rx_frms  = ((u64)rep[39] << 32) | ((u64)rep[40] << 24) | ((u64)rep[41] << 16) | ((u64)rep[42] << 8) | rep[43];
+		u64 rx_bytes = ((u64)rep[47] << 32) | ((u64)rep[48] << 24) | ((u64)rep[49] << 16) | ((u64)rep[50] << 8) | rep[51];
+		u64 key_err  = ((u64)rep[55] << 32) | ((u64)rep[56] << 24) | ((u64)rep[57] << 16) | ((u64)rep[58] << 8) | rep[59];
+		if (!g_silence)
+			dprintf(1, "errorcode=0 gem_idx=%u tx_frames=%llu tx_fragments=%llu tx_bytes=%llu rx_frames=%llu rx_fragments=%llu rx_bytes=%llu key_errors=%llu\n",
+				idx, (unsigned long long)tx_frms, (unsigned long long)tx_frags, (unsigned long long)tx_bytes,
+				(unsigned long long)rx_frms, (unsigned long long)rx_frags, (unsigned long long)rx_bytes,
+				(unsigned long long)key_err);
+		return 0;
+	}
+	if ((strcmp(argv[1], "ercg") == 0 || strcmp(argv[1], "eth_rx_counters_get") == 0) && argc >= 3) {
+		u8 idx = (u8)strtoul(argv[2], NULL, 0);
+		u8 req[4] = { 0, 0, 0, idx };
+		u8 rep[104] = { 0 };
+		int n = prx300_mbox_send(0x008bu, PRX300_MBOX_D_READ, req, sizeof req, rep, sizeof rep);
+		if (n < 100) {
+			dprintf(1, "errorcode=%d\n", n < 0 ? n : -1);
+			return -1;
+		}
+		u64 v[12];
+		for (int i = 0; i < 12; i++) {
+			int o = 7 + i * 8;
+			v[i] = ((u64)rep[o] << 32) | ((u64)rep[o + 1] << 24) | ((u64)rep[o + 2] << 16) | ((u64)rep[o + 3] << 8) | rep[o + 4];
+		}
+		if (!g_silence)
+			dprintf(1, "errorcode=0 gem_idx=%u bytes=%llu frames_lt_64=%llu frames_64=%llu frames_65_127=%llu frames_128_255=%llu frames_256_511=%llu frames_512_1023=%llu frames_1024_1518=%llu frames_gt_1518=%llu frames_fcs_err=%llu bytes_fcs_err=%llu frames_too_long=%llu\n",
+				idx, (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2],
+				(unsigned long long)v[3], (unsigned long long)v[4], (unsigned long long)v[5],
+				(unsigned long long)v[6], (unsigned long long)v[7], (unsigned long long)v[8],
+				(unsigned long long)v[9], (unsigned long long)v[10], (unsigned long long)v[11]);
+		return 0;
+	}
+	if ((strcmp(argv[1], "etcg") == 0 || strcmp(argv[1], "eth_tx_counters_get") == 0) && argc >= 3) {
+		u8 idx = (u8)strtoul(argv[2], NULL, 0);
+		u8 req[4] = { 0, 0, 0, idx };
+		u8 rep[80] = { 0 };
+		int n = prx300_mbox_send(0x008cu, PRX300_MBOX_D_READ, req, sizeof req, rep, sizeof rep);
+		if (n < 76) {
+			dprintf(1, "errorcode=%d\n", n < 0 ? n : -1);
+			return -1;
+		}
+		u64 v[9];
+		for (int i = 0; i < 9; i++) {
+			int o = 7 + i * 8;
+			v[i] = ((u64)rep[o] << 32) | ((u64)rep[o + 1] << 24) | ((u64)rep[o + 2] << 16) | ((u64)rep[o + 3] << 8) | rep[o + 4];
+		}
+		if (!g_silence)
+			dprintf(1, "errorcode=0 gem_idx=%u bytes=%llu frames_lt_64=%llu frames_64=%llu frames_65_127=%llu frames_128_255=%llu frames_256_511=%llu frames_512_1023=%llu frames_1024_1518=%llu frames_gt_1518=%llu\n",
+				idx, (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2],
+				(unsigned long long)v[3], (unsigned long long)v[4], (unsigned long long)v[5],
+				(unsigned long long)v[6], (unsigned long long)v[7], (unsigned long long)v[8]);
 		return 0;
 	}
 	dprintf(1, "errorcode=-1 unsupported_on_prx300=%s\n", argv[1]);
