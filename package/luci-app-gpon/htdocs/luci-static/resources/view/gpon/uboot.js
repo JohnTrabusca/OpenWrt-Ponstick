@@ -919,9 +919,9 @@ return view.extend({
 	refresh: function() {
 		if (!this.root)
 			return;
-		if (this.lineBox) dom.content(this.lineBox, this.isPrx ? this.renderLinePrx() : this.renderLine());
-		if (this.verdictBox) dom.content(this.verdictBox, this.isPrx ? '' : this.renderVerdict());
-		if (this.sideBox) dom.content(this.sideBox, this.renderSide());
+		if (this.lineBox) ppt.content(this.lineBox, this.isPrx ? this.renderLinePrx() : this.renderLine());
+		if (this.verdictBox) ppt.content(this.verdictBox, this.isPrx ? '' : this.renderVerdict());
+		if (this.sideBox) ppt.content(this.sideBox, this.renderSide());
 	},
 
 	renderLinePrx: function() {
@@ -1074,7 +1074,7 @@ return view.extend({
 			const cell = E('td', {}, [ _('%d characters').format(u.length), ' ', E('button', { 'class': 'btn cbi-button-neutral', 'click': function(ev) {
 				ev.target.disabled = true;
 				L.resolveDefault(callValue(u.name), null).then(function(r) {
-					dom.content(cell, (r && r.ok) ? E('span', { 'class': 'gub-code' }, [ r.value ]) : _('not shown: %s').format((r && r.error) || _('unknown error')));
+					ppt.content(cell, (r && r.ok) ? E('span', { 'class': 'gub-code' }, [ r.value ]) : _('not shown: %s').format((r && r.error) || _('unknown error')));
 				});
 			} }, [ _('Show') ]) ]);
 			return E('tr', {}, [ E('td', {}, [ u.name ]), cell ]);
@@ -1098,7 +1098,7 @@ return view.extend({
 			this.sec('sliders', _('Network and module identity'), this.renderPrxNetwork()),
 			details(_('Everything else'), [ this.renderOtherPrx() ], this, 'other')
 		]);
-		dom.content(this.root, E('div', { 'class': 'gub-grid' }, [
+		ppt.content(this.root, E('div', { 'class': 'gub-grid' }, [
 			this.renderHero(), this.renderHealth(),
 			E('section', { 'class': 'gub-sec gub-linesec' }, [ E('h3', {}, [ gpon.icon('code', 22), _('The boot line') ]), this.lineBox ]),
 			this.sideBox, main

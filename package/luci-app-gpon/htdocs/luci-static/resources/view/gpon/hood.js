@@ -361,7 +361,7 @@ return view.extend({
 			this.cpuKv = E('div');
 			this.paintCpuKv = function() {
 				const i = P.inventory() || {};
-				dom.content(this.cpuKv, ppg.kv([
+				ppt.content(this.cpuKv, ppg.kv([
 					[ _('Processor'), i.cpu_model || 'MIPS interAptiv (multi)', _('Dual-core MIPS interAptiv with MT extension: 2 cores × 2 VPEs = 4 Linux CPUs.') ],
 					[ _('Clock'), (self.clk && self.clk.cpu) ? _('%d MHz').format(self.clk.cpu.mhz) : null ],
 					[ 'BogoMIPS', typeof i.bogomips_x100 === 'number' ? (i.bogomips_x100 / 100).toFixed(2) : null ],
@@ -530,7 +530,7 @@ return view.extend({
 	paintPe: function() {
 		const P = this.P, inv = P.inventory() || {}, self = this;
 		if (this.isPrx) {
-			dom.content(this.peKv, ppg.kv([
+			ppt.content(this.peKv, ppg.kv([
 				[ _('Hardware switch'), 'GSWIP-3.1 (DPM port 2 PON WAN ↔ port 4 host UNI)' ],
 				[ _('Datapath manager'), 'Intel / MaxLinear DPM (switchdev + bridge VLAN offload)' ],
 				[ _('PON IP & QoS'), this.ponMode ? String(this.ponMode).toUpperCase() + ' · PRX300 PPv4 / PON QoS' : 'PRX300 PON IP' ],
@@ -843,8 +843,8 @@ return view.extend({
 		gpon.lightLimits().then(function(lim) {
 			const list = gpon.lightMarkList(lim);
 			gpon.lightMarks(w.bar, list, w.pos, w.geo);
-			dom.content(self.lightLeg, gpon.lightLegend(list, self.ponMode));
-			dom.content(self.lightLevels, list.length ? gpon.details(_('Every level'), gpon.lightTable(lim)) : '');
+			ppt.content(self.lightLeg, gpon.lightLegend(list, self.ponMode));
+			ppt.content(self.lightLevels, list.length ? gpon.details(_('Every level'), gpon.lightTable(lim)) : '');
 		});
 		return w;
 	},
@@ -867,14 +867,14 @@ return view.extend({
 			[ txLabel, txRange ]
 		];
 		if (this.isPrx) {
-			dom.content(this.optKv, ppg.kv(baseRows.concat([
+			ppt.content(this.optKv, ppg.kv(baseRows.concat([
 				[ _('Optics backend'), 'PRX300 PMD I2C (0-0050 / 0-0051)' ],
 				[ _('TX_DISABLE pin'), (this.st && typeof this.st.tx_disable === 'number')
 					? (this.st.tx_disable ? _('Active (laser off)') : _('Inactive (laser allowed)')) : null ]
 			])));
 			return;
 		}
-		dom.content(this.optKv, ppg.kv(baseRows.concat([
+		ppt.content(this.optKv, ppg.kv(baseRows.concat([
 			/* #531 (W629): read from the optics driver when omci_ngd subscribes (state, mode, laser age, the pin wiring), then kept
 			   up to date by its events; the two pin LEVELS have no driver call, so they are known only once an event reports them */
 			[ _('Optics state'), o.state_name || null, _('The optics driver\'s state machine; "run" = the laser is calibrated and in service.') ],
@@ -966,7 +966,7 @@ return view.extend({
 			})) : E('p', { 'class': 'ppg-note' }, [ _('The router has sent no command.') ]) ]),
 			this.readsBox(d));
 		}
-		dom.content(this.sfpBox, [ E('div', { 'class': 'ppg-grid' }, boxes) ]);
+		ppt.content(this.sfpBox, [ E('div', { 'class': 'ppg-grid' }, boxes) ]);
 	},
 
 	/* #546 (W647 + W652): which parts of the EEPROM the router has read, and when (the emulator's read map, drained every second
@@ -1190,7 +1190,7 @@ return view.extend({
 			: _('16 MiB of SPI NOR flash: the boot loader, its settings, and two firmware images — one runs, the other waits. Inspect reads what an image holds from the flash itself.') ]);
 		gpon.flashPart().then(function(f) {
 			if (f && f.label)
-				dom.content(lead, (isPrx
+				ppt.content(lead, (isPrx
 					? _('%s: U-Boot, redundant U-Boot environment, GPHY firmware, factory calibration, bootcore, and UBI dual-bank firmware (system_sw).')
 					: _('16 MiB of SPI NOR flash (%s): the boot loader, its settings, and two firmware images — one runs, the other waits. Inspect reads what an image holds from the flash itself.')).format(f.label));
 		});
@@ -1272,7 +1272,7 @@ return view.extend({
 				]), self.insp.part(s) ]);
 			});
 			cards.unshift(this.ubootCard());
-			dom.content(this.slotBox, [ E('div', { 'class': 'pph-slots' }, cards), this.insp.compare(), ppg.kv([
+			ppt.content(this.slotBox, [ E('div', { 'class': 'pph-slots' }, cards), this.insp.compare(), ppg.kv([
 				[ _('Running from'), st.ram_boot ? _('RAM (a test boot: nothing in the flash changes)') : (st.running_slot === 0 ? 'Bank A' : (st.running_slot === 1 ? 'Bank B' : null)) ],
 				[ _('Settings (U-Boot environment)'), h.readable ? (h.redundant ? (h.identical === false ? _('two copies, different') : _('two copies, identical')) : _('one copy')) : _('not readable') ]
 			]), E('p', { 'class': 'ppg-note' }, [ _('Change these on GPON → Boot loader.') ]) ]);

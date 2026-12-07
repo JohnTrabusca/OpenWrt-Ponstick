@@ -274,7 +274,7 @@ return view.extend({
 			const s = this.slotInfo || {};
 			const cur = (s.current === 'bankA') ? 'Bank A' : (s.current === 'bankB' ? 'Bank B' : (s.current || '?'));
 			const com = (s.committed === 'bankA') ? 'Bank A' : (s.committed === 'bankB' ? 'Bank B' : (s.committed || '?'));
-			dom.content(top, [
+			ppt.content(top, [
 				gpon.notice('info', [
 					E('p', {}, [ _('PRX126 SPI-NAND dual-bank firmware: running %s, committed at next boot %s. Upgrading via sysupgrade updates the active bank while preserving overlay settings.').format(cur, com) ]),
 					E('p', {}, [ _('For the full flash map, bank switching and full flash backup, open:'), ' ',
@@ -299,7 +299,7 @@ return view.extend({
 				/* TASKS #671: the flash images, the full backup and which image starts are GPON › Flash — one line, the user 2026-10-28 */
 				kids.push(E('p', {}, [ _('A full backup of the flash, the two firmware images and which one starts:'), ' ',
 					E('a', { 'href': L.url('admin/gpon/flash') }, [ _('GPON › Flash') ]) ]));
-				dom.content(top, kids);
+				ppt.content(top, kids);
 			});
 		}
 		return Promise.resolve(this.stock.render.call(this, data)).then(function(node) {
