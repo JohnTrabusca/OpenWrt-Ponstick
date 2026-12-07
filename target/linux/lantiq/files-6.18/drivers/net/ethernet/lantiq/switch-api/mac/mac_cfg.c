@@ -1103,8 +1103,14 @@ int mac_init(void *pdev)
 	xgmac_set_all_multicast_mode(pdev, pdata->all_mcast_mode);
 
 #ifdef __KERNEL__
-	/* Default enable flow control Rx and TX */
-	mac_set_flowctrl(pdev, 3);
+	/* Match stock PRX126/8311 flow control:
+	 * - MAC_2 (PON WAN): PAUSE disabled (GSW_FLOW_OFF)
+	 * - MAC_4 (10G LAN): RX PAUSE only, TX PAUSE disabled (GSW_FLOW_RX)
+	 */
+	if (pdata->mac_idx == MAC_4)
+		mac_set_flowctrl(pdev, GSW_FLOW_RX);
+	else
+		mac_set_flowctrl(pdev, GSW_FLOW_OFF);
 #endif
 	/* Configure MII for 1G and 2.5G to XGMAC by default
      * default value is LMAC
