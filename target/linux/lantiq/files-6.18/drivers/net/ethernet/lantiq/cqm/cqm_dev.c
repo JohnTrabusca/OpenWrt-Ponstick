@@ -124,30 +124,6 @@ struct device_node *parse_dts(int j, void **pdata, struct resource **res,
 		goto err_free_pdata;
 	}
 
-	/* Auto-scale CQM BM pool counts to actual DRAM size so a single image boots
-	 * cleanly on 256 MiB (8311/WAS-110), 512 MiB, and 1 GiB PRX126 sticks. */
-	{
-		unsigned long ram_mb = totalram_pages() >> (20 - PAGE_SHIFT);
-
-		if (ram_mb < 384 && cqm_pdata->num_pools == 4) {
-			/* 256 MiB stick: ~13 MiB total inside ~50 MiB dynamic CMA */
-			cqm_pdata->pool_ptrs[0] = 0x1000;
-			cqm_pdata->pool_ptrs[1] = 0x200;
-			cqm_pdata->pool_ptrs[2] = 0x1000;
-			cqm_pdata->pool_ptrs[3] = 0x200;
-			pr_info("cqm: %lu MiB RAM -> compact BM pools (13 MiB)\n", ram_mb);
-		} else if (ram_mb < 768 && cqm_pdata->num_pools == 4) {
-			/* 512 MiB stick: ~78 MiB total inside ~100 MiB dynamic CMA */
-			cqm_pdata->pool_ptrs[0] >>= 1;
-			cqm_pdata->pool_ptrs[1] >>= 1;
-			cqm_pdata->pool_ptrs[2] >>= 1;
-			cqm_pdata->pool_ptrs[3] >>= 1;
-			pr_info("cqm: %lu MiB RAM -> medium BM pools (78 MiB)\n", ram_mb);
-		} else {
-			pr_info("cqm: %lu MiB RAM -> full BM pools (156 MiB)\n", ram_mb);
-		}
-	}
-
 	pool_size = 0;
 	of_property_for_each_u32(node, "intel,bm-buff-num-a1", buf_num) {
 		if (cqm_pdata->num_pools_a1 < MAX_NUM_POOLS) {
