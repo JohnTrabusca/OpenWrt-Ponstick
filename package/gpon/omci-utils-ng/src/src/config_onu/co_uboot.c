@@ -2,6 +2,7 @@
 /* co_uboot.c — see co_uboot.h (the rules, their codes, and why). PURE: no syscall; the verbs are co_uboot_cmd.c.
  * Mirror: luci-app-gpon tools/gpon_uboot.js (UBOOT-PURE). Keep the two in step; test/uboot_vectors.json pins both. */
 #include "co_uboot.h"
+#include "../common/omng_board.h"   /* W1435 UH: the board's console rule */
 #include "str/str.h"
 #include "parse/parse.h"
 #include "crc32/crc32.h"
@@ -567,12 +568,6 @@ void cu_slots_from_proc_mtd(const char *text, u32 len, int idx[2], u32 size[2])
 }
 
 /* ============================================================================================ validate */
-const char *cu_level_name(u8 level)
-{
-	static const char *const n[] = { "info", "caution", "danger", "error" };
-	return level < 4 ? n[level] : "?";
-}
-
 static void fnd(struct cu_findings *o, u8 level, const char *code, const char *arg)
 {
 	if (o->n == CU_MAXF) return;
@@ -750,10 +745,11 @@ void cu_validate(const struct cu_env *O, const struct cu_env *N, const struct cu
 	}
 
 	/* ---- cross-checks */
-	const char *asc0 = cu_get(N, "asc0");
-	/* (2026-11-11: console_off and no_recovery retired — the kernel appends console=ttyLTQ0,115200 itself, as the 19.07 firmware's
-	 * did, so a line without a console= token still has the serial console) */
-	if (asc0 && !str_eq(asc0, "0") && con) fnd(out, CU_CAUTION, "console_unused", NULL);
+	/* W1435 UH: the board's ONE console rule (omng_board.h; -1 = this row does not read the value: nothing said) */
+	int console = omng_board_console(F->board, cu_get(N, "asc0"));
+	if (both && console == 1 && !con) fnd(out, CU_CAUTION, "console_off", NULL);
+	if (console == 0 && con) fnd(out, CU_CAUTION, "console_unused", NULL);
+	if (both && bd && bdv == 0 && !con) fnd(out, CU_DANGER, "no_recovery", NULL);
 	/* W1189 (§2 G5): stock2's U-Boot inputs of the MIB template and the IOP mask are not read by this firmware — the options
 	 * gpon.onu.mib_file / omci_iop_mask are their one home. One still set is named; DEL_NAMES lets the page remove it */
 	static const char *const UNUSED[] = { "mib_file", "omci_iop_mask" };

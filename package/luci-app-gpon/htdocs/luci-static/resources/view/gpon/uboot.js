@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require dom';
 'require rpc';
 'require tools.gpon as gpon';
 'require tools.gpon_uboot as ub';
@@ -108,9 +107,10 @@ function findingText(f, ctx) {
 	case 'vpe1_removed': return [ _('The SFP EEPROM firmware memory is not reserved'), _('Without it the second CPU core cannot run the EEPROM emulation: the host cannot read the module.') ];
 	case 'no_gpei': return [ _('The bench diagnostic no_gpei is on'), _('The GPON datapath is not started: no internet through this module.') ];
 	case 'line_long': return [ _('The boot line of image %d is longer than any known to work').format(s), _('%d bytes; the longest this U-Boot is known to have built is %d.').format(ctx.lineLen(s), ub.UB.KNOWN_GOOD_LEN) ];
+	case 'console_off': return [ _('The serial console is on, but the kernel does not use it'), _('ONU Configuration has the serial console on. Switch the console option on to see the kernel\'s messages.') ];
 	case 'console_unused': return [ _('The kernel writes to a serial console that is off'), _('ONU Configuration has the serial console pins off, so the kernel\'s messages go nowhere.') ];
-	case 'override_mib': return [ _('An environment MIB file overrides the configured value'), _('The module uses mib_file from U-Boot before the choice on ONU Configuration. Remove it to use that choice.') ];
-	case 'override_iop': return [ _('An environment interoperability mask overrides the configured value'), _('The module uses omci_iop_mask from U-Boot before the value on ONU Configuration. Remove it to use that value.') ];
+	case 'no_recovery': return [ _('No way to recover from serial'), _('No autoboot delay and no kernel console: a mistake could then only be fixed by re-flashing.') ];
+	case 'unused_variable': return [ _('%s is no longer used by this firmware').format(a), UNUSED_TEXT() ];
 	case 'emergency_stop': return [ _('The PLOAM emergency stop is set'), _('The ONU goes to state O7 and stays off the PON. Remove it unless it was set on purpose.') ];
 	case 'copies_differ': return [ _('The two environment copies differ'), _('Normal after a change: the older copy keeps the previous values.') ];
 	case 'ip_format': return [ _('%s is not a valid IPv4 address').format(a), _('Use dotted decimal form, for example 192.168.1.1.') ];
@@ -193,8 +193,9 @@ function injectStyle() {
 	gpon.injectAssistStyle();
 	ppt.css('uboot', [
 		'.gub-page { max-width:1240px }',
-		/* bootstrap greys every <li> (li { color:var(--text-color-medium) }, 3.95:1): our lists are body text */
-		'#view :is(ul, ol):not(.cbi-tabmenu):not(.cbi-dropdown *):not(.dropdown-menu) > li { color:inherit }',
+		/* bootstrap greys every <li> (li { color:var(--text-color-medium) }, 3.95:1): our lists are body text. Inside THIS page's
+		   root: a rule made of the theme's own names alone is one footstrap fences and re-hosts (see pp_theme.js adapt()) */
+		'#view .gub-page :is(ul, ol):not(.cbi-tabmenu):not(.cbi-dropdown *):not(.dropdown-menu) > li { color:inherit }',
 		'.gub-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0 }',
 		'.gub-grid { display:grid; grid-template-columns:minmax(0, 1fr) minmax(280px, 340px); grid-template-areas:"hero hero" "health health" "line side" "main side"; gap:0 1.6em }',
 		'.gub-hero { grid-area:hero } .gub-health { grid-area:health } .gub-linesec { grid-area:line } .gub-main { grid-area:main; min-width:0 }',
@@ -205,16 +206,16 @@ function injectStyle() {
 		'.gub-note { color:var(--pp-muted-fg, #666); font-size:92%; margin:.3em 0 .6em; line-height:1.45 }',
 		'.gub-locked .gub-edit { opacity:.55 }',
 		/* the boot line: a terminal bar of chips */
-		'.gub-term { background:#11161c; color:#e6edf3; border-radius:var(--fs-radius-base, 12px); padding:.9em 1em .8em; font-family:monospace; font-size:13px; ' +
+		'.gub-term { background:#11161c; color:#e6edf3; border-radius:12px; padding:.9em 1em .8em; font-family:monospace; font-size:13px; ' +
 			'line-height:1.25; border:1px solid #2a323c; box-shadow:inset 0 1px 0 rgba(255,255,255,.04) }',
 		'.gub-term-head { display:flex; flex-wrap:wrap; align-items:center; gap:.5em; margin-bottom:.6em; font-family:inherit; color:#9aa7b4 }',
 		'.gub-term-head .gub-prompt { color:#7ee787 }',
-		'.gub-seg { display:inline-flex; border:1px solid #3a4550; border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); overflow:hidden }',
+		'.gub-seg { display:inline-flex; border:1px solid #3a4550; border-radius:8px; overflow:hidden }',
 		'.gub-seg button { background:transparent !important; color:#c9d4df !important; border:0 !important; padding:.2em .7em !important; ' +
 			'font:inherit; cursor:pointer; min-height:0; height:auto !important; line-height:1.4; box-shadow:none !important }',
 		'.gub-seg button[aria-pressed="true"] { background:#1760d0 !important; color:#fff !important }',	/* 5.8:1 (#2f81f7 was 3.75) */
 		'.gub-chips { display:flex; flex-wrap:wrap; gap:.35em; align-items:center }',
-		'.gub-chip { display:inline-block; padding:.22em .5em; border-radius:calc(var(--fs-radius-base, 12px) * 6 / 12); border:1px solid transparent; overflow-wrap:anywhere; max-width:100%; ' +
+		'.gub-chip { display:inline-block; padding:.22em .5em; border-radius:6px; border:1px solid transparent; overflow-wrap:anywhere; max-width:100%; ' +
 			'transition:background .3s, opacity .3s }',
 		'.gub-chip.o-f { background:rgba(47,129,247,.18); border-color:rgba(47,129,247,.55) }',
 		'.gub-chip.o-i { background:rgba(63,185,80,.16); border-color:rgba(63,185,80,.55) }',
@@ -229,7 +230,7 @@ function injectStyle() {
 		'@keyframes gub-out { from { opacity:1 } to { opacity:0 } }',
 		'@media (prefers-reduced-motion: reduce) { .gub-chip.new, .gub-chip.gone { animation:none } .gub-chip { transition:none } }',
 		'.gub-legend { display:flex; flex-wrap:wrap; gap:.4em .9em; margin:.7em 0 0; font-size:12px; color:#9aa7b4 }',
-		'.gub-legend span { display:inline-flex; align-items:center; gap:.35em } .gub-legend i { display:inline-block; width:.9em; height:.9em; border-radius:calc(var(--fs-radius-base, 12px) * 3 / 12) }',
+		'.gub-legend span { display:inline-flex; align-items:center; gap:.35em } .gub-legend i { display:inline-block; width:.9em; height:.9em; border-radius:3px }',
 		'.gub-len { margin-top:.6em; font-size:12px; color:#9aa7b4 } .gub-len.warn { color:#f0b429 }',
 		/* rows */
 		'.gub-rows { display:flex; flex-direction:column; gap:0 }',
@@ -251,7 +252,7 @@ function injectStyle() {
 		'.gub-verdict { list-style:none; padding:0; margin:.5em 0 } .gub-verdict li { display:flex; gap:.45em; align-items:flex-start; margin:.3em 0; line-height:1.4 }',
 		'.gub-verdict .ok { color:var(--pp-ok-fg, #2e7d32) } .gub-verdict .err { color:var(--pp-err-fg, #c62828) }',
 		'.gub-toks { display:flex; flex-wrap:wrap; gap:.4em; margin:.4em 0 }',
-		'.gub-tok { display:inline-flex; align-items:center; gap:.3em; font-family:monospace; font-size:12px; padding:.15em .25em .15em .6em; border-radius:calc(var(--fs-radius-base, 12px) * 6 / 12); ' +
+		'.gub-tok { display:inline-flex; align-items:center; gap:.3em; font-family:monospace; font-size:12px; padding:.15em .25em .15em .6em; border-radius:6px; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.4)) }',
 		'.gub-tok button { min-height:0 !important; height:auto !important; padding:0 .45em !important; line-height:1.4 }',
 		'.gub-err { color:var(--pp-err-fg, #c62828); font-size:90%; margin:.2em 0 }',
@@ -288,7 +289,8 @@ return view.extend({
 		this.facts = {
 			slots: (h.slots || []).map(function(s) { return { present: !!s.present, ok: !!s.ok, size: s.size || 0, kernel: s.kernel || 0, kind: s.kind || null,
 				reason: s.reason || '' }; }),
-			identical: (h.readable && h.redundant) ? !!h.identical : null
+			identical: (h.readable && h.redundant) ? !!h.identical : null,
+			console: (h.console === true || h.console === false) ? h.console : null   /* the board's console rule (config_onu) */
 		};
 		this.resetDraft();
 	},
@@ -392,7 +394,7 @@ return view.extend({
 		const self = this;
 		return {
 			reason: function(s) { return gpon.slotReasonText((self.facts.slots[s] || {}).reason); },
-			mksText: function() { const v = ub.parseHex(self.nenv.max_kernel_size, true); return v == null ? '?' : mib(v); },
+			mksText: function() { const v = ub.parseHex(self.nenv.max_kernel_size); return v == null ? '?' : mib(v); },
 			kernelText: function(s) { const f = self.facts.slots[s] || {}; return mib(f.kernel || 0); },
 			bootdelay: function() { return String(self.nenv.bootdelay); },
 			lineLen: function(s) { return ub.utf8len(ub.expand(self.nenv, s).text); }
@@ -454,7 +456,7 @@ return view.extend({
 		}));
 		const e = ub.expand(this.nenv, this.preview);
 		const cur = e.ok ? e.tokens.map(function(x) { return { t: x.t, o: x.o.indexOf('env:') === 0 ? 'env' : x.o }; }) : [];
-		const kern = String(this.st.kernel_append || 'console=ttyLTQ0,115200 rootfstype=erofs mem=63M mem=1008K@0x3f04000').split(' ').filter(function(x) { return x; })
+		const kern = String(this.st.kernel_append || 'rootfstype=erofs mem=63M mem=1008K@0x3f04000').split(' ').filter(function(x) { return x; })
 			.map(function(t) { return { t: t, o: 'kernel' }; });
 		const seq = this.prevLine ? lineDiff(this.prevLine, cur) : cur.map(function(x) { return Object.assign({ st: 'keep' }, x); });
 		this.prevLine = cur;
@@ -556,7 +558,7 @@ return view.extend({
 	},
 
 	renderVerdict: function() {
-		const self = this, mks = ub.parseHex(this.nenv.max_kernel_size, true);
+		const self = this, mks = ub.parseHex(this.nenv.max_kernel_size);
 		const items = [ 0, 1 ].map(function(s) {
 			const f = self.facts.slots[s] || {};
 			const valid = self.nenv['image' + s + '_is_valid'] === '1';
@@ -583,21 +585,18 @@ return view.extend({
 		const self = this, ed = this.editable(), d = this.draft;
 		const flashOk = Array.isArray(d.flashargs), miscOk = Array.isArray(d.addmisc);
 		const sw = function(key, label, needs) {
-			return gpon.switchCtl(ub.optionOn(d, key), E('span', { 'class': 'gub-sr' }, [ label ]), function(on) {
+			const c = gpon.switchCtl(ub.optionOn(d, key), E('span', { 'class': 'gub-sr' }, [ label ]), function(on) {
 				ub.setOption(d, key, on, self.nenv.baudrate || '115200');
 				self.change();
 				self.renderOptionsInto();
 			}, { disabled: !ed || !needs });
+			c.setAttribute('data-key', key);   /* the option's key, for the render probes (W1286) */
+			return c;
 		};
 		const rows = [];
 		const cons = (d.flashargs || []).concat(d.addmisc || []).filter(function(t) { return (/^console=ttyLTQ0,[0-9]+$/).test(t); })[0];
-		/* the kernel appends console=ttyLTQ0,115200 itself (config-6.18 CONFIG_CMDLINE, as the 19.07 firmware's did): it prints on the
-		 * pins either way; a console= of U-Boot's comes first on the line and sets the speed (2026-11-11).
-		 * The serial console's on/off is ONU Configuration's switch (env asc0), not this row (2026-11-11). */
-		rows.push(this.optRow(_('Kernel console speed'), (cons ? _('The kernel prints its messages on the serial pins (%s).').format(cons) :
-			_('The kernel prints its messages on the serial pins at 115200, its own setting. Switch this on to use U-Boot\'s speed instead.')) +
-			' ' + _('The serial console itself is switched on and off by Serial Console (ASC0) under ONU Configuration.'),
-			'safe', sw('console', _('Kernel console speed'), flashOk)));
+		rows.push(this.optRow(_('Serial console'), cons ? _('The kernel prints its messages on the serial pins (%s).').format(cons) :
+			_('The kernel prints its messages on the serial pins, at U-Boot\'s speed.'), 'safe', sw('console', _('Serial console'), flashOk)));
 		[ 0, 1 ].forEach(function(s) {
 			const has = d['addip' + s] != null;
 			rows.push(self.optRow(_('Pass the LCT address to the kernel (image %d)').format(s),
@@ -620,7 +619,7 @@ return view.extend({
 
 	renderOptionsInto: function() {
 		if (this.optBox)
-			dom.content(this.optBox, this.renderOptions());
+			ppt.content(this.optBox, this.renderOptions());
 	},
 
 	renderExtras: function() {
@@ -741,12 +740,12 @@ return view.extend({
 					const i = self.draft['delete'].indexOf(k);
 					if (i >= 0) self.draft['delete'].splice(i, 1); else self.draft['delete'].push(k);
 					self.change();
-					dom.content(self.fwBox, self.renderFirmware());
+					ppt.content(self.fwBox, self.renderFirmware());
 				} }, [ del ? _('Keep') : _('Remove') ]));
 		});
 		const ro = Object.keys(cat).filter(function(k) { return cat[k].kind === 'firmware' && !over[k] && self.env[k] != null; });
 		return E('div', {}, [
-			E('p', { 'class': 'gub-note' }, [ _('Not U-Boot\'s own: our start-up scripts and programs read these.') ]),
+			E('p', { 'class': 'gub-note' }, [ _('Not U-Boot\'s own: this firmware\'s start-up programs read these.') ]),
 			rem.length ? E('div', { 'class': 'gub-rows' }, rem) : E('p', { 'class': 'gub-note' }, [ _('No override is set.') ]),
 			ro.length ? E('table', { 'class': 'gub-kv' }, ro.map(function(k) {
 				return E('tr', {}, [ E('td', {}, [ k ]), E('td', {}, [ self.env[k] ]), E('td', { 'class': 'gub-code' }, [ cat[k].usedBy ]) ]);
@@ -766,7 +765,7 @@ return view.extend({
 				ev.target.disabled = true;
 				/* a failed request (session expired, rpcd time-out) answers null: the cell then says why, never a dead button */
 				L.resolveDefault(callValue(u.name), null).then(function(r) {
-					dom.content(cell, (r && r.ok) ? E('span', { 'class': 'gub-code' }, [ r.value ]) : _('not shown: %s').format((r && r.error) || _('unknown error')));
+					ppt.content(cell, (r && r.ok) ? E('span', { 'class': 'gub-code' }, [ r.value ]) : _('not shown: %s').format((r && r.error) || _('unknown error')));
 				});
 			} }, [ _('Show') ]) ]);
 			return E('tr', {}, [ E('td', {}, [ u.name ]), cell ]);
@@ -785,7 +784,7 @@ return view.extend({
 		const nerr = this.findings.filter(function(f) { return f.level === 'error'; }).length;
 		const cards = this.findings.map(function(f, i) {
 			const t = findingText(f, ctx);
-			return gpon.findingCard({ id: 'ub-' + i + '-' + f.code, severity: (f.level === 'error' || f.level === 'danger') ? 'err' : (f.level === 'caution' ? 'warn' : 'info'),
+			return gpon.findingCard({ id: 'ub-' + i + '-' + f.code, code: f.code, severity: (f.level === 'error' || f.level === 'danger') ? 'err' : (f.level === 'caution' ? 'warn' : 'info'),
 				title: t[0], meaning: t[1], risk: riskChip(f.level) });
 		});
 		const nch = Object.keys(this.diff).length;
@@ -848,28 +847,22 @@ return view.extend({
 			const typed = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': this.typed || '',
 				'aria-label': _('Type %s to confirm').format(CONFIRM_WORD) });
 			typed.addEventListener('input', function() { self.typed = typed.value; });
-			kids.push(E('div', { 'class': 'gub-typed' }, [ E('span', {}, [ _('This change has a danger. Type %s to confirm:').format(CONFIRM_WORD) ]), typed ]));
+			kids.push(E('div', { 'class': 'gub-typed' }, [ E('span', {}, [ _('This change is risky. Type %s to confirm:').format(CONFIRM_WORD) ]), typed ]));
 		}
 		return E('div', { 'class': 'gub-review' }, kids);
 	},
 
 	/* D39: the footer's Save (reboot false) and Save & Apply (reboot true) — the draft written when it can be; nothing to save
-	 * writes nothing, as on a LuCI form with no change, but says why (2026-11-11: a tester read the silent no-op as dead buttons) */
+	 * is a no-op, as on a LuCI form with no change */
 	save: function(reboot) {
-		if (this.st.ok && !this.unlocked) {
-			gpon.notify(false, _('Editing is locked: switch on "%s" first.').format(_('Unlock editing for this visit')));
+		if (!this.editable() || !Object.keys(this.diff || {}).length)
 			return Promise.resolve();
-		}
-		if (!this.editable() || !Object.keys(this.diff || {}).length) {
-			gpon.notify(true, _('Nothing to save: no setting was changed.'));
-			return Promise.resolve();
-		}
 		if (this.findings.some(function(f) { return f.level === 'error'; })) {
 			gpon.notify(false, _('Fix the errors first: this change could stop the module from starting.'));
 			return Promise.resolve();
 		}
 		if (this.freshFindings().some(function(f) { return f.level === 'danger'; }) && String(this.typed || '').trim() !== CONFIRM_WORD) {
-			gpon.notify(false, _('This change has a danger. Type %s to confirm:').format(CONFIRM_WORD));
+			gpon.notify(false, _('This change is risky. Type %s to confirm:').format(CONFIRM_WORD), 'confirm_needed');
 			const t = this.sideBox && this.sideBox.querySelector('.gub-typed input');
 			if (t)
 				t.focus();
@@ -891,7 +884,8 @@ return view.extend({
 			(r && r.rc === 1) ? _('%s: nothing to change.').format(what) :
 			_('%s was not written: %s').format(what, (r && (r.status || r.error)) || _('unknown error'));
 		this.result = gpon.notice(ok ? 'ok' : (r && r.rc === 1 ? 'info' : 'err'), [ E('p', {}, [ text ]) ].concat(errs.length ?
-			[ E('ul', {}, errs.map(function(e) { return E('li', { 'class': 'gub-code' }, [ e ]); })) ] : []));
+			[ E('ul', {}, errs.map(function(e) { return E('li', { 'class': 'gub-code' }, [ e ]); })) ] : []),
+			{ code: ok ? 'written' : (r && r.rc === 1 ? 'unchanged' : 'not_written') });
 	},
 
 	apply: function(reboot) {
@@ -1131,9 +1125,9 @@ return view.extend({
 			this.sec('wrench', _('Firmware switches in the environment'), this.fwBox),
 			details(_('Everything else'), [ this.renderOther() ], this, 'other')
 		]);
-		dom.content(this.optBox, this.renderOptions());
-		dom.content(this.fwBox, this.renderFirmware());
-		dom.content(this.root, E('div', { 'class': 'gub-grid' }, [
+		ppt.content(this.optBox, this.renderOptions());
+		ppt.content(this.fwBox, this.renderFirmware());
+		ppt.content(this.root, E('div', { 'class': 'gub-grid' }, [
 			this.renderHero(), this.renderHealth(),
 			E('section', { 'class': 'gub-sec gub-linesec' }, [ E('h3', {}, [ gpon.icon('code', 22), _('The boot line') ]), this.lineBox ]),
 			this.sideBox, main
@@ -1149,7 +1143,7 @@ return view.extend({
 		this.root = E('div', { 'class': 'gub-page' });
 		/* TASKS #518: in simple mode this page is not in the menu (still reachable by URL): one line says so */
 		const modeNote = E('div');
-		gpon.loadMode().then(function(x) { if (!x) L.dom.content(modeNote, gpon.expertNote()); });
+		gpon.loadMode().then(function(x) { if (!x) ppt.content(modeNote, gpon.expertNote()); });
 		const page = E('div', {}, [
 			E('h2', {}, [ _('Boot loader') ]),
 			E('div', { 'class': 'cbi-map-descr' }, [ _('The boot loader\'s settings: how the kernel is loaded and what it is told. Changes apply at the next boot.') ]),

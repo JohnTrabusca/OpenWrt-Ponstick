@@ -87,10 +87,10 @@ enum omcid_uni_map { OMCID_UNI_MAP_LCT = 0, OMCID_UNI_MAP_VEIP, OMCID_UNI_MAP_XD
 
 /* me.flags bits this group sets (DATA: stock2 keeps them in its struct me word +56): bit 0 = the ME is HIDDEN from the
  * MIB upload (set by ME 11's init when the LAN is not available @0x421eec, by ME 347's init @0x418a1a, and by the template's
- * "?" prefix — data_1v_8q.ini l.53 "? 11 0x0101 ..."); bit 16 = administratively LOCKED (ME 11 @0x421bf0, 264 @0x424872,
- * 329 @0x426c76). Our omcid.h keeps bit 0 for OMCI_ME_F_INITIALIZED, so the values below are OURS (INFERENCE). */
+ * "?" prefix — data_1v_8q.ini l.53 "? 11 0x0101 ..."). Our omcid.h keeps bit 0 for OMCI_ME_F_INITIALIZED, so the value
+ * below is OURS (INFERENCE). Stock2's bit 16 = administratively LOCKED (ME 11 @0x421bf0, 264 @0x424872, 329 @0x426c76, 53,
+ * 83) is written and never read: not kept (W1433 AU6) — the lock lives in the ME's own Administrative-state attribute. */
 #define OMCID_ME_F_HIDDEN       0x00000100u
-#define OMCID_ME_F_ADMIN_LOCKED 0x00010000u
 
 /* G.988 action 18 = Test (omcid.h's OMCI_ACT_TEST is 16 — that is Alarm; reported, not edited). */
 #define OMCID_UNI_ACT_TEST 18u
@@ -103,7 +103,7 @@ enum omcid_uni_map { OMCID_UNI_MAP_LCT = 0, OMCID_UNI_MAP_VEIP, OMCID_UNI_MAP_XD
  * (INFERENCE: the safe default for a pure build). OUR omcid runs no shell command and, since TASKS #675, writes NOTHING to the
  * UCI store: OMCID-FIX(ip host via netifd) in omcid_me_uni.c (stock2 saved uncommitted network.host / host6 deltas and ran
  * `ifup`; ours asks netifd for a dynamic interface — omcid_net_ops.h). */
-#include "omcid_net_ops.h"
+#include "omcid_net_cfg.h"   /* the request's options (omcid_net_ops.h) and their builders; omcid_v6_fmt */
 #include "base/base.h"
 struct omcid_uni_host {
 	void *user;
@@ -118,13 +118,20 @@ struct omcid_uni_host {
 	/* (merge 2026-10-13: the "features" word is gone — stock2's ctx+4416, tested with 0x300 by ME 347's init @0x418a0c, IS
 	 * the OMCC-version bit: omcc_version_set 0x408318 stores it there @0x408360. ONE store: omcid_omcc_supports.) */
 };
-/* netifd's `ifup` of interface `host` (its carrier back): the OLT's dynamic interfaces handed over again from ME 134 instance 0
- * and ME 347 — netifd removed them when the link went down (omcid_me_uni.c, OMCID-FIX(ip host via netifd)) */
+/* netifd's `ifup` of interface `host` (its carrier back): the OLT's dynamic interfaces handed over again from THE IP host and
+ * ME 347 — netifd removed them when the link went down (omcid_me_uni.c, OMCID-FIX(ip host via netifd)) */
 void omcid_iphost_link_up(struct mib *mib);
-/* an IPv6 address as text (RFC 4291: the longest run of >= 2 zero groups compressed, lower-case hex, the ::a.b.c.d /
- * ::ffff:a.b.c.d tails) — the ME 347 attributes' form, and the TV document's (omcid_tv.c, W1150) */
-void omcid_v6_fmt(char *out, u32 cap, const u8 a[16]);
+/* THE IP HOST (omcid_me_uni.c, r684 part IH1, OMCID-FIX(one ip host)): the ONE ME 134 instance bound to the `host` interface —
+ * the lowest-numbered one the OLT is shown (the MIB upload's own test) that can have an interface, else the lowest that can.
+ * omcid_iphost_me: the bound instance (NULL: none); omcid_iphost_pick: the rule over the MIB as it stands (what the end of a
+ * build binds); omcid_iphost_settle: that binding, at the end of every MIB build (mib_reset_ex) */
+struct me *omcid_iphost_me(struct mib *mib);
+struct me *omcid_iphost_pick(struct mib *mib);
+void omcid_iphost_settle(struct omci_ctx *ctx, struct mib *mib);
 void omcid_ip6host_link_up(struct mib *mib);
+/* THE IP host's MAC (omcid_me_uni.c): the host netdev's own, as ME 134 attribute 2 reads it — the one source of ME 134's MAC and
+ * of ME 47 TP type 4's destination-MAC filter. 0 = read; -1 = no host netdev (mac zeroed) */
+int omcid_iphost_netdev_mac(u8 mac[6]);
 void omcid_uni_host_set(const struct omcid_uni_host *h);   /* NULL = no host (every hook "failed") */
 const struct omcid_uni_host *omcid_uni_host_get(void);
 

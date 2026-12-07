@@ -1,22 +1,38 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """mutate_assist.py — every signature and every safety rule of the Connection Assistant is load-bearing: each mutant below
-changes ONE of them in a copy of src/assist/*.uc, and assist_test.py (run on that copy with --lib) must FAIL. The
-unmutated copy runs first and must pass (else BROKEN PROBE: a test that fails anyway catches nothing).
+changes ONE of them in a copy of the installed files (src/assist/*.uc, src/kb/kb.uc + kb.json), and assist_test.py (run on that
+copy with --lib, the mutant's groups only) must FAIL. The unmutated copy runs first, group by group side by side, and every
+group must pass (else BROKEN PROBE: a test that fails anyway catches nothing).
 
-usage: mutate_assist.py [--only NAME,…] [--work DIR] [-v]     rc 0 every mutant caught · 1 a mutant survived · 2 broken
+On tools/mutlib.py (TASKS #834 part BL7): each mutant is a CHILD `assist_test.py --lib <its copy> --only <its groups>
+--stop-at-first` in a session of its own (mutlib.sh_mutant: killed whole past RUN_TIMEOUT_S, read TIMEOUT), the mutants side by
+side through the machine's test pool, the dearest first (build/scratch/assist_mut.cost.json); its run ENDS at its first failing
+check (assist_test: first failing check: …) — a mutant not caught runs every check of its groups. The check that caught a mutant
+is kept (build/scratch/assist_mut.first.json, mutlib.Memo) and its scenario / tick / journal case runs first the next time
+(--first-check): an order, never a verdict. The persona library every child imports is computed once here (lib_dist, the same
+tree) and handed over as <work>.library.json (ASSIST_TEST_LIBRARY): 1.3 s of each child's start.
+  CAUGHT     assist_test rc 1 and its first failing check named
+  SURVIVED   rc 0 (every check of the mutant's groups passed)
+  BROKEN     any other end (rc 2 BROKEN PROBE, a traceback, a signal) — never counted caught
+  TIMEOUT    past RUN_TIMEOUT_S, its whole process tree killed
+
+usage: mutate_assist.py [--only NAME,…] [--work DIR]     rc 0 every mutant caught · 1 a mutant survived · 2 broken / timeout
+       controls (tools/mutlib.py): MUTLIB_PLANT_SURVIVOR=1|each · MUTLIB_PLANT_BROKEN=1 (a needle no file holds) ·
+       MUTLIB_PLANT_HUNG=1 (a real run under a sleeping wrapper: TIMEOUT)
 """
 import argparse
+import json
 import os
+import re
 import shutil
-import subprocess
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSIST = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(ASSIST)), "tools"))
-import test_slots                # noqa: E402  (#512: the machine-wide case pool)
+NG = os.path.dirname(os.path.dirname(ASSIST))
+sys.path.insert(0, os.path.join(NG, "tools"))
+import mutlib                    # noqa: E402  (TASKS #834 part BL7: the one mutation runner)
 FILES = ("diagnose.uc", "fixes.uc", "omci_assist.uc", "mem_admit.uc")
 # E4 (W676): the knowledge base beside them, as installed (/usr/share/omci-ng/assist/kb.uc + kb.json); a mutant may name it
 KB_DIR = os.path.join(os.path.dirname(ASSIST), "kb")
@@ -54,6 +70,21 @@ MUTANTS = [
      "scenarios"),
     ("svc-broadcast-counted", "diagnose.uc", "(x) => x.role != 'broadcast' && x.absent_uni !== true", "(x) => x.absent_uni !== true",
      "scenarios"),
+    # TASKS #787: svc.conflict worded by the map's source — scenarios conflict_olt / _owner / _unsourced
+    ("conflict-source-ignored", "diagnose.uc",
+     "const src = (c.source == 'olt' || c.source == 'owner' || c.source == 'module') ? c.source : null;", "const src = null;",
+     "scenarios"),
+    ("conflict-module-as-olt", "diagnose.uc", "\t\tif (src == 'olt')\n", "\t\tif (src == 'olt' || src == 'module')\n", "scenarios"),
+    ("conflict-module-unsourced", "diagnose.uc", "c.source == 'owner' || c.source == 'module') ? c.source", "c.source == 'owner') ? c.source",
+     "scenarios"),
+    ("conflict-olt-warns", "diagnose.uc", "if (src == 'olt')\n\t\t\tpush(out, finding(id, 'info',",
+     "if (src == 'olt')\n\t\t\tpush(out, finding(id, 'warn',", "scenarios"),
+    ("conflict-module-warns", "diagnose.uc", "if (src == 'module')\n\t\t\tpush(out, finding(id, 'info',",
+     "if (src == 'module')\n\t\t\tpush(out, finding(id, 'warn',", "scenarios"),
+    ("conflict-owner-as-olt", "diagnose.uc", "\t\tif (src == 'olt')\n", "\t\tif (src == 'olt' || src == 'owner')\n", "scenarios"),
+    ("conflict-engine-text", "diagnose.uc",
+     "'It is one of the internet, TV or management VLAN settings. The configuration page says why it is not in force.'",
+     "facts.text ?? ''", "scenarios"),
     ("mgmt-string-compare", "diagnose.uc", "l.mgmt_delivered === false)", "l.mgmt_delivered == 'no')", "scenarios"),
     # ---- W1090 (TASKS #692): the VLANs passed as they are — scenario vlans_passed (W1131: no svc.untag_* finding)
     ("vlans-passed-silent", "diagnose.uc", "index(s.rules, 'R8') >= 0)", "index(s.rules, 'R9') >= 0)", "scenarios"),
@@ -83,42 +114,12 @@ MUTANTS = [
     ("loop-reg-flap-text", "diagnose.uc", "\tif (leaves >= FLAP_MIN && rl) {", "\tif (false) {", "scenarios"),
     ("loop-shallow-read", "diagnose.uc", "deep ? TRACE_LAST_LOOP : TRACE_LAST", "TRACE_LAST", "scenarios"),
     ("loop-trace-no-tci", "diagnose.uc", "\to.tci = first_int(r, [ 'tci', 'tid' ]);", "\to.tci = null;", "scenarios"),
-    # ---- TASKS #697 (W1096): the remedy table — scenarios rem_* (the table's fence, the signatures, the owner guards) and group
-    # fixes (the trial through the journal, its record, the acknowledgement)
-    ("rem-active-unproven", "diagnose.uc", "\tif (r.active && !proven)\n", "\tif (false)\n", "scenarios"),
-    ("rem-fence-open", "diagnose.uc", "\t\tif (!allowed[k])\n\t\t\treturn sprintf('%s: unknown field", "\t\tif (false)\n\t\t\treturn sprintf('%s: unknown field",
-     "scenarios"),
-    ("rem-inactive-offered", "diagnose.uc", "\t\tif (!r.active || !rm_matches(r.signature, S))", "\t\tif (!rm_matches(r.signature, S))",
-     "scenarios"),
-    # W1189: a row is never offered over an option the owner set (rem_owner_value, rem_owner_rows, rem_owner_persona); `auto` is
-    # gpon.onu.persona's default, no owner's value (rem_owner_persona_auto)
-    ("rem-owner-value-ignored", "diagnose.uc", "\t\t\treturn 'owner_value';", "\t\t\tcontinue;", "scenarios"),
-    ("rem-owner-persona-auto-counted", "diagnose.uc", "!(opt == 'persona' && trim('' + v) == 'auto')", "true", "scenarios"),
-    # W1189: the table's fence on a change — gpon.onu option changes only (rem_bad_change), never a credential (rem_credential),
-    # format 2 only (rem_old_format)
-    ("rem-change-unchecked", "diagnose.uc", "\t\tif (!x)\n\t\t\treturn sprintf('%s: remedy.changes: \"%s\" is not",
-     "\t\tif (false)\n\t\t\treturn sprintf('%s: remedy.changes: \"%s\" is not", "scenarios"),
-    ("rem-credential-allowed", "diagnose.uc", "\t\tif (REMEDY_NEVER[x.opt])", "\t\tif (false)", "scenarios"),
-    ("rem-format1-accepted", "diagnose.uc", "t.format != 2 || type(t.rows)", "(t.format != 2 && t.format != 1) || type(t.rows)",
-     "scenarios"),
-    ("rem-trial-open-ignored", "diagnose.uc", "\tif (inp.trial_open)\n\t\treturn 'trial_open';", "\tif (false)\n\t\treturn 'trial_open';",
-     "scenarios"),
-    ("rem-tried-ignored", "diagnose.uc", "\t\treturn 'tried';", "\t\treturn null;", "scenarios"),
-    ("rem-olt-vendor-ignored", "diagnose.uc", "\tif (sig.olt_vendor != null && index(sig.olt_vendor, S.olt_vendor) < 0)",
-     "\tif (false)", "scenarios"),
-    ("rem-trigger-ignored", "diagnose.uc", "\t\tif (sig.trigger != null && !rm_req(sig.trigger, S.rl.trigger)) return false;", "",
-     "scenarios"),
-    ("rem-deact-password", "diagnose.uc", "s.mono_ms - p.to <= PASSWORD_WINDOW_MS)))\n\t\t\tcontinue;",
+    # ---- TASKS #697 (W1096): the deactivation loop (deact_loop, assist.json `loops`) — scenarios deact_*
+    ("deact-password", "diagnose.uc", "s.mono_ms - p.to <= PASSWORD_WINDOW_MS)))\n\t\t\tcontinue;",
      "s.mono_ms - p.to <= PASSWORD_WINDOW_MS && false)))\n\t\t\tcontinue;", "scenarios"),
-    ("rem-deact-min", "diagnose.uc", "S.dl.deactivations >= sig.min &&", "S.dl.deactivations >= 1 &&", "scenarios"),
-    ("rem-refused-writes-ignored", "diagnose.uc", "&& S.dl.refused_writes >= sig.refused_writes;", ";", "scenarios"),
-    ("rem-not-failing-shown", "diagnose.uc", "...((rem.table.error || rem.signals.reset_loop || rem.signals.deactivations) ?",
-     "...(true ?", "scenarios"),
-    ("rem-trial-no-keep", "fixes.uc", "...row.remedy.changes, '--keep-if-held', ", "...row.remedy.changes, ", "fixes"),
-    ("rem-trial-first-change-only", "fixes.uc", "[ 'try', ...row.remedy.changes,", "[ 'try', row.remedy.changes[0],", "fixes"),
-    ("rem-trial-unrecorded", "fixes.uc", "\t\tst.remedies[fix.remedy] = { time_s: time(), experiment: r.id };\n", "", "fixes"),
-    ("rem-ack-dropped", "fixes.uc", "\tif (opts.i_understand)\n\t\tpush(words, '--i-understand');", "", "fixes"),
-    ("rem-limit-masked", "fixes.uc", "(r.code == 'attempt-limit') ? 'attempt-limit' :", "", "fixes"),
+    ("loops-always-shown", "diagnose.uc", "...((rl || dl) ?", "...(true ?", "scenarios"),
+    # TASKS #798: an old state file's record of the remedy trials is dropped (group fixes, the damaged state file)
+    ("state-remedies-kept", "diagnose.uc", "\tdelete d.remedies;", "", "fixes"),
     # ---- TASKS #605 (W872): the O3 stall's discovery power stepping offer — never automatic (tier 2), only while it is off
     ("power-stepping-tier0", "diagnose.uc", "on ? null : { tier: 2, kind: 'uci', label_code: 'fix.sn_power_cycling',",
      "on ? null : { tier: 0, kind: 'uci', label_code: 'fix.sn_power_cycling',", "scenarios"),
@@ -227,8 +228,6 @@ MUTANTS = [
      "bus_call(P, 'service', 'event', { type: 'none', data: { package: p } })", "fixes"),
     # ---- W1026: the asks are judged by THE option validator (config_onu key_check, the registry's gk_check), never a copy
     ("fix-validator-skipped", "fixes.uc", "\t\tconst bad = length(typed) ? ask_refusal(P, typed) : null;", "\t\tconst bad = null;", "fixes"),
-    ("fix-validator-device-skipped", "fixes.uc", "\t\t\tpush(typed, [ k, v ]);\n\t\t\tpush(pairs, [ 'gpon', 'onu', k,",
-     "\t\t\tif (index(fix.ask, k) >= 0) push(typed, [ k, v ]);\n\t\t\tpush(pairs, [ 'gpon', 'onu', k,", "fixes"),
     ("fix-validator-refusal-ignored", "fixes.uc", "\t\tif (r.refused[k])\n\t\t\treturn { option: x[0], error: r.refused[k] };",
      "\t\tif (false)\n\t\t\treturn { option: x[0], error: r.refused[k] };", "fixes"),
     ("fix-validator-ploam-format", "fixes.uc", "unshift(pairs, [ 'gpon', 'onu', 'ploam_password_fmt', 'text' ]);",
@@ -236,18 +235,25 @@ MUTANTS = [
     ("fix-validator-error-passes", "fixes.uc", "\tif (r.rc != 0 && r.rc != 1) {", "\tif (false) {", "fixes"),
     ("fix-already-applied", "fixes.uc", "\tif (rec)\n\t\treturn refuse(id, 'already-applied'", "\tif (false)\n\t\treturn refuse(id, 'already-applied'", "fixes"),
     ("fix-state-perm", "fixes.uc", "write_atomic(P.state, sprintf('%J\\n', st), 0600)", "write_atomic(P.state, sprintf('%J\\n', st), 0644)", "fixes"),
-    # ---- TASKS #486 P5: the software version in the identity ask
-    ("p5-ident-no-software-version", "diagnose.uc", "ask: [ 'vendor_id', 'equipment_id', 'ont_version', 'omcid_version' ]",
-     "ask: [ 'vendor_id', 'equipment_id', 'ont_version' ]", "scenarios"),
-    ("p5-optional-ignored", "fixes.uc", "if ((v == null || v === '') && (optional[k] || (named && LABEL_FIELDS[k])))", "if (false)", "fixes"),
-    # ---- W1189 (§1.8, the ONE picker): a device of the library chosen for the identity is written as gpon.onu.persona alone (W1232: no label values)
-    ("device-fields-ignored", "fixes.uc", "for (let k in [ ...fix.ask, ...(fix.device_fields ?? []) ]) {", "for (let k in [ ...fix.ask ]) {",
-     "fixes"),
-    ("device-fields-not-offered", "diagnose.uc", "device_fields: [ 'persona', 'omcid_version2' ],", "device_fields: [ 'omcid_version2' ],",
-     "fixes"),
-    # W1232 (W1228 §4 C3): a device named fills nothing, and its empty labels are accepted; Automatic names none
-    ("model-named-labels-required", "fixes.uc", "(optional[k] || (named && LABEL_FIELDS[k]))", "optional[k]", "fixes"),
-    ("model-auto-names-one", "fixes.uc", "trim(name) != '' && trim(name) != 'auto';", "trim(name) != '';", "fixes"),
+    # ---- TASKS #486 P5: an optional ask left empty is not changed (the LOID's password)
+    ("p5-optional-ignored", "fixes.uc", "if ((v == null || v === '') && optional[k])", "if (false)", "fixes"),
+    # ---- W1334 §5.6 (part R2a): the identity fix asks for the MODEL alone and writes nothing else of the identity (scenario
+    # stalled_trace; group fixes)
+    ("ident-asks-labels", "diagnose.uc", "ask: [ 'persona' ], effect: 'reregister'", "ask: [ 'vendor_id', 'persona' ], effect: 'reregister'",
+     "scenarios"),
+    # ---- R2a commit 2: an IDENTITY value is written ONE way, the journal's trial (group journal: the real journal in the agent
+    # test's box — kept when the line holds, undone when it does not, the owner's undo its revert)
+    ("trial-route-off", "fixes.uc", "\tif (ident)\n\t\treturn { trial:", "\tif (false)\n\t\treturn { trial:", "journal"),
+    ("trial-flag-ignored", "fixes.uc", "if (length(c) > 5 && index(split(c[5], ','), 'olt') >= 0)", "if (false)", "journal"),
+    ("trial-keys-unreadable-ignored", "fixes.uc", "\tif (idn == null)\n\t\treturn refuse(id, 'keys-unreadable'",
+     "\tif (false)\n\t\treturn refuse(id, 'keys-unreadable'", "journal"),
+    ("trial-note-unread", "diagnose.uc", "return sprintf('Connection assistant: %s (%s)', id, code);",
+     "return sprintf('Connection assistant %s (%s)', id, code);", "journal"),
+    ("trial-undo-not-journal", "fixes.uc", "return (tr && tr.id == id) ? { trial: tr } :", "return false ? { trial: tr } :", "journal"),
+    ("trial-text-dropped", "diagnose.uc", "re-registers with the OLT. ', slot) + TRIAL_TEXT,", "re-registers with the OLT.', slot),",
+     "scenarios"),
+    ("fix-writes-unasked", "fixes.uc", "\t\tfor (let k in fix.ask) {\n\t\t\tconst v = vals[k];",
+     "\t\tfor (let k in uniq([ ...fix.ask, ...keys(vals) ])) {\n\t\t\tconst v = vals[k];", "journal"),
     ("device-count-dropped", "diagnose.uc", "devices: library_devices(inp) }", "devices: null }", "fixes"),
     # ---- the integration round (BENCH_r585 wording): blocked writes per kind, the ring's held count
     ("int-guard-count-lost", "diagnose.uc", "\t\tby[k].count++;", "\t\tby[k].count = 1;", "scenarios"),
@@ -330,15 +336,19 @@ MUTANTS = [
     ("w784-mgmt-vlan-severity", "diagnose.uc", "finding('mgmt.vlan_local', 'info'", "finding('mgmt.vlan_local', 'warn'", "scenarios"),
     # ---- E5 FD13 (W685): the identity the OLT read vs the settings
     ("fd13-since-ignored", "diagnose.uc", "type(r.t) == 'int' &&\n\t\t\t    r.t >= since &&", "type(r.t) == 'int' &&\n\t\t\t    true &&", "scenarios"),
-    # W1189: compared with what omcid PRESENTS (persona.presented[]) — a module-sourced row (value null) is not compared, a device's
+    # W1189: compared with what omcid PRESENTS (persona.cells[]) — a module-sourced row (value null) is not compared, a device's
     # value is (scenarios fd13_no_custom, fd13_device, fd13_no_omcid)
-    ("fd13-module-compared", "diagnose.uc", "const val = row ? row.value : null;", "const val = row ? (row.value ?? 'X') : null;",
-     "scenarios"),
-    ("fd13-wrong-row", "diagnose.uc", "(r) => type(r) == 'object' && r.id == w.id)[0];", "(r) => type(r) == 'object' && r.id == w.field)[0];",
-     "scenarios"),
+    ("fd13-module-compared", "diagnose.uc", "if (type(val) != 'string' || trim(val) == '' || type(f.hex) != 'string') continue;",
+     "if (f == null) continue;", "scenarios"),
+    # part R2a: the cells by coordinate — a cell compared with another coordinate's read (scenario fd13); the old carrier read
+    # again (presented[]: no synthetic persona holds it — fd13)
+    ("fd13-wrong-coordinate", "diagnose.uc", "[ 'sw_version_0', '7.0.1' ], [ 'sw_version_1', '7.1.1' ]",
+     "[ 'sw_version_0', '7.1.1' ], [ 'sw_version_1', '7.0.1' ]", "scenarios"),
+    ("fd13-old-presented-read", "diagnose.uc", "\t\tconst f = in_force(inp, w.id);",
+     "\t\tconst f = filter(dig(persona_doc(inp), 'presented') ?? [], (r) => type(r) == 'object' && r.id == w.id)[0];", "scenarios"),
     ("fd13-from-dropped", "diagnose.uc", "seq: b.seq, from: b.from }", "seq: b.seq, from: null }", "scenarios"),
     ("fd13-oldest-read", "diagnose.uc", "(rd == null || r.seq > rd.seq)", "(rd == null)", "scenarios"),
-    ("fd13-padding-counts", "diagnose.uc", "if (ident_trim(sent) == ident_trim(ident_decode(val))) continue;", "if (sent == ident_decode(val)) continue;", "scenarios"),
+    ("fd13-padding-counts", "diagnose.uc", "if (ident_trim(sent) == ident_trim(hex_bytes(f.hex))) continue;", "if (sent == hex_bytes(f.hex)) continue;", "scenarios"),
     ("fd13-upload-ignored", "diagnose.uc", "if (dir == 'up' && (ty == ACT.get || ty == ACT.mib_upload_next) && (res == null || res == 0)) {", "if (dir == 'up' && ty == ACT.get && (res == null || res == 0)) {", "scenarios"),
     # ---- TASKS #642 (W873): classes below 65280 that collide are keyed to the OLT's maker (kb.json olt_keyed_classes)
     ("w873-kb-250-unkeyed", "kb.json", '    { "from": 250, "to": 250, "src": "DATA: three MEs', '    { "from": 1250, "to": 1250, "src": "DATA: three MEs',
@@ -368,11 +378,11 @@ MUTANTS = [
     # ---- TASKS #583: omcid does not answer — the finding, and rpcd's back-off keeping it up
     # ---- TASKS #687 (W1064): the owner is told when omcid answers the OLT as an OEM device (scenario persona)
     ("persona-finding-dropped", "diagnose.uc",
-     "\tif (!p || type(p.name) != 'string' || p.name == '' || dig(p, 'shape', 'from') != 'device')\n\t\treturn;",
+     "\tif (!p || type(p.name) != 'string' || p.name == '' || template_from(inp) != 'model')\n\t\treturn;",
      "\tif (true)\n\t\treturn;", "scenarios"),
     # ---- W1079: an ANSWER persona (its own MIB) says nothing (scenario answer_persona); W1189 (R4): nor a template device whose
     # template a named one replaced (persona_named_template); a resource refusal warns, naming the item (refused, refused_stale)
-    ("persona-answer-said", "diagnose.uc", "p.name == '' || dig(p, 'shape', 'from') != 'device')", "p.name == '')", "scenarios"),
+    ("persona-answer-said", "diagnose.uc", "p.name == '' || template_from(inp) != 'model')", "p.name == '')", "scenarios"),
     ("refused-finding-dropped", "diagnose.uc", "\tif (!n)\n\t\treturn;\n\tpush(out, finding('omcid.refused'",
      "\tif (true)\n\t\treturn;\n\tpush(out, finding('omcid.refused'", "scenarios"),
     ("refused-stale-read", "diagnose.uc", "\t\tif (lr != null && type(r.last_s) == 'int' && r.last_s < lr) continue;",
@@ -400,9 +410,9 @@ MUTANTS = [
      "const cards = doc.findings, quiet", "cli"),
     # ---- TASKS #689 (W1066): the owner is told what omcid's default policy answered done without doing (scenario accepted)
     ("accepted-finding-dropped", "diagnose.uc",
-     "\tif (!p || p.accept != 'default' || type(p.accepted_unapplied) != 'int' || p.accepted_unapplied < 1)\n\t\treturn;",
+     "\tif (!p || answer_rule(inp) != 'default' || type(p.accepted_unapplied) != 'int' || p.accepted_unapplied < 1)\n\t\treturn;",
      "\tif (true)\n\t\treturn;", "scenarios"),
-    ("accepted-under-persona", "diagnose.uc", "p.accept != 'default' || type(p.accepted_unapplied)", "type(p.accepted_unapplied)",
+    ("accepted-under-persona", "diagnose.uc", "answer_rule(inp) != 'default' || type(p.accepted_unapplied)", "type(p.accepted_unapplied)",
      "scenarios"),
     ("accepted-items-dropped", "diagnose.uc", "(length(cls) ? ' Items: ' + join(', ', map(cls, (c) => '' + c)) + '.' : '')", "''",
      "scenarios"),
@@ -412,7 +422,7 @@ MUTANTS = [
     ("w1071-record-ignored", "diagnose.uc", "\tinp.stored = stored_requests(inp);", "\tinp.stored = [];", "scenarios"),
     ("w1071-stale-entries-read", "diagnose.uc", "\t\tif (lr != null && type(a.last_s) == 'int' && a.last_s < lr) continue;",
      "\t\tif (false) continue;", "scenarios"),
-    ("w1071-persona-record-read", "diagnose.uc", "\tif (type(p) != 'object' || p.accept != 'default' || type(p.accepted) != 'array')",
+    ("w1071-persona-record-read", "diagnose.uc", "\tif (type(p) != 'object' || answer_rule(inp) != 'default' || type(p.accepted) != 'array')",
      "\tif (type(p) != 'object' || type(p.accepted) != 'array')", "scenarios"),
     ("w1101-stage-counts-stored", "diagnose.uc", "\tconst all = errs;", "\tconst all = [ ...errs, ...stored ];", "scenarios"),
     ("w1101-cost-ignored", "diagnose.uc",
@@ -439,29 +449,44 @@ MUTANTS = [
     ("w1180-routed-dup-left", "diagnose.uc", "x.absent_uni === true && !dup[x.id]));", "x.absent_uni === true));", "scenarios"),
     ("w1180-dup-info-silent", "diagnose.uc", "\t\tif (n)\n\t\t\tpush(out, finding('svc.absent_uni_duplicate'",
      "\t\tif (false)\n\t\t\tpush(out, finding('svc.absent_uni_duplicate'", "scenarios"),
+    # ---- W1334 part K2: a second bridge's same_vlan services are information while no frame travels on them (scenarios k2_*)
+    ("k2-same-in-stage", "diagnose.uc", "x.absent_uni !== true && !same[x.id] &&", "x.absent_uni !== true &&", "scenarios"),
+    ("k2-same-info-silent", "diagnose.uc", "\t\tif (n)\n\t\t\tpush(out, finding('svc.same_vlan'",
+     "\t\tif (false)\n\t\t\tpush(out, finding('svc.same_vlan'", "scenarios"),
     ("w1101-cost-any-point", "diagnose.uc", "\t\t\t    !want(pt['class'], pt.inst)) continue;", "\t\t\t    false) continue;", "scenarios"),
     ("w1101-cost-old-map-none", "diagnose.uc", "\t\tif (type(x.plan) == 'object') {\n\t\t\tconst pt = x.plan.point;",
      "\t\tif (true) {\n\t\t\tconst pt = dig(x, 'plan', 'point');", "scenarios"),
     # W1189 (R4): the fix's option parameterises the MIB in force only by omcid.json persona `shape`; W1232 (W1228 §4 C2): where it
-    # does not, the finding stays with no setting change and names what decides (scenarios veip_pointer_stored_ignored / _unused /
-    # _named / _module_mib, veip_pointer_model, uni_type_model / _template, ip_hosts_model); the values in force are the shape's
-    # (uni_type_shape_pptp, ip_hosts_shape)
-    ("shape-module-mib-not-read", "diagnose.uc", "(sh.from == 'owner' || type(sh.ip_hosts) == 'int');", "(sh.from == 'owner');",
+    # does not, the finding stays with no setting change and names what decides — since W1334 §5.6 R4 only the port type under a
+    # template named in the settings (uni_type_template); every shape reads the owner's slot and IP hosts and, but the named
+    # template, his port type (veip_pointer_stored_ignored / _named / _module_mib, veip_pointer_model, uni_type_model,
+    # ip_hosts_model); the values in force are the shape's (uni_type_shape_pptp, ip_hosts_shape)
+    ("shape-value-ignored", "diagnose.uc", "\tconst f = in_force(inp, 'shape.' + opt);\n\tif (!f)\n\t\treturn null;",
+     "\tconst f = null;\n\tif (!f)\n\t\treturn null;", "scenarios"),
+    ("shape-template-decides-nothing", "diagnose.uc", "== 'unit') ? 'template' : null;", "== 'unit') ? null : null;", "scenarios"),
+    # part R2a: the shape rows hold the slot and the IP hosts as decimal TEXT (the renderer's form: ip_hosts_rows_model) — read
+    # as they are, no number reaches the findings; the old carriers read again (no synthetic persona holds them)
+    ("shape-number-text-kept", "diagnose.uc",
+     "\treturn { v: (type(f.value) == 'string' && match(f.value, /^[0-9]{1,3}$/)) ? int(f.value) : null };", "\treturn { v: f.value };",
      "scenarios"),
-    ("shape-value-ignored", "diagnose.uc", "return (sh && index(keys(sh), opt) >= 0) ? { v: sh[opt] } : null;", "return null;",
+    ("shape-old-value-read", "diagnose.uc", "\tconst f = in_force(inp, 'shape.' + opt);\n\tif (!f)",
+     "\tconst sh = dig(persona_doc(inp), 'shape');\n\tconst f = (type(sh) == 'object' && index(keys(sh), opt) >= 0) ? { value: sh[opt] } : null;\n\tif (!f)",
      "scenarios"),
-    ("shape-decider-template-as-model", "diagnose.uc", "== 'owner') ? 'template' : 'model';", "== 'none') ? 'template' : 'model';",
-     "scenarios"),
+    ("shape-old-from-read", "diagnose.uc", "\tconst v = dig(in_force(inp, 'shape.template'), 'from');",
+     "\tconst v = dig(persona_doc(inp), 'shape', 'from');", "scenarios"),
+    ("answer-rule-old-read", "diagnose.uc", "\tconst v = dig(in_force(inp, 'unsupported'), 'value');",
+     "\tconst v = dig(persona_doc(inp), 'accept');", "scenarios"),
+    ("in-force-any-row", "diagnose.uc", "\t\tif (type(r) == 'object' && r.id == id)\n\t\t\treturn (type(r.in_force)",
+     "\t\tif (type(r) == 'object')\n\t\t\treturn (type(r.in_force)", "scenarios"),
     ("shape-uni-not-read-offers", "diagnose.uc", "ev, ut_by ? null : { tier: 2, kind: 'uci',", "ev, { tier: 2, kind: 'uci',", "scenarios"),
     ("shape-uni-not-read-kind", "diagnose.uc", "(rpc == 329) ? 'veip' : 'pptp';", "'veip';", "scenarios"),
-    ("shape-slot-not-read-offers", "diagnose.uc", "slot_by ? null : { tier: 2, kind: 'uci', label_code: 'fix.set_slot'",
-     "{ tier: 2, kind: 'uci', label_code: 'fix.set_slot'", "scenarios"),
+    # (the rule R4 replaced, back: the model's own layout over the owner's port type / slot — no setting change offered)
+    ("shape-r4-model-decides-uni", "diagnose.uc", "ev, ut_by ? null : { tier: 2, kind: 'uci',",
+     "ev, (ut_by || ut_from == 'model') ? null : { tier: 2, kind: 'uci',", "scenarios"),
+    ("shape-r4-model-decides-slot", "diagnose.uc", "\t\t\t{ tier: 2, kind: 'uci', label_code: 'fix.set_slot',",
+     "\t\t\t(template_from(inp) == 'model') ? null : { tier: 2, kind: 'uci', label_code: 'fix.set_slot',", "scenarios"),
     ("shape-slot-current-raw", "diagnose.uc", "const slot_cur = slot_now ? ((type(slot_now.v) == 'int') ? slot_now.v : null) :",
      "const slot_cur = false ? null :", "scenarios"),
-    ("shape-ip-decider-unsaid", "diagnose.uc", "(ip_by ? ' ' + DECIDED_TEXT[ip_by] : '')", "('')", "scenarios"),
-    ("shape-unused-ignored", "diagnose.uc", "\t\tif (type(u) == 'object' && u.uci == 'gpon.onu.' + opt)", "\t\tif (false)", "scenarios"),
-    ("shape-owner-takes-none", "diagnose.uc", "const SHAPE_OWNER_TAKES = { pon_slot: true, ip_hosts: true };",
-     "const SHAPE_OWNER_TAKES = {};", "scenarios"),
     ("w1101-instance-stored-always", "diagnose.uc", "\t\tif (!length(lost)) { x.stored = 0; x.vps = 0; }", "\t\t;", "scenarios"),
     ("w1101-instance-slot-any", "diagnose.uc", "(c == 11 || c == 329) && (i & 0xff) == 1 && (i >> 8) == slot)",
      "(c == 11 || c == 329))", "scenarios"),
@@ -497,8 +522,8 @@ MUTANTS = [
     # the stock ONT in force (its refusal rows, its class set), never the OLT's maker (scenarios onu3g_*, zte_247_*)
     ('664-onu3g-not-oem', "diagnose.uc", "\tif (oem_refuses(e, ctx)) {", "\tif (false) {", 'scenarios'),
     ('w1101-oem-classes-ignored', "diagnose.uc", "\t\treturn 'classes';", "\t\treturn null;", 'scenarios'),
-    ('w1101-oem-classes-any-mode', "diagnose.uc", "\tif (o.accept == 'default' && o.classes && probe", "\tif (o.classes && probe", 'scenarios'),
-    ('w1101-oem-classes-none-needed', "diagnose.uc", "\tif (o.accept == 'default' && o.classes && probe", "\tif (o.accept == 'default' && probe",
+    ('w1101-oem-classes-any-mode', "diagnose.uc", "\tif (o.unsupported == 'default' && o.classes && probe", "\tif (o.classes && probe", 'scenarios'),
+    ('w1101-oem-classes-none-needed', "diagnose.uc", "\tif (o.unsupported == 'default' && o.classes && probe", "\tif (o.unsupported == 'default' && probe",
      'scenarios'),
     ('w1101-oem-rows-ignored', "diagnose.uc", "\t\t\treturn 'row';", "\t\t\t;", 'scenarios'),
     ('w1101-oem-row-any-action', "diagnose.uc",
@@ -510,13 +535,33 @@ MUTANTS = [
      "\t\tif (type(f) != 'object') continue;", 'scenarios'),
     ('oem-fixed-answers-ignored', "diagnose.uc", "\t\t\t\telse if (f.kind == 'fixed_answers' &&", "\t\t\t\telse if (false &&", 'scenarios'),
     ('oem-fixed-instance-ignored', "diagnose.uc", "(r.instance == null || r.instance === e.instance)", "true", 'scenarios'),
-    # ---- W1189 (TASKS #759): the router advice is SHOWN, each row said; an unknown kind counted, never guessed
-    ('advice-dropped', "diagnose.uc", "\tfind_router_advice(inp, findings);", "\t;", 'scenarios'),
+    # ---- THE ROUTER PLAN (W1189, W1272; one finding since TASKS #777 R1, W1279): every row SHOWN and said; an unknown kind
+    # counted, never guessed; the line's TV rows from the Service Map only; ONE merge by kind on one precedence over `evidence` —
+    # scenarios router_advice* / router_plan_* / router_tv_* + the corpus sweep
+    ('advice-dropped', "diagnose.uc", "\tfind_router_advice(inp, findings, omci.state == 'ok' || omci.state == 'warn');", "\t;",
+     'scenarios'),
     ('advice-unknown-uncounted', "diagnose.uc", "if (!t) { unknown++; continue; }", "if (!t) { continue; }", 'scenarios'),
     ('advice-optional-unsaid', "diagnose.uc", "(it.required ? '' : ' It may not be needed.')", "''", 'scenarios'),
     ('advice-provisional-unsaid', "diagnose.uc", "((it.evidence == 'provisional') ? ' This is not yet confirmed.' : '')", "''",
      'scenarios'),
-    ('w1101-unknown-class-why-own', "diagnose.uc", "(p_accept == 'strict') ? 'own' : 'other'", "'other'", 'scenarios'),
+    ('plan-line-rows-dropped', "diagnose.uc", "\tif (line_in)\n\t\tfor (let r in line_advice(inp)) push(rows, r);\n", "", 'scenarios'),
+    ('plan-line-rows-before-config', "diagnose.uc", "find_router_advice(inp, findings, omci.state == 'ok' || omci.state == 'warn');",
+     "find_router_advice(inp, findings, true);", 'scenarios'),
+    ('plan-weaker-kept', "diagnose.uc", "\t\tif (advice_rank(r.evidence) == top[r.kind]) {", "\t\tif (true) {", 'scenarios'),
+    ('plan-device-over-olt', "diagnose.uc", "{ olt: 4, model: 3, maker: 2, provisional: 1 }",
+     "{ olt: 2, model: 3, maker: 2, provisional: 1 }", 'scenarios'),
+    ('plan-provisional-over-model', "diagnose.uc", "{ olt: 4, model: 3, maker: 2, provisional: 1 }",
+     "{ olt: 4, model: 1, maker: 2, provisional: 3 }", 'scenarios'),
+    ('plan-replaced-unrecorded', "diagnose.uc", "\t\t\tw.replaces = [ ...(w.replaces ?? []), x ];", "", 'scenarios'),
+    ('tv-advice-undelivered', "diagnose.uc", "(s.mc || s.role == 'multicast') && s.delivered == 'yes' && s.absent_uni !== true",
+     "(s.mc || s.role == 'multicast') && s.absent_uni !== true", 'scenarios'),
+    ('tv-advice-absent-uni', "diagnose.uc", "(s.mc || s.role == 'multicast') && s.delivered == 'yes' && s.absent_uni !== true",
+     "(s.mc || s.role == 'multicast') && (s.delivered == 'yes' || s.absent_uni === true)", 'scenarios'),
+    ('tv-advice-internet-unflagged', "diagnose.uc", "internet: key != '*' && !!inet[key]", "internet: false", 'scenarios'),
+    ('tv-advice-version-dropped', "diagnose.uc", "\tfor (let x in versions) push(rows, x);\n", "", 'scenarios'),
+    ('tv-advice-mld-as-igmp', "diagnose.uc", "const fam = (v == 16 || v == 17) ? 'mld' : 'igmp';", "const fam = 'igmp';", 'scenarios'),
+    ('tv-advice-untagged-as-any', "diagnose.uc", "(r == 'untagged') ? false : null", "null", 'scenarios'),
+    ('w1101-unknown-class-why-own', "diagnose.uc", "(p_rule == 'refuse') ? 'own' : 'other'", "'other'", 'scenarios'),
     # W1135 (TASKS #726 A2): the device the answers copy is NAMED (the persona's label, else the stack's maker) — scenarios
     # onu3g_alcl / onu3g_stack
     ('w1135-who-label-ignored', "diagnose.uc", "\tif (type(p.label) == 'string' && p.label != '')\n\t\treturn a(p.label);", "", 'scenarios'),
@@ -560,8 +605,8 @@ MUTANTS = [
     # ---- W_sn_same (2026-10-15): every refusal carries its reason — the static half (group refusals reads the sources) and the
     #      run-time half (refusal_runtime_check, each on its own: the static sweep cannot see the last two) — and a value equal
     #      to the stored one is `unchanged`
-    ('sn-sweep-refuse-empty', "fixes.uc", "return refuse(id, 'not-applied', 'this fix is not applied');",
-     "return refuse(id, 'not-applied', '');", 'refusals'),
+    ('sn-sweep-refuse-empty', "fixes.uc", "refuse(id, 'not-applied', 'this fix is not applied');",
+     "refuse(id, 'not-applied', '');", 'refusals'),
     ('sn-runtime-fixes-no-error', "fixes.uc", "\tconst r = { ok: false, id: id, code: code, error: error };",
      "\tconst r = { ok: false, id: id, code: code, error: (code == 'needs-values') ? '' : error };", 'fixes'),
     ('sn-ask-unchanged', "fixes.uc", "if (length(pairs) && unchanged(P, pairs))", "if (false && unchanged(P, pairs))", 'fixes'),
@@ -585,83 +630,89 @@ MUTANTS = [
 ]
 
 
-# The budget is WALL time, and under `make test-mutants` (parallel targets, #512) assist_test's cases wait for slots of the
-# machine-wide pool (tools/test_slots.py) that mutate_rules/mutate_replay/... hold: measured 2026-10-09, the unmutated control
-# takes 81 s alone and passed 900 s in the r636 overlay zip's suite (a false BROKEN PROBE). 1800 s = mutate_rules/mutate_replay's.
+# The budget is WALL time per mutant (sh_mutant; a run past it is TIMEOUT, never caught): measured 2026-10-09, the unmutated
+# control took 81 s alone and passed 900 s in the r636 overlay zip's suite under a loaded pool (a false BROKEN PROBE then).
 RUN_TIMEOUT_S = 1800
+ASSIST_TEST = os.path.join(HERE, "assist_test.py")
+SCRATCH = os.path.join(NG, "build", "scratch")
+COST_FILE = os.path.join(SCRATCH, "assist_mut.cost.json")      # each mutant's last run time: the dearest start first
+FIRST_FILE = os.path.join(SCRATCH, "assist_mut.first.json")    # the check that caught each mutant last: run first next time
+MUT_RSS_MB = 300                 # a child's peak (assist_test + its qemu ucode; group fixes' sandbox ubusd)
+FIRST_RE = re.compile(r"^assist_test: first failing check: (.*)$", re.M)
 
 
-def run_test(lib, groups, work, verbose):
-    cmd = [sys.executable, os.path.join(HERE, "assist_test.py"), "--lib", lib, "--only", groups, "--work", work]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
-    last = (p.stdout.strip().splitlines() or ["(no output)"])[-1]
-    if verbose:
-        print(p.stdout[-3000:], p.stderr[-2000:])
-    return p.returncode, last, [l for l in p.stdout.splitlines() if l.startswith("FAIL")]
+def rel_of(f):
+    """a table file -> its tree-relative path (src/assist/<f> or src/kb/<f>)"""
+    return os.path.relpath(src_of(f), NG)
+
+
+def mut_list():
+    return [mutlib.Mutant(name, [(rel_of(f), old, new)], row=groups) for name, f, old, new, groups in MUTANTS]
+
+
+def lib_of(d, texts):
+    """d/lib: the installed files, each the tree's own but the mutated ones (texts: {tree-relative path: text})"""
+    lib = os.path.join(d, "lib")
+    os.makedirs(lib)
+    for f in FILES + KB_FILES:
+        if rel_of(f) in texts:
+            with open(os.path.join(lib, f), "w") as fh:
+                fh.write(texts[rel_of(f)])
+        else:
+            shutil.copy(src_of(f), os.path.join(lib, f))
+    return lib
+
+
+def tail_of(out, n=12):
+    return "\n".join(out.rstrip("\n").split("\n")[-n:])
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="")
-    ap.add_argument("--work", default=None)
-    ap.add_argument("-v", "--verbose", action="store_true")
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--only", default="", help="comma list of mutant names (a targeted run; MUTLIB_ONLY works too)")
+    ap.add_argument("--work", default=os.path.join(SCRATCH, "assist_mut"))
     a = ap.parse_args()
-    only = set(x for x in a.only.split(",") if x)
-    work = a.work or tempfile.mkdtemp(prefix="assist_mut.")
-    lib = os.path.join(work, "lib")
-    os.makedirs(lib, exist_ok=True)
+    muts = mutlib.select(mut_list(), a.only)
+    memo = mutlib.Memo(FIRST_FILE)
 
-    def fresh():
-        for f in FILES + KB_FILES:
-            shutil.copy(src_of(f), os.path.join(lib, f))
+    def control_of(group):
+        def control(d):
+            r = mutlib.sh_bounded([sys.executable, ASSIST_TEST, "--lib", lib_of(d, {}), "--only", group,
+                                   "--work", os.path.join(d, "t")], RUN_TIMEOUT_S, env=env)
+            return None if r.rc == 0 else "rc %d%s:\n%s" % (r.rc, r.signal_note(), tail_of(r.out))
+        return control
 
-    fresh()
-    rc, last, _ = run_test(lib, "refusals,scenarios,cli,robust,fixes,trace,replay", os.path.join(work, "t"),
-                           a.verbose)
-    if rc != 0:
-        print("BROKEN PROBE: the unmutated copy does not pass (%s)" % last)
-        return 2
-    print("unmutated copy: %s" % last)
-    # #512: every mutant gets its own copy of the sources and its own work dir and runs as one test_slots case; the lines
-    # are printed afterwards in MUTANTS order, so the output is the serial run's whatever order they finish in
-    todo = []
-    for name, f, old, new, groups in MUTANTS:
-        if only and name not in only:
-            continue
-        src = open(src_of(f)).read()
-        if src.count(old) != 1:
-            print("BROKEN PROBE: mutant %s: the text occurs %d times in %s" % (name, src.count(old), f))
-            return 2
-        todo.append((name, f, old, new, groups))
+    def one(m, d):
+        texts = mutlib.mutate_texts(m, lambda f: open(os.path.join(NG, f)).read())
+        hint = memo.get(m.name)
+        cmd = [sys.executable, ASSIST_TEST, "--lib", lib_of(d, texts), "--only", m.row, "--work", os.path.join(d, "t"),
+               "--stop-at-first"] + (["--first-check", hint] if hint else [])
+        r = mutlib.sh_mutant(m, cmd, RUN_TIMEOUT_S, env=env)
+        first = FIRST_RE.search(r.out)
+        if r.rc == 1 and first:
+            memo.put(m.name, first.group(1))
+            return mutlib.caught(first.group(1)[:160])
+        if r.rc == 0:
+            return mutlib.survived(tail_of(r.out, 1))
+        raise mutlib.Broken("assist_test rc %d%s with no failing check named:\n%s" % (r.rc, r.signal_note(), tail_of(r.out)))
 
-    def one(m):
-        name, f, old, new, groups = m
-        mlib = os.path.join(work, "m", name, "lib")
-        os.makedirs(mlib, exist_ok=True)
-        for x in FILES + KB_FILES:
-            shutil.copy(src_of(x), os.path.join(mlib, x))
-        p = os.path.join(mlib, f)
-        text = open(p).read()
-        open(p, "w").write(text.replace(old, new))
-        r = run_test(mlib, groups, os.path.join(work, "m", name, "t"), a.verbose)
-        shutil.rmtree(os.path.join(work, "m", name), ignore_errors=True)
-        return r
-
-    survived = []
-    n = len(todo)
-    for (name, f, old, new, groups), (rc, last, fails) in zip(todo, test_slots.pmap(one, todo, label="mutate_assist")):
-        if rc == 1:
-            print("caught    %-26s %s" % (name, fails[0][5:] if fails else last))
-        else:
-            print("SURVIVED  %-26s rc %d %s" % (name, rc, last))
-            survived.append(name)
-    fresh()
-    if not a.work:
-        shutil.rmtree(work, ignore_errors=True)
-    print("MUTANTS %d, caught %d, survived %d%s" % (n, n - len(survived), len(survived),
-                                                    (": " + ", ".join(survived)) if survived else ""))
-    return 1 if survived else 0
+    # the persona library every child imports (assist_test.LIBRARY), computed once here from the same tree
+    sys.path.insert(0, os.path.join(NG, "src", "presets"))
+    import lib_dist
+    lib_json = a.work.rstrip("/") + ".library.json"
+    with open(lib_json + ".tmp", "w") as fh:
+        json.dump(lib_dist.dist(lib_dist.merge()), fh)
+    os.replace(lib_json + ".tmp", lib_json)
+    env = dict(os.environ, ASSIST_TEST_LIBRARY=lib_json)
+    groups = sorted({g for m in muts for g in m.row.split(",")})
+    rc = mutlib.run("mutate_assist", muts, one, control=[(g, control_of(g)) for g in groups], work=a.work,
+                    rss_mb=MUT_RSS_MB, cost_file=COST_FILE, plant_key=lambda m: m.row, bounded=True,
+                    plant_broken=lambda ms: mutlib.Mutant("_planted_broken", [(ms[0].edits[0][0],
+                                                          "\x00 planted: a needle no file holds \x00", "")], ms[0].row))
+    if not memo.save():
+        print("mutate_assist: the first catching checks were not kept (%s): the next run judges in table order" % FIRST_FILE)
+    return rc
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(mutlib.main("mutate_assist", main))

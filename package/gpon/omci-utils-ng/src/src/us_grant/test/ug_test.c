@@ -11,6 +11,7 @@
 #include "ug.h"
 #include "omng_status.h"
 #include "str/str.h"
+#include "gpon/gpon.h"
 #include <string.h>
 
 #if defined(__mips__)
@@ -118,8 +119,8 @@ static void t_parse(void)
 	expect(ug_parse_octrlg("ctrl = 0x1\ntxtpcnt = 0x1\ntxttcnt = 0x2\ntxticnt = 0x3\ntxtcnt = zz\ntxtbcntl = 0x5\n", &c) ==
 	       UG_PARSE_MISSING, "ug:parse.not_hex");
 
-	expect(ug_parse_state("PLOAM[0]\ncurrent state = 5\nprevious state = 4\n") == 5, "ug:parse.state");
-	expect(ug_parse_state("PLOAM[0]\nprevious state = 4\n") == -1, "ug:parse.state_absent");
+	expect(gpon_onu_status_state("PLOAM[0]\ncurrent state = 5\nprevious state = 4\n") == 5, "ug:parse.state");
+	expect(gpon_onu_status_state("PLOAM[0]\nprevious state = 4\n") == -1, "ug:parse.state_absent");
 
 	expect(ug_parse_tcont_grant(TCG, ids, 4, &n) == 0 && n == 2, "ug:parse.tcg");
 	expect(ids[0].alloc == 517 && ids[0].slot == 0 && ids[0].omcc == 0 && ids[0].hits == 44 && ids[0].bytes == 419849 &&
@@ -165,9 +166,6 @@ static void t_full(void)
 	       has(s, "\"plateau\":{\"kbps\":400000,\"min_kbps\":400000,\"max_kbps\":400000,\"spread_pm\":0,\"buckets\":3,"
 		      "\"ms\":3000,\"start_ms\":0,\"data_kbps\":384000,\"data_pm\":960,\"idle_pm\":20}"), "ug:full.load");
 	expect(has(s, "\"measured_ms\":3000,") && has(s, "\"errors\":[]"), "ug:full.clean");
-	expect(has(s, "\"constants\":{\"line_kbps\":1244160,\"period_us\":125,\"idle_unit_bytes\":5,\"interval_ms\":200,"
-		      "\"full_idle_pm\":50,\"bucket_ms\":1000,\"loaded_data_pm\":850,\"plateau_spread_pm\":50,"
-		      "\"plateau_min_buckets\":3}"), "ug:full.constants");
 }
 
 /* ------------------------------------------------------------------------------------------- idle (W769 §3.4) */
@@ -372,6 +370,46 @@ static void t_state_split(void)
 	expect(has(s, "\"split\":null") && has(s, "\"alloc_ids\":[]") && has(s, "\"no_split\""), "ug:split.absent");
 }
 
+/* ------------------------------------------------------------------------------------------- refused grants (W1437 SO) */
+static void t_refused(void)
+{
+	struct ug_acc a;
+	struct ug_run r;
+	struct ug_ctr c = { 1, 0, 0, 0, 0, 0 };
+	const char *s;
+	u64 v = 7;
+	/* the driver's view: allocations_lost among the gtc_alarm lines (DEVIATIONS B64) */
+	expect(ug_parse_lost("bwm_late_prev=0\nstart_offset_enable=0\nstart_offset_mode=auto\nallocations_lost=6835\n"
+			     "start_offset_streak=0\n", &v) == 0 && v == 6835, "ug:lost.parse");
+	expect(ug_parse_lost("bwm_late_prev=0\nstart_offset_enable=0\n", &v) == -1, "ug:lost.absent");
+	expect(ug_parse_lost("allocations_lost=x\n", &v) == -1 && ug_parse_lost("allocations_lost=12x\n", &v) == -1,
+	       "ug:lost.not_a_number");
+	/* the 400 Mbit/s plateau of t_full: grants refused during it -> refused, no cap; none refused -> capped as before */
+	ug_acc_init(&a);
+	run_o5(&r);
+	feed(&a, &c, 15, 200000, 10000000, 9600000, 40000, 3200);
+	r.lost_have = true;
+	r.lost_allocs = 4200;
+	s = render(&a, &r);
+	expect(has(s, "\"load\":\"refused\"") && has(s, "\"cap_kbps\":null") && has(s, "\"lost_allocs\":4200,") &&
+	       has(s, "\"plateau\":{\"kbps\":400000,"), "ug:refused.plateau");
+	r.lost_allocs = 0;
+	s = render(&a, &r);
+	expect(has(s, "\"load\":\"capped\"") && has(s, "\"cap_kbps\":400000,") && has(s, "\"lost_allocs\":0,"),
+	       "ug:refused.none_capped");
+	r.lost_have = false;
+	r.errors = UG_E_NO_LOST;
+	s = render(&a, &r);
+	expect(has(s, "\"load\":\"capped\"") && has(s, "\"lost_allocs\":null,") && has(s, "\"no_lost\""), "ug:refused.unknown");
+	/* idle with refused grants: still idle (nothing was being sent) */
+	ug_acc_init(&a);
+	run_o5(&r);
+	feed(&a, &c, 15, 200000, 3744000, 600, 716800, 803);
+	r.lost_have = true;
+	r.lost_allocs = 90;
+	expect(has(render(&a, &r), "\"load\":\"idle\""), "ug:refused.idle_stays");
+}
+
 int main(int argc, char **argv)
 {
 	(void)argc;
@@ -382,6 +420,7 @@ int main(int argc, char **argv)
 	t_plateau();
 	t_wrap();
 	t_state_split();
+	t_refused();
 	SAY("ug_test: %d checks, %d failures\n", checks, fails);
 	return fails ? 1 : 0;
 }

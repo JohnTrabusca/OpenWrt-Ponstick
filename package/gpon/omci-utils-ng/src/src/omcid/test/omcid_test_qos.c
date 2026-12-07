@@ -6,6 +6,7 @@
  * stream and the exact struct bytes stock2's omcid would issue (stock2 VAs in omcid_api_qos.c / omcid_me_qos.c). */
 #include "omcid_test.h"
 #include "omcid_qos.h"
+#include "omcid_mcast.h" /* GE2: the multicast IWTP map the type-6 bridge port reads */
 #include "omcid_equip.h"   /* OMCID_IOC_GTC_SERIAL_NUMBER_GET: the 268 validates read ONU-G through its getters */
 #include "base/base.h"
 #include <string.h>
@@ -30,6 +31,10 @@ static struct qs {
 	u32 sce[OMCID_SCE_CONSTANTS_WORDS];
 	u32 sce_sets;
 	u32 absent_gem, add_gpix;
+	u32 gem_enc;                           /* the decryption bit GEM_PORT_GET answers (gpe_gem_port_get +0x18) */
+	struct gpe_gem_port gem_set;           /* the last GEM_PORT_SET */
+	struct gpe_gem_port gem_state[8];      /* per Port-ID, what the SETs left (n_gem_state used): GET answers it */
+	u32 n_gem_state;
 	struct gpe_meter_cfg meter[16];        /* last METER_CFG_SET per meter index (< 16) */
 	struct gpe_token_bucket_shaper_cfg tbs[16];
 	struct gpe_sched_create sched_last;
@@ -144,10 +149,34 @@ static int qs_issue(struct omci_ctx *ctx, u32 cmd, void *data, u32 size)
 	case OMCID_IOC_GPE_ANI_EXC_CFG_SET: Q.ani[((struct gpe_ani_exception_cfg *)data)->gem_port_index & 0xffu] = *(struct gpe_ani_exception_cfg *)data; break;
 	case OMCID_IOC_GPE_SCE_CONSTANTS_GET: memcpy(data, Q.sce, sizeof Q.sce); break;
 	case OMCID_IOC_GPE_SCE_CONSTANTS_SET: memcpy(Q.sce, data, sizeof Q.sce); Q.sce_sets++; break;
-	case OMCID_IOC_GPE_GEM_PORT_GET:
-		if (((struct gpe_gem_port *)data)->gem_port_id == Q.absent_gem)
+	case OMCID_IOC_GPE_GEM_PORT_GET: {
+		struct gpe_gem_port *g = data;
+		if (g->gem_port_id == Q.absent_gem)
 			return -1;
+		for (u32 i = 0; i < Q.n_gem_state; i++)
+			if (Q.gem_state[i].gem_port_id == g->gem_port_id) {
+				/* as gpe_gem_port_get: gpix + direction from the shadow, is_omci / is_mc from the GPIX's ingress
+				 * config, which ictrlg_gem_port_set writes only for a port with downstream */
+				*g = Q.gem_state[i];
+				g->gem_port_enable = 1;
+				if (!(g->data_direction & 2u))
+					g->gem_port_is_omci = g->gem_port_is_mc = 0;
+			}
+		g->encryption_enable = Q.gem_enc;
 		break;
+	}
+	case OMCID_IOC_GPE_GEM_PORT_SET: {
+		u32 i = 0;
+		Q.gem_set = *(struct gpe_gem_port *)data;
+		while (i < Q.n_gem_state && Q.gem_state[i].gem_port_id != Q.gem_set.gem_port_id)
+			i++;
+		if (i < ARRAY_LEN(Q.gem_state)) {
+			Q.gem_state[i] = Q.gem_set;
+			if (i == Q.n_gem_state)
+				Q.n_gem_state++;
+		}
+		break;
+	}
 	case OMCID_IOC_GPE_GEM_PORT_ADD:
 		((struct gpe_gem_port *)data)->gem_port_index = Q.add_gpix;
 		break;
@@ -494,13 +523,22 @@ static void t_qos_pq_us(void)
 	expect(xfer(&ctx, &mib, 8, OMCI_ACT_GET, 277, 0x8000, c, 2, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK && Q.n == 2 &&
 	       Q.cmd[0] == OMCID_IOC_GPE_EQUEUE_CFG_GET && Q.cmd[1] == OMCID_IOC_GPE_EQUEUE_CFG_GET,
 	       "277 Get of attr 7: the two getters run anyway");
+	/* OMCID-FIX(pq scale own): ONU2-G attribute 14 is what the OLT reads — 0 here (the ZTE OLT's write, 2026-11-11 / -17
+	 * recordings) moves no unit: the getters scale by the module's own, and no GPE_CFG_GET */
 	set_scale(&mib, 0);
 	Q.gem_blk_len = 0;
 	set_be16(c, 0x2000);
 	qs_mark(&cap);
 	(void)xfer(&ctx, &mib, 6, OMCI_ACT_GET, 277, 0x8000, c, 2, rsp, &r);
+	expect(Q.n == 2 && qs_count(OMCID_IOC_GPE_CFG_GET) == 0 &&
+	       get_be16(r.content + 3) == (Q.eq[0].drop_threshold_green_max << 9) / OMCID_PQ_SCALE_OWN,
+	       "pq scale own: 277 Get under ONU2-G attribute 14 = 0 — the module's scale, no GPE_CFG_GET");
+	/* stock2's fallback (@0x43ff34), kept for a MIB without ONU2-G: the driver's gem_blk_len, 48 when it reads 0 */
+	expect(mib_me_delete(&mib, 257, 0) == OMCI_MR_OK && !mib_me_find(&mib, 257, 0), "277: ONU2-G removed from the MIB");
+	qs_mark(&cap);
+	(void)xfer(&ctx, &mib, 9, OMCI_ACT_GET, 277, 0x8000, c, 2, rsp, &r);
 	expect(Q.n == 4 && Q.cmd[0] == OMCID_IOC_GPE_CFG_GET && get_be16(r.content + 3) == (Q.eq[0].drop_threshold_green_max << 9) / 48,
-	       "277 Get with scale factor 0: GPE_CFG_GET per getter, gem_blk_len 0 -> 48");
+	       "277 Get with no ONU2-G: GPE_CFG_GET per getter, gem_blk_len 0 -> 48");
 	Q.fail_cmd = OMCID_IOC_GPE_EQUEUE_CFG_GET; Q.fail_left = 1;
 	qs_mark(&cap);
 	(void)xfer(&ctx, &mib, 7, OMCI_ACT_GET, 277, 0x8000, c, 2, rsp, &r);
@@ -515,6 +553,114 @@ static void t_qos_pq_us(void)
 	       Q.cmd[2] == OMCID_IOC_GPE_EQUEUE_DELETE && Q.last_u32[0x08] == 1, "277 shutdown: EQUEUE_GET, TBS_DELETE {1, 1}, EQUEUE_DELETE {1}");
 }
 OMCID_UTEST(t_qos_pq_us);
+
+/* OMCID-FIX(pq scale own), W1427 V4 + the owner's decision (2026-11-20): a model's ONU2-G attribute 14 — 1 in the G-010G-R's
+ * and the D-Link's texts and the MitraStar's row — is what the OLT reads; the engine's queues run in the module's own unit.
+ * Until this change a template stating 1 programmed every threshold value * 1 >> 9 (0x555 -> 2: 48 times shallower) */
+static void t_qos_pq_scale_own(void)
+{
+	struct mib mib;
+	struct omci_ctx ctx;
+	static struct cap cap;
+	u8 d[40], rsp[OMCI_FRAME_MAX], c[4];
+	struct omci_msg r;
+	const struct gpe_equeue_cfg *q = &Q.eq[0];
+
+	qs_ctx(&ctx, &mib, &cap);
+	set_scale(&mib, 1);                       /* the model's 257 line / row */
+	pq_data(d, 0x80000000u, 0xff00, 3, 1);
+	qs_mark(&cap);
+	expect(mk_me(&ctx, &mib, 277, 0x8000, d, 38) == OMCI_MR_OK && qs_count(OMCID_IOC_GPE_CFG_GET) == 0,
+	       "pq scale own: 277 created under ONU2-G attribute 14 = 1, no GPE_CFG_GET");
+	expect(q->drop_threshold_green_min == (0x555u * OMCID_PQ_SCALE_OWN >> 9) &&
+	       q->drop_threshold_green_max == (0xaabu * OMCID_PQ_SCALE_OWN >> 9) &&
+	       q->drop_threshold_yellow_min == (0x2aau * OMCID_PQ_SCALE_OWN >> 9) &&
+	       q->drop_threshold_yellow_max == (0x555u * OMCID_PQ_SCALE_OWN >> 9) && OMCID_PQ_SCALE_OWN == 48u &&
+	       q->drop_threshold_green_max != (0xaabu >> 9),
+	       "pq scale own: thresholds = OMCI value * the module's 48 >> 9 under attribute 14 = 1 (never * 1)");
+	set_be16(c, 0x0004);
+	qs_mark(&cap);
+	expect(xfer(&ctx, &mib, 1, OMCI_ACT_GET, 257, 0, c, 2, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK &&
+	       get_be16(r.content + 3) == 1 && Q.n == 0,
+	       "pq scale own: a Get of ONU2-G attribute 14 answers the model's 1 (what the OLT reads), no driver call");
+	set_be16(c, 0x6000);
+	qs_mark(&cap);
+	expect(xfer(&ctx, &mib, 2, OMCI_ACT_GET, 277, 0x8000, c, 2, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK &&
+	       get_be16(r.content + 3) == (q->drop_threshold_green_max << 9) / OMCID_PQ_SCALE_OWN,
+	       "pq scale own: 277 Get attrs 2 + 3 read the driver's thresholds in the module's unit");
+}
+OMCID_UTEST(t_qos_pq_scale_own);
+
+/* What the OLT RECEIVES under a model that states another scale (OMCID-FIX(pq scale own), ruled 2026-11-21 a declared
+ * consequence of the owner's decision): ME 277 is engine-owned — its queues are the module's own under every model — so a Get
+ * of its attributes 2 and 3 (read live: the driver's largest threshold * 512 / the scale the module runs) answers the
+ * module's numbers, byte for byte what it answers with no model, while ONU2-G attribute 14 answers the model's value. One
+ * side = one MIB built the template way (ONU2-G's init over its 257 line, its update, then the queues) with two of the
+ * module's own queue lines: 0x0555 / 0x0aab / 0x02aa / 0x0555 (the 8-queue templates' upstream queues, 1440 lines of
+ * etc/mibs) and 0x3556 x 4 (192 lines). The stub keeps what FIO_GPE_EGRESS_QUEUE_CFG_SET wrote and answers it to the
+ * CFG_GET: the driver's real values (the corpus's fake driver answers zeros, so no replay sees these bytes). Before the
+ * fix, scale 1 answered 0x0a00 / 0x3400 where the queues were configured at 1 (the G-010G-R on PPTP, the D-Link on VEIP)
+ * and 0xffff / 0xffff where they were configured at 48 and read at 1 (AOCK67, the MitraStar, the Technicolor) */
+struct pq_side {
+	u8 a277[2][OMCI_BASELINE_CONTENT];   /* the Get answers of 277 0x8000 / 0x8001, attributes 2 + 3 */
+	u16 v277[2], v14;                    /* attribute 2 of each; ONU2-G attribute 14 as the OLT receives it */
+	u32 thr[2];                          /* green_max as the driver holds it */
+	bool ok;
+};
+
+static void pq_side_run(u16 attr14, struct pq_side *s)
+{
+	struct mib mib;
+	struct omci_ctx ctx;
+	static struct cap cap;
+	u8 d[40], rsp[OMCI_FRAME_MAX], c[4];
+	struct omci_msg r;
+	struct me *g;
+	u32 i, k;
+
+	memset(s, 0, sizeof *s);
+	qs_ctx(&ctx, &mib, &cap);
+	g = mib_me_find(&mib, 257, 0);
+	set_be16(g->data + 40, attr14);                  /* the 257 line (a model's text or row; the module's own: 48) */
+	omcid_onu2_g_init(&mib, g);                      /* the MIB build: the init over the line's bytes, then the update */
+	s->ok = g->cls->update(&ctx, &mib, g) == OMCI_MR_OK;
+	pq_data(d, 0x80000000u, 0xff00, 3, 1);
+	s->ok = s->ok && mk_me(&ctx, &mib, 277, 0x8000, d, 38) == OMCI_MR_OK;
+	pq_data(d, 0x80000001u, 0xff00, 3, 1);
+	for (i = 0; i < 4; i++)
+		set_be16(d + 26 + 2 * i, 0x3556);
+	s->ok = s->ok && mk_me(&ctx, &mib, 277, 0x8001, d, 38) == OMCI_MR_OK;
+	for (k = 0; k < 2; k++) {
+		s->thr[k] = Q.eq[k].drop_threshold_green_max;
+		set_be16(c, 0x6000);
+		s->ok = s->ok && xfer(&ctx, &mib, (u16)(1 + k), OMCI_ACT_GET, 277, (u16)(0x8000 + k), c, 2, rsp, &r) == 0 &&
+			r.content[0] == OMCI_MR_OK;
+		memcpy(s->a277[k], r.content, sizeof s->a277[k]);
+		s->v277[k] = get_be16(r.content + 3);
+	}
+	set_be16(c, 0x0004);
+	s->ok = s->ok && xfer(&ctx, &mib, 3, OMCI_ACT_GET, 257, 0, c, 2, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK &&
+		get_be16(r.content + 1) == 0x0004;
+	s->v14 = get_be16(r.content + 3);
+}
+
+static void t_qos_pq_scale_answers(void)
+{
+	struct pq_side own, model;
+
+	pq_side_run(OMCID_PQ_SCALE_OWN, &own);           /* no model: every one of the module's templates states 48 */
+	pq_side_run(1, &model);                          /* the G-010G-R's and the D-Link's texts, the MitraStar's row */
+	expect(own.ok && model.ok && own.thr[0] == 256 && own.thr[1] == 1280 && model.thr[0] == 256 && model.thr[1] == 1280,
+	       "pq scale own: answers — the driver holds the module's thresholds under both (0x0aab * 48 >> 9 = 256, 0x3556 -> 1280)");
+	expect(own.v277[0] == 0x0aaa && own.v277[1] == 0x3555 && get_be16(own.a277[0] + 5) == 0x0aaa &&
+	       get_be16(own.a277[1] + 5) == 0x3555,
+	       "pq scale own: answers — with no model a Get of 277 attributes 2 + 3 answers 0x0aaa and 0x3555 (256 / 1280 * 512 / 48)");
+	expect(memcmp(own.a277, model.a277, sizeof own.a277) == 0,
+	       "pq scale own: answers — under a model stating scale 1 the 277 Get answers are byte for byte the no-model ones");
+	expect(own.v14 == OMCID_PQ_SCALE_OWN && model.v14 == 1,
+	       "pq scale own: answers — a Get of ONU2-G attribute 14 answers the line's value: 48 with no model, the model's 1");
+}
+OMCID_UTEST(t_qos_pq_scale_answers);
 
 /* W1151, OMCID-FIX(driver shapers kept): the shaper indices a stock2 template's queues take. Every stock2 template builds the DS
  * scheduler 0xff43 (its shaper first, key 128) and 64 upstream priority queues, 8 per T-CONT scheduler 0xff00..0xff07 — 65
@@ -837,6 +983,54 @@ static void t_qos_gemctp_opt2(void)
 	       "268 mapped Set: GEM_PORT_SET");
 	expect(Q.cmd[Q.n - 1] == OMCID_IOC_GPE_EQUEUE_PATH_GET, "268: a path outside ports 64..67 -> no prio selection write");
 
+	/* OMCID-FIX(gem set keeps port state) (TASKS #858): a Set of the mapped CTP 0x11 (port 0x401, gpix 0) SETs the port's
+	 * current state — the Port-ID's decryption as GEM_PORT_GET reads it (stock2 sent 0, which the 7.5.1 driver turns into a
+	 * clear). A GET that fails (the driver holds no index for the Port-ID) -> 0, as stock2, and the Set still answers 0. */
+	{
+		static const struct { u32 enc, absent, want; u8 tci; const char *what; } k[] = {
+			{ 1, 0xffffffffu, 1, 0x20, "268 mapped Set, the Port-ID decrypted: the SET carries encryption_enable 1" },
+			{ 0, 0xffffffffu, 0, 0x21, "268 mapped Set, the Port-ID not decrypted: the SET carries encryption_enable 0" },
+			{ 1, 0x401, 0, 0x22, "268 mapped Set, GEM_PORT_GET fails: the SET carries 0 (stock2's value), result 0" },
+		};
+		u32 absent0 = Q.absent_gem;
+		for (u32 i = 0; i < ARRAY_LEN(k); i++) {
+			struct me *ctp11 = mib_me_find(&mib, 268, 0x11);
+			ctp11->data[10] = 0xff; ctp11->data[11] = 0xff;   /* a change, as above */
+			Q.gem_enc = k[i].enc;
+			Q.absent_gem = k[i].absent;
+			memset(&Q.gem_set, 0xa5, sizeof Q.gem_set);
+			qs_mark(&cap);
+			(void)xfer(&ctx, &mib, k[i].tci, OMCI_ACT_SET, 268, 0x11, c, 4, rsp, &r);
+			expect(r.content[0] == OMCI_MR_OK && qs_count(OMCID_IOC_GPE_GEM_PORT_SET) == 1 &&
+			       qs_pos(OMCID_IOC_GPE_GEM_PORT_GET, 0) >= 0 &&
+			       qs_pos(OMCID_IOC_GPE_GEM_PORT_GET, 0) < qs_pos(OMCID_IOC_GPE_GEM_PORT_SET, 0) &&
+			       Q.gem_set.gem_port_id == 0x401 && Q.gem_set.gem_port_index == 0 && Q.gem_set.data_direction == 3 &&
+			       Q.gem_set.encryption_enable == k[i].want, k[i].what);
+		}
+		Q.gem_enc = 0;
+		Q.absent_gem = absent0;
+	}
+	/* ... and the multicast case: the type-6 bridge port's arm (GET, is_mc 1, SET — stock2 0x43ca78-0x43cbec) marks CTP
+	 * 0x11's port multicast; a later Set of the CTP keeps it multicast (stock2's zeroed SET made it unicast) */
+	(void)omci_map_explicit(&ctx, OMCI_MAP_MACBRIDGE, 0x0001, 2);
+	ctx.api.bridge[2].valid = 1;
+	(void)omci_api_multicast_gem_interworking_tp_update(&ctx, 0x0511, 0x0011);
+	memset(&Q.gem_set, 0, sizeof Q.gem_set);
+	expect(omci_api_mac_bridge_port_config_data_update(&ctx, 0x0302, 0x0001, 1, 6, 0x0511, 0xffff, 0xffff, 0, 1, 0) == 0 &&
+	       Q.gem_set.gem_port_id == 0x401 && Q.gem_set.gem_port_is_mc == 1,
+	       "268 multicast: the type-6 bridge port marks the CTP's GEM port multicast");
+	{
+		struct me *ctp11 = mib_me_find(&mib, 268, 0x11);
+		ctp11->data[10] = 0xff; ctp11->data[11] = 0xff;   /* a change, as above */
+	}
+	memset(&Q.gem_set, 0xa5, sizeof Q.gem_set);
+	qs_mark(&cap);
+	(void)xfer(&ctx, &mib, 0x23, OMCI_ACT_SET, 268, 0x11, c, 4, rsp, &r);
+	expect(r.content[0] == OMCI_MR_OK && qs_count(OMCID_IOC_GPE_GEM_PORT_SET) == 1 && Q.gem_set.gem_port_id == 0x401 &&
+	       Q.gem_set.gem_port_index == 0 && Q.gem_set.data_direction == 3 && Q.gem_set.gem_port_is_mc == 1 &&
+	       Q.gem_set.gem_port_is_omci == 0 && Q.gem_set.encryption_enable == 0,
+	       "268 mapped Set of the multicast CTP: the SET keeps is_mc 1");
+
 	/* the DS TD pointer set to null: gemport_meter_add's TD miss -> gemport_meter_delete DS (@0x445cb4): row cleared */
 	set_be16(c, 0x0080); set_be16(c + 2, 0xffff);
 	qs_mark(&cap);
@@ -861,6 +1055,38 @@ static void t_qos_gemctp_opt2(void)
 	(void)td1;
 }
 OMCID_UTEST(t_qos_gemctp_opt2);
+
+/* OMCID-FIX(tcont first queue): option 2's upstream queue on a 4-queue layout (data_1g_4q.ini: T-CONT 0x8000 owns
+ * 0x8000-0x8003, 0x8001 owns 0x8004-0x8007) is the T-CONT's own first queue, never stock2's 8-per-T-CONT 0x8008; a T-CONT
+ * no queue names falls back to the formula */
+static void t_qos_tcont_first_queue_4q(void)
+{
+	struct mib mib;
+	struct omci_ctx ctx;
+	static struct cap cap;
+	static struct me ctp;
+	u16 pq = 0;
+	qs_ctx(&ctx, &mib, &cap);
+	set_tm(&mib, 2);
+	for (u16 t = 0; t < 2; t++)
+		for (u16 q = 0; q < 4; q++) {
+			struct me *m = mib_me_create(&mib, 277, (u16)(0x8000u + 4u * t + q), NULL);
+			if (m)
+				set_be32(m->data + 9, ((0x8000u + t) << 16) | q);
+		}
+	memset(&ctp, 0, sizeof ctp);
+	set_be16(ctp.data, 0x400);
+	set_be16(ctp.data + 2, 0x8001);
+	ctp.data[4] = 3;
+	set_be16(ctp.data + 5, 0x8001);
+	expect(omcid_gemctp_us_queue(&ctx, &mib, &ctp, false, &pq) == OMCID_USQ_TCONT_FIRST && pq == 0x8004,
+	       "4-queue layout: T-CONT 0x8001's first upstream queue is 0x8004 (stock2's formula: 0x8008)");
+	set_be16(ctp.data + 2, 0x8005);
+	set_be16(ctp.data + 5, 0x8005);
+	expect(omcid_gemctp_us_queue(&ctx, &mib, &ctp, false, &pq) == OMCID_USQ_TCONT_FIRST && pq == 0x8028,
+	       "no queue names T-CONT 0x8005: the formula's 0x8028");
+}
+OMCID_UTEST(t_qos_tcont_first_queue_4q);
 
 /* ======================================= GEM-CTP attribute 10 Encryption key ring (TASKS #629, OMCID-FIX(gem ctp key ring)) */
 static void t_qos_gemctp_keyring(void)

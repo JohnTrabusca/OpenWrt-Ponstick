@@ -52,16 +52,6 @@ int ug_parse_octrlg(const char *text, struct ug_ctr *c)
 	return UG_PARSE_OK;
 }
 
-int ug_parse_state(const char *text)
-{
-	const char *p = strstr(text, "current state = "), *e;
-	u32 v;
-	if (!p) return -1;
-	p += 16;
-	if (parse_u32(p, &e, 10, &v) || e == p || v > 255) return -1;
-	return (int)v;
-}
-
 void ug_acc_init(struct ug_acc *a)
 {
 	memset(a, 0, sizeof *a);
@@ -207,6 +197,18 @@ int ug_parse_tcont_grant(const char *text, struct ug_id *ids, u32 cap, u32 *n)
 	return 0;
 }
 
+int ug_parse_lost(const char *text, u64 *v)
+{
+	const char *p = text, *e;
+	while (p && *p) {
+		if (!strncmp(p, "allocations_lost=", 17))
+			return parse_u64(p + 17, &e, 10, v) || e == p + 17 || (*e != '\n' && *e != 0) ? -1 : 0;
+		p = strchr(p, '\n');
+		if (p) p++;
+	}
+	return -1;
+}
+
 static bool in_o5(const struct ug_run *r)
 {
 	return r->state0 == 5 && r->state1 == 5;
@@ -214,15 +216,18 @@ static bool in_o5(const struct ug_run *r)
 
 const char *ug_load(const struct ug_acc *a, const struct ug_run *r)
 {
+	const char *v;
 	if (!in_o5(r) || !a->valid || a->octrlg_off || (r->errors & UG_E_OCTRLG_OFF)) return NULL;
 	if (!a->grant) return "none";
 	{
 		struct ug_plateau p;
-		if (ug_plateau_find(a, &p)) return "capped";
+		v = ug_plateau_find(a, &p) ? "capped" : NULL;
 	}
-	for (u32 i = 0; i < a->n_buckets; i++)
-		if (ug_bucket_loaded(&a->b[i])) return "loaded";
-	return "idle";
+	for (u32 i = 0; !v && i < a->n_buckets; i++)
+		if (ug_bucket_loaded(&a->b[i])) v = "loaded";
+	if (!v) return "idle";
+	/* W1437 SO: grants the module refused while it was loaded — the plateau is what it accepted, not the OLT's grant */
+	return r->lost_have && r->lost_allocs ? "refused" : v;
 }
 
 static void key_u64(strbuf *sb, const char *k, u64 v)
@@ -251,7 +256,7 @@ static const struct { u32 bit; const char *name; } ERRS[] = {
 	{ UG_E_OCTRLG_OFF, "octrlg_off" }, { UG_E_NO_STATUS, "no_status" }, { UG_E_NOT_O5, "not_o5" },
 	{ UG_E_STALLED, "stalled" }, { UG_E_IMPLAUSIBLE, "implausible" }, { UG_E_INTERRUPTED, "interrupted" },
 	{ UG_E_NO_SPLIT, "no_split" }, { UG_E_SPLIT_PARSE, "split_parse" }, { UG_E_LOST, "octrlg_lost" },
-	{ UG_E_TOO_SHORT, "too_short" },
+	{ UG_E_TOO_SHORT, "too_short" }, { UG_E_NO_LOST, "no_lost" },
 };
 
 void ug_render(strbuf *sb, const struct ug_acc *a, const struct ug_run *r)
@@ -287,7 +292,8 @@ void ug_render(strbuf *sb, const struct ug_acc *a, const struct ug_run *r)
 	if (load) omng_json_str(sb, load);
 	else sb_puts(sb, "null");
 	key_opt(sb, "grant_kbps", have, grant_kbps);
-	key_opt(sb, "cap_kbps", o5 && load && plateau, plateau ? ug_kbps(pl.grant, pl.dt_us) : 0);
+	key_opt(sb, "cap_kbps", o5 && load && plateau && !str_eq(load, "refused"), plateau ? ug_kbps(pl.grant, pl.dt_us) : 0);
+	key_opt(sb, "lost_allocs", r->lost_have, r->lost_allocs);
 	sb_puts(sb, ",\"plateau\":");
 	if (plateau) {                                  /* reported even outside O5 (diagnostic); cap_kbps is not */
 		sb_puts(sb, "{\"kbps\":");
@@ -345,17 +351,7 @@ void ug_render(strbuf *sb, const struct ug_acc *a, const struct ug_run *r)
 		key_opt(sb, "est_kbps", tot > 0 && have && o5, div_round(grant_kbps * share, 1000u));
 		sb_putc(sb, '}');
 	}
-	sb_puts(sb, "],\"constants\":{\"line_kbps\":");
-	sb_putu(sb, UG_LINE_KBPS);
-	key_u64(sb, "period_us", 1000000u / UG_FRAMES_PS);
-	key_u64(sb, "idle_unit_bytes", UG_IDLE_FRAME_BYTES);
-	key_u64(sb, "interval_ms", UG_INTERVAL_MS);
-	key_u64(sb, "full_idle_pm", UG_FULL_IDLE_PM);
-	key_u64(sb, "bucket_ms", UG_BUCKET_US / 1000u);
-	key_u64(sb, "loaded_data_pm", UG_LOADED_DATA_PM);
-	key_u64(sb, "plateau_spread_pm", UG_PLATEAU_SPREAD_PM);
-	key_u64(sb, "plateau_min_buckets", UG_PLATEAU_MIN_BUCKETS);
-	sb_puts(sb, "},\"errors\":[");
+	sb_puts(sb, "],\"errors\":[");
 	if (a->stalled) errors |= UG_E_STALLED;
 	if (a->implausible) errors |= UG_E_IMPLAUSIBLE;
 	if (a->octrlg_off) errors |= UG_E_OCTRLG_OFF;

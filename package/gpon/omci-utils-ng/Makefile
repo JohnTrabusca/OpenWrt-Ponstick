@@ -11,7 +11,13 @@
 #    since the libuci / libubus step (2026-10-14, DECISIONS D32(b)): it links OpenWrt's libuci, libubus and libubox (UCI
 #    in-process, netifd's ifup over ubus, the network.interface listener) — hence the three DEPENDS below, which also order
 #    their staging headers / libraries before this package's compile (src/omcid/tool.mk reads them from TARGET_STAGING) and
-#    satisfy package-pack's shared-library dependency check. omci_ngd subscribes to omcid's ubus events through libubus /
+#    satisfy package-pack's shared-library dependency check. gh_issue (TASKS #764, W1274: the GitHub issue backend, below) is
+#    DYNAMIC for its TLS: a libuclient caller (TASKS #777 R2, W1281: the image's one HTTP client) linking libuclient + libubox;
+#    libuclient dlopen()s libustream-ssl — hence +libuclient +libustream-mbedtls (the image's one ustream-ssl provider; a build
+#    choosing another provider names it here; both libraries carry this tree's patches: no request to a refused certificate,
+#    Content-Length bodies, fd-mode upload resume — package/libs/{uclient,ustream-ssl}/patches) — and +zlib: gh_issue reads the
+#    report's own INDEX.txt from the bytes it sends (src/common/omng_report.h, r684 part RV1; the logger links zlib already, so the
+#    image gains no library). omci_ngd subscribes to omcid's ubus events through libubus /
 #    libubox; it is an omng applet with both linked STATICALLY into omng since TASKS #663 (W938: one copy of the code it shares
 #    with the commands; a static start costs 2.6 ms, a dynamic one with libraries 13.8 ms — W828; from TASKS #632 N2.7 to #663 it
 #    was its own dynamic program). The ubus package builds libubus.a for it (package/system/ubus/patches/100-libubus-static.patch);
@@ -28,9 +34,14 @@
 #    The recipe runs are omcid's own (TASKS #632 N2.2 / N2.3). Design and measurements: port_scoping/omci_utils/DESIGN_OMNG_492.md.
 #
 # SOURCE: the omci-utils-ng tree of the main repository (../../omci-utils-ng from the openwrt checkout), taken from its
-#   COMMITTED state — `git archive HEAD omci-utils-ng` — never the working tree: agents edit that tree while images are
+#   COMMITTED state — `git archive <commit> omci-utils-ng` — never the working tree: agents edit that tree while images are
 #   built, and an image must not carry half of an edit. So COMMIT omci-utils-ng before building an image; the commit is
-#   recorded in the image at /usr/share/omci-ng/SOURCE. The source overlay zip (make_overlay_zip.sh) stages the tree
+#   recorded in the image at /usr/share/omci-ng/SOURCE. <commit> (W1438 BLS3) is the LAST commit that changed omci-utils-ng
+#   or lang_repack (the two trees the release ships from that commit, release_record.py SHIPPED_MAIN), not HEAD: their
+#   trees there ARE HEAD's (checked below, else HEAD), so the image is the same — but a commit that touches neither (a doc,
+#   a ledger, a translation, a tool of port_scoping) no longer changes SOURCE, the package, the image's apk database and so
+#   every stamped test row that copies the rootfs (r687: 7 omci-utils-ng + 16 luci rows re-ran, ~530 + ~550 s, for
+#   0f1a36fce, a port_scoping-only commit). The source overlay zip (make_overlay_zip.sh) stages the tree
 #   into ./src/ of this package; when ./src/Makefile exists it is used instead (no git there).
 #   PKG_FILE_DEPENDS hashes the working tree into the prepare stamp — a conservative trigger; bless.sh cleans and
 #   recompiles this package every time anyway.
@@ -51,7 +62,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=omci-utils-ng
 PKG_VERSION:=1.0
-PKG_RELEASE:=30
+PKG_RELEASE:=33
 PKG_MAINTAINER:=Pedro Teixeira <pedroteixeira@metric4.io>
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
@@ -73,7 +84,7 @@ define Package/omci-utils-ng
 	+TARGET_lantiq_falcon:gpon-stack-bin \
 	+TARGET_lantiq_falcon:kmod-gpon-onu-drv \
 	+TARGET_lantiq_falcon:kmod-gpon-optic-drv \
-	+libuci +libubus +libubox +ubus
+	+libuci +libubus +libubox +ubus +libuclient +libustream-mbedtls +libmbedtls +zlib
 endef
 
 # W892 (TASKS #657 A5; W887 §2.2-2.4; DESIGN_657_NATIVE_TOPOLOGY.md §2 "the assist split"): the Connection Assistant, the MIB
@@ -119,9 +130,11 @@ ifneq ($(OMCI_NG_REPO),)
 define Build/Prepare
 	rm -rf $(PKG_BUILD_DIR)
 	mkdir -p $(PKG_BUILD_DIR)
-	git -C $(OMCI_NG_REPO) archive --format=tar HEAD omci-utils-ng | tar -xf - --strip-components=1 -C $(PKG_BUILD_DIR)
+	c=$$$$(git -C $(OMCI_NG_REPO) log -1 --format=%H HEAD -- omci-utils-ng lang_repack); \
+	{ [ -n "$$$$c" ] && git -C $(OMCI_NG_REPO) diff --quiet "$$$$c" HEAD -- omci-utils-ng lang_repack; } || c=HEAD; \
+	git -C $(OMCI_NG_REPO) archive --format=tar "$$$$c" omci-utils-ng | tar -xf - --strip-components=1 -C $(PKG_BUILD_DIR) && \
 	printf 'omci-utils-ng %s-r%s from git %s (tree %s)%s\n' '$(PKG_VERSION)' '$(PKG_RELEASE)' \
-		"$$$$(git -C $(OMCI_NG_REPO) rev-parse --short=12 HEAD)" "$$$$(git -C $(OMCI_NG_REPO) rev-parse --short=12 HEAD:omci-utils-ng)" \
+		"$$$$(git -C $(OMCI_NG_REPO) rev-parse --short=12 "$$$$c")" "$$$$(git -C $(OMCI_NG_REPO) rev-parse --short=12 "$$$$c:omci-utils-ng")" \
 		"$$$$(git -C $(OMCI_NG_REPO) diff --quiet HEAD -- omci-utils-ng || echo ' — the working tree had UNCOMMITTED changes, not built')" \
 		> $(PKG_BUILD_DIR)/SOURCE
 endef
@@ -166,19 +179,38 @@ define Build/Compile
 	$(TOOLCHAIN_DIR)/bin/mips-openwrt-linux-readelf -dW $(OMNG_OUT)/omcid.stripped | grep -q 'NEEDED.*libubus\.so' || { echo "omci-utils-ng: $(OMNG_OUT)/omcid.stripped does not link libubus (a stale static build?)" >&2; exit 1; }
 	# omng (TASKS #663): static — no PT_INTERP, so no NEEDED — and it carries the omci_ngd applet with libubus linked in
 	! $(TOOLCHAIN_DIR)/bin/mips-openwrt-linux-readelf -lW $(OMNG_OUT)/omng | grep -q INTERP || { echo "omci-utils-ng: $(OMNG_OUT)/omng is not static" >&2; exit 1; }
-	test "$$$$($(TOOLCHAIN_DIR)/bin/mips-openwrt-linux-nm $(OMNG_OUT)/omng.full | grep -cwE 'T (omng_omci_ngd_main|ubus_connect_ctx)')" = 2 || \
+	# gh_issue (TASKS #764, #777 R2): dynamic, NEEDED = libuclient + libubox + libz + libmbedcrypto (W1446 part RP: the sealed
+	# block, the image's own mbedTLS — +libmbedtls, which +libustream-mbedtls already pulls in) (+ libc.so); libustream-ssl is
+	# libuclient's dlopen
+	$(TOOLCHAIN_DIR)/bin/mips-openwrt-linux-readelf -dW $(OMNG_OUT)/gh_issue.stripped | grep -q 'NEEDED.*libuclient\.so' || { echo "omci-utils-ng: $(OMNG_OUT)/gh_issue.stripped does not link libuclient" >&2; exit 1; }
+	# (W1441 part FL: omng is linked as ONE LTO unit, so its symbols are local — `t` — and libubus is named by ubus_handle_data,
+	#  the socket reader ubus_connect_ctx installs: address-taken, it survives the link that inlines ubus_connect_ctx)
+	test "$$$$($(TOOLCHAIN_DIR)/bin/mips-openwrt-linux-nm $(OMNG_OUT)/omng.full | grep -cwE '[Tt] (omng_omci_ngd_main|ubus_handle_data)')" = 2 || \
 	  { echo "omci-utils-ng: $(OMNG_OUT)/omng.full lacks the omci_ngd applet or libubus (a build from before TASKS #663?)" >&2; exit 1; }
 endef
 
 # TASKS #498 §14.6 / #657 A6 — the image's identity, /etc/peterpon_release: omng, pon_watch and the LuCI pages read it, so the
 # package every reader depends on writes it (luci-app-gpon did until 2026-10-24). bless.sh exports the values and rebuilds this
 # package at every bless (BLESS_PKGS); a build outside a bless says "dev". The repository URL is set below (the public repo, 2026-11-13).
-PETERPON_LABEL ?= dev
+PETERPON_LABEL ?= dev r696
 # The vendor userland's version, the "IOP version" the LuCI pages show: stock2's falcon_version_get constant (the donor's
 # /lib/falcon.sh echoed it; rpcd luci.gpon reads it HERE since TASKS #658 D3 / W909, falcon.sh leaving the image).
-PETERPON_IOP_VERSION := Final_v2021_12_28_c2 / 2026.08.14
+PETERPON_IOP_VERSION := Final_v2021_12_28_c2 / $(shell date +%Y.%m.%d)
 # the public source repository: the About page's "Source code" link (a placeholder while empty; the user, 2026-11-13: the repo is public)
 PETERPON_REPO_URL ?= https://github.com/metal-stress/peter-pon-openwrt-falcon
+# TASKS #764 (W1274): the GitHub OAuth app's CLIENT ID for the device-flow login of the report form (gh_issue). PUBLIC by design:
+# the device flow has no client secret, and none is in the firmware. The app is the user's (metal-stress); gh_issue posts issues
+# to PETERPON_REPO_URL's repository. Empty = the report form has no login (it offers only the prefilled link)
+PETERPON_GH_CLIENT_ID ?= Ov23lim3zMZaPHRAA2FP
+# W1337: the file's keys, in its order — written by THE writer, src/common/release_write.sh, which takes each value from the
+# ENVIRONMENT (hence the export: no value passes through a quoted command line) and writes it in os-release(5) syntax, KEY="VALUE",
+# with ", \, $ and ` backslash-escaped and a line break refused (the build stops); omng_release.c reads exactly that syntax.
+# Proof: port_scoping/scripts/release_syntax_check.py --tree <this tree> runs the writer with this key list and reads it back.
+PETERPON_NAME := Peter-Pon
+PETERPON_REVISION = $(PETERPON_LABEL)
+PETERPON_RELEASE_KEYS := PETERPON_NAME PETERPON_REVISION PETERPON_BUILD_DATE PETERPON_DEVIATIONS PETERPON_FIXES PETERPON_REPO_URL \
+	PETERPON_IOP_VERSION PETERPON_GH_CLIENT_ID
+export $(PETERPON_RELEASE_KEYS)
 
 define Package/omci-utils-ng/install
 	# ONE program, every tool an applet (TASKS #492, D29): /usr/sbin/omng + a RELATIVE symlink per applet in OpenWrt's layout
@@ -187,21 +219,40 @@ define Package/omci-utils-ng/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/bin $(1)/usr/libexec/omci-ng $(1)/etc/init.d
 	$(INSTALL_BIN) $(OMNG_OUT)/omng $(1)/usr/sbin/omng
 	$(INSTALL_DIR) $(1)/etc
-	printf 'PETERPON_NAME=%s\nPETERPON_REVISION=%s\nPETERPON_BUILD_DATE=%s\nPETERPON_DEVIATIONS=%s\nPETERPON_FIXES=%s\nPETERPON_REPO_URL=%s\nPETERPON_IOP_VERSION=%s\n' \
-		'Peter-Pon' '$(PETERPON_LABEL)' '$(PETERPON_BUILD_DATE)' '$(PETERPON_DEVIATIONS)' '$(PETERPON_FIXES)' '$(PETERPON_REPO_URL)' '$(PETERPON_IOP_VERSION)' \
-		> $(1)/etc/peterpon_release
+	sh $(PKG_BUILD_DIR)/src/common/release_write.sh $(1)/etc/peterpon_release $(PETERPON_RELEASE_KEYS)
 	$(foreach b,$(OMNG_SBIN_APPLETS),$(LN) omng $(1)/usr/sbin/$(b);)
 	$(foreach b,$(OMNG_LIBEXEC_APPLETS),$(LN) ../../sbin/omng $(1)/usr/libexec/omci-ng/$(b);)
 	# OUR omcid (TASKS #375): its own program, not an applet
 	$(INSTALL_BIN) $(OMNG_OUT)/omcid.stripped $(1)/usr/sbin/omcid
+	# TASKS #764 (W1274; port_scoping/a4_specs/W1274_github_issue_backend.md): the GitHub issue backend — its own DYNAMIC program
+	# (HTTPS through libuclient, W1281), run by rpcd luci.gpon gh_* and `omng agent issue`; its ONLY trust anchors
+	# (gh_issue_ca.pem: the roots that chain github.com / api.github.com + one documented fallback). The owner's GitHub login it
+	# stores (/etc/omci_github.token, 0600) is in NO keep.d list: neither a sysupgrade nor a configuration backup carries it
+	$(INSTALL_BIN) $(OMNG_OUT)/gh_issue.stripped $(1)/usr/libexec/omci-ng/gh_issue
+	$(INSTALL_DIR) $(1)/usr/share/omci-ng
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/gh_issue/files/gh_issue_ca.pem $(1)/usr/share/omci-ng/gh_issue_ca.pem
 	# TASKS #694 / #695 / #734 (W1091, W1189 §1.2): the persona library OUR omcid reads at every configuration load
 	# (src/omcid/omcid_library.h: devices = stock ONT models, stacks = an OMCI software family; the device templates beside it) —
 	# the same package as omcid. ONE file, library format 3: build/personas.json, merged by src/presets/lib_dist.py from the
 	# fragments (stacks.json, devices.d/, labels.json) at `make release`, the provenance texts dropped — never a fragment. The
-	# owner's changes are gpon.onu options; an imported profile is /etc/omci-ng/profiles/x_<name>.json (`omng profile import`,
-	# kept by sysupgrade with /etc/omci-ng/). Gate 2kw (port_scoping/scripts/gate_persona_installed.py --source) reads these lines
+	# owner's changes are gpon.onu options and his custom profile (a gpon section u_NAME); an installed model is ONE document
+	# /etc/omci-ng/models/x_<name>.json (`omng profile import`: its model, rows and template inline; src/omcid/omcid_library.h
+	# OMCID_LIB_LOCAL_DIR), kept by sysupgrade with /etc/omci-ng/. Gate 2kw (port_scoping/scripts/gate_persona_installed.py
+	# --source) reads these lines
 	$(INSTALL_DIR) $(1)/usr/share/omci-ng/persona
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/build/personas.json $(1)/usr/share/omci-ng/personas.json
+	# W1446 ED1: the custom-profile editor's schema (src/presets/profile_schema.py: the statements a profile document may carry,
+	# generated from the compiler's and the loader's registries; luci.gpon profile_schema serves it)
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/build/profile_schema.json $(1)/usr/share/omci-ng/profile_schema.json
+	# W1303: each OEM table document is its own file, named by its OEM binary's sha256; omcid reads only the one the persona in
+	# force names (missing = no model persona, said in omcid.json persona.base.table). Gate 2kw clause T checks every one ships.
+	$(INSTALL_DIR) $(1)/usr/share/omci-ng/oem_tables
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/build/oem_tables/*.json $(1)/usr/share/omci-ng/oem_tables/
+	# W1334 §5.3 3b: a model with rows has its compiled rows document mib_rows/<model id>.json, read for the persona in force alone
+	# (missing = that model out of force, said in omcid.json persona.base.table). The DIRECTORY is copied whole: lib_dist.py
+	# writes it always, EMPTY while no model has rows, where an install glob would fail the build. Gate 2kw clause R.
+	$(INSTALL_DIR) $(1)/usr/share/omci-ng/mib_rows
+	$(CP) $(PKG_BUILD_DIR)/build/mib_rows/. $(1)/usr/share/omci-ng/mib_rows/
 	# every template, never one by name: a template the library names but the image lacks fails the WHOLE library (r680's
 	# first image: g010g_r.ini missing -> no persona at all; gate 2kw, port_scoping/scripts/gate_persona_installed.py)
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/presets/persona/*.ini $(1)/usr/share/omci-ng/persona/
@@ -236,8 +287,9 @@ endif
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/config_onu/files/gpon_config_migrate $(1)/usr/libexec/omci-ng/gpon_config_migrate
 	$(INSTALL_DIR) $(1)/usr/share/omci-ng
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/SOURCE $(1)/usr/share/omci-ng/SOURCE
-	# the status schema: the rule of the logger's stripper (libomng_strip, linked into pon_watch, compiles it at start)
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/common/status_schema_v1.json $(1)/usr/share/omci-ng/status_schema_v1.json
+	# the status schema: the rule of the logger's stripper (libomng_strip, linked into pon_watch, compiles it at start) — the
+	# release build's compact copy (W1441 part FL: build/status_schema_v1.json, src/common/schema_dist.py; the same document)
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/build/status_schema_v1.json $(1)/usr/share/omci-ng/status_schema_v1.json
 	# /etc/omci-ng/ — the unit's own state (olt_type, sfp_a0_original, cred_change.state, the agent's trials, the unit_env
 	# snapshot …) — is kept across sysupgrade. (The ISP rules — rules.d, /etc/config/omci_rules, the user dir's README — left
 	# with the rules engine, TASKS #672 Part 2.)
@@ -294,7 +346,7 @@ define Package/omci-utils-ng-assist/install
 	# memory rule (omci_assist and omci_mib load it first). TASKS #672: the service model (model.uc, model_load.uc, omci_model),
 	# the engine (engine.uc), the provider profiles (profiles.uc) and the per-OLT memory (memory.uc) are deleted
 	$(INSTALL_DIR) $(1)/usr/share/omci-ng/assist
-	$(INSTALL_DATA) $(foreach f,assist/diagnose.uc assist/fixes.uc assist/mem_admit.uc assist/remedies.json,$(PKG_BUILD_DIR)/src/$(f)) $(1)/usr/share/omci-ng/assist/
+	$(INSTALL_DATA) $(foreach f,assist/diagnose.uc assist/fixes.uc assist/mem_admit.uc,$(PKG_BUILD_DIR)/src/$(f)) $(1)/usr/share/omci-ng/assist/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/src/assist/omci_assist.uc $(1)/usr/bin/omci_assist
 	# the MIB viewer's producer (#520; port_scoping/omci_utils/MIB_JSON_SCHEMA.md): mib.uc (omcid's API client, reader and parser,
 	# omcid's own ME table me751.json), run on demand by LuCI's MIB page (luci.gpon mib_get / mib_refresh start
@@ -315,6 +367,8 @@ define Package/omci-utils-ng-assist/install
 	# rails above) and its HTTP door: rpcd's ucode object omci.agent (every method runs `omng agent <verb> --json`) + its ACL group
 	$(INSTALL_DIR) $(1)/usr/share/omci-ng/agent $(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/agent/agent.uc $(1)/usr/share/omci-ng/agent/agent.uc
+	# W1440 part TU: a bounded trial's evidence collector, loaded by agent.uc from beside it (try --bounded is refused without it)
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/agent/trial_collect.uc $(1)/usr/share/omci-ng/agent/trial_collect.uc
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/agent/rpcd/omci.agent $(1)/usr/share/rpcd/ucode/omci.agent
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/agent/rpcd/omci-agent.json $(1)/usr/share/rpcd/acl.d/omci-agent.json
 endef
@@ -330,8 +384,9 @@ endef
 define Build/InstallDev
 	$(INSTALL_DIR) $(1)/usr/include $(1)/usr/lib $(1)/usr/include/omng/proc $(1)/usr/include/omng/base
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/common/omng_strip.h $(PKG_BUILD_DIR)/src/common/omng_paths.h $(1)/usr/include/
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/common/profile_fields.h $(1)/usr/include/
-	$(INSTALL_DATA) $(OMNG_OUT)/libomng_strip.a $(OMNG_OUT)/libomng_proc.a $(1)/usr/lib/
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/src/common/profile_fields.h $(PKG_BUILD_DIR)/src/common/gpon_keys.h \
+		$(PKG_BUILD_DIR)/src/common/omng_ident.h $(PKG_BUILD_DIR)/src/common/omng_report.h $(1)/usr/include/
+	$(INSTALL_DATA) $(OMNG_OUT)/libomng_strip.a $(OMNG_OUT)/libomng_proc.a $(OMNG_OUT)/libomng_keys.a $(1)/usr/lib/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/lib/proc/proc.h $(1)/usr/include/omng/proc/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/lib/base/base.h $(1)/usr/include/omng/base/
 endef

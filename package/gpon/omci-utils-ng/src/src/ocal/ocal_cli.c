@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* ocal_cli.c — main, the dispatch table (all 77 verbs), the built-ins (help/quit/what) and the handlers.
  *
- * main (vendor @0x402bc8): open("/dev/optic0"); [cli_core_setup]; serve three pipes (oc_server_run, blocks forever);
- * SIGTERM ends the process (the vendor's cli_dummy_if_start is an infinite wait, killed on SIGTERM, rc 143).
+ * main (vendor @0x402bc8): open("/dev/optic0"); [cli_core_setup]; serve three pipes (oc_server_run, until `quit`);
+ * SIGTERM ends the process (the vendor's cli_dummy_if_start waits for `quit` and is killed on SIGTERM, rc 143).
  *
  * Every one of the 77 verbs is dispatched (OC_VERBS). The handlers are here; the float verbs, the searches and the MPD
  * characterisation are in ocal_cal.c, the CSV table verbs in ocal_table.c, the vendor's goi_config loader / saver and the
@@ -13,6 +13,8 @@
 #include "ocal.h"
 #include "ocal_usage.h"
 #include "../common/omng_paths.h"
+#include "../common/omng_release.h"
+#include "../common/omng_env.h"   /* W1363: calibration_status_set writes through THE env write sequence */
 #include "optic_cal.h"
 #include "ucf/ucf.h"
 #include <stdlib.h>
@@ -32,6 +34,14 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <sys/ioctl.h>
+#include <pthread.h>
+
+/* THE SINGLE MTD SWITCH of ocal's env write (W1363): 1 in the shipped program (src/omci_ngd/tool.mk OMNG_FL_omci_ngd: ocal's
+ * server is a module of omci_ngd), 0 in every test build (src/ocal/tool.mk) — omng_env.h's guard writes a char-device env only
+ * with it on */
+#ifndef OCAL_MTD_WRITE
+#error "OCAL_MTD_WRITE is ocal's single MTD-write switch; set it (0 or 1) where ocal_cli.c is compiled"
+#endif
 
 /* -------------------------------------------------------------------- reply + exchange helpers ---------------- */
 void oc_err(strbuf *out, int err) { sb_printf(out, "errorcode=%d ", err); }
@@ -544,20 +554,11 @@ static int oc_uboot_get(const char *name, char *out, u32 len) {
  * calibration_data_version_set, the step that stamps a calibration into goi_config (W883 F-A, 2026-10-24). With no such
  * line, the image's revision is taken from /etc/peterpon_release (PETERPON_REVISION, 10 bytes as the vendor's field). */
 static int oc_release_revision(char *out) {
-	char buf[512];
-	int fd = open("/etc/peterpon_release", O_RDONLY | O_CLOEXEC);
-	if (fd < 0) return -1;
-	ssize_t n = read(fd, buf, sizeof buf - 1);
-	close(fd);
-	if (n <= 0) return -1;
-	buf[n] = 0;
-	const char *p = strstr(buf, "PETERPON_REVISION=");
-	if (!p || (p != buf && p[-1] != '\n')) return -1;
-	p += sizeof "PETERPON_REVISION=" - 1;
-	size_t k = strcspn(p, "\n");
-	if (k == 0) return -1;
+	char v[64];
+	if (!omng_release_get(OMNG_RELEASE, "PETERPON_REVISION", v, sizeof v) || !v[0]) return -1;
+	size_t k = strlen(v);
 	if (k > 10) k = 10;
-	memcpy(out, p, k);
+	memcpy(out, v, k);
 	return 0;
 }
 static int oc_image_version_get(char *out) {
@@ -623,41 +624,39 @@ static int h_svg(int fd, const char *a, strbuf *o) {
 /* calibration_status_set (engine @0x409cbc): the vendor sprintf("%d") the value then
  * fork()+execlp("fw_setenv","fw_setenv","goi_calibrated",valstr)+waitpid; returns -1 if the child's exec/exit failed.
  * #CLONE-DELTA(ocal mtd1 fail-close): FAIL-CLOSED per W523 — the env KEY is the hardcoded literal "goi_calibrated"
- * (never derived from input, so no credential key — nSerial/nPassword/ethaddr/goi_config — is ever reachable), and we
- * spawn the ABSOLUTE uboot-tools path (no PATH search, so no fw_setenv can be injected via PATH). The only variable is
- * the numeric value. The exec-diff harness provides an fw_setenv stub (logs argv, exits 0) at both /bin (vendor PATH)
- * and /usr/sbin (ours), so css exercises the SUCCESS path (errorcode=0) — the real-device behaviour (fw_setenv is
- * present) — and the child exits cleanly (no lingering failed-exec qemu child). §G. */
-int h_css(int fd, const char *a, strbuf *o) {         /* non-static: unit-tested by src/ocal/test/css_env_test.c (W523) */
+ * (never derived from input, so no credential key — nSerial/nPassword/ethaddr/goi_config — is ever reachable), and the
+ * write is IN THIS PROCESS through omng_env.h's ONE write sequence (W1363, TASKS #792 X3: the credential guard, the
+ * simulation, the tripwire, the MTD guard, the env-safety verdict — config_onu's, sfp_i2c's and the monitor's too; until
+ * W1363 a spawn of the ABSOLUTE /usr/sbin/fw_setenv). The only variable is the numeric value. ocal's server is a module of
+ * omci_ngd, a long-running daemon: "/usr/sbin/omng (deleted)" (an in-place upgrade of that file) is accepted by the MTD guard,
+ * as for the EEPROM monitor beside it. The vendor's prints were about its fork / execlp / waitpid; ours names the refusal or
+ * the failure, then the vendor's "...uboot_set fail(-1)" (no newline: the vendor's text) and errorcode -1. §G. */
+int h_css(int fd, const char *a, strbuf *o) {         /* non-static: run by src/ocal/test/css_env_test.c on a file env */
 	(void)fd;
 	if (oc_help(a, U_CSS, o)) return 0;
 	unsigned int v;
 	if (oc_sscanf(a, "%u", &v) != 1) { sb_puts(o, U_CSS); return 0; }
 	char valstr[16];
 	snprintf(valstr, sizeof valstr, "%d", (int)v);           /* vendor sprintf is "%d" (signed) */
-	const char *const argv[] = { "/usr/sbin/fw_setenv", "goi_calibrated", valstr, 0 };  /* key is a LITERAL (fail-close) */
-	char sink[16];
-	int st = 0;
-	long n = proc_capture(argv, sink, sizeof sink, 5000, &st);
-	int err = 0;
-	/* the vendor's prints (uboot_set @0x409cbc): a spawn that fails is its failed execlp ("uboot_set: execlp();
-	 * errno %u"), a child killed by a signal "uboot_set: fw_setenv status error"; either then "...uboot_set fail(-1)"
-	 * (no newline: the vendor's text). ⚠ A child that EXITS non-zero is a failure here and a success in the vendor
-	 * (it tests only status & 0x7f) — §G (ocal mtd1 fail-close): we report it, with the status-error line. */
-	if (n < 0 && n != -ENOBUFS) {
-		if (n == -EAGAIN || n == -ENOMEM)                      /* no process: the vendor's fork() failure */
-			oc_dbg(OC_ERR, "uboot_set: fork(); errno %u\n", (unsigned)-n);
-		else if (n == -ETIMEDOUT || n == -ECHILD || n == -EINTR)   /* the wait failed (ours has a deadline) */
-			oc_dbg(OC_ERR, "uboot_set: waitpid(); errno %u\n", (unsigned)-n);
-		else                                                   /* the program could not be started */
-			oc_dbg(OC_ERR, "uboot_set: execlp(); errno %u\n", (unsigned)-n);
-		err = -1;
-	} else if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0)) {
-		oc_dbg(OC_ERR, "uboot_set: fw_setenv status error\n");
-		err = -1;
-	}
-	if (err) oc_dbg(OC_ERR, "ocal_calibration_status_set: uboot_set fail(%d)", -1);
-	oc_err(o, err); oc_end(o); return 0;
+	const char *const names[1] = { "goi_calibrated" }, *vals[1] = { valstr };   /* the key is a LITERAL (fail-close) */
+	struct omng_uenv x = { .mem = NULL, .lockfd = -1 };
+	struct omng_uenv_wr w = { .mtd_switch = OCAL_MTD_WRITE, .accept_deleted = true };
+	int r = omng_uenv_open(&x, NULL, NULL, OCAL_MTD_WRITE ? UENV_ALLOW_MTD_WRITE : 0, true, OMNG_UENV_RT_LOCK, "ocal");
+	if (r) oc_dbg(OC_ERR, "uboot_set: the U-Boot environment cannot be read (error %d)\n", r);
+	else if ((r = omng_uenv_write(&x, names, vals, 1, &w)) != 0)
+		oc_dbg(OC_ERR, "uboot_set: the U-Boot environment was not written (%s, error %d)\n",
+		       w.step == OMNG_UENV_WR_GUARD ? "credential guard" : w.step == OMNG_UENV_WR_FIT ? "does not fit"
+		       : w.step == OMNG_UENV_WR_TRIPWIRE ? "tripwire"
+		       /* constant-folded: the shipped server (OCAL_MTD_WRITE = 1) carries no copy of the switch-off text —
+			* test-omci_ngd-gates asserts it, as test-monitor-gates does for the monitor (W1368) */
+		       : w.step == OMNG_UENV_WR_MTD && w.mtd_verdict == OMNG_MTD_SWITCH
+		       ? (OCAL_MTD_WRITE ? "MTD guard" : "this build has MTD writes disabled")
+		       : w.step == OMNG_UENV_WR_MTD ? "MTD guard"
+		       : w.step == OMNG_UENV_WR_UNSAFE ? "not safe to write"
+		       : w.step == OMNG_UENV_WR_REFUSED ? "it cannot be written" : "write failed", r);
+	omng_uenv_release(&x);
+	if (r) oc_dbg(OC_ERR, "ocal_calibration_status_set: uboot_set fail(%d)", -1);
+	oc_err(o, r ? -1 : 0); oc_end(o); return 0;
 }
 
 /* ============================================================================ GROUP A handlers =============== */
@@ -1047,7 +1046,7 @@ static int h_cdvs(int fd, const char *a, strbuf *o) {
 
 /* ============================================================================ the 77-verb table =============== */
 /* sh, lo, fn (0 = not-yet-ported; listed so `help` is faithful), usage (0 = none). TIER 1 rows carry fn+usage. */
-const struct oc_verb OC_VERBS[] = {
+static const struct oc_verb OC_VERBS[] = {
 	{ "ocalabg", "ocal_apd_break_get", h_abg, U_ABG },
 	{ "ocalacg", "ocal_apd_current_get", h_acg, U_ACG },
 	{ "ocaladg", "ocal_apd_dark_get", h_adg, U_ADG },
@@ -1126,7 +1125,6 @@ const struct oc_verb OC_VERBS[] = {
 	{ "ocalvtw", "ocal_vapd_table_write", h_vtw, U_VTW },
 	{ "vig", "version_information_get", h_vig, U_VIG },
 };
-const int OC_NVERBS = (int)(sizeof OC_VERBS / sizeof OC_VERBS[0]);
 
 /* --------------------------------------------------------------- built-ins: help / quit / what --------------- */
 /* `what` prints lib_cli's OWN built-in version banner (DATA: libcli.so.1.0.0 @file 21124, confirmed on the harness
@@ -1139,7 +1137,7 @@ static const char *const WHAT_STR = "CLI Library, Version 2.7.2.";
 static void builtin_help(strbuf *o)
 {
 	sb_puts(o, "== Group: <CLI commands (misc)> ===\n");
-	for (int i = 0; i < OC_NVERBS; i++) {
+	for (int i = 0; i < (int)ARRAY_LEN(OC_VERBS); i++) {
 		char sc[32];
 		snprintf(sc, sizeof sc, "%s,", OC_VERBS[i].sh);
 		sb_printf(o, "   %-14s %s\n", sc, OC_VERBS[i].lo);
@@ -1153,18 +1151,20 @@ static void builtin_help(strbuf *o)
 /* ----------------------------------------------------------------------------- dispatch ---------------------- */
 static const struct oc_verb *find_verb(const char *name)
 {
-	for (int i = 0; i < OC_NVERBS; i++)
+	for (int i = 0; i < (int)ARRAY_LEN(OC_VERBS); i++)
 		if (str_eq(name, OC_VERBS[i].sh) || str_eq(name, OC_VERBS[i].lo))
 			return &OC_VERBS[i];
 	return 0;
 }
 
-/* run ONE command line: name = first whitespace-delimited token; args = the rest (strtok_r semantics). */
-static void dispatch_line(int fd, char *line, strbuf *out)
+/* run ONE command line: name = first whitespace-delimited token; args = the rest (strtok_r semantics). true = it was `quit`:
+ * lib_cli's built-in prints nothing and ends the server (its exit callback; ocal_server.c), the request's later lines not run
+ * (lib_cli's pipe_exec: "quit was found, ignore following commands") */
+static bool dispatch_line(int fd, char *line, strbuf *out)
 {
 	char *p = line;
 	while (*p == ' ' || *p == '\t') p++;
-	if (*p == 0) return;                           /* empty line: lib_cli runs `help` for an empty name — but an
+	if (*p == 0) return false;                     /* empty line: lib_cli runs `help` for an empty name — but an
 	                                                * all-whitespace line after tokenising yields no name; skip. */
 	char *name = p;
 	while (*p && *p != ' ' && *p != '\t') p++;
@@ -1172,14 +1172,21 @@ static void dispatch_line(int fd, char *line, strbuf *out)
 	if (*p) { *p = 0; args = p + 1; }              /* args = immediately after the single delimiter (strtok_r) */
 	else args = p;                                 /* no args: point at the terminating NUL */
 
-	if (str_eq(name, "help")) { builtin_help(out); return; }
-	if (str_eq(name, "what")) { sb_printf(out, "%s\n", WHAT_STR); return; }
-	if (str_eq(name, "quit")) { _exit(0); }
+	if (str_eq(name, "help")) { builtin_help(out); return false; }
+	if (str_eq(name, "what")) { sb_printf(out, "%s\n", WHAT_STR); return false; }
+	if (str_eq(name, "quit")) { oc_server_quit(); return true; }
 
 	const struct oc_verb *v = find_verb(name);
-	if (v && v->fn) { v->fn(fd, args, out); return; }
+	if (v && v->fn) { v->fn(fd, args, out); return false; }
 	sb_puts(out, "errorcode=-1 (unknown command)\n");
+	return false;
 }
+
+/* #CLONE-DELTA(ocal dispatch lock) (§G): the three pipe threads share ONE /dev/optic0 descriptor, and mod_optic's ioctl takes
+ * no lock of its own (7.5.1's neither), so two commands on two pipes could interleave in the driver's per-descriptor buffer
+ * and one client read the other's answer. One command runs at a time, whichever pipe it came on — its ioctls, its file writes
+ * and the handlers' static state with it. */
+static pthread_mutex_t oc_cmd_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void oc_dispatch(int fd, char *reqbuf, strbuf *out)
 {
@@ -1190,16 +1197,20 @@ void oc_dispatch(int fd, char *reqbuf, strbuf *out)
 		while (*nl && *nl != '\n') nl++;
 		bool more = (*nl == '\n');
 		if (more) *nl = 0;
-		dispatch_line(fd, s, out);
-		if (!more) break;
+		pthread_mutex_lock(&oc_cmd_lock);
+		bool quit = dispatch_line(fd, s, out);
+		pthread_mutex_unlock(&oc_cmd_lock);
+		if (quit || !more) break;
 		s = nl + 1;
 	}
 }
 
 /* ------------------------------------------------------------------------------- the server ------------------ */
 /* W933 (TASKS #657 C6): the server is a MODULE of omci_ngd (src/omci_ngd/ngd_mod.h), run on the module's thread: the vendor
- * main's open("/dev/optic0") and its three pipes (oc_server_run, which never returns: its threads block in open(); the process's
- * end ends them, as SIGTERM ended the vendor's — measured rc 143). The command line that started it until then is ocal_main.c. */
+ * main's open("/dev/optic0") and its three pipes (oc_server_run: its threads block in open(); the process's end ends them, as
+ * SIGTERM ended the vendor's — measured rc 143). A client's `quit` ends the server; the handle is closed and 0 returned, as the
+ * vendor's main did once cli_dummy_if_start returned (W793 §2): the module ends, omci_ngd goes on (W1436). The command line
+ * that started it until then is ocal_main.c. */
 int ocal_module_run(int ctl)
 {
 	(void)ctl;                                     /* the vendor's server took no signal but its end */
@@ -1208,7 +1219,7 @@ int ocal_module_run(int ctl)
 		oc_out(stderr, "Can't open %s\n", GPON_OPTIC_DEV);
 		return 1;
 	}
-	oc_server_run(fd, "ocal", 3);                  /* blocks forever */
+	oc_server_run(fd, "ocal", 3);                  /* until `quit` */
 	close(fd);
 	return 0;
 }

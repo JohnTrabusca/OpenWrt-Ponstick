@@ -58,7 +58,8 @@
  *     monitor first (its pending env saves are flushed, NGD_MOD_STOP_MS; the init script's stop waits for this process to
  *     exit and the shutdown runs it at K05 — W1038), and a monitor that ended is started again after NGD_MOD_RESPAWN_MS,
  *     procd's rule for the old instance (more than NGD_MOD_RESPAWN_MAX ends each within NGD_MOD_RESPAWN_WINDOW_MS: given
- *     up for the boot, logged). ocal has no restart (its procd instance had none). A module's detached children are its loop's
+ *     up for the boot, logged). ocal has no restart (its procd instance had none): a client's `quit` ends it alone, as it
+ *     ended the vendor's ocal process — never this daemon (W1436). A module's detached children are its loop's
  *     to reap — and this loop's while the module is not running (ngd_mod_reap_idle, W1038). Children are reaped by pid (reap()), never
  *     waitpid(-1): a module's own children are its own (the monitor's hand-over and reboot, ocal's fw_setenv).
  *
@@ -118,7 +119,7 @@ static const char P_events[] = ROOT NGD_EVENTS_PATH;
 static const char P_ovf[] = ROOT NGD_OVF_PATH;
 /* TASKS #632 N2.7: omcid's status document — read once per new omcid object (its pid, its detect.down_seen) — and ubusd's
  * socket (NULL: libubus's default /var/run/ubus/ubus.sock; the sandbox's is under its root) */
-static const char P_omcid_doc[] = ROOT NGD_OMCID_DOC;
+static const char P_omcid_doc[] = ROOT OMNG_OMCID_DOC;   /* TASKS #632 N2.3: omcid's status document — its pid and its `olt` (omng_status.h: its path and bound) */
 #ifdef NGD_SANDBOX
 static const char P_ubus[] = "./var/run/ubus/ubus.sock";
 #define UBUS_SOCK P_ubus
@@ -182,6 +183,8 @@ static void guard_kill(void);
 /* the daemon's own overflow trip: episodes this boot (NGD_OVF_PATH), and the ONU re-enable time after a trip */
 static u32 ovf_count;
 static u64 ovf_resume_ms;                 /* 0 = not tripped */
+/* W1288: the moment of the previous ONU drain (its reads): an overflow flag on a read says elements were dropped since then */
+static u64 onu_drain_ms;
 /* TASKS #632 N2.7: the ubus connection (ngd_ubus.h) — retried every NGD_UB_RETRY_MS while down; a new omcid object's pid is read
  * from omcid.json at the loop's next step (omcid_pending), and the first look only learns what is there (nothing is logged) */
 #ifdef NGD_SANDBOX
@@ -252,7 +255,7 @@ static struct ngd_mod mods[MOD__N];          /* NGD_SANDBOX: no module (never st
 static struct {
 	u64 started_ms, restart_ms;            /* the monitor's last start; its next start (0 = none due) */
 	u32 crashes;                           /* ends within the window, in a row (procd's respawn_count) */
-	bool given_up, ocal_logged;
+	bool given_up;
 } modst;
 
 static void mod_start(int i)
@@ -282,9 +285,9 @@ static void mods_check(u64 now)
 		if (!m->started || ngd_mod_running(m)) continue;
 		u8 b;
 		while (read(m->done_fd[0], &b, 1) == 1) {}
-		if (!m->stoppable) {                          /* ocal: it ended only because /dev/optic0 did not open */
-			if (!modst.ocal_logged) ngd_log(LOG_ERR, "%s ended (code %d); it is not started again", m->name, m->rc);
-			modst.ocal_logged = true;
+		if (!m->stoppable) {                          /* ocal: /dev/optic0 did not open, or a client sent `quit` */
+			ngd_log(LOG_ERR, "%s ended (code %d); it is not started again", m->name, m->rc);
+			ngd_mod_release(m);                       /* not started any more: never read, polled or logged again */
 			continue;
 		}
 		int rc = ngd_mod_stop(m, 0);                  /* joins it (its loop has returned) */
@@ -454,6 +457,7 @@ static void dev_down(int d, int err, const char *what)
 		ngd_drv_close(dev_fd[d]);
 		dev_fd[d] = -1;
 	}
+	if (was) ngd_ev_gap_open(&evm, (u32)d, NGD_GAP_UNSUBSCRIBED, mono_ms());   /* W1288: until the next subscription */
 	s->subscribed = false;
 	s->error = err;
 	s->has_error = true;
@@ -512,6 +516,8 @@ static void subscribe(u64 now)
 		s->subscribed = true;
 		s->has_error = false;
 		s->since_ms = now;
+		ngd_ev_gap_close(&evm, (u32)d, now);       /* W1288: an unsubscribed (or given-up) window ends here */
+		if (d == NGD_DEV_ONU) onu_drain_ms = now;
 		s->mask = got;
 		s->last_overflow = false;
 		evm.dirty = true;
@@ -652,6 +658,9 @@ static void guard_beat(u64 now)
 	__atomic_store_n(&guard->beat_ms, (u32)now, __ATOMIC_RELAXED);
 	if (!__atomic_load_n(&guard->suspended, __ATOMIC_ACQUIRE)) return;
 	u32 gone = (u32)now - __atomic_load_n(&guard->suspended_at, __ATOMIC_RELAXED);
+	/* W1288: the suspension is a gap of every handle it held (before the re-enable: one that fails then opens its own) */
+	for (int d = 0; d < 2; d++)
+		if (dev_fd[d] >= 0) ngd_ev_gap_add(&evm, (u32)d, NGD_GAP_STALL, now > gone ? now - gone : 0, now);
 	for (int d = 0; d < 2; d++) {
 		if (dev_fd[d] < 0 || (d == NGD_DEV_ONU && ovf_resume_ms)) continue;   /* a tripped ONU waits its cooldown */
 		int r = ngd_drv_enable(d, dev_fd[d], d == NGD_DEV_ONU ? NGD_ONU_EV_MASK : 1u);
@@ -713,6 +722,8 @@ static void ovf_tick(u64 now)
 	int r = ngd_drv_enable(NGD_DEV_ONU, dev_fd[NGD_DEV_ONU], NGD_ONU_EV_MASK);
 	if (r) { dev_down(NGD_DEV_ONU, r, "re-enable after an overflow"); return; }
 	evm.onu.last_overflow = false;
+	ngd_ev_gap_close(&evm, NGD_DEV_ONU, now);       /* W1288: the overflow's window ends with the pause */
+	onu_drain_ms = now;
 	ngd_log(LOG_NOTICE, "onu events resumed after the overflow pause");
 }
 
@@ -724,6 +735,40 @@ static s64 drop_wall_off(void)
 	clock_gettime(CLOCK_REALTIME, &r);
 	clock_gettime(CLOCK_MONOTONIC, &m);
 	return ((s64)r.tv_sec * 1000 + r.tv_nsec / 1000000) - ((s64)m.tv_sec * 1000 + m.tv_nsec / 1000000);
+}
+
+/* TASKS #786: the neighbours' pseudonym table (ngd_ev.h struct ngd_nb) — the one an earlier omci_ngd of this boot left in
+ * NGD_NB_PATH (tmpfs: per boot), else a fresh one with a random key; written back (0600) whenever it named a new neighbour, so
+ * that a restart keeps every letter of the boot. Without a random key the table still works (letters by order; its tags are
+ * only ever compared on the unit) and the daemon says so. */
+static const char P_nb[] = ROOT NGD_NB_PATH;
+static u32 nb_saved = ~0u;                /* the count NGD_NB_PATH holds (~0 = not written yet) */
+static void nb_save(void)
+{
+	int r = io_replace_file(P_nb, &evm.nb, sizeof evm.nb, 0600);
+	if (r < 0) ngd_log(LOG_WARNING, "neighbours: %s cannot be written (%s): a restart renames them", P_nb, strerror(-r));
+	nb_saved = evm.nb.n;                  /* (a failure is said once per new neighbour, not retried at every drain) */
+}
+static void nb_open(void)
+{
+	struct ngd_nb t;
+	char b[sizeof t + 1];                 /* io_read_file keeps a byte for its terminator */
+	u8 key[32] = { 0 };               /* no random key: an all-zero one, never stack bytes (the warning below says so) */
+	long n = io_read_file(P_nb, b, sizeof b);
+	if (n == (long)sizeof t) memcpy(&t, b, sizeof t);
+	explicit_bzero(b, sizeof b);
+	if (n == (long)sizeof t && ngd_nb_valid(&t)) {
+		evm.nb = t;
+		nb_saved = t.n;
+		explicit_bzero(&t, sizeof t);
+		return;
+	}
+	explicit_bzero(&t, sizeof t);
+	int r = io_random(key, sizeof key);
+	if (r < 0) ngd_log(LOG_WARNING, "neighbours: no random key (%s): their names still follow the order they were seen", strerror(-r));
+	ngd_nb_init(&evm.nb, key);
+	explicit_bzero(key, sizeof key);
+	nb_save();
 }
 
 /* the store: drops.bin of this boot attached where it is, else a new one (a temp file formatted, renamed into place), else memory */
@@ -838,11 +883,16 @@ static void drain_dev(int d, u64 now)
 		else ngd_ev_optic(&evm, now, buf, (u32)n);
 		explicit_bzero(buf, (size_t)n);
 		ngd_drop_scan(&drop, &evm, now, drop_wall_off());   /* TASKS #701: before the next element can lap a ring */
+		if (evm.nb.n != nb_saved) nb_save();               /* TASKS #786: a neighbour named for the first time */
 		if (s->overflows != eps) {                /* stop the clones (and the driver's lines) before anything else */
+			/* W1288: the driver dropped elements between the previous drain and this read (its flag counts none);
+			 * the window stays open through the pause ovf_trip starts — closed by ovf_tick's re-enable */
+			ngd_ev_gap_open(&evm, NGD_DEV_ONU, NGD_GAP_OVERFLOW, onu_drain_ms ? onu_drain_ms : s->since_ms);
 			ovf_trip(now);
 			break;
 		}
 	}
+	if (d == NGD_DEV_ONU && dev_fd[d] >= 0 && !ovf_resume_ms) onu_drain_ms = now;
 	if (d == NGD_DEV_OPTIC) optic_next_ms = now + NGD_EV_OPTIC_MIN_MS;
 	else if (guard)                               /* W1144: after the reads — the guardian's evidence that we READ */
 		__atomic_store_n(&guard->drained, __atomic_load_n(&guard->drained, __ATOMIC_RELAXED) + 1u, __ATOMIC_RELEASE);
@@ -1198,12 +1248,17 @@ static void reap(void)
 			guard_pid = 0;
 			evm.guard_running = false;
 			evm.dirty = true;
-			if (WIFEXITED(status) && guard && !__atomic_load_n(&guard->ready, __ATOMIC_ACQUIRE)) {
-				/* W892: it exited before it was set up (a usage error, an unmappable or foreign page): restarting
-				 * it would fail the same way at every wake-up — give the handles up, as a failed start does; the
-				 * subscription is retried every NGD_EV_RETRY_MS, a new guardian with it */
-				ngd_log(LOG_ERR, "cannot start the event guardian (it exited with code %d): events not subscribed",
-					WEXITSTATUS(status));
+			if (guard && !__atomic_load_n(&guard->ready, __ATOMIC_ACQUIRE)) {
+				/* W892: it ended before it was set up (a usage error, an unmappable or foreign page; W1436: or a signal —
+				 * a crash at its start, the OOM killer; our own kills never come here, guard_kill waits for them):
+				 * restarting it at once could fail the same way at every wake-up — give the handles up, as a failed
+				 * start does; the subscription is retried every NGD_EV_RETRY_MS, a new guardian with it */
+				if (WIFSIGNALED(status))
+					ngd_log(LOG_ERR, "cannot start the event guardian (it was killed by signal %d): events not subscribed",
+						WTERMSIG(status));
+				else
+					ngd_log(LOG_ERR, "cannot start the event guardian (it exited with code %d): events not subscribed",
+						WEXITSTATUS(status));
 				for (int d = 0; d < 2; d++)
 					if (dev_fd[d] >= 0) dev_down(d, -ECHILD, "guardian");
 				continue;
@@ -1249,7 +1304,7 @@ static void ub_log(int prio, const char *msg)
  * read yet is tried again at the next 2-s check */
 static void omcid_look(void)
 {
-	static char doc[NGD_OMCID_DOC_MAX + 1];
+	static char doc[OMNG_OMCID_DOC_MAX];
 	struct ngd_omcid_facts f;
 	long n;
 	if (!omcid_pending)
@@ -1327,7 +1382,10 @@ static int run(void)
 	omcid_looked = true;                              /* from here a new omcid process is news (logged) */
 	json_publish(true);                               /* the document exists from the start */
 	ngd_ev_init(&evm);
+	nb_open();                                        /* TASKS #786: before the first PLOAM can name a neighbour */
 	ovf_restore();
+	/* W1288: an ONU handle an earlier omci_ngd of this boot gave up (the overflow cap) is not read for the rest of the boot */
+	if (evm.ovf_blocked) ngd_ev_gap_open(&evm, NGD_DEV_ONU, NGD_GAP_OVERFLOW, mono_ms());
 	subscribe(mono_ms());
 	events_publish(true);
 	drop_open(mono_ms());                             /* TASKS #701: after the subscription (its cursors start at the rings' counts) */

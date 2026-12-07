@@ -25,7 +25,6 @@
 #include <time.h>
 #include <sys/mman.h>
 
-#define CLOCK_PROCESS_CPUTIME 2
 
 struct dev {
 	int kfd;
@@ -71,24 +70,6 @@ static long dev_pread(void *ctx, void *buf, u32 n, u64 off)
 		if (r == -EINTR) continue;
 		return r;
 	}
-}
-
-static u32 cpu_ms(void)
-{
-	struct timespec ts;
-	if (clock_gettime(CLOCK_PROCESS_CPUTIME, &ts) < 0) return 0;
-	return (u32)((u64)ts.tv_sec * 1000u + (u64)ts.tv_nsec / 1000000u);
-}
-
-static s32 rss_peak_kb(void)
-{
-	char b[4096];
-	if (io_read_file("/proc/self/status", b, sizeof b) <= 0) return -1;
-	const char *p = strstr(b, "VmHWM:");
-	if (!p) return -1;
-	u32 v;
-	if (parse_u32(p + 6, NULL, 10, &v) < 0) return -1;
-	return (s32)v;
 }
 
 static void usage_fd(int fd)
@@ -184,7 +165,7 @@ int main(int argc, char **argv, char **envp)
 	if (d.rfd >= 0) close(d.rfd);
 
 	u64 t1 = mono_ms();
-	struct si_cost c = { slot, devpath, (u32)(t1 - t0), cpu_ms(), rss_peak_kb(), getpid(), (u32)((t1 - t0) / 1000u),
+	struct si_cost c = { slot, devpath, (u32)(t1 - t0), omng_cpu_ms(), omng_rss_peak_kb(), getpid(), (u32)((t1 - t0) / 1000u),
 	                     (u32)(t1 / 1000u) };
 	strbuf sb;
 	sb_init(&sb, mem.json, SI_JSON_CAP);

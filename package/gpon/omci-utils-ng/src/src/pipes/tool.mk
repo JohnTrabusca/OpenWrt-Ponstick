@@ -22,7 +22,6 @@ PIPES_DIR    := src/pipes
 # and a build here that links the applet derives from it
 OMNG_SRC_omci_pipe        := src/pipes/omci_pipe.c
 OMNG_SRC_ocal_pipe        := src/pipes/ocal_pipe.c
-PIPES_HDRS   := $(wildcard $(PIPES_DIR)/*.h) src/common/omci_cli.h src/common/omng_ubus.h $(HDRS)
 PIPES_BINS   := $(BM)/omci_pipe $(BM)/ocal_pipe
 PIPES_STOCK2 ?= $(BIG)/unpacked/stock2/rootfs
 # TEST ONLY (W914): the FIFO engine under the name omci_pipe — pipes_test.py's "ours" for the stock2 omci_pipe scenarios
@@ -31,25 +30,31 @@ PIPES_FIFO_OMCI := $(BM)/test/fifo_omci_pipe
 TOOL_BINS += $(PIPES_BINS) $(PIPES_FIFO_OMCI)
 TOOL_TESTS += test-pipes
 
-$(PIPES_FIFO_OMCI): $(PIPES_DIR)/test/fifo_omci_pipe.c $(PIPES_DIR)/pipe_cli.c $(PIPES_DIR)/pipe_client.c $(PIPES_HDRS) \
+$(PIPES_FIFO_OMCI): $(PIPES_DIR)/test/fifo_omci_pipe.c $(PIPES_DIR)/pipe_cli.c $(PIPES_DIR)/pipe_client.c \
 		$(BM)/libng.a
 	mkdir -p $(BM)/test
 	$(CC) $(STATICFL) -I$(PIPES_DIR) $(LDSTATIC) -o $@ $(PIPES_DIR)/test/fifo_omci_pipe.c $(PIPES_DIR)/pipe_cli.c \
 	      $(PIPES_DIR)/pipe_client.c $(BM)/libng.a
 
+# TEST ONLY: the recorder that stands for /bin/ubus in omci_pipe_fe.py's chroot (libc alone)
+PIPES_FAKE_UBUS := $(BM)/test/fake_ubus
+$(PIPES_FAKE_UBUS): $(PIPES_DIR)/test/fake_ubus.c
+	mkdir -p $(BM)/test
+	$(CC) $(STATICFL) $(LDSTATIC) -o $@ $<
+
 .PHONY: test-pipes
-test-pipes: $(PIPES_BINS) $(PIPES_FIFO_OMCI) $(BM)/omng $(BM)/test/fake_ubus | $(SCRATCH)
+test-pipes: $(PIPES_BINS) $(PIPES_FIFO_OMCI) $(BM)/omng $(PIPES_FAKE_UBUS) | $(SCRATCH)
 	python3 tools/check_static.py --readelf $(READELF) $(PIPES_BINS) $(PIPES_FIFO_OMCI)
 	python3 $(PIPES_DIR)/test/pipes_test.py --bin $(abspath $(BM)) --omci-fifo $(abspath $(PIPES_FIFO_OMCI)) \
 	        --scratch $(abspath $(SCRATCH))/pipes --stock2 $(PIPES_STOCK2)
 	d=$(abspath $(SCRATCH))/omci_pipe_fe.$$$$; python3 -B $(PIPES_DIR)/test/omci_pipe_fe.py --omng $(abspath $(BM)/omng) \
-	        --fake $(abspath $(BM)/test/fake_ubus) --work "$$d"; rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc
+	        --fake $(abspath $(PIPES_FAKE_UBUS)) --work "$$d"; rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc
 
 # mutation proof of both tests (each fix removed in a copy must make its scenarios / cases FAIL); ~2-3 min
 .PHONY: test-pipes-mutate
-test-pipes-mutate: $(PIPES_BINS) $(BM)/test/fake_ubus
+test-pipes-mutate: $(PIPES_BINS) $(PIPES_FAKE_UBUS)
 	CC="$(CC)" STRIP="$(STRIP)" STATICFL="$(STATICFL)" LDSTATIC="$(LDSTATIC)" STOCK2="$(PIPES_STOCK2)" \
 	    $(SCRATCH_LOCK) --ex $(abspath $(SCRATCH))/pipes_mut -- python3 $(PIPES_DIR)/test/mutate.py
 	d=$(abspath $(SCRATCH))/omci_pipe_fe_mut.$$$$; CC="$(CC)" STATICFL="$(STATICFL)" LDSTATIC="$(LDSTATIC)" \
-	    python3 -B $(PIPES_DIR)/test/omci_pipe_fe.py --mutants --top $(abspath .) --fake $(abspath $(BM)/test/fake_ubus) \
+	    python3 -B $(PIPES_DIR)/test/omci_pipe_fe.py --mutants --top $(abspath .) --fake $(abspath $(PIPES_FAKE_UBUS)) \
 	    --work "$$d"; rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc

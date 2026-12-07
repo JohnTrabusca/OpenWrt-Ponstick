@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require dom';
 'require tools.gpon as gpon';
 'require tools.pp_theme as ppt';
 'require tools.pp_pages as ppg';
@@ -33,10 +32,33 @@ const LINKS = [
 	[ 'https://forum.openwrt.org/t/support-ma5671a-sfp-gpon/48042', _('OpenWrt forum'), _('the MA5671A support thread') ]
 ];
 
+/* The contributors and testers (user, 2026-12-01: the names and handles as each gave them — never translated). One entry:
+ * [ name ] · [ handle, 'gh' ] a GitHub account (linked to its profile) · [ handle, 'tg' ] a Telegram handle (shown, not linked) */
+const GH = 'gh', TG = 'tg';
+function THANKS() {
+	return [
+		[ _('Contributors'), _('for firmware dumps, OMCI recordings of their operators\' own ONTs, beta testing and reports:'), [
+			[ 'JPatas' ], [ 'notjones' ], [ 'AliBabacan_0', TG ], [ 'GBember' ], [ 'micallan17', GH ], [ 'sudo' ],
+			[ 'simonebortolin', GH ], [ 'spektykles' ], [ 'Thaad-QR', GH ], [ 'KYTECHNGAMING', GH ], [ 'Tersine Bilgisayarcı' ] ] ],
+		[ _('Beta testers'), _('for running the firmware on their own lines and sending reports:'), [
+			[ 'Optic00', GH ] ] ]
+	];
+}
+/* one person of THANKS(): a GitHub handle is a link to the profile with the word GitHub after it, a Telegram handle the
+ * handle with the word Telegram, anything else the name as given */
+function who(p) {
+	if (p[1] === GH)
+		return E('span', { 'class': 'ppa-who' }, [ E('a', { 'href': 'https://github.com/' + p[0], 'target': '_blank', 'rel': 'noopener noreferrer' }, [ '@' + p[0] ]),
+			E('small', { 'class': 'ppa-via' }, [ 'GitHub' ]) ]);
+	if (p[1] === TG)
+		return E('span', { 'class': 'ppa-who' }, [ '@' + p[0], E('small', { 'class': 'ppa-via' }, [ 'Telegram' ]) ]);
+	return E('span', { 'class': 'ppa-who' }, [ p[0] ]);
+}
+
 function CREDITS() {
 	return [
 		[ 'Wacke Cao', _('for the firmwares he released for the MA5671A and its sister modules — among them 基于新版固件修改 (beta 2026.08.14), whose userland Peter-Pon started from — and his omci-utils, the base our omci-utils-ng grew from; and for testing Peter-Pon on his own fibre.'), WACKE_THREAD ],
-		[ 'Daniil (shteudguy)', _('for testing Peter-Pon on his own fibre; his reports found real bugs.'), DANIIL_GITHUB ],
+		[ 'Daniil (shteudguy)', _('for working out the complete instruction set of the chip\'s packet engine, writing a compiler for it and a fully working layer-3 acceleration firmware for that engine, with its tooling — to be included in Peter-Pon at a later time; and for testing Peter-Pon on his own fibre: his reports found real bugs.'), DANIIL_GITHUB ],
 		[ 'Anthropic', _('for creating Claude, the AI that built this firmware together with us — this project would not have been possible without it.') ],
 		[ 'SpaceX AI', _('for creating Grok, and for the compute Claude runs on.') ],
 		[ _('The OpenWrt project'), _('the operating system and the web interface (LuCI) this firmware is built on.'), 'https://openwrt.org/' ],
@@ -50,7 +72,7 @@ function CREDITS() {
 function injectStyle() {
 	ppt.css('about', [
 		'.ppa { min-width:0; max-width:980px }',
-		'.ppa-hero { position:relative; overflow:hidden; border-radius:calc(var(--fs-radius-base, 12px) * 20 / 12); padding:1.4em 1.5em 1.2em; margin:0 0 1.4em; ' +
+		'.ppa-hero { position:relative; overflow:hidden; border-radius:20px; padding:1.4em 1.5em 1.2em; margin:0 0 1.4em; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.28)); ' +
 			'background:linear-gradient(135deg, color-mix(in srgb, var(--ppa-ds, #0891b2) 10%, transparent), transparent 55%), var(--background-color-high, transparent) }',
 		'.ppa-mark { display:block; width:100%; max-width:560px; height:auto; margin:0 0 .5em }',
@@ -62,7 +84,7 @@ function injectStyle() {
 		'@keyframes ppa-gl { 0%, 100% { opacity:.55; transform:scale(1) } 50% { opacity:.25; transform:scale(1.25) } }',
 		'.ppa-paused .ppa-star, .ppa-paused .ppa-glow { animation-play-state:paused }',
 		'@media (prefers-reduced-motion: reduce) { .ppa-star, .ppa-glow { animation:none } }',
-		'.ppa-sec { border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); padding:1.1em 1.25em 1em; margin:0 0 1.3em; min-width:0; box-sizing:border-box; ' +
+		'.ppa-sec { border-radius:16px; padding:1.1em 1.25em 1em; margin:0 0 1.3em; min-width:0; box-sizing:border-box; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.28)); background:var(--background-color-high, transparent) }',
 		'.ppa-sec > h3 { display:flex; align-items:center; gap:.5em; margin:0 0 .6em; padding:0; font-size:1.2em; font-weight:650; border:0; background:none }',
 		'.ppa-sec > h3 .gpa-icon { color:var(--primary-color-high, #1976d2) }',
@@ -70,17 +92,18 @@ function injectStyle() {
 		/* the layer stack */
 		'.ppa-stack { display:flex; flex-direction:column; gap:5px; margin:.2em 0 .4em }',
 		'.ppa-layer { display:grid; grid-template-columns:minmax(0, 13em) minmax(0, 1fr); gap:.3em 1em; align-items:baseline; padding:.6em .9em .6em 1.1em; ' +
-			'border-radius:calc(var(--fs-radius-base, 12px) * 10 / 12); position:relative; overflow:hidden; background:color-mix(in srgb, var(--ppa-c) 9%, transparent); ' +
+			'border-radius:10px; position:relative; overflow:hidden; background:color-mix(in srgb, var(--ppa-c) 9%, transparent); ' +
 			'border:1px solid color-mix(in srgb, var(--ppa-c) 30%, transparent) }',
 		'.ppa-layer::before { content:""; position:absolute; left:0; top:0; bottom:0; width:5px; background:var(--ppa-c) }',
 		'.ppa-layer b { font-weight:650; min-width:0 } .ppa-layer span { min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }',
 		'.ppa-layer small { display:block; color:var(--pp-muted-fg, #5f6b7a); color:color-mix(in srgb, var(--pp-muted-fg, #5f6b7a) 70%, var(--pp-fg, #222)); font-size:12.5px; line-height:1.4; margin-top:.1em }',
 		'.ppa-links { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap:.6em }',
-		'.ppa-links li { border-radius:var(--fs-radius-base, 12px); padding:.65em .85em; border:1px solid var(--border-color-medium, rgba(127,127,127,.3)); min-width:0 }',
+		'.ppa-links li { border-radius:12px; padding:.65em .85em; border:1px solid var(--border-color-medium, rgba(127,127,127,.3)); min-width:0 }',
 		'.ppa-links a { font-weight:650; text-decoration:none; display:inline-flex; align-items:center; gap:.35em; overflow-wrap:anywhere }',
 		'.ppa-links li.ppa-soon { border-style:dashed } .ppa-links li.ppa-soon b { font-weight:650; color:var(--pp-fg, inherit) }',
 		'.ppa-links a .gpa-icon { width:14px; height:14px } .ppa-links small { display:block; color:var(--pp-muted-fg, #5f6b7a); font-size:12.5px; margin-top:.15em }',
 		'.ppa-credits { margin:.2em 0 0; padding-left:1.2em } .ppa-credits li { margin:.3em 0; line-height:1.5; color:inherit }',
+		'.ppa-who { white-space:nowrap } .ppa-via { margin-left:.3em; font-size:.74em; letter-spacing:.03em }',
 		'@media (max-width: 600px) { .ppa-hero { padding:1em .9em .9em } .ppa-tag { font-size:1.05em } .ppa-layer { grid-template-columns:minmax(0, 1fr) } ' +
 			'.ppa-sec { padding:.9em .8em .8em } }'
 	]);
@@ -104,13 +127,13 @@ function wordmark() {
 		'<path class="ppa-star" d="M160 6 L163.4 17.6 L175 21 L163.4 24.4 L160 36 L156.6 24.4 L145 21 L156.6 17.6 Z" fill="' + star + '"/>' +
 		'<text x="190" y="84" font-size="58" font-weight="700" letter-spacing="-1" fill="' + t.fg + '" font-family="inherit">Peter-Pon</text>' +
 		'</svg>');
-	return svg;
+	return ppt.coords(svg);        /* its text sits at an x position (pp_theme.js): left-to-right in any page */
 }
 
 return view.extend({
 	load: function() {
 		return Promise.all([
-			ppg.release(),
+			gpon.release(),
 			L.resolveDefault(ppg.callSoftware(), {}),
 			gpon.board(),
 			gpon.loadMode(),
@@ -138,7 +161,7 @@ return view.extend({
 		gpon.stickId().then(function(r) {   /* TASKS #640 (STATUS_SCHEMA §33): read once per document, never polled */
 			const d = r && r.stick_id;
 			if (!d) {
-				dom.content(box, E('p', { 'class': 'gpa-muted' }, [ _('The module could not be identified (%s).').format((r && r.error) || '?') ]));
+				ppt.content(box, E('p', { 'class': 'gpa-muted' }, [ _('The module could not be identified (%s).').format((r && r.error) || '?') ]));
 				return;
 			}
 			const b = d.board || {}, e = d.eeprom || {}, m = d.maker || {}, u = d.user_set || {};
@@ -150,38 +173,16 @@ return view.extend({
 				: _('Not a module this firmware recognises.');
 			const eepText = (e.verdict === 'chip') ? (isPrx ? _('A physical I2C EEPROM chip (PMD AT24C02, 0x50/0x51) answers the router.') : _('A physical EEPROM chip answers the router.'))
 				: (e.verdict === 'emulated') ? _('No EEPROM chip: the GPON chip emulates the SFP EEPROM.')
-				: (e.verdict === 'undetermined') ? _('Not decided: no EEPROM chip answered the check, but this module\'s settings hold no stored EEPROM image, as on an Alcatel-Lucent G-010S-P. The emulated EEPROM is switched on.')
+				: (e.verdict === 'undecided') ? _('Not decided yet: the router\'s I2C bus gave no clear answer at start. The emulated EEPROM listens and decides on the router\'s first read.')
 				: _('Not measured in this start.');
 			let makerText = (m.verdict === 'factory') ? (isPrx ? _('%s (detected from device tree and hardware platform).') : _('%s (its factory marks are in the boot loader settings).')).format(m.name || m.vendor || '?')
 				: (m.verdict === 'probably') ? _('Probably %s (one factory mark).').format(m.name || m.vendor || '?')
 				: (m.verdict === 'conflicting') ? _('Marks of two makers: cannot tell.')
-				: null;
-			if (!makerText) {
-				const hname = String((boardData && boardData.hostname) || '');
-				if (hname === 'Alcatel-Lucent' || (model && model.indexOf('Alcatel') >= 0))
-					makerText = 'Alcatel-Lucent';
-				else if (hname === 'NOKIA' || (model && model.indexOf('Nokia') >= 0))
-					makerText = 'Nokia';
-				else if (hname === 'HUAWEI' || (model && model.indexOf('Huawei') >= 0))
-					makerText = 'Huawei';
-				else if (model && model.indexOf('FS') >= 0)
-					makerText = 'FS';
-				else if (model && model.indexOf('Zyxel') >= 0)
-					makerText = 'Zyxel';
-				else
-					makerText = _('Unknown: no factory marks (also the case for a module that never ran its maker\'s firmware).');
-			}
-			const rows = [
-				[ _('Model'), model || _('Unknown') ],
-				[ _('Board'), boardText ],
-				[ _('SFP EEPROM'), eepText ],
-				[ _('Maker'), makerText ]
-			];
-			if (b.built_for_differs && b.built_for)
-				rows.push([ _('This firmware'), _('built for %s, which is not this board').format(gpon.stickName({ model: b.built_for }) || b.built_for) ]);
+				: _('Unknown: no factory marks (also the case for a module that never ran its maker\'s firmware).');
+			const rows = [ [ _('Board'), boardText ], [ _('SFP EEPROM'), eepText ], [ _('Maker'), makerText ] ];
 			const kids = [ gpon.kvTable(rows) ];
 			if (d.safety === 'collision')
-				kids.push(gpon.notice('err', E('p', {}, [ _('A physical EEPROM chip and the emulated EEPROM both answer the router at the same address, so the router may read wrong data. Restart the module; if this stays, send a PON Logger report.') ]),
+				kids.push(gpon.notice('err', E('p', {}, [ _('Another device drove the I2C line while the emulated EEPROM answered the router. The emulation stopped at once and switches the address off after repeated cases. If this stays, send a PON Logger report.') ]),
 					{ title: _('Two EEPROMs answer') }));
 			const us = [];
 			if (u.nserial_vendor) us.push([ _('GPON serial vendor code'), u.nserial_vendor + (u.nserial_vendor_name ? ' (' + u.nserial_vendor_name + ')' : '') ]);
@@ -190,7 +191,7 @@ return view.extend({
 			if (u.image_name) us.push([ _('Image name'), u.image_name ]);
 			if (us.length)
 				kids.push(gpon.details(_('Set by the user, not used to decide'), [ gpon.kvTable(us) ]));
-			dom.content(box, kids);
+			ppt.content(box, kids);
 		});
 		return E('section', { 'class': 'ppa-sec', 'id': 'ppa-stick' }, [ E('h3', {}, [ gpon.icon('search', 22), _('This module') ]), box ]);
 	},
@@ -265,7 +266,11 @@ return view.extend({
 				E('ul', { 'class': 'ppa-credits' }, CREDITS().map(function(c) {
 					return E('li', {}, [ c[2] ? E('a', { 'href': c[2], 'target': '_blank', 'rel': 'noopener noreferrer' }, [ E('b', {}, [ c[0] ]) ])
 						: E('b', {}, [ c[0] ]), ' — ', c[1] ]);
-				})),
+				}).concat(THANKS().map(function(g) {
+					const row = [ E('b', {}, [ g[0] ]), ' — ', g[1], ' ' ];
+					g[2].forEach(function(p, i) { if (i) row.push(', '); row.push(who(p)); });
+					return E('li', {}, row);
+				}))),
 				E('p', { 'class': 'gpa-small gpa-muted' }, [ _('Peter-Pon never shows its name to the OLT or the router: the OMCI identity, the serial number and the SFP EEPROM strings stay what they must be.') ]) ]),
 			gpon.notice('info', [ E('p', {}, [ _('The PON Logger records what the module does and packs a report you can send.'), ' ',
 				E('a', { 'href': L.url('admin/gpon/logger') }, [ _('Open the PON Logger ›') ]) ]) ], { title: _('Something wrong?') })
@@ -278,7 +283,7 @@ return view.extend({
 			mark.replaceWith(m);
 			mark = m;
 			self.root.querySelector('.ppa-hero').style.setProperty('--ppa-ds', ppt.tokens().series[6]);
-		});
+		}, { node: this.root });
 		return this.root;
 	},
 

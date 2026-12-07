@@ -247,6 +247,24 @@ int ucf_delete(ucf_pkg *p, const char *sec, const char *opt)
 	return 1;
 }
 
+/* uci_rename of a SECTION (libuci list.c uci_rename: the element's name replaced, `anonymous` cleared) — the section keeps its
+ * place in the package, its options and their order, so every @type[N] index stays what it was. Stricter than libuci, which
+ * renames onto a name another section holds: -EEXIST then (the package would have two sections answering one name). */
+int ucf_rename(ucf_pkg *p, const char *sec, const char *name)
+{
+	if (!name || !ucf_valid_name(name)) return -EINVAL;
+	ucf_sec *s = ucf_find_sec(p, sec);
+	if (!s) return -ENOENT;
+	if (!s->anonymous && str_eq(s->name, name)) return 0;
+	for (ucf_sec *x = p->secs; x; x = x->next)
+		if (x != s && str_eq(x->name, name)) return -EEXIST;
+	char *nn = arena_strdup(p->a, name);
+	if (!nn) return -ENOMEM;
+	s->name = nn;
+	s->anonymous = false;
+	return 1;
+}
+
 int ucf_add_list(ucf_pkg *p, const char *sec, const char *opt, const char *value)
 {
 	if (!opt || !value || !ucf_valid_name(opt) || !valid_text(value)) return -EINVAL;
@@ -620,6 +638,8 @@ int ucf_apply_delta(ucf_pkg *p, const char *text, u32 len, u32 *applied, u32 *sk
 {
 	struct pc c = { .t = text, .n = len, .i = 0, .line = 1, .p = p };
 	u32 ok = 0, bad = 0;
+	int ret = 0;
+	bool failed0 = p->a->failed;             /* the latch as handed in: only a failure HERE is this delta's */
 	while (c.i < c.n) {
 		u32 mark = arena_mark(p->a);
 		skip_inline_ws(&c);
@@ -628,6 +648,9 @@ int ucf_apply_delta(ucf_pkg *p, const char *text, u32 len, u32 *applied, u32 *sk
 		bool semi;
 		c.eol_comment = false;
 		char *arg = parse_str(&c, &semi);
+		/* out of arena is not a malformed line: the delta was not applied whole (W1433 AU4, APP-01: a commit that took it
+		 * for one dropped the pending changes); the caller grows its arena and starts again */
+		if (!arg && p->a->failed && !failed0) { ret = -ENOMEM; break; }
 		bool line_ok = arg != NULL && !semi;
 		if (arg && c.eol_comment) {                        /* '#' ends the argument; the rest is ignored */
 			skip_to_eol(&c);
@@ -645,12 +668,14 @@ int ucf_apply_delta(ucf_pkg *p, const char *text, u32 len, u32 *applied, u32 *sk
 			arena_rewind(p->a, mark);
 			continue;
 		}
-		if (apply_delta_line(p, arg) < 0) bad++;
+		int r = apply_delta_line(p, arg);
+		if (r == -ENOMEM || (p->a->failed && !failed0)) { ret = -ENOMEM; break; }
+		if (r < 0) bad++;
 		else ok++;
 	}
 	if (applied) *applied = ok;
 	if (skipped) *skipped = bad;
-	return 0;
+	return ret;
 }
 
 /* ================================================================================== file layer (SYS) */
@@ -743,8 +768,7 @@ static int resolve_target(const char *path, char *out, u32 cap)
 	return sb_ok(&sb) ? 0 : -ENAMETOOLONG;
 }
 
-int ucf_commit_ops(const char *pkg, const struct ucf_op *ops, u32 nops, const struct ucf_dirs *d,
-			     struct arena *a, bool *changed)
+int ucf_commit_edit(const char *pkg, ucf_edit_fn edit, void *ctx, const struct ucf_dirs *d, struct arena *a, bool *changed)
 {
 	char path[256], dpath[256], tmp[288], target[256];
 	strbuf sb;
@@ -798,8 +822,8 @@ int ucf_commit_ops(const char *pkg, const struct ucf_op *ops, u32 nops, const st
 		long dn = slurp(dfd, a, &dt);
 		if (dn < 0) { r = (int)dn; goto out; }
 		if (dn > 0) {
-			u32 ok = 0;
-			ucf_apply_delta(&p, dt, (u32)dn, &ok, NULL);
+			r = ucf_apply_delta(&p, dt, (u32)dn, NULL, NULL);
+			if (r < 0) goto out;   /* out of arena: nothing written, the delta kept (the caller grows and retries) */
 			dirty = true;        /* even a fully-skipped delta is consumed, as uci commit does */
 		}
 	} else if (dfd != -ENOENT) {
@@ -808,18 +832,9 @@ int ucf_commit_ops(const char *pkg, const struct ucf_op *ops, u32 nops, const st
 		goto out;
 	}
 
-	for (u32 i = 0; i < nops; i++) {
-		const struct ucf_op *o = &ops[i];
-		switch (o->op) {
-		case UCF_SET: r = ucf_set(&p, o->sec, o->opt, o->val); break;
-		case UCF_DELETE: r = ucf_delete(&p, o->sec, o->opt); if (r == -ENOENT) r = 0; break;
-		case UCF_ADD_LIST: r = ucf_add_list(&p, o->sec, o->opt, o->val); break;
-		case UCF_DEL_LIST: r = ucf_del_list(&p, o->sec, o->opt, o->val); if (r == -ENOENT) r = 0; break;
-		default: r = -EINVAL;
-		}
-		if (r < 0) goto out;         /* nothing written: the transaction is all-or-nothing */
-		if (r > 0) dirty = true;
-	}
+	r = edit ? edit(&p, ctx) : 0;   /* on the model read UNDER the lock, the pending delta applied */
+	if (r < 0) goto out;             /* nothing written: the transaction is all-or-nothing */
+	if (r > 0) dirty = true;
 	r = 0;
 	if (!dirty) goto out;
 
@@ -871,6 +886,35 @@ out:
 	if (dfd >= 0) close(dfd);
 	if (fd >= 0) close(fd);             /* releases the flock */
 	return r;
+}
+
+struct ops_ctx { const struct ucf_op *ops; u32 n; };
+
+static int ops_edit(ucf_pkg *p, void *ctx)
+{
+	const struct ops_ctx *c = ctx;
+	bool dirty = false;
+	for (u32 i = 0; i < c->n; i++) {
+		const struct ucf_op *o = &c->ops[i];
+		int r;
+		switch (o->op) {
+		case UCF_SET: r = ucf_set(p, o->sec, o->opt, o->val); break;
+		case UCF_DELETE: r = ucf_delete(p, o->sec, o->opt); if (r == -ENOENT) r = 0; break;
+		case UCF_ADD_LIST: r = ucf_add_list(p, o->sec, o->opt, o->val); break;
+		case UCF_DEL_LIST: r = ucf_del_list(p, o->sec, o->opt, o->val); if (r == -ENOENT) r = 0; break;
+		default: r = -EINVAL;
+		}
+		if (r < 0) return r;
+		if (r > 0) dirty = true;
+	}
+	return dirty ? 1 : 0;
+}
+
+int ucf_commit_ops(const char *pkg, const struct ucf_op *ops, u32 nops, const struct ucf_dirs *d,
+			     struct arena *a, bool *changed)
+{
+	struct ops_ctx c = { ops, nops };
+	return ucf_commit_edit(pkg, ops_edit, &c, d, a, changed);
 }
 
 /* TASKS #493 / #574: see ucf.h "GROWING BUFFERS" */
@@ -935,21 +979,24 @@ int ucf_load_grow(ucf_pkg *p, struct arena *a, const char *pkg, const struct ucf
 	return -ENOMEM;
 }
 
+/* (W1436: each call's own buffers, mapped for the read and returned — re-entrant; until then two function-static 64 KiB
+ * buffers, one caller at a time per process, and a package of 64 KiB or more unreadable) */
 int ucf_get_str(const char *path, char *out, u32 cap)
 {
-	static char filebuf[64 * 1024];
-	static u8 arena_mem[64 * 1024] __attribute__((aligned(8)));
 	char pb[256];
 	char *pk, *se, *op, *va;
+	struct ucf_big b = { 0 };
 	struct arena a;
 	ucf_pkg p;
 	strbuf o;
 	if (strlcpy(pb, path, sizeof pb) >= sizeof pb) return -ENAMETOOLONG;
 	if (ucf_split_ptr(pb, &pk, &se, &op, &va) || va || !se) return -EINVAL;
-	arena_init(&a, arena_mem, sizeof arena_mem);
-	int r = ucf_load(&p, &a, pk, NULL, filebuf, sizeof filebuf);
-	if (r) return r;
-	sb_init(&o, out, cap);
-	return ucf_get_joined(&p, se, op, &o);
+	int r = ucf_load_grow(&p, &a, pk, NULL, &b);
+	if (!r) {
+		sb_init(&o, out, cap);
+		r = ucf_get_joined(&p, se, op, &o);
+	}
+	ucf_big_free(&b);
+	return r;
 }
 #endif

@@ -3,12 +3,12 @@
 """fm_mutate.py — every safety rule of `omng flash_map` is load-bearing (W950): each MUTANT below (one needle of src/flash_map
 replaced) must make its NAMED check FAIL; the unmutated control must pass every check the mutants use first.
 
-    fm_mutate.py --top <omci-utils-ng> --work <dir> --host-cc "<cc + flags + includes>" --pure "<lib/ PURE sources>"
-                 --mips-cc "<cc + sandbox flags + includes + link flags>" --mips-lib <libng.a> --qemu Q
-                 [--ft-sbx <flash_test.sbx>] [--spare-env <mtd1 dump>]
+    fm_mutate.py --top <omci-utils-ng> --work <dir> --qemu Q [--ft-sbx <flash_test.sbx>] [--spare-env <mtd1 dump>]
 
 Each mutant: a copy of src/flash_map with ONE needle replaced (occurring exactly once, else BROKEN PROBE); the host unit test and
-the MIPS sandbox are rebuilt from it; the named check (fnmatch pattern) must then fail:
+the MIPS sandbox are rebuilt from it by THE MAKEFILE'S OWN commands for build/host/fm_test and build/mips/flash_map.sbx
+(mutlib.rule_builder: every src/flash_map file they name taken from the copy, the rest from the tree — never a list of this
+file's: its copy missed omng_board.c once and the control did not link); the named check (fnmatch pattern) must then fail:
   unit:<fm:name>   build/host fm_test (its "FAIL fm:<name>" lines)
   <group>.<name>   fm_sbx.py --only <group> against the mutant's sandbox (cuts every 7th operation here; the full sweep is
                    test-flash_map's)
@@ -17,6 +17,7 @@ rc 0 every mutant caught · 1 a mutant survived / the control failed · 2 BROKEN
 import argparse, fnmatch, os, re, shutil, subprocess, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools"))
+import mutlib  # noqa: E402
 import test_slots  # noqa: E402
 
 # (name, file, needle, replacement, the check that must FAIL)
@@ -31,16 +32,23 @@ MUTANTS = [
     ("select_unchecked", "fm_core.c", "\t\tBAD(\"select_image\");", "\t\t(void)0;", "unit:fm:layout.bad.select_image.*"),
     ("boot_template_unchecked", "fm_core.c", "if (cu_parse_boot(G(bi[s]), s, NULL) < 0) BAD(bi[s]);", "(void)bi;", "unit:fm:layout.bad.boot_image*"),
     # ---- the decisions
-    ("copy_no_committed_rule", "fm_core.c", "if (f->env_read && (f->committed != f->running)) r |= FM_R_COMMITTED_OTHER;", "",
-     "copy.refuse.committed_other"),
-    ("copy_no_retired", "fm_core.c", "if (f->flash_bad[t]) r |= FM_R_RETIRED;", "", "copy.refuse.retired"),
+    ("copy_no_start_rule", "fm_core.c", "\tr |= omng_fr_start(f->env_read, f->committed, t, false);\n", "",
+     "copy.refuse.starts_target"),
+    ("copy_start_unset_ok", "fm_core.c", "\tr |= omng_fr_start(f->env_read, f->committed, t, false);\n",
+     "\tif (f->committed == 0 || f->committed == 1) r |= omng_fr_start(f->env_read, f->committed, t, false);\n",
+     "copy.refuse.start_unset"),
+    ("layout_no_start_rule", "fm_core.c", "\treturn r | omng_fr_start(f->env_read, f->committed, -1, true);", "\treturn r;",
+     "layout.refuse.start_not_image0"),
+    ("running_valid_unchecked", "fm_core.c", "\tr |= omng_fr_running_valid(f->env_read, run, run >= 0 ? f->valid[run] : -1);\n", "",
+     "unit:fm:copy.running_invalid"),
+    ("copy_no_retired", "fm_core.c", "if (f->flash_bad[t]) r |= OMNG_FR_RETIRED;", "", "copy.refuse.retired"),
     ("copy_fit_ignores_settings", "fm_core.c", "!fm_overlay_fits(alen, tsize - f->span)", "!fm_overlay_fits(0, tsize - f->span)",
      "unit:fm:copy.settings_blocks"),
     # ---- the settings room (W1039, W1034 F2): what the restore needs, at run, at start 1, at start 2
     ("room_no_extract", "fm_core.c", " + (u32)(((u64)alen * FM_RESTORE_FACTOR + FM_BLOCK - 1) / FM_BLOCK);", ";",
      "unit:fm:room.large"),
     ("room_no_reserve", "fm_core.c", "\tu32 n = fm_jffs2_resv_blocks(blocks);", "\tu32 n = 0;", "unit:fm:room.large"),
-    ("shrink_room_ignored", "fm_core.c", "\t\tif (*op == FM_OP_SHRINK && s0 >= f->span && !fm_overlay_fits(alen, (u32)(s0 - f->span))) r |= FM_R_NO_FIT;",
+    ("shrink_room_ignored", "fm_core.c", "\t\tif (*op == FM_OP_SHRINK && s0 >= f->span && !fm_overlay_fits(alen, (u32)(s0 - f->span))) r |= OMNG_FR_NO_FIT;",
      "", "room.refused"),
     ("preinit_room_unchecked", "flash_map.c",
      "if (F.span && (F.span > b - FM_SLOT0_OFF || !fm_overlay_fits(len, b - FM_SLOT0_OFF - F.span))) {", "if (0) {",
@@ -60,13 +68,13 @@ MUTANTS = [
      "room.withdrawn_file_removed"),
     ("runtime_fail_keeps_file", "flash_map.c", "\t\t\tlayout_file_remove();\n\t\t\treturn -1;\n\t\t}", "\t\t\treturn -1;\n\t\t}",
      "room.runtime_env_fail_no_file"),
-    ("copy_single_allowed", "fm_core.c", "\t\tr |= FM_R_SINGLE;\n\t\t*target = -1;\n\t\treturn r;", "\t\t*target = 1;", "copy.refuse.single"),
-    ("no_pending_rule", "fm_core.c", "if (f->marker || f->reset_marker) r |= FM_R_PENDING;", "", "copy.refuse.pending"),
-    ("no_table_rule", "fm_core.c", "else if (run >= 0 && !table_is_layout(f, run)) r |= FM_R_TABLE;",
-     "else if (run >= 0 && !table_is_layout(f, run) && 0) r |= FM_R_TABLE;", "layout.refuse.restart_needed"),
-    ("layout_from_image1", "fm_core.c", "if (f->running != 0) r |= FM_R_NOT_IMAGE0;", "", "layout.refuse.not_image0"),
-    ("layout_fit_off", "fm_core.c", "if (s0 < need || s1 < need) r |= FM_R_NO_FIT;", "", "layout.refuse.no_fit"),
-    ("busy_ignored", "fm_core.c", "if (f->ft_busy || f->job_busy) r |= FM_R_BUSY;", "", "copy.refuse.busy.*"),
+    ("copy_single_allowed", "fm_core.c", "\t\tr |= OMNG_FR_SINGLE;\n\t\t*target = -1;\n\t\treturn r;", "\t\t*target = 1;", "copy.refuse.single"),
+    ("no_pending_rule", "fm_core.c", "if (f->marker || f->reset_marker) r |= OMNG_FR_PENDING;", "", "copy.refuse.pending"),
+    ("no_table_rule", "fm_core.c", "else if (run >= 0 && !table_is_layout(f, run)) r |= OMNG_FR_TABLE;",
+     "else if (run >= 0 && !table_is_layout(f, run) && 0) r |= OMNG_FR_TABLE;", "layout.refuse.restart_needed"),
+    ("layout_from_image1", "fm_core.c", "if (f->running != 0) r |= OMNG_FR_NOT_IMAGE0;", "", "layout.refuse.not_image0"),
+    ("layout_fit_off", "fm_core.c", "if (s0 < need || s1 < need) r |= OMNG_FR_NO_FIT;", "", "layout.refuse.no_fit"),
+    ("busy_ignored", "fm_core.c", "if (f->ft_busy || f->job_busy) r |= OMNG_FR_BUSY;", "", "copy.refuse.busy.*"),
     # ---- the order of the writes (power-cut safety)
     ("copy_no_invalidate", "flash_map.c", "\tif (F.valid[t] != 0 && env_one(vn, \"0\")) return -1;", "\t(void)vn;",
      "copy.cut*.valid_means_copied"),
@@ -91,7 +99,7 @@ MUTANTS = [
      "layout.shrink_single.stash_in_clean_blocks"),
     # phase 2 on a start that does not run the new table: both guards (the table, rootfs_data's end) out at once — the twin
     ("phase2_unguarded", "flash_map.c",
-     (("if (F.lay.kind != FM_L_TWO || F.lay.b != b || (fm_refusals_common(&F) & FM_R_TABLE)) {",
+     (("if (F.lay.kind != FM_L_TWO || F.lay.b != b || (fm_refusals_common(&F) & OMNG_FR_TABLE)) {",
        "if (F.lay.kind != FM_L_TWO || F.lay.b != b) {"),
       ("if (rd < 0 || F.m[rd].offset < 0 || (u64)F.m[rd].offset + F.m[rd].size != b) {", "if (rd < 0 || F.m[rd].offset < 0) {")),
      None, "layout.shrink.phase2_old_table"),
@@ -115,23 +123,6 @@ MUTANTS = [
     ("map_kernel_mtd_lost", "flash_map.c", "\t\tint mi = P[i].mtd;", "\t\tint mi = -1;", "show.unsupported_slots"),
     ("backup_unknown_no_slots", "flash_map.c", "\treturn kernel_slots(p, n, 4);", "\treturn n;", "show.unsupported_backup_same"),
 ]
-
-
-def build(a, src, out):
-    os.makedirs(out, exist_ok=True)
-    host, sbx = os.path.join(out, "fm_test"), os.path.join(out, "flash_map.sbx")
-    hcc = a.host_cc.replace("-Isrc/flash_map", "-I" + src)
-    mcc = a.mips_cc.replace("-Isrc/flash_map", "-I" + src)
-    cmds = [
-        "%s -I%s -o %s %s/test/fm_test.c %s/fm_core.c src/config_onu/co_uboot.c %s" % (hcc, src, host, src, src, a.pure),
-        "%s -I%s -o %s %s/flash_map.c %s/fm_core.c src/config_onu/co_uboot.c src/common/omng_status.c src/common/omng_env.c src/common/omng_unitsnap.c %s"
-        % (mcc, src, sbx, src, src, a.mips_lib),
-    ]
-    for c in cmds:
-        p = subprocess.run(c, shell=True, cwd=a.top, capture_output=True, text=True)
-        if p.returncode:
-            raise RuntimeError(p.stderr[-600:])
-    return host, sbx
 
 
 def run_check(a, want, host, sbx, work):
@@ -161,8 +152,8 @@ def one(a, m):
         text = text.replace(nd, rp)
     open(path, "w").write(text)
     try:
-        host, sbx = build(a, src, os.path.join(d, "bin"))
-    except RuntimeError as e:
+        host, sbx = a.build(src, os.path.join(d, "bin"))
+    except mutlib.Broken as e:
         return (name, "nobuild", str(e))
     rc, fails = run_check(a, want, host, sbx, os.path.join(d, "t"))
     shutil.rmtree(os.path.join(d, "t"), ignore_errors=True)
@@ -172,7 +163,7 @@ def one(a, m):
 
 def main():
     ap = argparse.ArgumentParser()
-    for k in ("--top", "--work", "--host-cc", "--pure", "--mips-cc", "--mips-lib", "--qemu"):
+    for k in ("--top", "--work", "--qemu"):
         ap.add_argument(k, required=True)
     ap.add_argument("--ft-sbx")
     ap.add_argument("--spare-env")
@@ -186,11 +177,18 @@ def main():
         print("fm_mutate: BROKEN PROBE: qemu %s not found" % a.qemu)
         return 2
     muts = [m for m in MUTANTS if not a.only or m[0] in a.only.split(",")]
+    try:
+        a.build = mutlib.rule_builder(a.top, "src/flash_map", [
+            ("build/host/fm_test", "src/flash_map/fm_core.c", "fm_test", None),
+            ("build/mips/flash_map.sbx", "src/flash_map/flash_map.c", "flash_map.sbx", None)])
+    except mutlib.Broken as e:
+        print("fm_mutate: BROKEN PROBE: %s" % e)
+        return 2
     ctl = os.path.join(a.work, "_control")
     shutil.copytree(os.path.join(a.top, "src/flash_map"), os.path.join(ctl, "src"), ignore=shutil.ignore_patterns("__pycache__"))
     try:
-        bins = build(a, os.path.join(ctl, "src"), os.path.join(ctl, "bin"))
-    except RuntimeError as e:
+        bins = a.build(os.path.join(ctl, "src"), os.path.join(ctl, "bin"))
+    except mutlib.Broken as e:
         print("fm_mutate: BROKEN PROBE: the control does not build: %s" % e)
         return 2
     for side in sorted({("unit:" if m[4].startswith("unit:") else m[4].split(".")[0]) for m in muts}):

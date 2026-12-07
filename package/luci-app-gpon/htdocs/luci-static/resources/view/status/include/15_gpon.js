@@ -1,11 +1,11 @@
 'use strict';
 'require baseclass';
-'require fs';
 'require tools.gpon as gpon';
 'require tools.gpon_svg as gsvg';
 'require tools.pp_live as live';
 'require tools.pp_metrics as ppm';
 'require tools.pp_theme as ppt';
+'require tools.pp_widgets as ppw';
 'require rpc';
 
 /*
@@ -62,9 +62,9 @@ function injectStyle() {
 		'.ppo-v[data-row="traffic"] .ppo-n > span:last-child, .ppo-v[data-row="temp"] .ppo-n > span:last-child { white-space:normal; overflow:visible }',
 		'.ppo-ds { color:var(--ppo-ds, inherit) } .ppo-us { color:var(--ppo-us, inherit) }',
 		'.ppo-bar { position:relative; height:38px; margin:.2em 0 0 }',
-		'.ppo-trk { position:absolute; left:0; right:0; top:10px; height:7px; border-radius:calc(var(--fs-radius-base, 12px) * 4 / 12); overflow:hidden; background:var(--ppo-track) }',
+		'.ppo-trk { position:absolute; left:0; right:0; top:10px; height:7px; border-radius:4px; overflow:hidden; background:var(--ppo-track) }',
 		'.ppo-z { position:absolute; top:0; bottom:0 }',
-		'.ppo-mk { position:absolute; top:7px; width:5px; height:13px; margin-left:-2.5px; border-radius:calc(var(--fs-radius-base, 12px) * 3 / 12); background:var(--ppo-c, currentColor); ' +
+		'.ppo-mk { position:absolute; top:7px; width:5px; height:13px; margin-left:-2.5px; border-radius:3px; background:var(--ppo-c, currentColor); ' +
 			'box-shadow:0 0 0 2px var(--ppo-bg); transition:left .6s cubic-bezier(.2,.8,.2,1) }',
 		'.ppo-mk[hidden] { display:none }',
 		'.ppo-tk { position:absolute; top:24px; font-size:10.5px; color:var(--pp-muted-fg, inherit); transform:translateX(-50%); white-space:nowrap; font-variant-numeric:tabular-nums }',
@@ -117,7 +117,7 @@ const card = {
 		this.mk = E('span', { 'class': 'ppo-mk', 'hidden': 'hidden' });
 		this.zones = [ [ RX_LO, b.loErr, 'err' ], [ b.loErr, b.loWarn, 'warn' ], [ b.loWarn, b.hiErr, 'ok' ], [ b.hiErr, RX_HI, 'err' ] ];
 		this.zoneEls = this.zones.map(function(z) { return zone(z[0], z[1], 'transparent'); });
-		this.bar = E('div', { 'class': 'ppo-bar', 'title': _('The ITU-T class B+ window: the receiver works from −28 to −8 dBm.') + ' ' +
+		this.bar = E('div', { 'class': 'ppo-bar', 'title': _('Normal range for this receiver: −28 to −8 dBm (ITU-T class B+). Outside it the connection may fail.') + ' ' +
 			_('▼ marks the module\'s own levels, ▲ the router\'s.') }, [
 			E('div', { 'class': 'ppo-trk' }, this.zoneEls), this.mk,
 			E('span', { 'class': 'ppo-tk', 'style': 'left:' + pos(b.loErr) }, [ '−28' ]),
@@ -130,6 +130,9 @@ const card = {
 		gpon.lightLimits().then(function(lim) {
 			gpon.lightMarks(bar, gpon.lightMarkList(lim), pos, { lo: RX_LO, hi: RX_HI, top: 10, h: 7 });
 		});
+		/* the fibre this module shares with other homes: one bar per direction (the user, 2026-11-30: prominent, a bar) */
+		this.fib = ppw.fibreBar({ compact: true });
+		this.fibRow = E('div', { 'class': 'ppo-v', 'data-row': 'fibre' }, [ E('div', { 'class': 'ppo-l' }, [ _('Shared fibre in use') ]), this.fib.node ]);
 		this.brand = E('b', {}, [ 'Peter-Pon' ]);
 		this.hideBtn = E('button', { 'class': 'btn cbi-button cbi-button-neutral ppo-hide', 'hidden': 'hidden',
 			'title': _('Uses each box\'s own Hide button. Show brings it back.'),
@@ -138,7 +141,7 @@ const card = {
 		const R = this.rows;
 		this.node = E('div', { 'class': 'ppo-w' }, [ E('div', { 'class': 'ppo' }, [
 			E('div', { 'class': 'ppo-art' }, [ this.stick.node ]),
-			E('div', { 'class': 'ppo-vals' }, [ R.state.node, R.light.node, R.laser.node, R.temp.node, R.link.node, R.traffic.node ]),
+			E('div', { 'class': 'ppo-vals' }, [ R.state.node, R.light.node, R.laser.node, R.temp.node, R.link.node, R.traffic.node, this.fibRow ]),
 			E('div', { 'class': 'ppo-foot' }, [
 				E('span', { 'class': 'ppo-brand' }, [ this.brand, '·', E('a', { 'href': L.url('admin/status/hood') }, [ _('Under the hood ›') ]) ]),
 				this.hideBtn ]),
@@ -193,9 +196,8 @@ const card = {
 		if (this.rev !== undefined)
 			return Promise.resolve(this.rev);
 		const self = this;
-		return L.resolveDefault(fs.read('/etc/peterpon_release'), null).then(function(txt) {
-			const m = String(txt || '').match(/^PETERPON_REVISION=['"]?([^'"\n]*)/m);
-			self.rev = (m && m[1]) ? m[1] : null;
+		return gpon.release().then(function(r) {
+			self.rev = (r && r.PETERPON_REVISION) || null;
 			return self.rev;
 		});
 	},
@@ -299,8 +301,9 @@ const card = {
 			return l.indexOf('err') >= 0 ? 'err' : l.indexOf('warn') >= 0 ? 'warn' : l.indexOf('ok') >= 0 ? 'ok' : (l.some(function(x) { return x; }) ? 'unknown' : null);
 		};
 		const R = this.rows, st = v['pon.state'];
+		R.state.node.setAttribute('data-state', this.down ? 'down' : (typeof st === 'number' ? 'O' + st : 'unknown'));   /* W1286: the probes' key */
 		put(R.state, H('pon.state'), (typeof st === 'number' ? ppm.stateShort(st) + ' · ' : '') + ppm.stateWord(st),
-			this.down ? _('No live data: the sampler is not running') : ppm.stateLabel(st));
+			this.down ? _('No live data: the module\'s status service is not running. Restart the module if this persists.') : ppm.stateLabel(st));
 		/* light: the Connection page's words (lightQuality) */
 		const rx = v['optic.rx_nw'], rl = H('optic.rx_nw'), sd = ppm.side('optic.rx_nw', rx);
 		const word = rx === 0 || v['pon.los'] === 1 ? _('no light') : rl === 'ok' ? _('good') : rl === 'warn' ? _('weak but usable') :
@@ -340,6 +343,7 @@ const card = {
 			E('span', { 'class': 'ppo-us' }, [ '↑ ' ]), ppm.format('uni.rx_kbps', v['uni.rx_kbps']) ]);
 		put(R.traffic, null, tr_, (this.P && this.P.latest('uni.tx_kbps') && this.P.latest('uni.tx_kbps').v !== null) ? _('live, from the port counters') :
 			_('not measured yet'));
+		this.fib.paint(v);
 		this.stick.update(v);
 		/* the details line: what the old table showed besides the six values */
 		while (this.det.firstChild) this.det.removeChild(this.det.firstChild);

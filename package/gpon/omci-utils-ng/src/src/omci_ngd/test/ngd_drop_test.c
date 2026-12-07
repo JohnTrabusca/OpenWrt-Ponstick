@@ -60,7 +60,7 @@ static const s64 OFF = 1793604822000ll;   /* wall - mono: mono 107,705,452 ms = 
 static char doc[NGD_DROP_JSON_CAP + 4096];
 
 /* this ONU's serial and a neighbour's (planted: no form of either may reach the document) */
-static const u8 OWN_SN[8] = { 'H', 'W', 'T', 'C', 0x6f, 0x97, 0x62, 0x9b };
+static const u8 OWN_SN[8] = { 'H', 'W', 'T', 'C', 0x5e, 0xed, 0x1a, 0x2b };
 static const u8 NB_SN[8] = { 'Z', 'T', 'E', 'G', 0xc4, 0x51, 0x2a, 0x77 };
 static const u8 PW[10] = { 'q', 'Z', '7', 'x', 'P', 'w', '4', 'k', 'R', '2' };
 
@@ -189,7 +189,7 @@ static void replay(void)
 	static const u8 z[10], uo[10] = { 0xaa, 2, 3, 0, 0, 0, 0, 0x20, 0, 0 };
 	u8 c[10];
 	ngd_ev_seed_state(&M, now, 5, 4, (u32)now);
-	us(0x01, (const u8[10]){ 'H', 'W', 'T', 'C', 0x6f, 0x97, 0x62, 0x9b, 0, 0x05 });   /* our Serial_Number_ONU */
+	us(0x01, (const u8[10]){ 'H', 'W', 'T', 'C', 0x5e, 0xed, 0x1a, 0x2b, 0, 0x05 });   /* our Serial_Number_ONU */
 	us(0x02, PW);                                                                       /* the Password (a credential) */
 	/* a quiet line: 5-s samples, the OLT's chatter, a PM poll — until 107,640 s */
 	while (now < 107640000ull) {
@@ -227,7 +227,7 @@ static void replay(void)
 	memcpy(c + 1, NB_SN, 8);
 	for (int k = 0; k < 5; k++) { c[0] = 14; ds(255, 0x03, c); }
 	now = 107714657ull; state(4, 3);
-	us(0x01, (const u8[10]){ 'H', 'W', 'T', 'C', 0x6f, 0x97, 0x62, 0x9b, 0, 0x05 });
+	us(0x01, (const u8[10]){ 'H', 'W', 'T', 'C', 0x5e, 0xed, 0x1a, 0x2b, 0, 0x05 });
 	now = 107714860ull; ds(7, 0x04, (const u8[10]){ 0, 0, 0x03, 0xf8, 0x33 }); state(5, 4);
 	link_ev(0, 0, 1);
 	now = 107714920ull; ds(7, 0x0e, (const u8[10]){ 1, 0, 0x70 });
@@ -319,10 +319,11 @@ static void t_replay(void)
 	expect(has(d, "\"dir\":\"us\",\"id\":1,\"name\":\"Serial_Number_ONU\"") && has(d, "\"name\":\"Acknowledge\""),
 	       "drop: upstream PLOAMs (the ONU's own) are in the record");
 	expect(has(d, "\"info\":\"assign=7 target=self\",\"maker\":\"HWTC\"") &&
-	       has(d, "\"info\":\"assign=14 target=other\",\"maker\":\"ZTEG\""),
-	       "drop: an Assign_ONU-ID says whether its serial was ours, with the maker code only");
-	expect(count_of(d, "\"info\":\"assign=7 target=self\"") == 2 && count_of(d, "\"info\":\"assign=14 target=other\"") == 2,
+	       has(d, "\"info\":\"target=other neighbour=A\",\"maker\":\"ZTEG\""),
+	       "drop: an Assign_ONU-ID says whether its serial was ours, with its maker code; the neighbour by its pseudonym (TASKS #786)");
+	expect(count_of(d, "\"info\":\"assign=7 target=self\"") == 2 && count_of(d, "\"info\":\"target=other neighbour=A\"") == 2,
 	       "drop: our Assign_ONU-ID and a neighbour's back to back stay separate entries (a run keeps one target)");
+	expect(!has(d, "assign=14"), "drop: no neighbour ONU-ID anywhere (TASKS #786)");
 	expect(!leaks(d, OWN_SN, 8, 4) && !leaks(d, NB_SN, 8, 4), "drop: no serial digits (ours or the neighbour's) anywhere");
 	expect(!leaks(d, PW, 10, 0), "drop: no credential byte (the PLOAM password, an OMCI content) anywhere");
 	expect(!has(d, "PONID12") && !has(d, "\"ident\""), "drop: no PON-ID text, no ident field");

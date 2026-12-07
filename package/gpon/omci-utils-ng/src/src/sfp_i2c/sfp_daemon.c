@@ -52,11 +52,11 @@
 #include "sfp_env.h"
 #include "sfp_flt.h"
 #include "sfp_io.h"
-#include "sfp_defaults.h"
 #include "gpon/prx300.h"
 #include "sfp_rd.h"
 #include "ucf/ucf.h"
 #include "omng_status.h"
+#include "gpon_keys.h"   /* W1280: gk_flag, THE flag truth rule */
 #include "omng_gpio.h"
 #include <stdio.h>     /* snprintf "%f" (sfp_flt.h) */
 #include "str/str.h"
@@ -122,6 +122,7 @@ static struct {
 	bool allow_boot_env;           /* D6 */
 	/* D7: dirty[0] A0 image, [1] A2 image, [2] nDyingGaspEnable (value dg_pending) */
 	bool dirty[3];
+	bool wr_bad[2];                /* the last host-write flag read of the minor failed (SFP-01: out of the poll set) */
 	u8 dg_pending;
 	u64 due, last_flush;
 	/* status */
@@ -198,23 +199,6 @@ static int ddm_measure(u16 out[5])
 	return 0;
 }
 
-/* fn_403998 */
-static u16 flags(const u16 *hi, const u16 *lo, const u16 *v)
-{
-	u16 f = 0;
-	if ((s16)hi[0] < (s16)v[0]) f |= 0x8000;
-	if ((s16)v[0] < (s16)lo[0]) f |= 0x4000;
-	if (hi[1] < v[1]) f |= 0x2000;
-	if (v[1] < lo[1]) f |= 0x1000;
-	if (hi[2] < v[2]) f |= 0x800;
-	if (v[2] < lo[2]) f |= 0x400;
-	if (hi[3] < v[3]) f |= 0x200;
-	if (v[3] < lo[3]) f |= 0x100;
-	if (hi[4] < v[4]) f |= 0x80;
-	if (v[4] < lo[4]) f |= 0x40;
-	return f;
-}
-
 /* fn_4028e8 */
 static void ddm_pass(void)
 {
@@ -228,9 +212,9 @@ static void ddm_pass(void)
 	for (int i = 0; i < 5; i++) { be[2 * i] = (u8)(v[i] >> 8); be[2 * i + 1] = (u8)v[i]; }
 	dev_set(1, be, 10, 96);
 	if (dev_masked8(1, 110, 0, 1) == 0) D.b110 &= (u8)~1u;
-	u16 al = flags(D.thr[0], D.thr[1], v);
+	u16 al = sfp_ddm_flags(D.thr, 0, v);
 	dev_set16(1, 112, al);
-	u16 wa = flags(D.thr[2], D.thr[3], v);
+	u16 wa = sfp_ddm_flags(D.thr, 1, v);
 	dev_set16(1, 116, wa);
 	memcpy(D.ddm, v, sizeof v);
 	D.alarms = al;
@@ -466,23 +450,42 @@ static void cmd_231(u8 val)                     /* fn_4024c0: dying gasp */
 
 /* fn_404910: the EEPROMs the host wrote (readable fds) */
 static const u8 cb_bytes[5] = { 227, 229, 230, 245, 231 };
+/* an A2 byte that is a host COMMAND under the page A2[127] selects (its callback runs): 227 and 229-231 on page 0, 245 on 0x70 */
+static bool cmd_byte(u32 byte, u8 page)
+{
+	return page == 0 ? byte == 227 || (byte >= 229 && byte <= 231) : page == 0x70 && byte == 245;
+}
 /* F7: only a flagged byte OUTSIDE what the unit itself rewrites (A0: any; A2: !sfp_a2_volatile, or >= 128 — upper
  * half / other pages) makes the image dirty and the status identity stale; page select / live-byte traffic costs
  * neither an env load nor a D8 line. Returns whether the identity copies must be re-read. */
 static bool host_writes(const bool readable[2])
 {
-	bool save = true, printed = false, refresh = false;
+	bool printed = false, refresh = false;
 	for (int m = 0; m < 2; m++) {
 		if (!readable[m]) continue;
 		u8 fl[256];
-		if (dev_wr_get(m, fl)) continue;
+		int e = dev_wr_get(m, fl);
+		/* poll reported the descriptor but its flags cannot be read: the main loop leaves it out of the poll set until
+		 * the next DDM pass (one retry a second, never a spin); said once per minor */
+		D.wr_bad[m] = e != 0;
+		if (e) {
+			static bool logged[2];
+			if (!logged[m]) slog(LOG_ERR, "EEPROM %d: the host-write flags cannot be read (error %d); checked again "
+					     "once a second", m, e);
+			logged[m] = true;
+			continue;
+		}
 		D.host_writes++;
 		D.last_hw_at = uptime_s();
 		D.tail_dirty = true;
+		u8 page = 0;
+		if (m == 1) dev_get8(1, 127, &page);
+		/* SFP-CMD-SAVE: a command byte is no stored byte; stock2 instead skipped the WHOLE A2 save of a pass that held one, so
+		 * the other A2 bytes the host wrote beside it were lost at the next boot */
 		bool nonvol = false;
 		for (int i = 0; i < 256; i++) {
 			if (!fl[i]) continue;
-			if (m == 0 || i >= 128 || !sfp_a2_volatile((u32)i)) nonvol = true;
+			if ((m == 0 || i >= 128 || !sfp_a2_volatile((u32)i)) && !(m == 1 && cmd_byte((u32)i, page))) nonvol = true;
 			if (m == 1 && i == 110) refresh = true;         /* host soft TX disable: re-read the A2[110] shadow */
 		}
 		if (nonvol) refresh = true;
@@ -498,15 +501,9 @@ static bool host_writes(const bool readable[2])
 			if (printed) OUT("\n");
 		}
 		if (m == 1) {
-			u8 page = 0;
-			dev_get8(1, 127, &page);
 			for (int k = 0; k < 5; k++) {
 				u32 byte = cb_bytes[k];
-				if (!fl[byte]) continue;
-				if (byte >= 128) {
-					if (page == 0) { if (byte != 227 && byte - 229 >= 3) continue; }
-					else if (page != 0x70 || byte != 245) continue;
-				}
+				if (!fl[byte] || !cmd_byte(byte, page)) continue;
 				u32 idx = (page & 0x70) ? byte + (((u32)page & 0xf) + 1) * 128 : byte;
 				u8 val = 0;
 				dev_get8(1, idx, &val);
@@ -517,11 +514,10 @@ static bool host_writes(const bool readable[2])
 				case 245: cmd_245(val); break;
 				case 231: cmd_231(val); break;
 				}
-				save = false;
 				refresh = true;
 			}
 		}
-		if (save && nonvol) save_mark(m);
+		if (nonvol) save_mark(m);
 	}
 	return refresh;
 }
@@ -544,10 +540,15 @@ static void host_reads_drain(void)
 /* W652: /proc/driver/sfp_i2c/stats, at the status cadence (status_tick, only when a document is about to be built) */
 static void vpe1_sample(void)
 {
-	static char buf[1024];                                        /* the TC engine's view is ~450 bytes (21 lines) */
+	static char buf[2048];                                        /* the TC engine's view with the census: ~900 bytes */
 	long n = sio_read_vpe1_stats(buf, sizeof buf);
 	sfp_vpe1_update(&D.vpe1, n, buf, mono_ms());
 	D.have_engine = n > 0 && sfp_engine_parse(buf, &D.engine) == 0;
+	struct sfp_census c;                                          /* W1298 F7: the banks as the engine answers now — from the */
+	if (n > 0 && (sfp_census_parse(buf, &c), c.have_bank)) {     /* same read (one view read per status document) */
+		D.addr[0] = c.bank[0];
+		D.addr[1] = c.bank[1];
+	}
 }
 
 /* ------------------------------------------------------------------------------------ D7 flush */
@@ -581,7 +582,12 @@ static void flush_saves(const char *why)
 	for (int m = 0; m < 2; m++) {
 		if (!D.dirty[m]) continue;
 		memset(img[m], 0, SFP_IMG);
-		if (dev_get(m, img[m], SFP_IMG, 0)) { OUT("Reading EEPROM %d info Error\n", m); D.dirty[m] = false; continue; }
+		if (dev_get(m, img[m], SFP_IMG, 0)) {
+			/* SFP-09: the host's write stays pending and is read again at the next due time, never dropped */
+			OUT("Reading EEPROM %d info Error\n", m);
+			D.due = mono_ms() + SAVE_MIN_GAP_MS;
+			continue;
+		}
 		if (m == 0) {
 			memcpy(D.a0id, img[0], sizeof D.a0id);
 			sfp_br_unapply(img[0]);             /* SFP-BR-LANE (#623): the stored A0 keeps its own byte 12 */
@@ -639,7 +645,9 @@ static void flush_saves(const char *why)
 
 /* ------------------------------------------------------------------------------------ status (§9) */
 /* EEPROM BYTES, not text — deliberately not omng_status.c's omng_json_strn (W908 F-Q): that one stops at a NUL and reads
- * UTF-8; an SFF-8472 field is fixed-width ASCII whose interior NUL / 0xff bytes the document shows as \u00XX each */
+ * UTF-8; an SFF-8472 field is fixed-width ASCII whose interior NUL / 0xff bytes the document shows as \u00XX each — BYTES CARRIED
+ * AS CHARACTERS (each byte the character of its number); a C reader takes them back with lib/json jv_bytes (W1334 part M7 (a0):
+ * src/profile/profile.c, the credential scan's A0h serial), never jv_str, which reads TEXT */
 static void json_esc(strbuf *sb, const u8 *p, u32 end)
 {
 	sb_putc(sb, '"');
@@ -665,6 +673,12 @@ static void json_str(strbuf *sb, const u8 *p, u32 n)
  * the live DDM numbers (status_tick) — a LuCI status point, not a control path. Cost model (bench 2026-09-25):
  * rebuilding the whole document with printf every second was the bulk of a ~6x-stock idle CPU. Every key is always
  * present: a value the daemon has not read yet is null. */
+/* what a bank answers the router (sfp_i2c_tc.h: 0xFF off, 0x80 | address listening, else the address served) */
+static const char *bank_word(u8 a)
+{
+	return a == 0xFF ? "off" : (a & 0x80) ? "not decided yet (the router has not read)" : "served";
+}
+
 /* Atomic replace for a TMPFS file: omng_status_write_mode (fixed temp name + rename, no fsync; the directory is created if
  * it is missing) — 5 syscalls. ROOT-ONLY (W1038, omng_status.h): identity.gpon_sn is class secret (D38) */
 static void status_write(const char *buf, u32 len)
@@ -818,7 +832,9 @@ static void status_publish(bool force)
 	#define PU(v) do { char t_[11]; int n_ = 0; u32 v_ = (v); do t_[n_++] = (char)('0' + v_ % 10); while ((v_ /= 10)); \
 			   while (n_) *w++ = t_[--n_]; } while (0)
 	PS("  \"status_period_s\": 5,\n  \"eeprom_addr\": ["); PU(D.addr[0]); PS(", "); PU(D.addr[1]);
-	PS("], \"processing\": "); PS(D.processing_ok ? "true" : "false");
+	/* W1298 §8 D1: each bank in words — a listening bank (0x80 | address) has not decided yet: the router has not read it */
+	PS("], \"eeprom_state\": [\""); PS(bank_word(D.addr[0])); PS("\", \""); PS(bank_word(D.addr[1]));
+	PS("\"], \"processing\": "); PS(D.processing_ok ? "true" : "false");
 	PS(", \"ploam_state\": "); PU(D.ploam);
 	/* F2: A2[110] from the shadow the daemon keeps on every write it makes there (start, DDM, optic events) and
 	 * re-reads after host writes — in the HEAD, so RX_LOS / TX_FAULT reach the file without a tail rebuild */
@@ -860,7 +876,7 @@ static void status_publish(bool force)
 		if (n) w += n; else PS("\"engine\": null");
 	}
 	PS("\n}");
-	u32 hl = (u32)(w - head);                 /* <= ~1400 bytes: inside the HEAD_MAX reserved after the tail */
+	u32 hl = (u32)(w - head);                 /* <= ~1500 bytes: inside the HEAD_MAX reserved after the tail */
 	if (!tail_new && hl == last_head_len && !memcmp(last_head, head, hl)) return;         /* same bytes */
 	if (hl <= sizeof last_head) { memcpy(last_head, head, hl); last_head_len = hl; }
 	tail_new = false;
@@ -950,12 +966,14 @@ static void status_tick(void)
 
 /* ------------------------------------------------------------------------------------ main loop */
 
-/* D6: /etc/config/sfp_eeprom `option allow_host_boot_env` 1/true/on/yes (read at start and on SIGHUP) */
+/* D6: /etc/config/sfp_eeprom `option allow_host_boot_env` (read at start and on SIGHUP): '1' allows — gk_flag, the option
+ * table's one flag rule (W1280, TASKS #777 R3). The words true / on / yes that this reader also took until W1280 are refused by
+ * the option's form (0|1) for every writer, LuCI included; a hand-written one now reads as off, like any other refused value */
 static bool allow_boot_env_read(void)
 {
 	char v[8];
-	return ucf_get_str("sfp_eeprom.default.allow_host_boot_env", v, sizeof v) >= 0 &&
-	       (str_eq(v, "1") || str_eq(v, "true") || str_eq(v, "on") || str_eq(v, "yes"));
+	return gk_flag("sfp_eeprom.default.allow_host_boot_env",
+		       ucf_get_str("sfp_eeprom.default.allow_host_boot_env", v, sizeof v) >= 0 ? v : NULL);
 }
 
 /* IO4 (W680): on SIGHUP (omci_ngd's sfp_reload: an sfp_eeprom commit, i.e. LuCI's Save & Apply) the configured A0 vendor
@@ -1393,10 +1411,28 @@ int sfp_daemon(int ctl)
 	D.t0 = mono_ms();
 	D.pid = getpid();
 	D.allow_boot_env = allow_boot_env_read();
+	/* W1298 §8 B2: the monitor OWNS the EEPROM's set-up — the boot's early step only does it sooner. The driver says A2h was never
+	 * loaded (the early step disabled, or it ran and loaded nothing): the set-up runs HERE, where the early step's would have been
+	 * — before the addresses are read and before the start's own A2h writes (a load after them would overwrite them); nothing
+	 * loaded again -> processing stays off (an empty EEPROM is never served). W1307 F-A3: and FIRST — before the optic and ONU
+	 * devices are opened, so a monitor that cannot open them (a driver missing or failed) has still set up what the router reads */
+	bool load_ok = true;
+	if (sfp_load_needed()) {
+		slog(LOG_NOTICE, "the module EEPROM was not set up at boot: setting it up now");
+		load_ok = sfp_eeprom_load() == 0;
+		if (!load_ok)
+			slog(LOG_ERR, "EEPROM processing NOT enabled: the module EEPROM could not be loaded (the router reads nothing)");
+	}
 	D.optic = sio_open("/dev/optic0");
-	if (D.optic < 0) return -1;
-	D.onu = sio_open("/dev/onu0");
-	if (D.onu < 0) { sio_close(D.optic); return -1; }
+	D.onu = D.optic < 0 ? -1 : sio_open("/dev/onu0");
+	if (D.onu < 0) {
+		/* W1307 R-7: the monitor cannot run (a driver missing or failed) — what the router reads is still served: processing
+		 * on for a loaded EEPROM (normally enabled below, after the start's own A2h writes) */
+		if (load_ok && dev_processing(1) == 0)
+			slog(LOG_WARNING, "the EEPROM monitor cannot open the optic / ONU devices: EEPROM processing enabled without it");
+		if (D.optic >= 0) sio_close(D.optic);
+		return -1;
+	}
 	u32 one = 1;
 	int r = dev_fio(D.optic, FIO_OPTIC_EVENT_SET, &one, 4);
 	if (r) OUT("FIO_OPTIC_EVENT_SET ioctl failed, ret=%d\n", r);
@@ -1461,7 +1497,7 @@ int sfp_daemon(int ctl)
 	env_invalidate();      /* r626 D4: the start-up snapshot is done with — its images are unmapped (every later read reloads) */
 	int sfp[2] = { dev_sfp_fd(0), dev_sfp_fd(1) };
 	sfp_read_thresholds(D.thr);
-	D.processing_ok = dev_processing(1) == 0;
+	D.processing_ok = load_ok && dev_processing(1) == 0;
 	identity_refresh();
 	D.a0orig_valid = sfp_a0v_original(D.a0orig);                     /* IO4 */
 	D.thr_rest = sfp_thr_restored(&D.thr_rest_at, &D.thr_rest_stored);    /* D31: this boot's -d yes left a marker */
@@ -1470,7 +1506,7 @@ int sfp_daemon(int ctl)
 	env_lock_wait_ms(ENV_LOCK_WAIT_LOOP_MS);                          /* F1: inside the loop a wait stalls the DDM */
 	slog(LOG_INFO, "monitoring started (host boot-env writes %s)", D.allow_boot_env ? "ALLOWED" : "refused");
 
-	/* the poll set never changes after start-up: built once */
+	/* the poll set is built once; only an EEPROM descriptor whose flags read failed leaves it until the next DDM pass */
 	struct pollfd p[4];
 	u32 n = 0;
 	p[n].fd = D.optic; p[n].events = POLLIN; n++;
@@ -1495,6 +1531,8 @@ int sfp_daemon(int ctl)
 			host_reads_drain();                     /* W652 */
 			status_tick();
 			sio_reap();                             /* TASKS #673: the detached children that exited */
+			if (ix0 >= 0) p[ix0].fd = sfp[0];       /* SFP-01: a descriptor left out after a failed read is back */
+			if (ix1 >= 0) p[ix1].fd = sfp[1];
 			last_ddm = D.now;
 			due = false;
 		}
@@ -1532,6 +1570,8 @@ int sfp_daemon(int ctl)
 			if (rd[0] || rd[1]) {
 				dev_ready = true;
 				if (host_writes(rd)) identity_refresh();       /* F7: only when a status field can have changed */
+				if (rd[0] && D.wr_bad[0]) p[ix0].fd = -1;     /* SFP-01: poll ignores it until the next pass */
+				if (rd[1] && D.wr_bad[1]) p[ix1].fd = -1;
 			}
 		}
 		if (D.now - last_ddm >= 1000) due = true;
@@ -1543,7 +1583,7 @@ int sfp_daemon(int ctl)
 	env_lock_wait_ms(SFP_STOP_LOCK_MS);
 	flush_saves("stop");
 	if (D.dirty[0] || D.dirty[1] || D.dirty[2])
-		slog(LOG_ERR, "stopping with an EEPROM save not stored (the U-Boot environment was busy or unreadable): %s%s%s",
+		slog(LOG_ERR, "stopping with an EEPROM save not stored (the U-Boot environment was busy or unreadable, or the EEPROM could not be read): %s%s%s",
 		     D.dirty[0] ? "A0h " : "", D.dirty[1] ? "A2h " : "", D.dirty[2] ? "nDyingGaspEnable" : "");
 	status_publish(true);
 	sio_close(D.optic);

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* cb_pure.c — see cb_pure.h. Every function names the shell construct it reproduces. */
 #include "cb_pure.h"
+#include "../../common/omng_host_lane.h"   /* THE host lane (D-34) */
 #include "str/str.h"
 #include <string.h>
 #include <stdio.h>
@@ -364,6 +365,20 @@ void cb_lanpcs(struct cb_cmd *c, const char *port, const char *lanpe, const char
 	cb_word(c, "0");                        /* $invtx */
 	cb_word(c, "0");                        /* $invrx */
 }
+/* #CLONE-DELTA(native bring-up) D-34 (TASKS #868, W1441 LP): lan.sh's auto decode ("4 15", "0 0 0", aneg 3: speed AUTO, which
+ * mod_onu runs as a 1G lane it never hunts — sgmii_bringup) is replaced by THE host lane; an explicit sgmii_mode keeps lan.sh's */
+void cb_lanpcs_host(struct cb_cmd *c, int sgmii_mode, const char *clk)
+{
+	struct cb_sgmii m;
+	if (sgmii_mode == 0) {
+		m.mux = OMNG_HOST_LANE_MUX_WORDS;
+		m.mode = OMNG_HOST_LANE_MODE_WORDS;
+		m.aneg = OMNG_HOST_LANE_ANEG_WORDS;
+	} else {
+		cb_sgmii_decode(sgmii_mode, &m);
+	}
+	cb_lanpcs(c, "0", "0", "-1", m.mux, m.mode, clk, m.aneg);
+}
 
 /* ------------------------------------------------------------------------------------------------- the wrappers' rules */
 static void first_word(const char *reply, char *out, size_t cap)
@@ -440,7 +455,7 @@ void cb_ip4(const char *v, u32 lim, char *out, size_t cap)
 /* ------------------------------------------------------------------------------------------------- the plan */
 /* bounds (s): a step's own children have theirs (sfp_i2c 120, a tool 120, a network child 60 — cb.h); a step's bound covers the
  * children it runs in sequence (O: config_apply, the goi normaliser in process since W908; N: up to five `sfp_i2c -g` + the env write + the PON verbs;
- * E1: three sfp_i2c) with room. W898 F4: N runs only when O was not skipped or stopped — what the scripts gave in practice
+ W1291: E1 is gone, E0 sets the EEPROM up once) with room. W898 F4: N runs only when O was not skipped or stopped — what the scripts gave in practice
  * (optic.sh's spin on /dev/optic0 and a hung `optic config_apply` never let onu.sh start); a crash of O does not (the script
  * went on and onu.sh ran). */
 const struct cb_step CB_PLAN[] = {
@@ -449,11 +464,11 @@ const struct cb_step CB_PLAN[] = {
 	{ "A", CB_EARLY, "agent", "agent journal", 0, 0, NULL, 120 },
 	{ "U", CB_EARLY, "unaligned", "unaligned_action.sh", 0, 0, NULL, 30 },
 	{ "E0", CB_EARLY, "eeprom_early", "sfp_eeprom_early", 0, 0, NULL, 300 },
+	{ "M", CB_EARLY, "model", "stick_id --write-model", 0, 0, NULL, 60 },
 	{ "R", CB_CHAIN, "recover_goi", "recover_goi.sh", 0, 0, NULL, 300 },
 	{ "I", CB_CHAIN, "init", "config_onu (start)", 0, CB_NEED_ONU, NULL, 600 },
 	{ "O", CB_CHAIN, "optic", "optic.sh", CB_NEED_OPTIC, 0, NULL, 600 },
 	{ "N", CB_CHAIN, "onu", "onu.sh", 0, 0, "O", 1200 },
-	{ "E1", CB_CHAIN, "eeprom_boot", "sfp_eeprom.sh (boot)", 0, 0, NULL, 600 },
 	{ "P", CB_LAN, "pins", "pin_cfg.sh", 0, 0, NULL, 120 },
 	{ "L", CB_LAN, "lan", "lan.sh", 0, 0, NULL, 300 },
 	{ "C", CB_LAN, "lct", "lct.sh", 0, 0, NULL, 600 },

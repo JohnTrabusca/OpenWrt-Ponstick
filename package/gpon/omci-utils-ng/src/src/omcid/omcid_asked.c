@@ -145,7 +145,7 @@ static u8 why_of_code(u8 r)
 	}
 }
 
-static bool promiscuous(void) { return omcid_persona_accept() == OMCID_PA_PROMISC; }
+static bool promiscuous(void) { return omcid_persona_unsupported() == OMCID_UNSUP_SUCCESS; }
 
 u8 omcid_asked_result(u8 action, const struct omci_rsp *r)
 {
@@ -167,7 +167,7 @@ u8 omcid_asked_classify(const struct omcid_asked_obs *o, u8 *why)
 		if (o->served || o->held_read)
 			k = OMCID_ASK_KEPT;                    /* the store answered, or a Get carries a value it HELD */
 		else if (o->rewritten)
-			k = is_write(o->action) && !promiscuous() ? OMCID_ASK_KEPT : OMCID_ASK_AS_OEM;
+			k = is_write(o->action) && (!promiscuous() || o->kept) ? OMCID_ASK_KEPT : OMCID_ASK_AS_OEM;   /* persona-mutant:asked_kept */
 		else if (omcid_persona_sink(o->cls) && is_write(o->action))
 			k = OMCID_ASK_KEPT;                    /* a persona's store-only class */
 		else
@@ -400,6 +400,9 @@ void omcid_asked_retx(u16 tci)
 }
 
 /* ================================================================================================ the document */
+/* a class's name: omcid's OWN compiled model's (omcid_model_find), never a name the model in force gives the class — an installed
+ * document's class names are its author's text (W1432 §8), and this document has no member saying where its model comes from
+ * because it renders no text of the model's (W1334 part O6g; t_asked_installed) */
 static const char *class_name(u16 cls)
 {
 	const struct omcid_model_class *mc = omcid_model_find(cls);
@@ -574,4 +577,37 @@ void omcid_asked_flush(void)
 		D.dirty = false;
 		doc_write();
 	}
+}
+
+/* ---- W1446 RU (TASKS #871, the interface I3): WHICH OF A MODEL'S UNKNOWN VALUES THIS LINE'S OLT READ — from the expectations above,
+ * nothing new recorded. A value counts as READ when the OLT asked for it: a Get, a Get current data or a Get next whose mask names
+ * the attribute (`read[]`). A Set / Set table / Create does NOT count: the OLT then writes ITS OWN value over the one the module
+ * presents, so the original ONT's value there is not what the OLT decided on (the write is in `written[]`, and a Create's
+ * attributes are not even recorded per attribute: counting them would grow the record for no decision). The MIB upload carries
+ * every attribute of every instance, so it tells nothing about one: not counted either. */
+u32 omcid_asked_reads(u16 cls, u8 attr)
+{
+	for (u32 i = 0; attr >= 1u && attr <= 16u && i < g_ncls; i++)
+		if (g_cls[i].cls == cls)
+			return g_cls[i].read[attr - 1u];
+	return 0;
+}
+
+void omcid_asked_unknown_render(const struct omcid_rb_ops *rb, const char *const *attrs, u32 n)
+{
+	rb->array_open(rb->u, "asked_unknown");
+	for (u32 i = 0; i < n; i++) {
+		unsigned c = 0, a = 0;
+		char tail;
+		u32 r;
+		if (!attrs[i] || sscanf(attrs[i], "%u.%u%c", &c, &a, &tail) != 2 || c > 0xffffu || a < 1u || a > 16u)
+			continue;   /* (not CLASS.ATTRIBUTE: a coordinate of another form names no attribute the OLT reads) */
+		if (!(r = omcid_asked_reads((u16)c, (u8)a)))
+			continue;
+		rb->table_open(rb->u, NULL);
+		rb->str(rb->u, "attr", attrs[i]);
+		rb->u32(rb->u, "reads", r);
+		rb->table_close(rb->u);
+	}
+	rb->array_close(rb->u);
 }

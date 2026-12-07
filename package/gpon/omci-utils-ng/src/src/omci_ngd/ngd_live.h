@@ -38,7 +38,7 @@
 #define NGD_LIVE_WANT_MS 10000u        /* FAST stops this long after the last heartbeat */
 #define NGD_LIVE_FAST_CAP 300u         /* 5 min at 1 s */
 #define NGD_LIVE_SLOW_CAP 1440u        /* 24 h at 60 s */
-#define NGD_LIVE_MAX 172u              /* metric rows at most (167 since PRX300 soc.die1_c100; the sandbox build adds a test row) */
+#define NGD_LIVE_MAX 186u              /* metric rows at most (182: r696 181 + PRX300 soc.die1_c100; sandbox adds a test row) */
 #define NGD_LIVE_SLOW_COLS 62u         /* rows kept in the SLOW (24 h) ring at most: the registry's NGD_LIVE_F_SLOW rows (54 since
                                           phase 5: + the 16 per-GEM rates, orchestrator 2026-09-30; 56 since W638: + uni.speed_mbps,
                                           pon.us_grant_kbps; 59 since W659: + fsqm.peak_used, alarm.any, alarm.sets; 61 since #535:
@@ -82,6 +82,16 @@ enum ngd_live_src {
 	NGD_LS_IRQ_THREAD,  /* /proc/<pid>/stat utime + stime (USER_HZ = 100 ticks) of the kthread `irq/<n>-<row.key>` */
 	/* W659 (TASKS #546; formats: port_scoping/a4_specs/W653_546_driver_views.md §2.1) */
 	NGD_LS_GTC_ALARM,   /* /proc/driver/onu/gtc_alarm (DEVIATIONS B39, no read effect): row.op NGD_OP_GA_*, row.key a gtcag field */
+	NGD_LS_TREE,        /* W1269 / W1282: gtc_alarm's frm_range_last + frm_range_last_age_ms (the driver's FRM_RANGE latch,
+	                       DEVIATIONS B55) + the PLOAM state of the same sample, fed once per sample into struct ngd_tree:
+	                       row.op NGD_OP_TREE_*; and (W1436) /proc/driver/onu/pon_load, read in the same sample into struct
+	                       ngd_pl_state: row.op NGD_OP_PL_* */
+	/* W1437 (part YL): readings the owner asked for under the fibre bars */
+	NGD_LS_GEM_PORTS,   /* /proc/driver/onu/gpe_gem_port (7.5.1's own view, gpe_gem_port_dump): the module's GEM ports and the
+	                       Port-ID filter's decryption bit of each, COUNTED (struct ngd_gp) — row.op NGD_OP_GP_*. No Port-ID leaves
+	                       the parser */
+	NGD_LS_HOST_LANE,   /* /proc/driver/onu/host_lane (DEVIATIONS B56 / B62 / B63; memory only): the router lane's counters since
+	                       the driver loaded (struct ngd_hl) — row.op NGD_OP_HL_* */
 };
 /* row.op: which field of the source */
 enum {
@@ -112,6 +122,24 @@ enum {
 	NGD_OP_GA_SETS_ALL, /* the sum of the 14 NGD_OP_GA_SETS values, mod 2^31 (null unless all 14 are readable) */
 	NGD_OP_GA_RESETS,   /* gtc_alarm latch_resets, mod 2^31: blind latch clears (a GTC init, an O5 entry for BWMSTAT) — while it
 	                       moves, a "set since" over that interval may be short by the latches cleared unseen */
+	NGD_OP_TREE_NOW,    /* W1269: the extent of the last finished FRM_RANGE period, per mille (null: not counted) */
+	NGD_OP_TREE_MAX,    /* the highest extent of the last NGD_TREE_WIN_MS (STATE: a SLOW sample = the minute's highest) */
+	NGD_OP_TREE_CLASS,  /* NGD_TREE_UNKNOWN / _VARIES / _PINNED, null outside O5 */
+	/* W1436: the shared-fibre view /proc/driver/onu/pon_load (struct ngd_pl_state; one pure function per row) */
+	NGD_OP_PL_US_MEAN,  /* ngd_pl_us_mean_pm */
+	NGD_OP_PL_OWN_DS,   /* ngd_pl_own_ds_kbps */
+	NGD_OP_PL_MC_DS,    /* ngd_pl_mc_ds_kbps */
+	NGD_OP_PL_TREE_DS,  /* ngd_pl_tree_ds_pm */
+	NGD_OP_PL_TREE_DS_MAX,  /* ngd_pl_tree_ds_max_pm */
+	NGD_OP_PL_SWEEP,    /* ngd_pl_sweep_state */
+	/* W1437 (part YL) */
+	NGD_OP_GP_DS,       /* gpe_gem_port: the module's own downstream DATA ports (the downstream direction; not the OMCI channel,
+	                       not the multicast port) */
+	NGD_OP_GP_DS_ENC,   /* of those, the ones the Port-ID filter decrypts (set by the OLT's Encrypted_Port-ID) */
+	NGD_OP_HL_RX_ERR,   /* host_lane rx_code_errors (8b/10b receive errors summed by the driver's polls; 32-bit) */
+	NGD_OP_HL_ABSORBED, /* host_lane: the sum of loss_gone_* (losses of sync over before the router's link was taken down) */
+	NGD_OP_HL_DOWN,     /* host_lane: the sum of loss_down_1s / _10s / _longer (losses that took the link down, counted when
+	                       the sync came back) */
 };
 /* row.per: how often the row is read while FAST runs (without FAST, every row is read at the SLOW tick) */
 enum { NGD_LIVE_PER_FAST = 0, NGD_LIVE_PER_MID = 1, NGD_LIVE_PER_SLOW = 2 };
@@ -159,21 +187,19 @@ struct ngd_live_row {
 /* the registry (ngd_live.c): 12 phase-1 rows, then the phase-1b rows of DESIGN §16 / §16b (+ pe.view_us; pe.4 / pe.5 since
  * W629, TASKS #540), then the 16 per-GEM rows of DESIGN §17.2 (phase 5) and TASKS #672 F8's 16 (gem.8-15), then W638's 14 (the measurable "gaps"), then W659's 47
  * (TASKS #546: 6 TSE, 5 FSQM pool peak, 36 GTC alarm), then #535's 2 per-CPU rows (placed after cpu.util_pm) */
-#define NGD_LIVE_N 167u
+#define NGD_LIVE_N 182u
 #define NGD_LIVE_IRQ_SRCS 5u           /* the GPON ISR threads W638 reports: gtc_ds gtc_us tmu link config */
 extern const struct ngd_live_row ngd_live_rows[];
-/* every CLI command the sampler can send (the registry's and the inventory's), for the never-list gate (ngd_live_test) */
-extern const struct ngd_live_cli *const ngd_live_all_cli[];
-extern const u32 ngd_live_all_cli_n;
 /* the inventory's commands (ngd_live_sys.c sends them at every SLOW tick) */
 extern const struct ngd_live_cli ngd_live_cli_gtcsg, ngd_live_cli_gpesg, ngd_live_cli_scesg, ngd_live_cli_opticvg,
 	ngd_live_cli_sce_discard;
 /* `gpegtcg <i>` for GEM port index i (NONE: the ictrlg/octrlg 64-bit totals): the gem.<i> rows' source and the inventory's
  * gem_in_use probe */
 extern const struct ngd_live_cli ngd_live_cli_gpegtcg[NGD_LIVE_GEMS];
-/* the never-list (DESIGN §15): true when a verb must never be sent by the sampler */
+/* the never-list (DESIGN §15): true when a verb must never be sent by the sampler — the product's guard, consulted by every
+ * command builder (ngd_live_cli_cmd, ngd_sh_cmd, qh / vh); DESIGN §15's "Allowed" list is test data (ngd_live_test t_gate) over
+ * the fixed command tables, never consulted at run time */
 bool ngd_live_verb_forbidden(const char *verb);
-bool ngd_live_verb_allowed(const char *verb);
 
 /* ---- one read of every source ---- */
 struct ngd_live_raw {
@@ -232,7 +258,7 @@ struct ngd_live {
 	u32 peak_win[NGD_LIVE_MAX];
 	u64 peak_t[NGD_LIVE_MAX];
 	bool peak_changed;          /* a peak moved in the last computed sample (the caller persists them) */
-	bool peak_watch;            /* the caller: some peak row is readable now (a GEM index in use) */
+	bool peak_watch;            /* the caller: some peak row is readable now (a GEM index in use, the line in O5) */
 	u64 peak_due;               /* the next peak-only read while FAST is off */
 	/* W650 (TASKS #546): renders the value of the SLOW files' "shaper_state" (ngd_shaper.c's ngd_sh_body_hook over the
 	 * daemon's struct ngd_sh); NULL renders null (a program linking ngd_live.c without the shaper sampler) */
@@ -304,10 +330,9 @@ enum { NGD_LIVE_RING_FAST = 0, NGD_LIVE_RING_SLOW = 1 };
  * "peak":{"id":[…],"v":[…],"t_ms":[…],"win_ms":[…]}[,"shaper_state":{…},"tcont_grant":{…}|null,"gtc_totals":{…}|null — the SLOW ring only, W650 / W659 / W1184]} — peak: the F_PEAK rows that have one, registry order, columnar
  * (v in the row's own unit: kbit/s for gem.<i>.{rx,tx}_kbps; the peaks are since boot, not limited to the samples shown)
  * over the LAST `last` samples of the ring (0 = all). tier/period: the sampler's current tier (live_now.json, a `live` FAST
- * document), the ring's own for a whole ring (the SLOW documents). */
-void ngd_live_body(struct ngd_live_out *o, const struct ngd_live *L, int ring, u32 last, bool tier_fast, u32 period_ms);
-/* W895 (TASKS #657 C1): the same body over `last` samples ending `skip` before the newest ("seq" = the newest one shown);
- * ngd_live_body is skip 0 */
+ * document), the ring's own for a whole ring (the SLOW documents).
+ * W895 (TASKS #657 C1): over `last` samples ending `skip` before the newest ("seq" = the newest one shown; skip 0: the whole
+ * newest window, the files' bodies) */
 void ngd_live_body_win(struct ngd_live_out *o, const struct ngd_live *L, int ring, u32 last, u32 skip, bool tier_fast,
 		       u32 period_ms);
 /* W895: which samples a `live` call answers from ring R — seq > since (have_since false: the newest only, rpcd's no-cursor rule
@@ -362,9 +387,8 @@ int ngd_live_bin2_attach(struct ngd_live *L, u8 *map, u32 len, u64 now_ms);
 void ngd_live_bin2_commit(u8 *map, const struct ngd_live_ring *R);
 
 /* ---- parsers (pure; each returns false when the source text does not hold the value) ---- */
-/* /proc/stat: busy/total jiffies of the "cpu " line, "ctxt", the first number of "intr" */
-bool ngd_live_stat_cpu(const char *s, u32 n, u64 *busy, u64 *total);
-/* one cpu line of /proc/stat by name ("cpu" = all, "cpu0", "cpu1" = one CPU, the per-CPU rows' key): busy / total as above */
+/* one cpu line of /proc/stat by name ("cpu" = all, "cpu0", "cpu1" = one CPU, the per-CPU rows' key): busy / total jiffies
+ * (busy = total - idle - iowait); ngd_live_stat_u64: "ctxt", the first number of "intr" */
 bool ngd_live_stat_cpu_line(const char *s, u32 n, const char *line, u64 *busy, u64 *total);
 bool ngd_live_stat_u64(const char *s, u32 n, const char *key, u64 *v);
 /* /proc/loadavg: the first field x 100 ("0.52" -> 52), no floating point */
@@ -393,7 +417,7 @@ s64 ngd_live_kelvin_c100(const u8 b[2]);
 s64 ngd_live_vcc_mv(const u8 b[4]);
 /* /proc/interrupts: the count of the line whose last token is name (the first CPU column), false if absent */
 bool ngd_live_irq(const char *s, u32 n, const char *name, u64 *v);
-/* /proc/stat "cpu " line: irq + softirq (fields 6, 7) and the total (as ngd_live_stat_cpu) — NGD_OP_CPU_IRQ */
+/* /proc/stat "cpu " line: irq + softirq (fields 6, 7) and the total (as ngd_live_stat_cpu_line) — NGD_OP_CPU_IRQ */
 bool ngd_live_stat_cpu_irq(const char *s, u32 n, u64 *irq, u64 *total);
 /* lanpsg's link_status -> Mbit/s (NGD_OP_SPEED); false = unknown */
 bool ngd_live_link_mbps(s64 link_status, s64 *mbps);
@@ -429,6 +453,7 @@ bool ngd_live_pe_value(const struct ngd_live_pe *pe, int op, const char *key, s6
  * its acknowledge count. An EMPTY file (the GTC block not mapped) or a missing file parses to nothing: every row null. Only a
  * line ending in '\n' and shorter than 64 bytes is parsed. */
 #define NGD_LIVE_GA_LATCHED 14u        /* the latch-backed fields: the first 14 of ngd_live_ga_names (gtcag's order) */
+#define NGD_LIVE_GA_FRM_N 4u           /* the four frm_range_* lines (W1282) */
 #define NGD_LIVE_GA_FIELDS 19u         /* + ploam_dis ploam_dact ploam_mis ploam_mem ploam_suf (physical_equipment_error is
                                           always 0 — gtc_alarm_get never writes it — and has no row) */
 extern const char *const ngd_live_ga_names[NGD_LIVE_GA_FIELDS];
@@ -438,9 +463,134 @@ struct ngd_live_ga {
 	u32 any, resets;
 	u32 lvl[NGD_LIVE_GA_FIELDS], latch[NGD_LIVE_GA_LATCHED], acks[NGD_LIVE_GA_LATCHED];
 	u32 lvl_have, latch_have, acks_have;   /* bit i: that line of field i was present */
+	/* W1282 (DEVIATIONS B55): the driver's FRM_RANGE latch — frm_range_last (the word gtc_frm_reset read right before its
+	 * reset: one whole finished period), frm_range_last_age_ms, frm_range_resets, frm_range_now (the running period). A
+	 * driver before B55 prints none; one whose PSM thread has not reset yet prints no _last / _last_age_ms */
+	u32 frm[NGD_LIVE_GA_FRM_N];
+	u32 frm_have;               /* bit NGD_LIVE_GA_FRM_*: its line was present */
 };
+enum { NGD_LIVE_GA_FRM_LAST = 0, NGD_LIVE_GA_FRM_AGE, NGD_LIVE_GA_FRM_RESETS, NGD_LIVE_GA_FRM_NOW };
 void ngd_live_ga_parse(const char *s, u32 n, struct ngd_live_ga *ga);
 bool ngd_live_ga_value(const struct ngd_live_ga *ga, int op, const char *key, s64 *v);
+/* ---- W1269 (TASKS #771) / W1282 (TASKS #777 R6): the PON tree's upstream ALLOCATION extent (port_scoping/a4_specs/
+ * W1269_pon_tree_load_concept.md, W1282_frm_range_latch.md) ----
+ * GTC FRM_RANGE (gtc+0x2D8: MIN SSTART 31:16, MAX SSTOP 15:0, bytes) holds the extremes over EVERY ONU's BW-map allocations
+ * since the last reset. The driver owns the reset and keeps each finished period: gtc_frm_reset reads the register right
+ * before it resets it (DEVIATIONS B55) and /proc/driver/onu/gtc_alarm prints that word with its age (frm_range_last,
+ * frm_range_last_age_ms). One counted value = how far into the 19,440-byte upstream frame the OLT's allocations reached in the
+ * busiest frame of one whole period (~1 s). An ALLOCATION figure, never usage: idle-filled grants count.
+ * The extent: (MAX + 1) x 1000 / 19440, floored, per mille; null when MIN > MAX or MAX >= 19440 (0xFFFF0000 = no BW map in that
+ * period). A value counts only in O5 and while the latch is fresh (age <= NGD_TREE_FRESH_MS: when the driver stops resetting,
+ * the latch only ages); leaving O5 starts a new session. The class (STICKY per session for `varies`): varies = some value below
+ * NGD_TREE_FLOOR_PM (the OLT stopped short of the frame end: the figure carries information) · pinned = NGD_TREE_PIN_N values or
+ * more over NGD_TREE_PIN_MS or more, every one at the frame end (no information on this OLT; a later low value turns it into
+ * varies) · unknown otherwise. */
+#define NGD_TREE_FRAME_B 19440u        /* bytes per 125 us upstream frame at 1.24416 Gbit/s (0x4BEF = the last byte index) */
+#define NGD_TREE_FLOOR_PM 990u         /* "at the frame end": every pinned signature on fibre is >= 993 (W1269 §3) */
+#define NGD_TREE_FRESH_MS 2500u        /* the latch counts while at most this old: two of the driver's ~1.02-s reset periods
+                                          (W1269 §6 V0: 59 resets in 60.01 s) and some scheduling slack */
+#define NGD_TREE_PIN_N 2u
+#ifdef NGD_SANDBOX                     /* the sandbox runs 10x faster, as its SLOW tick */
+#define NGD_TREE_PIN_MS 3000u
+#define NGD_TREE_WIN_MS 6000u
+#else
+#define NGD_TREE_PIN_MS 30000u
+#define NGD_TREE_WIN_MS 60000u         /* the rolling window of pon.tree_us_max_pm */
+#endif
+#define NGD_TREE_RING 64u              /* values held for the window: one a second while a page watches */
+enum { NGD_TREE_UNKNOWN = 0, NGD_TREE_VARIES = 1, NGD_TREE_PINNED = 2 };
+struct ngd_tree {
+	bool in_o5;                 /* the session is open (the last known PLOAM state was O5) */
+	u32 n_valid, n_low;         /* counted values of the session; of them below the floor */
+	u64 first_ms, last_ms;      /* the first / last counted value */
+	u32 head, n;
+	u64 t[NGD_TREE_RING];
+	u16 pm[NGD_TREE_RING];
+	s32 now_pm;                 /* this sample's extent, NGD_LIVE_NULL when it did not count */
+};
+s32 ngd_tree_extent_pm(u32 word);
+/* one sample at t_ms: ploam = the PLOAM state read in the same sample (-1 = unknown: the sample is ignored, the session kept);
+ * have = gtc_alarm printed the latch (frm_range_last and frm_range_last_age_ms); word / age_ms = those two values */
+void ngd_tree_feed(struct ngd_tree *T, u64 t_ms, s32 ploam, bool have, u32 word, u32 age_ms);
+s32 ngd_tree_max_pm(const struct ngd_tree *T, u64 now_ms);   /* over the values of the last NGD_TREE_WIN_MS; null if none */
+s32 ngd_tree_class(const struct ngd_tree *T);                 /* NGD_TREE_*; null outside O5 */
+/* ---- W1436: the shared fibre — /proc/driver/onu/pon_load (the driver's view, version 2: RAW CUMULATIVE counters, one
+ * `key=value` per line; the kernel computes no rate, keeps no ring and decides no class). omci_ngd differences two reads:
+ * one PURE function per row below, each taking the previous sample's read `a` and this one `b` (each with its uptime ms).
+ * Every row is null for the first read, a view that is absent or not version 2, a field missing or out of its range, a
+ * counter that went back, and a difference the line cannot carry in the interval — never a negative or a spike.
+ * ds_rx_frames / ds_rx_bytes are the GTC's 32-bit registers (the bytes wrap in 13.8 s at the line rate): ngd_pl_extend
+ * carries them on in 64 bits over every read — the samples' and, while no page watches, the 1-s reads of the peak rows
+ * (ngd_pl_keep) — and starts a new EPOCH where a wrap could have been missed (the modular difference is not the only one
+ * the line could have carried: a gap of more than ~13 s at a high rate) or the counter went back (a reset); a difference
+ * across two epochs is null. Privacy: totals only — the view and these rows carry nothing per Port-ID, Alloc-ID or ONU. */
+#define NGD_PL_VERSION 2u
+#define NGD_PL_FILE 8192u              /* the read buffer: the WHOLE view with room (about 3 KB in W1437) — never a prefix that
+                                          happens to hold the parsed keys; a last token cut short is not read */
+#define NGD_PL_TREE_HOLD_MS 5000u      /* pon.tree_ds_pm holds its last figure this long when no new one came (W1437 PL2) */
+#define NGD_PL_LINE_BPMS 311040u       /* downstream line bytes per ms: 2,488,320 kbit/s / 8 */
+#define NGD_PL_FRAME_MIN 5u            /* a GEM frame is at least its 5-byte header ... */
+#define NGD_PL_PAYLOAD_MAX 4095u       /* ... and carries at most 4095 payload bytes (the 12-bit PLI) */
+#define NGD_PL_FRAME_SLACK 8u          /* frames and bytes are two register reads: the bytes may run a few frames ahead */
+#define NGD_PL_SLACK_MS 250u           /* a read's time stamp is taken before the file is read */
+#define NGD_PL_RATE_MAX_KBPS 2612736u  /* the downstream line rate x 1.05: a rate above it is impossible -> null */
+#define NGD_PL_CAP_FEC_KBPS 2329728u   /* the downstream capacity tree_ds_pm is a share of, FEC on ... */
+#define NGD_PL_CAP_NOFEC_KBPS 2486400u /* ... and FEC off (the contract's figures) */
+#define NGD_PL_MC_SLACK 20u            /* multicast above the accepted total by at most 1/20 is the two units' difference: own 0 */
+enum {
+	NGD_PL_PLOAM = 0, NGD_PL_FEC, NGD_PL_US_SAMPLES, NGD_PL_US_EXT_SUM, NGD_PL_US_SKIPPED, NGD_PL_FRM_RESETS,
+	NGD_PL_RX_FRAMES, NGD_PL_RX_BYTES, NGD_PL_MC_BYTES, NGD_PL_MC_GEN, NGD_PL_SWEEP_MODE, NGD_PL_SWEEP_LATCHED,
+	NGD_PL_SWEEP_TRIPS, NGD_PL_SWEEP_LAST_TRIP, NGD_PL_SWEEPS, NGD_PL_FOREIGN_SUM, NGD_PL_CLOSED_BYTES, NGD_PL_CLOSED_NS,
+	NGD_PL_N
+};
+extern const char *const ngd_pl_keys[NGD_PL_N];   /* the view's key of each NGD_PL_* field */
+struct ngd_pl {
+	u64 t_ms;                   /* the read's uptime ms */
+	bool ok;                    /* the view was read and says pon_load_version=2 */
+	u32 have;                   /* bit NGD_PL_*: its line was present and in range */
+	u64 v[NGD_PL_N];
+	/* ngd_pl_extend: ds_rx_frames / ds_rx_bytes carried on in 64 bits within an epoch */
+	bool ext;
+	u32 epoch;
+	u64 frames, bytes;
+};
+/* Parse one read (s, n bytes) taken at t_ms. Whitespace-separated `key=value` tokens, decimal or 0x hex; an unknown key or a
+ * token without '=' is ignored; a last token with no whitespace after it is ignored (a read cut short) */
+void ngd_pl_parse(const char *s, u32 n, u64 t_ms, struct ngd_pl *p);
+struct ngd_pl_state {
+	/* the extender (every read) */
+	bool ext_have;
+	u32 epoch, raw_f, raw_b;
+	u64 ext_t, ext_f, ext_b;
+	/* the previous SAMPLE's read */
+	bool have_prev;
+	struct ngd_pl prev;
+	/* this sample's row values (NGD_LIVE_NULL = null) */
+	s32 us_mean_pm, own_ds_kbps, mc_ds_kbps, tree_ds_pm, tree_ds_max_pm, sweep_state;
+	/* tree_ds_pm, held (W1437 part PL2): the read the last figure was computed to, the figure, its time */
+	bool have_tree_a;
+	struct ngd_pl tree_a;
+	s32 tree_v;
+	u64 tree_t;
+	/* tree_ds_pm's values of the last NGD_TREE_WIN_MS */
+	u32 head, n;
+	u64 t[NGD_TREE_RING];
+	u16 pm[NGD_TREE_RING];
+};
+void ngd_pl_init(struct ngd_pl_state *S);
+/* carry ds_rx_frames / ds_rx_bytes of p on (p->ext, epoch, frames, bytes) */
+void ngd_pl_extend(struct ngd_pl_state *S, struct ngd_pl *p);
+/* the rows (a = the previous sample's read, b = this one) */
+s32 ngd_pl_us_mean_pm(const struct ngd_pl *a, const struct ngd_pl *b, s32 tree_class);  /* null while tree_class is pinned */
+s32 ngd_pl_own_ds_kbps(const struct ngd_pl *a, const struct ngd_pl *b);
+s32 ngd_pl_mc_ds_kbps(const struct ngd_pl *a, const struct ngd_pl *b);
+s32 ngd_pl_tree_ds_pm(const struct ngd_pl *a, const struct ngd_pl *b);
+s32 ngd_pl_sweep_state(const struct ngd_pl *b);              /* 0 off · 1 measuring · 2 switched off by a safety check */
+s32 ngd_pl_tree_ds_max_pm(const struct ngd_pl_state *S, u64 now_ms);
+/* a sample: extend p, compute every row against the previous sample's read, keep p as that read */
+void ngd_pl_sample(struct ngd_pl_state *S, struct ngd_pl *p, s32 tree_class);
+/* a read between two samples (the peak-only reads): extend only */
+void ngd_pl_keep(struct ngd_pl_state *S, struct ngd_pl *p);
 /* /proc/driver/onu/tcont_grant (DEVIATIONS B41, W653 §6.1): ten header lines, then `ids` record lines `alloc= slot= omcc= hits=
  * bytes= bytes_per_s= idx_mask= flags_or=`, a record with hits > 0 ending with ` sstart_min= sstart_max= sstop_min= sstop_max=`
  * since patch 999zzzzzzzzzzzzz4 (W1179, TASKS #626; an older driver prints none: accepted, the range absent). ngd_tcg_parse is
@@ -513,6 +663,33 @@ static inline bool ngd_live_row_gem_ok(const struct ngd_live_row *w, u32 gem_mas
  * value declared at reset_arg (a counter-reset mask is ALWAYS 0: the reset would steal counts from omcid's PM reports).
  * Otherwise the length. */
 int ngd_live_cli_cmd(const struct ngd_live_cli *c, char *buf, u32 cap);
+
+/* ---- W1437 (part YL): /proc/driver/onu/gpe_gem_port — 7.5.1's own view of the GEM ports (gpe_gem_port_dump: a header line,
+ * then "%11d  %12d  %4d  %2d  %7d  %3d" = Port-ID, GEM port index, OMCI, multicast, decryption on, direction 1 up / 2 down /
+ * 3 both; one line per GEM port the module has). ALL OR NOTHING: the header must open the text, every later line must hold
+ * exactly six decimals with the three flags 0/1 and a direction 1-3, the text must end in '\n' and must not fill the buffer
+ * (a cut read) — anything else is null. Counted: the DOWNSTREAM DATA ports (direction 2 or 3, OMCI 0, multicast 0) and, of
+ * them, those whose decryption bit is on. Only the two counts leave the parser: no Port-ID, index or line is kept. ---- */
+#define NGD_GP_FILE 16384u             /* 256 GEM ports at most (the GPIX space) x 50 bytes + the header: 12.9 KB */
+struct ngd_gp {
+	bool have;
+	u32 ds, ds_enc;
+};
+/* n = the bytes read, cap = the buffer's size (n >= cap - 1: possibly cut, null) */
+void ngd_gp_parse(const char *s, u32 n, u32 cap, struct ngd_gp *g);
+/* ---- W1437 (part YL): /proc/driver/onu/host_lane (DEVIATIONS B56 / B62 / B63; the keys: port_scoping/a4_specs/W1437_parts/
+ * SG.md §4). Only a line ending in '\n' is parsed. No host lane (`port=-1` or `poll=none`) is null for every row. absorbed = the
+ * sum of EVERY loss_gone_* line (loss_gone_reread and one loss_gone_<N>ms per confirming look), null without loss_gone_reread;
+ * down = loss_down_1s + _10s + _longer, null unless all three are printed (a driver before B62 prints none); both mod 2^31 ---- */
+struct ngd_hl {
+	bool lane;                  /* `port=` >= 0 and `poll=` other than none */
+	bool have_err, have_gone;
+	u32 rx_err, gone;
+	u32 down_have;              /* bit d: loss_down_{1s,10s,longer}[d] was present */
+	u32 down[3];
+};
+void ngd_hl_parse(const char *s, u32 n, struct ngd_hl *h);
+bool ngd_hl_value(const struct ngd_hl *h, int op, s64 *v);
 
 /* ---- inventory (live_inv.json) ---- */
 struct ngd_live_inv {

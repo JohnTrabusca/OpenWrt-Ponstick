@@ -142,9 +142,9 @@ MUTANTS = [
      "if (!want || !want[0]) row(c, name, UE_A_KEEP, NULL, reason);", "unit", "", "ue:lct.gateway_usable_removed"),
     ("gateway_kept", U, 'set_or_keep(c, "gatewayip", NULL, ogv != CO_GW_OK && ogv != CO_GW_NOT_IPV4 ? "gateway_unusable" : "from_config");',
      'row(c, "gatewayip", UE_A_KEEP, NULL, "from_config");', "unit", "", "ue:same.gateway_removed"),
-    ("console_inverted", U, 'bool now_on = str_eq(now, "0");', 'bool now_on = !str_eq(now, "0");', "unit", "",
+    ("console_inverted", U, 'bool now_on = omng_board_console_on(c->board, now);', 'bool now_on = !omng_board_console_on(c->board, now);', "unit", "",
      "ue:same.asc0_on"),
-    ("nokia_ignored", U, 'row(c, "asc0", UE_A_SET, c->asc0_off, why);', 'row(c, "asc0", UE_A_SET, "1", why);', "unit", "",
+    ("nokia_ignored", U, 'row(c, "asc0", UE_A_SET, c->board->asc0_off, why);', 'row(c, "asc0", UE_A_SET, "1", why);', "unit", "",
      "ue:console.nokia_off"),   # W1178: the board fact's console-off value (was c->nokia ? "3" : "1")
     ("uboot_not_validated", U, "if (x->level != CU_ERROR || has_finding(&before, x)) continue;", "continue;", "unit", "",
      "ue:uboot.refused_rows"),
@@ -170,6 +170,13 @@ MUTANTS = [
      "sbx:other.calibration_file"),
     ("macs_not_edited", C, "if (edit_macs(j) || edit_identity(j)) {", "if ((0 && edit_macs(j)) || edit_identity(j)) {", "sbx", "other",
      "sbx:other.macs_kept"),
+    # N3 (the r682 tester note's second reader, D3): a `config device` matched only with an anonymous one here (r682's rule), and the
+    # MAC in force not taken from this module's resolver — each loses this module's MACs once the migration named its sections
+    ("d3_device_anonymous_only", C, "\t\tif (!str_eq(x->type, s->type)) continue;\n\t\tfor (const ucf_opt *o = x->opts; o; o = o->next)",
+     "\t\tif (!x->anonymous || !str_eq(x->type, s->type)) continue;\n\t\tfor (const ucf_opt *o = x->opts; o; o = o->next)", "sbx",
+     "other_named", "sbx:named.named_target.this_modules_macs"),
+    ("d3_in_force_not_resolved", C, "\t\t\t\tmine = mine_home[k];\n", "", "sbx", "other_named",
+     "sbx:named.copies_only.this_modules_macs"),
     ("identity_not_restored", C, "\tif (!j->a_gpon.have || !j->snap) return 0;\n\tstatic struct ucf_op ops[16];",
      "\treturn 0;\n\tstatic struct ucf_op ops[16];", "sbx", "other", "sbx:other.identity_restored"),
     ("identity_report_false", C, "\treturn (!j->unit.same || j->snap) && j->a_gpon.have && !(j->plan && j->plan->id_refused);\n",

@@ -12,7 +12,7 @@
  *   C  the sgmii decode table (lan.sh decode_sgmii_mode), the plan (W884 §4.2's order, pinned), the stage runner (a step whose
  *      need is not met is skipped, every other step runs, and the need is asked once), the bounded wait on a fake clock (ends
  *      at the bound) and on the real clock with a missing node (ends within the bound + one step); the whole boot with a
- *      missing /dev/optic0: the chain stage ends and still runs N and E1, and the lan stage then runs P L C H
+ *      missing /dev/optic0: the chain stage ends and still runs N, and the lan stage then runs P L C H
  * rc 0 all pass · 1 a failure (each printed) · 2 BROKEN (no vectors). */
 #include "cb_pure.h"
 #include "../../../common/omng_cmdline.h"
@@ -64,7 +64,7 @@ static void join_vs_model(const char *what, const char *const *w)
 static void test_join(void)
 {
 	static const char *const V[][24] = {
-		{ "ploam_init" }, { "gtcsns", "<UNIT-GPON-SERIAL>" },
+		{ "ploam_init" }, { "gtcsns", "HWTC5EED1A2B" },
 		{ "gtccs", "3600000", "5", "9", "10", "255", "3", "255", "3", "0", "11000", "100", "0", "0x30", "0x30", "0x30",
 		  "0x30", "0x30", "0x30", "0x30", "0x30", "0x30", "0x30" },
 		{ "gtci", "0", "0", "0", "0", "0", "0", "0", "0" }, { "psmcs", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" },
@@ -268,17 +268,32 @@ static void test_sgmii(void)
 		snprintf(want, sizeof want, "%s|%s|%s", T[i].mux, T[i].mode, T[i].aneg);
 		check_s("sgmii decode", got, want);
 	}
+	/* D-34 (W1441 LP): LAN port 0's lanpcs — sgmii_mode auto (0; falcon_sgmii_mode gives 0 for an unknown text too) = THE host lane
+	 * (omcid's 0x00 lane: duplex 1, flow 4, speed 2500 — written out here, the second statement of omng_host_lane.h's values;
+	 * omcid_test t_uni_boot_lane proves the record equal to omcid's CFG_SET), an explicit mode lan.sh's decode */
+	static const struct { int m; const char *clk, *want; } H[] = {
+		{ 0, "0 0", "lanpcs 0 0 -1 4 15 1 4 5 0 0 1518 1 3 0 0 " },
+		{ 0, "1 1", "lanpcs 0 0 -1 4 15 1 4 5 1 1 1518 1 3 0 0 " },
+		{ 3, "0 0", "lanpcs 0 0 -1 4 14 1 0 4 0 0 1518 1 3 0 0 " },
+		{ 5, "0 0", "lanpcs 0 0 -1 4 15 1 0 5 0 0 1518 1 3 0 0 " },
+	};
+	for (u32 i = 0; i < sizeof H / sizeof H[0]; i++) {
+		static struct cb_cmd c;
+		cb_cmd_init(&c, GPON_ONU_CLI_DROP);
+		cb_lanpcs_host(&c, H[i].m, H[i].clk);
+		check_s("lanpcs host lane", c.s, H[i].want);
+	}
 }
 
 static const char PLAN_PIN[] =
 	"early A agent agent journal\n"                  /* TASKS #669: the agent journal FIRST (before anything reads a setting) */
 	"early U unaligned unaligned_action.sh\n"
 	"early E0 eeprom_early sfp_eeprom_early\n"
+	"early M model stick_id --write-model\n"
 	"chain R recover_goi recover_goi.sh\n"
 	"chain I init config_onu (start)\n"
 	"chain O optic optic.sh\n"
 	"chain N onu onu.sh\n"
-	"chain E1 eeprom_boot sfp_eeprom.sh (boot)\n"
 	"lan P pins pin_cfg.sh\n"
 	"lan L lan lan.sh\n"
 	"lan C lct lct.sh\n"
@@ -349,8 +364,8 @@ static void test_plan_runner_wait(void)
 	struct rec r = { "", 0, CB_NEED_ONU, NULL };
 	int res[CB_NPLAN_MAX];
 	u32 bad = cb_stage_run(CB_CHAIN, &ops, &r, res);
-	/* W898 F4: no /dev/optic0 -> O skipped, N skipped after it (dependent), E1 still runs; each device asked once */
-	check_s("chain with no /dev/optic0", r.order, "R I -O ~N E1 ");
+	/* W898 F4: no /dev/optic0 -> O skipped, N skipped after it (dependent); each device asked once */
+	check_s("chain with no /dev/optic0", r.order, "R I -O ~N ");
 	check(bad == 2 && r.asked == 2, "chain with no /dev/optic0: two steps not ok, each device asked once", r.order, "");
 	memset(&r, 0, sizeof r);
 	r.have = CB_NEED_ONU;
@@ -360,33 +375,33 @@ static void test_plan_runner_wait(void)
 	r.have = ALL;
 	bad = cb_stage_run(CB_CHAIN, &ops, &r, res);
 	check(bad == 0, "chain with both devices: every step ok", r.order, "");
-	check_s("chain with both devices", r.order, "R I O N E1 ");
+	check_s("chain with both devices", r.order, "R I O N ");
 	/* W898 F6: no /dev/onu0 -> waited for (asked), the steps run anyway */
 	memset(&r, 0, sizeof r);
 	r.have = CB_NEED_OPTIC;
 	(void)cb_stage_run(CB_CHAIN, &ops, &r, NULL);
-	check_s("chain with no /dev/onu0 (a wait, not a need)", r.order, "R I O N E1 ");
+	check_s("chain with no /dev/onu0 (a wait, not a need)", r.order, "R I O N ");
 	/* W898 F3: a crashed step does not stop the stage; a crashed O does not skip N (onu.sh ran after a crashed optic) */
 	memset(&r, 0, sizeof r);
 	r.have = ALL;
 	r.outcome = "I=crashed O=crashed";
 	bad = cb_stage_run(CB_CHAIN, &ops, &r, res);
-	check_s("chain with I and O crashing", r.order, "R I O N E1 ");
+	check_s("chain with I and O crashing", r.order, "R I O N ");
 	check(bad == 2, "chain with I and O crashing: two steps not ok", r.order, "");
 	/* W898 F4: an O stopped at its bound skips N, as a skipped O does */
 	memset(&r, 0, sizeof r);
 	r.have = ALL;
 	r.outcome = "O=timeout";
 	(void)cb_stage_run(CB_CHAIN, &ops, &r, res);
-	check_s("chain with O stopped at its bound", r.order, "R I O ~N E1 ");
+	check_s("chain with O stopped at its bound", r.order, "R I O ~N ");
 	memset(&r, 0, sizeof r);
 	r.have = ALL;
 	r.outcome = "O=failed";
 	(void)cb_stage_run(CB_CHAIN, &ops, &r, res);
-	check_s("chain with O failed (a verb): N runs", r.order, "R I O N E1 ");
+	check_s("chain with O failed (a verb): N runs", r.order, "R I O N ");
 	memset(&r, 0, sizeof r);
 	(void)cb_stage_run(CB_EARLY, &ops, &r, NULL);
-	check_s("early", r.order, "A U E0 ");
+	check_s("early", r.order, "A U E0 M ");
 	/* the stage's backstop = its steps' bounds + 60 s */
 	u32 b = 60;
 	for (u32 i = 0; i < CB_NPLAN; i++)

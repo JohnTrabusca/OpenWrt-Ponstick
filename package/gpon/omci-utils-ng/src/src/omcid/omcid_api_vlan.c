@@ -15,7 +15,8 @@
  */
 #include "omcid_vlan.h"
 #include "omcid_overlay.h"   /* TASKS #672: omcid_ev_lan_held's declaration */
-#include "omcid_equip.h"   /* the OMCC / OLT-vendor stores */
+#include "omcid_equip.h"   /* the OMCC store */
+#include "omcid_olt.h"     /* W1344: the OLT-G row (stock2's ctx+2 vendor) */
 #include "omcid_mcast.h"   /* map 22 (multicast GEM IWTP -> CTP) + omci_api_ext_vlan_idx_release's prototype */
 #include "omcid_qos.h"     /* map 19 (QOS_MAP_GEMCTP) */
 #include "omcid_uni.h"     /* maps 30 / 31 (VEIP / xDSL -> LAN), the UNI group's */
@@ -63,8 +64,14 @@ enum { VM_EV_US, VM_EV_DS, VM_EV_LAN, VM_TFILTER, VM_NUM };
 static struct vmap vmaps[VM_NUM];
 /* OMCID-FIX(extvlan dscp ref): the DSCP profile each ext-VLAN entry holds, + 1 (0 = none) — see ev_dscp_take */
 static u8 ev_dscp_held[OMCID_EXT_VLAN_ENTRIES];
-/* stock 0x408bf8 on the ONE OLT-vendor store (the equipment group's ctx+2 cache, omcid_me_equip.c) */
-bool omci_olt_vendor_is(const char *four) { return memcmp(omcid_olt_vendor_id(), four, 4) == 0; }
+/* stock 0x408bf8 on stock2's ctx+2 OLT vendor cache = the OLT's identity as the engine knows it (W1344, W1334 part M23:
+ * omcid_olt_named, the one owner — the row where the class in force takes the OLT's write, else the note of its request) */
+bool omci_olt_vendor_is(struct omci_ctx *ctx, const char *four)
+{
+	struct omcid_olt_id id;
+	omcid_olt_named(ctx ? ctx->mib : NULL, &id, NULL);   /* persona-mutant:olt_g_vendor_row */
+	return memcmp(id.vendor, four, 4) == 0;
+}
 
 void omci_vlan_api_reset(struct omci_ctx *ctx)
 {
@@ -215,6 +222,13 @@ int omci_api_ext_vlan_idx_release(struct omci_ctx *ctx, u32 key, u8 ds, u32 *idx
 	return vmap_remove(m, key);
 }
 
+/* ... and its read-only look-up (TASKS #842, ours: the multicast group's read-back judge, omci_api_mcast_ext_vlan_check): the
+ * entry mapped for (key, direction) into *idx, nothing created or changed; a miss -> OMCI_API_NOT_FOUND */
+int omci_api_ext_vlan_idx_lookup(u32 key, u8 ds, u32 *idx)
+{
+	return vmap_get(ds ? VM_EV_DS : VM_EV_US, key, idx);
+}
+
 /* ======================================================================================= the DSCP profiles ==
  * The same three stock functions group 2 keeps file-static in omcid_api_bridge.c, on the same shared state (ctx->api.dscp /
  * pcp): CONFIRMED (stock2 dscp_profile_create @0x4330a0, _delete @0x4331a0, omci_api_dscp_profile_add @0x446af4). */
@@ -312,6 +326,22 @@ int omci_api_ext_vlan_delete(struct omci_ctx *ctx, u32 idx)
 	b.evt[1] = ptr << 16;
 	b.max_vlans = OMCID_EXT_VLAN_RULES;
 	return ev_set(ctx, &b);
+}
+
+/* OMCID-FIX(tpid unset) (W1439 part TP, TASKS #820): the tag type a TPID nobody set goes to the packet engine as. G.988 9.3.13
+ * attributes 3 / 4 (input / output TPID) are not set by create: a new ME 171 holds 0, and an OLT that never Sets them leaves 0
+ * (the household line under another ONT identity, 2026-12-01: rules written, 3 / 4 never Set, no DHCP lease). The engine uses
+ * output_tpid as the TAG TYPE a treatment writes whose TPID code takes it (codes 2 / 3 / 6 / 7; the lab's downstream row of the
+ * OLT's VID 12 -> VID 12 carries code 6, treatment word 0x000c00c9). DATA, the bench spare (W966 lab, runs tp_base_hw / tp_tpid0_hw, the household OLT's
+ * provisioning with that one Set left out): with the table's TPIDs 0x8100 / 0x8100 a downstream VID-12 frame reached the
+ * router's port tagged 0x8100; with 0 / 0 the same frame arrived with TPID 0x0000. stock2 hands the stored 0 on
+ * (ext_vlan_modify @0x43a058; the parser's fourth TPID @0x438cb6-0x438cf2), so the vendor's firmware has the same defect on
+ * such an OLT. Ours: a TPID of 0 reaches the hardware as 0x8100 — the ext-VLAN table's input / output TPID in both directions
+ * and the parser's fourth slot (omci_api_ext_vlan_cfg_data_update: every ME 171, the overlay's copies included), and the
+ * entries the ME 78 merge opens (omci_api_ext_vlan_rules_open). The MIB keeps what was stored: the OLT reads back its own 0. */
+static u16 ev_tpid(u16 tpid)
+{
+	return tpid ? tpid : 0x8100u;
 }
 
 /* CONFIRMED (stock2 ext_vlan_modify @0x43a058; 4.5.0 l.123-152): GET, input/output TPID, the DSCP pointer unless 255, SET */
@@ -954,6 +984,9 @@ int omci_api_ext_vlan_rules_open(struct omci_ctx *ctx, u32 key, u8 ds, u32 k, u3
 		return rc;
 	if (b.num_valid_rules + k > OMCID_EXT_VLAN_RULES)
 		return OMCI_API_ERROR;
+	/* OMCID-FIX(tpid unset): the set of a direction the ME 78's mode leaves 0 is opened fresh here (TPIDs 0: stock2's
+	 * builders give 0x8100 / 0x8100 only to the sets a mode programs, ev78_get) — the owner's rows run with 0x8100 there */
+	b.evt[0] = (u32)ev_tpid((u16)(b.evt[0] >> 16)) << 16 | ev_tpid((u16)b.evt[0]);
 	for (u32 i = b.num_valid_rules; i-- > 0;) {
 		memcpy(b.rule[i + k], b.rule[i], sizeof b.rule[0]);
 		memcpy(b.treat[i + k], b.treat[i], sizeof b.treat[0]);
@@ -1077,6 +1110,8 @@ int omci_api_ext_vlan_cfg_data_update(struct omci_ctx *ctx, u8 assoc, u16 me_id,
 	u32 pc[5];
 	int rc;
 
+	in_tpid = ev_tpid(in_tpid);     /* OMCID-FIX(tpid unset): an unset TPID (0) leaves the MIB for the hardware as 0x8100 */
+	out_tpid = ev_tpid(out_tpid);
 	for (u32 d = 0; d < ndir; d++) {
 		u8 profile;
 		rc = omci_api_ext_vlan_idx_get(ctx, key, (u8)d, &idx[d]);
@@ -1356,7 +1391,13 @@ int omci_api_vlan_tagging_filter_data_update(struct omci_ctx *ctx, u16 me_id, co
 
 /* stock2 omci_api_vlan_tagging_filter_data_destroy @0x442c04 — CONFIRMED vs 4.5.0 (l.142-226) in shape: the bridge-port
  * row's ingress/egress filter enables cleared (a map miss skips it; read error -3, write error -4), then the mapped filter
- * DELETEd and unmapped; no filter -> 0; an unmap error -> -7. */
+ * DELETEd and unmapped; no filter -> 0; an unmap error -> -7.
+ * OMCID-FIX(bridge port row keeps other programming) — who owns a field clears it: every field of the row the update above
+ * writes (both filter indexes, both enables, the untagged-drop pair) goes back to a port's without ME 84 (a fresh row's: 0).
+ * stock2 clears the two enables only, and its next ME 47 update wrote a fresh row, which cleared the untagged-drop pair; ours
+ * keeps every field another ME owns across that update (omcid_api_bridge.c bp_update_owned), so the pair the OLT's ME 84 set
+ * stayed after the OLT deleted the filter: the port dropped untagged frames both ways for good (the r684 review's LATER-2;
+ * t_place_bp_filter84_gone). */
 int omci_api_vlan_tagging_filter_data_destroy(struct omci_ctx *ctx, u16 me_id)
 {
 	struct gpe_table_entry e;
@@ -1367,6 +1408,10 @@ int omci_api_vlan_tagging_filter_data_destroy(struct omci_ctx *ctx, u16 me_id)
 			return -3;
 		gte_set(&e, BP_TAGGING_INGRESS_EN, 0);
 		gte_set(&e, BP_TAGGING_EGRESS_EN, 0);
+		gte_set(&e, BP_TAGGING_FILTER_INGRESS, 0);
+		gte_set(&e, BP_TAGGING_FILTER_EGRESS, 0);
+		gte_set(&e, BP_INGRESS_UNTAGGED_DROP, 0);
+		gte_set(&e, BP_EGRESS_UNTAGGED_DROP, 0);
 		if (omci_api_table_write(ctx, OMCID_GPE_SZ_BRIDGE_PORT, &e) != 0)
 			return -4;
 	}

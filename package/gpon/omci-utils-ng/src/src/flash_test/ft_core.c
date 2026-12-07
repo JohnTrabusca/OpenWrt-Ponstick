@@ -78,12 +78,18 @@ void ft_decide(const struct ft_facts *f, s32 want, struct ft_target *t)
 	memset(t, 0, sizeof *t);
 	t->want = want;
 	t->slot = t->booted = t->mtd = -1;
-	if (!f->mtd_read) t->refuse |= FT_R_NO_MTD;
-	if (!f->mounts_read || !f->root_flash) t->refuse |= FT_R_RAM_BOOT;
+	if (!f->mtd_read) t->refuse |= OMNG_FR_NO_MTD;
+	if (!f->mounts_read || !f->root_flash) t->refuse |= OMNG_FR_RAM_BOOT;
+
+	/* a module with ONE firmware partition (omng_fr_one_slot): no slot to test, said alone */
+	if (f->mtd_read && omng_fr_one_slot(f->m, f->nm)) {
+		t->refuse |= OMNG_FR_ONE_SLOT;
+		return;
+	}
 
 	/* the booted slot, three ways */
 	s32 b_cmd = f->cmdline_read && f->mtdparts[0] ? ft_mtdparts_booted(f->mtdparts) : -1;
-	if (b_cmd < 0) t->refuse |= FT_R_NO_CMDLINE;
+	if (b_cmd < 0) t->refuse |= OMNG_FR_NO_CMDLINE;
 	const u32 bnd = f->cmdline_read && f->mtdparts[0] ? ft_boundary(f->mtdparts) : FT_SLOT1_OFF;
 	const struct mtd_row *lin = mtd_named(f, "linux");
 	s32 b_lin = lin ? slot_at(lin->offset, bnd) : -1;
@@ -92,85 +98,53 @@ void ft_decide(const struct ft_facts *f, s32 want, struct ft_target *t)
 	if (b_cmd == 0 && bnd == FT_FLASH_END && lin && lin->offset == FT_SLOT0_OFF && lin->size == FT_FLASH_END - FT_SLOT0_OFF &&
 	    mtd_row_find(f->m, f->nm, "image0") == -1 && mtd_row_find(f->m, f->nm, "image1") == -1) {
 		t->booted = 0;
-		t->refuse |= FT_R_SINGLE | (f->env_read ? 0 : FT_R_ENV);
+		t->refuse |= OMNG_FR_SINGLE | (f->env_read ? 0 : OMNG_FR_ENV);
 		return;
 	}
-	if (b_cmd < 0 || b_lin < 0 || b_name < 0 || b_cmd != b_lin || b_lin != b_name) t->refuse |= FT_R_BOOTED_UNKNOWN;
+	if (b_cmd < 0 || b_lin < 0 || b_name < 0 || b_cmd != b_lin || b_lin != b_name) t->refuse |= OMNG_FR_RUNNING_UNKNOWN;
 	else t->booted = b_lin;
 
 	/* the slot asked for */
 	s32 s = want == FT_WANT_FREE ? (t->booted >= 0 ? 1 - t->booted : -1) : want;
 	t->slot = s;
 	if (s != 0 && s != 1) {
-		t->refuse |= FT_R_NO_SLOT;
+		t->refuse |= OMNG_FR_NO_SLOT;
 	} else {
 		char nm[8] = "image0";
 		nm[5] = (char)('0' + s);
 		const struct mtd_row *m = mtd_named(f, nm);
-		if (s == t->booted) t->refuse |= FT_R_BOOTED;
+		if (s == t->booted) t->refuse |= OMNG_FR_BOOTED;
 		if (!m) {
-			t->refuse |= FT_R_NO_SLOT;
+			t->refuse |= OMNG_FR_NO_SLOT;
 		} else {
 			t->mtd = (s32)m->idx;
 			t->size = m->size;
 			if (m->offset < 0) {
-				t->refuse |= FT_R_WINDOW;
+				t->refuse |= OMNG_FR_WINDOW;
 			} else {
 				u64 lo = (u64)m->offset, hi = lo + m->size;
 				t->off = lo;
-				if (lo < FT_MTD0_END) t->refuse |= FT_R_MTD0;
-				if (lo < FT_MTD1_END && hi > FT_MTD0_END) t->refuse |= FT_R_MTD1;
+				if (lo < FT_MTD0_END) t->refuse |= OMNG_FR_MTD0;
+				if (lo < FT_MTD1_END && hi > FT_MTD0_END) t->refuse |= OMNG_FR_MTD1;
 				/* W950: the slot as U-Boot's table on the command line places it (the boundary may have moved) */
 				bool win = bnd > FT_SLOT0_OFF && bnd < FT_FLASH_END &&
 					   ((s == 0 && lo == FT_SLOT0_OFF && m->size == bnd - FT_SLOT0_OFF) ||
 					    (s == 1 && lo == bnd && m->size == FT_FLASH_END - bnd));
-				if (!win || m->erasesize != FT_BLOCK) t->refuse |= FT_R_WINDOW;
+				if (!win || m->erasesize != FT_BLOCK) t->refuse |= OMNG_FR_WINDOW;
 			}
 			t->blocks = m->size / FT_BLOCK;
 			if (t->blocks > FT_MAX_BLOCKS) {
-				t->refuse |= FT_R_WINDOW;
+				t->refuse |= OMNG_FR_WINDOW;
 				t->blocks = 0;
 			}
 		}
 	}
 
 	/* the env */
-	if (!f->env_read) t->refuse |= FT_R_ENV;
-	if (f->committed != 0 && f->committed != 1) t->refuse |= FT_R_COMMITTED;
-	else if (f->committed == s) t->refuse |= FT_R_COMMITTED;
-	if (t->booted < 0 || f->valid[t->booted] != 1) t->refuse |= FT_R_BOOT_INVALID;
-	if ((s == 0 || s == 1) && f->flash_bad_present && ft_bad_names(f->flash_bad, s)) t->refuse |= FT_R_RETIRED;
-}
-
-static const struct {
-	u32 bit;
-	const char *name, *text;
-} REFUSALS[] = {
-	{FT_R_NO_MTD, "no_mtd", "the partition table (/proc/mtd) cannot be read"},
-	{FT_R_RAM_BOOT, "ram_boot", "the module was not started from flash (a RAM boot): the running slot is not known"},
-	{FT_R_NO_CMDLINE, "no_uboot_mtdparts", "the boot loader did not name the running slot on the kernel command line"},
-	{FT_R_BOOTED_UNKNOWN, "booted_unknown", "the running slot cannot be determined without doubt"},
-	{FT_R_NO_SLOT, "no_slot", "no free flash slot with that name"},
-	{FT_R_BOOTED, "booted", "that is the slot the module is running from"},
-	{FT_R_ENV, "env", "the boot loader settings cannot be read safely"},
-	{FT_R_COMMITTED, "committed", "the boot loader is set to start that slot"},
-	{FT_R_BOOT_INVALID, "running_invalid",
-	 "the running slot is not marked valid: with the other slot invalid too the module would not start"},
-	{FT_R_RETIRED, "retired", "that slot was retired after a flash failure and is never written again"},
-	{FT_R_MTD0, "mtd0", "the range touches the boot loader"},
-	{FT_R_MTD1, "mtd1", "the range touches the boot loader settings"},
-	{FT_R_WINDOW, "window", "the slot is not where this module keeps it"},
-	{FT_R_BUSY, "busy", "another flash test is running"},
-	{FT_R_DEVICE, "device", "the flash device is not the one examined"},
-	{FT_R_LOCKED, "write_protected", "the slot is write-protected"},
-	{FT_R_SINGLE, "single_slot", "the single-slot layout has no other slot to test"},
-};
-
-const char *ft_refusal_name(u32 bit)
-{
-	for (u32 i = 0; i < ARRAY_LEN(REFUSALS); i++)
-		if (REFUSALS[i].bit == bit) return REFUSALS[i].name;
-	return "?";
+	if (!f->env_read) t->refuse |= OMNG_FR_ENV;
+	t->refuse |= omng_fr_start(f->env_read, f->committed, s, false);
+	t->refuse |= omng_fr_running_valid(f->env_read, t->booted, t->booted >= 0 ? f->valid[t->booted] : -1);
+	if ((s == 0 || s == 1) && f->flash_bad_present && ft_bad_names(f->flash_bad, s)) t->refuse |= OMNG_FR_RETIRED;
 }
 
 /* ---------------------------------------------------------------------------------------------- flash_bad */
@@ -273,6 +247,7 @@ void ft_part_caps(const char *part, bool ecc, bool latch, struct ft_part_caps *c
 	c->latch = latch;
 	if (!part || !part[0] || str_eq(part, "unknown")) return;
 	strlcpy(c->name, part, sizeof c->name);
+	/* known = its datasheet's limits are here; a part without them is named, never tested (OMNG_FR_PART_LIMITS, flash_test.c) */
 	c->known = true;
 	if (str_startswith(part, "s25fl128s")) {
 		/* S25FL128S datasheet (via W834 §1.1): 64 KiB sector erase tSE max 650 ms; page program tPP max 750 us x 256 pages =
@@ -283,6 +258,13 @@ void ft_part_caps(const char *part, bool ecc, bool latch, struct ft_part_caps *c
 		/* W25Q128 datasheet: 64 KiB block erase max 2 s; page program max 3 ms x 256 pages = 768 ms (+ transfer) */
 		c->erase_max_ms = 2100;
 		c->prog_max_ms = 900;
+	} else if (str_startswith(part, "gd25q64")) {
+		/* GD25Q64C datasheet (§8.6 AC characteristics, its "Times" rows): 64 KiB block erase max 1.2 s, 2.0 s above 50k cycles
+		 * (the part is rated for 100k); page program max 2.4 ms x 256 pages = 614 ms — plus the transfer (as above) */
+		c->erase_max_ms = 2100;
+		c->prog_max_ms = 750;
+	} else {
+		c->known = false;
 	}
 }
 
@@ -295,6 +277,9 @@ u32 ft_estimate_s(const struct ft_part_caps *c, u32 blocks, u32 npat)
 	if (c->known && str_startswith(c->name, "w25q128")) {
 		pass_ms = 150 + 180 + 20;
 		last_ms = 150 + 10;
+	} else if (c->known && str_startswith(c->name, "gd25q64")) {
+		pass_ms = 200 + 160 + 20;                   /* GD25Q64C typical: block erase 0.20 s, page program 0.6 ms x 256 */
+		last_ms = 200 + 10;
 	} else {
 		pass_ms = 92 + 110 + 20 + (c->ecc ? 17 : 0);
 		last_ms = 92 + 10;
@@ -672,18 +657,10 @@ void ft_render(strbuf *sb, const struct ft_doc_in *d)
 	key_u(sb, "size", t->size);
 	key_u(sb, "blocks", t->blocks);
 	key(sb, "refused");
-	sb_putc(sb, '[');
-	bool first = true;
-	for (u32 i = 0; i < ARRAY_LEN(REFUSALS); i++) {
-		if (!(t->refuse & REFUSALS[i].bit)) continue;
-		if (!first) sb_putc(sb, ',');
-		omng_json_str(sb, REFUSALS[i].name);
-		first = false;
-	}
-	sb_putc(sb, ']');
+	omng_fr_json(sb, t->refuse, false);
 	key(sb, "part");
 	sb_puts(sb, "{\"name\":");
-	if (r->caps.known) omng_json_str(sb, r->caps.name);
+	if (r->caps.name[0]) omng_json_str(sb, r->caps.name);
 	else sb_puts(sb, "null");
 	key_b(sb, "ecc", r->caps.ecc);
 	key_b(sb, "error_latch", r->caps.latch);
@@ -693,7 +670,7 @@ void ft_render(strbuf *sb, const struct ft_doc_in *d)
 	/* what this part cannot show (the W25Q128: no ECC, no latch) */
 	key(sb, "cannot_detect");
 	sb_putc(sb, '[');
-	first = true;
+	bool first = true;
 	if (!r->caps.ecc) {
 		omng_json_str(sb, "weak_cells");                     /* a cell that reads right today but would not hold */
 		sb_putc(sb, ',');
@@ -806,14 +783,14 @@ void ft_render_text(strbuf *sb, const struct ft_doc_in *d)
 		sb_printf(sb, "  slot            : image%d (mtd%d, 0x%06llx, %llu KiB, %u blocks)\n", (int)t->slot, (int)t->mtd,
 			     (unsigned long long)t->off, (unsigned long long)(t->size >> 10), t->blocks);
 	if (t->booted >= 0) sb_printf(sb, "  running from    : image%d\n", (int)t->booted);
-	sb_printf(sb, "  flash chip      : %s; internal ECC %s; error latch %s\n", r->caps.known ? r->caps.name : "unknown",
+	sb_printf(sb, "  flash chip      : %s; internal ECC %s; error latch %s\n", r->caps.name[0] ? r->caps.name : "unknown",
 		     r->caps.ecc ? "yes" : "no", r->caps.latch ? "yes" : "no");
 	if (!r->caps.ecc || !r->caps.latch)
 		sb_puts(sb, "  note            : this chip cannot report weak or corrected bits"
 			    "; the test can only compare what was written with what reads back\n");
 	if (t->refuse) {
-		for (u32 i = 0; i < ARRAY_LEN(REFUSALS); i++)
-			if (t->refuse & REFUSALS[i].bit) sb_printf(sb, "  refused         : %s\n", REFUSALS[i].text);
+		for (u32 i = 0; i < OMNG_FR_N; i++)
+			if (t->refuse & omng_fr_at(i)->bit) sb_printf(sb, "  refused         : %s\n", omng_fr_at(i)->text);
 		return;
 	}
 	sb_puts(sb, "  patterns        :");

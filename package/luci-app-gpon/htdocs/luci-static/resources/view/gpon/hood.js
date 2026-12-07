@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require dom';
 'require ui';
 'require rpc';
 'require tools.gpon as gpon';
@@ -132,7 +131,7 @@ function injectStyle() {
 		'.pph { min-width:0 }',
 		'.pph-hero { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:.6em 1.2em; margin:0 0 .9em }',
 		'.pph-hero h2 { margin:0 0 .25em } .pph-hero p { margin:0; line-height:1.5; max-width:46em }',
-		'.pph-stick { border-radius:calc(var(--fs-radius-base, 12px) * 18 / 12); padding:.9em 1em .7em; margin:0 0 1em; min-width:0; box-sizing:border-box; ' +
+		'.pph-stick { border-radius:18px; padding:.9em 1em .7em; margin:0 0 1em; min-width:0; box-sizing:border-box; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.28)); background:var(--background-color-high, transparent) }',
 		'.pph-stick .pph-hint { font-size:12px; color:var(--pp-muted-fg, #5f6b7a); margin:.4em 0 0; text-align:center }',
 		'.pph .ppw-tiles { margin-bottom:1em }',
@@ -141,15 +140,15 @@ function injectStyle() {
 		'@media (max-width: 980px) { .pph-opt-prx { grid-template-columns:minmax(0, 1fr) } .pph-opt-prx .ppw-gauges { justify-content:center } }',
 		/* the MT picture */
 		'.pph-mt { display:grid; grid-template-columns:1fr 1fr; gap:.6em; font-size:12.5px }',
-		'.pph-vpe { border-radius:var(--fs-radius-base, 12px); padding:.6em .7em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); min-width:0 }',
+		'.pph-vpe { border-radius:12px; padding:.6em .7em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); min-width:0 }',
 		'.pph-vpe b { display:block; font-size:13.5px } .pph-vpe span { display:block; color:var(--pp-muted-fg, #5f6b7a); line-height:1.4; overflow-wrap:anywhere }',
 		'.pph-vpe.on { border-color:var(--primary-color-high, #1976d2); background:color-mix(in srgb, var(--primary-color-high, #1976d2) 7%, transparent) }',
 		'.pph-vpe.fw { border-color:var(--success-color-high, #2e7d32); background:color-mix(in srgb, var(--success-color-high, #2e7d32) 7%, transparent) }',
 		'.pph-tcs { display:flex; gap:.35em; margin-top:.45em; flex-wrap:wrap }',
-		'.pph-tc { font-size:11px; font-weight:600; padding:.1em .45em; border-radius:calc(var(--fs-radius-base, 12px) * 6 / 12); border:1px solid currentColor; color:var(--pp-muted-fg, #5f6b7a) }',
+		'.pph-tc { font-size:11px; font-weight:600; padding:.1em .45em; border-radius:6px; border:1px solid currentColor; color:var(--pp-muted-fg, #5f6b7a) }',
 		'.pph-tc.idle { color:var(--pp-muted-fg, #5f6b7a); border-style:dashed }',
 		'.pph-ways { display:grid; grid-template-columns:repeat(4, 1fr); gap:3px; margin:.3em 0 .4em }',
-		'.pph-way { height:30px; border-radius:calc(var(--fs-radius-base, 12px) * 6 / 12); display:flex; align-items:center; justify-content:center; font-size:11.5px; font-weight:600; ' +
+		'.pph-way { height:30px; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:11.5px; font-weight:600; ' +
 			'color:var(--on-primary-color, #fff); background:var(--primary-color-high, #1976d2) }',
 		/* #531: every way holds both programs' code — the left half in Linux's colour, the right in the EEPROM firmware's */
 		'.pph-way.sh { padding:0; overflow:hidden; background:none }',
@@ -158,7 +157,7 @@ function injectStyle() {
 		'.pph-way.sh > span.fw { color:var(--pp-bg, #fff); background:var(--pp-ok-fg, #1b6e2e) }',
 		/* the packet processors */
 		'.pph-pes { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:.5em }',
-		'.pph-pe { position:relative; border-radius:var(--fs-radius-base, 12px); padding:.55em .6em .5em; min-width:0; overflow:hidden; ' +
+		'.pph-pe { position:relative; border-radius:12px; padding:.55em .6em .5em; min-width:0; overflow:hidden; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)) }',
 		'.pph-pe .pph-pf { position:absolute; left:0; bottom:0; right:0; height:0; background:color-mix(in srgb, var(--primary-color-high, #1976d2) 22%, transparent); ' +
 			'transition:height .5s cubic-bezier(.2,.8,.2,1) }',
@@ -196,7 +195,7 @@ function injectStyle() {
 		'.pph-ed-c { font-family:monospace; font-size:11.5px; overflow-wrap:anywhere; word-break:break-all; white-space:pre-wrap }',
 		'.pph-ed-fold > summary { cursor:pointer } .pph-ed-fold[open] > summary > code { display:none }',
 		'.pph-shs { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap:.8em; margin:.6em 0 }',
-		'.pph-sh { border-radius:var(--fs-radius-base, 12px); padding:.65em .85em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); min-width:0 }',
+		'.pph-sh { border-radius:12px; padding:.65em .85em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); min-width:0 }',
 		'.pph-subh { margin:1.1em 0 .2em; font-size:14px; font-weight:650 }',
 		'.pph-subh2 { margin:.9em 0 .1em; font-size:13px; font-weight:650 }',
 		'.pph-rng { font-size:11px; color:var(--pp-muted-fg, inherit); white-space:nowrap; font-variant-numeric:tabular-nums }',
@@ -205,7 +204,7 @@ function injectStyle() {
 		'.pph-mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-variant-numeric:tabular-nums }',
 		'@media (max-width: 560px) { .pph-macs .pph-opt { display:none } .pph-macs th, .pph-macs td { padding:4px 6px } }',
 		'.pph-als-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:6px; margin:4px 0 6px }',
-		'.pph-al { border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); border-radius:calc(var(--fs-radius-base, 12px) * 10 / 12); padding:.4em .6em; min-width:0; font-size:12.5px }',
+		'.pph-al { border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); border-radius:10px; padding:.4em .6em; min-width:0; font-size:12.5px }',
 		'.pph-al b { display:block; font-weight:600; overflow-wrap:anywhere } .pph-al .pph-als { font-weight:650 } .pph-al .pph-aln { float:right; color:var(--pp-muted-fg, inherit) }',
 		'.pph-al.on { border-color:var(--pp-err-fg, #c62828); background:color-mix(in srgb, var(--pp-err-fg, #c62828) 10%, transparent) } .pph-al.on .pph-als { color:var(--pp-err-fg, #c62828) }',
 		'.pph-al.new { border-color:var(--pp-warn-fg, #ef6c00); background:color-mix(in srgb, var(--pp-warn-fg, #ef6c00) 10%, transparent) }',
@@ -214,19 +213,18 @@ function injectStyle() {
 		'.pph-sh h4 .mut { color:var(--pp-muted-fg, inherit); font-weight:normal; font-size:12px }',
 		'.pph-sh h4 { margin:0 0 .35em; font-size:13.5px; display:flex; flex-wrap:wrap; gap:.4em; align-items:center }',
 		'.pph-fill { display:grid; grid-template-columns:auto 1fr auto; gap:.25em .6em; align-items:center; font-size:12px; margin:.35em 0 }',
-		'.pph-fill > .bar { height:8px; border-radius:calc(var(--fs-radius-base, 12px) * 4 / 12); overflow:hidden; background:color-mix(in srgb, currentColor 10%, transparent) }',
+		'.pph-fill > .bar { height:8px; border-radius:4px; overflow:hidden; background:color-mix(in srgb, currentColor 10%, transparent) }',
 		'.pph-fill > .bar > span { display:block; height:100%; background:var(--pp-info-fg, #2b6cb0) }',
 		'.pph-fill > .n { font-variant-numeric:tabular-nums; text-align:right }',
 		'.pph-slots { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap:.8em; margin:.8em 0 }',
-		'.pph-slot { border-radius:var(--fs-radius-base, 12px); padding:.7em .85em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); min-width:0 }',
+		'.pph-slot { border-radius:12px; padding:.7em .85em; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); min-width:0 }',
 		'.pph-slot h4 { display:flex; flex-wrap:wrap; align-items:center; gap:.4em; margin:0 0 .4em; font-size:1em }',
-		'.pph-code { font-family:monospace; font-size:12px; line-height:1.5; padding:.55em .7em; border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); overflow-wrap:anywhere; ' +
+		'.pph-code { font-family:monospace; font-size:12px; line-height:1.5; padding:.55em .7em; border-radius:8px; overflow-wrap:anywhere; ' +
 			'background:color-mix(in srgb, currentColor 6%, transparent) }',
-		'.pph-chips { display:flex; flex-wrap:wrap; gap:.3em } .pph-chips span { font-size:12px; font-family:monospace; padding:.1em .5em; border-radius:calc(var(--fs-radius-base, 12px) * 6 / 12); ' +
+		'.pph-chips { display:flex; flex-wrap:wrap; gap:.3em } .pph-chips span { font-size:12px; font-family:monospace; padding:.1em .5em; border-radius:6px; ' +
 			'background:color-mix(in srgb, currentColor 7%, transparent) }',
-		'.pph pre.gpon-mono { max-height:26em; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }',
-		'.pph-procs td { vertical-align:middle } .pph-procs td.pph-pbar { width:40%; min-width:5em } .pph-pt { height:8px; border-radius:calc(var(--fs-radius-base, 12px) * 4 / 12); background:color-mix(in srgb, currentColor 8%, transparent); overflow:hidden }',
-		'.pph-pt i { display:block; height:100%; border-radius:calc(var(--fs-radius-base, 12px) * 4 / 12) } .pph-sub { font-size:12px; color:var(--pp-muted-fg, #5f6b7a) }',
+		'.pph-procs td { vertical-align:middle } .pph-procs td.pph-pbar { width:40%; min-width:5em } .pph-pt { height:8px; border-radius:4px; background:color-mix(in srgb, currentColor 8%, transparent); overflow:hidden }',
+		'.pph-pt i { display:block; height:100%; border-radius:4px } .pph-sub { font-size:12px; color:var(--pp-muted-fg, #5f6b7a) }',
 		'@media (max-width: 600px) { .pph-stick { padding:.6em .5em .5em } .pph-big span { font-size:1.7em } .pph-pes { grid-template-columns:repeat(2, minmax(0, 1fr)) } ' +
 			'.pph-tl li { grid-template-columns:4.6em minmax(0, 1fr) } .pph-tl li span:last-child { grid-column:1 / -1 } }',
 		'@media (prefers-reduced-motion: reduce) { .pph-pe .pph-pf { transition:none } }'
@@ -288,13 +286,38 @@ function tag(text, lvl) {
 	return E('span', { 'class': 'ppg-tag' + (lvl ? ' ' + lvl : '') }, [ text ]);
 }
 
+/* The live boxes below are drawn once and then take each reading in place: a tick that changes only values writes them into
+ * the cells that are there, and a box is drawn again only when its rows change (W1435 SCL: the page re-drew six boxes every
+ * second, each a fresh table for the theme to fit and the keeper to hold the reader through). */
+
+/* a key/value table whose rows are always the same: drawn into `box` the first time (or when `tbl`, the last one drawn, is no
+ * longer there: the page was drawn again), its values written after -> the table */
+function putKv(box, tbl, rows) {
+	if (tbl && tbl.parentNode === box) {
+		ppg.kvUpdate(tbl, rows);
+		return tbl;
+	}
+	tbl = ppg.kv(rows);
+	ppt.content(box, tbl);
+	return tbl;
+}
+
+/* a box showing one line instead of its reading: drawn only when `held` (the line drawn last) is not that line -> the line */
+function putMsg(box, held, cls, text) {
+	if (held && held.parentNode === box && held.textContent === text)
+		return held;
+	const p = E('p', { 'class': cls }, [ text ]);
+	ppt.content(box, p);
+	return p;
+}
+
 return view.extend({
 	load: function() {
 		return Promise.all([
 			L.resolveDefault(gpon.callInfo(), {}),
 			L.resolveDefault(gpon.callStatus(), {}),
 			L.resolveDefault(ppg.callSoftware(), {}),
-			ppg.release()
+			gpon.release()
 		]);
 	},
 
@@ -388,16 +411,16 @@ return view.extend({
 		this.cpuKv = E('div');
 		this.paintCpuKv = function() {
 			const i = P.inventory() || {};
-			dom.content(this.cpuKv, ppg.kv([
+			this.cpuTbl = putKv(this.cpuKv, this.cpuTbl, [
 				[ _('Processor'), i.cpu_model || 'MIPS 34Kc', _('One MIPS 34Kc core with the MT extension: 2 virtual processors (VPE) and 4 thread contexts (TC).') ],
-				[ _('Clock'), (self.clk && self.clk.cpu) ? _('%d MHz').format(self.clk.cpu.mhz) : null,
+				[ _('Clock'), (this.clk && this.clk.cpu) ? _('%d MHz').format(this.clk.cpu.mhz) : null,
 					_('Read from the chip\'s clock register. There is no faster setting, and the half-speed one stops the processor, so the clock is fixed.') ],
 				[ 'BogoMIPS', typeof i.bogomips_x100 === 'number' ? (i.bogomips_x100 / 100).toFixed(2) : null ],
 				[ _('Chip'), 'Lantiq FALC ON-S (PEB/PEF 98035)' ],
 				[ _('Kernel'), i.kernel || null ],
 				[ _('Threads for Linux'), _('Both virtual processors: CPU0 (VPE0) and CPU1 (VPE1)') ],
 				[ _('SFP EEPROM engine'), this.engineText(), _('Our program on thread context 2: it answers the router on the I2C bus and shares the processor of the CPU it sits beside.') ]
-			]));
+			]);
 		};
 		this.paintCpuKv();
 		return ppg.section({ id: 'cpu', icon: 'code', title: _('SoC & CPU'), rt: [ 'cpu.util0_pm', 'cpu.util1_pm', 'cpu.load1_x100', 'cpu.irq_hz', 'cpu.ctxt_hz' ],
@@ -469,7 +492,7 @@ return view.extend({
 		if (!this.alCells) {
 			if (!ids.some(function(id) { return self.v(id) !== null; })) {
 				if (!this.alNone)
-					dom.content(this.alBox, this.alNone = E('p', { 'class': 'ppg-note' }, [ _('This firmware\'s driver does not report the GTC alarms.') ]));
+					ppt.content(this.alBox, this.alNone = E('p', { 'class': 'ppg-note' }, [ _('This firmware\'s driver does not report the GTC alarms.') ]));
 				return;
 			}
 			this.alBase = {};
@@ -478,8 +501,8 @@ return view.extend({
 				const node = E('div', { 'class': 'pph-al', 'title': m.desc }, [ E('b', {}, [ m.label ]), st, n ]);
 				return { id: id, node: node, st: st, n: n };
 			});
-			dom.content(this.alBox, [ E('div', { 'class': 'pph-als-grid' }, this.alCells.map(function(c) { return c.node; })),
-				E('p', { 'class': 'ppg-note' }, [ _('Red: active now. Amber: latched — set at least once and still flagged (the module keeps GTC counter latches until the link restarts; clearing them would hide the alarm from the OLT). Counts are since the GTC last started.') ]) ]);
+			ppt.content(this.alBox, [ E('div', { 'class': 'pph-als-grid' }, this.alCells.map(function(c) { return c.node; })),
+				E('p', { 'class': 'ppg-note' }, [ _('Red: active now. Amber: occurred since the link started and still flagged; it clears when the link restarts. Counts are since the link started.') ]) ]);
 		}
 		this.alCells.forEach(function(c) {
 			const on = self.v(c.id), sets = self.v(c.id + '.sets');
@@ -537,14 +560,22 @@ return view.extend({
 			parts.push({ label: _('elsewhere'), raw: Math.max(0, tot - free - (io || 0) - (eo || 0)), colour: t.series[7] });
 		/* #546 (W653 §3): the peak since the ratchet was armed — a LOWER bound of the true peak, exact within its step */
 		const pk = this.v('fsqm.peak_used'), pst = this.v('fsqm.peak_state'), ppool = this.v('fsqm.pool');
-		const peak = pk === null ? null : E('p', { 'class': 'pph-peak' }, [ _('Peak since the module started: at least %s (%s of the buffer).').format(
-				ppm.format('fsqm.peak_used', pk), ppool ? (100 * pk / ppool).toFixed(pk * 1000 < ppool ? 2 : 1) + ' %' : '—'),
-			pst !== null && pst !== 1 ? E('span', { 'class': 'mut' }, [ ' · ' + ppm.format('fsqm.peak_state', pst) ]) : '' ]);
-		dom.content(this.poolBox, [ ppg.stack({ parts: parts, total: tot, fmt: 'pe.pool_free' }), peak || '',
-			E('p', { 'class': 'ppg-note' }, [ tot !== null ? _('%d segments of 64 bytes (%s).').format(tot, (tot * 64 / 1048576).toFixed(3) + ' MiB') :
-				_('The pool size is not published yet.') ]) ]);
+		const peak = pk === null ? null : _('Peak since the module started: at least %s (%s of the buffer).').format(
+			ppm.format('fsqm.peak_used', pk), ppool ? (100 * pk / ppool).toFixed(pk * 1000 < ppool ? 2 : 1) + ' %' : '—');
+		const sq = { parts: parts, total: tot, fmt: 'pe.pool_free' }, shape = parts.length + (peak === null ? '' : '+peak');
+		let b = this.pool;
+		if (b && b.shape === shape && b.st.node.parentNode === this.poolBox)
+			b.st.update(sq);
+		else {
+			b = this.pool = { shape: shape, st: ppg.stack(sq), peak: document.createTextNode(''), mut: E('span', { 'class': 'mut' }), note: E('p', { 'class': 'ppg-note' }) };
+			ppt.content(this.poolBox, [ b.st.node, peak === null ? '' : E('p', { 'class': 'pph-peak' }, [ b.peak, b.mut ]), b.note ]);
+		}
+		b.peak.data = peak || '';
+		b.mut.textContent = pst !== null && pst !== 1 ? ' · ' + ppm.format('fsqm.peak_state', pst) : '';
+		b.note.textContent = tot !== null ? _('%d segments of 64 bytes (%s).').format(tot, (tot * 64 / 1048576).toFixed(3) + ' MiB') :
+			_('The pool size is not published yet.');
 		const tse = [ 0, 1, 2, 3, 4, 5 ].map(function(t) { return self.v('tse.' + t + '.busy_pm'); });
-		dom.content(this.peKv, ppg.kv([
+		this.peTbl = putKv(this.peKv, this.peTbl, [
 			[ _('Processors'), n !== null ? _('%d of 6 running').format(n) : null ],
 			[ _('Clock'), (self.clk && self.clk.gpe) ? _('%s MHz').format(self.clk.gpe.mhz) : null,
 				_('Read from the chip\'s clock register. The GPON software is written for 625 MHz, so it stays there.') ],
@@ -553,9 +584,9 @@ return view.extend({
 			[ _('Coprocessor microcode'), inv.cop_versions || null, _('The six table-search coprocessors: FID, FWD, TAG, TBL, MSF, EXT.') ],
 			[ _('Table search engines busy'), tse.some(function(x) { return x !== null; })
 				? tse.map(function(x, t) { return t + ': ' + (x === null ? '—' : ppm.format('tse.' + t + '.busy_pm', x)); }).join(' · ') : null,
-				_('An experiment: the share of samples in which each engine\'s status bit did not read idle. If all six read fully busy with no traffic, the bit is not an activity signal.') ],
+				_('Experimental: how often each engine reported busy. If all six read fully busy without traffic, this reading means nothing.') ],
 			[ _('Tables'), _('9 ingress queues · 256 egress queues · 72 egress ports · 128 schedulers · 256 shapers · 32 T-CONTs') ]
-		]));
+		]);
 	},
 
 	/* ---------------------------------------------------------------- GPON */
@@ -580,6 +611,8 @@ return view.extend({
 			body: [
 				this.stepBox,
 				ppw.stateStrip({ live: P, id: 'pon.state', window: '24h' }).node,
+				ppg.box(_('The fibre you share with other homes'), [ ppw.fibre({ live: P }).node ]),
+				ppg.box(_('This line, as the module measures it'), [ this.lineKv ]),
 				this.tiles([ 'pon.state', 'pon.us_grant_kbps', 'pon.us_alloc_ps', 'gtc.eqd', 'gtc.fec_corr_ps', 'gtc.fec_uncorr_ps', 'gtc.bip_ps', 'gtc.hec_corr_ps',
 					'gtc.hec_uncorr_ps', 'gtc.drop_ps', 'psm.state' ]),
 				ppg.box(_('GTC alarms'), [ this.alBox ]),
@@ -608,14 +641,14 @@ return view.extend({
 					((st === 6 && i === 5) || (st === 7 && i === 1)) ? E('p', {}, [ _('Now: %s.').format(ppm.stateLabel(st)) ]) : '' ] };
 		});
 		const cur = st >= 1 && st <= 5 ? 'o' + st : (st === 6 ? 'o5' : 'o1');
-		dom.content(this.stepBox, gpon.stepper(stations, { label: _('PON activation'), selected: cur }).node);
+		ppt.content(this.stepBox, gpon.stepper(stations, { label: _('PON activation'), selected: cur }).node);
 	},
 
 	paintEvents: function() {
 		const P = this.P, ev = this.events, sec = ev && ev.ngd_events;
 		const at = function(ms) { return typeof ms === 'number' && P.stats().offset !== null ? clockOf(P.wall(ms)) : '—'; };
 		if (!sec) {
-			dom.content(this.tlBox, E('p', { 'class': 'ppg-empty' }, [ this.events === false ? _('No event record: omci_ngd is not running.') : _('Reading the events…') ]));
+			ppt.content(this.tlBox, E('p', { 'class': 'ppg-empty' }, [ this.events === false ? _('No event record: omci_ngd is not running.') : _('Reading the events…') ]));
 		}
 		else {
 			const rows = [];
@@ -627,7 +660,7 @@ return view.extend({
 				rows.push({ ms: a.mono_ms, what: tag(a.set ? _('raised') : _('cleared'), a.set ? 'err' : 'ok'), text: ALARM_WORD[a.name] || a.name || String(a.code) });
 			});
 			rows.sort(function(a, b) { return (b.ms || 0) - (a.ms || 0); });
-			dom.content(this.tlBox, rows.length ? E('ol', { 'class': 'pph-tl' }, rows.slice(0, 24).map(function(r) {
+			ppt.content(this.tlBox, rows.length ? E('ol', { 'class': 'pph-tl' }, rows.slice(0, 24).map(function(r) {
 				return E('li', {}, [ E('time', {}, [ at(r.ms) ]), r.what, E('span', {}, [ r.text ]) ]);
 			})) : E('p', { 'class': 'ppg-empty' }, [ _('Nothing has happened since the record started.') ]));
 			const pl = (sec.ploam || []).slice(0, 12);
@@ -648,7 +681,30 @@ return view.extend({
 		const dsFec = (typeof inv.ds_fec === 'boolean') ? inv.ds_fec : (g.ds_fec != null ? !!g.ds_fec : null);
 		const usFec = (typeof inv.us_fec === 'boolean') ? inv.us_fec : (g.us_fec != null ? !!g.us_fec : null);
 		const rt = (typeof inv.response_time === 'number') ? inv.response_time : (typeof g.response_time === 'number' ? g.response_time : null);
-		dom.content(this.gponKv, ppg.kv([
+		/* "Your line" (the owner, 2026-12-01: the outside reviewer's readings of a home's own line, WITHOUT a verdict on the
+		 * operator's plan): four rows under the fibre bars, the module's own measurements — the box's title says so. Each is
+		 * empty ("—") while the daemon has no reading; the encryption row only while in service */
+		const num = function(x) { return typeof x === 'number'; };
+		const np = this.v('pon.ds_ports'), ne = this.v('pon.ds_ports_enc');
+		const enc = (this.v('pon.state') !== 5 || !num(np) || !num(ne) || np === 0) ? null
+			: (ne >= np) ? _('On: all data ports (%d)').format(np) : (ne === 0) ? _('Off') : _('On: data ports %d of %d').format(ne, np);
+		const al = this.v('pon.us_alloc_ps'), rf = this.v('pon.us_refused_ps');
+		const grants = !num(al) ? null : (num(rf) && rf > 0)
+			? _('%s · refused: %s').format(ppm.format('pon.us_alloc_ps', al), ppm.format('pon.us_refused_ps', rf)) : ppm.format('pon.us_alloc_ps', al);
+		const fc = this.v('gtc.fec_corr_ps'), fu = this.v('gtc.fec_uncorr_ps');
+		const fec = (dsFec === false) ? _('Error correction is off on this line') : !num(fc) ? null
+			: (num(fu) && fu > 0) ? _('Repaired: %s · lost: %s').format(ppm.format('gtc.fec_corr_ps', fc), ppm.format('gtc.fec_uncorr_ps', fu))
+			: _('Repaired: %s · none lost').format(ppm.format('gtc.fec_corr_ps', fc));
+		const le = this.v('lane.rx_err_ps'), la = this.v('lane.loss_absorbed'), ld = this.v('lane.loss_down');
+		const lane = [ !num(le) ? null : (le > 0) ? _('Code errors: %s').format(ppm.format('lane.rx_err_ps', le)) : _('No code errors'),
+			(num(la) && num(ld)) ? _('Short losses ridden through: %d · drops: %d').format(la, ld) : null ].filter(function(x) { return x; }).join(' · ') || null;
+		ppt.content(this.lineKv, ppg.kv([
+			[ _('Downstream encryption'), enc, _('Whether the OLT encrypts what it sends to this home. Every home on the fibre receives the same light, so only encryption keeps another home\'s equipment from reading it. The operator decides; TV sent to every home and the management channel are not counted.') ],
+			[ _('Upstream grants'), grants, _('How many turns to transmit the OLT gives this module each second, and how many the module could not use. Refused turns during an upload mean the upload is held back by the timing between the module and the OLT.') ],
+			[ _('Errors on the fibre'), fec, _('Downstream bit errors the error correction repaired, and blocks it could not repair. Repaired errors are normal on a long or weak line; lost blocks are lost data: clean the connector and check the fibre.') ],
+			[ _('Link to the router'), lane, _('The electrical connection between the module and the router\'s cage: code errors, losses of sync the module rode through, and losses that took the port down. Trouble here is the cage, its contacts or the router, not the fibre.') ]
+		]));
+		ppt.content(this.gponKv, ppg.kv([
 			[ _('ONU-ID'), onuId !== null ? String(onuId) : null, _('The number the operator gave this module when it registered.') ],
 			[ _('Most upstream granted'), (gp && typeof gp.v === 'number') ? ppm.format('pon.us_grant_kbps', gp.v) : null,
 				_('The highest upstream rate the OLT has granted this module since start-up (over one second). Run a speed test to see the subscription\'s upload rate.') ],
@@ -672,7 +728,7 @@ return view.extend({
 		this.paintServices();
 		/* not_available: omcid has compiled no Service Map yet (no OLT has provisioned anything): the empty table's sentence below */
 		if (!m || (m.error && m.error !== 'not_available')) {
-			dom.content(this.tcBox, E('p', m ? { 'class': 'ppg-empty' } : { 'class': 'ppg-empty', 'data-wait': '1' }, [ !m ? _('Reading the OLT configuration…') : _('The services could not be read.') ]));
+			ppt.content(this.tcBox, E('p', m ? { 'class': 'ppg-empty' } : { 'class': 'ppg-empty', 'data-wait': '1' }, [ !m ? _('Reading the OLT configuration…') : _('The services could not be read.') ]));
 			return;
 		}
 		/* the T-CONTs the OLT set up: every one a service uses, and every one with an Alloc-ID outside every service */
@@ -711,7 +767,7 @@ return view.extend({
 			if (bad)
 				notes.push(E('p', { 'class': 'ppg-note pph-warn' }, [ _('This reading may be off: the T-CONT setup changed during it, or many grant entries could not be read cleanly.') ]));
 		}
-		dom.content(this.tcBox, tc.length ? [ E('div', { 'class': 'pph-scroll' }, [ E('table', { 'class': 'pph-tbl' }, [
+		ppt.content(this.tcBox, tc.length ? [ E('div', { 'class': 'pph-scroll' }, [ E('table', { 'class': 'pph-tbl' }, [
 			E('tr', {}, [ E('th', {}, [ 'Alloc-ID' ]), E('th', {}, [ _('T-CONT') ]), E('th', {}, [ _('State') ]), E('th', {}, [ _('GEM ports') ]), E('th', {}, [ _('Granted now') ]) ]) ].concat(tcRows)) ]) ].concat(notes)
 			: E('p', { 'class': 'ppg-empty' }, [ _('No T-CONT is set up yet.') ]));
 		this.paintEvents();
@@ -732,10 +788,10 @@ return view.extend({
 		}
 		if (map.length) {
 			this.svcBars = ppq.serviceBars({ live: this.P, rows: map });
-			dom.content(this.svcBox, [ this.svcBars.node, E('p', { 'class': 'ppg-note' }, [ _('Counted by the packet engine for each GEM port: ↓ from the OLT, ↑ to the OLT.') ]) ]);
+			ppt.content(this.svcBox, [ this.svcBars.node, E('p', { 'class': 'ppg-note' }, [ _('Counted by the packet engine for each GEM port: ↓ from the OLT, ↑ to the OLT.') ]) ]);
 			return;
 		}
-		dom.content(this.svcBox, E('p', { 'class': 'ppg-empty' }, [ (!m && !hw) ? _('Reading the OLT configuration…')
+		ppt.content(this.svcBox, E('p', { 'class': 'ppg-empty' }, [ (!m && !hw) ? _('Reading the OLT configuration…')
 			: inUse === null ? _('This firmware\'s sampler does not count traffic per GEM port yet.')
 			: _('No GEM port has carried traffic since the module started, and the chip lists none.') ]));
 	},
@@ -865,12 +921,12 @@ return view.extend({
 	paintSfp: function() {
 		const d = this.sfp && this.sfp.sfp_i2c;
 		if (!d) {
-			dom.content(this.sfpBox, E('p', { 'class': 'ppg-empty' }, [ this.sfp === false ? _('No EEPROM record: the sfp_i2c daemon is not running.') : _('Reading the EEPROM record…') ]));
+			ppt.content(this.sfpBox, E('p', { 'class': 'ppg-empty' }, [ this.sfp === false ? _('No EEPROM record: the sfp_i2c daemon is not running.') : _('Reading the EEPROM record…') ]));
 			return;
 		}
 		const self = this, dd = d.ddm || {};
 		const fx = function(v, n, u) { return typeof v === 'number' ? v.toFixed(n) + ' ' + u : '—'; };
-		const dbmOf = function(mw) { return typeof mw === 'number' && mw > 0 ? (10 * Math.log10(mw)).toFixed(1).replace('-', '−') + ' dBm' : (mw === 0 ? _('No light') : '—'); };
+		const dbmOf = function(mw) { return typeof mw === 'number' && mw > 0 ? ppt.signed((10 * Math.log10(mw)).toFixed(1)) + ' dBm' : (mw === 0 ? _('No light') : '—'); };
 		const row = function(l, host, ours) { return E('tr', {}, [ E('td', {}, [ l ]), E('td', { 'class': 'n' }, [ host ]), E('td', { 'class': 'n' }, [ ours ]) ]); };
 		const ddm = E('div', { 'class': 'pph-scroll' }, [ E('table', { 'class': 'pph-tbl' }, [
 			E('tr', {}, [ E('th', {}, [ '' ]), E('th', {}, [ _('The router reads') ]), E('th', {}, [ _('Inside the module now') ]) ]),
@@ -956,8 +1012,8 @@ return view.extend({
 	/* ---------------------------------------------------------------- Traffic */
 	secTraffic: function() {
 		const P = this.P;
-		this.bigDs = E('span', { 'class': 'pph-ds' }, [ '—' ]);
-		this.bigUs = E('span', { 'class': 'pph-us' }, [ '—' ]);
+		this.bigDs = E('span', { 'class': 'pph-ds' }, [ '—', E('small') ]);   /* the number, then its unit (paintTraffic) */
+		this.bigUs = E('span', { 'class': 'pph-us' }, [ '—', E('small') ]);
 		this.bigDsP = E('span', { 'class': 'pph-pps' });
 		this.bigUsP = E('span', { 'class': 'pph-pps' });
 		this.svcBox = E('div', {}, [ E('p', { 'class': 'ppg-empty' }, [ _('Reading the OLT configuration…') ]) ]);
@@ -980,12 +1036,12 @@ return view.extend({
 	},
 
 	paintTraffic: function() {
-		const p = function(id, raw) { const x = ppm.parts(id, raw); return [ x.num, x.unit ? E('small', {}, [ x.unit ]) : '' ]; };
+		const big = function(el, arrow, id, raw) { const x = ppm.parts(id, raw); el.firstChild.data = arrow + x.num; el.lastChild.textContent = x.unit || ''; el.lastChild.hidden = !x.unit; };
 		const t = ppt.tokens();
 		this.root.style.setProperty('--pph-ds', t.series[6]);
 		this.root.style.setProperty('--pph-us', t.series[3]);
-		dom.content(this.bigDs, [ '↓ ' ].concat(p('uni.tx_kbps', this.v('uni.tx_kbps'))));
-		dom.content(this.bigUs, [ '↑ ' ].concat(p('uni.rx_kbps', this.v('uni.rx_kbps'))));
+		big(this.bigDs, '↓ ', 'uni.tx_kbps', this.v('uni.tx_kbps'));
+		big(this.bigUs, '↑ ', 'uni.rx_kbps', this.v('uni.rx_kbps'));
 		this.bigDsP.textContent = ppm.format('uni.tx_pps', this.v('uni.tx_pps'));
 		this.bigUsP.textContent = ppm.format('uni.rx_pps', this.v('uni.rx_pps'));
 	},
@@ -998,7 +1054,7 @@ return view.extend({
 		const m = this.macs;
 		if (!this.macBox || m === undefined) return;
 		if (!m || m.error) {
-			dom.content(this.macBox, E('p', { 'class': 'ppg-note' }, [ (m && m.error === 'absent')
+			ppt.content(this.macBox, E('p', { 'class': 'ppg-note' }, [ (m && m.error === 'absent')
 				? _('This firmware\'s driver does not list the learned addresses.')
 				: _('The address table could not be read.') ]));
 			return;
@@ -1028,7 +1084,7 @@ return view.extend({
 		else
 			kids.push(E('p', { 'class': 'ppg-note' }, [ _('No address yet: none has crossed the module\'s bridge since it started.') ]));
 		kids.push(E('p', { 'class': 'ppg-note' }, [ _('The packet engine learns the address of each device whose frames cross the module and forgets a learned one after it stays quiet. Read once a minute.') ]));
-		dom.content(this.macBox, kids);
+		ppt.content(this.macBox, kids);
 	},
 
 	/* ---------------------------------------------------------------- QoS (phase 5: tools/pp_qos.js) */
@@ -1051,11 +1107,11 @@ return view.extend({
 		const P_ = function(t) { return E('p', { 'class': 'ppg-note' }, [ t ]); };
 		if (ss === undefined) return;
 		if (!ss || ss.t_ms == null) {
-			dom.content(this.shBox, E('p', { 'class': 'ppg-empty' }, [ ss === null ? _('The shaper state is not available.') : _('Reading…') ]));
+			ppt.content(this.shBox, E('p', { 'class': 'ppg-empty' }, [ ss === null ? _('The shaper state is not available.') : _('Reading…') ]));
 			return;
 		}
 		if (ss.measurable === false) {
-			dom.content(this.shBox, P_(_('The driver cannot report its shapers\' state.')));
+			ppt.content(this.shBox, P_(_('The driver cannot report its shapers\' state.')));
 			return;
 		}
 		const list = Array.isArray(ss.shapers) ? ss.shapers : [];
@@ -1081,7 +1137,7 @@ return view.extend({
 		const upList = list.filter(function(x) { return x._place.up === true; });
 		const other = list.filter(function(x) { return x._place.up !== true; });
 		if (!upList.length && !other.length) {
-			dom.content(this.shBox, [ P_(_('No upload limit is set on the module itself: the operator enforces the subscription in the OLT.')) ]);
+			ppt.content(this.shBox, [ P_(_('No upload limit is set on the module itself: the operator enforces the subscription in the OLT.')) ]);
 			return;
 		}
 		const rate = function(Bps) {
@@ -1120,7 +1176,7 @@ return view.extend({
 				E('div', { 'class': 'pph-shs' }, other.map(card)));
 		}
 		kids.push(caveat);
-		dom.content(this.shBox, kids);
+		ppt.content(this.shBox, kids);
 	},
 
 	/* ---------------------------------------------------------------- Flash */
@@ -1155,9 +1211,9 @@ return view.extend({
 		   spi_flash table (DATA, mtd0 strings) predates the FL-S family and stops at the fifth ID byte (4D 01 = 64 KiB sectors,
 		   4D 00 = 256 KiB); only the sixth, 80, tells the two apart. A tester read U-Boot's name as ours being wrong (2026-10-17). */
 		const fls = /^0120184d0([01])80$/i.exec(f.jedec_id || '');
-		dom.content(this.norKv, ppg.kv([
+		ppt.content(this.norKv, ppg.kv([
 			[ _('Flash chip'), f.label ? (f.jedec_id ? _('%s (JEDEC %s)').format(f.label, f.jedec_id) : f.label) : null,
-				fls ? _('As the kernel identified it from its full six-byte ID. U-Boot\'s boot log calls the same chip %s. Its older list stops at the fifth ID byte; only the sixth (80) marks the newer FL-S family.').format(fls[1] === '1' ? 'S25FL129P_64K' : 'S25FL129P_256K')
+				fls ? _('As the kernel identified the chip; U-Boot names it %s.').format(fls[1] === '1' ? 'S25FL129P_64K' : 'S25FL129P_256K')
 					: _('As the kernel identified it when it started.') ],
 			[ _('Read/write clock'), typeof n.sck_mhz === 'number' ? _('%s MHz').format(n.sck_mhz) : null,
 				_('Read from the flash controller\'s registers. Reads and writes both run at this clock (only a few rarely used commands run at 50 MHz). U-Boot reads the kernel at 100 MHz as well, and falls back to its stock speed if that read fails its checksum.') ],
@@ -1171,7 +1227,7 @@ return view.extend({
 	paintFlash: function() {
 		const st = this.uboot;
 		if (!st || st.error || !Array.isArray(st.slots)) {
-			dom.content(this.slotBox, E('p', { 'class': 'ppg-empty' }, [ !st ? _('Reading the flash…') : _('The flash could not be read.') ]));
+			ppt.content(this.slotBox, E('p', { 'class': 'ppg-empty' }, [ !st ? _('Reading the flash…') : _('The flash could not be read.') ]));
 			return;
 		}
 		const env = st.env || {}, h = st.health || {}, hs = h.slots || [];
@@ -1258,13 +1314,12 @@ return view.extend({
 				[ _('Holds'), f.present ? gpon.slotKindText(v.kind) : _('not found') ],
 				[ _('Image name'), f.name || null ],
 				[ _('Built'), typeof f.time === 'number' ? new Date(f.time * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : null ],
-				[ _('Kernel'), f.kernel ? mib(f.kernel) : null ],
-				[ _('Root filesystem'), f.rootfs ? mib(f.rootfs) : null ],
-				[ _('Checked'), f.present ? (f.ok ? _('bootable') : (f.reason ? gpon.slotReasonText(f.reason) : _('not bootable'))) : null ]
+				[ _('Kernel'), v.kernel ? mib(v.kernel) : null ],
+				[ _('Checked'), f.present ? (v.ok ? _('bootable') : (v.reason || _('not bootable'))) : null ]
 			]), self.insp.part(s) ]);
 		});
 		cards.unshift(this.ubootCard());
-		dom.content(this.slotBox, [ E('div', { 'class': 'pph-slots' }, cards), this.insp.compare(), ppg.kv([
+		ppt.content(this.slotBox, [ E('div', { 'class': 'pph-slots' }, cards), this.insp.compare(), ppg.kv([
 			[ _('Running from'), st.ram_boot ? _('RAM (a test boot: nothing in the flash changes)') : (st.running_slot != null ? 'image' + st.running_slot : null) ],
 			[ _('Settings (U-Boot environment)'), h.readable ? (h.redundant ? (h.identical ? _('two copies, identical') : _('two copies, different')) : _('one copy')) : _('not readable') ],
 			[ _('U-Boot reads for the kernel'), mks !== null ? mib(mks) : null ]
@@ -1352,26 +1407,43 @@ return view.extend({
 		const r = this.procs || { procs: [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 ].map(function() { return { name: '—', rss_kb: null, cpu_pct: null, avg_pct: null }; }),
 			count: null, placeholder: true };
 		if (r.error || !Array.isArray(r.procs)) {
-			dom.content(this.procBox, E('p', { 'class': 'ppg-empty' }, [ _('The process list could not be read.') ]));
+			/* a table already drawn stays, the failure said under it: one line in its place took the box's height from under a
+			 * reader further down the page */
+			const held = this.procT;
+			if (held && held.rows && held.note.parentNode === this.procBox) {
+				held.note.textContent = _('The process list could not be read.');
+				return;
+			}
+			this.procT = { msg: putMsg(this.procBox, this.procT && this.procT.msg, 'ppg-empty', _('The process list could not be read.')) };
 			return;
 		}
 		const t = ppt.tokens();
 		const mx = r.procs.reduce(function(a, p) { return Math.max(a, p.rss_kb || 0); }, 0);
 		const kb = function(n) { return typeof n === 'number' ? (n >= 10240 ? (n / 1024).toFixed(1) + ' MiB' : n + ' KiB') : '—'; };
 		const avg = r.procs.some(function(p) { return p.cpu_pct == null; });
-		const rows = r.procs.map(function(p, i) {
-			const cpu = p.cpu_pct != null ? p.cpu_pct.toFixed(1) + ' %' : (p.avg_pct != null ? p.avg_pct.toFixed(1) + ' % *' : '—');
-			return E('tr', {}, [
-				E('td', {}, [ E('b', {}, [ p.name ]), p.threads > 1 ? E('span', { 'class': 'pph-sub' }, [ ' · ' + _('%d threads').format(p.threads) ]) : '' ]),
-				E('td', { 'class': 'pph-pbar' }, [ E('div', { 'class': 'pph-pt' }, [ E('i', { 'style': 'width:' + (mx > 0 ? Math.max(2, p.rss_kb / mx * 100) : 0).toFixed(1) + '%;background:' + t.series[i % 8] }) ]) ]),
-				E('td', { 'class': 'n' }, [ kb(p.rss_kb) ]),
-				E('td', { 'class': 'n' }, [ cpu ]) ]);
+		/* the table is drawn again only when it gets another number of rows; a reading's names and numbers go into its cells */
+		let b = this.procT;
+		if (!b || !b.rows || b.rows.length !== r.procs.length || b.note.parentNode !== this.procBox) {
+			b = this.procT = { note: E('p', { 'class': 'ppg-note' }), rows: r.procs.map(function() {
+				return { name: E('b'), sub: E('span', { 'class': 'pph-sub' }), bar: E('i'), mem: E('td', { 'class': 'n' }), cpu: E('td', { 'class': 'n' }) };
+			}) };
+			ppt.content(this.procBox, [ E('div', { 'class': 'pph-scroll' }, [ E('table', { 'class': 'pph-tbl pph-procs' }, [
+				E('tr', {}, [ E('th', {}, [ _('Program') ]), E('th', {}, [ '' ]), E('th', {}, [ _('Memory') ]), E('th', {}, [ _('CPU') ]) ]) ].concat(b.rows.map(function(c) {
+				return E('tr', {}, [ E('td', {}, [ c.name, c.sub ]), E('td', { 'class': 'pph-pbar' }, [ E('div', { 'class': 'pph-pt' }, [ c.bar ]) ]), c.mem, c.cpu ]);
+			}))) ]), b.note ]);
+		}
+		r.procs.forEach(function(p, i) {
+			const c = b.rows[i];
+			c.name.textContent = p.name;
+			c.sub.textContent = p.threads > 1 ? ' · ' + _('%d threads').format(p.threads) : '';
+			c.bar.style.width = (mx > 0 && typeof p.rss_kb === 'number' ? Math.max(2, p.rss_kb / mx * 100) : 0).toFixed(1) + '%';
+			c.bar.style.background = t.series[i % 8];
+			c.mem.textContent = kb(p.rss_kb);
+			c.cpu.textContent = p.cpu_pct != null ? p.cpu_pct.toFixed(1) + ' %' : (p.avg_pct != null ? p.avg_pct.toFixed(1) + ' % *' : '—');
 		});
-		dom.content(this.procBox, [ E('div', { 'class': 'pph-scroll' }, [ E('table', { 'class': 'pph-tbl pph-procs' }, [
-			E('tr', {}, [ E('th', {}, [ _('Program') ]), E('th', {}, [ '' ]), E('th', {}, [ _('Memory') ]), E('th', {}, [ _('CPU') ]) ]) ].concat(rows)) ]),
-			E('p', { 'class': 'ppg-note' }, r.placeholder ? [ _('Read every %d seconds while this section is on screen.').format(PROC_MS / 1000) ] : [ _('%d processes; the programs hold %s. Memory is what each has in RAM — libraries they share are counted in each, so the rows add up to more than the total.')
-				.format(r.count, kb(r.rss_total_kb)) + ' ' + (avg ? _('* = the average since it started (the share of the last %d s needs a second reading).').format(PROC_MS / 1000)
-				: _('CPU = its share of the processor over the last %s s.').format(r.interval_s != null ? String(r.interval_s) : String(PROC_MS / 1000))) ]) ]);
+		b.note.textContent = r.placeholder ? _('Read every %d seconds while this section is on screen.').format(PROC_MS / 1000) : _('%d processes; the programs hold %s. Memory is what each has in RAM — libraries they share are counted in each, so the rows add up to more than the total.')
+			.format(r.count, kb(r.rss_total_kb)) + ' ' + (avg ? _('* = the average since it started (the share of the last %d s needs a second reading).').format(PROC_MS / 1000)
+			: _('CPU = its share of the processor over the last %s s.').format(r.interval_s != null ? String(r.interval_s) : String(PROC_MS / 1000)));
 	},
 
 	paintMemory: function() {
@@ -1379,16 +1451,27 @@ return view.extend({
 		const tot = typeof inv.mem_total_kb === 'number' ? inv.mem_total_kb : null;
 		const fr = this.v('mem.free_kb'), ca = this.v('mem.cached_kb'), sh = this.v('mem.shmem_kb');
 		if (tot === null || fr === null || ca === null) {
-			dom.content(this.memBox, E('p', { 'class': 'ppg-empty' }, [ _('Waiting for data…') ]));
+			/* a tick without a reading leaves the last drawing where it is (345 px against one line: the page jumped under a
+			 * reader at its end); "waiting" is said only before the first reading */
+			if (this.memT && this.memT.st && this.memT.st.node.parentNode === this.memBox)
+				return;
+			this.memT = { msg: putMsg(this.memBox, this.memT && this.memT.msg, 'ppg-empty', _('Waiting for data…')) };
 			return;
 		}
 		const shm = sh || 0;
-		dom.content(this.memBox, [ ppg.stack({ total: tot, fmt: 'mem.free_kb', parts: [
+		const sq = { total: tot, fmt: 'mem.free_kb', parts: [
 			{ label: _('programs and kernel'), raw: Math.max(0, tot - fr - ca), colour: t.series[0] },
 			{ label: _('file cache'), raw: Math.max(0, ca - shm), colour: t.series[3] },
 			{ label: _('/tmp and shared'), raw: shm, colour: t.series[7] },
-			{ label: _('free'), raw: fr, colour: t.alpha(t.ok, 0.7) } ] }),
-			E('p', { 'class': 'ppg-note' }, [ _('Of %s for Linux. The file cache is given back when programs need it; /tmp is not.').format(ppm.format('mem.free_kb', tot)) ]) ]);
+			{ label: _('free'), raw: fr, colour: t.alpha(t.ok, 0.7) } ] };
+		let b = this.memT;
+		if (b && b.st && b.st.node.parentNode === this.memBox)
+			b.st.update(sq);
+		else {
+			b = this.memT = { st: ppg.stack(sq), note: E('p', { 'class': 'ppg-note' }) };
+			ppt.content(this.memBox, [ b.st.node, b.note ]);
+		}
+		b.note.textContent = _('Of %s for Linux. The file cache is given back when programs need it; /tmp is not.').format(ppm.format('mem.free_kb', tot));
 	},
 
 	/* ---------------------------------------------------------------- Software */
@@ -1410,7 +1493,7 @@ return view.extend({
 		const up = typeof sw.uptime_s === 'number' ? sw.uptime_s : null;
 		const upText = up === null ? null : (up >= 86400 ? _('%d days %d h').format(Math.floor(up / 86400), Math.floor(up % 86400 / 3600)) : _('%d h %d min').format(Math.floor(up / 3600), Math.floor(up % 3600 / 60)));
 		const dev = rel.PETERPON_DEVIATIONS, fix = rel.PETERPON_FIXES;
-		dom.content(this.swKv, ppg.kv([
+		ppt.content(this.swKv, ppg.kv([
 			[ 'Peter-Pon', rel.PETERPON_REVISION ? rel.PETERPON_REVISION + (rel.PETERPON_BUILD_DATE ? ' · ' + rel.PETERPON_BUILD_DATE : '') : null ],
 			[ 'OpenWrt', [ osr.DISTRIB_ID, osr.DISTRIB_RELEASE, osr.DISTRIB_REVISION ].filter(function(x) { return x; }).join(' ') || osr.DISTRIB_DESCRIPTION || null ],   /* #742: the DESCRIPTION names Peter-Pon */
 			[ _('Kernel'), inv.kernel || sw.kernel || null ],
@@ -1426,7 +1509,7 @@ return view.extend({
 		]));
 		const mods = Array.isArray(sw.modules) ? sw.modules : [];
 		const names = Object.keys(pk).sort();
-		dom.content(this.swRest, [
+		ppt.content(this.swRest, [
 			inv.cmdline ? ppg.box(_('Kernel command line'), [ E('div', { 'class': 'pph-code' }, [ inv.cmdline ]) ]) : '',
 			mods.length ? ppg.box(_('Kernel modules'), [ E('div', { 'class': 'pph-chips' }, mods.map(function(m) { return E('span', {}, [ typeof m === 'string' ? m : m.name ]); })) ]) : '',
 			names.length ? gpon.details(_('Installed packages (%d)').format(names.length), [ E('div', { 'class': 'pph-scroll' }, [ E('table', { 'class': 'pph-tbl' },
@@ -1444,10 +1527,10 @@ return view.extend({
 					ppg.box(_('Module Identity'), [ ppg.kv([
 						[ _('PON Mode'), info.pon_mode ? String(info.pon_mode).toUpperCase() : null, _('Active optical PON standard running on the PRX300 PON IP.') ],
 						[ _('GPON SN'), info.gpon_sn, _('The serial number stored in this module\'s U-Boot environment (what the OLT receives).') ],
-						[ _('LOID'), info.loid, _('The LOID omcid sends: the one saved on the ONU Configuration page, else the one in the U-Boot environment.') ],
+						[ _('LOID'), info.loid, _('The LOID the module sends: the one saved on the ONU Configuration page, else the one stored in the module.') ],
 						[ _('LOID Password'), gpon.secret(info.loid_pwd), null ],
 						[ _('PLOAM Password'), gpon.secret((info.ploam_pwd != null && info.ploam_pwd_fmt === 'hex') ? _('%s (hex)').format(info.ploam_pwd) : info.ploam_pwd),
-						  _('Decoded from the hex value nPassword in the U-Boot environment.') ],
+						  _('The PLOAM password stored in the module.') ],
 						[ _('Firmware'), info.firmware, _('The firmware image running on this module.') ],
 							[ _('Active Partition'), info.active_bank, _('The flash partition the module booted from ("ram" when booted from RAM).') ]
 					]) ]),
@@ -1469,14 +1552,25 @@ return view.extend({
 		const self = this, names = [ 'gtc_ds', 'gtc_us', 'tmu', 'link', 'config' ];
 		const rows = names.filter(function(n) { return self.v('irq.' + n + '.max_us') !== null || self.v('irq.' + n + '.cpu_pm') !== null; });
 		if (!rows.length) {
-			dom.content(this.irqBox, '');
+			this.irqT = null;
+			if (this.irqBox.firstChild)
+				ppt.content(this.irqBox, '');
 			return;
 		}
-		dom.content(this.irqBox, E('div', { 'class': 'pph-scroll' }, [ E('table', { 'class': 'pph-tbl' }, [ E('tr', {}, [ E('th', {}, [ _('GPON driver interrupt') ]),
-			E('th', {}, [ _('CPU') ]), E('th', {}, [ _('Longest run') ]) ]) ].concat(rows.map(function(n) {
-			return E('tr', {}, [ E('td', {}, [ n ]), E('td', { 'class': 'n' }, [ ppm.format('irq.' + n + '.cpu_pm', self.v('irq.' + n + '.cpu_pm')) ]),
-				E('td', { 'class': 'n' }, [ ppm.format('irq.' + n + '.max_us', self.v('irq.' + n + '.max_us')) ]) ]);
-		}))) ]));
+		/* drawn again only when another set of threads has a reading; each reading goes into the cells */
+		let b = this.irqT;
+		if (!b || b.names !== rows.join(',') || b.wrap.parentNode !== this.irqBox) {
+			b = this.irqT = { names: rows.join(','), cells: rows.map(function() { return [ E('td', { 'class': 'n' }), E('td', { 'class': 'n' }) ]; }) };
+			ppt.content(this.irqBox, E('div', { 'class': 'pph-scroll' }, [ E('table', { 'class': 'pph-tbl' }, [ E('tr', {}, [ E('th', {}, [ _('GPON driver interrupt') ]),
+				E('th', {}, [ _('CPU') ]), E('th', {}, [ _('Longest run') ]) ]) ].concat(rows.map(function(n, i) {
+				return E('tr', {}, [ E('td', {}, [ n ]) ].concat(b.cells[i]));
+			}))) ]));
+			b.wrap = this.irqBox.firstChild;
+		}
+		rows.forEach(function(n, i) {
+			b.cells[i][0].textContent = ppm.format('irq.' + n + '.cpu_pm', self.v('irq.' + n + '.cpu_pm'));
+			b.cells[i][1].textContent = ppm.format('irq.' + n + '.max_us', self.v('irq.' + n + '.max_us'));
+		});
 	},
 
 	paint: function() {
@@ -1526,7 +1620,7 @@ return view.extend({
 				self.shState = (r[2] && r[2].schema === 'omci-ng/1' && r[2].live_slow) ? (r[2].live_slow.shaper_state || null) : null;
 				self.tcg = (r[2] && r[2].schema === 'omci-ng/1' && r[2].live_slow) ? (r[2].live_slow.tcont_grant || null) : null;
 				self.paintShapers();
-				if (self.model)
+				if (self.svc)
 					self.paintModel();
 				if (!(self.folds && self.folds.isFolded('traffic')))
 					L.resolveDefault(callMacTable(), null).then(function(t) { self.macs = t; self.paintMacs(); });
@@ -1627,7 +1721,7 @@ return view.extend({
 				if (ev.type === 'inventory') { self.paintCpuKv(); self.paintSoftware(); self.paintEvents(); self.paintServices(); }
 			}
 		}, { slow: true });
-		ppt.watch(function() { self.paint(); });
+		ppt.watch(function() { self.paint(); }, { node: this.root });
 		this.paintSoftware();
 		this.paintOptKv();
 		this.paintEvents();
@@ -1644,17 +1738,23 @@ return view.extend({
 			self.refresh();
 		}, 0);
 		this.timer = window.setInterval(function() { self.refresh(); }, REFRESH_MS);
+		/* (W1448 USR, LUCI-6: a timer is ended by no event of its own — let it go with the page, as the observer below) */
+		ppt.own(function() { window.clearInterval(self.timer); }, { node: this.root });
 		/* the process list: only while the Memory section is on screen (checked every second, read every PROC_MS) */
 		const memSec = secs[8];
 		if (typeof IntersectionObserver !== 'undefined') {
-			new IntersectionObserver(function(es) {
+			const io = new IntersectionObserver(function(es) {
 				es.forEach(function(e) { self.procSeen = e.isIntersecting; });
 				self.procTick();
-			}, { threshold: 0 }).observe(memSec);
+			}, { threshold: 0 });
+			io.observe(memSec);
+			/* W1410: let go with the page — an observer is ended by no event of its own, and held the whole left view (DOM, data) */
+			ppt.own(function() { io.disconnect(); }, { node: this.root });
 		}
 		else
 			this.procSeen = true;
 		this.procTimer = window.setInterval(function() { self.procTick(); }, 1000);
+		ppt.own(function() { window.clearInterval(self.procTimer); }, { node: this.root });
 		ppt.on(document, 'visibilitychange', function() { if (!document.hidden) self.refresh(); }, { node: this.root });
 		return this.root;
 	},

@@ -18,7 +18,8 @@
  *     owner        THE OWNER'S ANSWER (W1189, TASKS #734; TASKS #739 item 6 before it): a row of gpon.onu.persona_answer
  *                  answered it — nothing carried out; the entry's `row` member is that row's text (CLASS.ACTION[.INSTANCE]=
  *                  RESULT, ../common/omng_prof_rows.h), null on every other entry. (A fixed_answers row of the stock ONT in
- *                  force — the library's — reads as_oem.)
+ *                  force — the library's — reads as_oem, and so does a class outside its class set answered done with
+ *                  nothing by its policy's word 0: W1334 C5.)
  *   THE OLT'S EXPECTATIONS (`expects[]`) — per class: how often the OLT read (Get / Get current data / Get next) and wrote (Set /
  *   Set table) each attribute (counts per attribute NUMBER, from the request's mask — never a value), Creates, Deletes, Tests and
  *   the distinct test-select bytes (the Test message's first content byte: which test it asked for — message structure, not an
@@ -83,9 +84,12 @@ struct omcid_asked_obs {
 	bool served;                  /* answered from the default policy's store (omcid_accept_serve) */
 	bool held_read;               /* the answer carries a value the default policy HELD (omcid_accept_after) */
 	bool rewritten;               /* the answer rule rewrote the answer (omcid_persona_answer returned true) */
+	bool kept;                    /* ... and the default policy's store KEPT what the request wrote (omcid_accept_took: W1334 part
+					 * M33, N1 — under `success` too, where the rewrite alone keeps nothing) */
 	bool oem_value;               /* W1164: the stock ONT's Set refuses the value (a persona `refuse` rule): oem_refuses */
 	u8  cause;                    /* the resource refusal's cause (omcid_resource_cause; OMCID_RES_NONE = none) */
-	bool fixed;                   /* W1189: a fixed answer gave it, nothing carried out (omcid_persona_fixed) */
+	bool fixed;                   /* W1189: a fixed answer gave it, nothing carried out (omcid_persona_fixed) — or W1334 C5: the
+					 * policy's done-with-nothing for a class the stock ONT lacks (unknown_class 0) */
 	const struct omng_prow *owner;   /* ... the owner's gpon.onu.persona_answer row that did; NULL = the stock ONT's own
 					  * (a fixed_answers row of the library), or no fixed answer */
 };
@@ -146,6 +150,12 @@ void omcid_asked_counts(struct omcid_asked_counts *c);
 const struct omcid_asked_row *omcid_asked_row_at(u32 i);
 const struct omcid_asked_cls *omcid_asked_cls_at(u32 i);
 void omcid_asked_reset(void);
+/* W1446 RU (TASKS #871, I3): how often this line's OLT READ attribute attr of class cls (a Get / Get current data / Get next naming
+ * it; a write does not count: omcid_asked.c says why); _unknown_render: persona.json's `fidelity.asked_unknown` — of a model's
+ * unknown attributes ("CLASS.ATTRIBUTE" texts, the library entry's `ua`), the ones read, [{"attr", "reads"}], into the caller's
+ * open table (part FL's `fidelity` member calls it) */
+u32  omcid_asked_reads(u16 cls, u8 attr);
+void omcid_asked_unknown_render(const struct omcid_rb_ops *rb, const char *const *attrs, u32 n);
 
 /* omcid_accept.c's exception list (the module's own entities, the default policy keeps omcid's answer for them): ONE list, read
  * here for the `own_entity` reason */

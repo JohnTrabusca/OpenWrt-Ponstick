@@ -78,6 +78,12 @@ struct omcid_mer {
 	bool values, has_alarms;     /* has_alarms false = meg's "-" */
 	u8  alarms[OMCID_ALARM_BITMAP_SIZE];
 	u8  nattr;
+	/* r684 part MB2: WHOSE the layout of the printed attributes is (mib.dump's class `layout` / `added`, the fact the MIB page
+	 * judges a print by): layout 1 / 2 = omcid's own first / second layout of the class (omcid_model_layout: the model row
+	 * attr_info prints from), 0 = a class of the identity's own (no model row, omcid_model_of); added = the attributes the
+	 * identity appended past omcid's last (a DERIVED class, omcid_lib_class.added; omci_attr_bit order) */
+	u8  layout;
+	u16 added;
 	struct omcid_mer_attr at[16];   /* the attributes meg prints at this OMCC, in number order */
 	u8  data[OMCID_ME_DATA_MAX + 256];   /* the ME through every getter (zero past OMCID_ME_DATA_MAX) */
 	u32 tlen;
@@ -162,6 +168,13 @@ bool omcid_ubus_iface_event(const char *type, const char *iface, const char *act
  * 0 = handled or ignored (not up / not host or lan / no such ME / DHCP off), else the stock error of the first
  * failing step (-16 for an interface name that maps to no instance: @0x408764-0x408776) */
 int omcid_ifevent(struct omci_ctx *ctx, struct mib *mib, const char *ifname, bool up);
+/* OMCID-FIX(host mac follows the netdev) (N5): the same event's second effect, ours alone — netifd's `ifup` of interface host
+ * makes ME 47 TP type 4's destination-MAC filter follow the host netdev's MAC (omcid_misc.h omcid_bridge_iphost_follow). DATA,
+ * netifd 2026.09.11 (the image's): a changed `macaddr` of a device is no live-apply option (device.h DEV_ATTR_MACADDR after
+ * __DEV_ATTR_LIVE_APPLY_MAX), so device_apply_config RESTARTs the device — the interface goes down (`ifdown`), set_device_state
+ * puts the MAC on the netdev, and the interface comes up again (`ifup`, interface_queue_event) — the `ifup` is after the MAC is
+ * on. Its result for the daemon's line: 1 followed, 0 nothing (another event, no filter, the same MAC), -1 the driver refused. */
+int omcid_ifevent_follow(struct omci_ctx *ctx, struct mib *mib, const char *ifname, bool up);
 
 /* ------------------------------------------------------------------------------------- the SYS half (omcid_sys_ubus.c)
  * MIPS-only definitions; the daemon's loop polls the fd pollfd() names (fd -1 = nothing to wait for now) and calls
@@ -179,7 +192,7 @@ void omcid_ubus_sys_flush(u32 budget_ms);          /* the exit: the queued netif
 struct omcid_api_env;
 void omcid_ubus_api_setup(struct omci_ctx *ctx, struct mib *mib, const struct omcid_api_env *env);
 bool omcid_ubus_api_step(struct omci_ctx *ctx, struct mib *mib);
-/* meads on ME 134: the image it stored (the ifup listener's baseline follows stock2's me->data) */
-void omcid_ifevent_stored(const struct me *me, const u8 *image);
+/* meads on THE IP host (ME 134, omcid_me_uni.c): the image it stored (the ifup listener's baseline follows stock2's me->data) */
+void omcid_ifevent_stored(struct mib *mib, const struct me *me, const u8 *image);
 
 #endif

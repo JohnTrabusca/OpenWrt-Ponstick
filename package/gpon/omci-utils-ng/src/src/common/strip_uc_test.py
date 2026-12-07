@@ -13,7 +13,9 @@ runs since TASKS #466 item 1, W529, 2026-09-26).
                     MIPS CPU has no DSP ASE and dies with SIGILL)
   --fixtures DIR    also every DIR/<tool>/<tool>.json (the producers' documents from `make test-status-json`)
   --mutants         then prove the test can fail: each entry of MUTANTS (a one-place edit of the .uc) must make at
-                    least one case fail; an anchor that no longer matches is BROKEN PROBE
+                    least one case fail; an anchor that no longer matches is BROKEN PROBE. A mutant's run stops at its first
+                    failing case (the hand-written cases first, then the fixtures, each smallest first: first_failure); one
+                    NOT caught runs every case
   --require         no ucode to run is a failure (rc 2) instead of a skip (with a C binary given: no stripper at all)
   --c-host BIN      also run omng_strip built for this host (build/host/omng_strip, ASan/UBSan) on every case
   --c-mips BIN      also run the MIPS omng_strip (build/mips/omng_strip, what the image ships) under --qemu on every case
@@ -25,14 +27,17 @@ runs since TASKS #466 item 1, W529, 2026-09-26).
   --c-lib-mips BIN  the same with strip_lib_test linked against the MIPS build/mips/libomng_strip.a (what the image's
                     pon_watch links), under --qemu
   --c-mutants-cc C  then prove the C runs can fail: each entry of C_MUTANTS (a one-place edit of omng_strip.c) is built
-                    with C (a command with {src} and {out}, run from the current directory) and must make a case fail
+                    with C (a command with {src} and {out}, run from the current directory) and must make a case fail (its
+                    run stops at the first, as --mutants') or, when none does, a C-only check
   --fuzz N          also N random mutations (byte flips, inserts, deletes, splices; seed 529, repeatable) of the
                     fixture, schema-built and edge-case documents through every C binary, each held to the reference
                     (a variant python refuses for its recursion limit is skipped)
   --time N          after the checks: strip each fixture document and the full-size events.json N times with every
                     stripper, print the mean and the minimum per document (the runner's cost, qemu start included)
-For a C binary each case is also held to the C tool's own promises: the case outcomes above, and — when the .uc runs too —
-its stdout BYTE-IDENTICAL to the .uc's (both copy the producer's tokens; python re-prints, so it is compared as structure).
+For a C binary each case is also held to the C tool's own promises: the case outcomes above, and its stdout BYTE-IDENTICAL to
+the .uc's when the .uc runs too (both copy the producer's tokens; python re-prints, so it is compared as structure), else to the
+C host program's (--c-host): `make test-common-strip-uc` holds the host program to the .uc, `make test-common-strip-c` every
+other C build to the host program, so the .uc runs once in the behaviour suite.
 C-only cases: schema files the C tool must refuse (C_SCHEMA_CASES), a document over its 1 MiB limit (refused), one at
 ~900 KB (equal to the reference: the work memory is sized from the input), and nesting 200000 deep under an unknown key
 (accepted without recursion; python itself refuses it for its recursion limit, so the expectation is the same document
@@ -93,11 +98,11 @@ def split_mode(tool):
 
 # one-place edits of strip_personal.uc; each must be caught (name, anchor, replacement)
 MUTANTS = [
-    ("keeps_personal", "return ((l[3] ? own : l[2]) && type_ok(l, v)) ? v : DROP;", "return type_ok(l, v) ? v : DROP;"),
+    ("keeps_personal", "return (leaf_keeps(l, own, auth) && type_ok(l, v)) ? v : DROP;", "return type_ok(l, v) ? v : DROP;"),
     ("keeps_unknown_keys", "if (!dunder(k) && exists(spec, k)) {",
      "if (!exists(spec, k)) { out[k] = v[k]; continue; }\n\t\tif (!dunder(k)) {"),
     ("ignores_defs", "if (type(spec) == 'string' && ord(spec, 0) == 36) {   // \"$name\"", "if (false) {"),
-    ("no_leaf_type_check", "return ((l[3] ? own : l[2]) && type_ok(l, v)) ? v : DROP;", "return (l[3] ? own : l[2]) ? v : DROP;"),
+    ("no_leaf_type_check", "return (leaf_keeps(l, own, auth) && type_ok(l, v)) ? v : DROP;", "return leaf_keeps(l, own, auth) ? v : DROP;"),
     ("keeps_unknown_top_level", "\telse continue;\n\tif (y !== DROP) res[k] = y;", "\telse y = doc[k];\n\tif (y !== DROP) res[k] = y;"),
     ("lenient_trailing_comma", "if (state == 1 && c == 125) { val = pop(stack); pop(kst); }",
      "if (c == 125) { val = pop(stack); pop(kst); }"),
@@ -113,10 +118,15 @@ MUTANTS = [
     ("own_class_ignored", "if (!(k == 'diagnostic' || (KEEP_PERSONAL && k == 'personal'))) return false;", ""),
     ("own_secret_ignored", "return !exists(v, 'secret') || v['secret'] == 'false';", "return true;"),
     ("own_consent_ignored", "(KEEP_PERSONAL && k == 'personal')", "false"),
-    ("own_list_ignores_object", "if (!(l[3] ? own : l[2]))\n\t\t\t\treturn DROP;", "if (!(l[3] ? true : l[2]))\n\t\t\t\treturn DROP;"),
+    ("own_list_ignores_object", "if (!leaf_keeps(l, own, auth))\n\t\t\t\treturn DROP;", "if (!leaf_keeps(l, true, auth))\n\t\t\t\treturn DROP;"),
     ("map_keys_unchecked", "if (!match(k, MAPKEY)) continue;", ""),
     ("map_as_list", "if (is_map(spec)) {\n\t\tif (type(v) != 'object')", "if (false) {\n\t\tif (type(v) != 'object')"),
     ("bare_ignored", "\t\tif (t == tool) bare = true;", ""),
+    # W1334 part G1b: authored — the installed marker, the leaf's verdict, the shipped sources
+    ("authored_ignored", "function leaf_keeps(l, own, auth) { return l[3] ? own : l[4] ? auth : l[2]; }",
+     "function leaf_keeps(l, own, auth) { return l[3] ? own : l[4] ? true : l[2]; }"),
+    ("authored_installed_ignored", "\tinst = inst || installed(spec, v);", "\tinst = inst;"),
+    ("authored_source_ignored", "canon(src) in [ 'family', 'module' ]", "false"),
     ("scalar_takes_containers", "\tif (type(v) != 'string')\n\t\treturn false;                            // an object or a list is no leaf value",
      "\tif (type(v) != 'string')\n\t\treturn l[0] == 'scalar';                            // an object or a list is no leaf value"),
 ]
@@ -127,12 +137,12 @@ _C_UNKNOWN = ("\tfor (u32 m = d->nd[obj].kid; m; m = d->nd[m].next) {\n\t\tbool 
               "\t\tif (kn || !(%s)) continue;\n\t\tif (sep) sb_putc(c->out, ',');\n\t\tsep = true;\n"
               "\t\tsb_putn(c->out, d->s + d->nd[m].koff, d->nd[m].klen);\n\t\tsb_putc(c->out, ':');\n"
               "\t\tif (d->nd[m].kind >= J_ARR) sb_puts(c->out, \"0\"); else put_tok(c, &d->nd[m]);\n\t}\n")
-_C_CLOSE = "\tsb_putc(c->out, '}');\n\tarena_rewind(&c->a, mark);\n\treturn 0;\n}\n\n/* -------"   # emit_obj's (emit_map's is not followed by a section rule)
+_C_CLOSE = "\tsb_putc(c->out, '}');\n\tc->inst = was;\n\tarena_rewind(&c->a, mark);\n\treturn 0;\n}\n\n/* -------"   # emit_obj's (emit_map's is not followed by a section rule)
 C_MUTANTS = [
-    ("keeps_personal", "if (sp->kind == SP_LEAF) return leaf_keeps(sp, own) && type_ok(sp, v);", "if (sp->kind == SP_LEAF) return type_ok(sp, v);"),
+    ("keeps_personal", "if (sp->kind == SP_LEAF) return leaf_keeps(sp, own, auth) && type_ok(sp, v);", "if (sp->kind == SP_LEAF) return type_ok(sp, v);"),
     ("keeps_unknown_keys", _C_CLOSE, _C_UNKNOWN % "obj != c->doc.root" + _C_CLOSE),
     ("ignores_defs", "if (name && nl && name[0] == '$') {", "if (0) {"),
-    ("no_leaf_type_check", "if (sp->kind == SP_LEAF) return leaf_keeps(sp, own) && type_ok(sp, v);", "if (sp->kind == SP_LEAF) return leaf_keeps(sp, own);"),
+    ("no_leaf_type_check", "if (sp->kind == SP_LEAF) return leaf_keeps(sp, own, auth) && type_ok(sp, v);", "if (sp->kind == SP_LEAF) return leaf_keeps(sp, own, auth);"),
     ("keeps_unknown_top_level", _C_CLOSE, _C_UNKNOWN % "obj == c->doc.root" + _C_CLOSE),
     ("lenient_trailing_comma", "if (st == S_KEY_OR_CLOSE && c == '}') { dep--; p++; break; }", "if (c == '}') { dep--; p++; break; }"),
     ("raw_on_error", "if (omng_strip_run(schema, slen, argv[2], doc, dlen, work, need, keep_personal, &out, &on, &err)) die(err);",
@@ -155,8 +165,8 @@ C_MUTANTS = [
     # TASKS #523 (W746): own / map / scalar / bare
     ("own_class_ignored", "\tif (!key_eq(t, tl, esc, \"diagnostic\", 10) && !(c->keep_personal && key_eq(t, tl, esc, \"personal\", 8))) return false;\n", ""),
     ("own_secret_ignored", "\treturn !s || d->nd[s].kind == J_FALSE;\n", "\treturn true;\n"),
-    ("own_leaf_as_diagnostic", "static bool leaf_keeps(const struct spec *l, bool own) { return l->cls == C_OWN ? own : l->diag; }",
-     "static bool leaf_keeps(const struct spec *l, bool own) { (void)own; return l->cls == C_OWN ? true : l->diag; }"),
+    ("own_leaf_as_diagnostic", "static bool leaf_keeps(const struct spec *l, bool own, bool auth) { return l->cls == C_OWN ? own : l->cls == C_AUTH ? auth : l->diag; }",
+     "static bool leaf_keeps(const struct spec *l, bool own, bool auth) { (void)own; return l->cls == C_OWN ? true : l->cls == C_AUTH ? auth : l->diag; }"),
     ("map_keys_unchecked", "\t\tif (!(is_digit(ch) || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || ch == '.' || ch == '-')) return NULL;\n", ""),
     ("map_first_value_wins", "\t\tfor (u32 j = i + 1; j < n; j++) if (kn[j] && bytes_eq(kn[i], kl[i], kn[j], kl[j])) last = node[j];\n", ""),
     ("map_key_raw_token", "\t\tsb_putc(c->out, '\"');\n\t\tsb_putn(c->out, kn[i], kl[i]);\n\t\tsb_puts(c->out, \"\\\":\");",
@@ -165,6 +175,11 @@ C_MUTANTS = [
     ("scalar_is_str_only", "\tcase J_INT: return l->base == B_INT || l->base == B_NUM || l->base == B_SCALAR;",
      "\tcase J_INT: return l->base == B_INT || l->base == B_NUM;"),
     ("own_without_class_accepted", "\t\tif (own && !cls_ok) {", "\t\tif (0) {"),
+    # W1334 part G1b: authored
+    ("authored_ignored", "l->cls == C_AUTH ? auth : l->diag; }", "l->cls == C_AUTH ? true : l->diag; }"),
+    ("authored_installed_ignored", "\tif (ip && installed(c, obj, ip, ipl)) c->inst = true;\n", ""),
+    ("authored_source_ignored", "\treturn key_eq(t, d->nd[s].len, d->nd[s].esc, \"family\", 6) || key_eq(t, d->nd[s].len, d->nd[s].esc, \"module\", 6);",
+     "\treturn false;"),
 ]
 
 
@@ -303,15 +318,12 @@ def edge_cases():
     for pre in ("", KEEP):
         c.append(("ploam_credential_forms" + ("_consent" if pre else ""), pre + "ngd_events", dumps(mod(ev, sec)), "ok",
                   (SMARK,) if pre else (MARK, SMARK)))
-    # D12 "Keep structure" (2026-10-01): a no-consent strip KEEPS the provider's structure (Alloc-ID, GEM port id, the
-    # recipe's writes) and DROPS identity (the GPON serial, the OLT-G equipment id) — pinned through every stripper
+    # D12 "Keep structure" (2026-10-01): a no-consent strip KEEPS the provider's structure (Alloc-ID, GEM port id) and
+    # DROPS identity (the GPON serial, the OLT-G equipment id) — pinned through every stripper
     qh = sc.synthetic_doc("qos_hw")
     qh["qos_hw"]["tconts"][0]["alloc_id"] = 4111
     qh["qos_hw"]["gem_ports"][0]["id"] = 4222
     ok("d12_structure_kept", "qos_hw", dumps(qh), ("+4111", "+4222"))
-    rc = sc.synthetic_doc("recipe")
-    rc["recipe"]["runs"][0]["writes"][0]["request"] = "meads 171 257 6 ZZSTRUCT7Q"
-    ok("d12_writes_kept", "recipe", dumps(rc), ("+ZZSTRUCT7Q",))
     sd = sc.synthetic_doc("sfp_i2c")
     sd["sfp_i2c"]["identity"]["gpon_sn"] = MARK
     ok("d12_identity_dropped", "sfp_i2c", dumps(sd), (MARK,))
@@ -320,6 +332,7 @@ def edge_cases():
     ok("d12_olt_identity_dropped", "omci_ngd", dumps(nd), (MARK,))
     ok("del_and_high_in_key", "monitor", text_with(mon, '"tick": 7,', '"tick\x7f": %s, "tick": 8,' % M))
     c.extend(edge_cases_523(ok, mod))
+    c.extend(edge_cases_g1b(mod))
 
     base = json.dumps(mon)
     def bad(name, data, tool="monitor"):
@@ -371,10 +384,11 @@ def edge_cases():
 
 
 def edge_cases_523(ok, mod):
-    """TASKS #523 (W746): maps, `own` values, `scalar`, the bare model.json — each in both modes where the mode matters.
+    """TASKS #523 (W746): maps, `own` values, `scalar`, a bare document (service_map.json) — each in both modes where the mode
+    matters.
     A forbid entry "+X" means X must be IN the output (check())."""
     out = []
-    mib, model = sc.synthetic_doc("mib"), sc.synthetic_doc("model")
+    mib, smap = sc.synthetic_doc("mib"), sc.synthetic_doc("service_map")
     M = '"%s"' % MARK
     def case(name, tool, data, forbid, consent=None):
         out.append((name, tool, data, "ok", forbid))
@@ -445,26 +459,53 @@ def edge_cases_523(ok, mod):
     case("map_of_int_lists", "mib", dumps(d), (MARK, "x y"))
     d = mod(mib, lambda d: d["mib"]["classes"].__setitem__("9", MARK))
     case("map_value_wrong_shape", "mib", dumps(d), (MARK,))
-    # the bare model.json: an envelope key is an unknown key there; identity goes without consent; a non-object is refused
-    d = mod(model, lambda d: (d.update({"schema": "omci-ng/1", "tool": "model", "pid": 3}), d["onu"].update({"vendor_id": MARK})))
-    case("bare_model", "model", dumps(d), (MARK, '"tool"', '"pid"'), ('"tool"', '"pid"', "+" + MARK))
-    d = mod(model, lambda d: d.__setitem__("version", "1"))
-    case("bare_model_version_str", "model", dumps(d), ('"version":"1"', '"version": "1"'))
-    case("bare_model_envelope_doc", "model", dumps(sc.synthetic_doc("monitor")), ("tick",))
-    case("bare_model_null_sections", "model", dumps(mod(model, lambda d: d.update({"onu": None, "olt": None, "qos": None}))), ())
-    # W803 (TASKS #634 L2): a service that reaches no UNI (model.uc's unreached / UNI-less / CTP-less paths): its null members
-    # are nullable in the schema, so every stripper KEEPS them (a no-consent report still says "this service reaches no UNI")
+    # a bare document (service_map.json, written whole by omcid — no envelope): an envelope key is an unknown key there;
+    # a personal value (a service's IP host MAC) goes without consent; a non-object is refused
+    d = mod(smap, lambda d: (d.update({"schema": "omci-ng/1", "uptime_s": 3}), d["services"][0]["ip_host"].update({"mac": MARK})))
+    case("bare_doc", "service_map", dumps(d), (MARK, '"schema"', '"uptime_s"'), ('"schema"', '"uptime_s"', "+" + MARK))
+    d = mod(smap, lambda d: d.__setitem__("v", "1"))
+    case("bare_doc_version_str", "service_map", dumps(d), ('"v":"1"', '"v": "1"'))
+    case("bare_doc_envelope_doc", "service_map", dumps(sc.synthetic_doc("monitor")), ("tick",))
+    case("bare_doc_null_sections", "service_map", dumps(mod(smap, lambda d: d.update({"router_point": None, "lan": None,
+                                                                                        "untagged": None, "service_check": None}))), ())
+    # a service that reaches nothing yet: its null members are nullable in the schema, so every stripper KEEPS them (a no-consent
+    # report still says "this service has no ANI side / no IP host")
     def unreached(d):
-        s = d["services"][0]
-        s.update({"uni": None, "uni_class": None, "bridge": None, "gem_port": None, "direction": None, "subscriber": None,
-                  "profile": None, "igmp": None, "reachable": False, "uni_exists": False})
-        s["ports"].update({"uni": None, "ani": None})
-        s["iw"]["option_name"] = None
-    nulls = tuple("+" + k for k in ('"uni_class"', '"uni"', '"bridge"', '"gem_port"', '"direction"', '"subscriber"',
-                                    '"profile"', '"igmp"', '"ports"', '"option_name"'))
-    case("bare_model_unreached_service", "model", dumps(mod(model, unreached)), nulls, nulls)
-    out.append(("bare_model_array", "model", b"[1]\n", "refuse", ()))
-    out.append(("bare_model_not_json", "model", b'{"version": 1,}\n', "refuse", ()))
+        d["services"][0].update({"bridge": None, "ani": None, "igmp": None, "traffic": None, "router": None, "ip_host": None,
+                                 "decision": None, "reason": None})
+    nulls = tuple("+" + k for k in ('"bridge"', '"ani"', '"igmp"', '"traffic"', '"router"', '"ip_host"', '"decision"',
+                                    '"reason"'))
+    case("bare_doc_unreached_service", "service_map", dumps(mod(smap, unreached)), nulls, nulls)
+    out.append(("bare_doc_array", "service_map", b"[1]\n", "refuse", ()))
+    out.append(("bare_doc_not_json", "service_map", b'{"v": 1,}\n', "refuse", ()))
+    return out
+
+
+def edge_cases_g1b(mod):
+    """W1334 part G1b (W1432 §8): the class `authored` — a model document's text, personal where the document says its model is
+    installed (persona's base.local; a library entry's installed), but the family's / the module's words (source) under it"""
+    out = []
+    per, lib = sc.synthetic_doc("persona"), sc.synthetic_doc("library")
+    def case(name, tool, data, forbid, consent):
+        out.append((name, tool, data, "ok", forbid))
+        out.append((name + "_consent", KEEP + tool, data, "ok", consent))
+    def cells(d, local):
+        p = d["persona"]
+        p["base"]["local"] = local
+        p["oem"] = MARK
+        m0 = dict(p["cells"][0]["model"], source="model", words=MARK, inferred=MARK)
+        m1 = dict(p["cells"][0]["model"], source="family", words="FAMKEEP", inferred=None)
+        m2 = dict(p["cells"][0]["model"], source="module", words="MODKEEP", inferred=None)
+        p["cells"] = [dict(p["cells"][0], model=m) for m in (m0, m1, m2)]
+    case("authored_installed", "persona", dumps(mod(per, lambda d: cells(d, True))), (MARK, "+FAMKEEP", "+MODKEEP"),
+         ("+" + MARK, "+FAMKEEP", "+MODKEEP"))
+    case("authored_shipped", "persona", dumps(mod(per, lambda d: cells(d, False))), ("+" + MARK, "+FAMKEEP"), ("+" + MARK,))
+    def devs(d, inst):
+        e = d["devices"][0]
+        d["devices"] = [dict(e, installed=inst, oem=MARK, operators=[MARK]), dict(e, installed=False, oem="SHIPKEEP", operators=["OPKEEP"])]
+    case("authored_library_installed", "library", dumps(mod(lib, lambda d: devs(d, True))), (MARK, "+SHIPKEEP", "+OPKEEP"),
+         ("+" + MARK, "+SHIPKEEP"))
+    case("authored_library_shipped", "library", dumps(mod(lib, lambda d: devs(d, False))), ("+" + MARK,), ("+" + MARK,))
     return out
 
 
@@ -749,6 +790,26 @@ def fuzz_cases(cases, n, seed=529):
     return out
 
 
+def first_failure(runner, cases, jobs):
+    """a MUTANT's run: the hand-written cases first (each built to pin a rule), then the producers' fixture documents (each
+    under every tool's schema: most of the cases and most of a pass's time), each part smallest first (a stripper's cost is
+    its parse), in rounds of `jobs` cases that double up to 4 x `jobs`, until a round holds a failing case — (that case's name,
+    the number of cases run), or (None, len(cases)) when no case fails (a mutant NOT caught runs every case). The verdict is run_all's
+    (caught = at least one case fails); only the count of failing cases is no longer known."""
+    fixture = lambda c: c[0].startswith("fixture:") or c[0].startswith("consent:fixture:")
+    order = sorted(range(len(cases)), key=lambda i: (fixture(cases[i]), len(cases[i][2] or b""), i))
+    done, step = 0, max(1, jobs)
+    while done < len(order):
+        part = order[done:done + step]
+        res = test_slots.pmap(lambda i: runner.run(cases[i][1], cases[i][2], i), part, jobs=jobs, rss_mb=100, label="strip")
+        done += len(part)
+        for i, r in zip(part, res):
+            if check(cases[i], r):
+                return cases[i][0], done
+        step = min(step * 2, 4 * max(1, jobs))      # a late catch overshoots by at most one round
+    return None, done
+
+
 def c_mutants(cmd, prefix_extra, cases, schema, work, jobs):
     """build and run each C_MUTANTS entry; returns (survived, broken)"""
     src = open(os.path.join(HERE, "omng_strip.c")).read()
@@ -769,11 +830,14 @@ def c_mutants(cmd, prefix_extra, cases, schema, work, jobs):
             broken += 1
             continue
         runner = Runner("C-mut", prefix_extra + [mb], schema, os.path.join(mdir, "run"))
-        mf, _ = run_all(runner, cases, jobs, quiet=True)
-        extra = c_only_checks(runner, jobs)
-        print("strip_uc_test: C mutant %-26s %s (%d of %d cases fail, %d C-only checks fail)" %
-              (name, "killed" if mf or extra else "SURVIVED", mf, len(cases), len(extra)))
-        survived += not (mf or extra)
+        hit, ran = first_failure(runner, cases, jobs)
+        extra = [] if hit else c_only_checks(runner, jobs)      # the C-only checks only when no case caught it
+        if hit:
+            how = "case %s fails; %d of %d cases run" % (hit, ran, len(cases))
+        else:
+            how = "no case of %d fails, %d C-only checks fail" % (len(cases), len(extra))
+        print("strip_uc_test: C mutant %-26s %s (%s)" % (name, "killed" if hit or extra else "SURVIVED", how))
+        survived += not (hit or extra)
     return survived, broken
 
 
@@ -881,7 +945,9 @@ def main():
             print("strip_uc_test: BROKEN PROBE: %s stripper %s cannot run (not built, or no %s)" % (label, path, a.qemu))
             return 2
         c_bins.append((label, pre + [path]))
-    if not uc_argv0:
+    if not uc_argv0 and c_bins and not (a.ucode or a.root):
+        print("strip_uc_test: the .uc is not run here (no --ucode, no --root): the C strippers only")
+    elif not uc_argv0:
         print("strip_uc_test: %s — no ucode to run (--ucode %s; --root %s with %s). This is NOT a pass for the .uc: build "
               "the image's ucode (package/utils/ucode) or pass --ucode." % ("the .uc is SKIPPED" if c_bins else "SKIPPED",
                                                                           a.ucode, a.root, a.qemu))
@@ -920,17 +986,21 @@ def main():
         if fixture_errs:
             print("strip_uc_test: BROKEN PROBE: %d case(s) declare an outcome the reference contradicts" % fixture_errs)
             return 2
+        # the BYTE reference of every C stripper: the .uc's stdout when it runs, else the C host program's (test-common-strip-uc
+        # holds that one to the .uc, test-common-strip-c every other C build to it: the .uc runs once in the behaviour suite)
+        bref = runners[0].label if uc_argv0 else ("C host" if "C host" in allres else None)
         for r in runners[1 if uc_argv0 else 0:]:
             msgs = c_only_checks(r, a.jobs)
             print("strip_uc_test: [%s] C-only checks: %s" % (r.label, "all hold" if not msgs else "%d FAIL" % len(msgs)))
             for m in msgs:
                 print("      " + m)
             bad += len(msgs)
-            if uc_argv0:
-                diff = identical(first, allres[r.label], cases)
-                printed = sum(1 for u, x in zip(first, allres[r.label]) if u[0] == 0 and x[0] == 0)
-                print("strip_uc_test: [%s] stdout byte-identical to the .uc's on %d of %d cases both strip%s" %
-                      (r.label, printed - len(diff), printed, "" if not diff else ": DIFFER on " + ", ".join(diff[:8])))
+            if bref and r.label != bref:
+                diff = identical(allres[bref], allres[r.label], cases)
+                printed = sum(1 for u, x in zip(allres[bref], allres[r.label]) if u[0] == 0 and x[0] == 0)
+                print("strip_uc_test: [%s] stdout byte-identical to the %s on %d of %d cases both strip%s" %
+                      (r.label, ".uc's" if uc_argv0 else "C host program's", printed - len(diff), printed,
+                       "" if not diff else ": DIFFER on " + ", ".join(diff[:8])))
                 bad += len(diff)
         if a.fuzz and c_bins:
             fz = fuzz_cases(cases, a.fuzz)
@@ -971,9 +1041,12 @@ def main():
                 mp = os.path.join(work, "mutant_%s.uc" % name)
                 with open(mp, "w") as f:
                     f.write(src.replace(anchor, repl))
-                mf, _ = run_all(Runner("uc-mut", uc_argv0 + [as_shipped(mp)], a.schema, os.path.join(work, name)), cases, a.jobs, quiet=True)
-                print("strip_uc_test: mutant %-26s %s (%d of %d cases fail)" % (name, "killed" if mf else "SURVIVED", mf, len(cases)))
-                survived += not mf
+                hit, ran = first_failure(Runner("uc-mut", uc_argv0 + [as_shipped(mp)], a.schema, os.path.join(work, name)), cases,
+                                         a.jobs)
+                print("strip_uc_test: mutant %-26s %s (%s)" % (name, "killed" if hit else "SURVIVED",
+                                                               "case %s fails; %d of %d cases run" % (hit, ran, len(cases)) if hit
+                                                               else "no case of %d fails" % len(cases)))
+                survived += not hit
             if survived or broken:
                 print("strip_uc_test: BROKEN PROBE: %d mutant(s) survived, %d anchor(s) drifted" % (survived, broken))
                 return 2

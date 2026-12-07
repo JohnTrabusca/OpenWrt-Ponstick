@@ -14,6 +14,8 @@
  *   the LAN exception policer    gpon.onu.lan_policer[_cir|_cbs]    N (onu.sh, after gpei)                      knobs
  *   discovery power stepping     gpon.onu.sn_power_cycling          N (onu.sh, after gpei; TASKS #605, new)     knobs
  *   the host path limit          gpon.onu.host_shaper[_rate|_burst] N (after gpei; W1154, new)                  knobs
+ *   the whole-fibre sweep        gpon.onu.pon_load_sweep            N (after gpei; W1436, new)                  knobs
+ *   the upstream start offset    gpon.onu.start_offset              N (after gpei; W1437 part SO, new)          knobs
  *   ignore PLOAM rx-loss         gpon.onu.ignore_rx_loss            N (onu.sh's `config_onu ignore`)            ignore
  *   the LCT unicast MAC filter   network.lct.* + the MAC resolver   C (lct.sh's own lan_port_mac_cfg_set)       — (F5: live here)
  *   the LCT VLAN                 network.lct.vlan / vlan_id         C (lct.sh, F6: new)                         lct_vlan
@@ -51,7 +53,10 @@ void co_knob_lan_watchdog(void);       /* onu.sh lan_watchdog */
 void co_knob_lan_policer(void);        /* onu.sh lan_policer */
 void co_knob_sn_power_cycling(void);   /* TASKS #605 (W872): mod_onu's sn_power_cycling (no shell predecessor) */
 void co_knob_host_shaper(void);        /* W1154: mod_onu's host_shaper, the host netdev's path limit (no shell predecessor) */
-/* onu.sh start()'s three, in its order, then TASKS #605's and W1154's (the boot path's `config_onu knobs`, after gpei) */
+void co_knob_pon_load_sweep(void);     /* W1436: mod_onu's pon_load_sweep; never re-arms a sweep its safety check latched off */
+void co_knob_start_offset(void);       /* W1437 SO: mod_onu's start_offset_mode from gpon.onu.start_offset (default: its .def) */
+/* onu.sh start()'s three, in its order, then TASKS #605's, W1154's, W1436's and W1437's (the boot path's `config_onu knobs`,
+ * after gpei) */
 void co_knobs_onu_boot(void);
 /* the LCT VLAN (network.lct.vlan / vlan_id) against the driver's own `lanplvcg 0`: written only when it differs */
 void co_knob_lct_vlan(void);
@@ -76,8 +81,17 @@ void co_knob_lct_mac(void);
  * idempotent writes: gtc_watchdog_set, the module parameters, onutms), never a copy of the configuration. */
 void co_knobs_apply(void);
 
-/* the LCT netdev and its ONE usable MAC (`config_onu lct_mac`'s resolution, co_pure.h co_lct_mac_resolve): dev = arg, else
- * network.lct.device, else lct0 (W908: no .ifname fallback); the note line is logged when a set candidate was refused (log_note) */
+/* the LCT netdev and its ONE usable MAC (`config_onu lct_mac`'s resolution, src/common/omng_mac_home.h omng_mac_pick): dev =
+ * arg, else the LCT's device as netifd uses it (co_lct_device), else lct0; the note line is logged when a set candidate was
+ * refused (log_note) */
 void co_lct_mac_pick(const char *arg, char *dev, size_t devcap, u8 mac[6], bool log_note);
+/* THE pick (omng_mac_home.h) for interface iface over config_onu's own configuration reader, with this boot's ethaddr (the
+ * kernel command line); netdev NULL = the interface's netdev by netifd's rule over the configuration (dev, devcap: the netdev
+ * used). The note line is logged when a set candidate was refused (log_note). N3: the LCT step and the host MAC's env writer. */
+struct omng_mac_pick;
+void co_mac_pick(const char *iface, unsigned offset, const char *netdev, char *dev, size_t devcap, struct omng_mac_pick *r,
+		 bool log_note);
+/* omng_cfg_get over co_uci_get (trimmed, as every reader of the MAC options read them) */
+long co_cfg_get(void *u, const char *path, char *out, unsigned cap);
 
 #endif

@@ -22,10 +22,8 @@ GD_DIR   := src/goi_decode
 OMNG_SRC_goi_decode       := src/goi_decode/goi_decode.c
 OMNG_SRC_goi_normalise    := src/goi_decode/goi_normalise.c
 GD_INC   := -I$(GD_DIR) -Isrc/common -Isrc/config_onu
-GD_CORE  := $(addprefix $(GD_DIR)/,gd_core.c gd_fields.c) src/config_onu/co_goi.c src/config_onu/co_inflate.c \
+GD_CORE  := $(addprefix $(GD_DIR)/,gd_core.c gd_fields.c) src/config_onu/co_goi.c src/config_onu/co_goirec.c src/config_onu/co_inflate.c \
             src/config_onu/co_pure.c
-GD_DEPS  := $(GD_DIR)/gd.h src/config_onu/co_goi.h src/config_onu/co_inflate.h src/config_onu/co_pure.h \
-            src/common/omng_status.h $(HDRS)
 GD_WORK  ?= $(abspath $(SCRATCH))/goi_decode
 # The vendor `optic` ELF is the goi_decode/goi_normalise REFERENCE oracle. Since #589 it is DROPPED from the shipped
 # payload (gpon-stack-bin/files — we ship OUR musl optic), so the test takes the reference from the DONOR rootfs
@@ -37,7 +35,7 @@ GD_PLUGIN ?= $(BIG)/openwrt-build/openwrt/package/luci-app-gpon/root/usr/share/r
 GD_ACL   ?= $(BIG)/openwrt-build/openwrt/package/luci-app-gpon/root/usr/share/rpcd/acl.d/luci-app-gpon.json
 GD_UCODE_ROOT ?= $(STAGING_DIR)/target-mips_24kc_musl/root-lantiq
 
-$(BH)/gd_host: $(GD_DIR)/test/gd_host.c $(GD_CORE) src/common/omng_status.c $(GD_DEPS) $(PURE_SRC) | $(BH)
+$(BH)/gd_host: $(GD_DIR)/test/gd_host.c $(GD_CORE) src/common/omng_status.c $(PURE_SRC) | $(BH)
 	$(HOSTCC) $(HOST_TEST_FL) $(GD_INC) -o $@ $< $(GD_CORE) src/common/omng_status.c $(PURE_SRC) -lm
 
 TOOL_TESTS += test-goi_decode
@@ -56,10 +54,11 @@ test-goi_decode: $(BH)/gd_host $(BM)/omng $(BM)/goi_decode | $(SCRATCH)
 #                             idempotence / refusals / strace), the VENDOR optic CLI's ioctls with and without the bind (a
 #                             test-only ioctl shim), and four gd_core.c mutants that must each fail
 GN_WORK ?= $(abspath $(SCRATCH))/goi_normalise
-TOOL_TESTS += test-goi_normalise
+# (the behaviour row runs goi_normalise_test.py without its mutants; test-goi_normalise-mutants — MUTANT_TESTS — runs it with them)
+TOOL_TESTS += test-goi_normalise test-goi_normalise-mutants
 
-.PHONY: test-goi_normalise
-test-goi_normalise: $(BH)/gd_host $(BM)/omng | $(SCRATCH)
+.PHONY: test-goi_normalise test-goi_normalise-mutants
+test-goi_normalise test-goi_normalise-mutants: $(BH)/gd_host $(BM)/omng | $(SCRATCH)
 	d=$(GN_WORK).$$$$; python3 $(GD_DIR)/test/goi_normalise_test.py --host $(abspath $(BH))/gd_host \
 	        --omng $(abspath $(BM))/omng --optic $(GD_OPTIC) --stock2 $(GD_STOCK2) --defaults $(GD_DEFAULTS) \
-	        --cc $(CC) --work $$d --mutants; rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc
+	        --cc $(CC) --work $$d $(if $(filter %-mutants,$@),--mutants); rc=$$?; [ $$rc -ne 0 ] || rm -rf "$${d:?}"; exit $$rc

@@ -123,13 +123,13 @@ def ocal_fixtures(tree):
         open(os.path.join(base, rq + ".bin"), "wb").write(bytes((i + 1) & 0xff for i in range(256)))
 
 
-# NB: NO fw_setenv stub is placed. ocal_calibration_status_set (css) is fail-closed (W523): OURS spawns the ABSOLUTE
-# /usr/sbin/fw_setenv (no PATH search), while the vendor execlp()s a bare "fw_setenv" (PATH /bin:/usr/bin). A stub
-# placed to satisfy the vendor's PATH search (/bin/fw_setenv) made the vendor reach errorcode=0, but OURS could never
-# match it: qemu-user cannot nested-exec a target MIPS binary from proc_spawn's clone(CLONE_VM|CLONE_VFORK), so even a
-# stub at /usr/sbin/fw_setenv is never run by ours (measured: empty stublog, errorcode=-1). With NO stub anywhere both
-# sides fail the exec and report errorcode=-1 — the faithful fail-closed observable for the test environment. Both
-# reap their failed-exec child, so no SIGTERM hang. (§G: ocal mtd1 fail-close.)
+# NB: NO fw_setenv stub is placed, and css's SET path is not driven (only its reject / help paths, below).
+# ocal_calibration_status_set (css) is fail-closed (W523): the vendor execlp()s a bare "fw_setenv" (PATH /bin:/usr/bin); OURS
+# writes the literal goi_calibrated in process through omng_env.h's write sequence since W1363 (until then it spawned the
+# ABSOLUTE /usr/sbin/fw_setenv, which qemu-user could not nested-exec from proc_spawn's clone(CLONE_VM|CLONE_VFORK): measured,
+# empty stublog, errorcode=-1). The trees here hold no U-Boot env, and the vendor's failed execlp leaves a lingering qemu child
+# that hangs the daemon's SIGTERM drain; css's write is proven by test-ocal-css instead (the handler for real on a file env:
+# only goi_calibrated ever changes). (§G: ocal mtd1 fail-close.)
 
 
 def place_vendor(a, build, workroot, tag):
@@ -396,12 +396,10 @@ OCAL_CASES = [
     ("csg_h",      "ocalcsg -h"),
     ("svg",        "ocalsvg"),
     ("svg_h",      "ocalsvg -h"),
-    # calibration_status_set (css) SET path ("ocalcss N"): NOT driven — the fork+exec of fw_setenv cannot be
-    # exec-diffed in this harness (MEASURED both ways): WITH a PATH fw_setenv stub the vendor (execlp bare "fw_setenv")
-    # reaches errorcode=0 but ours (fail-closed ABSOLUTE /usr/sbin/fw_setenv, W523) cannot match it — qemu-user cannot
-    # nested-exec a target MIPS binary from proc_spawn's clone(CLONE_VM|CLONE_VFORK) (empty stublog, errorcode=-1);
-    # WITHOUT a stub the vendor's failed-execlp leaves a lingering qemu child that HANGS the daemon's SIGTERM drain.
-    # So only the parse-reject + help paths of css are driven (the handler itself is wired, fail-closed; §G).
+    # calibration_status_set (css) SET path ("ocalcss N"): NOT driven — the vendor's fork+exec of fw_setenv cannot run here
+    # (MEASURED): WITHOUT a stub its failed execlp leaves a lingering qemu child that HANGS the daemon's SIGTERM drain, and
+    # these trees hold no U-Boot env for OURS (in process since W1363; test-ocal-css runs it on a file env). So only the
+    # parse-reject + help paths of css are driven (the handler itself is wired, fail-closed; §G).
     ("css_rej",    "ocalcss"),
     ("css_h",      "ocalcss -h"),
     # ---- Group A: bert_set, mpd target/gainref (powerlevel==3 reproducible path), current_level_get averaging loop ----
@@ -1094,6 +1092,18 @@ def control_mcg(a, build, workroot, our):
                 fo = _case_run(do, files, ["ocaldls 0"], cmd, force)
                 _cmp_axes("ocal.mcg.%s.force.%s@%d" % (name, rq, at), fv, fo,
                           uninit=_MCG_FIELDS if verb == "mcg" else ())
+    # #FAITHFUL-FIX(ocal mcg step bound) — OURS ONLY (the vendor would write past its arrays): a coarse step so small that the
+    # vendor's 32-bit n << 2 wraps (n just above 2^30: a few KiB for a billion points), and an infinite one. Each is refused
+    # with the vendor's own answer to a count it cannot hold ("No memory for points", -1) BEFORE any array is filled: no
+    # bias / modulation set (0x8002d010 / 0x8002d012) is issued, and the daemon answers on (the flush verb, the exit rc).
+    files, _, _, _ = _mcg_case("nomem", "mcg", dict(), (10, 0.0, 0.5, 60.0), _LOOP1, _MCG_RANGES)
+    for csc in ("0.0000000540166", "inf"):
+        o = _mcg_flushed(do, files, "ocalmcg 10 %s 0.5 60.0 3" % csc)
+        sweep = [rq for rq in _REQ_RE.findall(o["ioctl"]) if rq in ("8002d010", "8002d012")]
+        check("ocal.mcg.step_bound.%s" % csc,
+              o["ack"].startswith(b"errorcode=-1 ") and b"No memory for points" in o["case_stdout"] and not sweep
+              and o["flush_stdout"] != b"",
+              "ack %r stdout %r sweep requests %d" % (o["ack"][:80], o["stdout"][-160:], len(sweep)))
     fv, fo = dv.stop(), do.stop()
     check("ocal.mcg.exit", fv["rc"] == fo["rc"], "exit rc differs: v=%r o=%r" % (fv["rc"], fo["rc"]))
 
@@ -1274,7 +1284,7 @@ def control_tables(a, build, workroot, our):
             print("     %-14s %-46s vendor %s" % (name, cmd[:46], v["ack"].decode("latin1").strip()[:70]))
     # #CLONE-DELTA(ocal image revision) (DEVIATIONS §G, TASKS #657 A7): no "Image Revision" line, an /etc/peterpon_release —
     # the vendor's read fails (-1, nothing stamped), ours stamps the release's revision; LAST, the release file stays behind
-    rel = {"../etc/peterpon_release": b"PETERPON_NAME=Peter-Pon\nPETERPON_REVISION=r999\nPETERPON_FIXES=81\n",
+    rel = {"../etc/peterpon_release": b'PETERPON_NAME="Peter-Pon"\nPETERPON_REVISION="r999"\nPETERPON_FIXES="81"\n',
            _GC: b"config goi 'global'\n\toption x '1'\n", _GD: b"config goi 'monitor'\n"}
     _table_state(dv, rel)
     _table_state(do, rel)

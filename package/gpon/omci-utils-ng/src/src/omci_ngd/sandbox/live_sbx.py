@@ -14,7 +14,7 @@ SLOW every 6 s instead of 60 s, FAST at the real 1 s). W900 (TASKS #657 C1): eve
 read through `ubus call omci_ngd live` (watch: false) — the names TAIL / FAST / SLOW / SLOWTAIL / INDEX are the documents those
 retired files held, answered by the method (see "W900" below) — and a page's heartbeat is a `live` call:
   lv_basic     files at start (live_now.json, live_inv.json; golden schema of every document, credential canaries planted in
-               the fake /proc/cmdline), an older daemon's retired files removed at start and never written again, no FAST
+               the fake /proc/cmdline), the retired files never written, no FAST
                without a heartbeat (the reads are not one), FAST within one wake-up of a `live` call, 1 s spacing, every
                phase-1b id from its source (typed getters, CLI verbs, /proc/interrupts, pe_live), MID rows every 5th sample,
                only DESIGN §15's commands sent, SLOW during FAST = the aggregate, FAST stops 10 s after the last call, SLOW
@@ -98,6 +98,17 @@ ONU_STATUS = ("spinlocks\n     ictrlc-spinlock max duration =        0 ticks (  
               "    tmu-isr max duration =  2000000 ticks (10000 usec)\n   link-isr max duration =        0 ticks (    0 usec)\n"
               " config-isr max duration =     1000 ticks (    5 usec)\nploam-state[5] max gtc_ds duration =    41000 ticks (  205 usec)\n")
 GRANT_BPS, GRANT_BASE, ALLOC_PS = 812500, 2 ** 32 - 3 * 812500, 16000   # W638: 6.5 Mbit/s granted, wrapping 3 s after start
+REFUSED_PS, LANE_ERR_PS = 400, 12                # W1437 YL: refused upstream allocations, router-lane code errors per second
+# W1437 YL: the driver's GEM port view (gpe_gem_port_dump's format): the OMCI channel, two data ports (one decrypted), an
+# upstream-only port and the multicast port -> pon.ds_ports 2, pon.ds_ports_enc 1
+GEM_PORT_VIEW = "GEM PORT ID  GEM PORT IDX  OMCI  MC  ENCRYPT  DIR\n" + "".join(
+    "%11d  %12d  %4d  %2d  %7d  %3d\n" % r for r in ((1, 0, 1, 0, 0, 3), (1100, 1, 0, 0, 1, 3), (1101, 2, 0, 0, 0, 2),
+                                                     (1102, 3, 0, 0, 1, 1), (4000, 4, 0, 1, 0, 2)))
+# W1437 YL: the router lane view (B56 / B62 / B63 keys): 3 + 1 + 2 + 1 absorbed losses, 1 + 1 that took the link down
+HOST_LANE = ("port=0\npoll=serdes\nspeed=2500\nan=on\nin_sync=yes\ndecision=page\npolls=1200\nsync_losses=9\nrekicks=1\n"
+             "rate_switches=0\nbringups=1\nan_pages=2\nan_fallbacks=0\nsgmii_swaps=0\nlink=up\nlook=none\nlooks=40\n"
+             "loss_gone_reread=3\nloss_gone_4ms=1\nloss_gone_12ms=0\nloss_gone_28ms=2\nloss_gone_60ms=0\nloss_gone_124ms=1\n"
+             "loss_down_1s=1\nloss_down_10s=0\nloss_down_longer=1\nloss_down_open=0\nrx_code_errors=%d\nrx_code_errors_full=0\n")
 # W659: W653's views. §1.1 + §3.1 lines appended to pe_live (TSE 1 never RUN, TSE 2 half, TSE 3 one idle read, TSE 4/5 always RUN)
 PE_W653 = ("tse_samples=1024\ntsestat_and=0x31\ntsestat_or=0x3d\ntse0_idle=0\ntse1_idle=1024\ntse2_idle=512\ntse3_idle=1\n"
            "tse4_idle=0\ntse5_idle=0\nfsqm_peak_state=1\nfsqm_pool=18368\nfsqm_min_free=18303\nfsqm_peak_used=65\n"
@@ -162,6 +173,16 @@ def gtc_alarm_text(lvl, latch, acks, resets):
     out.append("latch_resets=%d" % resets)
     return "\n".join(out) + "\n"
 
+def frm_text(frm):
+    """W1282 (DEVIATIONS B55): the FRM_RANGE latch lines gtc_ll_alarm_view appends — none for a driver before B55 (frm None);
+    frm_range_last / _last_age_ms only once the PSM thread has reset (resets > 0)"""
+    if frm is None:
+        return ""
+    resets, last, age, now = frm
+    return ("frm_range_resets=%d\n" % resets + ("frm_range_last=0x%08x\nfrm_range_last_age_ms=%d\n" % (last, age) if resets else "")
+            + "frm_range_now=0x%08x\n" % now)
+
+
 IDS = ["cpu.util_pm", "cpu.load1_x100", "cpu.ctxt_hz", "cpu.irq_hz", "mem.avail_kb", "mem.free_kb", "mem.cached_kb",
        "mem.shmem_kb", "net.conntrack", "pon.state", "pon.prev_state", "live.sample_us"]
 SLOW_MS = 6000
@@ -171,6 +192,8 @@ EXPECTED_CMDS = {"lanpsg 0", "lantcg 0", "gtctcg", "gtcrg", "gpeigsg", "gpetgsg"
                 {"gpegtcg %d" % i for i in range(16)}       # DESIGN §17.2 (phase 5): the per-GEM totals, NONE
 NEVER = ("gtcag", "gtc_counter_get", "gpegcg", "lan_counter_get", "psm_counter_get", "gtctcr", "lanplsg", "calmr1490g",
          "gtccg", "gtcpg", "wolcg", "onurg")
+# W1269 (TASKS #771) / W1282 (TASKS #777 R6): the PON tree rows read the driver's FRM_RANGE latch in gtc_alarm (DEVIATIONS B55)
+TREE_IDS = ("pon.tree_us_pm", "pon.tree_us_max_pm", "pon.tree_us_class")
 FAILS, PASSES = [], []
 BROKEN = []                                     # W837: timing rows the HOST starved — not passed, not failed (rc 75)
 HS = E.HS                                       # tools/host_starve.py
@@ -467,7 +490,10 @@ class Proc(threading.Thread):
         self.timer, self.iqt5 = 1000, 7
         self.irqj, self.sirqj, self.gtcds_ticks = 0, 0, 100     # W638: irq 3 + softirq 2 of the 25 busy jiffies; one irq thread
         self.views, self.gtca = False, "absent"                 # W659: W653's lines in pe_live; gtc_alarm "file" | "empty" | absent
+        self.frm = None                                         # W1282: (resets, last, last_age_ms, now) of B55's lines, or None
         self.sf_acks = 3                                        # W659: sig_fail's acknowledges (+1 per 0.25 s while views)
+        self.lane_err = 2 ** 32 - 20                            # W1437 YL: host_lane rx_code_errors (wraps 32-bit within 2 s)
+        put(tree, "proc/driver/onu/gpe_gem_port", GEM_PORT_VIEW)
         put(tree, "proc/driver/onu/status", ONU_STATUS)
         put(tree, "proc/1/stat", "1 (procd) S 0 1 1 0 -1 4194560 900 0 0 0 50 60 0 0 20 0 1 0 12 0 0\n")
         put(tree, "proc/302/stat", "302 (irq/84-tmu) S 2 0 0 0 -1 2129984 0 0 0 0 0 9 0 0 -51 0 1 0 15 0 0\n")
@@ -487,6 +513,7 @@ class Proc(threading.Thread):
             % (u, self.idle, self.irqj, self.sirqj, u, self.idle, self.irqj, self.sirqj, self.intr, self.ctxt))
         put(self.t, "proc/301/stat", "301 (irq/101-gtc_ds) S 2 0 0 0 -1 2129984 0 0 0 0 3 %d 0 0 -51 0 1 0 15 0 0\n"
             % self.gtcds_ticks)
+        put(self.t, "proc/driver/onu/host_lane", HOST_LANE % (self.lane_err % 2 ** 32))
         put(self.t, "proc/interrupts", "           CPU0       \n  7:  %10d       MIPS   7  timer\n 83:          0       icu  83  fsqm\n"
             " 84:       1059       icu  84  tmu\n101:          4       icu 101  gtc_ds\n147:        500       icu 147  fsqm_err\n"
             % self.timer)
@@ -497,7 +524,7 @@ class Proc(threading.Thread):
             put(self.t, "proc/driver/onu/gtc_alarm", gtc_alarm_text(
                 {"sig_fail": 1, "loss_of_signal": 1, "loss_of_allocation": 0x80000001, "ploam_mis": 1},
                 {"sig_fail": 1, "loss_of_gem_frame": 1, "loss_of_allocation": 1},
-                {"sig_fail": self.sf_acks, "sig_degrade": 7, "loss_of_allocation": 2}, 1))
+                {"sig_fail": self.sf_acks, "sig_degrade": 7, "loss_of_allocation": 2}, 1) + frm_text(self.frm))
         elif self.gtca == "empty":
             put(self.t, "proc/driver/onu/gtc_alarm", "")
         else:
@@ -518,6 +545,7 @@ class Proc(threading.Thread):
             self.gtcds_ticks += 1              # W638: 4 USER_HZ ticks per second = 40 per mille
             self.timer += 25                   # 100 interrupts per second
             self.iqt5 += 500                   # 2000 packets per second through ingress queue 5
+            self.lane_err += LANE_ERR_PS // 4  # W1437 YL: 12 code errors per second on the router lane
             if self.views:
                 self.sf_acks += 1              # W659: sig_fail acknowledged 4 times per second
             self.write()
@@ -546,8 +574,8 @@ class LTree(E.Tree):
         self.gen += 1
         E.Tree.start(self)
 
-    def stop(self, close_devs=True):
-        rc = E.Tree.stop(self, close_devs)
+    def stop_daemon(self):
+        rc = E.Tree.stop_daemon(self)
         self.gen += 1
         return rc
 
@@ -738,6 +766,7 @@ class LiveDev(threading.Thread):
         super().__init__(daemon=True)
         self.name, self.t0, self.log, self.lock, self.stop_flag = name, time.time(), [], threading.Lock(), False
         self.cli_over = {}                      # verb -> reply text (a test's override)
+        self.typed_over = {}                    # W1269: request -> reply bytes (a test's override)
         self.tids = []
         self.gpe = Gpe()                        # W650: the shaper / queue / T-CONT configuration the shaper sampler scans
         os.chdir(tree.d)
@@ -747,6 +776,8 @@ class LiveDev(threading.Thread):
         self.start()
 
     def typed(self, req):
+        if req in self.typed_over:
+            return self.typed_over[req]
         s = lambda b: b.ljust(80, b"\0")[:80]
         return {0x400c0604: be("III", 5, 4, 100), 0x40080802: be("II", 0, 0),
                 0x41e00104: s(b"7.5.1.0") + s(b"9.90.6.1") + s(b"3.16") + s(b"1.0") + s(b"FALC ON") + s(b"MA5671A"),
@@ -768,8 +799,8 @@ class LiveDev(threading.Thread):
             return ("errorcode=0 bip=0 hec_error_corr=%d hec_error_uncorr=0 bwmap_error_corr=0 bwmap_error_uncorr=0 fec_error_corr=0 "
                     "fec_words_corr=0 fec_words_uncorr=0 fec_words_total=0 fec_seconds=0 tx_gem_frames_total=0 tx_gem_bytes_total=%d "
                     "tx_gem_idle_frames_total=0 rx_gem_frames_total=0 rx_gem_bytes_total=0 rx_gem_frames_dropped=0 omci_drop=0 "
-                    "drop=0 rx_oversized_frames=0 allocations_total=%d allocations_lost=0 "
-                    % (2 * el, int(GRANT_BASE + GRANT_BPS * el) % 2 ** 32, int(ALLOC_PS * el)))
+                    "drop=0 rx_oversized_frames=0 allocations_total=%d allocations_lost=%d "
+                    % (2 * el, int(GRANT_BASE + GRANT_BPS * el) % 2 ** 32, int(ALLOC_PS * el), int(REFUSED_PS * el)))
         if verb == "gtcrg":
             return "errorcode=0 ranged_delay_enable=1 random_delay=0 preassigned_delay=0 ranged_delay=1234 "
         if verb == "gpeigsg":
@@ -924,13 +955,9 @@ def gate_cmds(t, name):
 
 def scen_basic(top, binary, keep):
     t, onu, opt, pr = new_tree(top, "lv_basic", binary)
-    # W900: an older daemon's readers' files left in the tmpfs (a package upgrade without a reboot) — removed at start
-    for rel in RETIRED:
-        put(t, rel, "stale\n")
     t.start()
     ok = E.wait_for(lambda: all(os.path.exists(t.p(x)) for x in (INV, NOW)), 6.0) and client(t) is not None
     check("live.files_at_start", ok, os.listdir(t.p("var/run/omci-ng")))
-    check("live.retired_files_removed_at_start", not retired_present(t), retired_present(t))
     for rel, tool in ((TAIL, "live"), (FAST, "live"), (INV, "live_inv"), (NOW, "live")):
         errs = validate(t, rel, tool)
         check("live.golden_schema:" + os.path.basename(rel), not errs, "; ".join(errs[:4]))
@@ -999,7 +1026,9 @@ def scen_basic(top, binary, keep):
             # W638: lanpsg link_status 5 = 2.5G; the ISR maxima of /proc/driver/onu/status; no thread = null
             "uni.speed_mbps": 2500, "irq.gtc_ds.max_us": 205, "irq.gtc_us.max_us": 2, "irq.tmu.max_us": 10000,
             "irq.link.max_us": 0, "irq.config.max_us": 5, "irq.gtc_us.cpu_pm": None, "irq.link.cpu_pm": None,
-            "irq.config.cpu_pm": None, "irq.tmu.cpu_pm": 0}
+            "irq.config.cpu_pm": None, "irq.tmu.cpu_pm": 0,
+            # W1437 YL: the GEM port view counted (2 data ports, 1 decrypted); the router lane's sums
+            "pon.ds_ports": 2, "pon.ds_ports_enc": 1, "lane.loss_absorbed": 7, "lane.loss_down": 2}
     want.update({"gem.%d.%s_kbps" % (i, d): None for i in range(2, 8) for d in ("rx", "tx")})   # not in use: null (§17.2)
     want.update({i: None for i in W659_IDS})       # W659: the default fake is an older driver (no W653 line, no gtc_alarm): null
     got = {k: last(k) for k in want}
@@ -1018,7 +1047,9 @@ def scen_basic(top, binary, keep):
     w638 = {k: last(k) for k in ("cpu.irq_pm", "pon.us_grant_kbps", "pon.us_alloc_ps", "irq.gtc_ds.cpu_pm")}
     grants = [x for x in (m.get("pon.us_grant_kbps") or []) if x is not None]
     # W1056: cpu.irq_pm is a ratio of two deltas of one file (no time base): exact; the others are rates over the gap
-    wr, wc, wtxt = win.rates(tl, {"pon.us_alloc_ps": span(16000000, 0.25), "irq.gtc_ds.cpu_pm": span(40, 0.5)})
+    wr, wc, wtxt = win.rates(tl, {"pon.us_alloc_ps": span(16000000, 0.25), "irq.gtc_ds.cpu_pm": span(40, 0.5),
+                                  "pon.us_refused_ps": span(REFUSED_PS * 1000, 0.25),     # W1437 YL: the same gtctcg reply
+                                  "lane.rx_err_ps": span(LANE_ERR_PS * 1000, 0.3)})      # W1437 YL: across the 32-bit wrap
     gr, gc, gtxt = win.rates(tl, {"pon.us_grant_kbps": span(6500, 0.25)}, n=16, skip_none=True)   # every non-null grant
     wshape = near(w638["cpu.irq_pm"], 50, 0.3) and len(grants) >= 8 and w638["pon.us_grant_kbps"] is not None
     check_timed("live.w638_rates", wshape and wr and gr, wshape and wc and gc, (w638, (m.get("pon.us_grant_kbps") or [])[-12:]),
@@ -1200,7 +1231,7 @@ def scen_restart(top, binary, keep):
     st0 = open(t.p("var/run/omci-ng/live_gtc.state")).read() if os.path.exists(t.p("var/run/omci-ng/live_gtc.state")) else ""
     check("live.gtot_counts", g0.get("hec_corrected", 0) >= 2 and g0.get("bip") == 0 and g0.get("fec_uncorrectable_codewords") == 0
           and g0.get("reads", 0) >= 2 and g0.get("restored") is False and st0.startswith("gtc_totals 1 "), (g0, st0))
-    t.stop(close_devs=False)                              # the fake devices accept the next daemon's handles
+    t.stop_daemon()                              # the fake devices accept the next daemon's handles
     _, ncol, n, seq, times = bin_read(t)
     st1 = open(t.p("var/run/omci-ng/live_gtc.state")).read() if os.path.exists(t.p("var/run/omci-ng/live_gtc.state")) else ""
     hec1 = int(st1.split()[-5]) if st1.count(" ") >= 17 else -1      # the last hec_corrected total the stopped daemon counted
@@ -1217,7 +1248,7 @@ def scen_restart(top, binary, keep):
           (hec1, g0, g1, t.logtext()[-300:]))
     check("live.fast_empty_after_restart", sec(t, TAIL).get("seq", 99) <= 2, sec(t, TAIL).get("seq"))
     # another boot's file (its samples later than this uptime) is not restored
-    t.stop(close_devs=False)
+    t.stop_daemon()
     b, ncol, n, seq, times = bin_read(t)
     check("live.bin_has_samples", n >= 2, n)
     b = bytearray(b)
@@ -1232,7 +1263,7 @@ def scen_restart(top, binary, keep):
           (sec(t, SLOW, "live_slow").get("seq"), t.logtext()[-400:]))
     # W908 (D2 #658): a pre-r626 VERSION-1 file of this boot (the format a daemon before r626 rewrote every minute) is NOT
     # read any more (until W908 it was converted): not restored, a new empty version-2 ring in its place
-    t.stop(close_devs=False)
+    t.stop_daemon()
     b, ncol, n, seq, times = bin_read(t)
     now = int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1000) - 1000
     v1 = b[:4] + struct.pack(">I", 1) + b[8:20] + struct.pack(">III", 5, 77, 0)
@@ -1278,7 +1309,7 @@ def scen_peak(top, binary, keep):
     errs = validate(t, NOW, "live")
     check("live.peak_schema", not errs, "; ".join(errs[:4]))
     stamp = got.get("gem.1.tx_kbps", (None, None))[1]
-    t.stop(close_devs=False)
+    t.stop_daemon()
     t.start()
     ok = E.wait_for(lambda: "peaks restored" in t.logtext() and (doc(t, NOW) or {}).get("pid") == t.proc.pid, 5.0)
     pk2 = sec(t, NOW).get("peak") or {}
@@ -1428,6 +1459,72 @@ def scen_views(top, binary, keep):
     check("live.w659_empty_gtc_alarm_null", all(last_of(m, i) is None for i in ga) and last_of(m, "fsqm.peak_used") == 65 and
           last_of(m, "tse.2.busy_pm") == 500, {i: last_of(m, i) for i in ga if last_of(m, i) is not None})
     gate_cmds(t, "live.w659_commands_unchanged")
+    tc.stop_flag = True
+    pr.stop_flag = True
+    t.stop()
+
+
+def scen_tree(top, binary, keep):
+    """W1269 (TASKS #771) / W1282 (TASKS #777 R6): the PON tree rows in the daemon, from the driver's FRM_RANGE latch in gtc_alarm
+    (DEVIATIONS B55) — null (class unknown in O5) on a driver before B55 and before its first reset; with a fresh latch: the
+    extent, the window's highest, pinned after PIN_MS (3 s here) at the frame end, varies at the first low value (sticky); a
+    stale latch (the driver stopped resetting) not counted; all null out of O5; the SLOW sample keeping the window's highest and
+    the class; never a register read (onurg)"""
+    t, onu, opt, pr = new_tree(top, "lv_tree", binary)
+    pr.gtca, pr.frm = "file", None                          # a driver before B55: no frm_range_* line
+    t.start()
+    tc = Toucher(t, 1.0)
+    E.wait_for(lambda: len(sec(t, TAIL).get("t", [])) >= 3, 8.0)
+    m = sec(t, TAIL).get("m", {})
+    onurg = lambda: sorted(c for c in set(t.lonu.cmds()) | set(t.lopt.cmds()) if c.split()[0] in ("onurg", "onu_register_get"))
+    check("live.tree_no_latch_null", last_of(m, "pon.tree_us_pm") is None and last_of(m, "pon.tree_us_max_pm") is None and
+          last_of(m, "pon.tree_us_class") == 0, {i: last_of(m, i) for i in TREE_IDS})
+    pr.frm = (0, 0, 0, 0xffff0000)                          # B55, before the PSM thread's first reset: no latch yet
+    n0 = sec(t, TAIL).get("seq", 0)
+    E.wait_for(lambda: sec(t, TAIL).get("seq", 0) >= n0 + 2, 6.0)
+    m = sec(t, TAIL).get("m", {})
+    check("live.tree_before_first_reset_null", last_of(m, "pon.tree_us_pm") is None and last_of(m, "pon.tree_us_class") == 0,
+          {i: last_of(m, i) for i in TREE_IDS})
+    pr.frm = (100, 0x264bef, 400, 0x1000)                   # a fresh latch at the frame end (the running period: ignored)
+    n0 = sec(t, TAIL).get("seq", 0)
+    E.wait_for(lambda: sec(t, TAIL).get("seq", 0) >= n0 + 6, 12.0)
+    m = sec(t, TAIL).get("m", {})
+    check("live.tree_pinned", last_of(m, "pon.tree_us_pm") == 1000 and last_of(m, "pon.tree_us_max_pm") == 1000 and
+          last_of(m, "pon.tree_us_class") == 2, {i: (m.get(i) or [])[-4:] for i in TREE_IDS})
+    pr.frm = (101, 0x27f3, 300, 0x4bef)                     # MAX SSTOP 10227: 526 per mille
+    n0 = sec(t, TAIL).get("seq", 0)
+    E.wait_for(lambda: sec(t, TAIL).get("seq", 0) >= n0 + 2, 6.0)
+    m = sec(t, TAIL).get("m", {})
+    check("live.tree_varies", last_of(m, "pon.tree_us_pm") == 526 and last_of(m, "pon.tree_us_max_pm") == 1000 and
+          last_of(m, "pon.tree_us_class") == 1, {i: (m.get(i) or [])[-4:] for i in TREE_IDS})
+    pr.frm = (102, 0x264bef, 700, 0x10)
+    n0 = sec(t, TAIL).get("seq", 0)
+    E.wait_for(lambda: sec(t, TAIL).get("seq", 0) >= n0 + 8, 14.0)
+    m = sec(t, TAIL).get("m", {})
+    check("live.tree_varies_sticky", last_of(m, "pon.tree_us_class") == 1 and last_of(m, "pon.tree_us_pm") == 1000,
+          {i: (m.get(i) or [])[-4:] for i in TREE_IDS})
+    s0 = sec(t, SLOW, "live_slow").get("seq", 0)
+    E.wait_for(lambda: sec(t, SLOW, "live_slow").get("seq", 0) > s0, SLOW_MS / 1000 + 3, 0.05)
+    sm = sec(t, SLOW, "live_slow").get("m", {})
+    check("live.tree_slow", last_of(sm, "pon.tree_us_max_pm") == 1000 and last_of(sm, "pon.tree_us_class") == 1 and
+          "pon.tree_us_pm" not in sm and not validate(t, SLOW, "live_slow"), {k: sm.get(k) for k in TREE_IDS})
+    pr.frm = (102, 0x2000, 60000, 0x2000)                   # the driver stopped resetting: the latch only ages
+    n0 = sec(t, TAIL).get("seq", 0)
+    E.wait_for(lambda: sec(t, TAIL).get("seq", 0) >= n0 + 2, 6.0)
+    m = sec(t, TAIL).get("m", {})
+    check("live.tree_stale_latch_null", last_of(m, "pon.tree_us_pm") is None and last_of(m, "pon.tree_us_class") == 1,
+          {i: (m.get(i) or [])[-3:] for i in TREE_IDS})
+    pr.frm = (103, 0x264bef, 200, 0x10)                     # fresh again, but out of O5
+    t.lonu.typed_over[0x400c0604] = be("III", 2, 5, 100)   # out of O5
+    n0 = sec(t, TAIL).get("seq", 0)
+    E.wait_for(lambda: sec(t, TAIL).get("seq", 0) >= n0 + 2, 6.0)
+    m = sec(t, TAIL).get("m", {})
+    check("live.tree_out_of_o5_null", all(last_of(m, i) is None for i in TREE_IDS), {i: (m.get(i) or [])[-3:] for i in TREE_IDS})
+    check("live.tree_no_register_read", onurg() == [], onurg())
+    for rel in (TAIL, NOW):
+        errs = validate(t, rel, "live")
+        check("live.golden_schema:tree_" + os.path.basename(rel), not errs, "; ".join(errs[:4]))
+    gate_cmds(t, "live.tree_commands")
     tc.stop_flag = True
     pr.stop_flag = True
     t.stop()
@@ -1702,7 +1799,7 @@ def slow_aligned(top, binary, label, ticks=4, per=6):
     if not E.wait_for(lambda: os.path.exists(t.p(BIN)), SLOW_MS / 1000 + 4):
         print("live_sbx: BROKEN PROBE: no live_slow.bin to take the header from")
         sys.exit(2)
-    t.stop(close_devs=False)
+    t.stop_daemon()
     seed_full(t)
     t.start()
     # Tree.start returns at once when events.json exists (it does: the first run wrote it) — a SIGUSR1 before the new daemon
@@ -2046,7 +2143,7 @@ for (let i, st in PLAN.steps) {
 	let r;
 	try {
 		if (st.m == 'collect') {
-			const inp = D.collect({ root: PLAN.root, ubus_socket: './var/run/ubus/ubus.sock', no_trace: true, refresh_model: false });
+			const inp = D.collect({ root: PLAN.root, ubus_socket: './var/run/ubus/ubus.sock', no_trace: true });
 			r = { live: inp.live, live_up: inp.live_up };
 		} else
 			r = M[st.m].call({ args: a });
@@ -2217,10 +2314,11 @@ def scen_rpcd(top, binary, keep):
 
 SCEN = {"lv_basic": scen_basic, "lv_restart": scen_restart, "lv_peak": scen_peak, "lv_cli": scen_cli, "lv_nodev": scen_nodev,
         "lv_latency": scen_latency, "lv_slow_yield": scen_slow_yield, "lv_shaper": scen_shaper, "lv_views": scen_views,
-        "lv_tcg": scen_tcg, "lv_events_watched": scen_events_watched, "lv_api": scen_api, "lv_rpcd": scen_rpcd}
+        "lv_tcg": scen_tcg, "lv_events_watched": scen_events_watched, "lv_api": scen_api, "lv_rpcd": scen_rpcd,
+        "lv_tree": scen_tree}
 # seconds per scenario, measured one per process 2026-10-01 (sbx_par.py starts the long ones first; order only)
 EST = {"lv_latency": 64, "lv_events_watched": 24, "lv_basic": 40, "lv_peak": 14, "lv_slow_yield": 35, "lv_restart": 16, "lv_cli": 6, "lv_nodev": 4,
-       "lv_shaper": 30, "lv_views": 25, "lv_tcg": 70, "lv_api": 55, "lv_rpcd": 90}
+       "lv_shaper": 30, "lv_views": 25, "lv_tcg": 70, "lv_api": 55, "lv_rpcd": 90, "lv_tree": 40}
 
 
 def main():

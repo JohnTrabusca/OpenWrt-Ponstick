@@ -21,7 +21,8 @@
  *                            image, versions that differ. With the switch on, each slot's package list marks those rows too.
  *   I.inspect(slot, force) -> Promise    what the buttons do (a page may call it)
  *   I.state(slot)  -> { busy, reply, error, readAt }
- *   pure: pps.release(text) (KEY=value lines → object) · pps.vendorLine(text) · pps.diff(pkgsA, pkgsB) → { onlyA, onlyB, differ, same }
+ *   (this file's own, pure: vendorLine(text) · diff(pkgsA, pkgsB) → { onlyA, onlyB, differ, same }; a release file is parsed by
+ *   gpon.releaseOf)
  * The backend caches every complete answer per slot + a key of the uImage header and the rootfs superblock (a rewritten slot is
  * read again); "Read again" asks with force: true. A document with `errors[]` is shown with what it has and the errors named.
  * ⚠ LIMITATIONS: "read at" is the browser's clock minus the answer's age_s; the package list is names and versions only (the
@@ -67,16 +68,19 @@ function injectStyle() {
 		'.pps-filter { display:flex; flex-wrap:wrap; align-items:center; gap:.4em .8em; margin:0 0 .4em }',
 		'.pps-filter input { flex:1 1 10em; min-width:0; max-width:18em; margin:0 }',
 		'.pps-filter span { font-size:12px; color:var(--pp-muted-fg, #5f6b7a); font-variant-numeric:tabular-nums }',
-		'.pps-list { max-height:18em; overflow:auto; border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); border:1px solid var(--border-color-low, rgba(127,127,127,.2)) }',
+		'.pps-list { max-height:18em; overflow:auto; border-radius:8px; border:1px solid var(--border-color-low, rgba(127,127,127,.2)) }',
 		'.pps-hscroll { overflow-x:auto; max-width:100% }',
 		/* #531: footstrap's sticky table heading inside a scrolling box slid over the first row — it sticks to the box's top here */
-		':is(.pps-list, .pps-hscroll) :is(.th, th) { top:0 !important }',
+		/* (each part names OUR class outside any :is(): footstrap reads a part whose only names sit inside a functional
+		   pseudo-class as reaching every page, re-hosts the whole sheet and switches it off on the page that did not inject
+		   it — this sheet serves Under the hood AND the Flash page: see pp_theme.js adapt()) */
+		'.pps-list .th, .pps-list th, .pps-hscroll .th, .pps-hscroll th { top:0 !important }',
 		'.pps-list table { display:table; width:100%; border-collapse:collapse; font-size:12.5px } .pps-list td { padding:.25em .55em; overflow-wrap:anywhere; ' +
 			'border-bottom:1px solid var(--border-color-low, rgba(127,127,127,.14)) } .pps-list td.v { font-family:monospace; font-size:12px; white-space:nowrap; text-align:right }',
 		'.pps-list tr[hidden] { display:none }',
 		'.pps-list tr.only td:first-child { box-shadow:inset 3px 0 0 var(--primary-color-high, #1976d2) }',
 		'.pps-list tr.differ td:first-child { box-shadow:inset 3px 0 0 var(--warn-color-high, #ef6c00) }',
-		'.pps-mk { display:inline-block; margin-left:.4em; font-size:11px; font-weight:600; padding:0 .45em; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); border:1px solid currentColor; white-space:nowrap }',
+		'.pps-mk { display:inline-block; margin-left:.4em; font-size:11px; font-weight:600; padding:0 .45em; border-radius:999px; border:1px solid currentColor; white-space:nowrap }',
 		'.pps-mk.only { color:var(--pp-info-fg, #1976d2) } .pps-mk.differ { color:var(--pp-warn-fg, #b45309) }',
 		'.pps-cmp { margin:.9em 0 0; min-width:0 }',
 		'.pps-cmp-h { display:flex; flex-wrap:wrap; align-items:center; gap:.5em 1em }',
@@ -85,7 +89,7 @@ function injectStyle() {
 			'padding:.4em .6em .4em 0; border-bottom:1px solid var(--border-color-low, rgba(127,127,127,.18)); vertical-align:top; overflow-wrap:anywhere }',
 		'.pps-cmp-t th { font-size:12px; font-weight:600; color:var(--pp-muted-fg, #5f6b7a) } .pps-cmp-t td:first-child { color:var(--pp-muted-fg, #5f6b7a); width:22% }',
 		'.pps-cmp-t tr.d td:not(:first-child) { font-weight:600 } .pps-cmp-t tr.d td:first-child::after { content:" ≠"; color:var(--pp-warn-fg, #b45309); font-weight:700 }',
-		'.pps-sum { display:flex; flex-wrap:wrap; gap:.4em; margin:.3em 0 .5em } .pps-sum span { font-size:12.5px; padding:.2em .65em; border-radius:calc(var(--fs-radius-base, 12px) * 16 / 12); ' +
+		'.pps-sum { display:flex; flex-wrap:wrap; gap:.4em; margin:.3em 0 .5em } .pps-sum span { font-size:12.5px; padding:.2em .65em; border-radius:999px; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); font-variant-numeric:tabular-nums }',
 		'.pps-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap:.7em 1.2em }',
 		'.pps-cols h5 { margin:.2em 0 .3em; font-size:12.5px; font-weight:650; color:var(--pp-muted-fg, #5f6b7a) }',
@@ -97,19 +101,6 @@ function injectStyle() {
 }
 
 /* ---------------------------------------------------------------- pure helpers */
-/* KEY=value lines (values in ' or " quotes, or bare) -> object; null for no text */
-function release(text) {
-	if (typeof text !== 'string' || !text)
-		return null;
-	const out = {};
-	text.split('\n').forEach(function(l) {
-		const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(?:'([^']*)'|"([^"]*)"|(\S*))\s*$/);
-		if (m)
-			out[m[1]] = m[2] != null ? m[2] : (m[3] != null ? m[3] : m[4]);
-	});
-	return Object.keys(out).length ? out : null;
-}
-
 /* /opt/lantiq/image_version: the stock one is a banner framed by lines of dashes — the words inside, on one line */
 function vendorLine(text) {
 	if (typeof text !== 'string')
@@ -161,7 +152,7 @@ function imageName(slot) {
 /* the facts of one document, as the rows the card and the comparison share: [ key, label, text, sub? ] */
 function facts(doc) {
 	const u = doc.uimage, r = doc.rootfs || {}, f = doc.files || {};
-	const osr = release(f['/etc/openwrt_release']) || {}, pp = release(f['/etc/peterpon_release']) || {};
+	const osr = gpon.releaseOf(f['/etc/openwrt_release']) || {}, pp = gpon.releaseOf(f['/etc/peterpon_release']) || {};
 	const pk = Array.isArray(doc.packages) ? doc.packages : null;
 	const kernel = u ? [ u.name || _('(no name)'), [ utc(u.created_s), mib(u.size) ].filter(function(x) { return x; }).join(' · ') ] : [ null ];
 	return [
@@ -312,13 +303,7 @@ function inspector(o) {
 				kids.push(E('ul', { 'class': 'pps-errs' }, errs.map(function(e) { return E('li', {}, ERR_WORDS[e] ? [ ERR_WORDS[e] ] : [ _('A part could not be read:'), ' ', E('code', {}, [ e ]) ]); })));
 			kids.push(pkgList(slot, doc));
 		}
-		dom_content(node, kids);
-	}
-
-	function dom_content(node, kids) {
-		while (node.firstChild)
-			node.removeChild(node.firstChild);
-		kids.forEach(function(k) { if (k) node.appendChild(k); });
+		ppt.content(node, kids.filter(Boolean));
 	}
 
 	function paintCompare() {
@@ -365,7 +350,7 @@ function inspector(o) {
 				kids.push(E('p', { 'class': 'pps-note' }, [ !pa && !pb ? _('Neither image keeps a package list, so only the facts above can be compared.')
 					: _('%s keeps no package list (the stock firmware has none), so the packages cannot be compared.').format(slotName(pa ? 1 : 0)) ]));
 		}
-		dom_content(cmpNode, kids);
+		ppt.content(cmpNode, kids.filter(Boolean));
 	}
 
 	return {
@@ -389,9 +374,5 @@ function inspector(o) {
 }
 
 return baseclass.extend({
-	injectStyle: injectStyle,
-	inspector: inspector,
-	release: release,
-	vendorLine: vendorLine,
-	diff: diff
+	inspector: inspector
 });

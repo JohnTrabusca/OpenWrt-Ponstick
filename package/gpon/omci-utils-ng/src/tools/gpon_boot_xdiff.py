@@ -45,11 +45,15 @@ and the new side logs that it moved it — that one line new-only, /etc/omci-ng/
 reader's value, the env's current copy the reference's without the variable; the other copy and the flags are the writes'
 order, not compared), and D-20 (W1000: the boot without an LCT address — the reference's misspelled `[lct.sh] Invaild ip
 address …` line and the new side's `[config_onu] No LCT address …` line, one for one; declared only where the reference HAS the
-lct.sh line — a native reference's own config_onu line is compared as it is), and D-21 (W1023 — W1020 O3; W1026, vie_native.d21
+lct.sh line — a native reference's own config_onu line is compared as it is), and D-31 (W1433 AU3, vie_native.d31's
+pair: lct.sh's `Setting Lct Proto back to static ... uci set network.lct.proto=static`, which set nothing, and the new side's
+`[config_onu] The LCT interface's protocol is <proto>, not static: left as configured.` line, as many times on each side; the
+reference's text is the same in a script and a native reference, so it is declared for both), and D-21 (W1023 — W1020 O3; W1026, vie_native.d21
 — the ONE model, L1 calls it too: the onu step's gtccs / gtci / psmcs / gpei / gpe_tod_nmea_cfg_set CLI texts with every empty or
 refused option at the registry's default, equal only where the new text is exactly that rule over the case's configuration and the
 reference's those values with the empty ones dropped; each refusal's syslog line and boot.refused row new-only, confirmed by the new
-config_onu's key_check — cases omcid.sh:no_onu, omcid.sh:no_gpon, d3_distinct), and D-26 (W1169 — vie_native.d26_files, W1182:
+config_onu's key_check — cases omcid.sh:no_onu, omcid.sh:no_gpon, d3_distinct), D-28 (W1291: E1, the i2c-0 check and its record
+gone, the banks from the census — d28_stream), and D-26 (W1169, RETIRED with W1291 — W1182:
 sfp_i2c's EEPROM check says what it saw in one syslog line and its record sfp_i2c.hw_eeprom gains ` acks=<hex>`; declared only
 where the reference has neither, each line the form of the record's verdict, at most one per `-d yes`, the record the
 reference's text + exactly that token; the box's i2c-0 cannot be addressed, so every case is `nobus` and the scan of
@@ -58,6 +62,21 @@ serves correct checksums", SFP-CC; W1255: r682's bless failed every boot case on
 with their checksums the sums of their bytes (the built-in defaults: stock2's A0 CC_BASE / CC_EXT 00 / 00 and A2 CC_DMI ff), so a
 `set` load pair may differ ONLY at A0 63 / 95, A2 95 with the new side's bytes the sums (sbx_diff's SFP-CC rule), and the run record
 sfp_i2c.br (compared as text) only at its base's CC_BASE, the new one the sum — per line; any other byte stays a difference.
+And D-29 (DEVIATIONS §G "MAC one home"; vie_native.d29_files — the ONE model, L1 calls it too; GX1: r684's trial failed case
+lct.sh:nomac_flash on it): the reference's lct.sh copied the LCT MAC into network.lct.macaddr and a flash boot with ip= committed
+it to /etc/config/network; the new boot writes no copy. Declared only where the reference's lct section holds exactly ONE
+`option macaddr` line the new one lacks, the files otherwise equal, its value the MAC the reference's ioctl stream wrote with
+`lan_port_mac_cfg_set` (handed to the model in its stub-stream words: L2 runs the real onu); the uncommitted delta alike
+(tmp/.uci/network holding only network.lct.macaddr lines, the new side none) — any other shape stays a difference.
+And D-33 (W1437 SO2; DEVIATIONS §B B64, §G "start offset option"; vie_native.d33_word / d33_files — the ONE model): the knob
+phase's start-offset knob writes the option's word, or the option table's default (gpon_keys.h .def) over the box's driver
+default (off), and logs ONE line — declared only where the reference has none: that syslog line once (each side's whole kmsg
+view, also where a case does not compare it), its text the knob's for the new side's configuration (its place is L1's axis,
+vie_native.d33_stream), and the parameter file holding exactly that word; any other count, text or value stays a difference.
+And D-34 (W1441 LP, TASKS #868; DEVIATIONS §G "The native bring-up"; vie_native.d34_stream — the ONE model, L1 calls it too): the
+lan step's `lanpcs` CLI text for LAN port 0 under sgmii_mode auto carries THE host lane's duplex / flow / speed / autoneg words
+(omci-utils-ng src/common/omng_host_lane.h, read by the model) where lan.sh's auto decode sent `0 0 0` and `3` — that one line pair,
+every other byte the reference's, declared only where the new stream holds the rewritten text exactly as often.
 D-2 (no /dev/optic0) is L1's new-only case, not run here.
 Anything else that differs is a FAIL.
 FIRST RESULT: port_scoping/a4_specs/W889_native_bringup_proof.md §7.
@@ -69,8 +88,10 @@ reference against itself PASSES; c2 against the SHIM (today's scripts in the nat
 revision has no cli_join.c), m3 the shim with N before O, m4 the shim's lan.sh with a word changed each FAIL, and (W1026, when the
 working tree is native) d21: the working tree's three D-21 cases PASS with D-21 and FAIL without it (W1182: the PASS half is
 what makes the FAIL D-21's — r679's record read "landed" while the cases failed either way; the model's own controls are
-vie_native's c6), and d26: case base PASSES with D-26 and FAILS without it, and d27 alike for D-27 (both shapes also run d27u:
-D-27's model on synthetic pairs — a data byte beside the sums, a sum that is not one, another reply or minor are refused). A NATIVE reference
+vie_native's c6), and d28: case base PASSES with D-28 and FAILS without it, and d27 alike for D-27 (both shapes also run d27u:
+D-27's model on synthetic pairs — a data byte beside the sums, a sum that is not one, another reply or minor are refused), and d29:
+case lct.sh:nomac_flash PASSES with D-29 and FAILS without it, and d29m: vie_native's own D-29 mutant (its c4 row: the working
+tree's gpon committing ANOTHER LCT MAC copy into network.lct) FAILS that case — D-29 is no wider than the copy. A NATIVE reference
 (the default HEAD since #657 B; the shim needs the retired scripts there): c1 the reference against itself, no declaration,
 PASSES; c2 the same WITH the declarations over EVERY case PASSES (a declaration fires per case; none may fire on one side alone);
 and each must FAIL, the reference changed in ONE place: m1 `onu` + `config_onu` rebuilt from the reference's sources without the CLI's trailing
@@ -301,7 +322,7 @@ BOOT_DOCS = {
     "tmp/run/omci-ng/boot.steps": lambda s: re.sub(r"^(\S+ \S+ \S+) \d+ \d+ (-?\d+)$", r"\1 T MS \2", s, flags=re.M),
     "tmp/run/omci-ng/boot.json": lambda s: re.sub(r'"(start_ms|ms|pid|uptime_s|updated_s)":\d+', r'"\1":N',
                                                   s.replace(',"refused":[]', '')),
-    # D-26 (W1182): sfp_i2c's per-boot EEPROM-check record compared as TEXT (vie_native.d26_files reads it), unchanged
+    # the retired EEPROM-check record (W1169's D-26): read as TEXT, so D-28 can tell it is gone
     n.D26_REC: lambda s: s,
 }
 # D-27 (W1238, W1243 S5; DEVIATIONS §G "the EEPROM serves correct checksums", marker SFP-CC; W1255): `sfp_i2c -d yes` loads every
@@ -317,6 +338,72 @@ BOOT_DOCS[D27_REC] = lambda s: s
 D27_LOAD = re.compile(r"^(sfp_i2c-dev SFP([01]) cmd=82845300 nr=0\(set\) ctrl\.len=\d+ count=\d+ start=0 data=\[)([0-9a-f ]*)(\].*)$")
 D27_CC = {0: (63, 95), 1: (95,)}
 D27_MODE = None        # the selftest's d27 control only: "off" = no D-27 (case base must FAIL)
+
+
+# D-28 (W1291, DEVIATIONS §G "A bank shares its address with nobody" items (1)-(3), (7); vie_native.d28_stream is L1's half): the
+# EEPROM is set up ONCE (E0) and from mod_sfp_i2c's census of the router's bus, never from the module's own i2c-0:
+#   · E1 (the chain's second `-d yes`, `-e N`, `-P enable`: from the reference's second /dev/i2c-0 open through its
+#     processing_enable and the closes after it) is dropped from the reference — only where the new stream opens no i2c-0;
+#   · E0's i2c-0 check (its open, its I2C ioctls) is dropped from the reference;
+#   · the reference `-P enable`'s "is it loaded?" read (a get of 640 bytes of each instance right before processing_enable) is
+#     dropped — the driver keeps the flag now (W1291 item 6);
+#   · every addr_set is taken out of both and held to its own property: the new side sets SFP0 0xd0 then SFP1 0xd1 (no census in
+#     the box: both banks LISTEN), the reference SFP0 0x50; the /dev/sfp_eeprom opens go with them (ours opens instance 1 sooner).
+# Any other shape stays a difference.
+D28_MODE = None        # the selftest's d28 control only: "off" = no D-28 (case base must FAIL)
+D28_ADDR = re.compile(r"^sfp_i2c-dev SFP([01]) cmd=80015302 nr=2\(addr_set\) ctrl\.len=\d+ val=([0-9a-f]{2}) ")
+
+
+# D-29 (DEVIATIONS §G "MAC one home"; vie_native.d29_files is THE model, L1 calls it too): the reference's lct.sh copied the LCT
+# MAC into network.lct.macaddr, which its later `uci commit network` (a flash boot with ip=) wrote into /etc/config/network; the
+# new boot writes no copy. d29_files reads the MAC the reference programmed from the stub stream's `onu <lan_port_mac_cfg_set> …`
+# words; L2 runs the REAL onu (no argv line), so the reference's ioctl lines carrying that verb are handed over in those words —
+# the bytes the driver got, and nothing else of the stream. Declared only where d29_files declares (the reference HAS the copy,
+# the new lct section none, the rest equal).
+D29_MODE = None        # the selftest's d29 control only: "off" = no D-29 (case lct.sh:nomac_flash must FAIL)
+D29_IOCTL = re.compile(r"onu cli \[lan_port_mac_cfg_set (\d+)((?: 0x[0-9a-fA-F]{2}){6}) \]")
+
+
+def d29_words(ioctl):
+    """the reference ioctl stream's LAN_PORT MAC writes in vie_native's stub-stream words (d29_files' input)"""
+    out = []
+    for l in ioctl:
+        m = D29_IOCTL.fullmatch(l)
+        if m:
+            out.append("onu <lan_port_mac_cfg_set> <%s>%s" % (m.group(1), "".join(" <%s>" % w for w in m.group(2).split())))
+    return out
+
+
+def d28_stream(ri, ni):
+    """-> (ri, ni, [differences], declared?)"""
+    if D28_MODE == "off" or any("open /dev/i2c-0" in l for l in ni):
+        return ri, ni, [], False
+    opens = [k for k, l in enumerate(ri) if l.startswith("sfp_i2c-dev open /dev/i2c-0 ")]
+    if not opens:
+        return ri, ni, [], False
+    ri = list(ri)
+    if len(opens) == 2:                                    # E1: the second set-up, whole
+        a = opens[1]
+        pe = [k for k in range(a, len(ri)) if "nr=12(processing_enable)" in ri[k]]
+        if pe:
+            b = pe[0] + 1
+            while b < len(ri) and ri[b] == "sfp_i2c-dev close fd=N":
+                b += 1
+            ri = ri[:a] + ri[b:]
+    ri = [l for l in ri if not (l.startswith("sfp_i2c-dev open /dev/i2c-0 ") or l.startswith("sfp_i2c-dev I2C cmd="))]
+    g640 = re.compile(r"^sfp_i2c-dev SFP[01] cmd=c2845301 nr=1\(get\) .*count=640 start=0 ")
+    drop = set()                                           # the old -P enable's read of both instances before processing_enable
+    for p in (k for k, l in enumerate(ri) if "nr=12(processing_enable)" in l):
+        if p >= 2 and g640.match(ri[p - 1]) and g640.match(ri[p - 2]):
+            drop |= {p - 1, p - 2}
+    ri = [l for k, l in enumerate(ri) if k not in drop]
+    nset = [(m.group(1), m.group(2)) for m in map(D28_ADDR.match, ni) if m]
+    d = [] if nset == [("0", "d0"), ("1", "d1")] else ["D-28: the new side's addr_sets %r (want SFP0 d0, SFP1 d1: no census)" % nset]
+    # the addr_sets out of both, and the device opens with them (ours opens /dev/sfp_eeprom1 earlier, for its addr_set: where a
+    # descriptor is opened is not the behaviour compared)
+    ri = [l for l in ri if not (D28_ADDR.match(l) or l.startswith("sfp_i2c-dev open /dev/sfp_eeprom"))]
+    ni = [l for l in ni if not (D28_ADDR.match(l) or l.startswith("sfp_i2c-dev open /dev/sfp_eeprom"))]
+    return ri, ni, d, True
 
 
 def d27_right(d, minor):
@@ -353,7 +440,7 @@ def d27_stream(ri, ni):
 
 def d27_rec(o, nw):
     """the two sfp_i2c.br texts -> True where they differ ONLY at base[63], the new one sum(base[0..62])"""
-    po, pn = n.d26_text(o), n.d26_text(nw)
+    po, pn = n.rec_text(o), n.rec_text(nw)
     if po is None or pn is None or po == pn:
         return False
     a, b = po.rstrip("\n").split(" "), pn.rstrip("\n").split(" ")
@@ -478,6 +565,7 @@ def check(ctx, case, bins_ref, bins_new, raw, verbose):
             print("  BROKEN %s: the reference recorded NO ioctl (the fake device was not reached)" % name)
             return name, ["BROKEN"], buf.getvalue()
         d, note = [], ""
+        k28 = False
         opts = case[4]
         ri, ni = list(ref["ioctl"]), list(new["ioctl"])
         if opts.get("float") and not raw:
@@ -496,10 +584,20 @@ def check(ctx, case, bins_ref, bins_new, raw, verbose):
             if k and not any(l.startswith("onu cli [lanpmcg ") for l in ri):
                 ni = [l for i, l in enumerate(ni) if i not in set(k)]
                 note += " (D-12: the lct step's %d read-back(s) before the filter write)" % len(k)
+            # D-28 (W1291): one EEPROM set-up, from the census (see d28_stream)
+            ri, ni, d28d, k28 = d28_stream(ri, ni)
+            d += d28d
+            if k28:
+                note += " (D-28: E1 and the i2c-0 check gone, the banks from the census)"
             # D-27 (W1238 SFP-CC): the EEPROM loads with their checksum bytes the sums of their bytes — that byte alone, per line
             ri, k27 = d27_stream(ri, ni)
             if k27:
                 note += " (D-27: %d EEPROM load(s) with right checksums)" % k27
+            # D-34 (W1441 LP; vie_native.d34_stream — the ONE model, on the CLI text): LAN port 0's lanpcs under sgmii_mode auto
+            # is THE host lane — the reference's line rewritten in place only where the new stream holds the result as often
+            ri, k34 = n.d34_stream(ri, ni, n.D34_L2)
+            if k34:
+                note += " (D-34: LAN port 0's lanpcs on the host lane)"
         # (W1026: D4_WORDS — gtccs without / with the vendor default's ten words where 7.5.1's scan rejected both — is RETIRED:
         # since W1023's O3 the new gtccs is complete, so it never fired; that line is D-21's below)
         d21o = {}
@@ -642,6 +740,20 @@ def check(ctx, case, bins_ref, bins_new, raw, verbose):
                 fo["dev/kmsg"] = (fo["dev/kmsg"][0], [m for m in fo["dev/kmsg"][1] if m not in r20])
                 fn["dev/kmsg"] = (fn["dev/kmsg"][0], [m for m in fn["dev/kmsg"][1] if m not in n20])
                 note += " (D-20: the LCT address line reworded)"
+        # D-31 (W1433 AU3, vie_native's): the LCT protocol line — lct.sh's "Setting Lct Proto back to static ... uci set
+        # network.lct.proto=static", which set nothing, is config_onu's line saying the protocol is left as configured. The
+        # reference's text is the SAME in a script and a native reference (the native step kept it under [lct.sh]), so unlike D-20
+        # it is declared for both shapes: where the reference has the old line and the new side the new one, as many times
+        if not raw:
+            r31 = [m for m in fo.get("dev/kmsg", ((), ()))[1] if re.fullmatch(n.D31_KMSG[0], m)]
+            n31 = [m for m in fn.get("dev/kmsg", ((), ()))[1] if re.fullmatch(n.D31_KMSG[1], m)]
+            if n31 and r31:
+                times = lambda ms: sum(int(m.rsplit(" x", 1)[1]) for m in ms)
+                if times(r31) != times(n31):
+                    d.append("D-31: the LCT protocol line, %d in the reference and %d in the new stream" % (times(r31), times(n31)))
+                fo["dev/kmsg"] = (fo["dev/kmsg"][0], [m for m in fo["dev/kmsg"][1] if m not in r31])
+                fn["dev/kmsg"] = (fn["dev/kmsg"][0], [m for m in fn["dev/kmsg"][1] if m not in n31])
+                note += " (D-31: the LCT protocol line reworded)"
         # D-25 (W1154, vie_native's): the knob phase's host path limit line (mod_onu's host_shaper) is new-only — declared only
         # where the reference has none, ONE line once (the knob runs once per boot); a second one stays a difference
         if not raw and "dev/kmsg" in fn:
@@ -652,17 +764,42 @@ def check(ctx, case, bins_ref, bins_new, raw, verbose):
                     d.append("D-25: the host path limit line, %s in the new stream" % n25)
                 fn["dev/kmsg"] = (fn["dev/kmsg"][0], [m for m in fn["dev/kmsg"][1] if m not in n25])
                 note += " (D-25: the host path limit line)"
-        # D-26 (W1169, vie_native's d26_files — the one model): sfp_i2c's EEPROM check line(s) and its record's acks= token are
-        # new-only — declared only where the reference has neither, each line the form of the record's verdict
+        # D-33 (W1437 SO2, vie_native's — the ONE model: d33_word / d33_text / d33_files): the start-offset knob writes the option's
+        # word or the option table's default over the box's driver default and logs ONE line — declared only where the reference
+        # has none: that syslog line once (read from each side's WHOLE /dev/kmsg view, also where a case does not compare it —
+        # onu0_absent; its place is L1's axis, as D-25's), its text the knob's for the new side's configuration; then that copy
+        # leaves the compared view and the parameter file holding exactly that word is read as the reference's
         if not raw:
-            hit26, d26 = n.d26_files(fo, fn)
-            d += d26
-            if hit26:
-                note += " (D-26: the EEPROM check's line and record token)"
+            def k33s(side, conv):
+                view = n.kmsg_view(conv(side["files"].get("dev/kmsg", "")), [conv(n.logger_join(l)) for l in side["stream"]])
+                return [m for m in view[1] if re.fullmatch(n.D33_KMSG, m)]
+            r33, n33 = k33s(ref, n.d9), k33s(new, lambda x: x)
+            if n33 and not r33:
+                word, opt = n.d33_word(fn)
+                k33 = "[onu] %s x1" % n.d33_text(word, opt)
+                if n33 != [k33]:
+                    d.append("D-33: the start offset line, %s in the new syslog (want the knob's for this configuration, once)"
+                             % n33)
+                else:
+                    if "dev/kmsg" in fn:
+                        fn["dev/kmsg"] = (fn["dev/kmsg"][0], [m for m in fn["dev/kmsg"][1] if m != k33])
+                    n.d33_files(fo, fn, word)
+                    note += " (D-33: the start offset knob's line and its write)"
+        if not raw:
+            if k28:
+                # D-28, the file side: the i2c-0 check's per-boot record and the old "is it loaded?" marker file are gone with
+                # it (W1291: the driver keeps `loaded`) — dropped from the reference only where the new side has neither
+                for f in (n.D26_REC, "tmp/run/omci-ng/sfp_i2c.loaded"):
+                    if f not in fn:
+                        fo.pop(f, None)
             # D-27, the file side: sfp_i2c.br's base (A0[0..63]) with its CC_BASE the sum of its bytes — that byte alone
             if D27_MODE != "off" and d27_rec(fo.get(D27_REC), fn.get(D27_REC)):
                 fn[D27_REC] = fo[D27_REC]
                 note += " (D-27: the run record's CC_BASE)"
+            # D-29 (vie_native.d29_files): lct.sh's network.lct.macaddr copy — the reference's alone, its value the MAC it programmed
+            d29 = n.d29_files(fo, fn, d29_words(ref["ioctl"])) if D29_MODE != "off" else None
+            if d29:
+                note += " (D-29: lct.sh's network.lct.macaddr copy — %s)" % d29
         # D-23 (W1036, vie_native's): the lct step ends with the env's ipaddr / netmask / gatewayip made equal to network.lct —
         # declared only where the new side says so ("Setting …" / "Removing Gateway …" in its syslog) and the reference does not:
         # those lines go, the env's CURRENT copies compare without the three variables (each line's value checked), and the
@@ -907,15 +1044,16 @@ def main():
                 for x in on[:6]:
                     print("    with D-21: " + x)
                 ok &= good
-                # d26 (W1182): case base (one D-26 declares: the box's i2c-0 cannot be addressed — the nobus line, acks=00) must
-                # PASS with D-26 (the run above) and FAIL without it
-                n.D26_MODE = "off"
+                # d28 (W1298 §9): case base (the reference's i2c-0 check, E1 and its record; ours LISTEN d0 / d1) must PASS with
+                # D-28 (the run above) and FAIL without it
+                global D28_MODE
+                D28_MODE = "off"
                 try:
                     f = run_cases(ctx_new, bins_ref, bins_new, only="base", quiet=True)
                 finally:
-                    n.D26_MODE = None
+                    D28_MODE = None
                 b_on = [x for x in on_all if x.startswith("base: ")]
-                print("[gpon_boot_xdiff] d26 case base must PASS with D-26 and FAIL without it: %s" %
+                print("[gpon_boot_xdiff] d28 case base must PASS with D-28 and FAIL without it: %s" %
                       ("landed" if f and not b_on else "DID NOT LAND (with: %s; without: %s)" % (b_on or "pass", f or "pass")))
                 ok &= bool(f) and not b_on
                 # d27 (W1255): case base (the built-in default images: no stored A0 / A2 in the box's env) must PASS with D-27
@@ -929,6 +1067,30 @@ def main():
                 print("[gpon_boot_xdiff] d27 case base must PASS with D-27 and FAIL without it: %s" %
                       ("landed" if f and not b_on else "DID NOT LAND (with: %s; without: %s)" % (b_on or "pass", f or "pass")))
                 ok &= bool(f) and not b_on
+                # d29 (GX1): case lct.sh:nomac_flash (a flash boot with ip=: the reference's lct.sh commits its network.lct.macaddr
+                # copy) must PASS with D-29 and FAIL without it — W1182: the PASS half is what makes the FAIL D-29's
+                global D29_MODE
+                c29 = r"lct\.sh:nomac_flash"
+                on29 = run_cases(ctx_new, bins_ref, bins_new, only=c29, all_=True, quiet=True)
+                D29_MODE = "off"
+                try:
+                    f = run_cases(ctx_new, bins_ref, bins_new, only=c29, all_=True, quiet=True)
+                finally:
+                    D29_MODE = None
+                print("[gpon_boot_xdiff] d29 case lct.sh:nomac_flash must PASS with D-29 and FAIL without it: %s" %
+                      ("landed" if f and not on29 else "DID NOT LAND (with: %s; without: %s)" % (on29 or "pass", f or "pass")))
+                ok &= bool(f) and not on29
+                # d29m (vie_native's c4 row for D-29, the same mutant): the declaration is narrow — the working tree's boot
+                # committing ANOTHER LCT MAC copy into network.lct must still FAIL the case D-29 was declared for
+                m29 = [x for x in n.NATIVE_REAL_MUTATIONS if x[0].startswith("D-29:")]
+                if len(m29) != 1:
+                    broken("d29m: vie_native.NATIVE_REAL_MUTATIONS holds %d D-29 rows (want 1)" % len(m29))
+                label, rel, rx, rep, case = m29[0]
+                mt = n.mutate(new_tree, rel, rx, rep)
+                if mt is None:
+                    broken("d29m %s: the pattern is not in the working tree's %s" % (label, rel))
+                ok &= ctl("d29m " + label, n.Ctx(a.root, ref_tree, mt, ref_out, new_out, None, None, False, False), bins_ref,
+                          bins_new, True, only=re.escape(case), all_=True)
         print("[gpon_boot_xdiff] selftest %s" % ("PASS: every control landed" if ok else "FAIL"))
         sys.exit(0 if ok else 2)
     if a.shim:

@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require tools.pp_theme as ppt';
 
 /*
  * Peter-Pon live pages — the JS METRIC REGISTRY (TASKS #498 phase 2; DESIGN_LIVE_PAGES_498.md §2.4, §12, §13).
@@ -131,6 +132,39 @@ def('pon.state', { label: _('PON state now'), desc: _('The activation state of t
 	bands: { states: { 5: 'ok', 6: 'err', 7: 'err' }, other: 'warn' } });
 def('pon.prev_state', { label: _('Previous PON state'), desc: _('The state the ONU was in before the current one.'),
 	fmt: 'ostate', kind: 'state', colour: 4, axis: 'ostate', min: 0, max: 7 });
+/* #771 (W1263, W1269): the fibre tree's UPSTREAM ALLOCATION — how far into each frame the OLT's grants to ALL modules reach
+ * (FRM_RANGE max SSTOP over the frame, per mille). Aggregate only (user 2026-11-14): never a count of modules or one module's share.
+ * It is what the OLT hands out, not traffic. On OLTs that schedule the whole frame every period it is pinned at the end and says
+ * nothing: tree_us_class 2, and the page shows no figure for it. */
+def('pon.tree_us_pm', { label: _('Upstream allocated on the fibre'), desc: _('Share of the upstream the OLT hands out to all modules on this fibre, in the last reading. It is allocation, not traffic.'),
+	unit: '%', scale: 10, dec: 1, kind: 'gauge', colour: 2, axis: 'pct', min: 0, max: 100 });
+def('pon.tree_us_max_pm', { label: _('Upstream allocated on the fibre (peak, 1 min)'), desc: _('The highest share of the upstream the OLT handed out to all modules on this fibre in the last minute. It is allocation, not traffic.'),
+	unit: '%', scale: 10, dec: 1, kind: 'gauge', colour: 3, axis: 'pct', min: 0, max: 100 });
+def('pon.tree_us_class', { label: _('Fibre load measurable'), desc: _('Whether the OLT\'s upstream allocation follows demand on this line, so the figure shows how busy the fibre is.'),
+	fmt: 'enum', enums: { 0: _('Not yet known'), 1: _('Yes'), 2: _('Not on this line: the OLT schedules the full upstream every second, busy or idle') },
+	kind: 'state', colour: 4, axis: 'bool', min: 0, max: 2 });
+/* The shared fibre in use (the user, 2026-11-30: a bar, not a sentence): upstream as the MEAN of short samples of what the OLT hands
+ * out (the one-second figure above is a maximum and reads flat); downstream as counted traffic of every module, measured only
+ * while the owner's "Measure the whole fibre" is on. Totals only: nothing per home. */
+def('pon.tree_us_mean_pm', { label: _('Fibre upstream in use'), desc: _('Share of the upstream the OLT hands out to all modules on this fibre, averaged over short samples. It is allocation, not traffic.'),
+	unit: '%', scale: 10, dec: 1, kind: 'gauge', colour: 3, axis: 'pct', min: 0, max: 100 });
+def('pon.tree_ds_pm', { label: _('Fibre downstream in use'), desc: _('Share of the downstream that carries traffic for all modules on this fibre. Measured only while "Measure the whole fibre" is on.'),
+	unit: '%', scale: 10, dec: 1, kind: 'gauge', colour: 6, axis: 'pct', min: 0, max: 100 });
+def('pon.tree_ds_max_pm', { label: _('Fibre downstream in use (peak, 1 min)'), desc: _('The highest share of the downstream in use in the last minute.'),
+	unit: '%', scale: 10, dec: 1, kind: 'gauge', colour: 7, axis: 'pct', min: 0, max: 100 });
+def('pon.own_ds_kbps', { label: _('This module\'s downstream'), desc: _('What this module receives for itself, without the TV channels every home on the fibre receives.'),
+	unit: 'bit/s', scale: 0.001, fmt: 'bps', kind: 'rate', colour: 6, axis: 'bps', min: 0 });
+def('pon.mc_ds_kbps', { label: _('TV shared on the fibre'), desc: _('Multicast traffic every module on this fibre receives (TV channels).'),
+	unit: 'bit/s', scale: 0.001, fmt: 'bps', kind: 'rate', colour: 4, axis: 'bps', min: 0 });
+def('pon.sweep_state', { label: _('Whole-fibre measurement'), desc: _('Whether the module is measuring the downstream of the whole fibre.'),
+	fmt: 'enum', enums: { 0: _('Off'), 1: _('Measuring'), 2: _('Switched off by its safety check') },
+	kind: 'state', colour: 5, axis: 'bool', min: 0, max: 2 });
+/* W1437 (part YL): the module's own downstream data ports (the OMCI channel and the multicast TV port excluded) and how many of
+ * them the OLT encrypts (AES, set per port by the OLT; the chip's Port-ID filter holds it). Counts only, read once a minute. */
+def('pon.ds_ports', { label: _('Downstream data ports'), desc: _('The ports the OLT set up to carry this home\'s own downstream data (TV excluded).'),
+	kind: 'state', colour: 3, axis: 'count', min: 0 });
+def('pon.ds_ports_enc', { label: _('Encrypted data ports'), desc: _('How many of this home\'s downstream data ports the OLT encrypts.'),
+	kind: 'state', colour: 2, axis: 'count', min: 0 });
 /* the sampler's own cost per tick. Bands from §9's budget: ≤ 2 % CPU at 1 Hz = 20 ms per second for sampler + rpcd + uhttpd. */
 def('live.sample_us', { label: _('Sampler cost per tick'), desc: _('Time the live sampler spent collecting one sample.'),
 	unit: 'µs', fmt: 'us', kind: 'gauge', colour: 3, axis: 'us', min: 0, bands: { up: true, warn: 20000, err: 100000 } });
@@ -219,6 +253,15 @@ def('uni.link', { label: _('Link to the router'), desc: _('The state of the modu
 /* W638 §8: lanpsg link_status decoded (2/3/4/5 = 10/100/1000/2500; off / down = 0) — the speed the lane really runs at */
 def('uni.speed_mbps', { label: _('Lane speed'), desc: _('The speed the link to the router runs at.'),
 	unit: 'Mbit/s', kind: 'gauge', colour: 5, axis: 'mbps', min: 0 });
+/* W1437 (part YL): the router lane (/proc/driver/onu/host_lane): its code errors, and the losses of sync since the driver
+ * loaded — absorbed (over before the link was taken down) or taken down. Bands INFERENCE: a clean lane counts no error (the
+ * bench spare's reading, W1437 part SG), so any is a warning and one a second an error */
+def('lane.rx_err_ps', { label: _('Code errors on the router link'), desc: _('Errors per second in the signal the module receives from the router.'),
+	unit: '/s', scale: 1000, dec: 3, kind: 'rate', colour: 7, axis: 'eps', min: 0, bands: { up: true, warn: 1, err: 1000 } });
+def('lane.loss_absorbed', { label: _('Link interruptions absorbed'), desc: _('Short losses of the link to the router that ended before the module took the link down.'),
+	kind: 'state', colour: 4, axis: 'count', min: 0 });
+def('lane.loss_down', { label: _('Link outages'), desc: _('Losses of the link to the router that took the link down.'),
+	kind: 'state', colour: 1, axis: 'count', min: 0 });
 def('uni.duplex', { label: _('Duplex'), desc: _('Whether the link to the router sends both ways at once.'),
 	fmt: 'enum', enums: { 0: _('Half Duplex', 'link duplex'), 1: _('Full Duplex') }, kind: 'state', colour: 6, axis: 'bool', min: 0, max: 1 });
 /* lantcg 0, differenced by the sampler. INFERENCE (a port's own view): the UNI port RECEIVES what your router sends, so
@@ -231,6 +274,9 @@ def('pon.us_grant_kbps', { label: _('Upstream granted by the OLT'), desc: _('Eve
 	unit: 'bit/s', scale: 0.001, fmt: 'bps', kind: 'rate', colour: 1, axis: 'bps', min: 0 });
 def('pon.us_alloc_ps', { label: _('Upstream grants'), desc: _('Upstream time slots the OLT grants the module per second.'),
 	unit: '/s', scale: 1000, dec: 0, kind: 'rate', colour: 2, axis: 'hz', min: 0 });
+/* W1437 (part YL): upstream allocations the module's GTC rejected (GTC REJ_TC, the same gtctcg read as pon.us_alloc_ps) */
+def('pon.us_refused_ps', { label: _('Upstream grants refused'), desc: _('Upstream time slots the OLT granted that the module could not use, per second.'),
+	unit: '/s', scale: 1000, dec: 1, kind: 'rate', colour: 7, axis: 'hz', min: 0 });
 def('uni.rx_kbps', { label: _('Traffic up'), desc: _('Data the router sends out through the module (upstream).'),
 	unit: 'bit/s', scale: 0.001, fmt: 'bps', kind: 'rate', colour: 3, axis: 'bps', min: 0 });
 def('uni.tx_kbps', { label: _('Traffic down'), desc: _('Data the module delivers to the router (downstream).'),
@@ -273,7 +319,7 @@ def('gtc.drop_ps', { label: _('Frames dropped'), desc: _('Downstream frames the 
 /* gtcrg ranged_delay, in the GTC's own units (OPEN: not decoded to bits or ns yet) */
 def('gtc.eqd', { label: _('Equalisation delay'), desc: _('The delay the operator assigned when it measured the distance (as the GTC reports it).'),
 	kind: 'gauge', colour: 5, axis: 'eqd', min: 0 });
-def('psm.state', { label: _('Power saving state'), desc: _('The state of the power-saving machine (psmfsg).'),
+def('psm.state', { label: _('Power saving state'), desc: _('The state of the power-saving state machine.'),
 	kind: 'state', colour: 2, axis: 'psm', min: 0 });
 
 /* ---------------- the packet engine (DESIGN §16b, from PE_INSIGHT_498.md). Integers like the rest.
@@ -390,10 +436,9 @@ function dbm(raw) {
 	return raw > 0 ? 10 * Math.log10(raw / 1e6) : -Infinity;
 }
 
-/* a typographic minus, as the Connection page prints dBm */
+/* a typographic minus, as the Connection page prints dBm (ppt.signed: right-to-left safe) */
 function signed(v, d) {
-	const s = fixed(v, d);
-	return s.charAt(0) === '-' ? '\u2212' + s.substring(1) : s;
+	return ppt.signed(fixed(v, d));
 }
 
 function si(v, dec) {
@@ -430,7 +475,7 @@ function rawParts(id, raw) {
 		return { num: '—', unit: m ? m.unit : '' };
 	if (m.fmt === 'dbm') {
 		const d = dbm(raw);
-		return { num: isFinite(d) ? signed(d, m.dec) : '\u2212\u221e', unit: m.unit };
+		return { num: isFinite(d) ? signed(d, m.dec) : ppt.minus() + '\u221e', unit: m.unit };
 	}
 	if (m.fmt === 'enum')
 		return { num: (m.enums && m.enums[raw] != null) ? m.enums[raw] : String(raw), unit: '' };

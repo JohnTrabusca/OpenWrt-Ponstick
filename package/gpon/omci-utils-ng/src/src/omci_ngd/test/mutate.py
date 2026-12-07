@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """mutate.py — every behaviour omci_ngd claims must be load-bearing in a test: remove it, and a NAMED assertion fails.
 
-    mutate.py --src <src/omci_ngd> --work <dir> --mips-cc "<cc + flags>" --mips-lib <librt.a> --host-cc "<cc + flags>"
-              --host-lib "<rt pure .c files>" --stock2 <gpon> --top <omci-utils-ng> [--gpon-pkg <openwrt package/gpon>]
+    mutate.py --src <src/omci_ngd> --work <dir> --stock2 <gpon> --top <omci-utils-ng> [--gpon-pkg <openwrt package/gpon>]
 
 For each mutant: copy src/omci_ngd to <work>/<name>/src, replace ONE needle (it must occur exactly once — else BROKEN),
-build, run the scenarios / unit tests named below, and require rc 1 with EVERY listed assertion among the failures.
+build (THE MAKEFILE'S OWN commands for build/mips/omci_ngd.sbx, ngd_guard.sbx and build/host/ngd_{ev_,,live_,drop_}test,
+mutlib.rule_builder: every src/omci_ngd file they name, and its -I, taken from the copy), run the scenarios / unit tests named below, and require rc 1 with EVERY listed assertion among the failures.
 A CONTROL (the unmutated copy, same commands) must pass first, or the harness itself is broken.
 rc 0 every mutant caught · 1 a mutant survived · 2 broken probe · 75 none survived, but a control or a mutant's named row was
 left unmeasured by a starved host (live_sbx's "BRKN" rows, tools/host_starve.py; W837).
@@ -14,6 +14,14 @@ The control's runs and the mutants run in tools/test_slots.py's machine-wide poo
 the output is printed afterwards in the serial order.
 """
 import argparse, os, re, shutil, subprocess, sys, time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools"))
+import mutlib  # noqa: E402
+
+NGD_BUILDS = [("build/mips/omci_ngd.sbx", "src/omci_ngd/omci_ngd.c", "omci_ngd.sbx", None),
+              ("build/mips/ngd_guard.sbx", "src/omci_ngd/ngd_guard.c", "ngd_guard.sbx", None)] + \
+             [("build/host/%s" % t, "src/omci_ngd/test/%s.c" % t, t, None)
+              for t in ("ngd_ev_test", "ngd_test", "ngd_live_test", "ngd_drop_test")]
 
 # (name, file, needle, replacement, kind, scenarios, assertions that must FAIL)
 MUTANTS = [
@@ -110,6 +118,28 @@ MUTANTS = [
      "events", "ev_throttle", ["events.servo_no_rewrite"]),
     ("ev_no_overflow_episode", "ngd_ev.c", "\t\tif (!d->last_overflow) d->overflows++;\n", "",
      "events", "ev_ovf_cap", ["events.ovf_trip_suspends"]),
+    # W1288 (TASKS #702): the windows a device was not read (events.json gaps[], the agent's lost[] rows)
+    ("gap_overflow_unsaid", "omci_ngd.c",
+     "\t\t\tngd_ev_gap_open(&evm, NGD_DEV_ONU, NGD_GAP_OVERFLOW, onu_drain_ms ? onu_drain_ms : s->since_ms);\n", "",
+     "events", "ev_ovf_cap", ["events.ovf_gap_open"]),
+    ("gap_overflow_never_ends", "omci_ngd.c",
+     "\tngd_ev_gap_close(&evm, NGD_DEV_ONU, now);       /* W1288: the overflow's window ends with the pause */\n", "",
+     "events", "ev_ovf_cap", ["events.ovf_gap_closed_at_resume"]),
+    ("gap_blocked_at_start_unsaid", "omci_ngd.c",
+     "\tif (evm.ovf_blocked) ngd_ev_gap_open(&evm, NGD_DEV_ONU, NGD_GAP_OVERFLOW, mono_ms());\n", "",
+     "events", "ev_ovf_cap", ["events.ovf_cap_gap_after_restart"]),
+    ("gap_unsubscribed_unsaid", "omci_ngd.c",
+     "\tif (was) ngd_ev_gap_open(&evm, (u32)d, NGD_GAP_UNSUBSCRIBED, mono_ms());", "\t(void)was;",
+     "events", "ev_gone", ["events.gone_gap_open"]),
+    ("gap_not_closed_at_subscribe", "omci_ngd.c",
+     "\t\tngd_ev_gap_close(&evm, (u32)d, now);       /* W1288: an unsubscribed (or given-up) window ends here */\n", "",
+     "events", "ev_gone", ["events.gone_gap_closed_at_resubscribe"]),
+    ("gap_stall_unsaid", "omci_ngd.c",
+     "\t\tif (dev_fd[d] >= 0) ngd_ev_gap_add(&evm, (u32)d, NGD_GAP_STALL, now > gone ? now - gone : 0, now);", "\t\t(void)d;",
+     "events", "ev_stall", ["events.stall_gap_both_devices"]),
+    ("gap_second_open_window", "ngd_ev.c", "\tif (!gap_open_of(m, dev)) gap_push(m, dev, cause, from_ms, 0, true);",
+     "\tgap_push(m, dev, cause, from_ms, 0, true);", "unit", None,
+     ["gaps: a failure or a stall inside an open window is part of it (no second entry)"]),
     ("ev_optic_not_throttled", "ngd.h", "#define NGD_EV_OPTIC_MIN_MS 500u", "#define NGD_EV_OPTIC_MIN_MS 0u",
      "events", "ev_throttle", ["events.optic_drains_bounded"]),
     # the overflow guard (W490 X1): each part must be load-bearing in a stall / burst / lifecycle / cap scenario
@@ -118,8 +148,9 @@ MUTANTS = [
     # W892: the daemon blocked in a system call (alive, not stopped) — the separate guardian must cover it as a SIGSTOP
     ("guard_no_suspend_blocked", "ngd_guard.c", "\t\tif (dev_fd[d] >= 0) ngd_drv_suspend(d, dev_fd[d]);\n", "",
      "events", "ev_blocked", ["events.blocked_no_overflow_lines"]),
-    # W892: a guardian that exits before it set up is a failed start (handles given up), not restarted at every wake-up
-    ("guard_exit_restarted", "omci_ngd.c", "\t\t\tif (WIFEXITED(status) && guard && !__atomic_load_n(&guard->ready, __ATOMIC_ACQUIRE)) {",
+    # W892: a guardian that ends before it set up (an exit; W1436: or a signal) is a failed start (handles given up), not
+    # restarted at every wake-up
+    ("guard_exit_restarted", "omci_ngd.c", "\t\t\tif (guard && !__atomic_load_n(&guard->ready, __ATOMIC_ACQUIRE)) {",
      "\t\t\tif (0) {", "events", "ev_guard_fail", ["events.guard_exit_before_ready_gives_up"]),
     ("guard_no_grace", "ngd_guard.c",
      "if (r > 0 && (p.revents & POLLIN) && __atomic_load_n(&guard->drained, __ATOMIC_ACQUIRE) == d0)",
@@ -165,12 +196,10 @@ MUTANTS = [
     ("live_slow_skipped_idle", "ngd_live_sys.c", "\tif (now >= L.slow_due) {\n\t\tsample_slow(now);\n\t\tdid = true;\n\t}",
      "\tif (now >= L.slow_due) {\n\t\tif (L.fast_on) sample_slow(now); else L.slow_due = now + NGD_LIVE_SLOW_MS;\n\t\tdid = true;\n\t}",
      "live", "lv_basic", ["live.slow_while_idle"]),
-    # W900 (TASKS #657 C1): the readers' files are retired — never written again, an older daemon's copies removed at start
+    # W900 (TASKS #657 C1): the readers' files are retired — never written again
     ("live_retired_written", "ngd_live_sys.c", "\twrite_file(P_now, render_doc, &b, OMNG_STATUS_MODE);\n}",
-     "\twrite_file(P_now, render_doc, &b, OMNG_STATUS_MODE);\n\twrite_file(P_retired[0], render_doc, &b, OMNG_STATUS_MODE);\n}", "live", "lv_basic",
-     ["live.retired_files_absent"]),
-    ("live_retired_not_removed", "ngd_live_sys.c", "\t\tunlink(P_retired[i]);", "\t\t(void)P_retired[i];", "live", "lv_basic",
-     ["live.retired_files_removed_at_start"]),
+     "\twrite_file(P_now, render_doc, &b, OMNG_STATUS_MODE);\n\twrite_file(ROOT NGD_DIR \"/live_tail.json\", render_doc, &b, "
+     "OMNG_STATUS_MODE);\n}", "live", "lv_basic", ["live.retired_files_absent"]),
     ("live_now_two", "ngd_live_sys.c", "struct body_arg b = { NGD_LIVE_RING_FAST, 1, L.fast_on,",
      "struct body_arg b = { NGD_LIVE_RING_FAST, 2, L.fast_on,", "live", "lv_basic", ["live.now_is_the_newest"]),
     ("live_inv_always", "ngd_live_sys.c", "\tif (inv_valid && crc == inv_crc && sb.len == inv_len) return false;\n", "",
@@ -282,8 +311,8 @@ MUTANTS = [
     ("w659_ga_cut_line_parsed", "ngd_live.c",
      "\t\tif (j >= n) break;                            /* a last line without its '\\n': cut by the read, not parsed */\n",
      "", "liveunit", None, ["live: w659: gtc_alarm: a last line cut by the read is not parsed"]),
-    ("w659_ga_long_line_truncated", "ngd_live.c", "if (j - i >= sizeof line) { i = j + 1u; continue; }",
-     "if (j - i >= sizeof line) j = i + (u32)sizeof line - 1u;", "liveunit", None,
+    ("w659_ga_long_line_truncated", "ngd_live.c", "if (j - i >= cap) { i = j + 1u; continue; }",
+     "if (j - i >= cap) j = i + cap - 1u;", "liveunit", None,
      ["live: w659: gtc_alarm: an over-long line is skipped whole (never read truncated); 0x hex accepted"]),
     ("w659_ga_level_raw_word", "ngd_live.c", "\t\t*v = ga->lvl[f] != 0;", "\t\t*v = (s32)ga->lvl[f];", "liveunit", None,
      ["live: w659: loss_of_allocation (the BWMSTAT word 0x80000001) is 1, never negative"]),
@@ -297,7 +326,7 @@ MUTANTS = [
      "R(\"alarm.sets\",         ST, NGD_LS_GTC_ALARM, 0, F, NGD_OP_GA_SETS_ALL, 0,", "liveunit", None,
      ["live: w659: SLOW ring: fsqm.peak_used, alarm.any, alarm.sets; the K set fills NGD_LIVE_SLOW_COLS exactly (none dropped)"]),
     ("w659_gtc_alarm_not_parsed", "ngd_live_sys.c",
-     "\t\t\t\tif (sc.ngtca > 0) ngd_live_ga_parse(gtcabuf, (u32)sc.ngtca, &sc.ga);\n", "", "live", "lv_views",
+     "\t\tif (sc->ngtca > 0) ngd_live_ga_parse(gtcabuf, (u32)sc->ngtca, &sc->ga);\n", "", "live", "lv_views",
      ["live.w659_values"]),
     # W659 §6 (TASKS #546): /proc/driver/onu/tcont_grant — the all-or-nothing parser and the object (kind "liveunit": t_tcg), the
     # worker thread's schedule, staleness and the loop never blocking (kind "live": lv_tcg)
@@ -373,7 +402,7 @@ MUTANTS = [
     ("sh_scan_index_unchecked", "ngd_shaper.c", "!fields(S, \"gpetbscg\", cf, v, 7) || v[0] != i || v[1] != 1",
      "!fields(S, \"gpetbscg\", cf, v, 7) || v[1] != 1", "liveunit", None,
      ["live: shaper: only an index the scan confirmed is ever read"]),
-    ("sh_fill_scale", "ngd_shaper.c", "(u64)tbc * 1000u / size", "(u64)tbc * 100u / size", "liveunit", None,
+    ("sh_fill_scale", "ngd_shaper.c", "(s64)tbc_fill(tbc) * 1000 / (s64)size", "(s64)tbc_fill(tbc) * 100 / (s64)size", "liveunit", None,
      ["live: shaper: json of a throttling shaper (fill per mille of cbs / pbs)"]),
     ("sh_old_list_dropped", "ngd_shaper.c", "\tif (S->dead) return false;\n\tselect_list(S);", "\tselect_list(S);\n\tif (S->dead) return false;",
      "liveunit", None, ["live: shaper: a dead transport keeps the list, owes the scan, sends nothing more"]),
@@ -511,7 +540,18 @@ MUTANTS = [
      "static bool om_stream(u32 action) { return action == 12u; }", "dropunit", None,
      ["drop: 80 MIB upload next each way are ONE entry each way"]),
     ("drop_maker_is_the_digits", "ngd_ev.c", "\t\tmemcpy(n.maker, n.ident, 4);", "\t\tmemcpy(n.maker, n.ident + 4, 4);", "dropunit",
-     None, ["drop: an Assign_ONU-ID says whether its serial was ours, with the maker code only"]),
+     None, ["drop: an Assign_ONU-ID says whether its serial was ours, with its maker code; the neighbour by its pseudonym (TASKS #786)"]),
+    # TASKS #786: a neighbour's ONU-ID kept, its maker code lost (D40: diagnostic), its pseudonym lost, the table not kept across a
+    # restart
+    ("ev_neighbour_onu_id_kept", "ngd_ev.c", "\t\t\tif (id == 0x03u) n.info[0] = 0;    /* the neighbour's ONU-ID */", "", "unit", None,
+     ["ev: neighbours named in the order seen, the same module the same letter across message types (TASKS #786)"]),
+    ("ev_neighbour_maker_lost", "ngd_ev.c", "\t\t\tngd_nb_name(&m->nb, n.ident, nb);\n",
+     "\t\t\tngd_nb_name(&m->nb, n.ident, nb);\n\t\t\tn.has_maker = 0;\n", "dropunit", None,
+     ["drop: an Assign_ONU-ID says whether its serial was ours, with its maker code; the neighbour by its pseudonym (TASKS #786)"]),
+    ("ev_neighbour_one_name", "ngd_ev.c", "\twhile (i < nb->n && nb->tag[i] != t) i++;", "\twhile (i < nb->n) i++;", "unit", None,
+     ["ev: neighbours named in the order seen, the same module the same letter across message types (TASKS #786)"]),
+    ("nb_not_saved", "omci_ngd.c", "\t\tif (evm.nb.n != nb_saved) nb_save();               /* TASKS #786: a neighbour named for the first time */",
+     "", "events", "ev_drops", ["drops.neighbour_names_outlive_a_restart"]),
     ("drop_run_merges_targets", "ngd_ev.c", "\tbool sn_msg = n.dir == NGD_DIR_DS && (n.id == 0x02u || n.id == 0x03u || n.id == 0x06u);",
      "\tbool sn_msg = false && n.id;",
      "dropunit", None, ["drop: our Assign_ONU-ID and a neighbour's back to back stay separate entries (a run keeps one target)"]),
@@ -539,6 +579,47 @@ MUTANTS = [
      "liveunit", None, ["gtot: another boot's line is refused"]),
     ("gtot_not_in_slow", "ngd_live.c", "\t\tif (L->slow_gtot) L->slow_gtot(o, L->slow_gtot_arg);", "\t\tif (0) L->slow_gtot(o, L->slow_gtot_arg);",
      "live", "lv_restart", ["live.gtot_counts"]),
+    # W1269 (TASKS #771) / W1282 (TASKS #777 R6): the PON tree's upstream allocation — the extent, the latch's freshness, the class
+    # over the REAL captures (test/tree_load_cases.h), the window, gtc_alarm's frm_range_* lines (kind "liveunit": t_tree, t_w659),
+    # and the latch's wiring in the daemon (kind "live": lv_tree)
+    ("tree_extent_no_plus1", "ngd_live.c", "\treturn (s32)((mx + 1u) * 1000u / NGD_TREE_FRAME_B);",
+     "\treturn (s32)(mx * 1000u / NGD_TREE_FRAME_B);", "liveunit", None,
+     ["live: tree: extent = (MAX + 1) x 1000 / 19440, floored"]),
+    ("tree_min_above_max_kept", "ngd_live.c", "\tif (mn > mx || mx >= NGD_TREE_FRAME_B) return NGD_LIVE_NULL;",
+     "\tif ((mn & 0u) || mx >= NGD_TREE_FRAME_B) return NGD_LIVE_NULL;", "liveunit", None,
+     ["live: tree: no BW map since the reset, MAX past the frame, MIN above MAX: null"]),
+    ("tree_stale_latch_counted", "ngd_live.c", "\tif (!have || age_ms > NGD_TREE_FRESH_MS) return;", "\tif (!have) return;",
+     "liveunit", None, ["live: tree: a stale latch (the driver stopped resetting), no latch, or an invalid word is not counted"]),
+    ("tree_fresh_exclusive", "ngd_live.c", "\tif (!have || age_ms > NGD_TREE_FRESH_MS) return;",
+     "\tif (!have || age_ms >= NGD_TREE_FRESH_MS) return;", "liveunit", None,
+     ["live: tree: a latch exactly FRESH_MS old still counts"]),
+    ("tree_frm_line_unparsed", "ngd_live.c", "\t\t\tga->frm_have |= 1u << f;", "\t\t\tga->frm_have |= 0u << f;", "liveunit", None,
+     ["live: w1282: gtc_alarm's frm_range_* lines parsed, the alarm fields unchanged"]),
+    ("tree_floor_inclusive", "ngd_live.c", "\tif (pm < (s32)NGD_TREE_FLOOR_PM && T->n_low < 0xffffffffu) T->n_low++;",
+     "\tif (pm <= (s32)NGD_TREE_FLOOR_PM && T->n_low < 0xffffffffu) T->n_low++;", "liveunit", None,
+     ["live: tree: 990 per mille is at the frame end (the floor is not below it)"]),
+    ("tree_varies_not_sticky", "ngd_live.c", "\tif (T->n_low) return NGD_TREE_VARIES;",
+     "\tif (T->n_low && T->now_pm < (s32)NGD_TREE_FLOOR_PM) return NGD_TREE_VARIES;", "liveunit", None,
+     ["live: tree: varies is sticky for the session", "live: tree: every real capture gets the class read off its values"]),
+    ("tree_pin_no_span", "ngd_live.c", "T->last_ms - T->first_ms >= NGD_TREE_PIN_MS) return NGD_TREE_PINNED;",
+     "T->last_ms >= T->first_ms) return NGD_TREE_PINNED;", "liveunit", None,
+     ["live: tree: pinned needs PIN_MS between the first and the last read"]),
+    ("tree_session_not_ended", "ngd_live.c", "\t\tmemset(T, 0, sizeof *T);\n\t\tT->now_pm = NGD_LIVE_NULL;\n\t\treturn;",
+     "\t\tT->now_pm = NGD_LIVE_NULL;\n\t\treturn;", "liveunit", None,
+     ["live: tree: out of O5: class, extent and window null", "live: tree: a new O5 session starts unknown"]),
+    # (the captures hold no O5 -> out -> O5 sequence whose verdict the session's end changes: the synthetic rows carry it)
+    ("tree_window_inclusive", "ngd_live.c", "now_ms - T->t[i] >= NGD_TREE_WIN_MS) continue;", "now_ms - T->t[i] > NGD_TREE_WIN_MS) continue;",
+     "liveunit", None, ["live: tree: the window's highest, a read older than WIN_MS dropped"]),
+    ("tree_max_in_slow_ring_off", "ngd_live.c", "\tR(\"pon.tree_us_max_pm\", ST, NGD_LS_TREE, 0, F, NGD_OP_TREE_MAX, K,",
+     "\tR(\"pon.tree_us_max_pm\", ST, NGD_LS_TREE, 0, F, NGD_OP_TREE_MAX, 0,", "liveunit", None,
+     ["live: tree: the three rows' wiring"]),
+    ("tree_reads_running_period", "ngd_live_sys.c", "\tngd_tree_feed(&tree, t_ms, ploam, have, have ? sc->ga.frm[NGD_LIVE_GA_FRM_LAST] : 0u,",
+     "\tngd_tree_feed(&tree, t_ms, ploam, have, have ? sc->ga.frm[NGD_LIVE_GA_FRM_NOW] : 0u,", "live", "lv_tree",
+     ["live.tree_pinned"]),
+    ("tree_latch_age_ignored", "ngd_live_sys.c", "\t\t      have ? sc->ga.frm[NGD_LIVE_GA_FRM_AGE] : 0u);", "\t\t      0u);", "live", "lv_tree",
+     ["live.tree_stale_latch_null"]),
+    ("tree_ploam_ignored", "ngd_live_sys.c", "be32_at(sc->ploam) <= 7u) ploam = (s32)be32_at(sc->ploam);\n\thave = gtca_get(sc)",
+     "be32_at(sc->ploam) <= 7u) ploam = 5;\n\thave = gtca_get(sc)", "live", "lv_tree", ["live.tree_out_of_o5_null"]),
 ]
 
 
@@ -595,15 +676,19 @@ def leak_probe(work):
 
 def main():
     ap = argparse.ArgumentParser()
-    # --guard-cc / --guard-lib (W892): the guardian's static sandbox build (ngd_guard.c + ngd_drv.c + the pure tier), one per
-    # mutant beside its omci_ngd.sbx — the sandboxes link it at <tree>/usr/sbin/omng (events_sbx.py guard_bin)
-    for k in ("src", "work", "mips-cc", "mips-lib", "host-cc", "host-lib", "stock2", "top", "guard-cc", "guard-lib"):
+    # (W892: the guardian's sandbox build, ngd_guard.sbx, one per mutant beside its omci_ngd.sbx — the sandboxes link it at
+    #  <tree>/usr/sbin/omng, events_sbx.py guard_bin)
+    for k in ("src", "work", "stock2", "top"):
         ap.add_argument("--" + k, required=True)
     ap.add_argument("--only", default="")
     # W1144: the image's gpon packages (the init kind's NGD_STOP_BEFORE scripts) — tool.mk passes $(BIG)'s: a git worktree has no
     # openwrt-build/ beside its omci-utils-ng, so <top>/../openwrt-build (the default) made every run's init CONTROL BROKEN there
     ap.add_argument("--gpon-pkg", default="")
     a = ap.parse_args()
+    try:
+        a.build = mutlib.rule_builder(a.top, "src/omci_ngd", NGD_BUILDS)
+    except mutlib.Broken as e:
+        print("mutate: BROKEN: %s" % e); return 2
     work = os.path.realpath(a.work)
     if not work.startswith("/") or work.count("/") < 3 or ".." in a.work:
         print("mutate: BROKEN: --work must be an absolute path with >= 3 components"); return 2
@@ -625,49 +710,10 @@ def main():
             if t.count(needle) != 1:
                 raise Broken("mutate: BROKEN: needle for %s found %d times in %s" % (name, t.count(needle), f))
             open(p, "w").write(t.replace(needle, repl))
-        sbx = os.path.join(d, "omci_ngd.sbx")
-        # the tool.mk flags carry -Isrc/omci_ngd (the ORIGINAL tree): point it at the mutant copy, so a mutated
-        # HEADER is what every file (test/*.c included) sees
-        mips_cc = a.mips_cc.replace("-Isrc/omci_ngd", "-I" + srcd)
-        host_cc = a.host_cc.replace("-Isrc/omci_ngd", "-I" + srcd)
-        if "-I" + srcd not in mips_cc or "-I" + srcd not in host_cc:
-            raise Broken("mutate: BROKEN: -Isrc/omci_ngd not found in the compiler flags")
-        trace = os.path.join(a.top, "src/trace/trace_dec.c")   # TASKS #701: ngd_drop.c names OMCI actions with it (OMNG_SHARED)
-        rc, out = sh('%s -o %s %s/omci_ngd.c %s/ngd_pure.c %s/ngd_ev.c %s/ngd_drv.c %s/ngd_live.c %s/ngd_shaper.c '
-                     '%s/ngd_live_sys.c %s/ngd_ubus.c %s/ngd_api.c %s/ngd_mod.c %s/ngd_drop.c %s %s'
-                     % (mips_cc, sbx, srcd, srcd, srcd, srcd, srcd, srcd, srcd, srcd, srcd, srcd, srcd, trace, a.mips_lib),
-                     a.top)   # TASKS #632 N2.7: + ngd_ubus.c, the dynamic link (mips_cc carries -isystem staging + LDDYN);
-                              # W933 (TASKS #657 C6): + ngd_mod.c, the module host (the sandbox build hosts no module)
-        if rc:
-            raise Broken("mutate: BROKEN: MIPS build of %s failed\n%s" % (name, out[-1500:]))
-        guard = os.path.join(d, "ngd_guard.sbx")         # W892: the guardian, from THIS copy (events_sbx.py takes it beside sbx)
-        gcc = a.guard_cc.replace("-Isrc/omci_ngd", "-I" + srcd)
-        if "-I" + srcd not in gcc:
-            raise Broken("mutate: BROKEN: -Isrc/omci_ngd not found in the guardian's compiler flags")
-        rc, out = sh('%s -o %s %s/ngd_guard.c %s/ngd_drv.c %s/ngd_pure.c %s/ngd_ev.c %s/ngd_live.c %s/ngd_shaper.c %s/ngd_api.c %s'
-                     % (gcc, guard, srcd, srcd, srcd, srcd, srcd, srcd, srcd, a.guard_lib), a.top)
-        if rc:
-            raise Broken("mutate: BROKEN: MIPS guardian build of %s failed\n%s" % (name, out[-1500:]))
-        unit = os.path.join(d, "ngd_ev_test")
-        rc, out = sh('%s -o %s %s/test/ngd_ev_test.c %s/ngd_pure.c %s/ngd_ev.c %s'
-                     % (host_cc, unit, srcd, srcd, srcd, a.host_lib), a.top)
-        if rc:
-            raise Broken("mutate: BROKEN: host unit build of %s failed\n%s" % (name, out[-1500:]))
-        ngdu = os.path.join(d, "ngd_test")
-        rc, out = sh('%s -o %s %s/test/ngd_test.c %s/ngd_pure.c %s/ngd_ev.c %s/ngd_api.c %s'
-                     % (host_cc, ngdu, srcd, srcd, srcd, srcd, a.host_lib), a.top)
-        if rc:
-            raise Broken("mutate: BROKEN: host ngd_test build of %s failed\n%s" % (name, out[-1500:]))
-        lunit = os.path.join(d, "ngd_live_test")
-        rc, out = sh('%s -DNGD_LIVE_PUSH_PROBE=ngd_live_test_probe -o %s %s/test/ngd_live_test.c %s/ngd_live.c %s/ngd_shaper.c %s'
-                     % (host_cc, lunit, srcd, srcd, srcd, a.host_lib), a.top)
-        if rc:
-            raise Broken("mutate: BROKEN: host ngd_live_test build of %s failed\n%s" % (name, out[-1500:]))
-        dunit = os.path.join(d, "ngd_drop_test")         # TASKS #701 (W1097)
-        rc, out = sh('%s -o %s %s/test/ngd_drop_test.c %s/ngd_pure.c %s/ngd_ev.c %s/ngd_live.c %s/ngd_shaper.c %s/ngd_api.c '
-                     '%s/ngd_drop.c %s %s' % (host_cc, dunit, srcd, srcd, srcd, srcd, srcd, srcd, srcd, trace, a.host_lib), a.top)
-        if rc:
-            raise Broken("mutate: BROKEN: host ngd_drop_test build of %s failed\n%s" % (name, out[-1500:]))
+        try:
+            sbx = a.build(srcd, d)[0]
+        except mutlib.Broken as e:
+            raise Broken("mutate: BROKEN: the build of %s failed\n%s" % (name, str(e)[-1500:]))
         return d, srcd, sbx, None
 
     def run_kind(kind, d, srcd, sbx, parse, scen):

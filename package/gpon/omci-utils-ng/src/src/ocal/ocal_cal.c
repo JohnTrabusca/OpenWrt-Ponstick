@@ -17,7 +17,7 @@
 #include "str/str.h"
 #include "mono/mono.h"
 #include <string.h>
-#include <math.h>      /* pow / floor: the characterisation (W845) */
+#include <math.h>      /* sqrt / floor: the characterisation (W845; oc_pow_half) */
 
 /* (the optic structs reach the kernel in native MIPS big-endian order: lib/base's get_be16/32, set_be16/32) */
 
@@ -699,6 +699,20 @@ out:
 	oc_d(o, "level_p0", levels[0]); oc_d(o, "level_p1", levels[1]); oc_end(o); return 0;
 }
 
+/* (float)pow((double)x, 0.5) — the vendor's square root at the characterisation's three sites below — without pow, which
+ * omng linked for nothing else (pow + its log table: 8 KB; W1355, TASKS #792 O4). The same float, bit for bit, for EVERY
+ * float x (measured 2026-11-17 over all 2^32 inputs: the toolchain's own libc.a pow / sqrt under qemu, and musl 1.2.6's
+ * pow.c / sqrt.c compiled for the host): ±0 and ±inf return pow's own answers (pow.c: x * x, so +0 and +inf, where sqrt
+ * gives -0 and NaN); every other input, NaNs and negatives included, takes sqrt's (pow and sqrt both answer a negative
+ * with __math_invalid(x), a NaN as the same soft-float NaN). Never inline, and it takes the double: inlined into a
+ * float caller, GCC narrows (float)sqrt((double)f) to sqrtf(f), whose NaN differs from pow's (8,388,605 inputs). */
+__attribute__((noinline)) static float oc_pow_half(double d)
+{
+	if (d == 0) return 0.0f;
+	if (isinf(d)) return INFINITY;
+	return (float)sqrt(d);
+}
+
 /* ==================================================================== the MPD laser characterisation (W845) ====
  * DATA (W845 decode of the vendor engine @0x408118, 4,992 B of MIPS16e, and its one helper @0x4028c0; the arithmetic is
  * single precision step by step — each libgcc __addsf3/__subsf3/__mulsf3/__divsf3 call is one C float operation here,
@@ -738,18 +752,21 @@ static int oc_mpd_fit(const float *x, const float *y, int n, float *x0, float *s
 	float a = num / (c22 - c12 * c12);
 	if (a > 0.0f) a = 0.0f;
 	*curv = a;
+	/* the three refusals are written so that a NaN or an infinity (a degenerate sweep: var or the denominator 0) is refused
+	 * with the vendor's line, where its `b <= 0` / `c > 0` / `b2 < fac` let them through to a NaN threshold; finite values
+	 * take the same branches as the vendor's */
 	float b = (cxy - a * c12) / var;
-	if (b <= 0.0f) {
+	if (!(b > 0.0f) || isinf(b)) {
 		oc_dbg(OC_ERR, "no or negative gradient\n");
 		return -1;
 	}
 	float c = my - b * mx - a * mx2;
-	if (c > 0.0f) {
+	if (!(c <= 0.0f) || isinf(c)) {
 		oc_dbg(OC_ERR, "negative zero-point\n");
 		return -1;
 	}
 	float b2 = b * b, fac = a * 4.0f * c;
-	if (b2 < fac) {
+	if (!(b2 >= fac)) {
 		oc_dbg(OC_ERR, "no zero crossing\n");
 		return -1;
 	}
@@ -758,7 +775,7 @@ static int oc_mpd_fit(const float *x, const float *y, int n, float *x0, float *s
 		*x0 = -c / b;
 		return 0;
 	}
-	float sq = (float)pow((double)(b2 - fac), 0.5);
+	float sq = oc_pow_half((double)(b2 - fac));
 	*slope = sq;
 	*x0 = (sq - b) * 0.5f / a;
 #ifdef OCAL_MUT_FIT
@@ -790,6 +807,7 @@ static int oc_level_read(int fd, s16 *p0, s16 *p1)
 static bool oc_level_none(s16 v) { return (u16)((u16)v + 32767u) >= 65534u || v == -32700; }
 
 struct oc_mcg_req { u32 zmeas; float csc, csf, cmax; u8 sel; };
+#define OC_MCG_POINTS_MAX 65536    /* the coarse sweep's points: one per value of the 16-bit current codeword (I·256) */
 struct oc_mcg_out { float ith, se, curv, ibmin, ibmax, immin, immax, imax; s16 z0, z1; };
 
 #define FIO_OCAL_TX_DISABLE   0x2000cf07u  /* _IO BOSA: BOSA TX off (the zero measurement) */
@@ -891,7 +909,7 @@ static int oc_mpd_characteristic(int fd, const struct oc_mcg_req *rq, struct oc_
 		s1 = s1 + (float)p1;
 	}
 	float N = (float)nz;
-	float sigma = (float)pow((double)((sq - s0 * s0 / N) / (float)(nz - 1)), 0.5);
+	float sigma = oc_pow_half((double)((sq - s0 * s0 / N) / (float)(nz - 1)));
 	float m0 = s0 / N, m1 = s1 / N;
 	if ((r = oc_bert_disable(fd)) != 0) { line = 3594; text = "BERT disable FAILED\n"; goto fail_restore; }  /* @0x4084e4 */
 	if ((r = oc_iocmd(fd, FIO_OCAL_TX_ENABLE, 0, 0)) != 0) { line = 3597; text = "Can't enable BOSA TX\n"; goto fail_restore; }
@@ -910,7 +928,16 @@ static int oc_mpd_characteristic(int fd, const struct oc_mcg_req *rq, struct oc_
 	/* ---- the coarse sweep ---- */
 	float top = rq->cmax < ibim_max ? rq->cmax : ibim_max;
 	s32 n = oc_fixs(floor((double)((top - ib_min) / rq->csc)) + 1.0);
-	u32 cap = (u32)n << 2;
+	/* #FAITHFUL-FIX(ocal mcg step bound) (§G): the vendor sizes the arrays n << 2 in 32 bits, so a mistyped coarse step (a
+	 * tiny, negative or infinite one) wraps the size to a few bytes and the sweep writes past it — here in omci_ngd's heap,
+	 * beside the EEPROM monitor. A step that is not a positive finite number, or more points than the 16-bit current
+	 * codeword has values, gets the answer the vendor gives a count its malloc cannot hold: the line, -1, no restore. */
+	if (!(rq->csc > 0.0f) || isinf(rq->csc) || n < 0 || n > OC_MCG_POINTS_MAX) {
+		oc_dbg(OC_ERR, "No memory for points\n");
+		r = -1;
+		goto free_out;
+	}
+	size_t cap = (size_t)n * sizeof(float);
 	x1 = malloc(cap); y1 = malloc(cap);
 	if (!x1 || !y1) {
 		oc_dbg(OC_ERR, "No memory for points\n");
@@ -1049,9 +1076,10 @@ static int oc_mpd_characteristic(int fd, const struct oc_mcg_req *rq, struct oc_
 		float mx = sx / fn, my = sy / fn, mxy = syx / fn;
 		float cov = mxy - my * mx;
 		slope = cov / (sxx / fn - mx * mx);
-		if (slope <= 0.0f) { oc_dbg(OC_ERR, "no or negative gradient\n"); r = -1; goto free_restore; }
+		/* NaN / infinity refused, as in oc_mpd_fit */
+		if (!(slope > 0.0f) || isinf(slope)) { oc_dbg(OC_ERR, "no or negative gradient\n"); r = -1; goto free_restore; }
 		float c = my - slope * mx;
-		if (c > 0.0f) { oc_dbg(OC_ERR, "negative zero-point\n"); r = -1; goto free_restore; }
+		if (!(c <= 0.0f) || isinf(c)) { oc_dbg(OC_ERR, "negative zero-point\n"); r = -1; goto free_restore; }
 		x0 = -c / slope;
 	}
 	k = 0;
@@ -1059,7 +1087,7 @@ static int oc_mpd_characteristic(int fd, const struct oc_mcg_req *rq, struct oc_
 		float v = x1[j];
 		if (v > sigma * 6.0f / slope + x0) { x2[k] = v; y2[k] = y1[j]; k++; }
 	}
-	if (x0 < 0.0f) { oc_dbg(OC_ERR, "negative zero-point\n"); r = -1; goto free_restore; }
+	if (!(x0 >= 0.0f)) { oc_dbg(OC_ERR, "negative zero-point\n"); r = -1; goto free_restore; }
 	if (k < 2) { oc_dbg(OC_ERR, "too few points\n"); r = -1; goto free_restore; }
 
 	/* ---- the parabola through x0: curvature and slope ---- */
@@ -1087,9 +1115,9 @@ static int oc_mpd_characteristic(int fd, const struct oc_mcg_req *rq, struct oc_
 		curv = num / den;
 		if (curv > 0.0f) curv = 0.0f;
 		float s2 = (e1 - curv * d2) / d1;
-		if (s2 <= 0.0f) { oc_dbg(OC_ERR, "no or negative gradient\n"); r = -1; goto free_restore; }
+		if (!(s2 > 0.0f) || isinf(s2)) { oc_dbg(OC_ERR, "no or negative gradient\n"); r = -1; goto free_restore; }
 		if (curv < 0.0f)
-			slope = (float)pow((double)(s2 * s2 + curv * 4.0f * x0 * (curv * x0 + s2)), 0.5);
+			slope = oc_pow_half((double)(s2 * s2 + curv * 4.0f * x0 * (curv * x0 + s2)));
 		else
 			slope = s2;
 	}

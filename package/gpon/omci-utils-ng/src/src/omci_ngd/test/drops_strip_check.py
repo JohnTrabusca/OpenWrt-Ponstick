@@ -17,7 +17,7 @@ Writes drops.canaries beside the document (test-status-json's --all reads it). r
 import argparse, importlib.util, json, os, subprocess, sys
 
 CANARIES = ["qZ7xPw4kR2", "PONID12"]
-DIGITS = ["6f97629b", "6F97629B", "c4512a77", "C4512A77", "111,151,98,155"]
+DIGITS = ["5eed1a2b", "5EED1A2B", "c4512a77", "C4512A77", "94,237,26,43"]
 
 
 def main():
@@ -61,7 +61,8 @@ def main():
         names = [e.get("name") for e in r[0].get("ploam", [])]
         check("drops.%s_keeps_the_evidence" % mode,
               "Deactivate_ONU-ID" in names and any(e.get("dir") == "us" for e in r[0].get("ploam", [])) and
-              '"info": "assign=7 target=self", "maker": "HWTC"' in t and '"info": "assign=14 target=other", "maker": "ZTEG"' in t
+              '"info": "assign=7 target=self", "maker": "HWTC"' in t and '"info": "target=other neighbour=A", "maker": "ZTEG"' in t
+              and "assign=14" not in t
               and '"action_name": "MIB reset"' in t and r[0].get("wall"), names[:6])
         check("drops.%s_no_serial_password_or_ponid" % mode, not any(x in t for x in CANARIES + DIGITS),
               [x for x in CANARIES + DIGITS if x in t])

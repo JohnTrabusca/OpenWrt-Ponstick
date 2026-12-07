@@ -102,7 +102,8 @@ int omci_api_onu_g_update(struct omci_ctx *ctx, u16 me_id, u8 battery_backup, u8
 /* ================================================================================ ONU2-G (257) */
 /* stock2 0x43e7b0 (ctx, me_id, security_mode, cur_conn_mode, prio_queue_scale): ctx+15048 = scale (0x43e808); scale != 0 ->
  * FIO_GPE_CFG_GET (32 B) then gem_blk_len (word 0) = scale, FIO_GPE_CFG_SET (0x43e810-0x43e838). security_mode and
- * cur_conn_mode are printed only. Returns the last ioctl's result (0 when scale == 0). */
+ * cur_conn_mode are printed only. Returns the last ioctl's result (0 when scale == 0). The caller (omcid_onu2_g_update)
+ * hands the scale the module runs, never ONU2-G attribute 14 (OMCID-FIX(pq scale own), omcid_equip.h OMCID_PQ_SCALE_OWN). */
 int omci_api_onu2_g_update(struct omci_ctx *ctx, u16 me_id, u8 security_mode, u8 cur_conn_mode, u16 prio_queue_scale)
 {
 	u8 cfg[OMCID_SZ_GPE_CFG];
@@ -605,6 +606,19 @@ int omci_api_ani_g_response_time_get(struct omci_ctx *ctx, u16 me_id, u16 *v)
 	rc = issue(ctx, OMCID_IOC_GTC_STATUS_GET, s, sizeof s);
 	if (rc == 0)
 		*v = (u16)get_be32(s + 0x24);
+	return rc;
+}
+
+/* W1443 EA2 (ours): the ONU-ID the unit is ranged with — FIO_GTC_STATUS_GET (the read above) word @0x1c, onu_id (our mod_onu
+ * gtc_ll_status_get: downstr_gtc_id) — for the default allocation's T-CONT (omcid_present.c) */
+int omci_api_onu_id_get(struct omci_ctx *ctx, u32 *v)
+{
+	u8 s[OMCID_SZ_GTC_STATUS];
+	int rc;
+	memset(s, 0, sizeof s);
+	rc = issue(ctx, OMCID_IOC_GTC_STATUS_GET, s, sizeof s);
+	if (rc == 0)
+		*v = get_be32(s + 0x1c);
 	return rc;
 }
 

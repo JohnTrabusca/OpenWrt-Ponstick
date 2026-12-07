@@ -63,6 +63,10 @@ int uenv_parse_config(const char *text, u32 len, struct uenv_cfg *cfg)
 			if (*e2) break;
 		}
 		if (got < 3) continue;
+		/* an env size of 0 is a malformed line, and the whole config is refused (a skipped line would turn a pair into one
+		 * copy): check_dev divides by the erase size, which falls back to the env size (an MTD with no erase size in the line
+		 * and none from the driver, or a sector count given) — 0 there was a division by zero (outside audit, 2026-11-29) */
+		if (v[0] == 0) return -EINVAL;
 		if (strlcpy(d->path, f[0], sizeof d->path) >= sizeof d->path) return -ENAMETOOLONG;
 		d->offset = off;
 		d->envsize = v[0];
@@ -521,6 +525,7 @@ static int commit_work(struct uenv *e, bool *written);
 int uenv_setvars(struct uenv *e, const char *const *names, const char *const *values, u32 n, bool *written)
 {
 	*written = false;
+	e->touched = false;
 	int a = write_allowed(e);
 	if (a) return a;
 	u32 hdr = e->redundant ? 5 : 4;
@@ -544,6 +549,7 @@ int uenv_setvars(struct uenv *e, const char *const *names, const char *const *va
 int uenv_setimage(struct uenv *e, const u8 *data, u32 dlen, bool force, bool *written)
 {
 	*written = false;
+	e->touched = false;
 	int a = write_allowed(e);
 	if (a) return a;
 	u32 hdr = e->redundant ? 5 : 4;
@@ -593,6 +599,7 @@ static int commit_work(struct uenv *e, bool *written)
 	if (r) goto out;                                      /* nothing written */
 	const struct uenv_dev *dt = &e->cfg.dev[target], *dc = &e->cfg.dev[cur];
 	struct mtdio_erase eit, eic;
+	e->touched = true;            /* from here (the unlock included) a failure is a failed write, not a refusal */
 	int lt = mtd_unlock(fds[target], dt, &eit);
 
 	r = erase_copy(e, fds[target], target, e->img[target]);                                      /* 1 */

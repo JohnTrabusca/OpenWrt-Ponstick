@@ -26,7 +26,10 @@ nothing is taken from the code under test. Synthetic values only (D12): FAKESN00
   hup            the daemon running on a loaded EEPROM; the options appear, SIGHUP -> the EEPROM at once, the stored image within
                  the D7 save (1 write); status identity.vendor / vendor_oui = the new values, identity_original = the old ones,
                  the document valid against status_schema_v1.json; the SIGHUP line
-  hup_unloaded   the daemon on an UNLOADED EEPROM (D8), options + SIGHUP -> nothing written to the EEPROM or the env, the line
+  hup_unloaded   the daemon on an UNLOADED EEPROM whose driver says nothing about it (a stats view without the `loaded` line:
+                 a module older than the flag — so the monitor sets nothing up, W1298 §8 B2) whose A0h request already reads
+                 what the reload decides (0xd0, LISTEN: no census — so the reload loads nothing either, W1244), D8: options +
+                 SIGHUP -> nothing written to the EEPROM or the env, the line
   hup_none       SIGHUP without a0_* options -> EEPROM A0 and env untouched
   getsn          the A0 serial is also -g's serial fallback (A2 SN = the default): control (no option, no record) -> -g prints the
                  stored A0 serial (stock); after an a0_vendor_sn change -> it prints the serial the RECORD keeps, never the new
@@ -143,7 +146,7 @@ def no_values_logged(res, extra=()):
 
 MUTANTS = [
     # (file, name, old, new, the scenarios that must FAIL)
-    ("sfp_i2c.c", "no_boot_apply", "\t\ta0v_boot(a0_chip_serves);", "\t\tif (0) a0v_boot(a0_chip_serves);", ("set_two", "all_six", "default_a0")),
+    ("sfp_i2c.c", "no_boot_apply", "\ta0v_boot(addr[0] == SFP_OFF);", "\tif (0) a0v_boot(addr[0] == SFP_OFF);", ("set_two", "all_six", "default_a0")),
     ("sfp_i2c.c", "boot_no_store", "r = sfp_store_image(0, img, \"A0 vendor fields\", &written);", "r = 0; (void)written;",
      ("set_two",)),
     ("sfp_i2c.c", "boot_always_store", "if (!ch) return;                                                    /* the loaded A0",
@@ -188,7 +191,7 @@ MUTANTS = [
     ("sfp_daemon.c", "br_no_hup", "\t\tbr_live();                                                /* SFP-BR-LANE (#623) */\n",
      "\t\tif (0) br_live();\n",
      ("br_hup_factory", "br_hup_13")),
-    ("sfp_i2c.c", "br_no_boot", "\t\tbr_boot(a0_chip_serves);", "\t\tif (0) br_boot(a0_chip_serves);",
+    ("sfp_i2c.c", "br_no_boot", "\tbr_boot(addr[0] == SFP_OFF);", "\tif (0) br_boot(addr[0] == SFP_OFF);",
      ("br_lane_unset", "br_saves", "br_status")),
     ("sfp_i2c.c", "br_not_recorded", "\t\tb.applied = r == 0;", "\t\tb.applied = false;", ("br_saves", "br_lane_unset")),
     # (a first version mutated sfp_br_want's FACTORY arm: EQUIVALENT — br_boot / br_live pass lane -1 for `factory`, and
@@ -397,10 +400,11 @@ def run_all(a, binary, keep, only=None, verbose=True):
 
     TERM = (12, ("sig", signal.SIGTERM))
 
-    def daemon(sb, name, prep_setup, cfg_bytes, extra_events=()):
+    def daemon(sb, name, prep_setup, cfg_bytes, extra_events=(), extra_setup=""):
         ev = list(extra_events) + [(3, ("file", "etc/config/sfp_eeprom", cfg_bytes)), (4, ("sig", signal.SIGHUP)), TERM]
         steps = ([(["-d", "yes"], prep_setup)] if prep_setup is not None else []) + \
-            [(["-a"], (sd.CANNED + ("; " + PRISTINE_ENVCFG if prep_setup is not None else "; " + FRESH + "; " + A2N + "; " + A0M)))]
+            [(["-a"], (sd.CANNED + ("; " + PRISTINE_ENVCFG if prep_setup is not None else "; " + FRESH + "; " + A2N + "; " + A0M)
+                       + extra_setup))]
         return run(sb, name, steps, events=ev, timeout=30)
 
     def g_hup(sb):
@@ -427,7 +431,9 @@ def run_all(a, binary, keep, only=None, verbose=True):
         groups.append((14, g_hup))
 
     def g_hup_unloaded(sb):
-        rs = daemon(sb, "hup_unloaded", None, cfg_text(a0_vendor_name="ACME").encode())
+        rs = daemon(sb, "hup_unloaded", None, cfg_text(a0_vendor_name="ACME").encode(),
+                    extra_setup="; mkdir -p $R/cfg/w472/state; printf 'engine: tc\\nstate: present\\nloaded: 0 1\\n' > $R/cfg/w472/state/vpe1_stats"
+                                "; python3 $W/eeprom_tool.py poke $R/cfg/w472/state/inst0.bin 961 d0")
         r = rs[-1]
         d = a0_drv(r)
         st = sd.status_of(r) or {}

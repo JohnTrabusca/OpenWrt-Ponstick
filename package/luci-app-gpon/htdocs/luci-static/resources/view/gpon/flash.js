@@ -3,7 +3,7 @@
 'require rpc';
 'require fs';
 'require ui';
-'require dom';
+'require tools.pp_theme as ppt';
 'require tools.gpon as gpon';
 
 /*

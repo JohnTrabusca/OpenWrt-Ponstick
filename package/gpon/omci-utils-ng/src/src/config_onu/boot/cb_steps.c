@@ -13,7 +13,8 @@
 #include "io/io.h"
 #include "mono/mono.h"
 #include "../../common/omng_gpio.h"
-#include "../../common/omng_board.h"   /* W1178: the board's goi_defaults values */
+#include "../../common/omng_board.h"   /* W1178: the board's goi_defaults values; W1434 ZA: where its calibration lives */
+#include "co_goirec.h"                 /* W1434 ZA: the calibration record block (step R) */
 #include "../../common/omng_mac.h"
 #include "../../common/omng_cmdline.h"
 #include "../../common/gpon_keys.h"   /* W1023: THE validator (gk_check) and the bring-up's defaults */
@@ -69,7 +70,9 @@ int cb_step_unaligned(void)
 /* Carried from sfp_eeprom_early (TASKS #657 B switch-over: the script is gone; the DEVIATIONS rows that cite these markers describe
  * behaviour this step keeps):
  *   #CLONE-DELTA(user: D22 EEPROM right after the driver loads) — this step, from gpon_early (S11)
- */
+ * W1298 §8 B2: the set-up's OWNER is the monitor (omci_ngd's EEPROM module): it runs the same set-up at its start whenever the driver
+ * says A2h was never loaded — this step disabled, or loading nothing. This step only does it sooner (the router reads the module
+ * from the first seconds of the boot). */
 /* [ -x sfp_i2c ] || return 0
  * config_load sfp_eeprom; config_get eeprom default eeprom 1
  * out=$(sfp_i2c -d yes -e $eeprom -P enable 2>&1); rc=$?
@@ -99,6 +102,22 @@ int cb_step_eeprom_early(void)
 	return cb_step_rc();
 }
 
+/* ================================================================================================= M  the system's model */
+/* W1291: `stick_id --write-model` — the detected model (board × the EEPROM driver's census × the maker's marks) into
+ * /tmp/sysinfo/model, OpenWrt's own place (`ubus call system board`, LuCI's Status, the login banner, the issue drafts). After E0,
+ * whose census it reads; the device tree's model is the image's family name and stays there when nothing is detected. A failure
+ * is logged by the child and costs nothing else. */
+int cb_step_model(void)
+{
+	struct cb_argv a;
+	if (!cb_exec_ok(CB_STICK_ID)) return 0;
+	cb_argv_init(&a);
+	cb_arg(&a, CB_STICK_ID);
+	cb_arg(&a, "--write-model");
+	(void)spawn(&a, 60000, PROC_INHERIT, PROC_INHERIT);
+	return 0;
+}
+
 /* ================================================================================================= R  recover_goi.sh */
 /* Carried from recover_goi.sh (TASKS #657 B switch-over: the script is gone; the DEVIATIONS rows that cite these markers describe
  * behaviour this step keeps):
@@ -109,8 +128,68 @@ int cb_step_eeprom_early(void)
  *     goi_config_recover && touch ${recover_stamp}
  * The pipeline runs as the script ran it (W884 §4.1: Step 2 moves it onto co_goi's parser). */
 #define GOI_STAMP_PATH "/etc/optic/.goi_recovered"
+
+static int touch_stamp(void)
+{
+	int fd = open(GOI_STAMP_PATH, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);     /* touch */
+	if (fd < 0) {
+		dprintf(2, "touch: %s: %s\n", GOI_STAMP_PATH, strerror(errno));
+		return 1;
+	}
+	close(fd);
+	return 0;
+}
+
+/* W1434 ZA: a board whose row names a calibration RECORD (omng_board.h cal_*; T&W's SECTION_EGIS) — no U-Boot variable holds
+ * its calibration (W1305 §2.3). The record is read (read-only), checked and unpacked in process (co_goirec.h: the record's
+ * CRC, the file store's, gunzip, tar, goi_config in the `uci export` form, the one-row APD table when the archive has none)
+ * and the same five files the env path's `tar zxf -C /` writes are written, then the stamp: a reset of the settings area
+ * (firstboot, a keep-settings upgrade — neither carries the stamp) rebuilds them by itself. A record that yields no
+ * calibration writes NOTHING (the files the image ships stay; no stamp, so the next boot reads the record again) and says
+ * why in one line. */
+static u8 g_rec[CO_GOIREC_REC_MAX];
+static struct co_goirec g_gr;
+static int recover_record(const struct omng_board_row *b)
+{
+	char dev[32], wb[256];
+	strbuf why;
+	sb_init(&why, wb, sizeof wb);
+	co_logt("[recover_goi]", "Recovering goi_config from %s.", b->cal_part);
+	long n = omng_board_cal_read(b, g_rec, sizeof g_rec, dev, sizeof dev);
+	int r = CO_GOIREC_E_SIZE;
+	if (n == -ENOENT) sb_puts(&why, "is not on this flash (no partition of that name)");
+	else if (n == -EMSGSIZE) sb_printf(&why, "(%s) is not %u bytes", dev, b->cal_size);
+	else if (n < 0) sb_printf(&why, "(%s) cannot be read: %s", dev, strerror((int)-n));
+	else {
+		struct co_goirec_fmt f = { b->cal_size, b->cal_store, b->cal_file, b->cal_dir };
+		r = co_goirec_extract(&g_gr, g_rec, (u32)n, &f, &why);
+	}
+	if (r != CO_GOIREC_OK) {
+		co_logt_err("[recover_goi]", "No laser calibration read: the calibration record %s %s. Nothing was written.",
+			    b->cal_part, sb_str(&why));
+		return 1;
+	}
+	for (u32 i = 0; i < CO_GOIREC_NFILES; i++) {
+		char path[96];
+		snprintf(path, sizeof path, "/%s", g_gr.f[i].path);
+		int w = io_replace_file(path, g_gr.f[i].data, g_gr.f[i].size, (int)g_gr.f[i].mode);
+		if (w) {
+			co_logt_err("[recover_goi]", "The laser calibration from %s could not be written to %s: %s.", b->cal_part, path,
+				    strerror(-w));
+			return 1;
+		}
+	}
+	if (touch_stamp()) return 1;
+	co_logt("[recover_goi]", "Laser calibration read from %s%s.", b->cal_part,
+		g_gr.vapd_built ? " (its APD table built from Tref and VAPD_bd_ref)" : "");
+	return 0;
+}
+
 int cb_step_recover_goi(void)
 {
+	if (cb_exists(GOI_STAMP_PATH)) return 0;        /* both paths: extracted once (the env path's test, below, kept as it was) */
+	const struct omng_board_row *b = co_board();
+	if (b->cal_part) return recover_record(b);
 	static const char pipeline[] =
 		"goi_config=`fw_printenv goi_config 2>&-` || exit 1\n"
 		"echo ${goi_config} | sed \"s/^goi_config=//\" | tr '@' '\\n' 2>/dev/null | uudecode -o /tmp/goi.tar.gz && "
@@ -123,13 +202,7 @@ int cb_step_recover_goi(void)
 	cb_arg(&a, "-c");
 	cb_arg(&a, pipeline);
 	if (spawn(&a, CB_T_TOOL, PROC_INHERIT, PROC_INHERIT) != 0) return 1;
-	int fd = open(GOI_STAMP_PATH, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);     /* touch */
-	if (fd < 0) {
-		dprintf(2, "touch: %s: %s\n", GOI_STAMP_PATH, strerror(errno));
-		return 1;
-	}
-	close(fd);
-	return 0;
+	return touch_stamp();
 }
 
 /* #CLONE-DELTA(native bring-up) D-18 (TASKS #672, W975): step M — `omci_assist memory boot`, the per-OLT memory — went with
@@ -347,7 +420,7 @@ static void ploam_config(void)
 
 /* W1023 (W1020 O3): a driver argument of the bring-up — the configured value through THE validator (src/common/gpon_keys.c
  * gk_check, the option registry's format). An empty value (absent option) or a refused one is replaced by the registry's
- * default for the bring-up (GPON_KEY_FORM def = the shipped configuration's value, keys_test.c D); a refusal is NAMED —
+ * default for the bring-up (gpon_keys.h def, gk_def_value: the shipped configuration's value, keys_test.c D); a refusal is NAMED —
  * one daemon.err line (option, value, rule, the value used) and the boot's record (boot.json refused[]). Why: each of these
  * verbs fails AS A WHOLE on one bad word — 7.5.1's gtc_cfg_set refuses a rogue repeat count outside 1..3 with -5 before it
  * stores anything (DATA: its check at +0x10..0x38, our drv_onu_gtc.c #FAITHFUL D61) and the CLI scan needs every word — so
@@ -357,8 +430,8 @@ static void ploam_config(void)
 static void cb_opt(const char *key, char *out, size_t cap)
 {
 	char why[256];
-	const struct gpon_key_form *f = gk_form(key);
-	const char *def = f && f->def ? f->def : NULL;
+	char dv[64];
+	const char *def = gk_def_value(gk_row(key), dv, sizeof dv) ? dv : NULL;
 	cb_cfg(key, NULL, out, cap);
 	if (!out[0]) {
 		if (def) strlcpy(out, def, cap);
@@ -508,31 +581,11 @@ int cb_step_onu(void)
 	return cb_step_rc();
 }
 
-/* ================================================================================================= E1 sfp_eeprom.sh boot() */
-/* config_load sfp_eeprom; sfp_i2c -d yes; config_get eeprom default eeprom 1; sfp_i2c -e $eeprom; sfp_i2c -P enable
- * (then `start` — the `eeprom` instance of /etc/init.d/gpon) */
-int cb_step_eeprom_boot(void)
-{
-	char ee[V_CAP];
-	struct cb_argv a;
-	cb_argv_init(&a);
-	cb_arg(&a, CB_SFP_I2C);
-	cb_arg(&a, "-d");
-	cb_arg(&a, "yes");
-	if (spawn(&a, CB_T_SFP, PROC_INHERIT, PROC_INHERIT) != 0) cb_fail();
-	cb_cfg("sfp_eeprom.default.eeprom", "1", ee, sizeof ee);
-	cb_argv_init(&a);
-	cb_arg(&a, CB_SFP_I2C);
-	cb_arg(&a, "-e");
-	cb_arg_split(&a, ee);
-	if (spawn(&a, CB_T_SFP, PROC_INHERIT, PROC_INHERIT) != 0) cb_fail();
-	cb_argv_init(&a);
-	cb_arg(&a, CB_SFP_I2C);
-	cb_arg(&a, "-P");
-	cb_arg(&a, "enable");
-	if (spawn(&a, CB_T_SFP, PROC_INHERIT, PROC_INHERIT) != 0) cb_fail();
-	return cb_step_rc();
-}
+/* (W1291: step E1 — sfp_eeprom.sh boot()'s second `sfp_i2c -d yes` / `-e` / `-P enable`, each its own process — is deleted. The
+ * EEPROM is set up ONCE per boot, by E0 (or, when E0 loaded nothing, by the monitor at its start), from mod_sfp_i2c's census; a second `-d yes` only reloaded what E0
+ * had loaded, and its separate `-P enable` judged "is it loaded?" from bytes — on a chip board with an all-zero stored A2h it
+ * refused (Tersine's G-010S-A, W1291 §3). The identity fields config_onu writes after E0 go to the live EEPROM with `sfp_i2c -s`
+ * itself.) */
 
 /* ================================================================================================= P  pin_cfg.sh */
 /* start() { config_onu pins tx los } */
@@ -546,6 +599,7 @@ int cb_step_pins(void)
 /* Carried from lan.sh (TASKS #657 B switch-over: the script is gone; the DEVIATIONS rows that cite these markers describe
  * behaviour this step keeps):
  *   #CLONE-DELTA(gpio base) — export_mdio_pin: the SoC pin through omng_gpio_num
+ *   #CLONE-DELTA(native bring-up) D-34 — LAN port 0's lanpcs with sgmii_mode auto is THE host lane (cb_lanpcs_host)
  */
 /* lan_export_mdio_pins: . gpio_setup.sh; gpio_num 7 && echo $gpio_n > /sys/class/gpio/export; (8 the same) */
 static void export_mdio_pin(u32 pin)
@@ -601,7 +655,12 @@ static void synce_config(void)
  *   gpon_lan_fixed_rgmii 2 3), onu lani, synce_config, onu lancs $gphy_fw_mode $mdio_speed 0 1 (2 2), the netdev configs (none
  *   on this arm), onu lannoi, lanpe="0", start(): gpon_lan_port_set 0..3 (a port without a mux: nothing), gpon_mac_loop_enable
  *   $loop_ports, onu lan_pause_mac_cfg_set 0 0xAC 0x9A 0x96 0x00 0x01 0x00, enable_gpon_lan_ports (SFP: onu lanpe 0; .hgu:
- *   onu lanpe 0, onu lanpe 1) */
+ *   onu lanpe 0, onu lanpe 1)
+ * #CLONE-DELTA(native bring-up) D-34 (TASKS #868, W1441 LP): port 0's lanpcs under sgmii_mode auto programs THE host lane
+ * (cb_lanpcs_host, src/common/omng_host_lane.h) — the lane omcid's ME 11 update programs on that port — so the `lanpe 0` below
+ * brings up the lane the module keeps, and omcid's CFG_SET at its start equals the stored record (mod_onu skips it: no second
+ * set-up, which DISABLES the port before it re-enables it). lan.sh sent speed AUTO there (a 1G lane mod_onu never hunts), which
+ * omcid then replaced. The order of the calls is lan.sh's. */
 int cb_step_lan(void)
 {
 	static char sg[V_CAP];
@@ -611,7 +670,8 @@ int cb_step_lan(void)
 		co_logt_err("[config_onu]", "board %s: not the SFP module this image is built for; the SFP module's LAN set-up "
 			    "runs", b[0] ? b : "(none)");
 	cb_env_f2("sgmii_mode", sg, sizeof sg);
-	cb_sgmii_decode(cb_sgmii_mode(sg), &m);
+	int sgm = cb_sgmii_mode(sg);
+	cb_sgmii_decode(sgm, &m);                       /* the .hgu ports' autoneg word */
 	export_mdio_pin(7);
 	export_mdio_pin(8);
 	bool hgu = cb_is_reg("/etc/config/.hgu");
@@ -621,7 +681,7 @@ int cb_step_lan(void)
 	(void)cb_onu_lit("lancs 2 2 0 1", CB_ONU_LAN);
 	(void)cb_onu_lit("lannoi", CB_ONU_LAN);
 	cb_cmd_init(&g_c, GPON_ONU_CLI_DROP);
-	cb_lanpcs(&g_c, "0", "0", "-1", m.mux, m.mode, clk, m.aneg);
+	cb_lanpcs_host(&g_c, sgm, clk);                 /* #CLONE-DELTA(native bring-up) D-34 */
 	(void)cb_onu(&g_c, CB_ONU_LAN);
 	if (hgu) {
 		cb_cmd_init(&g_c, GPON_ONU_CLI_DROP);
@@ -655,6 +715,7 @@ int cb_step_lan(void)
  *   #CLONE-DELTA(lct ip default, 2026-09-03) — 192.168.1.10 when ip= holds no address and none is set
  *   #CLONE-DELTA(lct mac derive, 2026-09-03; ONE usable MAC, 2026-10-17) — co_lct_mac_pick
  *   #CLONE-DELTA(LCT MAC filter follows the config) — lct_mac_cfg_set
+ *   #CLONE-DELTA(MAC one home) — lct_mac_cfg_set (no uncommitted network.lct.macaddr copy; the MAC read from its home)
  *   #CLONE-DELTA(LCT VLAN at boot) — co_knob_lct_vlan
  *   #CLONE-DELTA(reset LCT this boot, W880, DEVIATIONS §G "reset LCT this boot") — unit_env_reset.ip wins over ip=
  */
@@ -677,7 +738,8 @@ static void uget(const char *key, char *out, size_t cap)
 
 /* lct_mac_cfg_set (lct.sh's; W908: `device` only): lctname=$(uci -q get network.lct.device || uci -q get network.lct.ifname); port="${lctname##lct}"
  *   [ -n "$port" ] || { log "…neither…"; return 1; }; raw=$(lct_macaddr_resolve "${lctname:-lct0}") || { log …; return 1; }
- *   [ "$(uci -q get network.lct.macaddr)" = "$raw" ] || uci -q set network.lct.macaddr="$raw"      (UNCOMMITTED, on purpose)
+ *   (lct.sh then copied raw into network.lct.macaddr, UNCOMMITTED — a second home of the MAC beside the netdev's `config device`
+ *   section, which netifd honours instead; gone with the r682 tester note: src/common/omng_mac_home.h)
  *   onu lan_port_mac_cfg_set $port <the MAC as 0x words>
  *   [ "$(cat /sys/class/net/<dev>/address 2>/dev/null)" = "$raw" ] || ip link set dev <dev> address "$raw" 2>/dev/null ||
  *       log "lct_mac_cfg_set: could not set the MAC of <dev>"
@@ -687,15 +749,8 @@ static void uget(const char *key, char *out, size_t cap)
  * whose MAC text check could not fail (omng_mac_fmt always writes the checked form). */
 static void lct_mac_cfg_set(void)
 {
-	static char cur[V_CAP];
-	char set[V_CAP + 32];
 	struct co_lct_mac_target t;
 	if (!co_lct_mac_target(&t, true)) return;
-	uget("network.lct.macaddr", cur, sizeof cur);
-	if (!str_eq(cur, t.raw)) {
-		snprintf(set, sizeof set, "network.lct.macaddr=%s", t.raw);
-		(void)uci_child("-q", "set", set);
-	}
 	if (!co_lct_mac_apply(&t, false)) cb_fail();
 }
 
@@ -703,7 +758,7 @@ static void lct_mac_cfg_set(void)
 /* gpon_lct_setup: the dm9000 probe, "Setup lct", lct_mac_cfg_set, `ip=` (W880's reset file wins) -> network.lct.{ipaddr,
  * gateway, netmask} (#418's CIDR keep, W861's gateway rule = `config_onu lct_gw`), `uci commit network` when any came from
  * `ip=`, the proto line, `ubus call network reload`, `ubus … up` of lct, `config_onu lct_vlan`.
- * UCI writes stay `uci` children, as in the script: the macaddr one must stay an uncommitted delta (netifd's reload reads it). */
+ * UCI writes stay `uci` children, as in the script. */
 static void gpon_lct_setup(void)
 {
 	static char ebu[256], cmdline[4096], ip[512], ae[512], ge[512], ne[512], ipaddr[128], gateway[128], netmask[128];
@@ -788,9 +843,13 @@ static void gpon_lct_setup(void)
 		(void)uci_child("set", set, NULL);
 	}
 	if (ipaddr[0] || gateway[0] || netmask[0] || gw_del) (void)uci_child("commit", "network", NULL);
-	/* the vendor's line, kept as it is (W884 K5 / F7): the uci words are logger's arguments, then a commit */
+	/* #CLONE-DELTA(native bring-up) D-31 (W1433 AU3 SC-1): lct.sh's "[lct.sh] Setting Lct Proto back to static ... uci set
+	 * network.lct.proto=static" set nothing — the uci words were logger's arguments (W884 K5 / F7) — so the line said a change that
+	 * never happened. The protocol stays the owner's; the line now says so. The commit after it is the vendor's and stays: it
+	 * commits what this step left uncommitted (the 192.168.1.10 default above, when no `ip=` came). */
 	if (!str_eq(proto, "static")) {
-		co_logt("[lct.sh]", "Setting Lct Proto back to static ... uci set network.lct.proto=static");
+		if (proto[0]) co_log("The LCT interface's protocol is %s, not static: left as configured.", proto);
+		else co_log("The LCT interface has no protocol set (not static): left as configured.");
 		(void)uci_child("commit", "network", NULL);
 	}
 	cb_argv_init(&a);
@@ -861,26 +920,10 @@ int cb_step_host_pin(void)
 /* service_started(): bertEnable=1 -> sleep 10; optic bertms 23; optic berte
  *   is1PPS_mode=true -> onu gpetpcs 2 0 0 0 0
  *   isTod_init=true -> onu gpetpcs 2 3 0 0 0 (is1PPS_mode=true) | onu gpetpcs 0 3 0 0 0; sleep 2; onu gpeti 4095 100 1
- *   isTod_init!=true and asc0=1 -> echo 2 > export; echo low > gpio2/direction; echo 32 > export; echo low > gpio32/direction
- *   (load_ocal.sh's wrappers echo a failure on stdout; stock's stty arm stays omitted: its BENCH_DEVIATION)
- * The asc0 arm is back (2026-11-11): it is how the 19.07 firmware switched the serial console off — U-Boot's asc0 only
- * silences U-Boot, the kernel appends console=ttyLTQ0,115200 itself, so Linux keeps the pins until they become GPIO
- * outputs driven low (the GPIO request remuxes the pad, pinctrl-lantiq.c). Only "1", as 19.07 on every model: a Nokia's
- * off is 3, which this arm never saw. The SoC pins go through omng_gpio_num (the banks' dynamic bases). */
-static void asc0_pin_low(u32 pin)
-{
-	char t[16], p[64];
-	long g = omng_gpio_num(pin);
-	if (g < 0) return;
-	snprintf(t, sizeof t, "%ld", g);
-	(void)cb_echo_to("/sys/class/gpio/export", t);
-	snprintf(p, sizeof p, "/sys/class/gpio/gpio%ld/direction", g);
-	(void)cb_echo_to(p, "low");
-}
-
+ *   (load_ocal.sh's wrappers echo a failure on stdout; stock's stty and asc0 arms stay omitted: its BENCH_DEVIATION) */
 int cb_step_ocal_env(void)
 {
-	char bert[V_CAP], pps[V_CAP], tod[V_CAP], asc0[V_CAP];
+	char bert[V_CAP], pps[V_CAP], tod[V_CAP];
 	cb_env_f2("bertEnable", bert, sizeof bert);
 	if (str_eq(bert, "1")) {
 		(void)mono_sleep_ms(10000);
@@ -898,12 +941,6 @@ int cb_step_ocal_env(void)
 		(void)cb_onu_lit(str_eq(pps, "true") ? "gpetpcs 2 3 0 0 0" : "gpetpcs 0 3 0 0 0", CB_ONU_ECHO);
 		(void)mono_sleep_ms(2000);
 		(void)cb_onu_lit("gpeti 4095 100 1", CB_ONU_ECHO);
-	} else {
-		cb_env_f2("asc0", asc0, sizeof asc0);
-		if (str_eq(asc0, "1")) {
-			asc0_pin_low(2);
-			asc0_pin_low(32);
-		}
 	}
 	return cb_step_rc();
 }

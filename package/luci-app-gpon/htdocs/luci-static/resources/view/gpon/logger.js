@@ -1,11 +1,13 @@
 'use strict';
 'require view';
-'require dom';
+'require tools.pp_theme as ppt';
 'require poll';
 'require ui';
 'require fs';
 'require form';
 'require tools.gpon as gpon';
+'require uci';
+'require tools.pp_report as ppr';
 
 'require rpc';
 
@@ -38,6 +40,13 @@
  * credentials — the serial past its vendor code, the PLOAM password, the LOID and its password (cred_mask(), DECISIONS D38).
  * Start / Stop, start at boot (the rc.d link, which LuCI's own System → Startup also switches at once) and the downloads stay
  * buttons: actions, not settings.
+ * THE OMCI LOG card (TASKS #710, #790 — W1339): the OMCI recording's three downloads and, in Expert mode only, omcid's own log
+ * settings — gpon.onu.omci_record (the recording on / off; absent = on), omci_log_level (0-4, default 3) and omci_log_to_console,
+ * shown while the STORED serial console (gpon.onu.asc, applied by U-Boot at the next boot) is on. One home: they left ONU
+ * Configuration → Advanced. A LuCI form saved by the footer like the page's other settings (D39); a gpon commit runs config_onu's
+ * procd trigger, whose one omcid reload applies all three at once (config_onu declares them live). Help texts: the option table
+ * (gpon.keyText). A stored console choice with the console off is kept, not cleared: omcid writes its default file when the
+ * console cannot be opened (OMCID-FIX(log target fallback)). Simple mode: the downloads alone, no form.
  */
 
 /* the agent card's backend (TASKS #669): omci.agent `page` (gpon.callAgentPage) answers even while the API is off; confirm / revert
@@ -45,6 +54,9 @@
 /* TASKS #710: the OMCI recording's downloads (moved from the Connection page: everything that leaves the module is downloaded here) */
 const callTrace = rpc.declare({ object: 'luci.gpon', method: 'trace_get', params: [ 'format', 'last', 'mask' ] });
 const callPcap = rpc.declare({ object: 'luci.gpon', method: 'trace_pcap' });
+/* TASKS #764 (W1274), #871 (W1446 LU): the report to the project on GitHub is tools/pp_report's form (the Profile page opens it
+ * too); its Copy button and size words are this page's as well */
+const copyButton = ppr.copyButton, fmtKB = ppr.fmtKB;
 
 /* a rendered LuCI form's checkboxes drawn as the page's switches (gpon.switchCtl's look); the input stays LuCI's, so the footer
  * saves it as before (D39) */
@@ -54,25 +66,6 @@ function asSwitches(node) {
 			f.classList.add('gpa-switch');
 	});
 	return node;
-}
-
-function selectText(node) {
-	const rg = document.createRange();
-	rg.selectNodeContents(node);
-	const sel = window.getSelection();
-	sel.removeAllRanges();
-	sel.addRange(rg);
-}
-
-/* a Copy button for `text`: the clipboard where the browser allows it (a secure context), else `node`'s text selected */
-function copyButton(text, node, label) {
-	return E('button', { 'class': 'btn gpa-btn cbi-button-action', 'click': function() {
-		const done = function() { gpon.notify(true, _('Copied')); };
-		if (navigator.clipboard && window.isSecureContext)
-			return navigator.clipboard.writeText(text).then(done, function() { selectText(node); });
-		selectText(node);
-		try { if (document.execCommand('copy')) done(); } catch (e) {}
-	} }, [ gpon.icon('copy', 18), label || _('Copy') ]);
 }
 
 /* the page's own layout: the two cards side by side on a wide screen, stacked on a phone; theme colours from the gpa- tokens */
@@ -102,7 +95,7 @@ function injectLoggerStyle() {
 		'.gpl .gpl-row { display:flex; flex-wrap:wrap; gap:.6em; align-items:center; margin:.55em 0 }',
 		'.gpl .gpl-row-top { justify-content:space-between }',
 		'.gpl .gpl-muted { opacity:.75; margin:.4em 0 }',
-		'.gpl .gpl-prompt { white-space:pre-wrap; word-break:break-word; font-size:.86em; line-height:1.45; padding:.7em .85em; margin:.4em 0 .8em; border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); background:var(--background-color-low, rgba(127,127,127,.08)); max-height:24em; overflow:auto }',
+		'.gpl .gpl-prompt { white-space:pre-wrap; word-break:break-word; font-size:.86em; line-height:1.45; padding:.7em .85em; margin:.4em 0 .8em; border-radius:8px; border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); background:var(--background-color-low, rgba(127,127,127,.08)); max-height:24em; overflow:auto }',
 		'.gpl .gpl-list { margin:.3em 0 .3em 1.2em; padding:0 } .gpl .gpl-list li { margin:.2em 0 }',
 		'.gpl .gpl-privacy { display:flex; align-items:center; gap:.35em; flex-wrap:wrap; margin:.3em 0 .9em }',
 		'.gpl .gpa-details { margin:.8em 0 }',
@@ -122,12 +115,6 @@ function fmtDur(s) {
 	if (s < 3600)
 		return _('%d min %02d s').format(Math.floor(s / 60), s % 60);
 	return _('%d h %02d min').format(Math.floor(s / 3600), Math.floor(s / 60) % 60);
-}
-
-function fmtKB(kb) {
-	if (kb == null || isNaN(kb))
-		return _('unknown');
-	return (kb >= 1024) ? '%.1f MB'.format(kb / 1024) : '%d KB'.format(kb);
 }
 
 function badge(cls, text) {
@@ -172,7 +159,9 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			L.resolveDefault(gpon.callLoggerStatus(), {}),
-			L.resolveDefault(gpon.callAgentPage(window.location.hostname, 5), null)
+			L.resolveDefault(gpon.callAgentPage(window.location.hostname, 5), null),
+			gpon.loadMode(),          /* the OMCI log card's settings: Expert mode only (gpon.ui.expert; gpon loaded) */
+			gpon.loadKeyForms()       /* their help texts (gpon.keyText) */
 		]);
 	},
 
@@ -185,7 +174,7 @@ return view.extend({
 				(r.running && this.stopping) ? badge('warn', _('Stopping: packing the report…'))
 					: r.running ? badge('ok', _('Running')) : badge('err', _('Stopped')), ' ',
 				r.boot_enabled ? _('starts at boot') : _('does not start at boot'),
-				(!r.uci_enabled) ? E('em', {}, [ ' — ', _('switched off in its configuration (pon_watch.main.enabled = 0)') ]) : ''
+				(!r.uci_enabled) ? E('em', {}, [ ' — ', _('switched off in its settings') ]) : ''
 			]),
 			_('Running = the logger process is alive now. "Starts at boot" = it is enabled in the init system (System → Startup shows the same switch).') ]);
 
@@ -201,7 +190,7 @@ return view.extend({
 		const v = verdictText(st, now);
 		rows.push([ _('Capture'),
 			E('span', {}, [ badge(v[0], v[1]), ' ', v[2], st.stale ? E('em', {}, [ ' ', _('(last state before the logger stopped)') ]) : '' ]),
-			_('Whether the log holds enough to diagnose a fibre attempt. Ready = 5 minutes of fibre-dark baseline, then 20 minutes after the ONU first receives light if it reaches O5 (5 minutes if it does not). These are the decision points of the project\'s fibre-day procedure.') ]);
+			_('Whether the log holds enough to diagnose a fibre attempt. Ready = 5 minutes of fibre-dark baseline, then 20 minutes after the ONU first receives light if it reaches O5 (5 minutes if it does not).') ]);
 
 		const left = (st.ready_at_up >= 0) ? Math.max(0, st.ready_at_up - now) : null;
 		rows.push([ _('Time until ready'),
@@ -320,7 +309,7 @@ return view.extend({
 		const warn = [];
 		if (+st.latch)
 			warn.push(badge('err', _('alarm latch polling is ON')), ' ',
-				_('gtcag clears latched alarms before omcid can report them; set pon_watch.main.alarm_latch back to 0.'));
+				_('This setting clears alarms before the GPON service reports them to the OLT. Set pon_watch.main.alarm_latch back to 0.'));
 		else
 			warn.push(badge('ok', _('read-only')), ' ', _('clear-on-read registers, passwords and keys are never read'));
 		rows.push([ _('Safety'), E('span', {}, warn),
@@ -355,25 +344,25 @@ return view.extend({
 			this.data = r;
 			if (a)
 				this.agentOpen = !!(a.open && a.open.id);
-			dom.content(this.statusNode, gpon.kvTable(this.statusRows(r)));
+			ppt.content(this.statusNode, gpon.kvTable(this.statusRows(r)));
 			/* never swap the buttons under an action in flight: its spinner would vanish and it could be clicked twice */
 			if (!this.busy) {
-				dom.content(this.heroBox, this.heroNode(r));
-				dom.content(this.controlNode, this.controls(r));
+				ppt.content(this.heroBox, this.heroNode(r));
+				ppt.content(this.controlNode, this.controls(r));
 			}
 			/* the stepper keeps the station the user opened unless the progress moved */
 			const sig = r.status ? [ r.status.state, r.status.dark_ok, r.status.light_up, r.status.o5_first_up, r.status.ready ].join() : '';
 			if (sig !== this.stepSig) {
 				this.stepSig = sig;
-				dom.content(this.stepBox, this.stepNode(r));
+				ppt.content(this.stepBox, this.stepNode(r));
 			}
 			if (a && !this.busy)
-				dom.content(this.agentNode, this.agentBody(a));
+				ppt.content(this.agentNode, this.agentBody(a));
 			/* the monitoring card only when its state or key changed: a poll must not close its examples or drop a selection */
 			const ms = (a && a.monitor) ? [ a.monitor.enabled, a.monitor.ready, a.monitor.token, a.monitor.url ].join() : '';
 			if (a && ms !== this.monSig) {
 				this.monSig = ms;
-				dom.content(this.monitorNode, this.monitorBody(a));
+				ppt.content(this.monitorNode, this.monitorBody(a));
 			}
 		}, this));
 	},
@@ -399,7 +388,7 @@ return view.extend({
 			if (!res || !res.ok)
 				gpon.notify(false, _('The logger action failed: %s').format((res && res.error) || _('unknown error')));
 			else if (res.uci_reenabled)
-				gpon.notify(true, _('The logger was switched off in its configuration (pon_watch.main.enabled = 0); that switch has been set back to 1.'));
+				gpon.notify(true, _('The logger was switched off in its settings; it has been switched back on.'));
 			if (action === 'stop' && res && res.ok) {
 				this.stopping = Date.now();
 				return this.waitStopped();
@@ -522,19 +511,54 @@ return view.extend({
 		});
 	},
 
-	recordingCard: function() {
+	/* the OMCI log card: the recording's downloads, then (Expert mode) its settings form `map` */
+	omciLogCard: function(map) {
 		const b = function(label, fn) {
 			return E('button', { 'class': 'btn gpa-btn cbi-button-action', 'click': fn }, [ gpon.icon('download', 18), label ]);
 		};
 		return E('section', { 'class': 'gpa-card gpa-s-info gpl-card' }, [
-			E('div', { 'class': 'gpa-card-head' }, [ gpon.icon('download', 22), E('h3', { 'class': 'gpa-card-title' }, [ _('OMCI recording') ]) ]),
+			E('div', { 'class': 'gpa-card-head' }, [ gpon.icon('download', 22), E('h3', { 'class': 'gpa-card-title' }, [ _('OMCI log') ]) ]),
 			E('p', {}, [ _('The OMCI messages between the operator and the module, as the module recorded them. The files "for sharing" leave out the serial number, the LOID and the passwords.') ]),
 			E('div', { 'class': 'gpl-dl' }, [
 				b(_('Recording (text, in full)'), ui.createHandlerFn(this, 'dlTrace', false)),
 				b(_('Recording for sharing (text)'), ui.createHandlerFn(this, 'dlTrace', true)),
 				b(_('Recording for Wireshark, for sharing (pcap)'), ui.createHandlerFn(this, 'dlPcap'))
-			])
+			]),
+			map || ''
 		]);
+	},
+
+	/* the OMCI log settings (Expert mode; THE OMCI LOG card in the header): gpon.onu, saved by the footer (D39) */
+	omciLogSettings: function() {
+		const m = new form.Map('gpon', null, null);
+		const s = m.section(form.NamedSection, 'onu', 'gpon');
+		s.anonymous = true;
+		s.addremove = false;
+		/* LuCI's Flag with default '1': checked REMOVES the option (absent = on), unchecked writes '0' */
+		let o = s.option(form.Flag, 'omci_record', _('Record OMCI messages'));
+		o.default = '1';
+		o.load = function(section_id) {   /* omcid's reading: 0/no/off/false/disabled = off, anything else = on */
+			const v = uci.get('gpon', section_id, 'omci_record');
+			return (v == null) ? null : (/^(0|no|off|false|disabled)$/.test(String(v)) ? '0' : '1');
+		};
+		gpon.tip(o, gpon.keyText('gpon.onu.omci_record'));
+		/* omcid's levels (7.5.1, ours the same): 0 MSG … 3 ERR (default) … 4 OFF; omcid refuses 5-7 */
+		o = s.option(form.ListValue, 'omci_log_level', _('OMCI log level'));
+		o.value('0', _('0 — everything'));
+		o.value('1', _('1 — details'));
+		o.value('2', _('2 — warnings and errors'));
+		o.value('3', _('3 — errors only (default)'));
+		o.value('4', _('4 — off'));
+		o.default = '3';
+		gpon.tip(o, gpon.keyText('gpon.onu.omci_log_level'));
+		/* only while the stored serial console is on (the ONU Configuration page's switch: '1' = on); a stored choice is kept
+		 * while it is off — the option is then not on the form, so a Save leaves it as it is */
+		if (uci.get('gpon', 'onu', 'asc') === '1') {
+			o = s.option(form.Flag, 'omci_log_to_console', _('OMCI log to the serial console'));
+			gpon.tip(o, gpon.keyText('gpon.onu.omci_log_to_console'));
+		}
+		this.omciMap = m;
+		return m.render().then(asSwitches);
 	},
 
 	/* the four moments the readiness verdict is made of (pon_watch.c readiness()): dark baseline, first light, O5, ready */
@@ -613,7 +637,7 @@ return view.extend({
 		return E('div', {}, [
 			E('div', { 'class': 'gpl-row' }, [ state, ' ', this.runButton(r) ]),
 			E('div', { 'class': 'gpl-row' }, [ boot, gpon.tipBadge(_('Whether the logger starts by itself when the module boots. The default is yes, so that a fibre attempt is always recorded without anyone having to type a command.')) ]),
-			(!r.uci_enabled) ? E('p', { 'class': 'gpl-muted' }, [ _('switched off in its configuration (pon_watch.main.enabled = 0)') ]) : '',
+			(!r.uci_enabled) ? E('p', { 'class': 'gpl-muted' }, [ _('switched off in its settings') ]) : '',
 			meta.length ? E('p', { 'class': 'gpl-muted' }, [ meta.join(' · ') ]) : ''
 		]);
 	},
@@ -634,7 +658,8 @@ return view.extend({
 
 	/* ---------------------------------------------------------------- the AI agent card (TASKS #669, W947; user 2026-10-28)
 	 * The switch is a SETTING (omci_agent.main.enabled, D39: a LuCI form field saved by the footer; the agent API's own init
-	 * reverts an open trial when it goes off). The rest comes from rpcd omci.agent `page` (answers even while off): the prompt to
+	 * reverts the agent's own open trial when it goes off — never one the module's assistant opened: that one is left to its
+	 * timer). The rest comes from rpcd omci.agent `page` (answers even while off): the prompt to
 	 * paste into a CLI agent (the module's address filled in), the open experiment and the last actions. Keep / Undo now are
 	 * actions (buttons): omci.agent confirm / revert. */
 	agentSettings: function() {
@@ -794,11 +819,12 @@ return view.extend({
 	},
 
 	/* ---------------------------------------------------------------- page */
+
 	render: function(data) {
 		gpon.injectStyle();
 		gpon.injectAssistStyle();
 		injectLoggerStyle();
-		const r = data[0] || {}, a = data[1] || {};
+		const r = data[0] || {}, a = data[1] || {}, expert = data[2] === true;
 		this.data = r;
 		this.agentOpen = !!(a.open && a.open.id);
 		this.heroBox = E('div', {}, [ this.heroNode(r) ]);
@@ -812,21 +838,22 @@ return view.extend({
 
 		const P = function(text) { return E('p', {}, [ text ]); };
 
-		/* the installed logger's config: not installed, no form and no footer */
-		if (!(r && r.installed))
-			this.handleSave = this.handleSaveApply = this.handleReset = null;
+		/* the forms: the installed logger's config, the agent's switches, the OMCI log settings (Expert); no form, no footer */
 		return Promise.all([
 			(r && r.installed) ? this.settings() : Promise.resolve(''),
 			(a && a.enabled != null) ? this.agentSettings() : Promise.resolve(''),
-			(a && a.monitor && a.monitor.enabled != null) ? this.monitorSettings() : Promise.resolve('')
+			(a && a.monitor && a.monitor.enabled != null) ? this.monitorSettings() : Promise.resolve(''),
+			expert ? this.omciLogSettings() : Promise.resolve('')
 		]).then(L.bind(function(maps) {
+			if (!maps.some(Boolean))
+				this.handleSave = this.handleSaveApply = this.handleReset = null;
 			return E('div', { 'class': 'cbi-map gpl' }, [
 				E('h2', {}, [ _('PON Logger') ]),
 				E('div', { 'class': 'cbi-map-descr' }, [ _('Records what the GPON side does, so that a connection problem can be diagnosed afterwards.') ]),
 				E('p', { 'class': 'gpl-privacy' }, [
 					/* D12 (user, 2026-09-25): the default stated at the top — the details in the tooltip */
 					gpon.icon('shield', 18), ' ', E('strong', {}, [ _('All personal information is removed or anonymized by default.') ]), ' ',
-					gpon.tipBadge(_('MAC addresses keep only their manufacturer part and IP addresses are replaced by placeholders, unless you enable "Include personal data" below. The GPON serial number (only its vendor code is kept), the passwords, the LOID and the keys are never recorded, even then.'))
+					gpon.tipBadge(_('MAC addresses keep only their manufacturer part and IP addresses are replaced by placeholders, unless you enable "Include personal data" below. The identity the OLT reads that names no unit — the model, its Vendor ID, versions and port layout — is kept as entered. The GPON serial number (except its maker code), the passwords, the LOID and the encryption keys are never recorded, even then.'))
 				]),
 				this.heroBox,
 				this.stepBox,
@@ -846,14 +873,15 @@ return view.extend({
 						maps[2],
 						this.monitorNode
 					]) : '',
-					this.recordingCard()
+					this.omciLogCard(maps[3]),
+					ppr.card({ download: L.bind(this.download, this), cls: 'gpl-card' })
 				]),
 				gpon.details(_('All readings'), this.statusNode),
 				/* W693 (user, 2026-10-04): the report explains itself (README.md + INDEX.txt at the archive root) */
 				gpon.details(_('How the logger works'), [
-					P(_('Every 5 seconds the logger writes a snapshot of the GPON side: the ONU activation (PLOAM) state and ranging, the GTC registers, the optical receiver and laser (power, bias, alarms, loss of signal), interrupts, interface counters, and the kernel and system log lines that are new since the previous snapshot. Once a minute the snapshot also includes counters, configuration read-backs, the driver /proc tables, a process list and the OMCI messages recorded since the previous minute: without "Include personal data", only the kind of each message.')),
+					P(_('Every 5 seconds the logger records the fibre state, the optical levels, alarms and the new log lines; once a minute also counters, settings, the driver tables and the OLT\'s OMCI messages (without "Include personal data", only the kind of each message).')),
 					P(_('Every report starts with README.md, a guide to its contents written for a person and for an AI assistant, and INDEX.txt, a summary of the runs and of the fibre timeline. To get help, give the whole downloaded file to an AI assistant, or attach it to a forum post, and ask what is wrong. Say what you did and when, the operator and connection type, and the router.')),
-					P(_('It only reads. It never changes a driver setting, never reads the registers or files whose reading clears an alarm, and never collects the PLOAM password or the encryption keys. Everything is lost when the module loses power: download the report before unplugging it.'))
+					P(_('It only reads. It never changes a driver setting, never reads the registers or files whose reading clears an alarm, and never collects the GPON serial number (except its maker code), the passwords, the LOID or the encryption keys. Everything is lost when the module loses power: download the report before unplugging it.'))
 				])
 			]);
 		}, this));

@@ -3,8 +3,10 @@
 """vh_mutate.py — every vlan_hw rule is load-bearing (TASKS #542): each mutant below, applied to a COPY of the sources,
 must make its NAMED assertion fail (vh_test's "vh: …" lines, or vh_sbx.py's "vh.*" checks); the unmutated copy must pass first.
 
-    vh_mutate.py --top <omci-utils-ng> --work <dir> --host-cc "…" --host-lib "…" --mips-cc "…" --mips-lib "…" [--qemu Q]
-                 [--only a,b]
+    vh_mutate.py --top <omci-utils-ng> --work <dir> [--qemu Q] [--only a,b]
+
+The unit test and the sandbox are built in the copy by the Makefile's own commands for build/host/vh_test and
+build/mips/vlan_hw.sbx (mutlib.compile_cmd), never a source list of this file's.
 
 rc 0 every mutant caught · 1 a mutant survived · 2 BROKEN PROBE (a needle not found exactly once, a build failed, the
 unmutated copy failed). ⛔ Every delete is under --work.
@@ -15,7 +17,10 @@ report at its place, as before.
 import argparse, os, shutil, subprocess, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools"))
+import mutlib  # noqa: E402
 import test_slots  # noqa: E402  (#512: the machine-wide case pool)
+
+UNIT_T, SBX_T, LIBNG = "build/host/vh_test", "build/mips/vlan_hw.sbx", "build/mips/libng.a"
 
 
 class Broken(Exception):
@@ -64,13 +69,14 @@ MUTANTS = [
     ("us_ev_enable_bit", "src/vlan_hw/vh.c", "\t\tbool en = B(us[0], 15);", "\t\tbool en = B(us[0], 14);", "sbx", "vh.section:gem_ports"),
     ("ds_ev_index_bits", "src/vlan_hw/vh.c", 'put_ev(sb, "ext_vlan", en, F(ds[2], 13, 7), true, F(ds[2], 10, 2));',
      'put_ev(sb, "ext_vlan", en, F(ds[2], 12, 7), true, F(ds[2], 10, 2));', "sbx", "vh.section:gem_ports"),
-    ("dead_ignored", "src/vlan_hw/vh.c", "\t\tio->dead = true;\n", "", "sbx", "vh.vanish"),
+    ("dead_ignored", "src/qos_hw/qh.c", "\t\tio->dead = true;                                  /* the device went away: stop, say so */\n", "",
+     "sbx", "vh.vanish"),
     ("unnamed_mask_wide", "src/vlan_hw/vh.c", "#define RULE_W1_NAMED 0xE3FBFFFFu", "#define RULE_W1_NAMED 0xE3FFFFFFu", "sbx", "vh.rules_decoded"),
     ("ethertype_first_of_many", "src/vlan_hw/vh.c", 'ne == 1 ? ETHN[eth[0]] : NULL', 'ne >= 1 ? ETHN[eth[0]] : NULL', "sbx", "vh.rules_decoded"),
     ("inner_filter_on_single", "src/vlan_hw/vh.c", 'put_u_or_null(sb, "inner_vid", n == 2 && in.vid_en, in.vid);',
      'put_u_or_null(sb, "inner_vid", in.vid_en, in.vid);', "sbx", "vh.rules_decoded"),
-    ("nodev_rc0", "src/vlan_hw/vlan_hw.c", "\t\trc = 2;\n", "", "sbx", "vh.nodev_rc2"),
-    ("usage_rc0", "src/vlan_hw/vlan_hw.c", "\treturn 2;\n}\n\nstatic long call", "\treturn 0;\n}\n\nstatic long call", "sbx",
+    ("nodev_rc0", "src/qos_hw/qh_main.c", "\t\trc = 2;\n", "", "sbx", "vh.nodev_rc2"),
+    ("usage_rc0", "src/qos_hw/qh_main.c", "\treturn 2;\n}\n\nstatic long call", "\treturn 0;\n}\n\nstatic long call", "sbx",
      "vh.usage_rc2:--nope"),
 ]
 
@@ -89,14 +95,16 @@ def build_and_run(a, d, where):
     """build the copy in d; run the unit test or the sandbox; returns (rc, output) or raises Broken on a build failure"""
     unit = os.path.join(d, "vh_test")
     sbx = os.path.join(d, "vlan_hw.sbx")
-    rc, out = sh("%s -o %s src/vlan_hw/test/vh_test.c src/vlan_hw/vh.c %s" % (a.host_cc, unit, a.host_lib), d)
-    if rc:
-        raise Broken("vh_mutate: BROKEN: host build\n" + out[-1500:])
+    try:                                   # the copy's relative paths: the command runs in d
+        mutlib.rebuild(d, a.unit_base, UNIT_T, {}, unit)
+    except mutlib.Broken as e:
+        raise Broken("vh_mutate: BROKEN: host build\n" + str(e)[-1500:])
     if where == "unit":
         return sh(unit, d)
-    rc, out = sh("%s -o %s src/vlan_hw/vlan_hw.c src/vlan_hw/vh.c %s" % (a.mips_cc, sbx, a.mips_lib), d)
-    if rc:
-        raise Broken("vh_mutate: BROKEN: MIPS build\n" + out[-1500:])
+    try:                                   # libng.a is the tree's own build
+        mutlib.rebuild(d, a.sbx_base, SBX_T, {LIBNG: os.path.join(a.top, LIBNG)}, sbx)
+    except mutlib.Broken as e:
+        raise Broken("vh_mutate: BROKEN: MIPS build\n" + str(e)[-1500:])
     root = os.path.join(d, "sbxroot")
     os.makedirs(root)
     return sh("python3 %s/src/vlan_hw/test/vh_sbx.py --root %s --bin %s --omng %s --unit %s" %
@@ -122,11 +130,17 @@ def failed(out, want, where):
 
 def main():
     ap = argparse.ArgumentParser()
-    for k in ("--top", "--work", "--host-cc", "--host-lib", "--mips-cc", "--mips-lib"):
+    for k in ("--top", "--work"):
         ap.add_argument(k, required=True)
     ap.add_argument("--qemu", default="qemu-mips-static")
     ap.add_argument("--only", default="")
     a = ap.parse_args()
+    try:
+        a.unit_base = mutlib.compile_cmd(a.top, UNIT_T, "src/vlan_hw/vh.c")
+        a.sbx_base = mutlib.compile_cmd(a.top, SBX_T, "src/vlan_hw/vlan_hw.c")
+    except mutlib.Broken as e:
+        print("vh_mutate: BROKEN PROBE: %s" % e)
+        return 2
     a.work = os.path.realpath(a.work)
     if a.work.count("/") < 3:
         print("vh_mutate: BROKEN PROBE: --work too shallow")

@@ -1,6 +1,5 @@
 'use strict';
 'require view';
-'require dom';
 'require ui';
 'require rpc';
 'require tools.gpon as gpon';
@@ -31,7 +30,7 @@ const SNAP_MAX = 5;
 function injectStyle() {
 	pmb.injectStyle();
 	ppt.css('mib', [
-		'.pmv-state { display:flex; gap:.9em; align-items:center; border-radius:calc(var(--fs-radius-base, 12px) * 14 / 12); padding:1.1em 1.3em; margin:0 0 1em; ' +
+		'.pmv-state { display:flex; gap:.9em; align-items:center; border-radius:14px; padding:1.1em 1.3em; margin:0 0 1em; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.3)) }',
 		'.pmv-spin { width:28px; height:28px; border-radius:50%; flex:none; border:3px solid color-mix(in srgb, var(--primary-color-high, #1976d2) 25%, transparent); ' +
 			'border-top-color:var(--primary-color-high, #1976d2); animation:pmv-r 1s linear infinite }',
@@ -39,7 +38,7 @@ function injectStyle() {
 		'.pmv-state b { display:block; font-size:1.1em; margin:0 0 .15em }',
 		'.pmv-sec { margin:1.2em 0 .5em; font-size:1.08em; display:flex; align-items:center; gap:.5em; font-weight:650 }',
 		'.pmv-actions { display:flex; flex-wrap:wrap; gap:.4em; align-items:center }',
-		'.pmv-exp { display:grid; grid-template-columns:1fr 1fr; gap:.6em; margin:.6em 0 } .pmv-exp > div { border-radius:var(--fs-radius-base, 12px); padding:.8em .9em; ' +
+		'.pmv-exp { display:grid; grid-template-columns:1fr 1fr; gap:.6em; margin:.6em 0 } .pmv-exp > div { border-radius:12px; padding:.8em .9em; ' +
 			'border:1px solid var(--border-color-medium, rgba(127,127,127,.3)) } .pmv-exp > div.share { border-color:var(--primary-color-high, #1976d2) }',
 		'.pmv-exp b { display:block; margin:0 0 .3em } .pmv-exp p { margin:0 0 .6em; font-size:13px; line-height:1.45 }',
 		'@media (max-width: 640px) { .pmv-exp { grid-template-columns:1fr } }',
@@ -123,7 +122,7 @@ return view.extend({
 		const tpl = s.template || {};
 		const origins = E('div', { 'class': 'pm-origins' }, [ 'olt', 'ours', 'onu', 'template', 'unknown' ].filter(function(o) { return c[o]; }).map(function(o) {
 			return pmb.originChip(o, c[o]); }));
-		const state = r.building ? _('reading a new one…') : r.stale ? _('the MIB changed since') : r.error === 'no_mib' ? _('omcid does not answer') : _('up to date');
+		const state = r.building ? _('reading a new one…') : r.stale ? _('the MIB changed since') : r.error === 'no_mib' ? _('the GPON service does not answer') : _('up to date');
 		const refresh = E('button', { 'class': 'btn cbi-button-action gpa-btn', 'click': ui.createHandlerFn(this, 'refresh'), 'disabled': r.building ? 'disabled' : null },
 			[ gpon.icon('refresh', 16), r.building ? _('Reading…') : _('Read again') ]);
 		return E('div', { 'class': 'pm-head' }, [
@@ -198,13 +197,13 @@ return view.extend({
 			if (r.error === 'not_installed' || r.error === 'failed')
 				kids.push(gpon.notice('err', E('p', {}, [ _('The MIB reader (omci-utils-ng) is not installed or failed to load: %s').format(r.detail || r.what || r.error) ])));
 			else if (r.error === 'no_mib' && !r.building)
-				kids.push(gpon.notice('err', E('p', {}, [ _('omcid does not answer, so its MIB cannot be read: %s').format(r.detail || '') ]), { title: _('No MIB') }));
+				kids.push(gpon.notice('err', E('p', {}, [ _('The GPON service does not answer, so the MIB cannot be read: %s').format(r.detail || '') ]), { title: _('No MIB') }));
 			else if (r.error === 'rpc')
 				kids.push(gpon.notice('err', E('p', {}, [ _('The router did not answer.') ])));
 			else
 				kids.push(E('div', { 'class': 'pmv-state', 'role': 'status' }, [ E('div', { 'class': 'pmv-spin' }), E('div', {}, [
 					E('b', {}, [ _('Reading the MIB from omcid…') ]), E('span', { 'class': 'gpa-muted' }, [ _('The first reading takes a few seconds. This page updates by itself.') ]) ]) ]));
-			dom.content(this.root, kids);
+			ppt.content(this.root, kids);
 			return;
 		}
 		const s = this.doc.mib;
@@ -213,7 +212,7 @@ return view.extend({
 		if (r.stale && r.building)
 			kids.push(gpon.notice('info', E('p', {}, [ _('The MIB changed since this reading. A new one is being read — this page updates by itself.') ]), { icon: 'refresh' }));
 		else if (r.error === 'no_mib')
-			kids.push(gpon.notice('warn', E('p', {}, [ _('omcid does not answer now; this is the last reading.') ])));
+			kids.push(gpon.notice('warn', E('p', {}, [ _('The GPON service does not answer; this is the last reading.') ])));
 		kids.push(this.renderHead(), this.renderProblems(), this.renderTools());
 		kids.push(E('h3', { 'class': 'pmv-sec' }, [ gpon.icon('graph', 18), _('OLT provisioning') ]));
 		this.graph = pmb.graphView(this.idx, { onSelect: function(k) { self.select(k, false); } });
@@ -222,7 +221,7 @@ return view.extend({
 		this.detailBox = E('div');
 		kids.push(E('div', { 'class': 'pm-main pm' }, [ E('div', {}, [ E('h3', { 'class': 'pmv-sec', 'style': 'margin-top:0' }, [ gpon.icon('code', 18), _('Every managed entity') ]), this.list.node ]),
 			E('div', {}, [ E('h3', { 'class': 'pmv-sec', 'style': 'margin-top:0' }, [ gpon.icon('info', 18), _('Details') ]), this.detailBox ]) ]));
-		dom.content(this.root, kids);
+		ppt.content(this.root, kids);
 		if (!this.sel) this.sel = this.defaultSel();
 		this.redraw();
 	},
@@ -262,7 +261,7 @@ return view.extend({
 		const gm = this.graph && this.graph.model();
 		const group = (key && gm && gm.groups[key] && !this.idx.byKey[key]) ? gm.groups[key] : null;
 		const ghost = (key && gm && gm.nodes[key] && gm.nodes[key].ghost) ? gm.nodes[key] : null;
-		dom.content(this.detailBox, pmb.detailView(this.idx, group ? null : (key ? key.replace(/^ghost:/, '') : null), { group: group,
+		ppt.content(this.detailBox, pmb.detailView(this.idx, group ? null : (key ? key.replace(/^ghost:/, '') : null), { group: group,
 			chips: ghost ? ghost.chips : null, onSelect: function(k) { self.select(k, true); },
 			changedAttrs: (this.chg && key && this.chg[key]) || [], showTemplate: this.cmp === 'template' }));
 	},
@@ -278,7 +277,7 @@ return view.extend({
 		if (this.idx.byKey[this.sel] && p.length === 2 && history.replaceState)
 			history.replaceState(null, '', pmb.meHash(+p[0], +p[1]));
 		if (scrollGraph && nid && this.graph.node.scrollIntoView)
-			this.detailBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+			ppt.reveal(this.detailBox, { block: 'nearest', behavior: 'smooth' });
 	},
 
 	fromHash: function() {
@@ -375,7 +374,7 @@ return view.extend({
 			E('div', { 'class': 'cbi-map-descr' }, [ _('Every managed entity of the module\'s OMCI database — what the OLT provisioned, what the MIB template brought, what this module added — drawn, listed and decoded. For troubleshooting.') ]),
 			note, this.root
 		]);
-		if (!this.expert) L.dom.content(note, gpon.expertNote());
+		if (!this.expert) ppt.content(note, gpon.expertNote());
 		this.renderAll();
 		ppt.on(window, 'hashchange', L.bind(this.fromHash, this), { node: this.root });
 		window.setTimeout(L.bind(this.fromHash, this), 0);

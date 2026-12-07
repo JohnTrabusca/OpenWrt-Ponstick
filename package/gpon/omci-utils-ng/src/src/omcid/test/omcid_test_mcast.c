@@ -16,7 +16,10 @@
 #include "omcid_qos.h"
 #include "omcid_equip.h"
 #include "omcid_alarm.h"   /* the driver-event switch (event 3, the PLOAM state change) */
+#include "omcid_persona.h" /* the class fact in force (t_request_310_preview) */
+#include "omcid_library.h" /* the shipped library's devices (t_request_310_preview) */
 #include "crc32/crc32.h"
+#include "json/json.h"     /* W1334 part T21: whether a compiled table document defines 310.7 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +66,7 @@ static bool logged(u32 cmd)
 	case OMCID_IOC_GPE_IPV4_MC_FILTER_ADD: case OMCID_IOC_GPE_IPV6_MC_FILTER_ADD:
 	case OMCID_IOC_GPE_VLAN_FID_ADD: case OMCID_IOC_GPE_EXCEPTION_QUEUE_CFG_SET:
 	case OMCID_IOC_GPE_METER_CREATE: case OMCID_IOC_GPE_METER_CFG_SET: case OMCID_IOC_GPE_METER_CFG_GET:
+	case OMCID_IOC_GPE_METER_DELETE:
 	case OMCID_IOC_GPE_SCE_CONSTANTS_GET: case OMCID_IOC_GPE_SCE_CONSTANTS_SET:
 	case OMCID_IOC_GPE_EXT_VLAN_GET: case OMCID_IOC_GPE_EXT_VLAN_SET:
 	case OMCID_IOC_GPE_GEM_PORT_GET: case OMCID_IOC_GPE_GEM_PORT_SET:
@@ -419,6 +423,39 @@ static void t_mc_meter(void)
 }
 OMCID_UTEST(t_mc_meter);
 
+/* OMCID-FIX(exception meter create cleanup) — an outside review, 2026-11-29: each step after FIO_GPE_METER_CREATE that fails (the
+ * CFG_SET, the constants' GET or SET) deletes the meter the create made, so the next start's adopt — which finds
+ * ani_exception_enable clear — makes one meter, not one more beside a lost one. Mutant: the delete removed (stock2's shape) */
+static void t_mc_meter_fail(void)
+{
+	static const u32 step[3] = { OMCID_IOC_GPE_METER_CFG_SET, OMCID_IOC_GPE_SCE_CONSTANTS_GET, OMCID_IOC_GPE_SCE_CONSTANTS_SET };
+	for (u32 k = 0; k < 3; k++) {
+		struct mib mib;
+		struct omci_ctx ctx;
+		const struct mlog *l;
+		mfix(&ctx, &mib);
+		M.fail_cmd = step[k];
+		expect(omci_api_ani_exception_meter_create(&ctx) != 0 && !omci_api_ani_exception_meter_avail(NULL),
+		       "meter fail: a failed step -> its error, nothing recorded");
+		l = nth(OMCID_IOC_GPE_METER_DELETE, 0);
+		expect(count_cmd(OMCID_IOC_GPE_METER_CREATE) == 1 && count_cmd(OMCID_IOC_GPE_METER_DELETE) == 1 && l && lw(l, 0) == 9,
+		       "meter fail: the meter the create made is deleted");
+		M.fail_cmd = 0;
+		expect(omci_api_ani_exception_meter_adopt(&ctx) == 0 && omci_api_ani_exception_meter_avail(NULL) &&
+		       count_cmd(OMCID_IOC_GPE_METER_CREATE) == 2 && count_cmd(OMCID_IOC_GPE_METER_DELETE) == 1 && M.sce[16] == 1,
+		       "meter fail: the next start's adopt makes ONE meter, the lost one already gone");
+	}
+	/* (a create whose every step answers keeps its meter: no delete) */
+	{
+		struct mib mib;
+		struct omci_ctx ctx;
+		mfix(&ctx, &mib);
+		expect(omci_api_ani_exception_meter_create(&ctx) == 0 && count_cmd(OMCID_IOC_GPE_METER_DELETE) == 0,
+		       "meter fail: a create that succeeds deletes nothing");
+	}
+}
+OMCID_UTEST(t_mc_meter_fail);
+
 static void t_mc_ext_vlan(void)
 {
 	struct mib mib;
@@ -710,8 +747,8 @@ static void t_mc_310(void)
 	       "310: the row deleted at OMCC 0xA0");
 	/* attribute 7 Allowed preview groups table (TASKS #629, 8.19.3's record: OMCC mask 0xf00 = 0x300 here): still gated */
 	set_be16(c, 0x0200);
-	expect(act(&ctx, &mib, OMCI_ACT_GET, 310, 0x0102, c, 2) == OMCI_MR_PROC_ERR,
-	       "310: Get of attr 7 at OMCC 0xA0 -> 1 (OMCC-gated)");
+	expect(act(&ctx, &mib, OMCI_ACT_GET, 310, 0x0102, c, 2) == OMCI_MR_ATTR_FAILED,
+	       "310: Get of attr 7 at OMCC 0xA0 -> 9 (OMCC-gated: G.988's answer with no persona, stock2 1 — TASKS #686)");
 	memset(c, 0, 24);
 	set_be16(c, 0x0200); c[2] = 0x40; c[3] = 1;
 	expect(act(&ctx, &mib, OMCI_ACT_SET, 310, 0x0102, c, 24) == OMCI_MR_ATTR_FAILED, "310: Set of attr 7 at OMCC 0xA0 -> 9");
@@ -757,6 +794,136 @@ static void t_mc_310(void)
 	}
 }
 OMCID_UTEST(t_mc_310);
+
+/* the OLT's three requests of ME 310 #0x0102 attribute 7 (Allowed preview groups table) on the bench of t_mc_310: a Get (its
+ * result, attribute mask, the table's size, optional and execution masks), a Get-next of row 0 after it (result) and a Set of one
+ * 22-byte row (result, execution mask) — the frames' own bytes */
+struct preview_ans {
+	u8 get, next, set;
+	u16 get_mask, get_opt, get_exec, set_exec;
+	u32 size;
+};
+static struct preview_ans preview_ask(struct omci_ctx *ctx, struct mib *mib)
+{
+	struct preview_ans a;
+	struct omci_msg r;
+	u8 c[24];
+	memset(&a, 0xff, sizeof a);
+	set_be16(c, 0x0200);
+	if (xfer(ctx, mib, 0x300, OMCI_ACT_GET, 310, 0x0102, c, 2, rsp_buf, &r) == 0) {
+		a.get = r.content[0];
+		a.get_mask = get_be16(r.content + 1);
+		a.size = get_be32(r.content + 3);
+		a.get_opt = get_be16(r.content + 28);
+		a.get_exec = get_be16(r.content + 30);
+	}
+	set_be16(c + 2, 0);
+	a.next = act(ctx, mib, OMCI_ACT_GET_NEXT, 310, 0x0102, c, 4);
+	memset(c, 0, sizeof c);
+	set_be16(c, 0x0200); c[2] = 0x40; c[3] = 1; set_be16(c + 4, 100);
+	if (xfer(ctx, mib, 0x301, OMCI_ACT_SET, 310, 0x0102, c, 24, rsp_buf, &r) == 0) {
+		a.set = r.content[0];
+		a.set_exec = get_be16(r.content + 3);
+	}
+	return a;
+}
+
+/* W1334 part T21: does the device's compiled table document (build/oem_tables/<sha256>.json beside the library — read HERE, by
+ * JSON, not by the loader) name attribute n of class cls in an entry not stated unknown? 1 yes, 0 no, -1 not read (never a pass) */
+static int prev_doc_names(const struct omcid_persona *d, u16 cls, u8 n)
+{
+	static char buf[OMCID_LIB_TABLE_TEXT_MAX + 1u];
+	const char *lf = omcid_test_lib_file(), *sl = strrchr(lf, '/');
+	char path[512];
+	int k = snprintf(path, sizeof path, "%.*soem_tables/", sl ? (int)(sl - lf + 1) : 0, lf);
+	struct jv doc, cl, x, at, y;
+	struct jit it, jt;
+	long len;
+	for (u32 b = 0; b < 32u; b++)
+		k += snprintf(path + k, sizeof path - (size_t)k, "%02x", d->oem_sha[b]);
+	snprintf(path + k, sizeof path - (size_t)k, ".json");
+	len = omcid_test_lib_read(NULL, path, buf, sizeof buf);
+	if (len <= 0 || !jv_strict(buf, (u32)len, 32, true, &doc) || !jv_get(doc, "classes", &cl) || !jit_start(cl, &it))
+		return -1;
+	while (jit_next(&it, NULL, &x)) {
+		if (jv_get_s64(x, "class", -1) != cls || (jv_get(x, "known", &y) && jv_is(y, 'f')) || !jv_get(x, "attrs", &at) ||
+		    !jit_start(at, &jt))
+			continue;
+		while (jit_next(&jt, NULL, &y))
+			if (jv_get_s64(y, "n", 0) == n)
+				return 1;
+	}
+	return 0;
+}
+
+/* W1334 part M4d — ME 310 attribute 7 under EVERY device built on a shipped table document whose document defines it (a RW
+ * table of 22-byte rows — the OEM's ONT has it; W1334 part T21: which documents ship and how many is READ from the library, and
+ * whether a document defines 310.7 from the document itself — a landing edits no line here). The generator restates 310 with it (one view of the
+ * module's class: lib_dist.omcid_model), so the restatement PRESENTS it (omcid_library.c one_class: `present`, valid at every
+ * OMCC version — omcid_mib.c attr_valid_in): at the module's default OMCC 0xA0 the OLT's Get answers the empty table (0, mask
+ * 0x0200, size 0 — OMCID-FIX(msc preview table)'s copy), a Set of a row 0 (accepted, kept nowhere), a Get-next of row 0 3 (an
+ * empty table has no row 0). THE CONTROL, the same bench with no device: attribute 7 is OMCC-gated at 0xA0 — Get 9, Set 9 (as
+ * t_mc_310), Get-next 3. THE MUTANT is a library compiled with the old reader (stock2's model alone: 310.7 left out of every
+ * restatement, the loader marks it ABSENT): run with OMCID_TEST_LIBRARY = such a library, every device answers its
+ * undefined-attribute rule to the Get and 9 to the Set, and this test fails (logged per device below). Named t_request_ (the
+ * OLT's request read by the model's class table: make test-omcid-request runs it); it lives here for t_mc_310's bench */
+static void t_request_310_preview(void)
+{
+	const struct omcid_library *lib = omcid_test_library();
+	u32 ndev = 0, nok = 0, nid = 0, nmeas = 0, nnot = 0, nunread = 0;
+	char t[300];
+	struct mib mib;
+	struct omci_ctx ctx;
+	struct preview_ans a;
+	for (u32 k = 0; lib && k < lib->ndev; k++) {
+		const struct omcid_persona *d = &lib->p[k];
+		const struct omcid_lib_class *lc;
+		bool ok, seen = false;
+		int names;
+		if (!d->oem_id)
+			continue;
+		ndev++;
+		for (u32 i = 0; i < k; i++)   /* (the documents counted as the library names them: a device's first naming) */
+			seen |= lib->p[i].oem_id && !strcmp(lib->p[i].oem_id, d->oem_id);
+		nid += !seen;
+		names = prev_doc_names(d, 310, 7);
+		if (names <= 0) {
+			nunread += names < 0;
+			nnot += names == 0;
+			SAY("  310.7 under %s (%s): %s\n", d->name, d->oem_id, names < 0 ? "its compiled document NOT READ" :
+			    "its document defines no 310.7 — not judged here");
+			continue;
+		}
+		nmeas++;
+		omcid_test_persona_set(d);
+		mfix(&ctx, &mib);
+		bench(&ctx, &mib);
+		lc = omcid_persona_class_fact(310);
+		ok = mk_msc(&ctx, &mib, 0x0102, 0x0001, 0, 0, 0) == OMCI_MR_OK && lc && (lc->present & 0x0200u) &&
+		     !(lc->absent & 0x0200u);
+		a = preview_ask(&ctx, &mib);
+		ok = ok && a.get == OMCI_MR_OK && a.get_mask == 0x0200u && a.size == 0 && a.next == OMCI_MR_PARAM_ERR &&
+		     a.set == OMCI_MR_OK && a.set_exec == 0;
+		nok += ok;
+		SAY("  310.7 under %s (%s): fact present %d absent %d; Get %u mask 0x%04x size %u opt 0x%04x exec 0x%04x; Get-next %u; "
+		    "Set %u exec 0x%04x\n", d->name, d->oem_id, lc ? !!(lc->present & 0x0200u) : -1, lc ? !!(lc->absent & 0x0200u) : -1,
+		    a.get, a.get_mask, a.size, a.get_opt, a.get_exec, a.next, a.set, a.set_exec);
+	}
+	omcid_test_persona_set(NULL);
+	snprintf(t, sizeof t, "310.7: under each of the %u devices built on a shipped table document that defines it (of %u devices "
+		 "on %u documents, as the library holds them; %u not defining it) the restatement presents it — Get 0 (the empty "
+		 "table), Set 0, Get-next of row 0 3", nmeas, ndev, nid, nnot);
+	expect(nid >= 1 && nmeas >= 1 && !nunread && nok == nmeas, t);
+	mfix(&ctx, &mib);
+	bench(&ctx, &mib);
+	(void)mk_msc(&ctx, &mib, 0x0102, 0x0001, 0, 0, 0);
+	a = preview_ask(&ctx, &mib);
+	SAY("  310.7 with no device: Get %u mask 0x%04x opt 0x%04x exec 0x%04x; Get-next %u; Set %u exec 0x%04x\n", a.get, a.get_mask,
+	    a.get_opt, a.get_exec, a.next, a.set, a.set_exec);
+	expect(a.get == OMCI_MR_ATTR_FAILED && a.next == OMCI_MR_PARAM_ERR && a.set == OMCI_MR_ATTR_FAILED,
+	       "310.7: the control — with no device, OMCC-gated at 0xA0: Get 9, Get-next 3, Set 9 (the probe tells the answers apart)");
+}
+OMCID_UTEST(t_request_310_preview);
 
 /* ---------------------------------------------------------------------- ZTE ME 65282 (stock2 0x428768 .. 0x4438f0) == */
 /* the DS translation entry of 0x4438f0 by hand (DATA: the templates @0x4901fc / @0x4901e4 and the byte stores
@@ -1078,6 +1245,36 @@ static void t_mcc_igmpv2(void)
 	expect(omci_mcc_rx(&ctx, f, n) == 0, "a report coming DOWN is blocked");
 }
 OMCID_UTEST(t_mcc_igmpv2);
+
+/* W1437 (OMCID-FIX(owner turns the tv off)): gpon.onu.mc_vlan "x" — the router's joins on its LAN port are neither processed nor
+ * passed on, the groups it joined there are left (the forwarding entry removed), another LAN port is untouched, and switched off
+ * the router's next join works as before */
+static void t_mcc_tv_block(void)
+{
+	struct mib mib;
+	struct omci_ctx ctx;
+	static u8 f[2048];
+	const struct mlog *l;
+	u32 n, sent;
+	mfix(&ctx, &mib);
+	bench(&ctx, &mib);
+	n = igmp2(f, 0x16, 0, IP4(192, 168, 1, 20), IP4(239, 1, 1, 5), IP4(239, 1, 1, 5));
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(0) == 1, "tv off: fixture — the router joined a channel on LAN 0");
+	omci_mcc_tv_block_set(&ctx, true, 0);
+	l = nth(OMCID_IOC_GPE_IPV4_MC_PORT_DELETE, 0);
+	expect(mcc_port_groups(0) == 0 && l && lw(l, 0) == 0 && get_be32(l->b + 16) == IP4(239, 1, 1, 5),
+	       "tv off: switched on, the router's group is left and its forwarding entry removed (dir 0)");
+	sent = M.sent;
+	n = igmp2(f, 0x16, 0, IP4(192, 168, 1, 20), IP4(239, 1, 1, 6), IP4(239, 1, 1, 6));
+	expect(omci_mcc_rx(&ctx, f, n) == 0 && M.sent == sent && mcc_port_groups(0) == 0,
+	       "tv off: a join from the router's LAN is not passed on and makes no group");
+	n = igmp2(f, 0x16, 1, IP4(192, 168, 1, 21), IP4(239, 1, 1, 6), IP4(239, 1, 1, 6));
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(1) == 1, "tv off: another LAN's join is processed as before");
+	omci_mcc_tv_block_set(&ctx, false, 0);
+	n = igmp2(f, 0x16, 0, IP4(192, 168, 1, 20), IP4(239, 1, 1, 5), IP4(239, 1, 1, 5));
+	expect(omci_mcc_rx(&ctx, f, n) == 1 && mcc_port_groups(0) == 1, "tv off: switched off, the router's join works again");
+}
+OMCID_UTEST(t_mcc_tv_block);
 
 /* the PLOAM state change (driver event 3) leaving O5 (stock2 event_cb case 2 @0x4089a4-0x4089d4: previous 5, current not
  * 5 -> mib_walk_by_class(310, 0x406450) -> mcc_port_reset(ctx, me->instance)): a subscriber's joined groups are dropped.
@@ -1895,7 +2092,7 @@ static void nokia_r677_ex(struct omci_ctx *ctx, struct mib *mib, bool pkg_rows)
 	expect(act(ctx, mib, OMCI_ACT_CREATE, 281, 0x0001, c, 11) == OMCI_MR_OK, "nokia r677: ME 281 0x0001 on CTP 0x07ff (#442)");
 	mk_bp47(mib, 0x110a, 0x0101, 6, 0x0001);
 	(void)omci_api_ani_exception_meter_create(ctx);
-	omcid_olt_vendor_set((const u8 *)"ALCL");   /* his OLT-G vendor (masked in the trace; corpus_labels.json: ALCL) — the MCC's
+	omcid_test_olt_row(mib, "ALCL", NULL);   /* his OLT-G vendor (masked in the trace; corpus_labels.json: ALCL) — the MCC's
 						     * VLAN mode is UNAWARE for an ALCL OLT (mop_create_common, stock2 @0x41ce6c) */
 	mop_content(c, 3, 0, 0, 15, 0, 0);
 	expect(act(ctx, mib, OMCI_ACT_CREATE, 309, 0x0101, c, 26) == OMCI_MR_OK, "nokia r677: ME 309 0x0101 IGMPv3 (#462)");
@@ -1995,7 +2192,7 @@ static void t_mcc_nokia_r677(void)
 	/* (d) the same provisioning from a non-ALCL OLT: VLAN-AWARE, the filter row in the FID of VID 99 (the fake: VID + 16) */
 	mfix(&ctx, &mib);
 	nokia_r677(&ctx, &mib);
-	omcid_olt_vendor_set((const u8 *)"\0\0\0\0");
+	omcid_test_olt_row(&mib, "\0\0\0\0", NULL);
 	(void)omci_mcc_vlan_mode_set(&ctx, OMCI_MCC_VLAN_AWARE);   /* what mop_create_common picks for a non-ALCL OLT */
 	n = igmp3(f, 0, 0, 4, IP4(224, 0, 39, 4));
 	expect(omci_mcc_rx(&ctx, f, n) == 1 && (l = nth(OMCID_IOC_GPE_IPV4_MC_FILTER_ADD, 0)) != NULL && lw(l, 4) == 99u + 16u,

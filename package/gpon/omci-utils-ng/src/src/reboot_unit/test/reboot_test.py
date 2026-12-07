@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """reboot_test.py — the ONE reboot mechanism of omci-utils-ng (src/common/omng_reboot.{h,c}, TASKS #543 W637), with every
-reset primitive stubbed. Run by `make test-reboot`.
+reset primitive stubbed. Run by `make test-reboot` (--no-mutants: the cases and the static gate) and `make test-reboot-mutants`
+(the same, then every --mutant).
 
 THE SEQUENCE (build/mips/reboot_unit_test = the applet + omng_reboot.c compiled with -DOMNG_REBOOT_TEST_HOOKS, under qemu):
 `ubus` and `reboot` are host shell stubs in <case>/bin that append "<time> <argv>" to <case>/events, the sysrq trigger is
@@ -18,9 +19,11 @@ Cases (each asserts the stub calls IN ORDER, what reached the trigger and when, 
   delay        --delay 10: nothing before 10 "seconds"
   usage        no --why / a bad --delay: rc 2, nothing run
   kmsg_odd     no kernel log (the file absent): logged, the reboot all the same; a reason with a newline is ONE record
-  no_hooks     the test build without OMNG_REBOOT_BIN / OMNG_REBOOT_SYSRQ / OMNG_REBOOT_KMSG / OMNG_REBOOT_OMCID_DOC never runs
+  no_hooks     the test build without OMNG_REBOOT_BIN / OMNG_REBOOT_SYSRQ / OMNG_REBOOT_KMSG / OMNG_REBOOT_PERSONA_DOC never runs
                a program, writes a trigger or the kernel log, or leaves the line
-  leave_on     TASKS #688 (step 2c): omcid's document says persona.dying_gasp true (and leave_nodoc: no document = on)
+  leave_on     TASKS #688 (step 2c): omcid's document's row dying_gasp says on (W1334 part R1: the row of persona.cells[],
+               its in_force.value) — and leave_nodoc / leave_norow / leave_bad: no document, a document without the row, a
+               cut document = on, the reason ONE syslog line
                -> the leave is attempted (here /dev/onu0 cannot be opened, as on the host: said so) and its outcome is a
                SECOND kernel-log line after the requester's; every other case's document says false (ma5671a_own,
                7.5.1: nothing done, nothing said). The leave's own decision table is make test-line's.
@@ -34,6 +37,10 @@ llvm-objdump-18): omng_reboot_start is defined ONCE and called from config_onu's
 applet's main and unit_env's do_reset; the monitor's reboot_now also reaches omng_reboot_run (its in-process fallback). The EEPROM
 monitor's sio_reboot (defined ONCE: the sfp_i2c verbs and the monitor in omci_ngd share it) calls NEITHER: it runs inside
 omci_ngd, a threaded daemon that never forks (TASKS #673), so it spawns `omng reboot_unit --who sfp_i2c`, as omcid does.
+W1441 part FL: the release omng is linked as ONE optimisation unit, which inlines sio_reboot (one caller) — so the property is
+held over the whole program too: the functions calling omng_reboot_start / omng_reboot_run are EXACTLY the four callers above,
+none else (the EEPROM monitor's spawn included, wherever its body lies); where sio_reboot is a symbol (an LTO=0 build) it calls
+neither and is defined once, where it is not its spawn's own text is in the program.
 sfp_i2c's old sio_kill (kill(1, SIGTERM)) is gone from both.
 ⚠ LIMITATIONS: procd, the watchdog driver and the kernel's sysrq are not exercised (no unit); the qemu run measures the
 ORDER and the timing of OUR calls. The call-site gate names static functions: GCC inlining one moves the call into its caller
@@ -62,12 +69,13 @@ class Case:
         self.ev = os.path.join(self.d, "events")
         self.sysrq = os.path.join(self.d, "sysrq")
         self.kmsg = os.path.join(self.d, "kmsg")
-        self.doc = os.path.join(self.d, "omcid.json")   # TASKS #688: omcid's published Dying_Gasp decision (step 2c)
+        self.doc = os.path.join(self.d, "persona.json")   # TASKS #688: omcid's published Dying_Gasp decision (step 2c; W1408:
+                                                          # the identity document, persona.json)
         open(self.ev, "w").close()
         open(self.sysrq, "w").close()
         open(self.kmsg, "w").close()
         with open(self.doc, "w") as f:
-            f.write('{"schema":"omci-ng/1","tool":"omcid","version":"t","pid":3,"omcid":{"persona":{"name":"ma5671a_own","dying_gasp":false}}}\n')
+            f.write(persona_doc("off"))
         for n in ("ubus", "reboot"):
             p = os.path.join(self.d, "bin", n)
             with open(p, "w") as f:
@@ -121,7 +129,7 @@ def run(a, binary, c, args, env_extra=None, hooks=True):
     env = {"PATH": "/usr/bin:/bin", "QEMU_CPU": os.environ.get("QEMU_CPU", "34Kf"), "OMNG_REBOOT_LOG": c.sock}
     if hooks:
         env.update({"OMNG_REBOOT_BIN": os.path.join(c.d, "bin"), "OMNG_REBOOT_SYSRQ": c.sysrq, "OMNG_REBOOT_KMSG": c.kmsg,
-                    "OMNG_REBOOT_OMCID_DOC": c.doc})
+                    "OMNG_REBOOT_PERSONA_DOC": c.doc})
     env.update(env_extra or {})
     t0 = time.time()
     p = subprocess.run([a.qemu, binary] + args, capture_output=True, text=True, env=env, timeout=30)
@@ -160,18 +168,32 @@ def seq(c):
     return [e for _, e in c.events()]
 
 
+def persona_doc(value, row=True):
+    """omcid's identity document in its renderer's form (W1334 part R1: the decision is the row dying_gasp of persona.cells[],
+    its in_force.value; the row before it is another cell's)"""
+    cells = '{"id":"vendor_id","model":{"class":"diagnostic","value":"HWTC"},"owner":null,"in_force":{"class":"diagnostic",' \
+            '"value":"HWTC","hex":"48575443","from":"model"},"same":null,"runs":null}'
+    if row:
+        cells += ',{"id":"dying_gasp","model":{"class":"diagnostic","value":"on","hex":null,"state":"value","source":"module",' \
+                 '"words":"Announce it","inferred":null},"owner":null,"in_force":{"class":"diagnostic","value":"%s","hex":null,' \
+                 '"from":"model"},"same":null,"runs":null}' % value
+    return ('{"schema":"omci-ng/1","tool":"omcid","version":"t","pid":3,"persona":{"name":"x","cells":[%s],"facts":[]},'
+            '"uptime_s":1,"updated_s":2}\n' % cells)
+
+
 def case_leave(a, binary, prefix="", record=True):
-    """TASKS #688: step 2c follows the decision omcid published (persona.dying_gasp); none published = on. Returns this case's
-    failures (mutant m4, step 2c removed, is judged on it)"""
+    """TASKS #688: step 2c follows the decision omcid published (the row dying_gasp, W1334 part R1); none published = on, its
+    reason ONE syslog line. Returns this case's failures (mutant m4, step 2c removed, is judged on it)"""
     before = len(FAILS)
-    DOC_ON = ('{"schema":"omci-ng/1","tool":"omcid","version":"t","pid":3,"omcid":{"persona":{"name":null,'
-              '"dying_gasp":true}}}\n')
-    for name, doc in ((prefix + "leave_on", DOC_ON), (prefix + "leave_nodoc", None)):
+    full = persona_doc("on")
+    for name, doc, why in ((prefix + "leave_on", full, None), (prefix + "leave_nodoc", None, "there is no identity document"),
+                           (prefix + "leave_norow", persona_doc("on", row=False), "holds no Dying Gasp setting"),
+                           (prefix + "leave_bad", full[:len(full) // 2], "not a whole JSON text")):
         c = Case(a.work, name)
         if doc is None:
             os.unlink(c.doc)
         else:
-            c.put("omcid.json", doc)
+            c.put("persona.json", doc)
         p, _, _ = run(a, binary, c, ["--why", "x", "--who", "t", "--tick-ms", str(TICK)])
         settle(c, done)
         c.close()
@@ -180,12 +202,16 @@ def case_leave(a, binary, prefix="", record=True):
                "state could not be read), the PON line left on\n", "the leave tried, its outcome in the kernel log (%r)" % km)
         expect(name, any(m.startswith("t: line leave (reboot): /dev/onu0 cannot be opened") for m in c.msgs()) and
                len(seq(c)) == 2 and open(c.sysrq).read() == "b", "said so in syslog, the reboot all the same (%s)" % c.msgs())
+        said = [m for m in c.msgs() if "Dying Gasp is announced" in m]
+        expect(name, (len(said) == 1 and why in said[0]) if why else not said,
+               "no decision: its reason in ONE syslog line; a decision: none (%s)" % said)
     c = Case(a.work, prefix + "leave_off")
     p, _, _ = run(a, binary, c, ["--why", "x", "--who", "t", "--tick-ms", str(TICK)])
     settle(c, done)
     c.close()
     expect(prefix + "leave_off", open(c.kmsg).read() == "<5>omci-ng: reboot requested by t: x\n" and
-           not any("line leave" in m for m in c.msgs()), "persona.dying_gasp false: nothing done, nothing said (%s)" % c.msgs())
+           not any("line leave" in m or "Dying Gasp" in m for m in c.msgs()),
+           "the row dying_gasp off: nothing done, nothing said (%s)" % c.msgs())
     got = FAILS[before:]
     if not record:
         del FAILS[before:]
@@ -239,6 +265,7 @@ def main():
     for o in ("--bin", "--omng", "--omcid", "--applet", "--nm", "--top", "--qemu", "--work"):
         ap.add_argument(o, required=True)
     ap.add_argument("--mutant", action="append", default=[])
+    ap.add_argument("--no-mutants", action="store_true", help="the cases only: no --mutant is asked for (the behaviour row)")
     a = ap.parse_args()
     if os.geteuid() == 0:
         print("reboot_test: BROKEN PROBE: refusing to run as root"); return 2
@@ -348,16 +375,26 @@ def body(a):
     want = {("omng", "cmd_reboot_delay"): ({"start"}, "omng_config_onu_main"), ("omng", "reboot_now"): ({"start", "run"}, None),
             ("omng", "omng_reboot_unit_main"): ({"start"}, None),
             ("omng", "do_reset"): ({"start", "run"}, "omng_unit_env_main")}
+    callers = set()
     for (prog, f), (w, parent) in want.items():
         calls, syms = progs[prog]
         at = f if (f in syms or parent is None) else parent
+        callers.add(at)
         expect("call_sites", w <= calls.get(at, set()), "%s: %s%s calls %s (callers found: %s)"
                % (prog, f, "" if at == f else " (inlined into %s)" % at, sorted(w), calls))
-    # TASKS #673: the EEPROM monitor (a thread of omci_ngd) never runs the sequence in its own process — no fork of the daemon
+    # TASKS #673: the EEPROM monitor (a thread of omci_ngd) never runs the sequence in its own process — no fork of the daemon.
+    # W1441 part FL: held over the whole program (no caller but the four), so it holds wherever the link put sio_reboot's body
     calls, syms = progs["omng"]
-    expect("call_sites", "sio_reboot" in syms and not calls.get("sio_reboot"),
-           "omng: sio_reboot calls neither omng_reboot_start nor omng_reboot_run (it spawns `omng reboot_unit`; found %s)"
-           % sorted(calls.get("sio_reboot", set())))
+    # (the helper's own two functions excepted: omng_reboot_start reaches omng_reboot_run itself)
+    found = set(calls) - {"omng_reboot_start", "omng_reboot_run"}
+    expect("call_sites", found == callers, "omng: omng_reboot_start / omng_reboot_run are called from exactly %s "
+           "(found %s)" % (sorted(callers), sorted(found)))
+    if "sio_reboot" in syms:
+        expect("call_sites", not calls.get("sio_reboot"), "omng: sio_reboot calls neither omng_reboot_start nor "
+               "omng_reboot_run (it spawns `omng reboot_unit`; found %s)" % sorted(calls.get("sio_reboot", set())))
+    else:
+        expect("call_sites", b"the reboot command (omng reboot_unit)\0" in open(a.omng + ".full", "rb").read(),
+               "omng: sio_reboot inlined (the whole-program link) and its spawn of `omng reboot_unit` in the program")
     for name, (calls, syms) in progs.items():
         expect("call_sites", syms.count("omng_reboot_start") == 1, "%s: omng_reboot_start defined once (%d)"
                % (name, syms.count("omng_reboot_start")))
@@ -382,7 +419,8 @@ def body(a):
 
     # one way (TASKS #663): ONE program — the EEPROM monitor's reboot seam is defined once in omng (the sfp_i2c verbs and the
     # monitor in the omci_ngd applet share it), and no omci_ngd ELF of its own is beside omng
-    expect("call_sites", progs["omng"][1].count("sio_reboot") == 1, "omng defines sio_reboot once (%d)" % progs["omng"][1].count("sio_reboot"))
+    # (W1441 part FL: 0 = inlined by the whole-program link, the clause above then holds it; never two)
+    expect("call_sites", progs["omng"][1].count("sio_reboot") <= 1, "omng defines sio_reboot at most once (%d)" % progs["omng"][1].count("sio_reboot"))
     ngd = os.path.join(os.path.dirname(a.omng), "omci_ngd")
     expect("call_sites", os.path.islink(ngd) and os.readlink(ngd) == "omng", "%s is the omng applet symlink" % ngd)
 
@@ -392,6 +430,11 @@ def body(a):
     ok = not FAILS
 
     # mutants: each must FAIL the normal case (m4, step 2c removed: the leave case)
+    if a.no_mutants and a.mutant:
+        print("reboot_test: BROKEN PROBE: --no-mutants with --mutant"); return 2
+    if a.no_mutants:
+        print("reboot_test: %s (no mutants asked)" % ("PASS" if ok else "FAIL"))
+        return 0 if ok else 1
     if not a.mutant:
         print("reboot_test: BROKEN PROBE: no mutant given"); return 2
     for m in a.mutant:

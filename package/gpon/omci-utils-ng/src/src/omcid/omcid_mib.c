@@ -29,9 +29,15 @@
 #include "omcid_ubusapi.h" /* TASKS #632 N1.0: the generation pair (omcid_mib_built / omcid_mib_touch) and the ME origin */
 #include "omcid_pool.h"     /* W874: the nodes and upload entries past the static parts */
 #include "omcid_persona.h"  /* TASKS #687: a persona's classes register first */
+#include "omcid_profile.h"  /* W1440 part S2: the upload plan in force (the model layer, its evidence slot) */
+#include "omcid_present.h"  /* W1440 S3: the presentation table, built with the MIB */
+#include "omcid_olt.h"      /* W1344: the modes fixed at each build */
+#include "omcid_library.h"  /* W1334 part M33: the loader's bounds the class table holds */
+#include "omcid_oltreq.h"   /* omcid_oltreq_log: a class the table could not hold is said */
 #include "base/base.h"
 #include <stddef.h>
 #include <string.h>
+#include <stdlib.h>   /* realloc: the plan snapshot's tags (W1440 S4c) */
 #include <sys/socket.h>
 
 /* ---- the node pool -------------------------------------------------------------------------------------- *
@@ -208,6 +214,25 @@ const struct me_class *mib_class_lookup(struct mib *m, u16 class_id)
 	return c ? c->cls : NULL;
 }
 
+const struct omcid_model_class *omcid_model_of(const struct me_class *cls)
+{
+	const struct omcid_lib_class *lib = cls && cls->attrs ? omcid_persona_lib_of(cls) : NULL;
+	/* a persona's class of its own has no model row; a DERIVED class (W1342) is omcid's class with the OEM's attributes
+	 * appended: omcid's model stays its model (what its handlers drive) */
+	if (!cls || (lib && !lib->added))   /* persona-mutant:derived_model */
+		return NULL;
+	return omcid_model_find(cls->class_id);
+}
+
+bool mib_class_repoint(struct mib *m, u16 class_id, const struct me_class *cls)
+{
+	struct mib_class *c = class_slot(m, class_id);
+	if (!c || !cls || cls->class_id != class_id)
+		return false;
+	c->cls = cls;
+	return true;
+}
+
 /* ---- data sync (DATA: seq inc 0x40c3c8 — 255 -> 1, 0 -> 1; clear 0x40c444) ------------------------------------ */
 u8 mib_data_sync_get(const struct mib *m) { return m->mib_data_sync; }
 
@@ -352,13 +377,17 @@ enum omci_result mib_me_delete_ex(struct omci_ctx *ctx, struct mib *m, u16 class
 			if (!(me->flags & OMCI_ME_F_INACTIVE)) {
 				omcid_me_shutdown(ctx, m, me);
 			} else {
-				const struct omcid_model_class *mc = omcid_model_find(class_id);
+				const struct omcid_model_class *mc = omcid_model_of(me->cls);
 				bool has = mc ? mc->stock_shutdown != 0
 					      : (me->cls && (me->cls->shutdown || me->cls->shutdown_ex));
 				if (has && ctx && ctx->run.hook)
 					ctx->run.hook(ctx, "shutdown", class_id, instance);
 			}
 			me_free(m, c, prev, cur);
+			omcid_accept_rows_gone(class_id, instance);   /* W1334 part M33 (D4): the rows the store kept of it go with it */
+			/* W1334 §5.3 THE MECHANISM "`parent`" (part M3a): a companion the model's rows make beside this parent goes
+			 * with it, unless another parent of its row still gives it (omcid_persona.c THE COMPANIONS A ROW MAKES) */
+			omcid_persona_companions_gone(ctx, m, class_id, instance);   /* persona-mutant:inst_companion_kept */
 			return OMCI_MR_OK;
 		}
 		if (nd(m, cur)->me.instance > instance)
@@ -431,11 +460,23 @@ static enum omci_result me_update(struct omci_ctx *ctx, struct mib *mib, struct 
 {
 	const struct me_class *cls = me->cls;
 	const u8 *d = new_data ? new_data : me->data;
+	const struct omcid_lib_class *lib;
 	u16 ds;
 	enum omci_result r;
 	if (!cls)
 		return OMCI_MR_OK;
 	ds = cls->data_size < OMCID_ME_DATA_MAX ? cls->data_size : (u16)OMCID_ME_DATA_MAX;
+	/* W1342: a DERIVED class's appended attributes (the OEM's, omcid's class lacks them) are stored, never driven: the class's
+	 * update never sees their bits, and a write of nothing else is stored without it */
+	lib = cls->attrs ? omcid_persona_lib_of(cls) : NULL;
+	if (lib && (attr_mask & lib->added)) {
+		attr_mask &= (u16)~lib->added;
+		if (!attr_mask) {
+			if (new_data && new_data != me->data)
+				memcpy(me->data, new_data, ds);
+			return OMCI_MR_OK;
+		}
+	}
 	if (cls->update_ex || (cls->tbl && cls->tbl->update)) {
 		if (cls->update_ex)
 			r = cls->update_ex(ctx, mib, me, d, attr_mask);
@@ -492,8 +533,10 @@ enum omci_result omcid_me_refresh(struct omci_ctx *ctx, struct mib *mib, struct 
 			ctx->run.hook(ctx, "update", me->class_id, me->instance);
 		return OMCI_MR_OK;
 	}
-	return omcid_me_update(ctx, mib, me, NULL, omcid_me_valid_mask(mib, me->cls));
+	return omcid_me_update(ctx, mib, me, NULL, omcid_me_drive_mask(mib, me->cls));
 }
+
+static const struct me_attr *cls_attr(const struct me_class *cls, u8 n);
 
 /* stock2 me_attr_get 0x40ad70 -> me_attr_read_with_interval 0x40acc0 (DATA): me_data_read 0x40ab28 of the WHOLE ME — every
  * attribute's get handler runs (the equipment group's getters, the UNI group's refresh, a class's data_read) — then the one
@@ -519,18 +562,58 @@ int omcid_me_attr_get(struct omci_ctx *ctx, struct mib *mib, struct me *me, u8 a
 
 /* stock2 me_data_read 0x40ab28 (DATA): the WHOLE ME into data (OMCID_ME_DATA_MAX bytes) through every getter — the UNI
  * group's refresh, the equipment group's volatile reads, a class's data_read. omcid_me_attr_get is this + one attribute;
- * the command pipe's meg / mda / meads read the whole image the same way (2026-10-14: extracted, no behaviour change). */
-void omcid_me_data_read(struct omci_ctx *ctx, struct mib *mib, struct me *me, u8 *data)
+ * the command pipe's meg / mda / meads read the whole image the same way (2026-10-14: extracted, no behaviour change).
+ * THE ACCESSOR (W1334 part M6, §5.3 THE BINDING "A companion"): one of the TWO places a class's getters run from (the other is
+ * the upload's me_copy, below) — after them the model's bytes of a module-made companion a row in force gives are laid over
+ * what the module's code computed (omcid_persona.c THE MODULE'S OWN COMPANIONS, omcid_persona_companion_present), so a getter
+ * added to such a class later is covered with no line of its own. Returns the class getter's error (stock2 me_data_read's;
+ * the upload does not test it, a Get fails that attribute: omcid_me_getters_get) */
+int omcid_me_data_read(struct omci_ctx *ctx, struct mib *mib, struct me *me, u8 *data)
 {
 	const struct me_class *cls = me->cls;
+	int rc = 0;
 	if (ctx)
 		omcid_uni_refresh_me(ctx, mib, me);
 	memcpy(data, me->data, OMCID_ME_DATA_MAX);
 	if (!cls)
-		return;
+		return 0;
 	(void)omcid_equip_volatile_read(ctx, me, data, 0xFFFFu, false);
 	if (cls->data_read)
-		cls->data_read(ctx, mib, me, data);
+		rc = cls->data_read(ctx, mib, me, data);
+	omcid_persona_companion_present(mib, me, data);   /* persona-mutant:inst_module_accessor */
+	return rc;
+}
+
+/* stock2 get_handle_helper 0x429aec (DATA): for every requested attribute, in number order, while the reply has room (`sltu`
+ * @0x429b50: the first attribute whose size would pass the value budget ends the loop; an attribute the class lacks is size
+ * 0 and still read — omcid_get_read_count) ONE me_attr_read_with_interval 0x40acc0 = a whole-ME read through every getter
+ * (THE ACCESSOR, above), into a copy (stock2 never stores a getter's value); a read that fails fails ITS attribute (@0x429b6a-
+ * 0x429b74: the execution mask, no value, the offset not advanced) — the answer by the generic core (omci_generic_get_failed).
+ * Until W1334 part M6 this loop was ME 46's own (omcid_me_bridge.c mbcd_get, #375 2026-10-14: the bridge-port walks a Get
+ * costs) and ran its getter beside the accessor */
+enum omci_result omcid_me_getters_get(struct omci_ctx *ctx, struct mib *mib, struct me *me, const struct omci_msg *req,
+				      struct omci_rsp *rsp)
+{
+	struct me tmp;
+	u16 mask, failed = 0;
+	u32 used = 0, max;
+	if (req->content_len < 2 || !me->cls)
+		return omci_generic_get(ctx, mib, me, req, rsp);
+	mask = (u16)((u32)req->content[0] << 8 | req->content[1]);
+	max = req->extended ? 1959u : OMCI_BASELINE_GET_VALUES_MAX;
+	tmp = *me;
+	for (u8 a = 1; a <= 16; a++) {
+		const struct me_attr *at = cls_attr(me->cls, a);
+		if (!(mask & (u16)(0x8000u >> (a - 1))))
+			continue;
+		if (at && used + at->size > max)   /* an attribute the class lacks: size 0, still read (omcid_get_read_count) */
+			break;
+		if (omcid_me_data_read(ctx, mib, me, tmp.data) != 0)
+			failed |= (u16)(0x8000u >> (a - 1));
+		else
+			used += at ? at->size : 0u;
+	}
+	return omci_generic_get_failed(ctx, mib, &tmp, req, rsp, failed);
 }
 
 /* stock2 get_handle_helper 0x429aec (DATA): for every requested attribute, in number order, while the reply still has room
@@ -567,7 +650,23 @@ u32 omcid_get_read_count(const struct me *me, u16 mask, bool extended)
  * attribute an OMCID-FIX below opens for the OLT answered -14 "not_valid" there (sudo r677: `get me:310.257.6` -14 on the
  * rows his OLT had set). An attribute the model does not carry is valid (stock2's record has no mask for it).
  * Stock2's own rule is the OMCC mask (mib_create @0x40c91e); the exceptions are ours: */
-static bool attr_valid_in(const struct omci_ctx *ctx, const struct omcid_model_class *mc, u16 class_id, u8 n)
+static bool drive_valid_in(const struct omci_ctx *ctx, const struct omcid_model_class *mc, u16 class_id, u8 n);
+/* W1297: the stock ONT's own facts come first — an attribute its class LACKS (class fact `absent`, or left out of its
+ * restatement) is undefined for the OLT and the owner's read-out, one its class HAS (`present`, the restatement's set) is
+ * defined at every OMCC version; any other attribute keeps the rule below. lc = the class fact in force (NULL = none) */
+static bool attr_valid_in(const struct omci_ctx *ctx, const struct omcid_model_class *mc, const struct omcid_lib_class *lc,
+			  u16 class_id, u8 n)
+{
+	if (lc && (lc->absent & omci_attr_bit(n)))
+		return false;
+	if (lc && (lc->present & omci_attr_bit(n)))
+		return true;
+	return drive_valid_in(ctx, mc, class_id, n);
+}
+
+/* the module's own rule (stock2's OMCC mask + the OMCID-FIX exceptions below), what an ME's init and refresh DRIVE whatever the
+ * stock ONT presents (omcid_me_drive_mask) */
+static bool drive_valid_in(const struct omci_ctx *ctx, const struct omcid_model_class *mc, u16 class_id, u8 n)
 {
 	const struct omcid_model_attr *ma = omcid_model_attr(mc, n);
 	if (!ma || (ma->omcc_mask & omcid_omcc_mask(ctx)))
@@ -591,20 +690,117 @@ static bool attr_valid_in(const struct omci_ctx *ctx, const struct omcid_model_c
 
 bool omcid_attr_valid(const struct omci_ctx *ctx, u16 class_id, u8 n)
 {
-	return attr_valid_in(ctx, omcid_model_find(class_id), class_id, n);
+	const struct me_class *pc = omcid_persona_class(class_id);
+	return attr_valid_in(ctx, pc ? omcid_model_of(pc) : omcid_model_find(class_id), omcid_persona_class_fact(class_id),
+			     class_id, n);
 }
 
-/* every attribute the class has that is valid at the MIB's OMCC version (omcid_attr_valid); the model class looked up once
- * (W1218, W1215 P4 — it was once per attribute; the lookup's answer does not change inside the loop) */
+/* W1342 (W1334 step 2, TASKS #782, W1306 A1 / S1): THE ONE ACCESSOR of what the OLT is SHOWN of attribute n of class cls —
+ * the fact of the class entry in force (omcid_persona_class_fact: the profile's, the owner's persona_attr rows over it) where
+ * the profile states the class, else omcid's class (the model's properties; a class with no model row, its me_attr flags):
+ *   defined        the attribute exists for the OLT and is supported: valid (THE validity rule above) and not stock2's "not
+ *                  supported" (prop 0x100) unless the OEM's class has it (`present`)
+ *   readable       the OLT may read it (the model's R or the OEM's: rd_on, unless the OEM's word says it may not: rd_off)
+ *   writable       the OLT may write it (the model's W, the OEM's wr_on / wr_off over it)
+ *   held           (W1334 part M31 (1b)) the stock ONT's record holds it unsupported: absent for the OLT (defined and
+ *                  uploaded false), kept by the module — a Get's answer sends no byte of it, the owner's read-out reads it
+ *   set_by_create  the OLT sets it by create: a Create's content carries it (the model's S, the OEM's sbc_on / sbc_off over
+ *                  it; never an attribute the OEM's class lacks — `absent`: no Create of the stock ONT carries one — but one
+ *                  its record HOLDS unsupported, W1334 part M31: the stock ONT parses a Create over every set-by-create
+ *                  attribute its record registers, whatever its support word, so the content keeps its place)
+ *   uploaded       the MIB upload carries it (stock2's me_copy rule: not a table, not "no upload", supported, readable, at the
+ *                  session's OMCC version unless `present`; never an attribute the OEM's class lacks or leaves out:
+ *                  absent / not_uploaded) — read off the entry the ME's class IS (a persona class: the one it was created
+ *                  under), else the fact in force
+ *   n 0            the CLASS's own entry: `uploaded` = its MEs enter the MIB upload — the MODULE's rule (W1334 §5.2.1 F1):
+ *                  stock2's class flags (no upload, PM, internal PM) for a class omcid models, restated or derived
+ *                  included; a class of the profile's own is uploaded. Which instances an OEM's upload carries is its
+ *                  tables' fact about its instances (step 3); every other member false
+ * Its ONLY callers for these properties: the Get pre-checks and the not-supported test (omcid_me_base.c, omcid_me_pm.c,
+ * omcid_table.c), the Set permission (omcid_set_perm), the MIB upload (me_copy, mib_copy_ex), the default policy's and a
+ * promiscuous device's Get masks, the owner's read-out (omcid_cli.c), an AVC's attribute (W1334 part O6j: omcid_alarm.c
+ * omcid_avc_send — one not `defined` is never announced), and THE CREATE'S LAYOUT (W1334 C1: omcid_me_datapath.c
+ * dp_sbc_layout — the parse of a Create's content, the set-by-create refusals, a Create's update masks, the owner's mec). What
+ * the DRIVER is handed of an ME's attributes stays omcid's model and the OMCID-FIXes (omcid_me_drive_mask) —
+ * tools/attr_shown_lint.py */
+void omcid_attr_shown(const struct mib *mib, const struct me_class *cls, u8 n, struct omcid_attr_shown *out)
+{
+	const struct omcid_model_class *mc;
+	const struct omcid_model_attr *ma;
+	const struct omcid_lib_class *lc, *lu;
+	const struct me_attr *at = NULL;
+	u16 bit, prop;
+	bool supported;
+	memset(out, 0, sizeof *out);
+	if (!cls || n > 16)
+		return;
+	mc = omcid_model_of(cls);
+	lc = omcid_persona_class_fact(cls->class_id);
+	if (n == 0) {
+		/* W1334 §5.2.1 F1: the MODULE's rule — step 2 changes which attributes of an uploaded instance are shown, never which
+		 * instances are uploaded (a stated class put the module's own LCT 83 and remote-debug 158 into the upload) */
+		out->uploaded = !(mc && (mc->flags & (OMCID_MP_NO_UPLOAD | OMCID_MP_PM | OMCID_MP_PM_INTERNAL)));   /* persona-mutant:shown_class_upload */
+		return;
+	}
+	for (u8 i = 0; i < cls->nattr; i++)
+		if (cls->attrs[i].number == n)
+			at = &cls->attrs[i];
+	if (!at)
+		return;
+	lu = omcid_persona_lib_of(cls) ? omcid_persona_lib_of(cls) : lc;
+	bit = omci_attr_bit(n);
+	ma = omcid_model_attr(mc, n);
+	prop = ma ? ma->prop : (u16)((at->readable ? OMCID_AP_RD : 0u) | (at->writable ? OMCID_AP_WR : 0u) |
+				     ((cls->sbc_mask & bit) ? OMCID_AP_SBC : 0u));
+	supported = !(prop & OMCID_AP_NOT_SUPP) || (lc && (lc->present & bit));   /* persona-mutant:shown_supported */
+	out->defined = supported && (!mib || attr_valid_in(mib->ctx, mc, lc, cls->class_id, n));
+	out->readable = ((prop & OMCID_AP_RD) || (lc && (lc->rd_on & bit))) && !(lc && (lc->rd_off & bit));   /* persona-mutant:shown_readable */
+	out->writable = ((prop & OMCID_AP_WR) || (lc && (lc->wr_on & bit))) && !(lc && (lc->wr_off & bit));   /* persona-mutant:shown_writable */
+	out->set_by_create = ((prop & OMCID_AP_SBC) || (lc && (lc->sbc_on & bit))) && !(lc && (lc->sbc_off & bit));   /* persona-mutant:shown_sbc */
+	/* (W1334 C1b: a restatement words only the attributes the OEM's class HAS; one it lacks keeps no S of omcid's — CIG's 280
+	 * has attributes 1 / 2 alone, so its Create carries 8 bytes, never omcid's 1-8. W1334 part M31 (W1434 §1.1): one it HOLDS
+	 * under a support word outside its stack's defined ones — `unsupported`, absent for the OLT's Get, Set and upload — keeps
+	 * its S: the Huawei ME 268's attribute 3, one byte of every Create) */
+	out->set_by_create = out->set_by_create && !(lc && (lc->absent & ~lc->unsupported & bit));   /* request-mutant:sbc_absent */
+	/* (W1334 part M31 (1b): held — the readers that must not send or hide it as absent ask this: a Get's answer carries no byte
+	 * of it, the owner's read-out reads it as the module's) */
+	out->held = lc && (lc->unsupported & bit);
+	out->uploaded = !(prop & (OMCID_AP_TABLE | OMCID_AP_NO_UPLOAD)) && !(cls->tbl && (cls->tbl->tbl_mask & bit)) &&
+			(!(prop & OMCID_AP_NOT_SUPP) || (lu && (lu->present & bit))) &&
+			((prop & OMCID_AP_RD) || (lu && (lu->rd_on & bit))) && !(lu && (lu->rd_off & bit)) &&   /* persona-mutant:shown_upload_rd */
+			(((ma ? ma->omcc_mask : 0xffffu) & omcid_omcc_mask(mib ? mib->ctx : NULL)) || (lu && (lu->present & bit))) &&
+			!(lu && ((lu->absent | lu->not_uploaded) & bit));   /* persona-mutant:shown_uploaded */
+}
+
+/* every attribute the class has that is valid at the MIB's OMCC version (omcid_attr_valid); the model class and the class fact
+ * looked up once (W1218, W1215 P4 — it was once per attribute; the lookup's answer does not change inside the loop) */
 u16 omcid_me_valid_mask(const struct mib *mib, const struct me_class *cls)
 {
 	const struct omcid_model_class *mc;
+	const struct omcid_lib_class *lc;
 	u16 mask = 0;
 	if (!cls)
 		return 0;
-	mc = omcid_model_find(cls->class_id);
+	mc = omcid_model_of(cls);
+	lc = omcid_persona_class_fact(cls->class_id);
 	for (u8 i = 0; i < cls->nattr; i++)
-		if (attr_valid_in(mib->ctx, mc, cls->class_id, cls->attrs[i].number))
+		if (attr_valid_in(mib->ctx, mc, lc, cls->class_id, cls->attrs[i].number))
+			mask |= (u16)(0x8000u >> (cls->attrs[i].number - 1));
+	return mask;
+}
+
+u16 omcid_me_drive_mask(const struct mib *mib, const struct me_class *cls)
+{
+	const struct omcid_model_class *mc;
+	const struct omcid_lib_class *lib;
+	u16 mask = 0;
+	if (!cls)
+		return 0;
+	mc = omcid_model_of(cls);
+	lib = omcid_persona_lib_of(cls);
+	for (u8 i = 0; i < cls->nattr; i++)
+		if (!(lib && (lib->added & omci_attr_bit(cls->attrs[i].number))) &&   /* W1342: a derived class's are never driven */
+		    drive_valid_in(mib->ctx, mc, cls->class_id, cls->attrs[i].number))
 			mask |= (u16)(0x8000u >> (cls->attrs[i].number - 1));
 	return mask;
 }
@@ -619,7 +815,7 @@ u16 omcid_me_changed(const struct me *me, const u8 *data, u16 attr_mask)
 	u16 upd = 0;
 	if (!cls)
 		return 0;
-	mc = omcid_model_find(cls->class_id);
+	mc = omcid_model_of(cls);
 	for (u8 i = 0; i < cls->nattr; i++) {
 		const struct me_attr *at = &cls->attrs[i];
 		const struct omcid_model_attr *ma = omcid_model_attr(mc, at->number);
@@ -646,12 +842,15 @@ enum omci_result mib_me_default_init(struct omci_ctx *ctx, struct mib *mib, stru
 	u16 mask;
 	if (!cls)
 		return OMCI_MR_OK;
-	mask = omcid_me_valid_mask(mib, cls);
+	mask = omcid_me_drive_mask(mib, cls);   /* W1297: what the init drives is the module's rule, whatever the stock ONT presents */
 	{
 		u16 exec = 0;
 		enum omci_result v = omcid_me_validate(ctx, mib, me, img, &exec);
-		if (exec & mask)
+		if (exec & mask) {
+			mib->refusing = me;   /* W1334 part M12: the creation names the attributes (mib_me_create_ex) */
+			mib->refused_exec = (u16)(exec & mask);
 			return OMCI_MR_PARAM_ERR;
+		}
 		(void)v;   /* stock2 tests only the exec mask after validate (@0x40b06e) */
 	}
 	return omcid_me_update(ctx, mib, me, img, mask);   /* the commit (memcpy of the image) is the dispatcher's */
@@ -678,6 +877,8 @@ struct me *mib_me_create_ex(struct omci_ctx *ctx, struct mib *m, u16 class_id, u
 	int node;
 	if (err)
 		*err = 0;
+	m->create_refused = 0;   /* W1334 part M12: set again below when THIS creation's validator refuses */
+	m->refusing = NULL;
 	if (!c) {
 		if (err) *err = -8;          /* OMCI_ERROR_ME_NOT_SUPPORTED (class_entry_find 0x40b7a0) */
 		return NULL;
@@ -711,10 +912,15 @@ struct me *mib_me_create_ex(struct omci_ctx *ctx, struct mib *m, u16 class_id, u
 		enum omci_result r = me->cls->init_ex ? me->cls->init_ex(ctx, m, me, init_data)
 						      : mib_me_default_init(ctx, m, me, init_data);
 		if (r != OMCI_MR_OK) {
+			/* W1334 part M12: the attributes THIS ME's validator refused — the record is keyed by the ME, so another
+			 * ME's refusal (one the init created) is never named here — read before the shutdown and stored after it */
+			u16 refused = m->refusing == me && r == OMCI_MR_PARAM_ERR ? m->refused_exec : 0;
 			/* stock2 remove_lock path (@0x40c0a6): the shutdown handler runs for an ACTIVE ME, then it is freed
 			 * (it never reached the class list) */
 			omcid_me_shutdown(ctx ? ctx : m->ctx, m, me);
 			pool_free(m, node);
+			m->create_refused = refused;
+			m->refusing = NULL;
 			if (err) *err = r == OMCI_MR_PARAM_ERR ? -7 : -1;
 			return NULL;
 		}
@@ -725,22 +931,31 @@ struct me *mib_me_create_ex(struct omci_ctx *ctx, struct mib *m, u16 class_id, u
 }
 
 /* ---- register classes ---------------------------------------------------------------------------------------- */
-/* sorted insert by class id (stock2 qsorts its class array, @0x40ca7a); a duplicate keeps the FIRST registration */
-static void mib_register_class(struct mib *m, const struct me_class *cls)
+/* W1334 part M33 (D3): NO MODEL THE LOADER ADMITS CAN COST THE MODULE A CLASS — the table holds a model's every class entry (one
+ * table document's and the model's own, each possibly a number omcid lacks) beside the module's own */
+_Static_assert(OMCID_MIB_CLASSES >= OMCID_LIB_TABLE_CLASSES_MAX + OMCID_LIB_CLASSES_MAX + OMCID_MODULE_CLASSES_MAX,
+	       "the MIB's class table holds a model's every class beside the module's own");
+
+/* sorted insert by class id (stock2 qsorts its class array, @0x40ca7a); a duplicate keeps the FIRST registration. -1 = the table is
+ * full: the class is NOT registered (its caller says so — never silent) */
+static int mib_register_class(struct mib *m, const struct me_class *cls)
 {
 	u32 at = 0;
-	if (!cls || m->nclass >= OMCID_MIB_CLASSES)
-		return;
+	if (!cls)
+		return 0;
 	while (at < m->nclass && m->classes[at].class_id < cls->class_id)
 		at++;
 	if (at < m->nclass && m->classes[at].class_id == cls->class_id)
-		return;
+		return 0;
+	if (m->nclass >= OMCID_MIB_CLASSES)   /* persona-mutant:class_table_full */
+		return -1;
 	for (u32 i = m->nclass; i > at; i--)
 		m->classes[i] = m->classes[i - 1];
 	m->classes[at].class_id = cls->class_id;
 	m->classes[at].cls = cls;
 	m->classes[at].head = -1;
 	m->nclass++;
+	return 0;
 }
 
 /* every handler group's classes first (they win), then the model fallback of every other stock2 class: the MIB holds
@@ -750,25 +965,53 @@ static void mib_register_class(struct mib *m, const struct me_class *cls)
 static void mib_register_classes(struct mib *m)
 {
 	const struct me_class *pc;
+	u32 lost = 0;
 	m->nclass = 0;
+	omcid_olt_build(m);         /* W1344: the live MIB, and the modes fixed on the kept OLT (before any class is picked) */
+	omcid_persona_mib_bind();   /* W1310: the base these classes come from stays live until the next build */
 	for (u32 i = 0; (pc = omcid_persona_class_at(i)) != NULL; i++)
-		mib_register_class(m, pc);
+		lost += mib_register_class(m, pc) != 0;
 	for (u32 g = 0; g < omcid_group_count(); g++) {
 		const struct omcid_group *grp = omcid_group_at(g);
 		for (u32 i = 0; i < grp->nclasses; i++)
-			mib_register_class(m, omcid_class_variant(grp->classes[i]));   /* ME 336's OMCC 0xA4 / 0xB4 layout */
+			if (!grp->classes[i]->persona_gated || omcid_persona_states(grp->classes[i]->class_id))   /* W1303: a capability */
+				lost += mib_register_class(m, omcid_class_variant(grp->classes[i])) != 0;   /* ME 336's OMCC 0xA4 / 0xB4 layout */
 	}
 	for (u32 i = 0; i < omcid_model_nclasses; i++)
-		mib_register_class(m, omcid_model_classes[i].fallback);
+		lost += mib_register_class(m, omcid_model_classes[i].fallback) != 0;
+	/* (W1334 part M33: unreachable by the bound above for every model the loader admits — said if it ever is) */
+	m->nclass_lost = lost;
+	if (lost)
+		omcid_oltreq_log(OMCID_LOG_ERR, "[omcid] The managed-entity class table is full (%u classes): %u classes were not "
+				 "registered, and requests naming them are answered as for an unknown class.", (unsigned)OMCID_MIB_CLASSES,
+				 (unsigned)lost);
 }
 
-/* no template: the handler groups' default singletons stand in (base: ONU-Data(2), ONU-G(256), ONU2-G(257)) */
+/* no template: the handler groups' default singletons stand in (base: ONU-Data(2), ONU-G(256), ONU2-G(257)); a persona
+ * capability's come with the template's too (mib_create_capabilities) */
 static void mib_create_defaults(struct mib *m)
 {
 	for (u32 g = 0; g < omcid_group_count(); g++) {
 		const struct omcid_group *grp = omcid_group_at(g);
 		for (u32 i = 0; i < grp->ndefault; i++)
-			mib_me_create(m, grp->default_ids[i], 0, NULL);
+			if (!omcid_class_is_capability(grp->default_ids[i]))
+				mib_me_create(m, grp->default_ids[i], 0, NULL);
+	}
+}
+
+/* W1303: a persona capability the MIB registered (its class stated by the persona in force) gets its default instance after the
+ * template, the ONU's own (the stock ONT creates it itself: Nokia's ONT3Gpon at omciMgr's start); a template that holds it keeps
+ * its own */
+static void mib_create_capabilities(struct omci_ctx *ctx, struct mib *m)
+{
+	for (u32 g = 0; g < omcid_group_count(); g++) {
+		const struct omcid_group *grp = omcid_group_at(g);
+		for (u32 i = 0; i < grp->ndefault; i++) {
+			u16 id = grp->default_ids[i];
+			int err = 0;
+			if (omcid_class_is_capability(id) && mib_class_lookup(m, id) && !mib_me_find(m, id, 0))
+				(void)mib_me_create_ex(ctx, m, id, 0, OMCID_MECREATE_ACTIVE, NULL, &err);
+		}
 	}
 }
 
@@ -789,6 +1032,7 @@ int mib_destroy_ex(struct omci_ctx *ctx, struct mib *m)
 	struct omci_ctx *prev = m->ctx;
 	if (ctx)
 		m->ctx = ctx;
+	m->teardown = true;   /* r684 part IH2: every ME's shutdown below runs as the MIB's teardown, never as a single Delete */
 	/* stock2's class-table order (a class it lists twice is simply empty the second time) */
 	for (u32 i = 0; i < omcid_stock2_class_order_n; i++) {
 		struct mib_class *c = class_slot(m, omcid_stock2_class_order[i]);
@@ -798,6 +1042,7 @@ int mib_destroy_ex(struct omci_ctx *ctx, struct mib *m)
 	/* a group class stock2 does not have (none today): after them, ascending */
 	for (u32 i = 0; i < m->nclass; i++)
 		class_drop_all(ctx, m, &m->classes[i]);
+	m->teardown = false;
 	m->ctx = prev;
 	pool_trim(m);   /* W874: every ME gone — the grown node chunks given back */
 	/* the groups' private state (the base group's hook is omci_api_mapper_reset = stock2's first api-tail step) */
@@ -856,9 +1101,17 @@ int mib_reset_ex(struct omci_ctx *ctx, struct mib *m, bool force)
 			u8 org;
 			omcid_accept_reset();   /* TASKS #689 (W1066): what the default policy stored for the OLT goes with its MIB */
 			omcid_persona_record_reset();   /* W1140 F2: and the record of what was kept / refused for it */
+			omcid_olt_build(m);     /* W1344: each MIB build fixes the modes on the kept OLT (the classes, the template) */
 			mib_data_sync_set(m, 0);
 			m->copy_num = 0;
 			m->copy_expire_ms = 0;
+			/* W1299 F2: a class the dispatcher re-pointed to an OLT's entry goes back to the build's (its ONU-created
+			 * entry: the template's instances are made under it — the G-010G-R's 65308 EFM row) */
+			for (u32 i = 0; i < m->nclass; i++) {
+				const struct me_class *b = omcid_persona_class_build(m->classes[i].class_id);
+				if (b)
+					m->classes[i].cls = b;
+			}
 			org = omcid_mib_origin(m, OMCID_ORIGIN_TEMPLATE);   /* TASKS #632 N1.0: the template's MEs */
 			if (ctx && ctx->run.tmpl_load)
 				rc = ctx->run.tmpl_load(ctx, m);
@@ -868,8 +1121,17 @@ int mib_reset_ex(struct omci_ctx *ctx, struct mib *m, bool force)
 			if (od)
 				m->mib_data_sync = od->data[0];   /* the template's ONU data line ("2 0 0") */
 			(void)omcid_mib_origin(m, OMCID_ORIGIN_ONU);           /* the LCT ME is the ONU's own */
+			mib_create_capabilities(ctx, m);                       /* W1303: so is a persona capability's */
 			if (ctx && ctx->run.lct_port != 0xFFu)
 				(void)mib_lct_create(ctx, m);     /* stock2 only logs "LCT create failed" */
+			/* W1334 §5.3 THE MECHANISM "`parent`" (part M3a): the companions the model's rows make beside every parent the
+			 * build left — the shape's UNI, the template's and the model's instances, the capabilities, the LCT ME — the
+			 * ONU's own, made as its template's lines are (omcid_persona.c THE COMPANIONS A ROW MAKES) */
+			if (ctx)
+				omcid_persona_companions_build(ctx, m);
+			omcid_present_build(ctx, m);   /* W1440 S3: the presentation table — after the template and the companions, emptied with the MIB */
+			/* r684 part IH1 (TASKS #825), OMCID-FIX(one ip host): THE IP HOST settled over the whole MIB the build left */
+			omcid_iphost_settle(ctx, m);
 			(void)omcid_mib_origin(m, org);
 			(void)mib_copy_ex(ctx, m);
 			omcid_mib_built(m);   /* TASKS #632 N1.0: bump site B2 — a new gen, seq 0, the mib.reset event */
@@ -942,7 +1204,7 @@ static void copy_trim(struct mib *m)
 	mibx_tidy(x);
 }
 
-static int copy_new(struct mib *m, const struct me *me)
+static int copy_new_at(struct mib *m, u16 cls, u16 inst)
 {
 	struct mib_copy_entry *e;
 	if (m->copy_num >= OMCID_MIB_COPY_MAX) {
@@ -958,8 +1220,8 @@ static int copy_new(struct mib *m, const struct me *me)
 	}
 	e = cp(m, m->copy_num);
 	memset(e, 0, sizeof *e);
-	e->class_id = me->class_id;
-	e->instance = me->instance;
+	e->class_id = cls;
+	e->instance = inst;
 	return (int)m->copy_num;
 }
 
@@ -973,16 +1235,12 @@ static const struct me_attr *cls_attr(const struct me_class *cls, u8 n)
 	return NULL;
 }
 
-static int me_copy(struct omci_ctx *ctx, struct mib *m, const struct me *me, u32 *total)
+/* THE BYTES AN ME UPLOADS (data, OMCID_ME_DATA_MAX): its image as the OLT sees it, after its get handlers — one place, for
+ * today's packing (me_copy) and a plan's (W1440 part S2: plan_copy) */
+static void me_image(struct omci_ctx *ctx, struct mib *m, const struct me *me, u8 *data)
 {
 	const struct me_class *cls = me->cls;
-	const struct omcid_model_class *mc = omcid_model_find(me->class_id);
-	const struct omcid_lib_class *oem = omcid_persona_class_fact(me->class_id);
-	u8 data[OMCID_ME_DATA_MAX];
-	int cur = -1;
-	u32 sum = 0;
-	*total = 0;
-	memcpy(data, me->data, sizeof data);
+	memcpy(data, me->data, OMCID_ME_DATA_MAX);
 	omcid_overlay_olt_image(me, data);   /* TASKS #672: the OLT's own values, never the overlay's (W973) */
 	if (me->class_id == 2)
 		data[0] = m->mib_data_sync;
@@ -991,27 +1249,35 @@ static int me_copy(struct omci_ctx *ctx, struct mib *m, const struct me *me, u32
 	 * as stock2's ctx+1304 during the latch); any other class's live values come from its data_read hook. */
 	(void)omcid_equip_volatile_read(ctx, me, data, 0xFFFFu, true);
 	if (cls && cls->data_read)
-		cls->data_read(ctx, m, me, data);
+		(void)cls->data_read(ctx, m, me, data);
+	/* W1334 part M6: THE ACCESSOR's second place — the model's bytes of a module-made companion laid after the getters, as in
+	 * omcid_me_data_read (omcid_persona.c THE MODULE'S OWN COMPANIONS) */
+	omcid_persona_companion_present(m, me, data);   /* persona-mutant:inst_module_upload */
+	omcid_present_over_upload(m, me, data);   /* W1443 SV: the model's values on an instance the module holds (the upload's) */
+	omcid_present_marker_upload(m, me, data);   /* W1444 UM: a T-CONT's "no Alloc-ID" marker while it is unassigned */
+}
+
+/* today's packing of ONE instance (class cls_id, id inst, layout cls) from its image data — an ME's (me_copy) or, W1440 S3J, a
+ * shown instance's (omcid_present.h: its image, no getter) */
+static int img_copy(struct mib *m, u16 cls_id, u16 inst, const struct me_class *cls, const u8 *data, u32 *total)
+{
+	int cur = -1;
+	u32 sum = 0;
+	*total = 0;
 	for (u8 n = 1; n <= 16; n++) {
 		const struct me_attr *at = cls_attr(cls, n);
-		const struct omcid_model_attr *ma = omcid_model_attr(mc, n);
-		u16 prop, omask;
+		struct omcid_attr_shown sh;
 		if (!at)
 			continue;
-		prop = ma ? ma->prop : (u16)((at->readable ? OMCID_AP_RD : 0) | (at->writable ? OMCID_AP_WR : 0));
-		omask = ma ? ma->omcc_mask : 0xffffu;
-		if (prop & (OMCID_AP_NOT_SUPP | OMCID_AP_TABLE | OMCID_AP_NO_UPLOAD))
+		/* W1342: THE accessor (omcid_attr_shown): stock2's per-attribute rule (not supported / table / no upload, readable, the
+		 * session's OMCC version — TASKS #748: unless the stock ONT uploads it at this version, the G-010G-R's ONU-G 10-12)
+		 * with the stock ONT's facts over it (TASKS #736 / W1297: an attribute its class lacks — the G-010G-R's cardholder 6-9
+		 * — or has and leaves out of its upload — the FGW6's ONU2-G 14) */
+		omcid_attr_shown(m, cls, n, &sh);
+		if (!sh.uploaded)
 			continue;
-		if (!(prop & OMCID_AP_RD))
-			continue;
-		if (!(omask & omcid_omcc_mask(m->ctx)) && !(oem && (oem->present & omci_attr_bit(n))))
-			continue;   /* (TASKS #748: unless the stock ONT uploads it at this version - the G-010G-R's ONU-G 10-12) */
-		if (oem && (oem->absent & omci_attr_bit(n)))
-			continue;   /* TASKS #736: an attribute the stock ONT's class lacks (the FGW6's ONU2-G 14) */
-		if (cls->tbl && (cls->tbl->tbl_mask & omci_attr_bit(n)))
-			continue;   /* a table attribute (the VLAN group's tbl_mask; the model's TABLE bit is tested above) */
 		if (sum + at->size <= OMCID_MIB_COPY_VALUES) {
-			if (cur < 0 && (cur = copy_new(m, me)) < 0)
+			if (cur < 0 && (cur = copy_new_at(m, cls_id, inst)) < 0)
 				return cur;
 		} else {
 			if (sum == 0)
@@ -1019,7 +1285,7 @@ static int me_copy(struct omci_ctx *ctx, struct mib *m, const struct me *me, u32
 			cp(m, (u32)cur)->nvalues = (u8)sum;
 			*total += sum;
 			m->copy_num++;
-			if ((cur = copy_new(m, me)) < 0)
+			if ((cur = copy_new_at(m, cls_id, inst)) < 0)
 				return cur;
 			sum = 0;
 		}
@@ -1032,55 +1298,426 @@ static int me_copy(struct omci_ctx *ctx, struct mib *m, const struct me *me, u32
 	if (cur >= 0) {
 		cp(m, (u32)cur)->nvalues = (u8)sum;
 		*total += sum;
-	} else if (copy_new(m, me) < 0) {
+	} else if (copy_new_at(m, cls_id, inst) < 0) {
 		return -4;
 	}
 	m->copy_num++;
 	return 0;
 }
 
-int mib_copy_ex(struct omci_ctx *ctx, struct mib *m)
+static int me_copy(struct omci_ctx *ctx, struct mib *m, const struct me *me, u32 *total)
+{
+	u8 data[OMCID_ME_DATA_MAX];
+	me_image(ctx, m, me, data);
+	return img_copy(m, me->class_id, me->instance, me->cls, data, total);
+}
+
+/* r684 part IH1 (TASKS #825): WHETHER AN ME IS IN THE MIB UPLOAD — the snapshot's own tests (mib_copy_ex below), in ONE place, so
+ * that what decides "the OLT is shown it" for the IP host (omcid_me_uni.c THE IP HOST) is the upload's own decision.
+ * omcid_me_upload_held: the tests on the ME itself (its class's entry aside) */
+bool omcid_me_upload_held(struct mib *m, const struct me *me)
+{
+	if (me->flags & OMCI_ME_F_NO_UPLOAD)
+		return true;
+	if (omcid_persona_class_denied(me->class_id) && !omcid_persona_mib_alone(me->class_id))
+		return true;   /* W1293, W1334 part C6: the answer word holds a class out of the upload only where the model in
+				* force gives it no instance (sudo r682: 48 / 79 under the G-010G-R's text) — a class its rows
+				* state or its not_decoded names is uploaded. A class registered for the MIB alone (part M2) is
+				* one a row in force states (or not_created names: no instance), so class_denied already uploads
+				* every instance of it: the second test is implied */
+	if (omcid_persona_companion_hidden(m, me))   /* persona-mutant:inst_hidden_uploaded */
+		return true;   /* W1334 part M3b: ... and so is a companion of the module's alone, at the instance (no row in
+				* force gives it, its class decoded: omcid_persona.c THE MODULE'S OWN COMPANIONS) */
+	return omcid_overlay_is_local(me->class_id, me->instance);   /* TASKS #672: a LOCAL instance of the overlay (and the
+								      * children of a local ME 47) */
+}
+
+bool omcid_me_uploaded(struct mib *m, const struct me *me)
+{
+	struct omcid_attr_shown cs;
+	omcid_attr_shown(m, me->cls, 0, &cs);   /* W1342: the class's own entry through THE accessor */
+	return cs.uploaded && !omcid_me_upload_held(m, me);
+}
+
+/* ---- W1440 §2.8-2.9 (part S2): THE UPLOAD PLAN — the OEM's record list, walked in its order -----------------------------
+ * The plan IN FORCE: the base's model states one holding in the mode in force (its modes; none = every mode) whose evidence is
+ * in force for the instances kind — as a row of that evidence is (omcid_profile.h R6 (A): held while provisional on a model an
+ * identity applies, whoever chose it — W1440 S1 —, set aside by the owner's -model.instances). NULL = none: the snapshot is today's walk, byte for byte */
+static const struct omcid_upload_plan *plan_in_force(void)
+{
+	const struct omcid_persona *d = omcid_persona_get();
+	const struct omcid_profile *p = omcid_profile_get();
+	int l = omcid_prof_role(p, OMCID_PK_MODEL), k;
+	if (!d || !d->inst || !d->inst->nplans || l < 0)
+		return NULL;
+	k = omcid_mode_of(d);
+	for (u32 i = 0; i < d->inst->nplans; i++) {
+		const struct omcid_upload_plan *pl = &d->inst->plans[i];
+		if ((!pl->modes || (k >= 0 && k < 8 && (pl->modes >> k & 1u))) &&
+		    omcid_prof_in(p, OMCID_PF_INSTANCES, (u32)l, pl->evidence))
+			return pl;
+	}
+	return NULL;
+}
+
+/* a record of the plan names (cls, inst) — whatever its kind, and whether or not the MIB holds the instance */
+/* ONE plan record of an ME the MIB uploads, from its image: one entry of the record's mask, the attributes in their order — a
+ * VALUES record's stated bytes at its attributes (an upload-only value: the OEM uploads another value than it answers to a Get),
+ * the image's elsewhere. An attribute the class registered under the model lacks is left out of the entry (the compile checked
+ * the mask against the layout it reads: lib_dist.py upload_compile); a record past 26 bytes fails the snapshot, as stock2's
+ * "can't fit" does */
+static int plan_copy(struct mib *m, u16 cls_id, u16 inst, const struct me_class *cls, const u8 *data,
+		     const struct omcid_upload_rec *r)
+{
+	struct mib_copy_entry *e;
+	int cur = copy_new_at(m, cls_id, inst);
+	u32 sum = 0;
+	if (cur < 0)
+		return cur;
+	e = cp(m, (u32)cur);
+	for (u8 n = 1; n <= 16; n++) {
+		const struct me_attr *at = (r->mask & omci_attr_bit(n)) ? cls_attr(cls, n) : NULL;
+		const u8 *v;
+		if (!at)
+			continue;
+		v = data + at->offset;
+		for (u32 q = 0; r->kind == OMCID_UPR_VALUES && q + 2u <= r->len; q += 2u + r->body[q + 1u])
+			if (r->body[q] == n && r->body[q + 1u] == at->size)
+				v = r->body + q + 2u;
+		if (sum + at->size > OMCID_MIB_COPY_VALUES)
+			return -1;
+		memcpy(e->values + sum, v, at->size);
+		e->attr_mask |= omci_attr_bit(n);
+		sum += at->size;
+	}
+	e->nvalues = (u8)sum;
+	m->copy_num++;
+	return 0;
+}
+
+/* the snapshot's extended-message count (copy_num_ext) over its entries: an ME's consecutive entries are one record of
+ * (their values + 6) bytes, a record that would leave fewer than 1 byte of the budget opens a message — mib_copy_ex's own rule,
+ * read off the entries as mib_upload_next_ext reads them */
+static void copy_ext_count(struct mib *m)
 {
 	s32 rem = 0;
+	m->copy_num_ext = 0;
+	for (u32 i = 0; i < m->copy_num;) {
+		u16 cls = cp(m, i)->class_id, inst = cp(m, i)->instance;
+		s32 v = 6;
+		while (i < m->copy_num && cp(m, i)->class_id == cls && cp(m, i)->instance == inst)
+			v += cp(m, i++)->nvalues;
+		if (rem - v < 1) {
+			m->copy_num_ext++;
+			rem = OMCID_EXT_UPLOAD_BUDGET;
+		}
+		rem -= v;
+	}
+}
+
+/* W1440 S3J (the join): a SHOWN instance of the presentation table (omcid_present.h) is uploaded as an ME is — not `hidden` (its
+ * upload statement, decided once at the table's build: its row's, and for a class not engine-owned the module's class rule through
+ * THE accessor — omcid_present.c; W1441 BR: the OEM's LCT 83 follows its row, never stock2's flag for the module's own LCT), and
+ * none of the ME's own tests holding it (omcid_me_upload_held: an instance of the table is never a LOCAL overlay one nor a
+ * module-made companion) */
+static bool shown_uploaded(struct mib *m, const struct omcid_present_ent *e)
+{
+	if (e->kind != OMCID_PRESENT_SHOWN || e->hidden)
+		return false;
+	return !omcid_me_upload_held(m, &e->me);
+}
+
+/* W1440 S4c (omcid_present.h THE UPLOAD): the snapshot entries [first, copy_num) of engine instance me into the OLT's space — a
+ * bound entity's shown id and image, every pointer value of THE POINTER TABLE converted (nothing while no binding is in force) */
+static void snap_out(struct mib *m, const struct me *me, u32 first)
+{
+	if (!omcid_present_active())
+		return;
+	for (u32 i = first; i < m->copy_num; i++)
+		omcid_present_snap(m, me, cp(m, i)->attr_mask, cp(m, i)->values, cp(m, i)->nvalues, &cp(m, i)->instance);
+}
+
+/* W1440 S4c: the snapshot entries [first, copy_num) — one presented class's — into the OLT's order: instance ascending, an
+ * instance's entries kept in their order (stable) */
+static void copy_sort(struct mib *m, u32 first)
+{
+	for (u32 i = first + 1u; i < m->copy_num; i++)
+		for (u32 k = i; k > first && cp(m, k - 1u)->instance > cp(m, k)->instance; k--) {
+			struct mib_copy_entry t = *cp(m, k - 1u);
+			*cp(m, k - 1u) = *cp(m, k);
+			*cp(m, k) = t;
+		}
+}
+
+/* one instance of the class-ordered walk (the snapshot without a plan): rem counts the extended messages as the walk always did,
+ * per instance */
+static int walk_one(struct mib *m, u32 total, s32 *rem)
+{
+	s32 v = (s32)total + 6;
+	if (*rem - v < 1) {
+		m->copy_num_ext++;
+		*rem = OMCID_EXT_UPLOAD_BUDGET;
+	}
+	*rem -= v;
+	return 0;
+}
+
+/* THE CLASS-ORDERED WALK (stock2 mib_copy 0x40bc9c): every class ascending, every instance ascending — the MIB's MEs it uploads
+ * and (W1440 S3J) the presentation table's shown instances, each in its class's place in instance order (a class the MIB does
+ * not register: before the next class it does) — the snapshot WITHOUT a plan (under one: mib_copy_plan) */
+static int walk_classes(struct omci_ctx *ctx, struct mib *m, s32 *rem)
+{
+	u32 j = 0, nt = omcid_present_count();
+	for (u32 i = 0; i <= m->nclass; i++) {
+		struct mib_class *c = i < m->nclass ? &m->classes[i] : NULL;
+		struct omcid_attr_shown cs;
+		int node;
+		for (; j < nt && (!c || omcid_present_at(j)->me.class_id < c->class_id); j++) {
+			const struct omcid_present_ent *e = omcid_present_at(j);
+			u32 total;
+			int rc;
+			if (!shown_uploaded(m, e))
+				continue;
+			if ((rc = img_copy(m, e->me.class_id, e->me.instance, e->me.cls, e->me.data, &total)) != 0)
+				return rc;
+			(void)walk_one(m, total, rem);
+		}
+		if (!c)
+			break;
+		/* W1342: the class's own entry through THE accessor — stock2's class flags (no upload, PM) unless the profile
+		 * states the class */
+		omcid_attr_shown(m, c->cls, 0, &cs);
+		if (omcid_present_class_on(c->class_id)) {
+			/* W1440 S4c: A PRESENTED QoS CLASS — its engine instances in the engine's order, so that every getter runs as
+			 * without the model (an engine-internal instance's too, its image dropped: the driver stream stays the
+			 * template's — the plan IS the template), the bound ones packed into the OLT's space (snap_out); then its QoS
+			 * entities shown alone; then the class's records into the OLT's order, shown ids ascending (copy_sort) */
+			u32 c0 = m->copy_num;
+			for (node = c->head; node >= 0; node = nd(m, node)->next) {
+				struct me *me = &nd(m, node)->me;
+				u32 total = 0, f0 = m->copy_num;
+				int rc;
+				if (!cs.uploaded)
+					continue;
+				if (omcid_present_internal(me)) {
+					u8 d[OMCID_ME_DATA_MAX];
+					if (ctx)
+						omcid_uni_refresh_me(ctx, m, me);
+					me_image(ctx, m, me, d);
+					continue;
+				}
+				if (omcid_me_upload_held(m, me))
+					continue;
+				if (ctx)
+					omcid_uni_refresh_me(ctx, m, me);
+				if ((rc = me_copy(ctx, m, me, &total)) != 0)
+					return rc;
+				snap_out(m, me, f0);
+				(void)walk_one(m, total, rem);
+			}
+			for (; j < nt && omcid_present_at(j)->me.class_id == c->class_id; j++) {
+				const struct omcid_present_ent *e = omcid_present_at(j);
+				u32 total = 0;
+				int rc;
+				if (!shown_uploaded(m, e))
+					continue;
+				if ((rc = img_copy(m, e->me.class_id, e->me.instance, e->me.cls, e->me.data, &total)) != 0)
+					return rc;
+				(void)walk_one(m, total, rem);
+			}
+			copy_sort(m, c0);
+			continue;
+		}
+		for (node = c->head;;) {
+			struct me *me = node >= 0 ? &nd(m, node)->me : NULL;
+			const struct omcid_present_ent *e = j < nt && omcid_present_at(j)->me.class_id == c->class_id ?
+							    omcid_present_at(j) : NULL;
+			u32 total = 0;
+			int rc;
+			if (!me && !e)
+				break;
+			if (e && (!me || e->me.instance < me->instance)) {
+				j++;
+				if (!shown_uploaded(m, e))
+					continue;
+				if ((rc = img_copy(m, e->me.class_id, e->me.instance, e->me.cls, e->me.data, &total)) != 0)
+					return rc;
+				(void)walk_one(m, total, rem);
+				continue;
+			}
+			node = nd(m, node)->next;
+			if (!cs.uploaded || omcid_me_upload_held(m, me))
+				continue;   /* r684 part IH1: the ME's own tests, one place (above) */
+			/* the get handlers stock2 runs per ME inside the walk (me_data_read @0x40b9c6), in its order: the UNI group's
+			 * write their live values into me.data (its design), the equipment group's into me_copy's copy */
+			if (ctx)
+				omcid_uni_refresh_me(ctx, m, me);
+			{
+				u32 f0 = m->copy_num;
+				if ((rc = me_copy(ctx, m, me, &total)) != 0)
+					return rc;
+				snap_out(m, me, f0);   /* (W1440 S4c: a GEM port network CTP's pointers as the OLT reads them) */
+			}
+			(void)walk_one(m, total, rem);
+		}
+	}
+	return 0;
+}
+
+/* THE SNAPSHOT UNDER A PLAN (pl): its records in the OEM's order — a RAW record its bytes whatever the MIB holds; any other the
+ * ME the MIB uploads at its (class, instance — the OLT's id: a bound QoS entity's engine instance, W1440 S4c) packed as the
+ * record says; a record whose instance the MIB does not upload (absent, held, local) is skipped — then every ME the MIB uploads
+ * that no record names, classes ascending, each by today's packing: an OLT uploads after provisioning too, and what it created
+ * must be there (W1440 §2.9; INFERENCE, the recordings hold no upload after provisioning: the gr141dg three are each taken from an
+ * MIB of no OLT instance — W1426 §5.1).
+ * W1440 S4c: THE GETTERS RUN IN THE TEMPLATE'S ORDER — the MIB is walked as without a plan (classes ascending, each instance in
+ * its order; an engine-internal QoS instance's getters too, its image dropped), each ME's image read ONCE and packed into every
+ * record naming it (else into today's packing, the tail), every entry TAGGED with its place — its record's index, the tail by
+ * (class, the OLT's id) — and the snapshot then sorted by tag: the OEM's order, while the driver stream at start is the module's
+ * own (the plan IS the template: no request moves) */
+static u64 *g_ptag;
+static u32 g_ptag_cap;
+static bool ptag_set(struct mib *m, u32 first, u64 tag)
+{
+	if (m->copy_num > g_ptag_cap) {
+		u32 cap = m->copy_num + 64u;
+		u64 *t = realloc(g_ptag, cap * sizeof *t);
+		if (!t)
+			return false;
+		g_ptag = t;
+		g_ptag_cap = cap;
+	}
+	for (u32 i = first; i < m->copy_num; i++)
+		g_ptag[i] = tag;
+	return true;
+}
+#define PTAG_TAIL(cls, inst) (0x100000000ull | (u64)(cls) << 16 | (u64)(inst))
+
+int mib_copy_plan(struct omci_ctx *ctx, struct mib *m, const struct omcid_upload_plan *pl)
+{
+	u8 data[OMCID_ME_DATA_MAX];
+	int rc = 0;
 	m->copy_num = 0;
 	m->copy_num_ext = 0;
 	m->copy_expire_ms = 0;
 	m->copy_failed = false;
-	for (u32 i = 0; i < m->nclass; i++) {
-		struct mib_class *c = &m->classes[i];
-		const struct omcid_model_class *mc = omcid_model_find(c->class_id);
-		u16 cflags = mc ? mc->flags : 0;
-		for (int node = c->head; node >= 0; node = nd(m, node)->next) {
-			struct me *me = &nd(m, node)->me;
-			u32 total = 0;
-			s32 v;
-			int rc;
-			if (cflags & OMCID_MP_NO_UPLOAD)
+	for (u32 i = 0; i < pl->nrecs && !rc; i++) {   /* the RAW records */
+		const struct omcid_upload_rec *r = &pl->recs[i];
+		int cur;
+		if (r->kind != OMCID_UPR_RAW)
+			continue;
+		if ((cur = copy_new_at(m, r->cls, r->inst)) < 0) {
+			rc = cur;
+			break;
+		}
+		memcpy(cp(m, (u32)cur)->values, r->body, r->len);
+		cp(m, (u32)cur)->attr_mask = r->mask;
+		cp(m, (u32)cur)->nvalues = r->len;
+		m->copy_num++;
+		rc = ptag_set(m, m->copy_num - 1u, i) ? 0 : -4;
+	}
+	/* the presentation table's SHOWN instances (W1440 S3J: packed from their images — no getter, nothing driven) */
+	for (u32 j = 0; !rc && omcid_present_at(j); j++) {
+		const struct omcid_present_ent *e = omcid_present_at(j);
+		bool named = false;
+		if (!shown_uploaded(m, e))
+			continue;
+		for (u32 i = 0; i < pl->nrecs && !rc; i++) {
+			const struct omcid_upload_rec *r = &pl->recs[i];
+			u32 f0 = m->copy_num;
+			if (r->cls != e->me.class_id || r->inst != e->me.instance)
 				continue;
-			if (me->flags & OMCI_ME_F_NO_UPLOAD)
-				continue;
-			if (omcid_overlay_is_local(me->class_id, me->instance))
-				continue;   /* TASKS #672: a LOCAL instance of the overlay (and the children of a local ME 47) */
-			if (cflags & (OMCID_MP_PM | OMCID_MP_PM_INTERNAL))
-				continue;
-			/* the get handlers stock2 runs per ME inside the walk (me_data_read @0x40b9c6), in its order: the UNI
-			 * group's write their live values into me.data (its design), the equipment group's into me_copy's copy */
-			if (ctx)
-				omcid_uni_refresh_me(ctx, m, me);
-			rc = me_copy(ctx, m, me, &total);
-			if (rc) {
-				m->copy_failed = true;
-				return rc;
-			}
-			v = (s32)total + 6;
-			if (rem - v < 1) {
-				m->copy_num_ext++;
-				rem = OMCID_EXT_UPLOAD_BUDGET;
-			}
-			rem -= v;
+			named = true;   /* (a RAW record of it names it too: its bytes stand there, the instance is not uploaded twice) */
+			if (r->kind != OMCID_UPR_RAW && !(rc = plan_copy(m, e->me.class_id, e->me.instance, e->me.cls, e->me.data, r)))
+				rc = ptag_set(m, f0, i) ? 0 : -4;
+		}
+		if (!named && !rc) {
+			u32 f0 = m->copy_num, total = 0;
+			if (!(rc = img_copy(m, e->me.class_id, e->me.instance, e->me.cls, e->me.data, &total)))
+				rc = ptag_set(m, f0, PTAG_TAIL(e->me.class_id, e->me.instance)) ? 0 : -4;
 		}
 	}
+	/* the MIB's MEs in the template's order */
+	for (u32 k = 0; !rc && k < m->nclass; k++) {
+		struct mib_class *c = &m->classes[k];
+		struct omcid_attr_shown cs;
+		omcid_attr_shown(m, c->cls, 0, &cs);
+		for (int node = c->head; !rc && node >= 0; node = nd(m, node)->next) {
+			struct me *me = &nd(m, node)->me;
+			u16 shown = omcid_present_shown_id(me->class_id, me->instance);
+			bool named = false;
+			if (omcid_present_internal(me)) {
+				if (cs.uploaded) {   /* (its getters, as without the model; its image dropped) */
+					if (ctx)
+						omcid_uni_refresh_me(ctx, m, me);
+					me_image(ctx, m, me, data);
+				}
+				continue;
+			}
+			if (!omcid_me_uploaded(m, me))
+				continue;
+			if (ctx)
+				omcid_uni_refresh_me(ctx, m, me);
+			me_image(ctx, m, me, data);
+			for (u32 i = 0; i < pl->nrecs && !rc; i++) {
+				const struct omcid_upload_rec *r = &pl->recs[i];
+				u32 f0 = m->copy_num;
+				if (r->cls != me->class_id || r->inst != shown)
+					continue;
+				named = true;   /* (a RAW record names it too) */
+				if (r->kind != OMCID_UPR_RAW && !(rc = plan_copy(m, me->class_id, me->instance, me->cls, data, r))) {
+					snap_out(m, me, f0);   /* (a bound entity's record at its shown id, in its shown image) */
+					rc = ptag_set(m, f0, i) ? 0 : -4;
+				}
+			}
+			if (!named && !rc) {
+				u32 f0 = m->copy_num, total = 0;
+				if (!(rc = img_copy(m, me->class_id, me->instance, me->cls, data, &total))) {
+					snap_out(m, me, f0);
+					rc = ptag_set(m, f0, PTAG_TAIL(me->class_id, shown)) ? 0 : -4;
+				}
+			}
+		}
+	}
+	if (rc) {
+		m->copy_failed = true;
+		return rc;
+	}
+	for (u32 i = 1; i < m->copy_num; i++)   /* (stable: an ME's entries keep their order) */
+		for (u32 k = i; k > 0 && g_ptag[k - 1u] > g_ptag[k]; k--) {
+			struct mib_copy_entry t = *cp(m, k - 1u);
+			u64 tt = g_ptag[k - 1u];
+			*cp(m, k - 1u) = *cp(m, k);
+			*cp(m, k) = t;
+			g_ptag[k - 1u] = g_ptag[k];
+			g_ptag[k] = tt;
+		}
+	copy_ext_count(m);
 	return 0;
+}
+
+int mib_copy_ex(struct omci_ctx *ctx, struct mib *m)
+{
+	s32 rem = 0;
+	int rc;
+	const struct omcid_upload_plan *pl = plan_in_force();
+	omcid_present_upload_begin(ctx);   /* W1443 EA2: the snapshot carries the engine's ONU-ID as the default allocation's T-CONT's */
+	if (pl) {
+		rc = mib_copy_plan(ctx, m, pl);   /* W1440 part S2: the OEM's record list (none: the walk below, byte for byte) */
+		omcid_present_upload_end();
+		return rc;
+	}
+	m->copy_num = 0;
+	m->copy_num_ext = 0;
+	m->copy_expire_ms = 0;
+	m->copy_failed = false;
+	rc = walk_classes(ctx, m, &rem);
+	if (rc)
+		m->copy_failed = true;
+	else if (omcid_present_active())
+		copy_ext_count(m);   /* (W1440 S4c: a presented class's records were re-ordered after the walk counted them) */
+	omcid_present_upload_end();
+	return rc;
 }
 
 u32 mib_copy_latch(struct mib *m)

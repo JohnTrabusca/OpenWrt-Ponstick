@@ -102,14 +102,12 @@ static u32 count_cmd(u32 cmd)
 
 static void vfix(struct omci_ctx *ctx, struct mib *mib)
 {
-	static const u8 zero4[4];
 	memset(&V, 0, sizeof V);
 	V.tf_next = 7;
 	mib_init(mib);
 	cap_ctx(ctx, mib, &V.cap);
 	V.cap.fake = true;
 	ctx->dev_issue = vlan_issue;
-	omcid_olt_vendor_set(zero4);
 	omcid_omcc_version_set(0xa0);    /* the IOP mask is ctx->iop_mask: 0 in cap_ctx's ctx */
 	omci_tbl_clock_set(NULL);
 }
@@ -243,7 +241,8 @@ static void t_vlan171_create(void)
 	expect((evw(1, EV_OFF_W1) >> 31) == 1 && ((evw(1, EV_OFF_W1) >> 16) & 0x3fff) == 64,
 	       "171 create: DS ext-VLAN 1 valid, rule pointer 64");
 	memcpy(&pc3, (u8 *)V.parser + 12, 4);
-	expect(count_cmd(OMCID_IOC_GPE_PARSER_CFG_SET) == 1 && pc3 == 0, "171 create: parser tpid[3] = input TPID 0");
+	expect(count_cmd(OMCID_IOC_GPE_PARSER_CFG_SET) == 1 && pc3 == 0x8100,
+	       "171 create: parser tpid[3] = the input TPID, unset (0) -> 0x8100 (OMCID-FIX(tpid unset))");
 	expect(rowget(&V.cap, OMCID_GPE_TBL_LAN_PORT, 2, LP_EXT_VLAN_ENABLE_EGRESS) == 1 &&
 	       rowget(&V.cap, OMCID_GPE_TBL_LAN_PORT, 2, LP_EXT_VLAN_INDEX_EGRESS) == 1 &&
 	       rowget(&V.cap, OMCID_GPE_TBL_LAN_PORT, 2, LP_EXT_VLAN_ENABLE_INGRESS) == 1 &&
@@ -337,7 +336,7 @@ static void t_vlan171_hwtc(void)
 	struct omci_ctx ctx;
 	u8 b[16], c2[16], b2[16];
 	vfix(&ctx, &mib);
-	omcid_olt_vendor_set((const u8 *)"HWTC");
+	omcid_test_olt_row(&mib, "HWTC", NULL);
 	mk_bport(&ctx, &mib, 0x0201, 1, 5, 0, 2);
 	(void)ev171_create(&ctx, &mib, 0x0201, 0, 0x0201);
 	row_pass(b, 100);
@@ -361,7 +360,7 @@ static void t_vlan171_alcl(void)
 	static struct mib mib;
 	struct omci_ctx ctx;
 	vfix(&ctx, &mib);
-	omcid_olt_vendor_set((const u8 *)"ALCL");
+	omcid_test_olt_row(&mib, "ALCL", NULL);
 	mk_bport(&ctx, &mib, 0x0201, 1, 5, 0, 2);
 	(void)ev171_create(&ctx, &mib, 0x0201, 0, 0x0201);
 	expect(ev_num(0) == 3 && ev_num(1) == 4, "171 alcl: 3 US rules, 4 DS rules (one IOP rule)");
@@ -546,6 +545,55 @@ static void t_vlan171_dscp_ref(void)
 	       "dscp: delete released both and invalidated both entries");
 }
 OMCID_UTEST(t_vlan171_dscp_ref);
+
+/* OMCID-FIX(tpid unset) (W1439 part TP): an ME 171 whose input / output TPID the OLT never Sets (G.988 9.3.13 attributes 3 / 4,
+ * not set by create) — the household line's stream of 2026-12-01. The hardware gets 0x8100 for each unset TPID: both
+ * directions' tables (DS swaps input / output) and the parser's fourth slot; the OLT reads back the MIB's own 0. A TPID the OLT
+ * does Set (0x88a8) reaches the hardware unchanged, half by half. The ME 78 merge's freshly opened set (a direction its mode
+ * leaves 0) carries 0x8100 too. Every check is named "tpid unset: …" */
+static u32 tpid_pc3(void) { u32 v; memcpy(&v, (u8 *)V.parser + 12, 4); return v; }
+static bool tpid_get(struct omci_ctx *ctx, struct mib *mib, u16 tci, u16 in, u16 out)
+{
+	u8 c[2], rsp[OMCI_FRAME_MAX];
+	struct omci_msg r;
+	set_be16(c, 0x3000);
+	return xfer(ctx, mib, tci, OMCI_ACT_GET, 171, 0x0201, c, 2, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK &&
+	       get_be16(r.content + 1) == 0x3000 && get_be16(r.content + 3) == in && get_be16(r.content + 5) == out;
+}
+static void t_vlan171_tpid_unset(void)
+{
+	static struct mib mib;
+	struct omci_ctx ctx;
+	u8 b[16], s[4], rsp[OMCI_FRAME_MAX];
+	struct omci_msg r;
+	u32 idx = 0;
+	vfix(&ctx, &mib);
+	mk_bport(&ctx, &mib, 0x0201, 1, 5, 0, 2);
+	expect(ev171_create(&ctx, &mib, 0x0201, 0, 0x0201) == OMCI_MR_OK, "tpid unset: create (attributes 3 / 4 not named)");
+	row_pass(b, 12);
+	expect(ev171_set_row(&ctx, &mib, 0x0201, b) == OMCI_MR_OK && ev_num(0) == 4 && ev_num(1) == 4,
+	       "tpid unset: a VID 12 row taken in both directions");
+	expect(evw(0, EV_OFF_EVT0) == 0x81008100u && evw(1, EV_OFF_EVT0) == 0x81008100u,
+	       "tpid unset: never Set -> the US and DS tables' input / output TPID 0x8100 / 0x8100 (stock2: 0 / 0)");
+	expect(tpid_pc3() == 0x8100u, "tpid unset: never Set -> the parser's fourth TPID 0x8100 (stock2: 0)");
+	expect(tpid_get(&ctx, &mib, 0x11, 0x0000, 0x0000), "tpid unset: a Get of 3 / 4 still answers the MIB's 0 / 0");
+	set_be16(s, 0x2000);
+	set_be16(s + 2, 0x88a8);
+	expect(xfer(&ctx, &mib, 0x12, OMCI_ACT_SET, 171, 0x0201, s, 4, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK,
+	       "tpid unset: the OLT Sets the input TPID 0x88a8");
+	expect(evw(0, EV_OFF_EVT0) == 0x810088a8u && evw(1, EV_OFF_EVT0) == 0x88a88100u && tpid_pc3() == 0x88a8u,
+	       "tpid unset: input 0x88a8 unchanged (US input, DS output, the parser), the unset output still 0x8100");
+	expect(tpid_get(&ctx, &mib, 0x13, 0x88a8, 0x0000), "tpid unset: a Get answers 0x88a8 / 0");
+	set_be16(s, 0x1000);
+	expect(xfer(&ctx, &mib, 0x14, OMCI_ACT_SET, 171, 0x0201, s, 4, rsp, &r) == 0 && r.content[0] == OMCI_MR_OK &&
+	       evw(0, EV_OFF_EVT0) == 0x88a888a8u && evw(1, EV_OFF_EVT0) == 0x88a888a8u && tpid_pc3() == 0x88a8u &&
+	       tpid_get(&ctx, &mib, 0x15, 0x88a8, 0x88a8),
+	       "tpid unset: both Set 0x88a8 -> 0x88a8 / 0x88a8 in both tables, the parser and the Get");
+	expect(omci_api_ext_vlan_rules_open(&ctx, 0x004e0777u, 1, 1, &idx) == 0 && (evw(idx, EV_OFF_W1) >> 31) == 1 &&
+	       evw(idx, EV_OFF_EVT0) == 0x81008100u,
+	       "tpid unset: the ME 78 merge's freshly opened set -> 0x8100 / 0x8100");
+}
+OMCID_UTEST(t_vlan171_tpid_unset);
 
 /* OMCID-FIX(ds idx uninit): a GEM IWTP association with DS mode 1 writes the DS GEM row disabled, index 0 */
 static void t_vlan171_gem_ds1(void)
@@ -841,7 +889,7 @@ static void t_vlan84_variants(void)
 	struct omci_ctx ctx;
 	static const u16 t1[] = { 0x0064 }, t0[] = { 0x0000 };
 	vfix(&ctx, &mib);
-	omcid_olt_vendor_set((const u8 *)"ALCL");
+	omcid_test_olt_row(&mib, "ALCL", NULL);
 	mk_bport(&ctx, &mib, 0x0301, 5, 6, 3, 9);       /* ALCL arm: TP type 5 (GEM IWTP) */
 	(void)vt84(&ctx, &mib, OMCI_ACT_CREATE, 0x0301, t1, 1, 0x10, 0);
 	expect(V.tf_create[0][1] == 2 && V.tf_create[0][2] == 100 && V.tf_create[0][3] == 0,

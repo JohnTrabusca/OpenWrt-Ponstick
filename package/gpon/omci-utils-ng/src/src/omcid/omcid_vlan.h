@@ -36,6 +36,12 @@
 #define LP_EXT_VLAN_INDEX_EGRESS  3,  8, 0x7fu
 #define LP_EXT_VLAN_ENABLE_INGRESS 3, 7, 0x1u
 #define LP_EXT_VLAN_INDEX_INGRESS 3,  0, 0x7fu
+/* ... and its multicast ext-VLAN pair, words 2-4 (DATA: DWARF via stock2's byte stores @0x446494-0x4464f6; the multicast
+ * group's omci_api_lan_port_ext_vlan_mc_set writes them, its omci_api_mcast_ext_vlan_check reads them back) */
+#define LP_EXT_VLAN_MC_INDEX_EGRESS  2, 19, 0x7fu
+#define LP_EXT_VLAN_MC_INDEX_INGRESS 2,  6, 0x7fu
+#define LP_EXT_VLAN_MC_EN_INGRESS    3, 31, 0x1u
+#define LP_EXT_VLAN_MC_EN_EGRESS     4, 27, 0x1u
 /* gpe_us_gem_port_table word 0 (DATA: DWARF; stock2 0x445734 bytes data+1 bit 3, data+2) */
 #define USG_EXT_VLAN_INCREMENTAL  0, 19, 0x1u
 #define USG_EXT_VLAN_ENABLE       0, 15, 0x1u
@@ -82,6 +88,10 @@ enum {
 	EVA_TA_TPID = 35, EVA_TA_VID = 36 /* u16 */, EVA_TA = 38,
 	EVA_INNER_NOT_GEN = 39, EVA_OUTER_NOT_GEN = 40, EVA_DISCARD = 41
 };
+
+/* a ME 171 table's program as its builder issues it, recorded instead of written (omcid_me_vlan.c: the placement's walk and
+ * R5's judge, omcid_overlay.h omcid_ev_prog_*): the upstream and downstream actions in issue order */
+struct omcid_ev_prog { u32 nus, nds; u8 us[OMCID_EXT_VLAN_RULES][EVA_SIZE], ds[OMCID_EXT_VLAN_RULES][EVA_SIZE]; };
 
 /* the OMCI filter as stock's rule matcher sees it: the 16-byte RX VLAN table row split into 14 values (DATA: 0x415d28-
  * 0x415da2 / 0x416040-0x41610a) */
@@ -148,9 +158,9 @@ int omci_api_sce_common_ip_handling(struct omci_ctx *ctx, u8 en);
  * (omcid_equip.h; set by the daemon's omcid_omcc_set from -o). It picks ME 84's forward-operation table and gates its
  * operations 0x15..0x21. The IOP mask: ctx->iop_mask through omcid_iop_isset (omcid_qos.h; -i).
  * the OLT vendor id stock keeps at ctx+2 (DATA: ME 131 OLT-G me_update @0x41f6f0 copies attribute 1 there when the Set mask
- * has bit 0x8000, @0x41f71e; ME 84 / ME 171 compare it with ALCL / HWTC (omcid_kb_ids.h) through 0x408bf8) = the equipment group's cache
- * (omcid_olt_vendor_id / omcid_olt_vendor_set); this predicate reads it. */
-bool omci_olt_vendor_is(const char *four);
+ * has bit 0x8000, @0x41f71e; ME 84 / ME 171 compare it with ALCL / HWTC (omcid_kb_ids.h) through 0x408bf8) = attribute 1 of
+ * this session's OLT-G row (W1344: omcid_olt_row of ctx->mib — no cache); this predicate reads it. */
+bool omci_olt_vendor_is(struct omci_ctx *ctx, const char *four);
 
 /* the ME 171 group state (omcid_me_vlan.c) */
 #define OMCID_EV_INST_MAX  16u    /* ME 171 instances (stock2 mallocs each; the bound is unreachable: 16 ext-VLAN entries in

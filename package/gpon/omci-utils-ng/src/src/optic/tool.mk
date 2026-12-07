@@ -13,6 +13,10 @@
 #                                   FAIL — it proves the suite bites.
 #   build/mips/optic_cli_test_mut2  the laser-table mutant (-DOPTIC_MUTANT_TABLE); build/mips/optic_cli_test_mut3 the
 #                                   no-stop mutant (-DOPTIC_MUTANT_NOSTOP, W859) — each MUST be caught by its control.
+#   build/mips/optic_cli_test_mut4  RV3: config_save's laser CSV written IN PLACE again (optic_sim.c -DOPTIC_SIM_INPLACE, linked
+#                                   -Wl,--wrap=io_replace_file) — cases/optic.py control_config_save_atomic MUST catch it.
+#   Every optic test binary is linked -Wl,--wrap=rename too: optic_sim.c's reset fixture (/fix/reset_in_write) kills the
+#   program at config_save's rename (a reset inside the write); without the fixture the rename is the real one.
 #
 # The harness is the top Makefile's test-vendor-exec-diff (--our-optic / --our-optic-mut1); isolate with
 #   make -C omci-utils-ng test-vexd-only TOOL=optic
@@ -31,31 +35,31 @@ OC_SHARED   := src/goi_decode/gd_core.c src/goi_decode/gd_fields.c src/config_on
                src/common/omng_board.c src/common/omng_board_sys.c
 OC_SHARED_O := $(patsubst %.c,$(BM)/obj/oc_%.o,$(notdir $(OC_SHARED)))
 
-$(BM)/obj/oc_gd_core.o: src/goi_decode/gd_core.c $(HDRS) | $(BM)/obj
+$(BM)/obj/oc_gd_core.o: src/goi_decode/gd_core.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
-$(BM)/obj/oc_gd_fields.o: src/goi_decode/gd_fields.c $(HDRS) | $(BM)/obj
+$(BM)/obj/oc_gd_fields.o: src/goi_decode/gd_fields.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
-$(BM)/obj/oc_co_goi.o: src/config_onu/co_goi.c $(HDRS) | $(BM)/obj
+$(BM)/obj/oc_co_goi.o: src/config_onu/co_goi.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
-$(BM)/obj/oc_co_inflate.o: src/config_onu/co_inflate.c $(HDRS) | $(BM)/obj
+$(BM)/obj/oc_co_inflate.o: src/config_onu/co_inflate.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
-$(BM)/obj/oc_co_pure.o: src/config_onu/co_pure.c $(HDRS) | $(BM)/obj
+$(BM)/obj/oc_co_pure.o: src/config_onu/co_pure.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
-$(BM)/obj/oc_omng_status.o: src/common/omng_status.c $(HDRS) | $(BM)/obj
+$(BM)/obj/oc_omng_status.o: src/common/omng_status.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
 # W1178: the board fact config_apply's goi_defaults text and legacy-rewrite switch come from (src/common/omng_board.h)
-$(BM)/obj/oc_omng_board.o: src/common/omng_board.c src/common/omng_board.h src/common/omng_board_gen.h $(HDRS) | $(BM)/obj
+$(BM)/obj/oc_omng_board.o: src/common/omng_board.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
-$(BM)/obj/oc_omng_board_sys.o: src/common/omng_board_sys.c src/common/omng_board.h $(HDRS) | $(BM)/obj
+$(BM)/obj/oc_omng_board_sys.o: src/common/omng_board_sys.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
 
-$(BM)/obj/optic_cli.o: $(OMNG_SRC_optic) $(OPTIC_DIR)/optic_cal.h $(HDRS) | $(BM)/obj
+$(BM)/obj/optic_cli.o: $(OMNG_SRC_optic) | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
-$(BM)/obj/optic_cal.o: $(OPTIC_DIR)/optic_cal.c $(OPTIC_DIR)/optic_cal.h src/goi_decode/gd.h $(HDRS) | $(BM)/obj
+$(BM)/obj/optic_cal.o: $(OPTIC_DIR)/optic_cal.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
-$(BM)/obj/optic_cal_mut2.o: $(OPTIC_DIR)/optic_cal.c $(OPTIC_DIR)/optic_cal.h src/goi_decode/gd.h $(HDRS) | $(BM)/obj
+$(BM)/obj/optic_cal_mut2.o: $(OPTIC_DIR)/optic_cal.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -DOPTIC_MUTANT_TABLE -c $< -o $@
-$(BM)/obj/optic_sim.o: $(OPTIC_DIR)/optic_sim.c tests/fakedev_reply.h $(HDRS) | $(BM)/obj
+$(BM)/obj/optic_sim.o: $(OPTIC_DIR)/optic_sim.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -c $< -o $@
 
 # cases/optic.py's config_apply control cross-checks our SET payloads against omng goi_decode's wire values (the
@@ -64,30 +68,41 @@ $(BM)/obj/optic_sim.o: $(OPTIC_DIR)/optic_sim.c tests/fakedev_reply.h $(HDRS) | 
 # optic_cal.o and gd_core.o use C double + libm (exp/log/sqrt/round) + strtod — float is allowed in omng (TASKS #606,
 # 2026-10-21) — so the link appends -lm (after libng.a, before libc), as the omng link does.
 $(BM)/optic_cli_test: $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal.o $(BM)/obj/optic_sim.o $(OC_SHARED_O) $(BM)/libng.a | $(BH)/gd_host
-	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -o $@ $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal.o \
+	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -Wl,--wrap=rename -o $@ $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal.o \
 		$(BM)/obj/optic_sim.o $(OC_SHARED_O) $(BM)/libng.a -lm
 $(BM)/optic_cli_test_mut1: $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal.o $(BM)/obj/optic_sim.o $(OC_SHARED_O) \
 		$(BM)/test/cli_join_nospace.o $(BM)/libng.a
-	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -o $@ $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal.o \
+	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -Wl,--wrap=rename -o $@ $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal.o \
 		$(BM)/obj/optic_sim.o $(OC_SHARED_O) $(BM)/test/cli_join_nospace.o $(BM)/libng.a -lm
 # mut2: the laser-table mutant (optic_cal with -DOPTIC_MUTANT_TABLE, Ith scale 256->255) — cases/optic.py asserts the
 # config_apply table matrix CATCHES it (the type-3 bytes diverge from the vendor).
 $(BM)/optic_cli_test_mut2: $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal_mut2.o $(BM)/obj/optic_sim.o $(OC_SHARED_O) $(BM)/libng.a
-	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -o $@ $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal_mut2.o \
+	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -Wl,--wrap=rename -o $@ $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal_mut2.o \
 		$(BM)/obj/optic_sim.o $(OC_SHARED_O) $(BM)/libng.a -lm
 
 # mut3: the no-stop mutant (optic_cal with -DOPTIC_MUTANT_NOSTOP: a failed SET stage keeps sending, the pre-W859 rule) —
 # cases/optic.py control_config_apply_lines asserts its fail.* rows CATCH it (the ioctl stream and the exit code diverge).
-$(BM)/obj/optic_cal_mut3.o: $(OPTIC_DIR)/optic_cal.c $(OPTIC_DIR)/optic_cal.h src/goi_decode/gd.h $(HDRS) | $(BM)/obj
+$(BM)/obj/optic_cal_mut3.o: $(OPTIC_DIR)/optic_cal.c | $(BM)/obj
 	$(CC) $(STATICFL) $(OPTIC_INC) -DOPTIC_MUTANT_NOSTOP -c $< -o $@
 $(BM)/optic_cli_test_mut3: $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal_mut3.o $(BM)/obj/optic_sim.o $(OC_SHARED_O) $(BM)/libng.a
-	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -o $@ $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal_mut3.o \
+	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -Wl,--wrap=rename -o $@ $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal_mut3.o \
 		$(BM)/obj/optic_sim.o $(OC_SHARED_O) $(BM)/libng.a -lm
 
-TOOL_BINS += $(BM)/optic_cli_test $(BM)/optic_cli_test_mut1 $(BM)/optic_cli_test_mut2 $(BM)/optic_cli_test_mut3
+# mut4 (RV3): the in-place laser CSV write (optic_sim.c's -DOPTIC_SIM_INPLACE seam over io_replace_file) — cases/optic.py
+# control_config_save_atomic asserts a reset inside the write CATCHES it (the file left cut).
+$(BM)/obj/optic_sim_inplace.o: $(OPTIC_DIR)/optic_sim.c | $(BM)/obj
+	$(CC) $(STATICFL) $(OPTIC_INC) -DOPTIC_SIM_INPLACE -c $< -o $@
+$(BM)/optic_cli_test_mut4: $(BM)/obj/optic_cli.o $(BM)/obj/optic_cal.o $(BM)/obj/optic_sim_inplace.o $(OC_SHARED_O) $(BM)/libng.a
+	$(CC) $(STATICFL) $(LDSTATIC) -Wl,--wrap=ioctl -Wl,--wrap=rename -Wl,--wrap=io_replace_file -o $@ $(BM)/obj/optic_cli.o \
+		$(BM)/obj/optic_cal.o $(BM)/obj/optic_sim_inplace.o $(OC_SHARED_O) $(BM)/libng.a -lm
+
+TOOL_BINS += $(BM)/optic_cli_test $(BM)/optic_cli_test_mut1 $(BM)/optic_cli_test_mut2 $(BM)/optic_cli_test_mut3 \
+             $(BM)/optic_cli_test_mut4
 
 # vendor_exec_diff (cases/optic.py): prerequisite binaries + --our-* flags, assembled by the top Makefile's
 # test-vendor-exec-diff from every tool.mk's VEXD_BINS/VEXD_ARGS.
-VEXD_BINS += $(BM)/optic_cli_test $(BM)/optic_cli_test_mut1 $(BM)/optic_cli_test_mut2 $(BM)/optic_cli_test_mut3
+VEXD_BINS += $(BM)/optic_cli_test $(BM)/optic_cli_test_mut1 $(BM)/optic_cli_test_mut2 $(BM)/optic_cli_test_mut3 \
+             $(BM)/optic_cli_test_mut4
 VEXD_ARGS += --our-optic $(abspath $(BM)/optic_cli_test) --our-optic-mut1 $(abspath $(BM)/optic_cli_test_mut1) \
-             --our-optic-mut2 $(abspath $(BM)/optic_cli_test_mut2) --our-optic-mut3 $(abspath $(BM)/optic_cli_test_mut3)
+             --our-optic-mut2 $(abspath $(BM)/optic_cli_test_mut2) --our-optic-mut3 $(abspath $(BM)/optic_cli_test_mut3) \
+             --our-optic-mut4 $(abspath $(BM)/optic_cli_test_mut4)
