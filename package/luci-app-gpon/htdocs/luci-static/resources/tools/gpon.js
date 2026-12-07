@@ -3838,6 +3838,7 @@ return baseclass.extend({
 	stickName: stickName,
 	stickId: stickId,
 	stickTitle: stickTitle,
+	stickModel: stickModel,
 	stickEeprom: stickEeprom,
 	flashPart: flashPart,
 	ubootBuild: ubootBuild,

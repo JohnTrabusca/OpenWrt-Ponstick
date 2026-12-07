@@ -264,7 +264,7 @@ return view.extend({
 			L.resolveDefault(network.getNetwork('mgmt'), null),   /* #604: the managed mgmt interface, to show its live address */
 			L.resolveDefault(gpon.callServices(), null),               /* W1010: whether each local VLAN setting is in force */
 			gpon.loadKeyForms(),                                        /* W1025: the registry's forms every field validates by */
-			L.resolveDefault(gpon.callProfileGet(), null),              /* W1189: what the OLT sees — omcid.json persona, version 2 */
+			gpon.profileGet(null),              /* W1189: what the OLT sees — omcid.json persona, version 2 */
 			L.resolveDefault(gpon.callOmcidState(), null),              /* W1227: the PLOAM state (the route strip's Authentication) */
 			L.resolveDefault(gpon.callAgentPage(), null),               /* W1206: an imported profile on trial (the journal's open one) */
 			sfpJson.then(function(j) { return (j && j.sfp_i2c && Array.isArray(j.sfp_i2c.eeprom_addr)) ? null : gpon.stickId(); }),
