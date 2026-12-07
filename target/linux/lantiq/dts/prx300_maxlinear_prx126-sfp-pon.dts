@@ -46,21 +46,8 @@
 		#size-cells = <1>;
 		ranges;
 
-		linux,cma@26400000 {
-			reg = <0x26400000 0x1c00000>;
-			compatible = "shared-dma-pool";
-			reusable;
-			linux,cma-default;
-		};
-
 		bootcore@3e000000 {
 			reg = <0x3e000000 0x2000000>;
-		};
-
-		bm_pool: bm_pool@40000000 {
-			reg = <0x40000000 0x10000000>;
-			compatible = "shared-dma-pool";
-			reusable;
 		};
 	};
 
@@ -593,8 +580,7 @@
 			clocks = <&cgu0 PRX300_CLK_NGI>, <&cgu0 PRX300_GCLK_CQEM>;
 			clock-names = "freq", "cbm";
 			intel,syscon = <&sysconf>;
-			/* 156 MiB across 4 pools (55,296 buffers; 2 KiB Pool 0/2 for 6.18 skb_shared_info) inside 256 MiB bm_pool@40000000 */
-			memory-region = <&bm_pool>;
+			/* 156 MiB max on 1 GiB RAM (auto-scaled in cqm_dev.c for 512/256 MiB sticks) */
 			intel,bm-buff-num = <0x4000 0x800 0x8000 0x1000>;
 			intel,bm-buff-size = <0x800 0x2800 0x800 0x2800>;
 			intel,bm-buff-num-a1 = <0x2000>;
