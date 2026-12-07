@@ -147,7 +147,7 @@
 		 * lays the sidebar out and fs-chrome.js's fitShell() subtracts that cut from the viewport
 		 * to decide whether what is left is readable. With copies in JS, narrowing the rail here
 		 * leaves the measurement subtracting the old width. */
-		--fs-sidebar-w: calc(224px * var(--fs-density-box));		/* the expanded vertical sidebar's column */
+		--fs-sidebar-w: calc(256px * var(--fs-density-box));		/* the expanded vertical sidebar's column */
 		--fs-rail-w: calc(68px * var(--fs-density-box));		/* ...and the same sidebar collapsed to its icon rail */
 		--fs-content-min: 500px;	/* below this a content column stops being readable */
 		/* the bar's surface: the top-nav bar and the sidebar's phone bar are one component in two
