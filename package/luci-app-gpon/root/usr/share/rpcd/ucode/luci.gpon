@@ -497,15 +497,23 @@ function slot_names() {
 	const flash = !!stat('/rom/etc');           // squashfs+overlay => booted from a flash slot
 	let other = null, odev = null, ldev = null;
 	for (let line in split(readfile('/proc/mtd') ?? '', '\n')) {
-		const m = match(line, /^(mtd[0-9]+): ([0-9a-f]+) [0-9a-f]+ "(image[01])"/);
-		if (m) { dev = m[1]; size = hex(m[2]); other = m[3]; }
-		const l = match(line, /^mtd[0-9]+: ([0-9a-f]+) [0-9a-f]+ "linux"/);
-		if (l) linux_size = hex(l[1]);
+		const m = match(line, /^(mtd[0-9]+): [0-9a-f]+ [0-9a-f]+ "(image[01]|linux)"/);
+		if (!m)
+			continue;
+		if (m[2] == 'linux')
+			ldev = m[1];
+		else {
+			other = m[2];
+			odev = m[1];
+		}
 	}
-	// W950: the single-slot layout (`omng flash_map layout --single`) — "linux" from 0xC0000 to the end of the flash, no image0 /
-	// image1: the module runs image0, and there is no other slot
-	const single = !other && linux_size == 0xF40000;
+	const single = !other && ldev != null;
 	let current = other ? ((other == 'image0') ? 'image1' : 'image0') : (single ? 'image0' : null);
+	const devs = [ null, null ];
+	if (current)
+		devs[+substr(current, 5)] = ldev;
+	if (other)
+		devs[+substr(other, 5)] = odev;
 	if (!current) {
 		const m = match(readfile('/proc/cmdline') ?? '', /\brootfsname=rootfs([AB])\b/);
 		if (m) {
@@ -513,7 +521,7 @@ function slot_names() {
 			other = (m[1] == 'A') ? 'bankB' : 'bankA';
 		}
 	}
-	return { flash: flash, current: current, other: other, dev: dev, size: size, single: single };
+	return { flash: flash, current: current, other: other, single: single, devs: devs };
 }
 
 let crc_table = null;

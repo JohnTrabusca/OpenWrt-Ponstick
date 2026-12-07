@@ -39,7 +39,7 @@
 				"luci.gpon": [ "goi_store", "slot_switch", "logger_control", "logger_pack",
 					"omcid_restart", "reboot",
 					"assist_apply", "assist_undo", "guard_set",
-					"uboot_apply", "uboot_undo", "ui_mode_set", "tx_disable_set", "mib_refresh", "clock_sync", "olt_fw_forget", "olt_fw_image_delete",
+					"uboot_apply", "uboot_undo", "ui_mode_set", "tx_disable_set", "mib_refresh", "clock_sync", "olt_fw_forget", "olt_fw_image_delete", "profile_doc_put",
 					"unit_env_reset", "unit_env_reset_cancel", "unit_env_calgate_download", "unit_env_calgate_verify",
 					"unit_env_envtest", "flash_test_start", "flash_copy_start", "flash_layout_start",
 					"profile_import_try", "profile_remove", "profile_try", "identity_notice_dismiss",

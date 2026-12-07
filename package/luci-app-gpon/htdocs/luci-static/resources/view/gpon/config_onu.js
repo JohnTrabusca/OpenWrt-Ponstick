@@ -272,7 +272,8 @@ return view.extend({
 			L.resolveDefault(gpon.callStatus(), {}),
 			L.resolveDefault(gpon.callMibTemplates(), {}),
 			L.resolveDefault(network.getNetwork('lct_vlan'), null),
-			L.resolveDefault(network.getNetwork('lan'), null)
+			L.resolveDefault(network.getNetwork('lan'), null),
+			L.resolveDefault(gpon.callIpHost(), null)
 		]);
 	},
 
@@ -846,7 +847,7 @@ return view.extend({
 		 * its home); "hidden from the OLT" while the MIB shows the OLT no IP host, "not known now" without omcid's answer. Its name
 		 * is the tables' row (key_forms), its help the option's (K): without the tables the row is not drawn (no text of its own) */
 		const ipRow = rowOfUci('network.host_dev.macaddr');
-		const ipNow = data[11] || {};
+		const ipNow = data[16] || {};
 		o = s.taboption('ident', form.DummyValue, '_ident_iphost', ipRow ? ipRow.name : null);
 		if (!ipRow)
 			o.render = function() { return E('div', { 'hidden': '', 'data-name': '_ident_iphost' }); };

@@ -29,7 +29,10 @@
  */
 
 const IDS = [ 'pon.state', 'pon.prev_state', 'pon.los', 'optic.rx_nw', 'optic.tx_nw', 'optic.tx_on', 'optic.laser_c100', 'soc.die_c100',
-	'soc.die1_c100', 'uni.link', 'uni.duplex', 'uni.rx_kbps', 'uni.tx_kbps' ];
+	'soc.die1_c100', 'uni.link', 'uni.duplex', 'uni.rx_kbps', 'uni.tx_kbps',
+	/* the shared fibre's bars (ppw.fibreBar's ids) */
+	'pon.tree_us_mean_pm', 'pon.tree_us_max_pm', 'pon.tree_us_class', 'pon.us_grant_kbps', 'pon.tree_ds_pm', 'pon.tree_ds_max_pm',
+	'pon.own_ds_kbps', 'pon.mc_ds_kbps', 'pon.sweep_state' ];
 const callClockSync = rpc.declare({ object: 'luci.gpon', method: 'clock_sync', params: [ 'epoch' ] });
 const RX_LO = -36, RX_HI = -5;          /* the light bar's domain, dBm (−36: the stick's own loss-of-signal level fits, #545) */
 const DETAILS_MS = 60000;
@@ -60,6 +63,7 @@ function injectStyle() {
 		'.ppo-dot { flex:none; width:9px; height:9px; border-radius:50%; background:var(--ppo-c, transparent); box-shadow:0 0 0 3px var(--ppo-halo, transparent) }',
 		'.ppo-dot.none { display:none }',
 		'.ppo-v[data-row="traffic"] .ppo-n > span:last-child, .ppo-v[data-row="temp"] .ppo-n > span:last-child { white-space:normal; overflow:visible }',
+		'.ppo-v[data-row="fibre"] { grid-column:1 / -1 } .ppo-v[data-row="fibre"] .ppw-fib { margin-top:.4em }',
 		'.ppo-ds { color:var(--ppo-ds, inherit) } .ppo-us { color:var(--ppo-us, inherit) }',
 		'.ppo-bar { position:relative; height:38px; margin:.2em 0 0 }',
 		'.ppo-trk { position:absolute; left:0; right:0; top:10px; height:7px; border-radius:4px; overflow:hidden; background:var(--ppo-track) }',

@@ -606,6 +606,7 @@ return view.extend({
 		this.gponKv = E('div');
 		this.tcBox = E('div', {}, [ E('p', { 'class': 'ppg-empty', 'data-wait': '1' }, [ _('Reading the OLT configuration…') ]) ]);
 		this.alBox = E('div');
+		this.lineKv = E('div');
 		return ppg.section({ id: 'gpon', icon: 'globe', title: this.ponLabel(), rt: [ 'pon.state', 'pon.us_grant_kbps', 'gtc.fec_corr_ps', 'gtc.bip_ps', 'gtc.hec_uncorr_ps' ],
 			lead: _('How the module registers with the OLT: from O1 (looking for the signal) to O5 (in service), and how clean the line is.'),
 			body: [

@@ -1194,8 +1194,8 @@ static void prx_apply_config(const char *why)
 		memset(img, 0, sizeof img);
 		(void)dev_get(0, img, sizeof img, 0);
 	}
+	sfp_cc_fix(img, 0, NULL);
 	memcpy(base, img, sizeof base);
-	sfp_cc_fix(base, 0, NULL);
 
 	memset(want, 0, sizeof want);
 	set = sfp_a0v_config(want, &refused, false);

@@ -39,7 +39,7 @@
 #define NGD_LIVE_FAST_CAP 300u         /* 5 min at 1 s */
 #define NGD_LIVE_SLOW_CAP 1440u        /* 24 h at 60 s */
 #define NGD_LIVE_MAX 186u              /* metric rows at most (182: r696 181 + PRX300 soc.die1_c100; sandbox adds a test row) */
-#define NGD_LIVE_SLOW_COLS 62u         /* rows kept in the SLOW (24 h) ring at most: the registry's NGD_LIVE_F_SLOW rows (54 since
+#define NGD_LIVE_SLOW_COLS 68u         /* rows kept in the SLOW (24 h) ring at most: r696 66 + PRX300 soc.die1_c100 (54 since
                                           phase 5: + the 16 per-GEM rates, orchestrator 2026-09-30; 56 since W638: + uni.speed_mbps,
                                           pon.us_grant_kbps; 59 since W659: + fsqm.peak_used, alarm.any, alarm.sets; 61 since #535:
                                           + cpu.util0_pm, cpu.util1_pm; 62: + soc.die1_c100). ⚠ ngd_live_init
