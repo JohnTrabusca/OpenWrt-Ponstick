@@ -1481,6 +1481,8 @@ return view.extend({
 			(boardData.hostname === 'Alcatel-Lucent' || boardData.hostname === 'NOKIA')
 		);
 		const a0ByChip = isPhysical;
+		const a0Addr = Array.isArray(sfpDoc.eeprom_addr) ? sfpDoc.eeprom_addr[0] : null;
+		const a0Listen = !isPrx300 && (typeof a0Addr === 'number') && a0Addr !== 0xFF && (a0Addr & 0x80) !== 0;
 		const a0Now = sfpDoc.identity || null;
 		const a0Orig = sfpDoc.identity_original || null;
 		const a0Apply = (eff('sfp_eeprom.default.a0_vendor_name') === 'live')
