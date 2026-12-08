@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Skip the 2-second OpenWrt failsafe wait on PRX126 SFP sticks:
+# these sticks have no physical reset button, and serial-console users already
+# have U-Boot (plus dual-bank A/B auto-rollback). Explicitly passing failsafe=
+# on the kernel command line from U-Boot still enters failsafe mode.
+failsafe_wait() {
+	FAILSAFE=
+	grep -q 'failsafe=' /proc/cmdline && FAILSAFE=true && export FAILSAFE
+}
