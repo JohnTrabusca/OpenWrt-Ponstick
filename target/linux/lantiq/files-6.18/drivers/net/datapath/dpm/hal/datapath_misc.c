@@ -60,7 +60,7 @@ static struct pon_spl_cfg pon_cfg[] = {
 	  .tx_spl_tag = TX_SPTAG_REPLACE,
 	  .rx_time_stamp = RX_TIME_NO_INSERT,
 	  .rx_spl_tag = RX_SPTAG_NO_INSERT,
-	  .rx_fcs = 0,
+	  .rx_fcs = RX_FCS_REMOVE,
 	  .pmac = PMAC_1,
 	  .qid = 28 },
 };
@@ -1769,8 +1769,16 @@ static int pon_config(int inst, int ep, struct dp_port_data *data,
 	 */
 	mac_ops->mac_op_cfg(mac_ops, cfg->rx_spl_tag);
 
-	if (flags & DP_F_DEREGISTER)
-		mac_ops->mac_op_cfg(mac_ops, cfg->rx_fcs);
+	/* PON downstream frames carry a 4-byte OLT-side FCS before the
+	 * 10-byte timestamp.  set_rx_crccheck(disable=1) resets MAC2
+	 * RXFCS to MODE0 (NOFCS), leaving the 4-byte PON FCS attached
+	 * across GSWIP and causing +4B oversize on bridged downstream
+	 * frames when XGMAC4 runs in CPC=0 (Insert CRC + Pad).
+	 * Configure RX_FCS_REMOVE (MODE3) at the MAC2 ingress adaptation
+	 * layer so the 4-byte PON FCS is stripped before GSWIP while
+	 * keeping XGMAC2 DCRCC=1 and XGMAC4 CPC=0 (<64B padding intact).
+	 */
+	mac_ops->mac_op_cfg(mac_ops, cfg->rx_fcs);
 
 	/* Reset the MAC, without this reset the downstream from the PON IP
 	 * will not work when the MAC is not reset in U-Boot before.
