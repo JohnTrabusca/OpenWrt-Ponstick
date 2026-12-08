@@ -48,6 +48,13 @@ census = LISTEN (0xd0 / 0xd1) — and touches no I2C bus of its own:
                  processing before it gives up (the router reads the module)
   mon_unreadable the stats view exists but cannot be read, no early step -> the monitor sets up (d0 / d1: no census), enables
                  (W1298 §9 F14: "cannot read" is "never loaded" — the fail-safe direction)
+  snap_store     W1455 part EE2: the monitor after a free/free set-up -> env sfp_snapshot = both banks, the driver's A0h 0..255 and
+                 A2h 0..95, A2h 96..127 the not-ready block, CRC right; ONE env write, no other variable touched
+  snap_same      the monitor started twice -> the second writes nothing (count 0, the env byte-identical)
+  snap_a0_off    A0h OFF (a valid chip at 0x50) -> the snapshot serves A2h alone, A0h all 0
+  snap_listen    both banks LISTEN (census unknown) -> no snapshot, no write (only an address served is ever served early)
+  snap_once      EE2b: the start, then a reload that sets an A0h vendor field -> ONE snapshot write, holding the field
+  snap_unloaded  the set-up loads nothing (env unreadable) -> no snapshot, the env untouched
 Exit 0 all hold · 1 a property failed · 2 BROKEN PROBE (a run produced no rc).
   proc_enable_test.py --bin build/mips/sfp_i2c.sbx --work <.../build/scratch/sfp_i2c_sandbox>
                       --sandbox <sandbox_w472> [--keep] [--only SCENARIO,…]   (--only: run and judge those alone)
@@ -130,39 +137,37 @@ STATE_FILES = ("cfg/w472/state/vpe1_stats", "cfg/w472/state/chip_a0")
 
 MUTANTS = [
     # name, old, new, the scenarios that must FAIL
-    ("no_a0_off", "present = a0_chip();", "present = 0 ? a0_chip() : 0;", ("chip_enable", "chip_was_on")),   # = stock2
-    ("no_board_fallback", "const char *why = src == A0S_AUTO && present == -1 ? a0_board_chip() : NULL;",
-     "const char *why = NULL;", ("board_chip",)),
-    ("no_reprobe", "if ((!known || was == 0x50) && check_hw_eeprom() != 0) {",
-     "if (0 && (!known || was == 0x50) && check_hw_eeprom() != 0) {", ("self_echo",)),
-    ("no_P_exempt", "if (m == 0 && a0_off()) continue;", "if (m == 0 && 0 && a0_off()) continue;", ("chip_enable",)),
-    # W847: the record stick_id reads
-    ("rec_inverted", 'if (chip) return "chip";', 'if (!chip) return "chip";', ("chip_enable", "nochip_same")),
-    ("rec_no_nobus", 'if (g_probe_nobus) return "nobus";', 'if (0) return "nobus";', ("load_enable",)),
-    ("rec_absent", "hw_record(present != -1);", "if (0) hw_record(present != -1);", ("chip_enable", "nochip_same", "load_enable")),
-    ("rec_a0_stale", "\tg_a0_left = SFP_A0_OFF;\n", "\n", ("chip_enable",)),
-    # W1169 (TASKS #749)
-    ("sig_six_bytes", "static bool sff_a0(const u8 *b) { return b[0] == 0x03 && b[1] == 0x04; }",
-     "static bool sff_a0(const u8 *b) { static const u8 sig[6] = { 0x03, 0x04, 0x01, 0, 0, 0 }; return !memcmp(b, sig, 6); }",
-     ("lc_chip",)),   # (stock2's six-byte signature @0x406950: sfp_defaults.h no longer carries it, W1200)
-    ("no_scan", "if (!g_probe_nobus) probe_scan_rest();", "if (0) probe_scan_rest();", ("c24lc16", "other52")),
-    ("other_is_none", '(g_probe_acks & 0xFDu) ? "other" : "none"', '0 ? "other" : "none"', ("other52",)),
-    ("a2_decides", '(g_probe_acks & 0xFDu) ? "other" : "none"', '(g_probe_acks & 0xFFu) ? "other" : "none"', ("self_echo_a2",)),
-    ("no_reuse", "bool reused = hw_record_reuse(&present);", "bool reused = 0 && hw_record_reuse(&present);", ("reuse_chip",)),
-    ("reuse_nobus_too", 'if (!chip && !none && !other) return false;',
-     'if (!chip && !none && !other && strncmp(r, "nobus ", 6)) return false;', ("reuse_nobus",)),
-    ("scan_writes", "struct i2c_smbus_ioctl_data q = { 1, 0, 1u /* I2C_SMBUS_BYTE */, &byte };",
-     "struct i2c_smbus_ioctl_data q = { 0, 0, 1u /* I2C_SMBUS_BYTE */, &byte };", ("nochip_same",)),
-    # W1200 (the r680 review's Minor 1): 0x50's errno in the check's line; none for a reused check
-    ("err50_unset", "\tg_probe_err[0] = g_probe_ack50 ? 0 : errs[4];", "\t;", ("nochip_same",)),
-    ("reuse_errnos_printed", "\telse if (reused)   /* (W1200", "\telse if (0)   /* (W1200", ("reuse_none",)),
-    # W1244 (SFP-A0-SRC)
-    ("no_gap", "if (i && rets[i - 1] != 6) sio_sleep_ms(SFP_PROBE_GAP_MS);", ";", ("gap_nochip", "busy_chip")),
-    ("gap_first_too", "if (i && rets[i - 1] != 6) sio_sleep_ms(SFP_PROBE_GAP_MS);",
-     "if (!i || rets[i - 1] != 6) sio_sleep_ms(SFP_PROBE_GAP_MS);", ("gap_nochip", "gap_chip")),
-    ("src_ignored", "int src = a0_source();", "int src = 0 ? a0_source() : A0S_AUTO;", ("src_chip", "src_emulated")),
-    ("src_reuse_ignored", "\t\tif (reused) {\n\t\t\tint want = a0_want(src, present);",
-     "\t\tif (reused) {\n\t\t\tint want = a0_want(A0S_AUTO, present);", ("src_reuse",)),
+    ("census_ignored", "return c->v[n] == SFP_CENSUS_FREE ? a : c->v[n] == SFP_CENSUS_OCCUPIED ? SFP_OFF : (u8)(SFP_LISTEN | a);",
+     "return a;", ("occupied", "unknown", "not_run")),
+    ("unknown_serves", "return c->v[n] == SFP_CENSUS_FREE ? a : c->v[n] == SFP_CENSUS_OCCUPIED ? SFP_OFF : (u8)(SFP_LISTEN | a);",
+     "return c->v[n] == SFP_CENSUS_OCCUPIED ? SFP_OFF : a;", ("unknown", "not_run", "load_enable")),
+    ("off_loaded", 'if (m == 0 && addr[0] == SFP_OFF) { OUT("skip A0 init value\\n"); continue; }', "if (0) continue;",
+     ("occupied",)),
+    ("a2_skipped_when_off", 'if (m == 0 && addr[0] == SFP_OFF) { OUT("skip A0 init value\\n"); continue; }',
+     'if (addr[m] == SFP_OFF) { OUT("skip A0 init value\\n"); continue; }', ("a2_occupied",)),
+    ("P_after_failed_load", "if (proc_enable && dflt == 1 && !did_defaults) {", "if (0) {", ("badenv",)),
+    ("src_ignored", "int src = a0_source(&c, chip);", "int src = 0 ? a0_source(&c, chip) : A0S_AUTO;", ("src_emul",)),
+    ("chip_off_while_unknown", "return c->v[0] == SFP_CENSUS_OCCUPIED ? SFP_OFF : (u8)(SFP_LISTEN | a);   /* W1307 F-A1 */",
+     "return SFP_OFF;", ("src_chip",)),
+    ("chip_never_refused", "if (s == A0S_CHIP && c->v[0] == SFP_CENSUS_FREE) {", "if (0) {", ("src_chip_free",)),
+    ("emul_never_refused", "\t\tif (chip == CHIP_VALID || chip == CHIP_UNREAD) {", "\t\tif (0) {",
+     ("src_emul_chip", "src_emul_unread")),
+    ("emul_refused_blank", "\t\tif (chip == CHIP_VALID || chip == CHIP_UNREAD) {", "\t\tif (1) {",
+     ("src_emul_invalid", "src_emul_blank")),
+    ("unread_is_blank", "\t\tif (chip == CHIP_VALID || chip == CHIP_UNREAD) {", "\t\tif (chip == CHIP_VALID) {",
+     ("src_emul_unread",)),
+    ("chip_valid_no_cc", "\treturn sum == a0[63] ? CHIP_VALID : CHIP_INVALID;", "\treturn CHIP_VALID;",
+     ("src_emul_invalid", "auto_invalid")),
+    # RV3: a blank chip at 0x50 — the fix removed, the blank test weakened, the warning dropped
+    ("blank_off", "\tif (n == 0 && chip == CHIP_BLANK) return a;", "", ("auto_blank", "live_auto_blank")),
+    ("blank_not_detected", "\tif (all == 0xFF) return CHIP_BLANK;", "", ("auto_blank", "src_emul_blank")),
+    ("blank_first_byte", "\tfor (int i = 0; i < 256; i++) all &= a0[i];", "\tall = a0[0];", ("auto_nearblank",)),
+    ("blank_emul_warned", "\t\tif (chip == CHIP_INVALID)   /*", "\t\tif (chip != CHIP_VALID)   /*", ("src_emul_blank",)),
+    ("unrecognised_not_warned", "\tslog(unknown_id ? LOG_WARNING :", "\tslog(0 ? LOG_WARNING :", ("auto_invalid",)),
+    ("unrecognised_never", "\tbool unknown_id = addr[0] == SFP_OFF && (chip == CHIP_BLANK || chip == CHIP_INVALID);",
+     "\tbool unknown_id = false;", ("auto_invalid", "src_chip_blank", "src_chip_invalid")),
+    ("unrecognised_always", "\tbool unknown_id = addr[0] == SFP_OFF && (chip == CHIP_BLANK || chip == CHIP_INVALID);",
+     "\tbool unknown_id = addr[0] == SFP_OFF;", ("occupied", "auto_unread", "src_chip_valid")),
     ("src_no_validator", "if (gk_check(A0S_KEY, v, NULL, NULL, why, sizeof why) != GK_OK) {", "if (0) {", ("src_bad",)),
     ("live_ignored", "int sfp_a0_source_live(void)\n{\n", "int sfp_a0_source_live(void)\n{\n\treturn -1;\n",
      ("live_chip", "live_emul")),
@@ -180,24 +185,6 @@ MUTANTS = [
     ("unreadable_says_loaded", "\treturn l == 0 || l == -2;", "\treturn l == 0;", ("mon_unreadable",)),
     ("monitor_always_sets_up", "\treturn l == 0 || l == -2;", "\t(void)l;\n\treturn true;", ("mon_loaded",)),
 ]
-
-HW_REC = "tmp/run/omci-ng/sfp_i2c.hw_eeprom"             # /var/run/omci-ng inside the sandbox (var -> /tmp)
-# W1244: a known Source Photonics board in the sandbox — the live MA5671A's U-Boot partition (its sha256 is sticks.json's sps row;
-# git-ignored, read in place) as /dev/mtd0, U-Boot's flash map on /proc/cmdline; HUAWEI adds two Huawei factory marks to the env
-UBOOT_DUMP = os.environ.get("SFP_UBOOT_DUMP") or os.path.join(sd.STOCK.rsplit("/unpacked/", 1)[0], "device_backup/mtd0_uboot.bin")
-SPS_BOARD = ("cp %s $R/dev/mtd0; echo 'console=ttyLTQ0 mtdparts=sflash:256k(uboot)ro,512k(uboot_env),7424k(image0),8192k(linux)' "
-             "> $R/proc/cmdline" % shlex.quote(UBOOT_DUMP))
-HUAWEI = ("envset gSerial HWTC1A2B3C4D; envset swlog_0 '2018-07-09 09:08:16 Software successfully upgraded. Source version: "
-          "V8R017C00S201. Target version: V8R017C00S207'")
-G010SP = ('envset sfp_a2_info "$(img a2 sn=FAKE00000001 mode=2 pw=pw34567890)"; '
-          'envset gSerial ZTEG12345678; envset omci_version 3FE56853BOPD09')
-SRC = "uciset sfp_eeprom.default.a0_source=%s"
-BOARD_FILES = ("dev/mtd0", "proc/cmdline")
-# W1244: a G-010S-A (the CIG row: every model has a chip) — its U-Boot is a tester's private dump, named by SID_CIG_UBOOT only
-CIG_DUMP = os.environ.get("SID_CIG_UBOOT") or ""
-CIG_BOARD = ("cp %s $R/dev/mtd0; echo 'console=ttyLTQ0 mtdparts=sflash:256k(uboot)ro,512k(uboot_env),6144k(image0),6144k(image1),"
-             "1024k(configfs),2112k(logfs),64k(ri),64k(sfp),64k(ribackup)' > $R/proc/cmdline" % shlex.quote(CIG_DUMP))
-# W1244: the daemon's reload — sfp_eeprom with the switch written while it runs (a commit), then SIGHUP, then the stop
 SFPE = open(sd.STOCK2_SFP_EEPROM, "rb").read().rstrip(b"\n") + b"\n"
 
 
@@ -304,7 +291,60 @@ def scenarios():
             ("mon_unreadable", [("test", ["-a"], sd.CANNED + "; " + P + "; mkdir -p $R/cfg/w472/state/vpe1_stats",
                                  live_events(None))]),       # a directory: open() works, read() fails (EISDIR)
             ("mon_loaded", [("oprep", I, P + "; " + stats("free", "free", loaded="1 1")),
-                            ("test", ["-a"], sd.CANNED, live_events(None))])]
+                            ("test", ["-a"], sd.CANNED, live_events(None))]),
+            # W1455 part EE2: env sfp_snapshot, the monitor's (sfp_i2c.c sfp_snapshot_sync) — written once, then never again
+            ("snap_store", [("oprep", I, P + "; " + stats("free", "free", loaded="1 1")),
+                            ("test", ["-a"], sd.CANNED, live_events(None))]),
+            ("snap_same", [("oprep", I, P + "; " + stats("free", "free", loaded="1 1")),
+                           ("test", ["-a"], sd.CANNED, live_events(None)),
+                           ("test", ["-a"], sd.CANNED, live_events(None))]),
+            ("snap_a0_off", [("oprep", I, P + "; " + stats("occupied", "free", loaded="1 1") + "; " + chip()),
+                             ("test", ["-a"], sd.CANNED, live_events(None))]),
+            ("snap_listen", [("oprep", I, P + "; " + stats("unknown", "unknown", loaded="1 1")),
+                             ("test", ["-a"], sd.CANNED, live_events(None))]),
+            # EE2b: the served image changes twice in one run (the start, then a reload with an A0h vendor field) -> ONE write, of
+            # the last value (the settle rule; at the stop when it has not settled sooner)
+            ("snap_once", [("oprep", I, P + "; " + stats("free", "free", loaded="1 1")),
+                           ("test", ["-a"], sd.CANNED, [(3, ("file", "etc/config/sfp_eeprom",
+                                                             SFPE + b"\toption 'a0_vendor_name' 'EE2ONCE'\n")),
+                                                         (4, ("sig", signal.SIGHUP)), (10, ("sig", signal.SIGTERM))])]),
+            ("snap_unloaded", [("test", ["-a"], sd.CANNED + "; " + P + "; " + sd.BADCRC + "; " + stats("free", "free"),
+                                live_events(None))])]
+
+
+def snapshot(r):
+    """env sfp_snapshot of a run, decoded and checked against the driver's format (the OpenWrt tree's sfp_early.h): None when
+    absent; else (banks, a0 bytes, a2 bytes, problems[])"""
+    import base64, zlib
+    kv = (r or {}).get("env_after", (None,))[0] or {}
+    v = kv.get("sfp_snapshot")
+    if v is None:
+        return None
+    bad = []
+    try:
+        b = base64.b64decode(v, validate=True)
+    except Exception:
+        return 0, b"", b"", ["not base64"]
+    if len(v) != 528 or len(b) != 396:
+        return 0, b"", b"", ["length %d / %d" % (len(v), len(b))]
+    if b[:5] != b"SFPS\x01" or b[6:8] != b"\x01\x80":
+        bad.append("header %s" % b[:8].hex())
+    if zlib.crc32(b[:392]) & 0xffffffff != int.from_bytes(b[392:], "big"):
+        bad.append("crc")
+    a0, a2 = b[8:264], b[264:392]
+    if b[5] & 2 and a2[96:] != bytes(14) + b"\x01" + bytes(17):
+        bad.append("A2h 96..127 not the not-ready block: %s" % a2[96:].hex())
+    return b[5], a0, a2, bad
+
+
+def snap_matches(r, banks):
+    """the snapshot holds the banks named and, for each, exactly the driver's bytes (A0h 0..255, A2h 0..95), the others all 0"""
+    s = snapshot(r)
+    if not s or s[0] != banks or s[3]:
+        return False
+    a0, a2 = s[1], s[2]
+    d0, d1 = bytes(r["inst0"][1:257]), bytes(r["inst1"][1:97])
+    return (a0 == d0 if banks & 1 else a0 == bytes(256)) and (a2[:96] == d1 if banks & 2 else a2 == bytes(128))
 
 
 def run_all(a, binary, keep, verbose, only=None):
@@ -313,57 +353,13 @@ def run_all(a, binary, keep, verbose, only=None):
     # (name, steps). Run ONE AT A TIME in one sandbox (#512, measured: ~3 s serial; four short CLI runs gain ~1.5 s from
     # the pool and lose more waiting for a slot when the pool is busy); <work>/pe is this tool's alone, so under make -j
     # it runs beside sbx_diff and thr_restore_test. Raise n to parallelise: each scenario then gets its own sandbox.
-    SCEN = [("alone_empty", [("test", ["-P", "enable"], "")]),
-            ("load_enable", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG)]),
-            ("badenv", [("test", ["-d", "yes", "-P", "enable"], sd.IMG + "; " + sd.BADCRC)]),
-            ("separate", [("prep", ["-d", "yes"], sd.IMG), ("test", ["-P", "enable"], "")]),
-            ("chip_enable", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "3")]),
-            ("chip_was_on", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "2"),
-                             ("test", ["-d", "yes"], I2C % "3")]),
-            ("self_echo", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "s"),
-                           ("test", ["-d", "yes"], I2C % "s")]),
-            ("nochip_same", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "2")]),
-            ("board_chip", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], G010SP + "; " + I2C % "2")]),
-            # W1169 (TASKS #749)
-            ("lc_chip", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "l")]),
-            ("c24lc16", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "6")]),
-            ("other52", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "x")]),
-            ("self_echo_a2", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "s" + "; " + A2_AT_51),
-                              ("test", ["-d", "yes"], I2C % "s")]),
-            ("reuse_chip", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "6" + "; " + BOOTID),
-                            ("test", ["-d", "yes"], "")]),
-            ("reuse_none", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "2" + "; " + BOOTID),
-                            ("test", ["-d", "yes"], "")]),
-            ("reuse_nobus", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + BOOTID),
-                             ("test", ["-d", "yes"], I2C % "3")]),
-            # W1244 (SFP-A0-SRC)
-            ("busy_chip", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "f")]),
-            ("src_chip", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "2" + "; " + SRC % "chip")]),
-            ("src_emulated", [("test", ["-d", "yes", "-e", "1", "-P", "enable"],
-                               sd.IMG + "; " + I2C % "3" + "; " + SRC % "emulated")]),
-            ("src_bad", [("test", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "2" + "; " + SRC % "yes")]),
-            ("src_reuse", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "3" + "; " + BOOTID),
-                           ("test", ["-d", "yes"], SRC % "emulated")])]
-    if os.path.isfile(UBOOT_DUMP):
-        SCEN += [("src_refused", [("test", ["-d", "yes", "-e", "1", "-P", "enable"],
-                                   "; ".join((sd.IMG, I2C % "2", SRC % "chip", SPS_BOARD, HUAWEI)))]),
-                 ("src_refused_ctl", [("test", ["-d", "yes", "-e", "1", "-P", "enable"],
-                                       "; ".join((sd.IMG, I2C % "2", SRC % "chip", SPS_BOARD)))])]
-    elif verbose:
-        print("  SKIP src_refused / src_refused_ctl: no MA5671A U-Boot dump at %s (SFP_UBOOT_DUMP names one)" % UBOOT_DUMP)
-    if CIG_DUMP and os.path.isfile(CIG_DUMP):
-        SCEN += [("src_emul_refused", [("test", ["-d", "yes", "-e", "1", "-P", "enable"],
-                                        "; ".join((sd.IMG, I2C % "3", SRC % "emulated", CIG_BOARD)))])]
-    elif verbose:
-        print("  SKIP src_emul_refused: no G-010S-A U-Boot dump (SID_CIG_UBOOT names one; a tester's, never in the tree) — "
-              "sid_test's chipboard.* checks cover the board rule on the host")
-    # W1244: the switch applied at once by the daemon's reload (steps: kind, args, setup, events)
-    SCEN += [("live_chip", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "2" + "; " + BOOTID),
-                            ("test", ["-a"], sd.CANNED, live_events("chip"))]),
-             ("live_emul", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "3" + "; " + BOOTID),
-                            ("test", ["-a"], sd.CANNED, live_events("emulated"))]),
-             ("live_auto_same", [("oprep", ["-d", "yes", "-e", "1", "-P", "enable"], sd.IMG + "; " + I2C % "3" + "; " + BOOTID),
-                                 ("test", ["-a"], sd.CANNED, live_events(None))])]
+    SCEN = scenarios()
+    if only is not None:                                  # TASKS #834 part BL7: a mutant's run — the scenarios its verdict names
+        unknown = sorted(set(only) - {s_[0] for s_ in SCEN})
+        if unknown:
+            print("  BROKEN --only names no scenario: %s" % ", ".join(unknown))
+            return 2, failed, 1
+        SCEN = [s_ for s_ in SCEN if s_[0] in only]
     n = 1
     import queue
     free = queue.Queue()
@@ -424,124 +420,127 @@ def run_all(a, binary, keep, verbose, only=None):
     report("alone", r and enabled(r), "processing_enable(1), rc 0 — no judging from bytes or a marker file", r)
     r = res.get("load_enable")
     n = nr12(r) if r else []
-    report("chip_enable", r and addr_sets(r) == ["ff"] and not a0_loads(r) and a1_loads(r) and len(n) == 1 and
-           "val=01" in n[0] and r["rc"] == 0 and inst0_addr(r) == 0xFF and "skip A0 init value" in r["stdout"] and
-           "a physical EEPROM answers at i2c-0 0x50" in r["syslog"] and rec_is(r, "chip", 255, "01") and reads_only(r),
-           "a physical EEPROM: A0h switched off (0xff) and never loaded, A2h loaded, processing enabled, rc 0; record: chip a0=255", r)
-
-    r = res["chip_was_on"]
-    report("chip_was_on", r and addr_sets(r) == ["ff"] and len(xfers(r)) == 2 + 7 * 3 and not a0_loads(r) and r["rc"] == 0 and
-           inst0_addr(r) == 0xFF and rec_is(r, "chip", 255, "01"),
-           "A0h at 0x50 when the chip is found: off, confirmed by a second probe, not reloaded; record: chip a0=255", r)
-
-    r = res["self_echo"]
-    report("self_echo", r and addr_sets(r) == ["ff", "50"] and a0_loads(r) and r["rc"] == 0 and inst0_addr(r) == 0x50 and
-           "own emulated A0h" in r["syslog"] and rec_is(r, "none", 80),
-           "the probe found our own A0h: off, nothing answers, back at 0x50 and loaded; record: none a0=80", r)
-
-    r = res["nochip_same"]
-    report("nochip_same", r and addr_sets(r) == ["50"] and a0_loads(r) and inst0_addr(r) == 0x50 and r["rc"] == 0 and
-           rec_is(r, "none", 80, "00") and reads_only(r) and len(xfers(r)) == 5 + 7 * 3 and
-           scanned(r) == ["00000050"] + ["%08x" % a for a in range(0x51, 0x58)] and "nothing answers at 0x50-0x57" in r["syslog"] and
-           "(errno at 0x50: 6, 0x51-0x57: 6 6 6 6 6 6 6)" in r["syslog"],
-           "no chip (the MA5671A): one addr_set(0, 0x50), A0h loaded — as before; 0x50-0x57 read, only reads; record: none a0=80 "
-           "acks=00; the line names each address's errno, 0x50's included (ENXIO 6)", r)
-
-    r = res["board_chip"]
-    report("board_chip", r and addr_sets(r) == ["ff"] and not a0_loads(r) and a1_loads(r) and inst0_addr(r) == 0xFF and
-           r["rc"] == 0 and rec_is(r, "chip", 255, "00") and "physical EEPROM (G-010S-P): emulated A0h disabled" in r["syslog"],
-           "a G-010S-P whose probe failed: the board still keeps the emulated A0h off; record: chip a0=255 acks=00", r)
-
-    # W1169 (TASKS #749)
-    r = res["lc_chip"]
-    report("lc_chip", r and addr_sets(r) == ["ff"] and not a0_loads(r) and inst0_addr(r) == 0xFF and r["rc"] == 0 and
-           rec_is(r, "chip", 255, "01"), "an LC-connector SFF A0h is a chip too: A0h off; record: chip a0=255 acks=01", r)
-    r = res["c24lc16"]
-    report("c24lc16", r and addr_sets(r) == ["ff"] and not a0_loads(r) and inst0_addr(r) == 0xFF and r["rc"] == 0 and
-           rec_is(r, "chip", 255, "ff") and reads_only(r) and "an SFP EEPROM chip answers (0x50 0x51 0x52" in r["syslog"],
-           "a 2 KiB chip at 0x50-0x57: A0h off, only reads; record: chip a0=255 acks=ff", r)
-    r = res["other52"]
-    report("other52", r and addr_sets(r) == ["50"] and a0_loads(r) and inst0_addr(r) == 0x50 and r["rc"] == 0 and
-           rec_is(r, "other", 80, "04") and reads_only(r) and "a device answers at 0x52 but holds no SFP" in r["syslog"],
-           "a non-EEPROM device at 0x52: A0h stays emulated at 0x50 and loaded; record: other a0=80 acks=04", r)
-    r = res["self_echo_a2"]
-    report("self_echo_a2", r and addr_sets(r) == ["ff", "50"] and inst0_addr(r) == 0x50 and rec_is(r, "none", 80, "02"),
-           "i2c-0 on the host's wires with our A2h at 0x51: its answer is recorded (acks=02) and decides nothing (none)", r)
-    r = res["reuse_chip"]
-    report("reuse_chip", r and not xfers(r) and not scanned(r) and addr_sets(r) == ["ff"] and inst0_addr(r) == 0xFF and
-           r["rc"] == 0 and rec_is(r, "chip", 255, "ff", BID) and "this boot's check, made before the emulation" in r["syslog"],
-           "the second `-d yes` of a boot takes the first's record: no I2C transfer, A0h off; record unchanged", r)
-    r = res["reuse_none"]
-    report("reuse_none", r and not xfers(r) and not scanned(r) and addr_sets(r) == ["50"] and r["rc"] == 0 and
-           rec_is(r, "none", 80, "00", BID) and
-           "(this boot's check, made before the emulation started): nothing answers at 0x50-0x57; the emulated" in r["syslog"] and
-           "errno at" not in r["syslog"],
-           "the second `-d yes` takes a `none` record: no I2C transfer, A0h at 0x50, and no errno list (no read was made)", r)
-    r = res["reuse_nobus"]
-    report("reuse_nobus", r and addr_sets(r) == ["ff"] and xfers(r) and rec_is(r, "chip", 255, "01", BID),
-           "a nobus record is never reused: the second `-d yes` measures and finds the chip", r)
-
-    # W1244 (SFP-A0-SRC)
-    r = res["nochip_same"]
-    report("gap_nochip", r and probe_tokens(r) == "T- S T- S T- S T- S T-",
-           "no chip: a 10-ms wait after each failed try of the check, none after the last (%s)" % (probe_tokens(r) if r else None), r)
-    r = res["chip_enable"]
-    report("gap_chip", r and probe_tokens(r) == "T+",
-           "a chip on the first try: no wait (%s)" % (probe_tokens(r) if r else None), r)
-    r = res["busy_chip"]
-    report("busy_chip", r and re.fullmatch(r"(T- S )+T\+", probe_tokens(r)) is not None and addr_sets(r) == ["ff"] and
-           not a0_loads(r) and inst0_addr(r) == 0xFF and r["rc"] == 0 and rec_is(r, "chip", 255, "01"),
-           "a chip busy for 15 ms: found after the waits, A0h off (%s)" % (probe_tokens(r) if r else None), r)
-    r = res["src_chip"]
-    n = nr12(r) if r else []
-    report("src_chip", r and addr_sets(r) == ["50", "ff"] and inst0_addr(r) == 0xFF and not a0_loads(r) and a1_loads(r) and
-           len(n) == 1 and "val=01" in n[0] and r["rc"] == 0 and rec_is(r, "none", 255, "00") and
-           "sfp_eeprom.default.a0_source is 'chip': the emulated A0h is off" in r["syslog"],
-           "a0_source chip, no chip answers: A0h off and never loaded, A2h loaded, processing on; record: none a0=255", r)
-    r = res["src_emulated"]
-    report("src_emulated", r and addr_sets(r) == ["ff", "50"] and inst0_addr(r) == 0x50 and a0_loads(r) and r["rc"] == 0 and
-           rec_is(r, "chip", 80, "01") and "sfp_eeprom.default.a0_source is 'emulated'" in r["syslog"],
-           "a0_source emulated, a chip answers: A0h back at 0x50 and loaded; record: chip a0=80", r)
-    r = res["src_bad"]
-    report("src_bad", r and addr_sets(r) == ["50"] and inst0_addr(r) == 0x50 and a0_loads(r) and r["rc"] == 0 and
-           re.search(r"sfp_eeprom\.default\.a0_source[^\n]*; the module's own EEPROM check decides", r["syslog"]) is not None,
-           "a0_source 'yes': refused by the validator, said, read as auto (A0h at 0x50)", r)
-    r = res["src_reuse"]
-    report("src_reuse", r and not xfers(r) and addr_sets(r) == ["50"] and inst0_addr(r) == 0x50 and r["rc"] == 0 and
-           rec_is(r, "chip", 255, "01", BID),
-           "the boot's second `-d yes` takes the record and follows a0_source emulated: 0x50, no transfer, record unchanged", r)
-    if "src_refused" in res:
-        r = res["src_refused"]
-        report("src_refused", r and addr_sets(r) == ["50"] and inst0_addr(r) == 0x50 and a0_loads(r) and r["rc"] == 0 and
-               "a0_source 'chip' is ignored: this module is a Huawei MA5671A, which has no EEPROM chip" in r["syslog"],
-               "a0_source chip on a known MA5671A: ignored with one line, A0h stays at 0x50 and loaded", r)
-        r = res["src_refused_ctl"]
-        report("src_refused_ctl", r and addr_sets(r) == ["50", "ff"] and inst0_addr(r) == 0xFF and r["rc"] == 0 and
-               "is ignored" not in r["syslog"],
-               "the same board without factory marks is not known chip-less: a0_source chip honoured (A0h off)", r)
-
-    if "src_emul_refused" in res:
-        r = res["src_emul_refused"]
-        report("src_emul_refused", r and addr_sets(r) == ["ff"] and inst0_addr(r) == 0xFF and r["rc"] == 0 and
-               "a0_source 'emulated' is ignored: this module is a Nokia G-010S-A, which has its own EEPROM chip" in r["syslog"],
-               "a0_source emulated on a known G-010S-A: ignored with one line, A0h stays off", r)
-
-    def a0_doc(r):
-        try:
-            return ((json.loads(r.get("status") or "{}") or {}).get("sfp_i2c") or {}).get("eeprom_addr", [None])[0]
-        except ValueError:
-            return None
-    r = res["live_chip"]
-    report("live_chip", r and addr_sets(r) == ["ff"] and inst0_addr(r) == 0xFF and rec_is(r, "none", 255, "00", BID) and
-           "reload: the emulated A0h is off now" in r["syslog"] and a0_doc(r) == 255,
-           "a0_source chip saved while the daemon runs + its reload: A0h off at once, no restart; record none a0=255, status 255", r)
-    r = res["live_emul"]
-    report("live_emul", r and addr_sets(r) == ["50"] and a0_loads(r) and inst0_addr(r) == 0x50 and rec_is(r, "chip", 80, "01", BID)
-           and "reload: the emulated A0h answers the router at 0x50 now" in r["syslog"] and a0_doc(r) == 80,
-           "a0_source emulated + the reload over a chip found at boot: A0h loaded and at 0x50 at once; record chip a0=80", r)
-    r = res["live_auto_same"]
-    report("live_auto_same", r and addr_sets(r) == [] and inst0_addr(r) == 0xFF and "reload: the emulated A0h" not in r["syslog"],
-           "a reload with nothing changed (auto, the boot's own answer): no address set", r)
+    report("load_enable", r and enabled(r) and last_set_before(r, n[0]) and banks(r, "d0", "d1"),
+           "no census in the stats view: both banks LISTEN, both loaded, enabled after the last set", r)
+    r = res.get("badenv")
+    report("badenv", r and not nr12(r) and r["rc"] == 1 and "this run's -d yes loaded nothing" in r["stderr"],
+           "env unreadable: nothing loaded, not enabled, rc 1", r)
+    r = res.get("free")
+    report("free", r and enabled(r) and banks(r, "50", "51") and a0_loads(r) and a1_loads(r), "free: served at 50 / 51", r)
+    r = res.get("occupied")
+    report("occupied", r and enabled(r) and banks(r, "ff", "51") and not a0_loads(r) and a1_loads(r) and
+           "skip A0 init value" in r["stdout"] and inst0_addr(r) == 0xFF and "0x50 is taken by another device" in r["syslog"]
+           and quiet(r), "0x50 occupied by a valid chip: A0h OFF, never loaded; A2h served; no warning", r)
+    r = res.get("auto_blank")
+    report("auto_blank", r and enabled(r) and banks(r, "50", "51") and a0_loads(r) and a1_loads(r) and quiet(r) and
+           "(a blank chip: every byte reads 0xFF)" in census_line(r)[1] and "both answer at 0x50" in census_line(r)[1],
+           "0x50 occupied by a blank chip: A0h served and loaded (the router reads ours through it), said, no warning", r)
+    r = res.get("auto_nearblank")
+    report("auto_nearblank", r and banks(r, "ff", "51") and not a0_loads(r) and warned(r),
+           "0xFF but one byte: not blank — A0h OFF, the warning", r)
+    r = res.get("auto_invalid")
+    report("auto_invalid", r and enabled(r) and banks(r, "ff", "51") and not a0_loads(r) and warned(r) and
+           "(a device without valid module data)" in census_line(r)[1],
+           "0x50 occupied by a device without valid module data: A0h OFF, a WARNING naming 'emulated'", r)
+    r = res.get("auto_unread")
+    report("auto_unread", r and enabled(r) and banks(r, "ff", "51") and not a0_loads(r) and quiet(r) and
+           "(its data could not be read)" in census_line(r)[1], "0x50 occupied, its data not read: A0h OFF as before, no warning", r)
+    r = res.get("a2_occupied")
+    report("a2_occupied", r and enabled(r) and banks(r, "ff", "ff") and not a0_loads(r) and a1_loads(r),
+           "both occupied: both OFF; A2h loaded all the same (the module's own store)", r)
+    r = res.get("unknown")
+    report("unknown", r and enabled(r) and banks(r, "d0", "d1") and a0_loads(r) and a1_loads(r),
+           "unknown: both LISTEN (never served blind), loaded for the engine's decision", r)
+    r = res.get("not_run")
+    report("not_run", r and enabled(r) and banks(r, "d0", "d1") and "measured nothing" in r["syslog"],
+           "no census taken: LISTEN, said", r)
+    report("no_i2c", all(x and "/dev/i2c-0" not in x["ioctl"] for x in res.values()), "no scenario touches /dev/i2c-0",
+           res.get("free") or next(iter(res.values()), None))
+    r = res.get("src_chip")
+    report("src_chip", r and banks(r, "d0", "51"), "a0_source chip while the census is unknown: A0h listens, never OFF", r)
+    r = res.get("src_chip_free")
+    report("src_chip_free", r and banks(r, "50", "51") and "'chip' is ignored: nothing else answers" in r["syslog"],
+           "a0_source chip where nothing else answers: refused, A0h served", r)
+    for nm, warn in (("src_chip_valid", False), ("src_chip_blank", True), ("src_chip_invalid", True), ("src_chip_unread", False)):
+        r = res.get(nm)
+        report(nm, r and banks(r, "ff", "51") and not a0_loads(r) and (warned(r) if warn else quiet(r)),
+               "a0_source chip beside the device at 0x50: A0h OFF (the owner's word)%s" % ("; the warning" if warn else ""), r)
+    r = res.get("src_emul")
+    report("src_emul", r and banks(r, "50", "51"), "a0_source emulated while the census is unknown: obeyed", r)
+    r = res.get("src_emul_chip")
+    report("src_emul_chip", r and banks(r, "ff", "51") and "'emulated' is ignored: the module's own EEPROM chip" in r["syslog"],
+           "a0_source emulated beside a valid chip: refused, A0h OFF", r)
+    r = res.get("src_emul_invalid")
+    report("src_emul_invalid", r and banks(r, "50", "51") and "holds no valid module data" in r["syslog"] and quiet(r),
+           "a0_source emulated beside a chip without valid data: obeyed, said", r)
+    r = res.get("src_emul_blank")
+    report("src_emul_blank", r and banks(r, "50", "51") and "holds no valid module data" not in r["syslog"] and quiet(r) and
+           "'emulated' is ignored" not in r["syslog"] and
+           "both answer at 0x50" in census_line(r)[1], "a0_source emulated beside a blank chip: obeyed, no warning", r)
+    r = res.get("src_emul_unread")
+    report("src_emul_unread", r and banks(r, "ff", "51") and "its data could not be read" in r["syslog"],
+           "a0_source emulated beside a device whose data was not read: refused, A0h OFF", r)
+    r = res.get("src_bad")
+    report("src_bad", r and banks(r, "50", "51") and "a0_source" in r["syslog"], "an invalid value: the validator's line, auto", r)
+    r = res.get("live_chip")
+    report("live_chip", r and addr_sets(r) == ["ff"] and inst0_addr(r) == 0xFF and "reload: the emulated A0h is off now" in r["syslog"],
+           "a0_source chip saved while the daemon runs + its reload: A0h off at once", r)
+    r = res.get("live_emul")
+    report("live_emul", r and addr_sets(r) == ["50"] and inst0_addr(r) == 0x50 and a0_loads(r) and
+           "reload: the emulated A0h is served now" in r["syslog"],
+           "a0_source emulated + the reload while A0h is off and was never loaded: loaded, served at once", r)
+    r = res.get("live_auto_blank")
+    report("live_auto_blank", r and addr_sets(r) == ["50"] and inst0_addr(r) == 0x50 and a0_loads(r) and
+           "reload: the emulated A0h is served now" in r["syslog"],
+           "a0_source chip -> auto beside a blank chip + the reload: A0h loaded, served at once", r)
+    r = res.get("live_same")
+    report("live_same", r and addr_sets(r) == [] and "reload: the emulated A0h" not in r["syslog"],
+           "auto + a reload with the request unchanged: no address set", r)
+    SETUP = "setting it up now"
+    r = res.get("mon_disabled")
+    report("mon_disabled", r and enabled(r) and banks(r, "50", "51") and a0_loads(r) and a1_loads(r) and SETUP in r["syslog"]
+           and load_before_start_writes(r) and "EEPROM[0]@0x50 EEPROM[1]@0x51" in r["stdout"],
+           "no early set-up: the monitor loads both, 50 / 51 (read back at its start), before its own A2h writes, and enables", r)
+    r = res.get("mon_no_optic")
+    gave_up = r and r["rc"] != 0 and len(nr12(r)) == 1 and "val=01" in nr12(r)[0]   # enabled once, then the monitor exits non-zero
+    report("mon_no_optic", gave_up and a0_loads(r) and a1_loads(r) and SETUP in r["syslog"] and
+           "enabled without it" in r["syslog"],
+           "no early set-up and no optic device: the monitor sets the EEPROM up and enables processing before it gives up", r)
+    r = res.get("mon_failed")
+    report("mon_failed", r and enabled(r) and banks(r, "50", "51") and a1_loads(r) and SETUP in r["syslog"],
+           "early set-up loaded nothing: the monitor's own set-up loads and enables", r)
+    r = res.get("mon_failed_again")
+    report("mon_failed_again", r and not nr12(r) and not a1_loads(r) and "could not be loaded" in r["syslog"],
+           "the env still unreadable at the monitor: nothing loaded, processing off, said", r)
+    r = res.get("mon_unreadable")
+    report("mon_unreadable", r and enabled(r) and banks(r, "d0", "d1") and a1_loads(r) and SETUP in r["syslog"],
+           "a stats view that cannot be read and no early set-up: the monitor sets up (LISTEN: no census), enables", r)
+    r = res.get("mon_loaded")
+    report("mon_loaded", r and enabled(r) and addr_sets(r) == [] and addr_sets(r, 1) == [] and not a1_loads(r) and
+           SETUP not in r["syslog"], "the early step loaded: the monitor sets nothing up, enables", r)
+    # W1455 part EE2: the snapshot — ONE env write when it is new, none when it is unchanged, never a bank not served
+    r = res.get("snap_store")
+    report("snap_store", r and snap_matches(r, 3) and sd.writes_raw(r) == 1 and "snapshot stored" in r["syslog"] and
+           set((r["env_after"][0] or {})) - set((r["env_before"][0] or {})) == {"sfp_snapshot"},
+           "the monitor stores what the module serves: both banks, the driver's bytes, A2h not ready; ONE env write", r)
+    r = res.get("snap_same")
+    report("snap_same", r and snap_matches(r, 3) and sd.writes_raw(r) == 0 and r["envraw_after"] == r["envraw_before"],
+           "a second start over an unchanged EEPROM: the env not written (count 0, byte-identical)", r)
+    r = res.get("snap_a0_off")
+    report("snap_a0_off", r and snap_matches(r, 2) and sd.writes_raw(r) == 1,
+           "A0h off (another device at 0x50): the snapshot serves A2h alone, A0h all 0", r)
+    s = snapshot(res.get("snap_listen"))
+    r = res.get("snap_listen")
+    report("snap_listen", r and s is None and sd.writes_raw(r) == 0,
+           "both banks LISTEN (census unknown): no snapshot, no write — the early answer never serves a bank not served", r)
+    r = res.get("snap_once")
+    s = snapshot(r)
+    said = (r or {}).get("syslog", "").count("EEPROM: snapshot stored")
+    report("snap_once", r and snap_matches(r, 3) and said == 1 and s and s[1][20:27] == b"EE2ONCE",
+           "two changes of what is served in one run (start + a reload): ONE snapshot write, of the last value (%s)" % said, r)
+    r = res.get("snap_unloaded")
+    report("snap_unloaded", r and snapshot(r) is None and r["envraw_after"] == r["envraw_before"],
+           "nothing loaded (the env unreadable at the monitor's set-up): no snapshot, no write", r)
 
     if verbose:
         print("proc_enable_test: %d scenarios, %d FAIL, %d BROKEN" % (len(SCEN), bad, broken))

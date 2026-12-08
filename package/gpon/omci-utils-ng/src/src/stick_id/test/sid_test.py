@@ -180,14 +180,23 @@ def tree(work, name, cmdline=None, census=None, chip=None, contention=(0, 0), st
     return r
 
 
-def sfp_json(a0, a2=81, identity=None):
-    ident = ''
-    if identity is not None:
-        vendor, pn = identity
-        ident = ('  "identity": { "vendor": "%s", "part_number": "%s" },\n' % (vendor, pn))
-    return ('{"schema":"omci-ng/1","tool":"sfp_i2c","version":"x","pid":1,"sfp_i2c":{\n' + ident +
-            '  "status_period_s": 5,\n'
-            '  "eeprom_addr": [%d, %d], "processing": true}, "uptime_s": 1, "updated_s": 2}\n' % (a0, a2))
+FREE, OCC = ("free", "free"), ("occupied", "free")
+
+
+CHIP_SN = b"SERIALQZ3CANARY1"     # TASKS #783: the chip's serial (A0h 68-83) — must never appear in any output
+
+
+def chip_image(valid=True, vendor=b"FENGHUA", pn=b"GPONSFPSTICK", br=13, diag=0x68, compl=0x03):
+    b = bytearray(256)
+    b[0], b[1], b[2] = 0x03, 0x04, 0x01
+    b[12], b[92], b[94] = br, diag, compl      # W1451 EE: the bit rate, diagnostic type, SFF-8472 compliance the chip states
+    b[20:36] = vendor.ljust(16, b" ")
+    b[40:56] = pn.ljust(16, b" ")
+    b[68:84] = CHIP_SN
+    b[63] = sum(b[:63]) & 0xFF
+    if not valid:
+        b[63] ^= 0xFF
+    return b
 
 
 class Runner:
@@ -357,22 +366,6 @@ def g_maker(R):
     check("user.g010sp_shown", s["user_set"]["nserial_vendor"] == "ALCL" and s["user_set"]["mac_oui"] == "00:06:B5" and
           s["user_set"]["mac_oui_name"] == "Source Photonics" and s["user_set"]["preboot"] == "g010sp" and
           s["user_set"]["eeprom_vendor"] is None, s.get("user_set"))
-    d = scen(R, "g010sp_physical_identity", env={}, rec=BOOT + " chip a0=255 acks=00\n",
-             sfp=sfp_json(255, identity=("ALCATELLUCENT", "G010SP")))
-    s = S(d)
-    check("model.physical_identity_without_uboot", s["board"]["verdict"] == "unknown" and
-          s["board"]["model"] == "Alcatel-Lucent G-010S-P" and s["board"]["model_basis"] == "eeprom_identity" and
-          s["eeprom"]["identity"] == {"vendor": "ALCATELLUCENT", "part_number": "G010SP"}, s)
-    d = scen(R, "emulated_identity_not_evidence", env=env_base(sfp_a0_low_128=a0_image("ALCATELLUCENT", "G010SP")),
-             cmdline=SPS_MAP, rec=BOOT + " none a0=80 acks=00\n", sfp=sfp_json(80, identity=("ALCATELLUCENT", "G010SP")))
-    s = S(d)
-    check("model.emulated_identity_ignored", s["board"]["model"] is None and s["eeprom"]["identity"] is None and
-          "eeprom_identity_board_conflict" not in s["errors"], s)
-    d = scen(R, "physical_identity_board_conflict", uboot="tw", env={}, cmdline=TW_MAP, rec=BOOT + " chip a0=255 acks=00\n",
-             sfp=sfp_json(255, identity=("ALCATELLUCENT", "G-010S-P")))
-    s = S(d)
-    check("model.physical_identity_conflict_kept", s["board"]["id"] == "tw" and s["board"]["model"] == "Zyxel PMG3000-D20B" and
-          s["board"]["model_basis"] == "eeprom" and "eeprom_identity_board_conflict" in s["errors"], s)
     d = scen(R, "ma5671a_user_loid", env=env_base(gSerial="HWTC" + CAN["gserial"], omci_loid=CAN["loid"], omci_lpwd=CAN["lpwd"],
                                                     sfp_a0_low_128=a0_image()), **sps)
     check("maker.user_loid_not_a_mark", maker(d) == ("probably", "HWTC", ["gserial"]), maker(d))
@@ -587,6 +580,27 @@ def g_eeprom(R):
     d = scen(R, "ee_chip_text_chipless", env=e, cmdline=SPS_MAP, census=FREE, chip=chip_image(True))
     us = S(d).get("user_set", {})
     check("eeprom.chip_text_chipless", "chip_vendor" in us and us.get("chip_vendor") is None and us.get("chip_pn") is None, us)
+    ee = S(d).get("eeprom", {})
+    check("eeprom.chip_bytes_chipless", [ee.get(k, 0) for k in ("chip_br", "chip_diag", "chip_sff8472")] == [None] * 3, ee)
+    # W1451 EE: what the chip STATES to the router (raw A0h bytes 12 / 92 / 94), in the document and in the logger's text line —
+    # whether a router reads the live readings at A2h at all rests on them
+    for name, kw, words in (("ddm", dict(), "declares digital diagnostics: a router may read"),
+                            ("no_ddm", dict(diag=0x00), "declares no digital diagnostics"),
+                            ("no_compl", dict(compl=0), "declares no digital diagnostics")):
+        img = chip_image(True, **kw)
+        d = scen(R, "ee_chip_bytes_" + name, env=e, cmdline=SPS_MAP, census=OCC, chip=img)
+        ee = S(d).get("eeprom", {})
+        check("eeprom.chip_bytes_%s" % name, (ee.get("chip_br"), ee.get("chip_diag"), ee.get("chip_sff8472")) ==
+              (img[12], img[92], img[94]), ee)
+        t, p = R.host(tree(R.a.work, "ee_chip_text_" + name, cmdline=SPS_MAP, census=OCC, chip=img), None, R.env_file(e),
+                      json_out=False)
+        line = next((x for x in (t or "").splitlines() if x.startswith("EEPROM:")), "")
+        check("eeprom.chip_text_line_%s" % name, words in line and "1300 MBd" in line and "0x%02x" % img[92] in line, line or
+              (p.stderr[-300:] if p else None))
+    t, p = R.host(tree(R.a.work, "ee_chip_text_invalid", cmdline=SPS_MAP, census=OCC, chip=chip_image(False)), None,
+                  R.env_file(e), json_out=False)
+    line = next((x for x in (t or "").splitlines() if x.startswith("EEPROM:")), "")
+    check("eeprom.chip_text_line_invalid", "without valid module data" in line and "declares" not in line, line)
     d = scen(R, "ee_stats_no_census", env=e, cmdline=SPS_MAP, stats="engine: tc\nstate: present\n")
     check("eeprom.stats_without_census", "sfp_stats_no_census" in S(d)["errors"] and S(d)["eeprom"]["verdict"] == "not_measured",
           S(d).get("errors"))
@@ -734,6 +748,10 @@ def pin_report(a):
         broken("--pin %s: no such tester_logs directory" % a.pin)
     pins = corpus_pins(a.pins)
     seen = set()
+    if not files:
+        # a report whose logger rotated BUILD.txt out (W1462 IN11: DS8's OMCC 176 report) holds no env at all: say so, as the
+        # BUILD-without-env case below does, so `tester_report --file`'s "pinned: stick_id" is never a silent vacuous pass
+        print("pin %s: the report holds no BUILD.scrubbed.txt — no env, no stick_id pin needed" % a.pin)
     for f in files:
         env, cmd = corpus_env(f)
         if env is None:
