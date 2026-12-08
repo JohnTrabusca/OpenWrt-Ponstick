@@ -43,6 +43,9 @@ endef
 
 define Package/firewall4/install
 	$(CP) -a $(PKG_BUILD_DIR)/root/* $(1)/
+ifeq ($(CONFIG_TARGET_lantiq_prx300),y)
+	$(SED) 's/^START=19/START=21/' $(1)/etc/init.d/firewall
+endif
 endef
 
 define Build/Compile

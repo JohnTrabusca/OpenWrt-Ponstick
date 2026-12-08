@@ -1,9 +1,0 @@
-#!/bin/sh
-# Move firewall start after network on PRX126 so netifd brings up br-lan and
-# management SSH ~3s earlier without waiting for a synchronous cold fw4 start.
-if [ -f /etc/init.d/firewall ] && grep -q '^START=19$' /etc/init.d/firewall; then
-	sed -i 's/^START=19$/START=21/' /etc/init.d/firewall
-	rm -f /etc/rc.d/S19firewall
-	/etc/init.d/firewall enable
-fi
-exit 0
