@@ -301,16 +301,16 @@ prx126_do_upgrade() {
 				fw_setenv bootdelay 5 2>/dev/null || true
 			fi
 		fi
-		echo "Switching U-Boot bank to ${target_bank}..."
-		fw_setenv img_activate 2>/dev/null || true
+		echo "Arming U-Boot A/B trial-boot for bank ${target_bank} (rollback bank: ${active_bank})..."
+		fw_setenv "img_valid${active_bank}" true 2>/dev/null || true
 		fw_setenv "img_valid${target_bank}" true 2>/dev/null || true
-		fw_setenv commit_bank "$target_bank" || return 1
-		fw_setenv commit_bank "$target_bank" || return 1
-		fw_setenv active_bank "$target_bank" || return 1
+		fw_setenv commit_bank "$active_bank" || return 1
+		fw_setenv commit_bank "$active_bank" || return 1
+		fw_setenv img_activate "$target_bank" || return 1
 	fi
 
 	sync
-	echo "PRX126 upgrade to bank ${target_bank} complete!"
+	echo "PRX126 upgrade to bank ${target_bank} complete (pending boot confirmation)!"
 	return 0
 }
 

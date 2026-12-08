@@ -1,7 +1,7 @@
 ARCH:=mips
 SUBTARGET:=prx300
 BOARDNAME:=PRX300
-FEATURES+=no-mips16 nand ramdisk squashfs ubifs
+FEATURES+=no-mips16 nand ramdisk erofs squashfs ubifs
 CPU_TYPE:=24kc
 
 DEFAULT_PACKAGES+=uboot-envtools

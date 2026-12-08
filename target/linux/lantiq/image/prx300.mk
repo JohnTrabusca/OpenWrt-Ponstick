@@ -19,8 +19,15 @@ define Build/prx300-fullimage
 	rm -f $@.rootfs $@.rootfs.uimg $@.multi
 endef
 
+# PRX126 has 108 MiB system_sw NAND and 1 GiB RAM: use EROFS with LZ4HC (16 KiB
+# pcluster) for maximum decompression speed and minimal read amplification on
+# NAND/UBI without per-CPU LZMA dictionary RAM overhead.
+EROFSCOMP := lz4hc,12
+EROFS_PCLUSTERSIZE := 16384
+
 define Device/maxlinear_prx126-sfp-pon
   $(Device/NAND)
+  FILESYSTEMS := erofs
   DEVICE_VENDOR := MaxLinear
   DEVICE_MODEL := PRX126 SFP PON
   KERNEL := kernel-bin | append-dtb | lzma | pad-to 16 | uImage lzma

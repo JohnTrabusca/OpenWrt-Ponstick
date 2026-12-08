@@ -33,7 +33,7 @@ that duplicate bootconsole output or conflict with eth0_0 naming.
  #define RPHYSADDR(a)		((_ACAST32_(a)) & 0x1fffffff)
 --- a/arch/mips/lantiq/grx500/prom.c
 +++ b/arch/mips/lantiq/grx500/prom.c
-@@ -87,9 +87,33 @@
+@@ -87,9 +87,34 @@
  	for (i = 0; i < argc; i++) {
  		char *p = (char *)KSEG1ADDR(argv[i]);
  
@@ -57,6 +57,7 @@ that duplicate bootconsole output or conflict with eth0_0 naming.
 +			if (!((len >= 9 && !strncmp(p, "earlycon=", 9)) ||
 +			      (len >= 8 && !strncmp(p, "console=", 8)) ||
 +			      (len >= 3 && !strncmp(p, "ip=", 3)) ||
++			      (len >= 11 && !strncmp(p, "rootfstype=", 11)) ||
 +			      (len >= 4 && !strncmp(p, "mem=", 4) && !memchr(p, '@', len)))) {
 +				size_t cur = strlen(arcs_cmdline);
 +

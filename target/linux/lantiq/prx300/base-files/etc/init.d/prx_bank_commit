@@ -1,0 +1,34 @@
+#!/bin/sh /etc/rc.common
+# Confirm healthy boot on the running PRX126 U-Boot A/B bank.
+# Upgrades arm trial-boot via img_activate=<target> while keeping commit_bank
+# on the previous working bank. If the new kernel hangs, panics, or fails to
+# reach userspace, U-Boot's select_image automatically rolls back to commit_bank
+# on the next watchdog reset or power cycle. Once userspace reaches START=96,
+# this service commits commit_bank=<running_bank>.
+
+START=96
+
+boot() {
+	local cur_bank commit_bank
+
+	command -v fw_printenv >/dev/null 2>&1 || return 0
+	command -v fw_setenv >/dev/null 2>&1 || return 0
+
+	cur_bank=$(sed -n 's/.*rootfsname=rootfs\([AB]\).*/\1/p' /proc/cmdline 2>/dev/null | head -n 1)
+	case "$cur_bank" in
+		A|B) ;;
+		*) return 0 ;;
+	esac
+
+	commit_bank=$(fw_printenv -n commit_bank 2>/dev/null)
+	if [ "$commit_bank" != "$cur_bank" ]; then
+		fw_setenv "img_valid${cur_bank}" true 2>/dev/null || true
+		fw_setenv commit_bank "$cur_bank" 2>/dev/null || return 0
+		fw_setenv commit_bank "$cur_bank" 2>/dev/null || return 0
+		logger -t prx_bank_commit "Confirmed healthy boot on bank ${cur_bank} (commit_bank: ${commit_bank:-unset} -> ${cur_bank})"
+	fi
+}
+
+start() {
+	boot
+}

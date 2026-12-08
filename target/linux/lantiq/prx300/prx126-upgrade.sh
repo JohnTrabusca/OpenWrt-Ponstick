@@ -1002,18 +1002,31 @@ if [ "$FIX_FLASHARGS" -eq 1 ]; then
 	fw_setenv flashargs "$NEW_FLASHARGS" || abort_flash "fw_setenv flashargs (2) failed"
 	[ "$(read_fwenv flashargs || echo "")" = "$NEW_FLASHARGS" ] || abort_flash "flashargs verification failed"
 fi
-fw_setenv img_activate 2>/dev/null || true
-fw_setenv "img_valid${TARGET_BANK}" true 2>/dev/null || true
-fw_setenv commit_bank "$TARGET_BANK" || abort_flash "fw_setenv commit_bank (1) failed"
-fw_setenv commit_bank "$TARGET_BANK" || abort_flash "fw_setenv commit_bank (2) failed"
-fw_setenv active_bank "$TARGET_BANK" || abort_flash "fw_setenv active_bank failed"
+if [ "$TARGET_BANK" != "$ACTIVE_BANK" ]; then
+	log "Arming U-Boot A/B trial-boot for bank ${TARGET_BANK} (rollback bank: ${ACTIVE_BANK})..."
+	fw_setenv "img_valid${ACTIVE_BANK}" true 2>/dev/null || true
+	fw_setenv "img_valid${TARGET_BANK}" true 2>/dev/null || true
+	fw_setenv commit_bank "$ACTIVE_BANK" || abort_flash "fw_setenv commit_bank (1) failed"
+	fw_setenv commit_bank "$ACTIVE_BANK" || abort_flash "fw_setenv commit_bank (2) failed"
+	fw_setenv img_activate "$TARGET_BANK" || abort_flash "fw_setenv img_activate failed"
 
-rb_cb=$(read_fwenv commit_bank || echo "")
-rb_ab=$(read_fwenv active_bank || echo "")
-[ "$rb_cb" = "$TARGET_BANK" ] && [ "$rb_ab" = "$TARGET_BANK" ] || abort_flash "U-Boot bank readback mismatch (commit=$rb_cb active=$rb_ab)"
+	rb_cb=$(read_fwenv commit_bank || echo "")
+	rb_ia=$(read_fwenv img_activate || echo "")
+	[ "$rb_cb" = "$ACTIVE_BANK" ] && [ "$rb_ia" = "$TARGET_BANK" ] || abort_flash "U-Boot bank readback mismatch (commit=$rb_cb img_activate=$rb_ia)"
+else
+	fw_setenv img_activate 2>/dev/null || true
+	fw_setenv "img_valid${TARGET_BANK}" true 2>/dev/null || true
+	fw_setenv commit_bank "$TARGET_BANK" || abort_flash "fw_setenv commit_bank (1) failed"
+	fw_setenv commit_bank "$TARGET_BANK" || abort_flash "fw_setenv commit_bank (2) failed"
+	fw_setenv active_bank "$TARGET_BANK" || abort_flash "fw_setenv active_bank failed"
+
+	rb_cb=$(read_fwenv commit_bank || echo "")
+	rb_ab=$(read_fwenv active_bank || echo "")
+	[ "$rb_cb" = "$TARGET_BANK" ] && [ "$rb_ab" = "$TARGET_BANK" ] || abort_flash "U-Boot bank readback mismatch (commit=$rb_cb active=$rb_ab)"
+fi
 
 sync
-log "Upgrade to bank ${TARGET_BANK} verified and committed!"
+log "Upgrade to bank ${TARGET_BANK} verified (trial-boot armed)!"
 
 if [ "$FLASH_MODE" = "stage2" ]; then
 	umount -a 2>/dev/null || true
