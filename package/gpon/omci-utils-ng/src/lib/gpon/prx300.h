@@ -158,6 +158,7 @@ void prx300_nto1_mode_set(bool enable);
 
 /* Synchronize PRX300 Linux 802.1Q VLAN sub-interfaces & per-service bridges with omcid's Service Map. */
 void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules);
+void prx300_svc_ensure_up(void);
 
 /* Manage the management/TR-069 virtual NIC (pon_mgmt) on its backing GEM netdev.
  * When router_vid is 1..4094, pon_mgmt is created as a bridge containing both

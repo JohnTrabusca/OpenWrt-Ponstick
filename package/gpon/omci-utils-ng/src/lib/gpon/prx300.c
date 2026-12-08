@@ -2476,8 +2476,10 @@ static void prx300_svc_apply_locked(void)
 		(void)prx300_vlan_netdev_add_pcp(d.vlans[i].parent, d.vlans[i].ifname,
 						 d.vlans[i].vid, d.vlans[i].pcp);
 	}
-	for (u32 i = 0u; i < d.n_vlans; i++)
+	for (u32 i = 0u; i < d.n_vlans; i++) {
 		(void)if_set_mtu(d.vlans[i].ifname, 1982);
+		(void)if_set_flags(d.vlans[i].ifname, IFF_UP | IFF_PROMISC);
+	}
 
 	/* 6. Ensure missing bridges and apply multicast snooping policy */
 	for (u32 i = 0u; i < d.n_brs; i++) {
@@ -2523,9 +2525,11 @@ static void prx300_svc_apply_locked(void)
 		}
 	}
 
-	/* 7b. Raise bridge MTU so software forwarding passes 1518B VLAN frames */
-	for (u32 i = 0u; i < d.n_brs; i++)
+	/* 7b. Raise bridge MTU and ensure every managed bridge is UP */
+	for (u32 i = 0u; i < d.n_brs; i++) {
 		(void)if_set_mtu(d.brs[i], 1982);
+		(void)if_set_up(d.brs[i]);
+	}
 
 	/* 8. Commit tracked active state */
 	g_n_cur_vlans = 0u;
@@ -2572,13 +2576,36 @@ void prx300_nto1_mode_set(bool enable)
 	}
 }
 
+void prx300_svc_ensure_up(void)
+{
+	if (!g_svc_applied)
+		return;
+	(void)if_set_flags("eth0_0", IFF_UP | IFF_PROMISC);
+	for (u32 i = 0u; i < g_svc_nrules; i++) {
+		char gem_if[16];
+		snprintf(gem_if, sizeof gem_if, "gem%u", (unsigned)g_svc_rules[i].gem_id);
+		if (if_nametoindex(gem_if) != 0u)
+			(void)if_set_flags(gem_if, IFF_UP | IFF_PROMISC);
+	}
+	for (u32 i = 0u; i < g_n_cur_vlans; i++) {
+		if (if_nametoindex(g_cur_vlans[i].ifname) != 0u)
+			(void)if_set_flags(g_cur_vlans[i].ifname, IFF_UP | IFF_PROMISC);
+	}
+	for (u32 i = 0u; i < g_n_managed_brs; i++) {
+		if (if_nametoindex(g_managed_brs[i]) != 0u)
+			(void)if_set_up(g_managed_brs[i]);
+	}
+}
+
 void prx300_svc_sync(const struct prx300_svc_rule *rules, u32 nrules)
 {
 	u32 cnt = nrules > PRX300_SVC_RULE_MAX ? PRX300_SVC_RULE_MAX : nrules;
 
 	if (g_svc_applied && cnt == g_svc_nrules &&
-	    (cnt == 0u || prx300_svc_rules_equal(g_svc_rules, rules, cnt)))
+	    (cnt == 0u || prx300_svc_rules_equal(g_svc_rules, rules, cnt))) {
+		prx300_svc_ensure_up();
 		return;
+	}
 
 	if (cnt && rules)
 		memcpy(g_svc_rules, rules, cnt * sizeof(rules[0]));

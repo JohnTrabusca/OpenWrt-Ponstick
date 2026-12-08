@@ -1492,6 +1492,15 @@ void omcid_svc_tick(struct omci_ctx *ctx, u32 now_ms)
 	 * the frames on the GEM ports of the services placed nowhere (both polls run: `|`, not `||`) */
 	if (!g_dirty && (mc_poll(ctx, now_ms) | un_poll(ctx, now_ms)))
 		doc_write();
+#if defined(__mips__)
+	{
+		static u32 last_up_ms;
+		if ((u32)(now_ms - last_up_ms) >= 2000u) {
+			last_up_ms = now_ms;
+			prx300_svc_ensure_up();
+		}
+	}
+#endif
 	if (!g_dirty || ((u32)(now_ms - g_quiet_since) < SVC_QUIET_MS && (u32)(now_ms - g_write_since) < SVC_READS_MS))
 		return;
 	g_dirty = false;
