@@ -299,8 +299,10 @@ function prx_ubi_info() {
 				if (z >= 0)
 					raw_name = substr(raw_name, 0, z);
 				kname = trim(raw_name);
-				const rh = read_at('/dev/' + rv.vol, 0, 64);
-				if (!rh || length(rh) < 64 || substr(rh, 0, 4) != 'hsqs') {
+				const rh = read_at('/dev/' + rv.vol, 0, 1028);
+				const is_sqfs = rh && length(rh) >= 4 && (substr(rh, 0, 4) == 'hsqs' || substr(rh, 0, 4) == 'sqsh');
+				const is_erofs = rh && length(rh) >= 1028 && substr(rh, 1024, 4) == '\xe2\xe1\xf5\xe0';
+				if (!is_sqfs && !is_erofs) {
 					reason = 'bad_rootfs_magic';
 				} else {
 					rsize = rv.data_bytes;

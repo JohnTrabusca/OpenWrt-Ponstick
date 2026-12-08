@@ -166,7 +166,7 @@ return view.extend({
 			let sub2 = null, status = null;
 			if (slot) {
 				sub2 = p.retired ? _('retired: its flash failed a test') : p.running ? _('running') : (p.valid === 1 ? _('valid') : _('not valid'));
-				status = p.retired ? 'err' : (p.valid === 1 ? 'ok' : 'off');
+				status = p.retired ? 'err' : ((p.running || p.valid === 1) ? 'ok' : 'off');
 			}
 			else if (p.name === 'rootfs_data' && p.data_bytes != null) {
 				sub2 = _('%s used').format(mib(p.data_bytes));

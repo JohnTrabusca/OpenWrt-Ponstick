@@ -976,6 +976,7 @@ function keyCheck(spec, value, rel) {
 	case 'uvlan':
 	case 'tvlan':
 	case 'mgmt':
+	case 'mcast':
 		return kIntent(f.kind, a, b);
 	case 'ipv4':
 		return kIPv4(v, a[0] === 'prefix') ? null : no('ipv4');
