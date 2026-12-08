@@ -548,11 +548,14 @@ int _dp_rx(struct sk_buff *skb, u32 flags)
 			ops->do_rx_hwts(ops, skb);
 	}
 
-	/* PON traffic always have timestamp attached */
+	/* PON traffic always have timestamp attached.  With MAC2 RX_FCS_REMOVE
+	 * enabled in pon_config(), GSWSS MAC2 strips the 4-byte PON FCS on
+	 * ingress and PMAC strips 4 bytes of the 10-byte timestamp on CPU RX,
+	 * leaving 6 trailing timestamp bytes to trim here.
+	 */
 	if (is_xpon(dp_port->alloc_flags)) {
-		/* Stripping off last 10 bytes timestamp */
 		if (!dp_port->f_ptp)
-			__pskb_trim(skb, skb->len - DP_TS_HDRLEN);
+			__pskb_trim(skb, skb->len - (DP_TS_HDRLEN - ETH_FCS_LEN));
 	}
 	if (dp_port->f_rx_fcs && (!is_xpon(dp_port->alloc_flags) || !dp_port->f_ptp) &&
 	    skb->len > ETH_FCS_LEN)
