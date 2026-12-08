@@ -1182,14 +1182,6 @@ int mac_init(void *pdev)
 	 * Otherwise Insertion case will have 4 Extra Byte 0's
 	 */
 	gswss_set_mac_txfcs_rm_op(pdev, pdata->tx_fcs_rm & 3);
-	/* On PRX300 XGMAC with intel,tx-fcs-rm = <1>, hardware-bridged PON
-	 * downstream frames (XGMAC2 -> GSWIP -> XGMAC4) still carry their
-	 * 4-byte PON-side Ethernet FCS. Setting XGMAC_CTRL.CPC = 3 (Replace CRC)
-	 * overwrites that trailing 4-byte FCS with a fresh LAN CRC instead of
-	 * appending a second 4-byte FCS (+4B oversize on 1500B+VLAN frames).
-	 */
-	if ((pdata->tx_fcs_rm & 3) == 1)
-		gswss_set_xgmac_crc_ctrl(pdev, 3);
 
 	/* By default, setting FDMA does not remove (GSW Init)
 	 * TX Special Tag and adaption layer to remove instead
