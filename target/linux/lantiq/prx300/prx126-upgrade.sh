@@ -1,13 +1,14 @@
 #!/bin/sh
 # Standalone external migration/upgrade script for MaxLinear PRX126 / PRX300 SFP+ PON sticks.
-# Installs an OpenWrt prx300 squashfs-sysupgrade.bin from stock (0.0.7 / 0.0.9 / BFW) or 8311
-# firmware onto the inactive dual-bank slot with safe UBI resizing and U-Boot env updates.
+# Installs an OpenWrt prx300 erofs-sysupgrade.bin (or squashfs-sysupgrade.bin) from stock
+# (0.0.7 / 0.0.9 / BFW) or 8311 firmware onto the inactive dual-bank slot with safe UBI
+# resizing and U-Boot A/B trial-boot env updates.
 
 set -u
 
 WORKDIR="/tmp/prx126_upg"
 RAM_ROOT="/tmp/root"
-MIN_TMP_KB=14336
+MIN_TMP_KB=32768
 MIN_KERNEL_VOL_BYTES=6291456
 MIN_ROOTFS_VOL_BYTES=10485760
 
@@ -43,7 +44,7 @@ info() {
 
 usage() {
 	cat <<'EOF'
-Usage: prx126-upgrade.sh [options] <openwrt-lantiq-prx300-...-squashfs-sysupgrade.bin>
+Usage: prx126-upgrade.sh [options] <openwrt-lantiq-prx300-...-erofs-sysupgrade.bin>
 
 External migration tool for upgrading a PRX126 / PRX300 SFP+ stick from stock
 firmware (0.0.7 / 0.0.9 / BFW) or 8311 firmware to this OpenWrt 6.18 firmware.
@@ -348,10 +349,11 @@ get_tmp_free_kb() {
 }
 
 read_magic4() {
+	local skip="${2:-0}"
 	if command -v hexdump >/dev/null 2>&1; then
-		hexdump -v -n 4 -e '4/1 "%02x"' "$1" 2>/dev/null
+		hexdump -v -s "$skip" -n 4 -e '4/1 "%02x"' "$1" 2>/dev/null
 	elif command -v od >/dev/null 2>&1; then
-		od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n'
+		od -An -tx1 -j "$skip" -N4 "$1" 2>/dev/null | tr -d ' \n'
 	else
 		printf 'SKIP\n'
 	fi
@@ -1239,16 +1241,22 @@ ROOTFS_SIZE=$(wc -c < "$WORKDIR/rootfs.bin" | awk '{print $1}')
 [ "$KERNEL_SIZE" -ge 1048576 ] 2>/dev/null || die "Kernel image unexpectedly small (${KERNEL_SIZE} bytes)"
 [ "$ROOTFS_SIZE" -ge 1048576 ] 2>/dev/null || die "Rootfs image unexpectedly small (${ROOTFS_SIZE} bytes)"
 
-KERNEL_MAGIC=$(read_magic4 "$WORKDIR/kernel.bin")
-ROOTFS_MAGIC=$(read_magic4 "$WORKDIR/rootfs.bin")
+KERNEL_MAGIC=$(read_magic4 "$WORKDIR/kernel.bin" 0)
+ROOTFS_MAGIC=$(read_magic4 "$WORKDIR/rootfs.bin" 0)
+ROOTFS_EROFS_MAGIC=$(read_magic4 "$WORKDIR/rootfs.bin" 1024)
+ROOTFS_TYPE="unknown"
 if [ "$KERNEL_MAGIC" = "SKIP" ] || [ "$ROOTFS_MAGIC" = "SKIP" ]; then
 	warn "Neither hexdump nor od found; skipping binary header magic check"
 else
 	[ "$KERNEL_MAGIC" = "27051956" ] || die "Invalid uImage magic '${KERNEL_MAGIC}' on kernel (expected 27051956)"
-	case "$ROOTFS_MAGIC" in
-		68737173|73717368) ;;
-		*) die "Invalid SquashFS magic '${ROOTFS_MAGIC}' on rootfs" ;;
-	esac
+	if [ "$ROOTFS_EROFS_MAGIC" = "e2e1f5e0" ] || [ "$ROOTFS_EROFS_MAGIC" = "e0f5e1e2" ]; then
+		ROOTFS_TYPE="EROFS"
+	else
+		case "$ROOTFS_MAGIC" in
+			68737173|73717368) ROOTFS_TYPE="SquashFS" ;;
+			*) die "Invalid RootFS magic (offset0='${ROOTFS_MAGIC}', offset1024='${ROOTFS_EROFS_MAGIC}'; expected EROFS or SquashFS)" ;;
+		esac
+	fi
 fi
 
 KERNEL_HASH=$($HASH_CMD "$WORKDIR/kernel.bin" | awk '{print $1}')
