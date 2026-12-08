@@ -1486,7 +1486,6 @@ return view.extend({
 			(stickModel.indexOf('Alcatel') >= 0 || stickModel.indexOf('G-010S-P') >= 0 || stickModel.indexOf('G-010S-A') >= 0) ||
 			(boardData.hostname === 'Alcatel-Lucent' || boardData.hostname === 'NOKIA')
 		);
-		const a0ByChip = isPhysical;
 		const a0Addr = Array.isArray(sfpDoc.eeprom_addr) ? sfpDoc.eeprom_addr[0] : null;
 		const a0ByChip = !isPrx300 && ((typeof a0Addr === 'number') ? a0Addr === 0xFF : gpon.stickEeprom(data[10]) === 'chip');
 		const a0Listen = !isPrx300 && (typeof a0Addr === 'number') && a0Addr !== 0xFF && (a0Addr & 0x80) !== 0;

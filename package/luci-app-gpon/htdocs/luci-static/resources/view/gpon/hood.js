@@ -379,9 +379,9 @@ return view.extend({
 				body: [
 					this.tiles([ 'cpu.util_pm', 'cpu.util0_pm', 'cpu.util1_pm', 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz', 'cpu.irq_pm', 'soc.die_c100', 'soc.die1_c100', 'live.sample_us' ]),
 					E('div', { 'class': 'ppg-grid' }, [
-						ppg.box(_('CPU utilisation'), [ E('div', { 'class': 'ppw-gauges' }, [
-							ppw.gauge({ live: P, id: 'cpu.util_pm', size: 140, title: _('Total (4 CPUs)') }).node,
-							ppw.gauge({ live: P, id: 'cpu.util0_pm', size: 140, title: 'CPU0' }).node ]) ]),
+						ppg.box(_('Utilisation per CPU'), [ E('div', { 'class': 'ppw-gauges' }, [
+							ppw.gauge({ live: P, id: 'cpu.util0_pm', size: 140, title: 'CPU0' }).node,
+							ppw.gauge({ live: P, id: 'cpu.util1_pm', size: 140, title: _('CPU1') }).node ]) ]),
 						ppg.box(_('Who runs where'), [ mt, E('p', { 'class': 'ppg-note' }, [ _('Linux SMP schedules kernel interrupts, PON mailbox, GSWIP switchdev, omcid, omci_ngd, and web UI across all four hardware threads.') ]) ]),
 						ppg.box(_('SFP EEPROM'), [
 							E('p', { 'class': 'ppg-note' }, [ _('Hardware I2C chip') ]),
@@ -607,15 +607,22 @@ return view.extend({
 		this.tcBox = E('div', {}, [ E('p', { 'class': 'ppg-empty', 'data-wait': '1' }, [ _('Reading the OLT configuration…') ]) ]);
 		this.alBox = E('div');
 		this.lineKv = E('div');
-		return ppg.section({ id: 'gpon', icon: 'globe', title: this.ponLabel(), rt: [ 'pon.state', 'pon.us_grant_kbps', 'gtc.fec_corr_ps', 'gtc.bip_ps', 'gtc.hec_uncorr_ps' ],
+		const gponRt = this.isPrx
+			? [ 'pon.state', 'gtc.fec_corr_ps', 'gtc.bip_ps', 'gtc.hec_uncorr_ps' ]
+			: [ 'pon.state', 'pon.us_grant_kbps', 'gtc.fec_corr_ps', 'gtc.bip_ps', 'gtc.hec_uncorr_ps' ];
+		const gponTiles = this.isPrx
+			? [ 'pon.state', 'gtc.eqd', 'gtc.fec_corr_ps', 'gtc.fec_uncorr_ps', 'gtc.bip_ps', 'gtc.hec_corr_ps',
+				'gtc.hec_uncorr_ps', 'gtc.drop_ps', 'psm.state' ]
+			: [ 'pon.state', 'pon.us_grant_kbps', 'pon.us_alloc_ps', 'gtc.eqd', 'gtc.fec_corr_ps', 'gtc.fec_uncorr_ps', 'gtc.bip_ps', 'gtc.hec_corr_ps',
+				'gtc.hec_uncorr_ps', 'gtc.drop_ps', 'psm.state' ];
+		return ppg.section({ id: 'gpon', icon: 'globe', title: this.ponLabel(), rt: gponRt,
 			lead: _('How the module registers with the OLT: from O1 (looking for the signal) to O5 (in service), and how clean the line is.'),
 			body: [
 				this.stepBox,
 				ppw.stateStrip({ live: P, id: 'pon.state', window: '24h' }).node,
 				ppg.box(_('The fibre you share with other homes'), [ ppw.fibre({ live: P }).node ]),
 				ppg.box(_('This line, as the module measures it'), [ this.lineKv ]),
-				this.tiles([ 'pon.state', 'pon.us_grant_kbps', 'pon.us_alloc_ps', 'gtc.eqd', 'gtc.fec_corr_ps', 'gtc.fec_uncorr_ps', 'gtc.bip_ps', 'gtc.hec_corr_ps',
-					'gtc.hec_uncorr_ps', 'gtc.drop_ps', 'psm.state' ]),
+				this.tiles(gponTiles),
 				ppg.box(_('GTC alarms'), [ this.alBox ]),
 				E('div', { 'class': 'ppg-grid' }, [
 					ppg.box(_('What happened'), [ this.tlBox ]),
