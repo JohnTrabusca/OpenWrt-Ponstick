@@ -1427,6 +1427,61 @@ static bool prx300_uci_opt_read(const char *path, const char *sec_name,
 	return false;
 }
 
+static bool prx300_uci_netif_claimed(const char *ifname)
+{
+	FILE *f;
+	char line[256], cur_dev[64], cur_proto[32], cur_auto[8], cur_dis[8];
+	bool in_if = false;
+
+	if (!ifname || !ifname[0])
+		return false;
+	f = fopen("/etc/config/network", "re");
+	if (!f)
+		return false;
+
+	cur_dev[0] = cur_proto[0] = cur_auto[0] = cur_dis[0] = '\0';
+	while (fgets(line, sizeof line, f)) {
+		const char *p = line;
+		char kw[32], k[64], v[128];
+
+		if (!prx300_uci_tok(&p, kw, sizeof kw))
+			continue;
+		if (strcmp(kw, "config") == 0) {
+			if (in_if && strcmp(cur_dev, ifname) == 0 &&
+			    cur_proto[0] && strcmp(cur_proto, "none") != 0 &&
+			    strcmp(cur_auto, "0") != 0 &&
+			    strcmp(cur_dis, "1") != 0) {
+				fclose(f);
+				return true;
+			}
+			in_if = prx300_uci_tok(&p, k, sizeof k) &&
+				strcmp(k, "interface") == 0;
+			cur_dev[0] = cur_proto[0] = cur_auto[0] = cur_dis[0] = '\0';
+		} else if (in_if && strcmp(kw, "option") == 0) {
+			if (prx300_uci_tok(&p, k, sizeof k) &&
+			    prx300_uci_tok(&p, v, sizeof v)) {
+				if (strcmp(k, "device") == 0 || strcmp(k, "ifname") == 0)
+					snprintf(cur_dev, sizeof cur_dev, "%s", v);
+				else if (strcmp(k, "proto") == 0)
+					snprintf(cur_proto, sizeof cur_proto, "%s", v);
+				else if (strcmp(k, "auto") == 0)
+					snprintf(cur_auto, sizeof cur_auto, "%s", v);
+				else if (strcmp(k, "disabled") == 0)
+					snprintf(cur_dis, sizeof cur_dis, "%s", v);
+			}
+		}
+	}
+	if (in_if && strcmp(cur_dev, ifname) == 0 &&
+	    cur_proto[0] && strcmp(cur_proto, "none") != 0 &&
+	    strcmp(cur_auto, "0") != 0 &&
+	    strcmp(cur_dis, "1") != 0) {
+		fclose(f);
+		return true;
+	}
+	fclose(f);
+	return false;
+}
+
 static bool prx300_uci_device_mac(const char *path, const char *dev_name,
 				   char *out, size_t cap)
 {
@@ -2335,7 +2390,13 @@ static void prx300_svc_apply_locked(void)
 
 		if (r->router_vid >= 1 && r->router_vid <= 4094 &&
 		    r->olt_vid >= 1 && r->olt_vid <= 4094) {
-			/* Case 1: Tagged <-> Tagged (N:1 shared bridge when multiple router VIDs share one OLT VID) */
+			/* Case 1: Tagged <-> Tagged (N:1 shared bridge when multiple router VIDs share one OLT VID).
+			 * If an active L3 UCI interface (e.g. PPPoE/DHCP WAN) claims gem<id>.<olt_vid>,
+			 * leave that VLAN subinterface unbridged for netifd instead of deleting/enslaving it. */
+			char gem_vif[24];
+			snprintf(gem_vif, sizeof gem_vif, "%s.%d", gem_if, r->olt_vid);
+			if (!r->mc && prx300_uci_netif_claimed(gem_vif))
+				continue;
 			if (!r->mc && prx300_rule_is_nto1(r->gem_id, r->olt_vid, r->router_vid))
 				prx300_want_tagged_nto1(&d, gem_if, r->gem_id, r->router_vid,
 							r->olt_vid, r->olt_pcp);
@@ -2348,7 +2409,11 @@ static void prx300_svc_apply_locked(void)
 			 * If another rule for the same GEM + OLT VID already bridges it
 			 * tagged (e.g. tvlan overrides an overlapping uvlan), do not
 			 * steal gem<id>.<olt_vid> back into swu0. */
+			char gem_vif[24];
 			bool shadowed = false;
+			snprintf(gem_vif, sizeof gem_vif, "%s.%d", gem_if, r->olt_vid);
+			if (!r->mc && prx300_uci_netif_claimed(gem_vif))
+				continue;
 			for (u32 j = 0; j < g_svc_nrules; j++) {
 				const struct prx300_svc_rule *o = &g_svc_rules[j];
 				if (o->gem_id == r->gem_id && o->olt_vid == r->olt_vid &&
@@ -2366,6 +2431,8 @@ static void prx300_svc_apply_locked(void)
 			   (r->mc && r->router_vid == PRX300_SVC_VID_UNTAGGED &&
 			    (r->olt_vid == PRX300_SVC_VID_UNTAGGED || r->olt_vid == PRX300_SVC_VID_ANY))) {
 			/* Case 3: Transparent Unicast or explicit untagged Multicast */
+			if (!r->mc && prx300_uci_netif_claimed(gem_if))
+				continue;
 			if (!has_untag)
 				prx300_want_transp(&d, gem_if, legacy_brlan);
 		} else if (r->mc && r->router_vid >= 1 && r->router_vid <= 4094 &&
