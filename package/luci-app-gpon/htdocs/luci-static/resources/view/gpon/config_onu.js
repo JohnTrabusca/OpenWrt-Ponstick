@@ -131,6 +131,7 @@ const ONU_MODE = {
 	"omci_lpwd": { "simple": "basic" },
 	"ploam_password_fmt": { "simple": "basic" },
 	"ploam_password": { "simple": "basic" },
+	"omci_psk": { "simple": "basic" },
 	"_laser_tx": { "simple": "basic" },
 	"_persona_now": { "simple": "ident" },
 	"persona": { "simple": "ident" },
@@ -592,6 +593,15 @@ return view.extend({
 			gpon.applyText(caps, 'gpon.onu.ploam_password') + '\n' +
 			/* #526 IO7 (#597): the conventions for "no password" */
 			_('No password from the operator: leave the field empty, and the ONU sends 10 bytes of 0x00. Some OLTs expect ten "0" characters instead (0x30, this module\'s factory value) or ten spaces (0x20): if registration fails with an empty password, try those.'));
+
+		o = s.taboption('basic', form.Value, 'omci_psk', _('OMCI Enhanced Security (ME 332 PSK)'),
+			_('Optional pre-shared key for ITU-T G.988 ME 332 mutual authentication. Leave empty to disable, select "auto" to derive from LOID / Password / SN, or enter a custom ASCII / 32-hex-digit PSK.'));
+		o.rmempty = true;
+		o.value('', _('Disabled'));
+		o.value('auto', _('Auto (LOID / Password / SN)'));
+		o.validate = gpon.vKey('gpon.onu.omci_psk');
+		T(o, (K('gpon.onu.omci_psk') || _('Enables G.988 ME 332 Enhanced Security Control when set to "auto" or a custom PSK (ASCII or 32 hex digits).')) + '\n' +
+			(restarts('gpon.onu.omci_psk') ? gpon.omcidRestartText() : gpon.applyText(caps, 'gpon.onu.omci_psk')));
 
 		if (isPrx300 && liveStatus.tx_disable != null) {
 			o = s.taboption('basic', form.DummyValue, '_laser_tx', _('Optical Transmitter'),
