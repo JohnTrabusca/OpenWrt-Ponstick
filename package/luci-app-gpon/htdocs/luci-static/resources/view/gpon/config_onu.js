@@ -4,6 +4,7 @@
 'require uci';
 'require ui';
 'require fs';
+'require poll';
 'require network';
 'require tools.gpon as gpon';
 'require tools.gpon_svg as gsvg';
@@ -164,6 +165,7 @@ const ONU_MODE = {
 	"pon_load_sweep": {},
 	"start_offset_learn": {},
 	"olt_fw_guard": { "def": [ null, "1" ] },
+	"power_saving": {},
 	"disable_rx_los_status": { "def": [ "1" ] },
 	"ignore_rx_loss": { "def": [ null, "0" ] },
 	"sn_power_cycling": { "def": [ null, "0" ] },
@@ -173,9 +175,11 @@ const ONU_MODE = {
 	"host_shaper": {},
 	"host_shaper_rate": {},
 	"host_shaper_burst": {},
+	"lldp_mndp": {},
 	"asc": { "def": [ null, "0" ] },
 	"cpu_boost": { "def": [ null, "0" ] },
 	"allow_host_boot_env": { "uci": "sfp_eeprom.default", "def": [ null, "0", "no", "off", "false" ] },
+	"chip_write": { "uci": "sfp_eeprom.default" },
 	"a0_vendor_name": { "uci": "sfp_eeprom.default" },
 	"a0_vendor_oui": { "uci": "sfp_eeprom.default" },
 	"a0_vendor_pn": { "uci": "sfp_eeprom.default" },
@@ -1379,6 +1383,15 @@ return view.extend({
 		o.rmempty = true;
 		T(o, K('gpon.onu.start_offset_learn'));
 
+		/* what the module does with the power-saving mode the OLT sets (ME 336): omcid reads gpon.onu.power_saving at its start and
+		 * reload and applies a change at once (never: the driver told to stay awake; olt: the mode the OLT set). The two choices
+		 * are the option's own texts (the module's table, parts 0 and 1), so the page holds no wording of its own */
+		o = s.taboption('advanced', form.ListValue, 'power_saving', _('Power saving'));
+		o.value('never', K('gpon.onu.power_saving', 0));
+		o.value('olt', K('gpon.onu.power_saving', 1));
+		o.default = 'never';
+		o.rmempty = true;
+
 		/* (W1234, W1231 C1: the compatibility switches — gpon.onu.omci_iop_mask — are on GPON › ONT Profile, the one editor of what
 		 * the OLT sees beyond the label values; failsafe_delay, the other hidden setting of TASKS #486 P6 here, stays below) */
 
@@ -1491,8 +1504,69 @@ return view.extend({
 		const a0Listen = !isPrx300 && (typeof a0Addr === 'number') && a0Addr !== 0xFF && (a0Addr & 0x80) !== 0;
 		const sidDoc = (a0ByChip && data[10] && data[10].stick_id) || null;
 		const chipValid = (sidDoc && sidDoc.eeprom && typeof sidDoc.eeprom.chip_valid === 'boolean') ? sidDoc.eeprom.chip_valid : null;
-		const chipHas = { a0_vendor_name: String((sidDoc && sidDoc.user_set && sidDoc.user_set.chip_vendor) || '').trim(),
-			a0_vendor_pn: String((sidDoc && sidDoc.user_set && sidDoc.user_set.chip_pn) || '').trim() };
+		/* both checksums of the chip's content right (true / false), null when not read */
+		const chipCcOk = (sidDoc && sidDoc.eeprom && typeof sidDoc.eeprom.chip_cc_ok === 'boolean') ? sidDoc.eeprom.chip_cc_ok : null;
+		const chipOf = function(k) { return String((sidDoc && sidDoc.user_set && sidDoc.user_set[k]) || '').trim(); };
+		const chipHas = { a0_vendor_name: chipOf('chip_vendor'), a0_vendor_oui: chipOf('chip_oui'), a0_vendor_pn: chipOf('chip_pn'),
+			a0_vendor_rev: chipOf('chip_rev'), a0_vendor_sn: chipOf('chip_sn'), a0_date_code: chipOf('chip_date') };
+		/* Writing the board's own chip: what the EEPROM monitor reports about it (sfp_i2c.json chip_write). Only on a board whose
+		 * chip answers A0h and that the monitor says can be written: then a switch lets the owner store the six fields in the chip.
+		 * Switched off, the fields show the chip's values read-only (a twin of each field); switched on, the fields themselves are
+		 * editable. Every other board draws this tab exactly as before. */ /*@ TASKS #893 piece 6, s/PAGE.md states A, B, C and E (D withdrawn: no dialog before Save & Apply, gate V4) */
+		const cwOf = function(doc) {
+			const c = doc && doc.sfp_i2c && doc.sfp_i2c.chip_write;
+			return (c && typeof c === 'object') ? c : null;
+		};
+		const cw0 = a0ByChip ? cwOf(data[3]) : null;
+		const cwCan = !!(cw0 && cw0.supported === true);
+		/* the result line under the switch: the last write as the module reports it, drawn again by the poll below. Set in the
+		 * theme's text face, as the help text above it (footstrap gives every readout in a field its monospaced face; the same
+		 * idiom as gpon.js's cell rows); the mark stays */
+		const cwLine = E('div', { 'class': 'gpon-chipw-line', 'aria-live': 'polite' });
+		if (cwCan || cw0)
+			ppt.css('gpon-chipw', [ '.cbi-value-field .gpon-chipw-line, .cbi-value-field .gpon-chipw-line *, ' +
+				'.cbi-value-field .gpon-chipw-why { font-family:var(--fs-font-sans, inherit) }' ]);
+		const CW_SAY = {
+			target: _('The module refused the new content.'),
+			no_chip: _('No chip with module data was found.'),
+			second_device: _('The chip also answers at the second address (A2h).'),
+			router_unlocked: _('The router has unlocked the module\'s EEPROM with its password. The chip is not written while it is unlocked.'),
+			in_progress: _('The router kept the I2C bus busy. The write is tried again when the module next starts.'),
+			wp_control: _('The chip\'s write protection could not be switched off.'),
+			not_ready: _('The chip stopped answering during the write.'),
+			nak: _('The chip is protected against writing in a way the module cannot switch off.'),
+			verify: _('The chip does not hold the values that were written.'),
+			unread: _('The chip could not be read back after the write. It is checked again when the module next starts.'),
+			journal: _('The record kept before a write could not be saved, so nothing was written.'),
+			pending: _('An earlier write that did not finish has to be completed first.'),
+			unreadable: _('The chip\'s content could not be read.'),
+			engine: _('The module was not ready to write. It is tried again when the module next starts.')
+		};
+		CW_SAY.bus_busy = CW_SAY.in_progress;
+		CW_SAY.unchanged = CW_SAY.nak;
+		/* `at` is on the document's clock (updated_s, seconds since the module started): turned into the time of day here */
+		const cwWhen = function(at, upd) {
+			if (typeof at !== 'number' || typeof upd !== 'number' || at > upd)
+				return null;
+			const d = new Date(Date.now() - (upd - at) * 1000);
+			return (d.toDateString() === new Date().toDateString()) ? hhmm(d) : d.toLocaleDateString() + ' ' + hhmm(d);
+		};
+		const cwDraw = function(c, upd) {
+			let line = null;
+			if (c && c.journal === 'pending')
+				line = stLine('warn', _('A write did not finish. It is completed when the module next starts.'));
+			else if (c && c.state === 'ok') {
+				const t = cwWhen(c.at, upd);
+				line = stLine('ok', _('Written into the chip.') + (t ? ' ' + t : ''));
+			}
+			else if (c && (c.state === 'failed' || c.state === 'refused')) {
+				const w = String(c.reason == null ? '' : c.reason);
+				line = stLine('err', Object.prototype.hasOwnProperty.call(CW_SAY, w) ? _('Not written: %s').format(CW_SAY[w])
+					: _('Not written (the module\'s reason: %s).').format(w));
+			}
+			ppt.content(cwLine, line ? [ line ] : []);
+		};
+		cwDraw(cw0, data[3] ? data[3].updated_s : null);
 		const a0Now = a0ByChip ? null : (sfpDoc.identity || null);
 		const a0Orig = sfpDoc.identity_original || null;
 		const a0Apply = (eff('sfp_eeprom.default.a0_vendor_name') === 'live')
@@ -1513,15 +1587,46 @@ return view.extend({
 		const A0_KEY = { a0_vendor_name: 'vendor', a0_vendor_oui: 'vendor_oui', a0_vendor_pn: 'part_number', a0_vendor_rev: 'revision',
 			a0_vendor_sn: 'vendor_sn', a0_date_code: 'date_code' };
 		/* each field validates as the EEPROM monitor reads it (the registry's a0 forms: sfp_img.c sfp_a0v_parse, W1025) */
+		/* TASKS #886: the chip's own value IS the field's content — read-only, never stored, never validated (it is the chip's,
+		 * whatever it holds); an empty field of a chip that was read says so. `opt` = the a0_* option whose chip value it shows */
+		const chipShown = function(f, opt, tip) {
+			const cv = chipHas[opt] || '';
+			f.readonly = true;
+			f.cfgvalue = function() { return cv; };
+			f.write = function() {};
+			f.remove = function() {};
+			f.placeholder = (!cv && chipValid === true) ? _('(empty)') : '';
+			T(f, tip);
+			return f;
+		};
 		const a0Field = function(f, tip) {
 			const cur = a0Now ? a0Now[A0_KEY[f.option]] : null;
 			f.uciconfig = 'sfp_eeprom';
 			f.ucisection = 'default';
 			f.rmempty = true;
-			/* empty keeps the module's value: show that value greyed (what an empty field means), else say so */
-			f.placeholder = a0ByChip ? (chipHas[f.option] || '') : (cur != null && cur !== '') ? cur : _('empty: keep what the module presents');
-			f.validate = gpon.vKey('sfp_eeprom.default.' + f.option);
 			f.readonly = a0ByChip;
+			if (cwCan) {
+				/* a chip that can be written: the field is the a0_* option, editable while the switch is on; an empty field keeps
+				 * what the chip holds (its value greyed). Kept in UCI while the switch is off (retain). Its twin, shown while the
+				 * switch is off, is the read-only chip value as on a chip board that cannot be written */
+				const cv = chipHas[f.option] || '';
+				f.readonly = false;
+				f.retain = true;
+				f.depends('chip_write', '1');
+				f.placeholder = cv || ((chipValid === true) ? _('(empty)') : '');
+				f.validate = gpon.vKey('sfp_eeprom.default.' + f.option);
+				T(f, tip);
+				const tw = s.taboption('sfp', form.Value, '_chip_' + f.option, f.title);
+				tw.uciconfig = 'sfp_eeprom';
+				tw.ucisection = 'default';
+				tw.depends('chip_write', '0');
+				return chipShown(tw, f.option, tip);
+			}
+			if (a0ByChip)
+				return chipShown(f, f.option, tip);
+			/* empty keeps the module's value: show that value greyed (what an empty field means), else say so */
+			f.placeholder = (cur != null && cur !== '') ? cur : _('empty: keep what the module presents');
+			f.validate = gpon.vKey('sfp_eeprom.default.' + f.option);
 			T(f, tip + '\n' + a0Keep + '\n' + a0Apply);
 			return f;
 		};
@@ -1530,12 +1635,41 @@ return view.extend({
 		o.rawhtml = true;
 		o.default = '<div class="alert-message ' + ((a0ByChip && chipValid === false) ? 'warning' : 'notice') + '">' + (a0ByChip
 			? ((chipValid === false) ? _('The module\'s own EEPROM chip answers the router, but it holds no identity a router can use. Set "Identity Source" below to Automatic or Emulated.')
-				: (chipValid === true && chipHas.a0_vendor_name && chipHas.a0_vendor_pn) ? _('The module\'s own EEPROM chip gives the router its identity: vendor %s, part number %s. The module cannot change what the chip holds.').format('<code>%h</code>'.format(chipHas.a0_vendor_name), '<code>%h</code>'.format(chipHas.a0_vendor_pn))
+				: (chipValid === true && chipHas.a0_vendor_name && chipHas.a0_vendor_pn) ? (cwCan ? _('The module\'s own EEPROM chip gives the router its identity: vendor %s, part number %s.')
+					: _('The module\'s own EEPROM chip gives the router its identity: vendor %s, part number %s. The module cannot change what the chip holds.')).format('<code>%h</code>'.format(chipHas.a0_vendor_name), '<code>%h</code>'.format(chipHas.a0_vendor_pn))
 				: (chipValid === true) ? _('A physical EEPROM chip on this module answers the router for these values.')
-				: _('The module\'s own EEPROM chip answers the router; the module could not read what it holds.'))
+				: _('The module\'s own EEPROM chip answers the router; the module could not read what it holds.')) +
+				/* a chip whose checksum is wrong (stick_id's chip_cc_ok false; true or not read: nothing), and where the chip can be
+				 * written, that storing the values corrects it */ /*@ TASKS #893, the coordinator 2026-12-08 */
+				((chipCcOk === false) ? ' ' + _('Its checksum is wrong: a router may refuse the module for it.') +
+					(cwCan ? ' ' + _('Storing the values in the chip corrects it.') : '') : '')
 			: _('What the router reads from the module (SFF-8472 page A0h). Some routers and switches accept only certain SFP vendors or part numbers; these fields let the module present other values. Wrong values can make a router refuse the module. The OLT never reads these fields: they do not change the GPON serial or the ONU identity.')) +
 			(a0Listen ? '<br />' + _('Not decided yet (the router has not read): the module answers at A0h once the router reads it and no other device answers.') : '') +
 			'</div>';
+
+		/* the switch that lets the module write the six fields into the board's own chip, and the last write's result under it.
+		 * Off = the option removed (the module never writes the chip) */
+		if (cwCan) {
+			o = s.taboption('sfp', form.Flag, 'chip_write', _('Store these values in the module\'s chip'),
+				_('This board\'s own memory chip holds the six values the router reads. Switched on, what you enter here is written into the chip and stays there under any firmware. What the chip held before the first write is kept in /etc/omci-ng/chip_a0.original.'));
+			o.uciconfig = 'sfp_eeprom';
+			o.ucisection = 'default';
+			o.enabled = '1';
+			o.disabled = '0';
+			o.default = '0';
+			o.rmempty = true;
+			below(o, function() { return cwLine; });
+			T(o, K('sfp_eeprom.default.chip_write'));
+			/* the result line follows the module's status document while this tab is shown (the page has no other poll) */
+			poll.add(function() {
+				if (!cwLine.isConnected || cwLine.offsetParent === null)
+					return Promise.resolve();
+				return L.resolveDefault(fs.read('/var/run/omci-ng/sfp_i2c.json').then(JSON.parse), null).then(function(j) {
+					if (j)
+						cwDraw(cwOf(j), j.updated_s);
+				});
+			}, 5);
+		}
 
 		o = s.taboption('sfp', form.Value, 'a0_vendor_name', _('Vendor Name'), a0Desc('vendor'));
 		a0Field(o, _('The SFP vendor name the router shows for the module (up to 16 characters).'));
@@ -1549,6 +1683,15 @@ return view.extend({
 		a0Field(o, _('The module serial number the router shows (up to 16 characters). It identifies this unit: reports leave it out unless you allow personal data.'));
 		o = s.taboption('sfp', form.Value, 'a0_date_code', _('Date Code'), a0Desc('date_code'));
 		a0Field(o, _('The manufacturing date code: YYMMDD, optionally followed by a 1-2 character lot code.'));
+
+		/* a chip that cannot be written: one line under the six fields, only when the reason is a second device on the chip (any
+		 * other reason says nothing here) */
+		if (cw0 && !cwCan && cw0.why_not === 'second_device') {
+			o = s.taboption('sfp', form.DummyValue, '_chip_why', ' ');
+			o.renderWidget = function() {
+				return E('div', { 'class': 'gpon-chipw-why' }, [ _('This module\'s chip cannot be written from here: it also answers at the second address (A2h).') ]);
+			};
+		}
 
 		/* TASKS #623 (user 2026-10-15): A0h byte 12, the nominal bit rate the host reads (units of 100 MBd). Empty = follow the lane
 		 * (sgmii_mode: 25 for every 2.5G / auto arm, the stored byte for a 1G-only lane), 'factory' = the stored byte, 1..255 = that
