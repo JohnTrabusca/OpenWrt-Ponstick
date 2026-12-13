@@ -5,9 +5,24 @@ KERNEL_ENTRY := 0xa0020000
 
 # Lantiq/MaxLinear PRX300 U-Boot "update_fullimage" multi-uImage format:
 #   outer IH_TYPE_MULTI wrapping concatenated [kernel uImage] + [Bootcore uImage] + [RootFS uImage].
-# Defaults to target/linux/lantiq/prx300/bootcore.uimg if present (override via PRX300_BOOTCORE=...).
-PRX300_BOOTCORE ?= $(wildcard ../prx300/bootcore.uimg)
+# Builds the open-source MIPS 4Kec Bootcore uImage from ../prx300/bootcore by default
+# (override via PRX300_BOOTCORE=/path/to/custom.uimg if needed).
+PRX300_BOOTCORE_SRC := ../prx300/bootcore
+PRX300_BOOTCORE_OUT := $(KDIR)/bootcore/bootcore.uimg
+PRX300_BOOTCORE ?= $(PRX300_BOOTCORE_OUT)
+
+define Build/prx300-bootcore
+	$(if $(filter $(PRX300_BOOTCORE_OUT),$(PRX300_BOOTCORE)), \
+		$(MAKE) -C $(PRX300_BOOTCORE_SRC) \
+			CROSS_COMPILE="$(TARGET_CROSS)" \
+			MKIMAGE="$(STAGING_DIR_HOST)/bin/mkimage" \
+			BUILD_DIR="$(KDIR)/bootcore" \
+			OUT="$(PRX300_BOOTCORE_OUT)" \
+	)
+endef
+
 define Build/prx300-fullimage
+	$(call Build/prx300-bootcore)
 	dd if=$(IMAGE_ROOTFS) of=$@.rootfs bs=16 conv=sync
 	mkimage -A mips -O linux -C lzma -T filesystem -a 0x00 \
 		-e 0x00 -n 'UGW RootFS' \
