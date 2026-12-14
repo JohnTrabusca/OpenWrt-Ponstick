@@ -29,7 +29,7 @@
                                                      maximum pcluster (the kernel's Z_EROFS_PCLUSTER_MAX_SIZE); the falcon
                                                      rootfs uses 512 KiB since r629 (TASKS #578), 256 KiB r605-r628 */
 #define SI_OUT_CAP   (256u << 10)                  /* one decompressed squashfs block (block_size <= this) */
-#define SI_XZ_CAP    ((1u << 20) + (96u << 10))    /* the decoders' state + the MicroLZMA dictionary (<= 1 MiB) */
+#define SI_XZ_CAP    (2u << 20)                    /* the decoders' state + MicroLZMA / Zstd window (<= 1 MiB) */
 #define SI_META_CAP  (4u * 8192u)                  /* metadata caches (squashfs: 2 x 8 KiB; EROFS: 2 x one block) */
 #define SI_ARENA_CAP (128u << 10)                  /* file texts, package strings, the EROFS directory block */
 #define SI_JSON_CAP  (192u << 10)                  /* the rendered document */
@@ -121,6 +121,11 @@ void si_error(struct si *s, const char *code);
 int si_read(struct si *s, u64 off, void *buf, u32 n);
 /* the xz decoders' allocator (xz_config.h kmalloc/vmalloc) works on the si this points to */
 void si_xz_bind(struct si *s);
+/* Zstd static DStream wrapper over si->mem.xz (si_zstd.c) */
+void *si_zstd_alloc(u32 window_size);
+int si_zstd_reset(void *ctx);
+int si_zstd_run(void *ctx, const u8 *in, size_t in_size, size_t *in_pos,
+		u8 *out, size_t out_size, size_t *out_pos);
 
 /* the whole inspection; never fails — every problem is an error code in s */
 void si_inspect(struct si *s);

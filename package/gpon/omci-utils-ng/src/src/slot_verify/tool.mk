@@ -20,7 +20,7 @@ SV_DIR  := src/slot_verify
 # and a build here that links the applet derives from it
 OMNG_SRC_slot_verify := $(addprefix $(SV_DIR)/,slot_verify.c sv_core.c)   # the decoders: OMNG_FLASH_READERS
 SV_INC  := -I$(SV_DIR) -Isrc/slot_inspect -Isrc/slot_inspect/xz-embedded -Isrc/flash_test -Isrc/flash_health -Isrc/common
-SV_SRC  := $(OMNG_SRC_slot_verify) $(addprefix src/slot_inspect/,si_core.c si_sqfs.c si_erofs.c si_pkg.c si_xz.c) \
+SV_SRC  := $(OMNG_SRC_slot_verify) $(addprefix src/slot_inspect/,si_core.c si_sqfs.c si_erofs.c si_pkg.c si_xz.c si_zstd.c) \
            src/flash_test/ft_core.c src/flash_health/fh_core.c src/common/omng_status.c src/common/omng_env.c
 SV_WORK ?= $(abspath $(SCRATCH))/slot_verify
 

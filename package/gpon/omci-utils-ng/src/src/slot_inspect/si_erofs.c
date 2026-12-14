@@ -85,6 +85,8 @@ struct erofs {
 	u64 root_nid, packed_nid;
 	u32 dict;
 	struct xz_dec_microlzma *lz;
+	u32 zstd_win;
+	void *zstd;
 	/* one-block metadata cache x 2 */
 	u8 *cbuf[2];
 	u64 cblk[2];
@@ -536,6 +538,48 @@ static int lzma_whole(struct erofs *e, const struct zmap *map, u32 n)
 	return 0;
 }
 
+static int zstd_load(struct erofs *e, const struct zmap *map, u32 *zp)
+{
+	struct si *s = e->s;
+	int r = fsread(e, map->pa, s->mem.in, (u32)map->plen);
+	if (r < 0) return r;
+	u32 lim = (u32)MIN(map->plen, (u64)(e->bs - (map->pa & (e->bs - 1u)))), z = 0;
+	while (z < lim && s->mem.in[z] == 0) z++;
+	if (z == lim) return bad(e, "erofs_zstd_error");
+	if (!e->zstd) {
+		e->zstd = si_zstd_alloc(e->zstd_win);
+		if (!e->zstd) return bad(e, "out_of_memory");
+	}
+	*zp = z;
+	return 0;
+}
+
+static int zstd_whole(struct erofs *e, const struct zmap *map, u32 n)
+{
+	struct si *s = e->s;
+	s->cache_valid = false;
+	u32 z;
+	int r = zstd_load(e, map, &z);
+	if (r < 0) return r;
+	if (si_zstd_reset(e->zstd) < 0) return bad(e, "erofs_zstd_error");
+	size_t ip = 0, op = 0;
+	u32 stall = 0;
+	while (op < n) {
+		size_t ip0 = ip, op0 = op;
+		int zr = si_zstd_run(e->zstd, s->mem.in + z, (size_t)map->plen - z, &ip, s->mem.cache, n, &op);
+		if (zr < 0) return bad(e, "erofs_zstd_error");
+		if (zr > 0) break;
+		if (op == op0 && ip == ip0 && ++stall > 2u) return bad(e, "erofs_zstd_error");
+	}
+	if (op < n) return bad(e, "erofs_zstd_error");
+	s->cache_valid = true;
+	s->cache_pa = map->pa;
+	s->cache_plen = map->plen;
+	s->cache_len = n;
+	s->cache_fills++;
+	return 0;
+}
+
 static int emit_extent(struct erofs *e, struct ino *i, const struct zmap *map, u64 a, u64 b, si_sink sink, void *sctx)
 {
 	struct si *s = e->s;
@@ -579,7 +623,7 @@ static int emit_extent(struct erofs *e, struct ino *i, const struct zmap *map, u
 		}
 		return 0;
 	}
-	if (map->alg != ALG_LZMA) return bad(e, "erofs_comp_unsupported");
+	if (map->alg != ALG_LZMA && map->alg != ALG_ZSTD) return bad(e, "erofs_comp_unsupported");
 	if (map->plen > SI_IN_CAP) return bad(e, "erofs_pcluster_too_big");
 	if (s->mem.cache && map->llen && b <= map->llen) {
 		/* the whole extent, decoded once, served from the cache to every reader of the same pcluster */
@@ -588,7 +632,8 @@ static int emit_extent(struct erofs *e, struct ino *i, const struct zmap *map, u
 				s->cache_too_big++;
 				goto stream;
 			}
-			int r = lzma_whole(e, map, (u32)map->llen);
+			int r = (map->alg == ALG_ZSTD) ? zstd_whole(e, map, (u32)map->llen)
+						       : lzma_whole(e, map, (u32)map->llen);
 			if (r) return r;
 		} else {
 			s->cache_hits++;
@@ -602,6 +647,34 @@ static int emit_extent(struct erofs *e, struct ino *i, const struct zmap *map, u
 		return 0;
 	}
 stream:;
+	if (map->alg == ALG_ZSTD) {
+		u32 z;
+		int r = zstd_load(e, map, &z);
+		if (r < 0) return r;
+		if (si_zstd_reset(e->zstd) < 0) return bad(e, "erofs_zstd_error");
+		size_t ip = 0;
+		u64 done = 0;
+		u32 stall = 0;
+		while (done < b) {
+			u32 chunk = (u32)MIN((done < a ? a : b) - done, (u64)SI_OUT_CAP);
+			size_t op = 0, ip0 = ip;
+			int zr = si_zstd_run(e->zstd, s->mem.in + z, (size_t)map->plen - z, &ip, s->mem.out, chunk, &op);
+			if (zr < 0) return bad(e, "erofs_zstd_error");
+			if (done >= a && op) {
+				r = sink(sctx, s->mem.out, (u32)op);
+				if (r) return r;
+			}
+			done += op;
+			if (zr > 0) break;
+			if (!op && ip == ip0) {
+				if (++stall > 2u) return bad(e, "erofs_zstd_error");
+			} else {
+				stall = 0;
+			}
+		}
+		if (done < b) return bad(e, "erofs_zstd_error");
+		return 0;
+	}
 	u32 z;
 	int r = lzma_load(e, map, &z);
 	if (r < 0) return r;
@@ -903,6 +976,18 @@ int si_erofs_open(struct si *s, u64 off, void **fsp, const struct si_fsops **ops
 					si_error(s, "erofs_dict_too_big");
 					e->dict = 0;                            /* lzma extents then fail as erofs_comp_unsupported */
 					e->algs &= (u16)~(1u << ALG_LZMA);
+				}
+			} else if (alg == ALG_ZSTD) {
+				if (len < 6u || mcopy(e, pos, c, 6) < 0) {
+					si_error(s, "erofs_bad_super");
+					return -EIO;
+				}
+				if (c[0] != 0 || c[1] > 10u) {
+					si_error(s, "erofs_dict_too_big");
+					e->zstd_win = 0;
+					e->algs &= (u16)~(1u << ALG_ZSTD);
+				} else {
+					e->zstd_win = 1u << ((u32)c[1] + 10u);
 				}
 			}
 			pos += len;

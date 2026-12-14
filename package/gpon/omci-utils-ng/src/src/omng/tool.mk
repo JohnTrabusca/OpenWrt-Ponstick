@@ -54,7 +54,7 @@ OMNG_GOI_ENGINE := src/optic/optic_cal.c src/goi_decode/gd_core.c src/goi_decode
 # (otop + gtop).
 OMNG_SEALED_TO_SHARED := src/config_onu/co_uboot.c src/qos_hw/qh.c src/qos_hw/qh_main.c src/omci_ngd/ngd_drv.c src/omci_ngd/ngd_live.c \
                          src/trace/trace_dec.c src/otop/otop_common.c
-OMNG_FLASH_READERS := $(addprefix src/slot_inspect/,si_core.c si_sqfs.c si_erofs.c si_pkg.c si_xz.c) \
+OMNG_FLASH_READERS := $(addprefix src/slot_inspect/,si_core.c si_sqfs.c si_erofs.c si_pkg.c si_xz.c si_zstd.c) \
                       src/flash_health/fh_core.c src/flash_test/ft_core.c \
                       src/uboot_inspect/ui_core.c src/uboot_inspect/ui_hash.c
 # (W867: ngd_ev.c, the driver-event model, left with the omci_ngd applet — TASKS #632 N2.7; no applet references it, the

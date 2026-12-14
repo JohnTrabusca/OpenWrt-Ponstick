@@ -25,7 +25,7 @@ SI_DIR   := src/slot_inspect
 # and a build here that links the applet derives from it
 OMNG_SRC_slot_inspect     := src/slot_inspect/slot_inspect.c   # its decoders: OMNG_FLASH_READERS (shared with slot_verify)
 SI_INC   := -I$(SI_DIR) -Isrc/common -Isrc/slot_inspect/xz-embedded
-SI_CORE  := $(addprefix $(SI_DIR)/,si_core.c si_sqfs.c si_erofs.c si_pkg.c si_xz.c)
+SI_CORE  := $(addprefix $(SI_DIR)/,si_core.c si_sqfs.c si_erofs.c si_pkg.c si_xz.c si_zstd.c)
 SI_WORK  ?= $(abspath $(SCRATCH))/slot_inspect
 # our EROFS flash image, named after the .config's OpenWrt device (image_name.py, #541: huawei_ma5671a; lantiq_falcon-sfp through
 # r605). Until that device has been built, the newest image of ours in bin/targets stands in (any EROFS image of ours is a valid
@@ -40,6 +40,7 @@ SI_UCODE_ROOT ?= $(STAGING_DIR)/target-mips_24kc_musl/root-lantiq
 
 # si_xz.c #includes the vendored xz-embedded sources; in omng it is a SHARED object (src/omng/tool.mk OMNG_FLASH_READERS, W852)
 $(BM)/omngobj/sh/si_xz.o: $(wildcard src/slot_inspect/xz-embedded/*.h src/slot_inspect/xz-embedded/*.c)
+$(BM)/omngobj/sh/si_zstd.o: src/slot_inspect/zstd-embedded/zstddeclib.c
 
 $(BH)/si_host: $(SI_DIR)/test/si_host.c $(SI_CORE) src/common/omng_status.c $(PURE_SRC) | $(BH)
 	$(HOSTCC) $(HOST_TEST_FL) $(SI_INC) -o $@ $< $(SI_CORE) src/common/omng_status.c $(PURE_SRC)
