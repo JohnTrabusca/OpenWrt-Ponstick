@@ -3853,6 +3853,9 @@ static void place_tv(const struct omcid_intent *in)
 	 * to P's plain VLAN handling): strip (a no-op on an untagged frame), or replace the VID (an untagged frame gets the tag) */
 	if (in->mc_untag) {
 		ds = 1;
+	} else if (in->mc_router_pcp >= 0 && in->mc_router_pcp <= 7) {
+		ds = 3;
+		dtci = (u16)(((u32)in->mc_router_pcp << 13) | (in->mc_vid & 0x0fffu));
 	} else {
 		ds = 4;
 		dtci = (u16)(((e.g.ds_ctrl >= 2 ? (u32)(e.g.ds_tci >> 13) : 0u) << 13) | in->mc_vid);

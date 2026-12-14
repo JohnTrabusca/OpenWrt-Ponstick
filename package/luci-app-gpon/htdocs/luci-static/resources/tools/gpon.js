@@ -646,6 +646,17 @@ function kIntent(kind, a, s) {
 			return null;
 		return (s === '' || s === 'u' || kNum(s, +a[1]) !== null) ? null : { code: 'uvlan' };
 	}
+	if (kind === 'mcvlan') {
+		s = kTrim(s);
+		if (s === '' || s === 'u' || (a[2] === 'x' && s === 'x'))
+			return null;
+		const m = /^([0-9]+)(?:@([0-9]+))?(?::([0-9]+))?$/.exec(s);
+		if (m && kNum(m[1], +a[1]) !== null &&
+		    (m[2] == null || kNum(m[2], 7) !== null) &&
+		    (m[3] == null || (kNum(m[3], +a[1]) !== null && +m[3] >= 1)))
+			return null;
+		return { code: 'mcvlan' };
+	}
 	if (kind === 'mgmt') {
 		s = kTrim(s);
 		const v = s === '' ? 0 : kNum(s, +a[1]);
@@ -989,6 +1000,7 @@ function keyCheck(spec, value, rel) {
 	case 'omcc':
 		return (kDec(v, 0, 255) && a.join(':').split(',').indexOf(String(+v)) >= 0) ? null : no('omcc');
 	case 'uvlan':
+	case 'mcvlan':
 	case 'tvlan':
 	case 'mgmt':
 	case 'mcast':
@@ -1042,6 +1054,7 @@ function keyRefusal(spec, r) {
 	/* TASKS #707 (W1109): what the stock firmware sent for any other code — the refusal's second sentence (gpon_keys.c's too) */
 	case 'omcc': return _('Enter a known OMCC version: 128-134, 150, 160-164 or 176-180.');
 	case 'uvlan': return a[2] === 'x' ? _('Enter a VLAN ID from 0 to 4094, "u", or "x".') : _('Enter a VLAN ID from 0 to 4094, or "u".');
+	case 'mcvlan': return _('Enter a VLAN ID from 0 to 4094 (optionally @0-7 for PCP, :1-4094 for source VLAN), "u", or "x".');
 	case 'tvlan_many': return _('At most 16 pairs (%d given).').format(r.n);
 	case 'tvlan_pair': return _('Invalid entry "%s". Use pairs such as 2:41,3:43,4:u,5:44@5,x:46 (VLAN 0-4094, "u" = untagged, "@0-8" = priority, "x:V" = do not deliver VLAN V, once and not also in another pair).').format(r.text);
 	case 'mgmt': return _('Enter a VLAN ID from 1 to 4094.');

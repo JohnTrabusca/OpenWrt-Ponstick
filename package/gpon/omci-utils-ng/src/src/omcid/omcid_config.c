@@ -980,10 +980,13 @@ static void cfg_resolve(struct omcid_cfg *c, u32 given, const struct omcid_cfg_i
 	(void)uget(io, "gpon.onu.igmp_version", c->igmp_version, sizeof c->igmp_version);
 	(void)uget(io, "gpon.onu.nto1_vlan", c->nto1_vlan, sizeof c->nto1_vlan);
 	c->intent_rc = omcid_svc_intent_parse(c->uvlan, c->tvlan, c->mgmt_vlan, &c->intent);
-	if (omcid_svc_intent_parse_mc(c->mc_vlan, &c->intent) < 0)
-		c->intent_rc = -1;
-	if (omcid_intent_mcast_parse(c->mcast_vlan, &c->intent) < 0)
-		c->intent_rc = -1;
+	if (c->mc_vlan[0]) {
+		if (omcid_svc_intent_parse_mc(c->mc_vlan, &c->intent) < 0)
+			c->intent_rc = -1;
+	} else if (c->mcast_vlan[0]) {
+		if (omcid_intent_mcast_parse(c->mcast_vlan, &c->intent) < 0)
+			c->intent_rc = -1;
+	}
 	if (omcid_intent_igmp_parse(c->igmp_version, &c->intent) < 0)
 		c->intent_rc = -1;
 	if (str_eq(c->nto1_vlan, "1"))

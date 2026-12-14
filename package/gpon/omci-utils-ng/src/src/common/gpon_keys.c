@@ -542,7 +542,7 @@ void gk_format_text(const struct gpon_key *f, char *out, size_t cap)
 	case GKF_PLOAM: snprintf(out, cap, "up to 10 printable characters (text) or 20 hex digits (hex)"); break;
 	case GKF_OMCC: snprintf(out, cap, "an OMCC version: 128-134, 150, 160-164 or 176-180"); break;
 	case GKF_UVLAN: snprintf(out, cap, "a VLAN from 0 to 4094, or u"); break;
-	case GKF_MCVLAN: snprintf(out, cap, "a VLAN from 0 to 4094, u, or x"); break;
+	case GKF_MCVLAN: snprintf(out, cap, "a VLAN from 0 to 4094 (optionally @0-7 for PCP and :1-4094 for OLT source VLAN), u, or x"); break;
 	case GKF_TVLAN: snprintf(out, cap, "pairs router:operator[@priority], outer.operator:operator, router:operator.router or x:operator, comma separated, at most 16"); break;
 	case GKF_MGMT: snprintf(out, cap, "a VLAN from 1 to 4094"); break;
 	case GKF_MCAST: snprintf(out, cap, "a VLAN from 1 to 4094, or router[@0-7]:operator (e.g. 43@5:40)"); break;
@@ -648,8 +648,8 @@ void gk_form_spec(const struct gpon_key *f, char *out, size_t cap)
 				sb_printf(&sb, n++ ? ",%u" : "%u", v);
 		break;
 	case GKF_UVLAN: sb_printf(&sb, "uvlan:0:%u", OMCID_INTENT_VID_MAX); break;
-	/*@ TASKS #740: one grammar, uvlan's; W1437: plus the word x (the TV not delivered) — gpon.js kIntent reads the third argument */
-	case GKF_MCVLAN: sb_printf(&sb, "uvlan:0:%u:x", OMCID_INTENT_VID_MAX); break;
+	/*@ TASKS #740 + A[@P]:M + W1437 x: mcvlan accepts 0..4094[@0-7][:1-4094], u, or x */
+	case GKF_MCVLAN: sb_printf(&sb, "mcvlan:0:%u:x", OMCID_INTENT_VID_MAX); break;
 	case GKF_TVLAN: sb_printf(&sb, "tvlan:0:%u:%u:%u", OMCID_INTENT_VID_MAX, OMCID_INTENT_PCP_MAX, OMCID_INTENT_TR_MAX); break;
 	case GKF_MGMT: sb_printf(&sb, "mgmt:%u:%u", OMCID_INTENT_MGMT_MIN, OMCID_INTENT_VID_MAX); break;
 	case GKF_MCAST: sb_printf(&sb, "mcast:%u:%u", OMCID_INTENT_MGMT_MIN, OMCID_INTENT_VID_MAX); break;

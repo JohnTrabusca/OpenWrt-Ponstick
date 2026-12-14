@@ -308,21 +308,26 @@ int omcid_svc_intent_parse(const char *uvlan, const char *tvlan, const char *mgm
 	return rc;
 }
 
-/* mc_vlan: "u" = the TV reaches the router untagged; N (0..4094) = tagged with VID N; "x" = not delivered */ /*@ TASKS #740; W1437 */
+/* mc_vlan (TASKS #740 + A[@P]:M mvlansource + W1437): "u" = untagged; "x" = not delivered;
+ * N[@P][:M] = router auth VLAN N (0..4094), optional egress PCP @0..7, optional OLT multicast source VLAN :M (1..4094) */
 int omcid_svc_intent_parse_mc(const char *mc_vlan, struct omcid_intent *out)
 {
-	char buf[64];
-	u32 v;
+	char buf[64], raw[64];
+	u32 v, m = 0, pv = 0;
+	s8 p = -1;
 	if (!out)
 		return -1;
 	out->has_mc = out->mc_untag = out->mc_off = 0;
 	out->mc_vid = 0;
+	out->mc_router_vid = out->mc_olt_vid = 0;
+	out->mc_router_pcp = -1;
 	if (!mc_vlan || !*mc_vlan)
 		return 0;
 	snprintf(buf, sizeof buf, "%s", mc_vlan);
 	trim(buf);
 	if (!buf[0])
 		return 0;
+	snprintf(raw, sizeof raw, "%s", buf);
 	if (!strcmp(buf, "u")) {
 		out->has_mc = out->mc_untag = 1;
 		return 0;
@@ -331,12 +336,40 @@ int omcid_svc_intent_parse_mc(const char *mc_vlan, struct omcid_intent *out)
 		out->has_mc = out->mc_off = 1;
 		return 0;
 	}
+	char *colon = strchr(buf, ':');
+	if (colon) {
+		*colon = '\0';
+		char *ms = colon + 1;
+		trim(ms);
+		if (!num(ms, OMCID_INTENT_VID_MAX, &m) || m < OMCID_INTENT_MGMT_MIN) {
+			refused(out, "mc_vlan", raw, "source VLAN after : must be 1-4094: the TV stays as the OLT set it up");
+			return -1;
+		}
+	}
+	trim(buf);
+	char *at = strchr(buf, '@');
+	if (at) {
+		*at = '\0';
+		char *ps = at + 1;
+		trim(ps);
+		if (!num(ps, 7u, &pv)) {
+			refused(out, "mc_vlan", raw, "PCP after @ must be 0-7: the TV stays as the OLT set it up");
+			return -1;
+		}
+		p = (s8)pv;
+	}
+	trim(buf);
 	if (num(buf, OMCID_INTENT_VID_MAX, &v)) {
 		out->has_mc = 1;
 		out->mc_vid = (u16)v;
+		if (v >= OMCID_INTENT_MGMT_MIN) {
+			out->mc_router_vid = (u16)v;
+			out->mc_router_pcp = p;
+			out->mc_olt_vid = (u16)m;
+		}
 		return 0;
 	}
-	refused(out, "mc_vlan", buf, "not a VLAN 0-4094, \"u\" or \"x\": the TV stays as the OLT set it up");
+	refused(out, "mc_vlan", raw, "not a VLAN 0-4094[@0-7][:1-4094], \"u\" or \"x\": the TV stays as the OLT set it up");
 	return -1;
 }
 

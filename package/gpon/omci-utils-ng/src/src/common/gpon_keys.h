@@ -954,7 +954,7 @@ const struct gpon_key GPON_KEYS[] = {
 	/* the TV's delivery at the router's port — omcid's TV arm of R7 (omcid_place.h), live like uvlan / tvlan */ /*@ TASKS #740 (W1160) */
 	{ .key = "gpon.onu.mc_vlan", .trigger = "change", .effect = "live", .owner = "omcid", .reader = GK_OMC,
 	  .flags = GK_DECL | GK_LUCI, .judge = GKJ_TV, .kind = GKF_MCVLAN, .side = GKS_ROUTER,
-	  .meaning = GK_T("How the router gets the TV (multicast): u = untagged, 0-4094 = on that VLAN (its channel requests go back to the OLT as it expects them), x = not delivered (the router's channel requests are not passed on); empty = as the OLT set it up"),
+	  .meaning = GK_T("How the router gets the TV (multicast): u = untagged, 0-4094[@0-7][:1-4094] = on that VLAN with optional egress PCP and OLT source VLAN (e.g. 43@5:40), x = not delivered (the router's channel requests are not passed on); empty = as the OLT set it up"),
 	  .when = GK_T("TV is set up (doc:tv services[]) but channels do not play and the router expects TV on another VLAN or untagged, or the router should not get the TV at all"),
 	  .verify = GK_T("doc:tv watching.channels and their traffic after the change: the trial's verdict does not watch the TV"),
 	  .risk = GK_T("the router's TV stops if it expects the delivery it had") },
