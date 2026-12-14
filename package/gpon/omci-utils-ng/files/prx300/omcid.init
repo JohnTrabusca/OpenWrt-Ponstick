@@ -331,6 +331,23 @@ reconcile_pon0_mac() {
 	return 0
 }
 
+reconcile_luci_pon_menu() {
+	local want_mode title menu="/usr/share/luci/menu.d/zz-luci-app-gpon-ponmode.json" cur
+	[ -d /usr/share/luci/menu.d ] || return 0
+	want_mode=$(uci -q get gpon.onu.pon_mode)
+	case "$want_mode" in
+	xgpon) title="XG-PON" ;;
+	*) title="XGS-PON" ;;
+	esac
+	cur=$(sed -n 's/.*"title"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$menu" 2>/dev/null)
+	if [ "$cur" != "$title" ]; then
+		printf '{\n\t"admin/gpon": {\n\t\t"title": "%s"\n\t}\n}\n' "$title" > "$menu.tmp" && \
+			mv -f "$menu.tmp" "$menu"
+		rm -f /tmp/luci-indexcache* 2>/dev/null
+	fi
+	return 0
+}
+
 start_service() {
 	if [ ! -f /var/run/omci-ng/omcid.json ]; then
 		local delay
@@ -348,6 +365,7 @@ start_service() {
 	reconcile_pon0_mac
 	reconcile_mgmt_iface
 	reconcile_lct_vlan
+	reconcile_luci_pon_menu
 	/usr/sbin/omci_ngd --prepare >/dev/null 2>&1 || mkdir -p /var/run/omci-ng
 	procd_open_instance
 	procd_set_param command /usr/sbin/omcid
@@ -367,6 +385,7 @@ reload_service() {
 	reconcile_pon0_mac
 	reconcile_mgmt_iface
 	reconcile_lct_vlan
+	reconcile_luci_pon_menu
 	/usr/sbin/config_onu prx_console apply
 	want_mode=$(uci -q get gpon.onu.pon_mode)
 	[ -z "$want_mode" ] && want_mode="xgspon"

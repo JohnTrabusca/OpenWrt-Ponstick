@@ -42,7 +42,7 @@
 		}
 	},
 	"admin/gpon/config_goi": {
-		"order": 26,
+		"order": 61,
 		"action": {
 			"type": "view",
 			"path": "gpon/config_goi"
@@ -74,7 +74,7 @@
 	},
 	"admin/gpon/logger": {
 		"title": "PON Logger",
-		"order": 50,
+		"order": 80,
 		"action": {
 			"type": "view",
 			"path": "gpon/logger"

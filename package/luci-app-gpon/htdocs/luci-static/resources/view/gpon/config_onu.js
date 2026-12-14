@@ -443,10 +443,9 @@ return view.extend({
 				_('Optical PON standard used by the PRX300 PON IP. Active now: %s.').format(curMode));
 			o.value('xgspon', _('XGS-PON (10G / 10G)'));
 			o.value('xgpon', _('XG-PON (10G / 2.5G)'));
-			o.value('gpon', _('GPON (2.5G / 1.25G)'));
 			o.default = 'xgspon';
 			o.rmempty = false;
-			T(o, _('Selects the optical PON standard and firmware loaded into the PRX300 PON IP (XGS-PON, XG-PON or GPON).\nSave & Apply reloads omcid and resets the PON IP into the selected mode.'));
+			T(o, _('Selects the optical PON standard and firmware loaded into the PRX300 PON IP (XGS-PON or XG-PON).\nSave & Apply reloads omcid and resets the PON IP into the selected mode.'));
 
 			o = s.taboption('basic', form.Value, 'pon_mac', _('PON Interface MAC (pon0)'),
 				_('Custom MAC address for the PON interface pon0 (xx:xx:xx:xx:xx:xx), used by MAC-authenticated OLTs. Leave empty to use U-Boot ethaddr.'));
