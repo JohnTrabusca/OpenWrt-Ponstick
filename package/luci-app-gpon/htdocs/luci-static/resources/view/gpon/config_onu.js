@@ -1384,14 +1384,16 @@ return view.extend({
 		o.rmempty = true;
 		T(o, K('gpon.onu.olt_fw_guard'));
 
-		/* the shared fibre's downstream, all homes together (totals only): mod_onu's sweep, applied live by config_onu's knob; a
-		 * sweep its safety check switched off stays off until this is switched off and on again (or the module restarts) */
-		o = s.taboption('advanced', form.Flag, 'pon_load_sweep', _('Measure the whole fibre'), _('Count the downstream of every home on this fibre, as one total'));
-		o.enabled = '1';
-		o.disabled = '0';
-		o.default = '0';
-		o.rmempty = true;
-		T(o, K('gpon.onu.pon_load_sweep'));
+		if (!isPrx300) {
+			/* the shared fibre's downstream, all homes together (totals only): mod_onu's sweep, applied live by config_onu's knob; a
+			 * sweep its safety check switched off stays off until this is switched off and on again (or the module restarts) */
+			o = s.taboption('advanced', form.Flag, 'pon_load_sweep', _('Measure the whole fibre'), _('Count the downstream of every home on this fibre, as one total'));
+			o.enabled = '1';
+			o.disabled = '0';
+			o.default = '0';
+			o.rmempty = true;
+			T(o, K('gpon.onu.pon_load_sweep'));
+		}
 
 		/* W1447 part USO: the one switch that backs out the remembered timing and the maker's usual one (config_onu's boot step,
 		 * omcid's keeper: common/omng_soe.h) — on by default; taken at the next start */

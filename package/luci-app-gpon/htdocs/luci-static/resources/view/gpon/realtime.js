@@ -195,6 +195,7 @@ return view.extend({
 		if (typeof ppm.setPonMode === 'function')
 			ppm.setPonMode((st && st.pon_mode) || '');
 		const self = this;
+		this.isPrx300 = !!(st && st.platform === 'prx300');
 		this.P = live.page();
 		this.win = '5m';
 		this.paused = false;
@@ -274,7 +275,9 @@ return view.extend({
 		this.charts = [];
 		this.strip = null;
 		const kids = [];
-		const specs = b.id === 'custom' ? customCharts(this.custom) : b.charts;
+		const specs = b.id === 'custom' ? customCharts(this.custom) : b.charts.filter(function(s) {
+			return !self.isPrx300 || !s.series.some(function(x) { return x[0] === 'pon.tree_ds_pm'; });
+		});
 		if (b.id === 'custom')
 			kids.push(this.picker());
 		specs.forEach(function(s, i) {

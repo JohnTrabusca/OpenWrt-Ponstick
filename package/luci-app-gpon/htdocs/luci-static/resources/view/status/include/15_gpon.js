@@ -347,7 +347,12 @@ const card = {
 			E('span', { 'class': 'ppo-us' }, [ '↑ ' ]), ppm.format('uni.rx_kbps', v['uni.rx_kbps']) ]);
 		put(R.traffic, null, tr_, (this.P && this.P.latest('uni.tx_kbps') && this.P.latest('uni.tx_kbps').v !== null) ? _('live, from the port counters') :
 			_('not measured yet'));
-		this.fib.paint(v);
+		if (S && S.platform === 'prx300') {
+			this.fibRow.hidden = true;
+		} else {
+			this.fibRow.hidden = false;
+			this.fib.paint(v);
+		}
 		this.stick.update(v);
 		/* the details line: what the old table showed besides the six values */
 		while (this.det.firstChild) this.det.removeChild(this.det.firstChild);
