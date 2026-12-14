@@ -133,6 +133,7 @@ const ONU_MODE = {
 	"ploam_password": { "simple": "basic" },
 	"omci_psk": { "simple": "basic" },
 	"_laser_tx": { "simple": "basic" },
+	"_ident_nav": { "simple": "ident" },
 	"_persona_now": { "simple": "ident" },
 	"persona": { "simple": "ident" },
 	"vendor_id": { "simple": "ident" },
@@ -143,7 +144,7 @@ const ONU_MODE = {
 	"omcc_version": { "simple": "ident" },
 	"_ident_iphost": { "simple": "ident" },
 	"uni_type": { "simple": "ident" },
-	"mib_file": { "simple": "ident" },
+	"mib_file": {},
 	"uvlan": {},
 	"_uvlan_status": {},
 	"_vlan_probe": {},
@@ -410,19 +411,7 @@ return view.extend({
 		if (expert) {
 			s.tab('basic', _('Authentication'));
 			s.tab('ident', _('What the OLT sees'), identDescr);
-			/* W1206 §2: "Delivery" (was "VLAN") — what the ROUTER receives. TASKS #740: the TV delivery choice is made on the Connection
-			 * page (gpon.onu.mc_vlan); while one is set the tab's text says so, read only, so it never hides that TV reaches the router
-			 * another way than its fields say (a tab text, not an option; its own line, .gpon-tv-line) */
-			const mcv = String(uci.get('gpon', 'onu', 'mc_vlan') || '').trim();
-			const mcWhat = (mcv === 'u') ? _('untagged (no VLAN)') : /^[0-9]+$/.test(mcv) ? _('VLAN %d').format(+mcv) : null;
-			/* (a sentence of its own for "off": a negation does not fit into "reaches the router %s" in every language) */
-			const mcLine = (mcv === 'x') ? _('TV does not reach the router (turned off).') : mcWhat ? _('TV reaches the router %s.').format(mcWhat) : null;
-			/* W1439 (two owners used this tab's VLAN fields and did not find the TV choice): with no TV choice set the line is a
-			 * pointer to where it is made — one sentence, no claim about what this line's OLT set up */
-			s.tab('vlan', _('Delivery'), E('span', {}, [ _('What the router receives. The OLT does not see these settings.'),
-				E('span', { 'class': 'gpon-tv-line', 'style': 'display:block; margin-top:.3em' }, mcLine
-					? [ mcLine + ' ', E('a', { 'href': L.url('admin/gpon/connection') }, _('Change it on the Connection page')) ]
-					: [ E('a', { 'href': L.url('admin/gpon/connection') }, _('How TV reaches the router is chosen on the Connection page.')) ]) ]));
+			s.tab('vlan', _('Delivery'), _('What the router receives. The OLT does not see these settings.'));
 			/* W1461 LR2: every setting that exists only to reach O5 or deliver a service has ONE home, the last-resort list on GPON ›
 			 * Connection; this tab's one line points there */
 			s.tab('advanced', _('Advanced'), E('a', { 'href': L.url('admin/gpon/connection') + '#gpc-lr' },
@@ -774,6 +763,16 @@ return view.extend({
 					ppt.content(ovBox, gpon.overridesNote({ list: gpon.cellsReplacing(r.persona) }) || []);
 			});
 		};
+		o = s.taboption('ident', form.DummyValue, '_ident_nav');
+		o.render = function() {
+			if (expert)
+				return E('div', { 'data-name': '_ident_nav' }, [ gpon.spoofNav('basic') ]);
+			return E('div', {
+				'data-name': '_ident_nav',
+				'style': 'margin:.2em 0 .9em; font-size:90%; opacity:.8'
+			}, [ _('Simple mode shows basic device spoofing. Switch to Expert mode above to manage ONT Profiles, custom ME rules, MIB templates, and live MIB.') ]);
+		};
+
 		o = s.taboption('ident', form.Value, 'persona', _('The operator\'s ONT model'),
 			_('Automatic picks the model from the Vendor ID and Equipment ID below.'));
 		o.rmempty = true;
@@ -1148,24 +1147,35 @@ return view.extend({
 			return E('div', { 'id': this.cbid(section_id) }, rows.concat(refusedLines('tvlan')));
 		};
 
-		/* user 2026-11-11 (the 19.07 firmware's mvlan / mvlansource, "组播 vlan 转换为 认证vlan"; one option in tvlan's form):
-		 * the VLAN the router gets the operator's multicast (TV) on — omcid sets it on the router port's multicast subscriber
-		 * (omcid_me_mcast.c msc_update); the migration table carries an older firmware's two options into it */
-		o = s.taboption('vlan', form.Value, 'mcast_vlan', _('Multicast VLAN -> Auth VLAN (IPTV)'), _('The VLAN the router receives the operator\'s multicast (TV) on, e.g. 43@5:40 or 45:4000'));
+		/* Unified multicast delivery key: gpon.onu.mc_vlan (shared with Connection page; reads legacy mcast_vlan on upgrade) */
+		o = s.taboption('vlan', form.Value, 'mc_vlan', _('Multicast VLAN -> Auth VLAN (IPTV)'), _('The VLAN the router receives the operator\'s multicast (TV) on, e.g. 43@5:40 or 45:4000'));
 		o.placeholder = '43@5:40';
-		o.validate = gpon.vKey('gpon.onu.mcast_vlan');
+		o.rmempty = true;
+		o.cfgvalue = function(section_id) {
+			const v = uci.get('gpon', section_id, 'mc_vlan');
+			return (v != null && String(v) !== '') ? v : uci.get('gpon', section_id, 'mcast_vlan');
+		};
+		o.write = function(section_id, formvalue) {
+			uci.set('gpon', section_id, 'mc_vlan', formvalue);
+			uci.unset('gpon', section_id, 'mcast_vlan');
+		};
+		o.remove = function(section_id) {
+			uci.unset('gpon', section_id, 'mc_vlan');
+			uci.unset('gpon', section_id, 'mcast_vlan');
+		};
+		o.validate = gpon.vKey('gpon.onu.mc_vlan');
 		T(o, _('Changes the VLAN of the operator\'s multicast (TV) on its way to the router, as the 19.07 firmware\'s "Multicast VLAN Translation" did. Typical use: the set-top box expects TV on its IPTV (authentication) VLAN while the operator sends it on a separate multicast VLAN.\nA single VLAN, e.g. 43 or 43@5: all multicast reaches the router on VLAN 43 (with optional 802.1p priority 0-7).\nA pair router[@0-7]:operator, e.g. 43@5:40 or 43@7:40: the same, and the module also admits the operator\'s multicast on VLAN 40 (row 0 of its multicast access list), as the 19.07 firmware\'s mvlan with mvlansource did.\nVLAN 1-4094, priority 0-7. Unicast traffic and the channel requests (IGMP) are not changed. Leave empty to keep the OLT\'s multicast VLAN.') +
-			((eff('gpon.onu.mcast_vlan') === 'live') ? '\n' + _('Applied at once on Save & Apply.') : ''));
+			((eff('gpon.onu.mc_vlan') === 'live') ? '\n' + _('Applied at once on Save & Apply.') : ''));
 
 		/* whether it is in force: a multicast subscriber of the router's port carries it (the Service Map's local.mcast) */
 		o = s.taboption('vlan', form.DummyValue, '_mcast_status', _('Multicast VLAN status'));
-		o.depends({ mcast_vlan: /./ });
+		o.depends({ mc_vlan: /./ });
 		o.renderWidget = function(section_id) {
 			const mc = svcLocal ? svcLocal.mcast : null;
 			const line = !mc ? placedLine(null)
 				: (mc.placed === true) ? stLine('ok', _('In force.'))
 				: stLine('wait', _('Takes effect once the OLT sets up multicast (TV) for the router.'));
-			return E('div', { 'id': this.cbid(section_id) }, [ line ].concat(refusedLines('mcast_vlan')));
+			return E('div', { 'id': this.cbid(section_id) }, [ line ].concat(refusedLines('mc_vlan')));
 		};
 
 		o = s.taboption('vlan', form.ListValue, 'igmp_version', _('IGMP version'),
