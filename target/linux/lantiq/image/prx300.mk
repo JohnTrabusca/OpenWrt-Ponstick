@@ -21,6 +21,18 @@ define Build/prx300-bootcore
 	)
 endef
 
+define Build/prx300-sysupgrade-bootcore
+	$(call Build/prx300-bootcore)
+	@if [ -n "$(PRX300_BOOTCORE)" ] && [ -f "$(PRX300_BOOTCORE)" ]; then \
+		rm -rf $@.bcdir && mkdir -p $@.bcdir/sysupgrade-$(DEVICE_NAME) && \
+		cp "$(PRX300_BOOTCORE)" $@.bcdir/sysupgrade-$(DEVICE_NAME)/bootcore && \
+		$(TAR) -rf $@ -C $@.bcdir --numeric-owner --owner=0 --group=0 \
+			$(if $(SOURCE_DATE_EPOCH),--mtime="@$(SOURCE_DATE_EPOCH)") \
+			sysupgrade-$(DEVICE_NAME)/bootcore && \
+		rm -rf $@.bcdir; \
+	fi
+endef
+
 define Build/prx300-fullimage
 	$(call Build/prx300-bootcore)
 	dd if=$(IMAGE_ROOTFS) of=$@.rootfs bs=16 conv=sync
@@ -49,6 +61,7 @@ define Device/maxlinear_prx126-sfp-pon
 	luci-theme-footstrap luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn \
 	luci-i18n-package-manager-zh-cn luci-i18n-footstrap-zh-cn luci-i18n-gpon-zh-cn
   IMAGES := sysupgrade.bin fullimage.img
+  IMAGE/sysupgrade.bin := sysupgrade-tar | prx300-sysupgrade-bootcore | append-metadata
   IMAGE/fullimage.img := prx300-fullimage
 endef
 TARGET_DEVICES += maxlinear_prx126-sfp-pon

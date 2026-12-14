@@ -89,27 +89,51 @@ prx126_ubi_mknodes() {
 	done
 }
 
-prx126_unmount_rootfs_data() {
-	local mp
+platform_pre_upgrade() {
+	local svc
 
+	for svc in ubihealthd pon_watch omci_ngd omcid tr069d msd_lite; do
+		[ -x "/etc/init.d/$svc" ] && /etc/init.d/"$svc" stop 2>/dev/null || true
+	done
+	killall -TERM ubihealthd pon_watch omci_ngd omcid tr069d 2>/dev/null || true
+	sleep 1
+	killall -KILL ubihealthd pon_watch omci_ngd omcid tr069d 2>/dev/null || true
+	sync
+}
+
+prx126_unmount_rootfs_data() {
+	local mp i
+
+	sync
 	# Detach old root overlay (e.g. /mnt) before unmounting ubifs (/mnt/overlay)
+	for i in 1 2 3 4 5; do
+		local busy=0
+		for mp in $(awk '$3 == "overlay" && $2 != "/" { print $2 }' /proc/mounts | sort -r); do
+			umount "$mp" 2>/dev/null || busy=1
+		done
+		for mp in $(awk '$3 == "ubifs" { print $2 }' /proc/mounts | sort -r); do
+			umount "$mp" 2>/dev/null || busy=1
+		done
+		[ "$busy" -eq 0 ] && return 0
+		sleep 1
+	done
 	for mp in $(awk '$3 == "overlay" && $2 != "/" { print $2 }' /proc/mounts | sort -r); do
-		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+		umount -l "$mp" 2>/dev/null || true
 	done
 	for mp in $(awk '$3 == "ubifs" { print $2 }' /proc/mounts | sort -r); do
-		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+		umount -l "$mp" 2>/dev/null || true
 	done
 }
 
 prx126_do_upgrade() {
 	local tar_file="$1"
-	local target_bank active_bank kernel_path rootfs_path
+	local target_bank active_bank kernel_path rootfs_path bootcore_path
 	local kernel_file="/tmp/kernel.bin"
 	local rootfs_file="/tmp/rootfs.bin"
 	local bootcore_file="/tmp/bootcore.bin"
 	local kernel_vol rootfs_vol bootcore_vol bootcore_src_vol
 	local kernel_size rootfs_size cur_ksize cur_rsize cur_bcsize
-	local cur_bc_data=0 src_bc_data=0 need_bc_clone=0 need_bc_resize=0
+	local cur_bc_data=0 bc_write_size=0 need_bc_write=0 need_bc_resize=0
 	local need_k_resize=0 need_r_resize=0 need_resize=0
 	local kernel_node rootfs_node bootcore_node bootcore_src_node data_node mtdnum
 
@@ -122,6 +146,7 @@ prx126_do_upgrade() {
 
 	kernel_path=$(tar tf "$tar_file" | grep -E '/kernel(\.bin)?$' | head -n 1)
 	rootfs_path=$(tar tf "$tar_file" | grep -E '/root(fs\.img)?$' | head -n 1)
+	bootcore_path=$(tar tf "$tar_file" | grep -E '/bootcore(\.uimg|\.bin)?$' | head -n 1)
 	if [ -z "$kernel_path" ] || [ -z "$rootfs_path" ]; then
 		echo "FATAL: Failed to locate kernel or rootfs inside $tar_file"
 		return 1
@@ -158,18 +183,31 @@ prx126_do_upgrade() {
 
 	cur_bcsize=$(prx126_ubi_vol_size "$bootcore_vol")
 	cur_bc_data=$(prx126_ubi_data_bytes "$bootcore_vol" 2>/dev/null || echo 0)
-	src_bc_data=$(prx126_ubi_data_bytes "$bootcore_src_vol" 2>/dev/null || echo 0)
-	if { [ -z "$cur_bcsize" ] || [ "$cur_bc_data" -eq 0 ]; } && [ "$src_bc_data" -gt 0 ]; then
-		bootcore_src_node=$(prx126_get_ubi_node "$bootcore_src_vol") || {
-			echo "FATAL: $bootcore_src_vol not found"
-			return 1
-		}
-		echo "Preparing to clone ${bootcore_src_vol} (${src_bc_data} bytes) to ${bootcore_vol}..."
-		head -c "$src_bc_data" "$bootcore_src_node" > "$bootcore_file" || return 1
-		need_bc_clone=1
-		if [ -z "$cur_bcsize" ] || [ "$src_bc_data" -gt "$cur_bcsize" ]; then
-			need_bc_resize=1
-			need_resize=1
+	if [ -n "$bootcore_path" ]; then
+		tar xf "$tar_file" "$bootcore_path" -O > "$bootcore_file" || return 1
+		bc_write_size=$(wc -c < "$bootcore_file" | awk '{print $1}')
+		if [ "$bc_write_size" -gt 0 ]; then
+			echo "Bundled bootcore found (${bc_write_size} bytes) -> ${bootcore_vol}"
+			need_bc_write=1
+			if [ -z "$cur_bcsize" ] || [ "$bc_write_size" -gt "$cur_bcsize" ]; then
+				need_bc_resize=1
+				need_resize=1
+			fi
+		fi
+	else
+		bc_write_size=$(prx126_ubi_data_bytes "$bootcore_src_vol" 2>/dev/null || echo 0)
+		if { [ -z "$cur_bcsize" ] || [ "$cur_bc_data" -eq 0 ]; } && [ "$bc_write_size" -gt 0 ]; then
+			bootcore_src_node=$(prx126_get_ubi_node "$bootcore_src_vol") || {
+				echo "FATAL: $bootcore_src_vol not found"
+				return 1
+			}
+			echo "Preparing to clone ${bootcore_src_vol} (${bc_write_size} bytes) to ${bootcore_vol}..."
+			head -c "$bc_write_size" "$bootcore_src_node" > "$bootcore_file" || return 1
+			need_bc_write=1
+			if [ -z "$cur_bcsize" ] || [ "$bc_write_size" -gt "$cur_bcsize" ]; then
+				need_bc_resize=1
+				need_resize=1
+			fi
 		fi
 	fi
 
@@ -194,7 +232,7 @@ prx126_do_upgrade() {
 		fi
 		if [ "$need_bc_resize" -eq 1 ]; then
 			cb="${cur_bcsize:-0}"
-			[ "$src_bc_data" -gt "$cb" ] && extra_bytes=$((extra_bytes + src_bc_data - cb + eb))
+			[ "$bc_write_size" -gt "$cb" ] && extra_bytes=$((extra_bytes + bc_write_size - cb + eb))
 		fi
 
 		if [ "$avail_bytes" -lt "$((extra_bytes + eb * 2))" ]; then
@@ -225,9 +263,9 @@ prx126_do_upgrade() {
 		fi
 		if [ "$need_bc_resize" -eq 1 ]; then
 			if [ -z "$cur_bcsize" ]; then
-				ubimkvol /dev/ubi0 -N "$bootcore_vol" -s "$src_bc_data" || return 1
+				ubimkvol /dev/ubi0 -N "$bootcore_vol" -s "$bc_write_size" || return 1
 			else
-				ubirsvol /dev/ubi0 -N "$bootcore_vol" -s "$src_bc_data" || return 1
+				ubirsvol /dev/ubi0 -N "$bootcore_vol" -s "$bc_write_size" || return 1
 			fi
 		fi
 		if ! prx126_get_ubi_node "rootfs_data" >/dev/null; then
@@ -249,9 +287,9 @@ prx126_do_upgrade() {
 	ubiupdatevol "$rootfs_node" "$rootfs_file" || return 1
 	rm -f "$rootfs_file"
 
-	if [ "$need_bc_clone" -eq 1 ]; then
+	if [ "$need_bc_write" -eq 1 ]; then
 		bootcore_node=$(prx126_get_ubi_node "$bootcore_vol") || { echo "FATAL: $bootcore_vol not found"; return 1; }
-		echo "Cloning ${bootcore_src_vol} -> ${bootcore_vol} (${bootcore_node}, ${src_bc_data} bytes)..."
+		echo "Flashing ${bootcore_vol} (${bootcore_node}, ${bc_write_size} bytes)..."
 		ubiupdatevol "$bootcore_node" "$bootcore_file" || return 1
 		rm -f "$bootcore_file"
 	fi
@@ -282,6 +320,7 @@ prx126_do_upgrade() {
 	fi
 
 	if command -v fw_setenv >/dev/null 2>&1; then
+		local env_script=""
 		if command -v fw_printenv >/dev/null 2>&1; then
 			local cur_bootcmd new_bootcmd
 			cur_bootcmd=$(fw_printenv -n bootcmd 2>/dev/null)
@@ -290,7 +329,8 @@ prx126_do_upgrade() {
 					new_bootcmd=$(printf '%s' "$cur_bootcmd" | sed -E 's/(run[[:space:]]+ubi_init[[:space:]]*;[[:space:]]*)?ubi[[:space:]]+remove[[:space:]]+rootfs_data[[:space:]]*;?[[:space:]]*//g' | sed -E 's/^[[:space:];]+|[[:space:];]+$//g')
 					[ -n "$new_bootcmd" ] || new_bootcmd="run flash_flash"
 					echo "Sanitizing U-Boot bootcmd -> ${new_bootcmd}"
-					fw_setenv bootcmd "$new_bootcmd" 2>/dev/null || true
+					env_script="${env_script}bootcmd ${new_bootcmd}
+"
 					;;
 			esac
 
@@ -298,15 +338,17 @@ prx126_do_upgrade() {
 			cur_bootdelay=$(fw_printenv -n bootdelay 2>/dev/null)
 			if [ "$cur_bootdelay" = "0" ]; then
 				echo "Raising U-Boot bootdelay: 0 -> 5"
-				fw_setenv bootdelay 5 2>/dev/null || true
+				env_script="${env_script}bootdelay 5
+"
 			fi
 		fi
 		echo "Arming U-Boot A/B trial-boot for bank ${target_bank} (rollback bank: ${active_bank})..."
-		fw_setenv "img_valid${active_bank}" true 2>/dev/null || true
-		fw_setenv "img_valid${target_bank}" true 2>/dev/null || true
-		fw_setenv commit_bank "$active_bank" || return 1
-		fw_setenv commit_bank "$active_bank" || return 1
-		fw_setenv img_activate "$target_bank" || return 1
+		env_script="${env_script}img_valid${active_bank} true
+img_valid${target_bank} true
+commit_bank ${active_bank}
+img_activate ${target_bank}
+"
+		printf '%s' "$env_script" | fw_setenv -s - || return 1
 	fi
 
 	sync
