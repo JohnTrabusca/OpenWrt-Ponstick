@@ -13,7 +13,7 @@ PRX300_BOOTCORE ?= $(PRX300_BOOTCORE_OUT)
 
 define Build/prx300-bootcore
 	$(if $(filter $(PRX300_BOOTCORE_OUT),$(PRX300_BOOTCORE)), \
-		$(MAKE) -C $(PRX300_BOOTCORE_SRC) \
+		flock $(KDIR)/bootcore.lock env -u MAKEFLAGS make -C $(PRX300_BOOTCORE_SRC) \
 			CROSS_COMPILE="$(TARGET_CROSS)" \
 			MKIMAGE="$(STAGING_DIR_HOST)/bin/mkimage" \
 			BUILD_DIR="$(KDIR)/bootcore" \
