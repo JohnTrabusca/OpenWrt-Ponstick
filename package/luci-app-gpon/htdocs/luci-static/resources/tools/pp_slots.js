@@ -1,39 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
 'use strict';
 'require baseclass';
 'require rpc';
 'require tools.gpon as gpon';
 'require tools.pp_theme as ppt';
 
-/*
- * Peter-Pon — the flash slot INSPECTOR (TASKS #498 phase 4 UI; DESIGN_LIVE_PAGES_498.md §7, §17.1 as built, §17.4): what is on each
- * firmware image of the flash, read from the flash itself (`luci.gpon slot_inspect {slot, force}` → `omng slot_inspect`, read-only,
- * 1-2 s of CPU on the unit, so ON DEMAND only: nothing is read until "Inspect" is pressed). Used by Status → Under the hood (Flash) and
- * GPON → Flash (each image's panel under the flash map, TASKS #671).
- *
- *   const I = pps.inspector({ onChange? })   one per page; holds both slots' answers across re-renders
- *   I.part(slot)   -> node   the slot card's inspector: "Inspect" (then "Read again"), a progress line with the elapsed seconds while
- *                            the unit reads, "Read at 14:02 · saved answer" for a cached one, then the kernel (uImage name, build time,
- *                            size, data checksum ✓/✗), the root filesystem (type, compression, size), the release lines (OpenWrt ·
- *                            Peter-Pon · vendor image version) and the package list (count, collapsed; a filter box). The SAME node is
- *                            returned on every call, so a page that re-renders its cards (the U-Boot page) re-attaches it unchanged.
- *   I.compare()    -> node   the "Compare the two images" switch and, when both are read, a side-by-side table (kernel, build, root
- *                            filesystem, releases, package count; differing rows marked) and the package differences: only in one
- *                            image, versions that differ. With the switch on, each slot's package list marks those rows too.
- *   I.inspect(slot, force) -> Promise    what the buttons do (a page may call it)
- *   I.state(slot)  -> { busy, reply, error, readAt }
- *   (this file's own, pure: vendorLine(text) · diff(pkgsA, pkgsB) → { onlyA, onlyB, differ, same }; a release file is parsed by
- *   gpon.releaseOf)
- * The backend caches every complete answer per slot + a key of the uImage header and the rootfs superblock (a rewritten slot is
- * read again); "Read again" asks with force: true. A document with `errors[]` is shown with what it has and the errors named.
- * ⚠ LIMITATIONS: "read at" is the browser's clock minus the answer's age_s; the package list is names and versions only (the
- *   stock firmware keeps none: its image lists no packages, and the page says so); a squashfs block of a compressor other than xz,
- *   an erofs pcluster other than lzma, and anything the decoder refuses is reported by its error code, not guessed; the running
- *   slot is read from the FLASH too, not from the mounted filesystem, so a RAM-booted unit's "running" image is not what is running.
- */
 
 const callInspect = rpc.declare({ object: 'luci.gpon', method: 'slot_inspect', params: [ 'slot', 'force' ] });
 
-/* the error codes a person may meet on a real flash, in words (the rest are shown by their code; IMPL_SLOT_INSPECT.md §3) */
 const ERR_WORDS = {
 	slot_erased: _('This image is empty (erased flash).'),
 	uimage_none: _('No kernel image at the start of this slot.'),
@@ -42,8 +16,8 @@ const ERR_WORDS = {
 	uimage_beyond_slot: _('The kernel is longer than the slot.'),
 	rootfs_none: _('No root filesystem after the kernel.'),
 	timeout: _('Reading took too long; what was read so far is shown.'),
-	packages_truncated: _('The package list is longer than the reader keeps; it is cut.'),
-	file_truncated: _('A release file is longer than 4 KiB; it is cut.')
+	packages_truncated: _('The package list exceeds the reader limit and was truncated.'),
+	file_truncated: _('A release file exceeds 4 KiB and was truncated.')
 };
 
 function injectStyle() {
@@ -70,7 +44,7 @@ function injectStyle() {
 		'.pps-filter span { font-size:12px; color:var(--pp-muted-fg, #5f6b7a); font-variant-numeric:tabular-nums }',
 		'.pps-list { max-height:18em; overflow:auto; border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); border:1px solid var(--border-color-low, rgba(127,127,127,.2)) }',
 		'.pps-hscroll { overflow-x:auto; max-width:100% }',
-		/* #531: footstrap's sticky table heading inside a scrolling box slid over the first row — it sticks to the box's top here */
+		/* footstrap's sticky table heading inside a scrolling box slid over the first row — it sticks to the box's top here */
 		/* (each part names OUR class outside any :is(): footstrap reads a part whose only names sit inside a functional
 		   pseudo-class as reaching every page, re-hosts the whole sheet and switches it off on the page that did not inject
 		   it — this sheet serves Under the hood AND the Flash page: see pp_theme.js adapt()) */
@@ -161,7 +135,6 @@ function facts(doc) {
 			u ? (u.data_crc_ok === true ? 'pps-ok' : (u.data_crc_ok === false ? 'pps-bad' : '')) : '' ],
 		[ 'rootfs', _('Root filesystem'), r.type ? [ fsName(r.type), r.compression, mib(r.bytes) ].filter(function(x) { return x; }).join(' · ') : null,
 			r.type && r.block_size ? _('blocks of %s').format(mib(r.block_size)) : null ],
-		/* OpenWrt's own fields: since #742 the DESCRIPTION names Peter-Pon (the row below says it) — an older slot's describes OpenWrt */
 		[ 'openwrt', 'OpenWrt', [ osr.DISTRIB_ID, osr.DISTRIB_RELEASE, osr.DISTRIB_REVISION ].filter(function(x) { return x; }).join(' ') ||
 			osr.DISTRIB_DESCRIPTION || null, null ],
 		[ 'peterpon', 'Peter-Pon', pp.PETERPON_REVISION ? pp.PETERPON_REVISION + (pp.PETERPON_BUILD_DATE ? ' · ' + pp.PETERPON_BUILD_DATE : '') : null ],
@@ -174,7 +147,6 @@ function facts(doc) {
 function inspector(o) {
 	injectStyle();
 	o = o || {};
-	const slotName = (typeof o.slotText === 'function') ? o.slotText : imageName;
 	const S = [ 0, 1 ].map(function() { return { busy: false, reply: null, error: null, readAt: null, t0: 0, open: false, filter: '' }; });
 	const parts = [ null, null ];
 	let cmpOn = false, cmpNode = null, timer = null;
@@ -249,7 +221,7 @@ function inspector(o) {
 			const kind = !marking ? '' : (!(p.name in om) ? 'only' : (om[p.name] !== p.version ? 'differ' : ''));
 			return E('tr', { 'class': kind, 'data-name': String(p.name).toLowerCase() }, [
 				E('td', {}, [ p.name, kind === 'only' ? E('span', { 'class': 'pps-mk only' }, [ _('only here') ]) : '',
-					kind === 'differ' ? E('span', { 'class': 'pps-mk differ', 'title': _('%s has %s').format(slotName(1 - slot), om[p.name]) }, [ _('other: %s').format(om[p.name]) ]) : '' ]),
+					kind === 'differ' ? E('span', { 'class': 'pps-mk differ', 'title': _('%s has %s').format(imageName(1 - slot), om[p.name]) }, [ _('other: %s').format(om[p.name]) ]) : '' ]),
 				E('td', { 'class': 'v' }, [ p.version || '' ]) ]);
 		});
 		const input = E('input', { 'type': 'search', 'class': 'cbi-input-text', 'placeholder': _('Filter packages'), 'aria-label': _('Filter packages'), 'value': S[slot].filter });
@@ -323,7 +295,7 @@ function inspector(o) {
 		else if (cmpOn) {
 			const fa = facts(a), fb = facts(b);
 			kids.push(E('div', { 'class': 'pps-hscroll' }, [ E('table', { 'class': 'pps-cmp-t' }, [
-				E('tr', {}, [ E('th', {}, [ '' ]), E('th', {}, [ slotName(0) ]), E('th', {}, [ slotName(1) ]) ])
+				E('tr', {}, [ E('th', {}, [ '' ]), E('th', {}, [ imageName(0) ]), E('th', {}, [ imageName(1) ]) ])
 			].concat(fa.map(function(f, i) {
 				const va = [ f[2], f[3] ].filter(function(x) { return x; }).join(' · '), vb = [ fb[i][2], fb[i][3] ].filter(function(x) { return x; }).join(' · ');
 				return E('tr', { 'class': va !== vb ? 'd' : '', 'data-k': f[0] }, [ E('td', {}, [ f[1] ]), E('td', {}, [ va || '—' ]), E('td', {}, [ vb || '—' ]) ]);
@@ -332,23 +304,23 @@ function inspector(o) {
 			if (pa && pb) {
 				const d = diff(pa, pb);
 				kids.push(E('div', { 'class': 'pps-sum' }, [
-					E('span', {}, [ _('Only in %s: %d').format(slotName(0), d.onlyA.length) ]),
-					E('span', {}, [ _('Only in %s: %d').format(slotName(1), d.onlyB.length) ]),
+					E('span', {}, [ _('Only in %s: %d').format(imageName(0), d.onlyA.length) ]),
+					E('span', {}, [ _('Only in %s: %d').format(imageName(1), d.onlyB.length) ]),
 					E('span', {}, [ _('Different versions: %d').format(d.differ.length) ]),
 					E('span', {}, [ _('The same: %d').format(d.same) ]) ]));
 				const col = function(title, list, fmt) {
 					return E('div', {}, [ E('h5', {}, [ title ]), list.length ? E('ul', {}, list.map(fmt)) : E('p', { 'class': 'pps-note' }, [ _('none') ]) ]);
 				};
 				kids.push(E('div', { 'class': 'pps-cols' }, [
-					col(_('Only in %s').format(slotName(0)), d.onlyA, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.version || '' ]) ]); }),
-					col(_('Only in %s').format(slotName(1)), d.onlyB, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.version || '' ]) ]); }),
+					col(_('Only in %s').format(imageName(0)), d.onlyA, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.version || '' ]) ]); }),
+					col(_('Only in %s').format(imageName(1)), d.onlyB, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.version || '' ]) ]); }),
 					col(_('Different versions'), d.differ, function(p) { return E('li', {}, [ p.name, ' ', E('code', {}, [ p.a + ' → ' + p.b ]) ]); })
 				]));
 				kids.push(E('p', { 'class': 'pps-note' }, [ _('The package lists above mark the same rows.') ]));
 			}
 			else
 				kids.push(E('p', { 'class': 'pps-note' }, [ !pa && !pb ? _('Neither image keeps a package list, so only the facts above can be compared.')
-					: _('%s keeps no package list (the stock firmware has none), so the packages cannot be compared.').format(slotName(pa ? 1 : 0)) ]));
+					: _('%s keeps no package list (the stock firmware has none), so the packages cannot be compared.').format(imageName(pa ? 1 : 0)) ]));
 		}
 		ppt.content(cmpNode, kids.filter(Boolean));
 	}
@@ -373,6 +345,24 @@ function inspector(o) {
 	};
 }
 
+/* the flash's geometry from luci.gpon flash_map's map (`omng flash_map show`: the env's own layout, or the kernel's table for a
+ * layout it does not know) — the one reading of it for every page that draws the flash. -> { total, parts (in flash order, an
+ * alias left out), slots (the firmware partitions: image0 / image1, or a one-slot module's linux), one (a one-slot module) }, or
+ * null when the map holds no geometry (not read, an error, an answer without partitions): never a default layout */
+function geometry(map) {
+	if (!map || typeof map !== 'object' || map.error || !Array.isArray(map.partitions) || !(map.flash_size > 0))
+		return null;
+	const parts = map.partitions.filter(function(p) {
+		return p && typeof p.name === 'string' && !p.alias_of && typeof p.offset === 'number' && typeof p.size === 'number' && p.size > 0;
+	});
+	if (!parts.length)
+		return null;
+	const one = (map.layout || {}).kind === 'one_slot';
+	return { total: map.flash_size, parts: parts, one: one,
+		slots: parts.filter(function(p) { return /^image[01]$/.test(p.name) || (one && p.name === 'linux'); }) };
+}
+
 return baseclass.extend({
-	inspector: inspector
+	inspector: inspector,
+	geometry: geometry
 });

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 'use strict';
 'require baseclass';
 'require rpc';
@@ -6,39 +7,6 @@
 'require tools.pp_theme as ppt';
 'require tools.pp_flash_words as ppfw';
 
-/*
- * Peter-Pon — the flash tools of GPON → Flash (TASKS #638, moved from the U-Boot page by TASKS #671; design port_scoping/omci_utils/DESIGN_FACTORY_RESET_FLASH_TOOLS.md
- * §6.2-§6.4; backends W840 / W846, STATUS_SCHEMA §30-§32). Three parts, each ONE node kept across the U-Boot page's re-renders (like
- * pp_slots' inspector):
- *   const T = ppf.tools({ running, onDone?, onAttention? })   one per page; running = the slot this boot runs (0/1, null when unknown);
- *                            onAttention('env') once per page when the boot settings area has something to show (a run going on or
- *                            its result, the backup steps started, a damaged copy) — the Flash page then selects env under the map
- *   T.check(slot)  -> node   a slot card's read-only check (`luci.gpon slot_verify_start/_result` → `omng slot_verify`, ~25 s): the
- *                            kernel checksum, the root filesystem's superblock and every file read to its end, the flash's corrected-bit
- *                            counters on an S25FL128S; optionally byte for byte against a firmware file the browser uploads to
- *                            /tmp/pp_compare.bin (the started check removes it when it ends, whether the page stays or not)
- *   T.freeSlot()   -> node   the free image's erase + test (`flash_test_plan / _start / _status` → `omng flash_test`): plan (what
- *                            refuses it, the part, the estimate), ONE confirm naming what is erased, the progress polled every 2 s, the
- *                            verdict; a failing block retires the image (env flash_bad) and the page says so
- *   T.bootLoader() -> node   the boot loader area, READ ONLY (`luci.gpon uboot_inspect`, IMPL_UBOOT_INSPECT.md): mtd0 read and its used
- *                            bytes' md5 compared with the builds we know (gpon.ubootBuild). It is never written by this firmware (the
- *                            serial recovery depends on it, CLAUDE.md HAZARDS), so there is no write test (r660, the user 2026-10-23).
- *   T.envArea()    -> node   the boot settings area (`unit_env_calgate_*`, `unit_env_envtest_*` → `omng unit_env calgate|envtest|rebuild`):
- *                            1. download the calibration backup (the env's goi_config), 2. upload it back (checked byte for byte by the
- *                            backend, this boot only), 3. only then the test or the repair (W846's rebuild: each copy erased and
- *                            rewritten in turn from the booted one), polled every 2 s; a damaged copy preselects the repair. There is
- *                            no "clear": with both copies empty the module does not start without a serial cable.
- *   T.health()     -> node   the flash chip's own health (`luci.gpon flash_health {scan}` → `omng flash_health`, STATUS_SCHEMA §23,
- *                            TASKS #607): its error latch and status registers at once; on a chip with internal ECC (the S25FL128S) a
- *                            scan of the running image or the whole chip counts the 16-byte areas whose single-bit errors the chip
- *                            corrected. Read only, on demand — never polled.
- * Polling stops by itself when the node leaves the document (a navigation), so nothing keeps calling the unit; a page asking for the
- * same node again (the Flash page re-attaches a part's panel) resumes a poll that stopped with work left.
- * ⚠ LIMITATIONS: the progress is what the backend's document says (it is rewritten every 16 blocks and on each phase change); a
- *   test the module's restart cut short reads "stopped before it finished" (`died`) with what was found until then; the upload
- *   for the compare needs the free RAM a firmware upload needs (the System → Flash page's own limit); every text is the backend's
- *   codes put in words — an unknown code is shown as the code.
- */
 
 const callSvStart = rpc.declare({ object: 'luci.gpon', method: 'slot_verify_start', params: [ 'slot', 'compare' ] });
 const callSvResult = rpc.declare({ object: 'luci.gpon', method: 'slot_verify_result', params: [ 'slot' ] });
@@ -80,7 +48,7 @@ function injectStyle() {
 		'.ppf-steps > li::before { content:counter(ppf); position:absolute; left:0; top:.6em; width:1.6em; height:1.6em; line-height:1.6em; text-align:center; ' +
 			'border-radius:50%; font-weight:700; font-size:13px; border:1.5px solid var(--border-color-medium, rgba(127,127,127,.45)) }',
 		'.ppf-steps > li.done::before { content:"✓"; color:var(--pp-ok-fg, #2e7d32); border-color:currentColor }',
-		'.ppf-steps > li.locked::before { opacity:.6 }',	/* only the number: a dimmed step's TEXT failed WCAG contrast in every theme (W853) */
+		'.ppf-steps > li.locked::before { opacity:.6 }',	/* only the number: a dimmed step's TEXT failed WCAG contrast in every theme */
 		'.ppf-steps h5 { margin:0 0 .2em; font-size:1em; font-weight:650 }',
 		'.ppf-blocks { display:grid; grid-template-columns:repeat(auto-fill, minmax(4.6em, 1fr)); gap:4px; margin:.5em 0; max-width:40em }',
 		'.ppf-blocks span { font-size:12px; text-align:center; padding:.25em 0; border-radius:calc(var(--fs-radius-base, 12px) * 6 / 12); border:1px solid var(--border-color-medium, rgba(127,127,127,.35)); ' +
@@ -88,8 +56,6 @@ function injectStyle() {
 		'.ppf-blocks span.ok { border-color:var(--pp-ok-fg, #2e7d32); color:var(--pp-ok-fg, #2e7d32) }',
 		'.ppf-blocks span.failed { border-color:var(--pp-err-fg, #c62828); color:var(--pp-err-fg, #c62828); font-weight:700 }',
 		'.ppf-blocks span.running { border-color:var(--primary-color-high, #1976d2); color:var(--primary-color-high, #1976d2); font-weight:700 }',
-		/* block-level: an inline-flex box sizes to its content, so the input's max-width:100% resolved against itself and a theme's wide
-		   file input ran past a 390 px screen (openwrt-2020, render gate 2026-10-22) */
 		'.ppf-file { display:flex; align-items:center; gap:.5em; flex-wrap:wrap; max-width:100% } ' +
 			'.ppf-file input[type=file] { flex:0 1 auto; max-width:100%; min-width:0; box-sizing:border-box }'
 	]);
@@ -109,10 +75,6 @@ function imageName(s) {
 	return _('Image %d').format(s);
 }
 
-/* a setTimeout chain that ends by itself once its node has left the document (a navigation, a re-render that dropped it).
- * resume(): a chain that ended that way while it still had work (`parked`) starts again — the Flash page detaches a part's panel
- * on every switch and attaches the same node again (W952: a check started, the part switched away and back, read "Checking… 0 s"
- * for ever). The tools call it whenever a page asks for a node it already built. */
 function poller(node, fn) {
 	let t = null, stopped = false, parked = false;
 	const step = function() {
@@ -152,7 +114,6 @@ function rpcError(r) {
 	return _('The module could not do it (%s).').format(e);
 }
 
-/* ------------------------------------------------------------------ the image check (slot_verify, §32) */
 const SV_ERR = {
 	slot_erased: _('the image is empty'),
 	uimage_none: _('no kernel at the start of the image'),
@@ -195,15 +156,15 @@ function svVerdict(d) {
 	switch (d.verdict) {
 	case 'intact':
 		return [ 'ok', (cmp && cmp.equal === true) ? _('Intact and identical to the firmware file.')
-			: (files != null ? _('Intact: the kernel checksum is right and all %d files read.').format(files) : _('Intact.')) ];
+			: (files != null ? _('Intact. The kernel checksum matches and all %d files were readable.').format(files) : _('Intact.')) ];
 	case 'intact_corrected':
-		return [ 'warn', _('Readable, but the flash corrected %d bit error(s) while reading: the data is right, a bit is weakening.').format(corrected) ];
+		return [ 'warn', N_(corrected, 'Readable: the flash corrected %d bit error while reading. The data is correct, but a bit may be weakening.', 'Readable: the flash corrected %d bit errors while reading. The data is correct, but some bits may be weakening.').format(corrected) ];
 	case 'damaged': {
 		const why = [];
 		if (d.kernel && d.kernel.data_crc_ok === false) why.push(_('the kernel checksum is wrong'));
 		if (d.kernel && d.kernel.header_crc_ok === false) why.push(_('the kernel header is damaged'));
 		if (rf.superblock_crc_ok === false) why.push(_('the root filesystem\'s header is damaged'));
-		if (rf.unreadable) why.push(_('%d file(s) cannot be read').format(rf.unreadable));
+		if (rf.unreadable) why.push(N_(rf.unreadable, '%d file cannot be read', '%d files cannot be read').format(rf.unreadable));
 		if (cmp && cmp.equal === false) why.push(_('it differs from the firmware file'));
 		return [ 'err', why.length ? _('Damaged: %s.').format(why.join('; ')) : _('Damaged.') ];
 	}
@@ -220,7 +181,6 @@ function svReport(d) {
 	const kids = [ E('p', { 'class': v[0] === 'ok' ? 'ppf-ok' : (v[0] === 'err' ? 'ppf-bad' : (v[0] === 'warn' ? 'ppf-warn' : '')) }, [ v[1] ]) ];
 	if (d.retired)
 		kids.push(E('p', { 'class': 'ppf-bad' }, [ _('A flash test found bad blocks in this image: it is no longer used.') ]));
-	/* the verdict line already says what a damaged kernel or header is (W853's review: said twice) */
 	const said = (d.verdict === 'damaged') ? [ 'uimage_bad_dcrc', 'uimage_bad_hcrc' ] : [];
 	const errs = (d.errors || []).filter(function(e) { return e !== 'slot_erased' && said.indexOf(e) < 0; });
 	if (errs.length)
@@ -238,7 +198,6 @@ function svReport(d) {
 	return kids;
 }
 
-/* ------------------------------------------------------------------ the free image's erase + test (flash_test, §31) */
 function ftWhy(w) {
 	switch (w) {
 	case 'erase_failed': return _('erase failed');
@@ -272,7 +231,6 @@ function duration(s) {
 	return s < 90 ? _('about %d s').format(s) : _('about %d min').format(Math.round(s / 60));
 }
 
-/* ------------------------------------------------------------------ the boot settings area (unit_env envtest + calgate, §30) */
 function calRefusal(c) {
 	switch (c) {
 	case 'not_downloaded': return _('Download the backup first. After a restart of the module, download it again.');
@@ -347,10 +305,9 @@ function tools(o) {
 				: _('Checking… %s s').format(((Date.now() - st.t0) / 1000).toFixed(0))));
 		else {
 			bar.push(btn(st.doc ? _('Check again') : _('Check (read only)'), function() { svStart(s, null); }, st.doc ? 'cbi-button-neutral' : 'cbi-button-action'));
-			if (!o.isPrx)
-				bar.push(btn(_('Compare with a firmware file…'), function() { svUpload(s); }));
+			bar.push(btn(_('Compare with a firmware file…'), function() { svUpload(s); }));
 			if (!st.doc && !st.error)
-				bar.push(E('span', { 'class': 'ppf-st' }, [ o.isPrx ? _('Reads the whole image and checks it. Nothing is written.') : _('Reads the whole image and checks it, about 25 s. Nothing is written.') ]));
+				bar.push(E('span', { 'class': 'ppf-st' }, [ _('Reads the whole image and checks it, about 25 s. Nothing is written.') ]));
 		}
 		const kids = [ E('div', { 'class': 'ppf-bar' }, bar) ];
 		if (st.error)
@@ -374,7 +331,7 @@ function tools(o) {
 				st.error = _('The check left no result.');
 			else
 				st.error = rpcError(r);
-			st.file = null;                  /* the started check removed the upload itself (W1034 F4: gpon_tools.uc slot_verify_start) */
+			st.file = null;
 			svPaint(s);
 			return false;
 		});
@@ -443,10 +400,10 @@ function tools(o) {
 			return;
 		const kids = [];
 		if (free == null) {
-			ppt.content(node, [ E('p', {}, [ _('Which image runs now is not known, so no image is offered for a test.') ]) ]);
+			ppt.content(node, [ E('p', {}, [ _('The running image could not be determined, so no image can be tested.') ]) ]);
 			return;
 		}
-		kids.push(E('p', {}, [ _('Erases %s, writes test patterns into every block, reads them back and erases it again. The module keeps running from %s. Use it on an image you no longer need, for example before flashing a new firmware into it.')
+		kids.push(E('p', {}, [ _('The test erases %s, writes test patterns to every block, reads them back and erases the image again. The module continues running from %s. Test only an image you no longer need, for example before flashing new firmware.')
 			.format(imageName(free), imageName(running)) ]));
 		const doc = FT.status && FT.status.doc && FT.status.doc.flash_test;
 		const runningNow = FT.status && FT.status.state === 'running';
@@ -471,8 +428,8 @@ function tools(o) {
 			const part = plan.part || {};
 			const partName = FT.partLabel || part.name;   /* the kernel's probe as About shows it ("Spansion S25FL128S"), else the door's id */
 			kids.push(E('p', { 'class': 'ppf-st' }, [ partName ? (part.ecc ? _('Flash chip: %s. It reports bits it had to correct.').format(partName)
-				: _('Flash chip: %s. It cannot report weak or corrected bits; the test compares what was written.').format(partName))
-				: _('Flash chip: not identified. The test compares what was written.') ]));
+				: _('Flash chip %s cannot report weak or corrected bits. The test compares the data read back with the data written.').format(partName))
+				: _('Flash chip unidentified. The test compares the data read back with the data written.') ]));
 			const refused = (plan.refused || []).filter(function(c) { return c !== 'busy' || !runningNow; });
 			if (refused.length) {
 				kids.push(E('p', {}, [ _('%s cannot be tested now:').format(imageName(free)) ]));
@@ -497,18 +454,18 @@ function tools(o) {
 		const r = d.result || {}, kids = [];
 		const failed = r.failed || [];
 		if (state === 'died')
-			kids.push(gpon.notice('warn', E('p', {}, [ _('The last test stopped before it finished (a restart or a power cut). %s is left not bootable.').format(imageName(d.slot)) ])));
+			kids.push(gpon.notice('warn', E('p', {}, [ _('A restart or power cut interrupted the last test. %s remains marked as unbootable.').format(imageName(d.slot)) ])));
 		else if (d.verdict === 'passed')
 			kids.push(gpon.notice('ok', E('p', {}, [ _('All %d blocks of %s passed. The image is empty now: flash a firmware into it to use it again.').format(r.blocks_ok || d.blocks || 0, imageName(d.slot)) ]), { title: _('Last test') }));
 		else if (d.verdict === 'failed')
-			kids.push(gpon.notice('err', [ E('p', {}, [ _('%d block(s) of %s failed. This image will not be used again.').format(r.blocks_failed || failed.length, imageName(d.slot)) ]),
+			kids.push(gpon.notice('err', [ E('p', {}, [ N_(r.blocks_failed || failed.length, '%d block of %s failed. This image will not be used again.', '%d blocks of %s failed. This image will not be used again.').format(r.blocks_failed || failed.length, imageName(d.slot)) ]),
 				E('ul', { 'class': 'ppf-list' }, failed.map(function(f) {
 					return E('li', {}, [ _('block %d (%s): %s').format(f.block, '0x' + (f.addr >>> 0).toString(16), (f.why || []).map(ftWhy).join(', ')) ]);
 				})) ], { title: _('Last test') }));
 		else if (d.verdict === 'incomplete')
-			kids.push(gpon.notice('warn', E('p', {}, [ _('The last test was interrupted after %d block(s); what it found is kept.').format((r.blocks_ok || 0) + (r.blocks_failed || 0)) ]), { title: _('Last test') }));
+			kids.push(gpon.notice('warn', E('p', {}, [ N_((r.blocks_ok || 0) + (r.blocks_failed || 0), 'The last test was interrupted after %d block; what it found is kept.', 'The last test was interrupted after %d blocks; what it found is kept.').format((r.blocks_ok || 0) + (r.blocks_failed || 0)) ]), { title: _('Last test') }));
 		else if (d.state === 'failed')
-			kids.push(gpon.notice('err', E('p', {}, [ _('The last test could not start: the image could not be marked not bootable, so nothing was erased.') ]), { title: _('Last test') }));
+			kids.push(gpon.notice('err', E('p', {}, [ _('The image could not be marked as unbootable. The test did not start and nothing was erased.') ]), { title: _('Last test') }));
 		if ((d.verdict === 'passed' || d.verdict === 'failed') && (r.ecc_corrected_units || r.slow_blocks))
 			kids.push(E('p', { 'class': 'ppf-st' }, [ _('Corrected bits: %d · slow blocks: %d').format(r.ecc_corrected_units || 0, r.slow_blocks || 0) ]));
 		return E('div', {}, kids);
@@ -613,7 +570,7 @@ function tools(o) {
 		/* 1. download */
 		steps.push(E('li', { 'class': (EV.downloaded || gate.state === 'downloaded' || gate.state === 'verified') ? 'done' : '' }, [
 			E('h5', {}, [ _('Download the calibration backup') ]),
-			E('p', {}, [ _('This module\'s laser calibration exists only here. Without it the laser never turns on. Keep this file somewhere safe: it is the only copy outside the module.') ]),
+			E('p', {}, [ _('Keep this file safe. It is the only copy of the laser calibration outside the module. The laser cannot start without this module\'s calibration.') ]),
 			E('div', { 'class': 'ppf-bar' }, [ btn([ gpon.icon('download', 16), ' ', _('Download') ], evDownload, 'cbi-button-action') ])
 		]));
 
@@ -628,7 +585,7 @@ function tools(o) {
 
 		/* 3. test / rewrite */
 		const s3 = [ E('h5', {}, [ _('Test or repair the boot settings area') ]),
-			E('p', {}, [ _('The area holds two copies of the boot settings. Test writes patterns into one copy\'s half at a time, reads them back and puts that copy back. Repair erases and rewrites each copy in turn from the copy the module starts from, which also clears what deleted settings left behind. The module stays startable throughout.') ]) ];
+			E('p', {}, [ _('The area holds two copies of the boot settings. Test checks one half at a time by writing patterns, reading them back and restoring the copy. Repair erases and rewrites each copy in turn using the settings the module boots from. This clears remnants of deleted settings. The module remains bootable throughout.') ]) ];
 		if (EV.error)
 			s3.push(E('p', { 'class': 'ppf-bad' }, [ EV.error ]));
 		if (runningNow)
@@ -669,7 +626,7 @@ function tools(o) {
 
 		ppt.content(node, [
 			E('ol', { 'class': 'ppf-steps' }, steps),
-			E('p', { 'class': 'ppf-st' }, [ _('Erasing the whole area is never offered: with both copies empty the module does not start without a serial cable. Repair erases and rewrites one copy at a time, so a valid copy always remains.') ])
+			E('p', { 'class': 'ppf-st' }, [ _('The whole area cannot be erased here. With both copies empty, starting the module requires a serial cable. Repair erases and rewrites one copy at a time so a valid copy remains.') ])
 		]);
 	}
 
@@ -807,7 +764,7 @@ function tools(o) {
 		return EV.node;
 	}
 
-	/* -------- the flash chip's own health (TASKS #607) */
+	/* -------- the flash chip's own health */
 	const HL = { node: null, doc: null, busy: null, error: null, label: null };
 
 	function hlNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : 0; }
@@ -834,8 +791,8 @@ function tools(o) {
 		if (fixed === 0)
 			kids.push(lbl('ppf-ok', _('No bit errors: %d areas of 16 bytes read, none needed a correction.').format(units)));
 		else
-			kids.push(lbl('ppf-warn', N_(fixed, 'The chip corrected %d bit error: the data is right, but a bit is weakening.',
-				'The chip corrected %d bit errors: the data is right, but bits are weakening.').format(fixed)));
+			kids.push(lbl('ppf-warn', N_(fixed, 'The chip corrected %d bit error. The data is correct, but a bit may be weakening.',
+				'The chip corrected %d bit errors. The data is correct, but some bits may be weakening.').format(fixed)));
 		const notes = [];
 		if (hlNum(sc.eccdi))
 			notes.push(N_(hlNum(sc.eccdi), '%d area was written more than once, so the chip keeps no error code for it (normal for the settings stored in flash).',
@@ -848,7 +805,7 @@ function tools(o) {
 	}
 
 	function hlPaint() {
-		const node = HL.node, d = (HL.doc && HL.doc.flash_health) || HL.doc;
+		const node = HL.node, d = HL.doc;
 		if (!node)
 			return;
 		const kids = [];
@@ -856,15 +813,6 @@ function tools(o) {
 			kids.push(E('p', { 'class': 'ppf-bad' }, [ HL.error ]));
 		if (d && d.available === false)
 			kids.push(E('p', {}, [ hlReason(d) ]));
-		else if (d && d.nand) {
-			const name = HL.label || d.part || 'SPI-NAND';
-			const nd = d.nand, ub = nd.ubi || {};
-			kids.push(E('p', {}, [ _('Chip: %s (SPI-NAND with UBI wear-leveling).').format(name) ]));
-			if ((nd.bad_blocks || 0) === 0 && (nd.ecc_failures || 0) === 0)
-				kids.push(lbl('ppf-ok', _('No bad blocks and no uncorrectable ECC errors (%d corrected bit errors recorded).').format(nd.corrected_bits || 0)));
-			else
-				kids.push(lbl('ppf-warn', _('%d bad block(s), %d uncorrectable ECC failure(s), %d corrected bit error(s).').format(nd.bad_blocks || 0, nd.ecc_failures || 0, nd.corrected_bits || 0)));
-		}
 		else if (d) {
 			/* a part the kernel's health reader does not know: its door says "unknown" and reads none of its registers; spi-nor
 			   names it (sysfs_part) */
@@ -890,10 +838,6 @@ function tools(o) {
 		const bar = [];
 		if (HL.busy)
 			bar.push(spinner(HL.busy === 'all' ? _('Scanning the whole chip… (about 5 s)') : (HL.busy === 'linux' ? _('Scanning the running image… (about 1 s)') : _('Reading…'))));
-		else if (d && d.nand) {
-			bar.push(btn(_('Refresh'), function() { hlLoad('none'); }, 'cbi-button-neutral'));
-			bar.push(E('span', { 'class': 'ppf-st' }, [ _('Reads sysfs counters only; nothing is written.') ]));
-		}
 		else if (d && d.supported) {
 			bar.push(btn(_('Scan the running image'), function() { hlLoad('linux'); }, 'cbi-button-action'));
 			bar.push(btn(_('Scan the whole chip'), function() { hlLoad('all'); }));
@@ -903,15 +847,7 @@ function tools(o) {
 			bar.push(btn(_('Read the chip\'s health'), function() { hlLoad('none'); }, 'cbi-button-action'));
 		if (bar.length)
 			kids.push(E('div', { 'class': 'ppf-bar' }, bar));
-		if (d && d.available !== false && d.nand) {
-			const nd = d.nand, ub = nd.ubi || {};
-			kids.push(gpon.details(_('Technical details'), [ E('ul', { 'class': 'ppf-list' }, [
-				E('li', {}, [ _('NAND geometry:'), ' ', E('code', {}, [ _('erase %d KiB · page %d B · OOB %d B · ECC %d-bit / %d B').format(Math.round((nd.erasesize || 0) / 1024), nd.writesize || 0, nd.oobsize || 0, nd.ecc_strength || 0, nd.ecc_step_size || 0) ]) ]),
-				E('li', {}, [ _('MTD counters:'), ' ', E('code', {}, [ _('bad blocks %d · BBT blocks %d · corrected bits %d · ECC failures %d').format(nd.bad_blocks || 0, nd.bbt_blocks || 0, nd.corrected_bits || 0, nd.ecc_failures || 0) ]) ]),
-				nd.ubi ? E('li', {}, [ _('UBI (ubi0):'), ' ', E('code', {}, [ _('%d eraseblocks (%d B LEB) · max erase count %d · bad PEBs %d · reserved %d · volumes %d').format(ub.total_eraseblocks || 0, ub.leb_size || 0, ub.max_ec || 0, ub.bad_peb_count || 0, ub.reserved_for_bad || 0, ub.volumes_count || 0) ]) ]) : ''
-			]) ]));
-		}
-		else if (d && d.available !== false) {
+		if (d && d.available !== false) {
 			const rg = d.registers || {}, regs = [ 'sr1', 'sr2', 'sr3', 'cr1' ].filter(function(k) { return typeof rg[k] === 'number'; });
 			const errs = (d.errors || []);
 			kids.push(gpon.details(_('Technical details'), [ E('ul', { 'class': 'ppf-list' }, [
@@ -929,17 +865,15 @@ function tools(o) {
 		HL.busy = scan;
 		HL.error = null;
 		hlPaint();
-		return L.resolveDefault(callHealth(scan), null).then(function(r) {
+		return L.resolveDefault(callHealth(scan), null).then(function(d) {
 			HL.busy = null;
-			const doc = (r && r.flash_health) || r;
-			if (!r || r.error || !doc)
-				HL.error = (r && r.error === 'timeout') ? _('The chip did not answer in time; nothing was changed.') : _('The chip\'s health could not be read.');
+			if (!d || d.error)
+				HL.error = (d && d.error === 'timeout') ? _('The chip did not answer in time; nothing was changed.') : _('The chip\'s health could not be read.');
 			else {
-				const prev = (HL.doc && HL.doc.flash_health) || HL.doc;
-				const keep = prev && prev.scan;
-				HL.doc = doc;
-				if (!doc.scan && keep)
-					doc.scan = keep;	/* a plain re-read keeps the last scan on screen */
+				const keep = HL.doc && HL.doc.scan;
+				HL.doc = d;
+				if (!d.scan && keep)
+					d.scan = keep;	/* a plain re-read keeps the last scan on screen */
 			}
 			hlPaint();
 		});
@@ -955,31 +889,25 @@ function tools(o) {
 	}
 
 	/* -------- the boot loader area (read only) */
-	const BL = { node: null, busy: false, doc: null, error: null };
+	const BL = { node: null, busy: false, doc: null, sid: null, error: null };
 
 	function blPaint() {
 		const node = BL.node;
 		if (!node)
 			return;
-		const intro = o.isPrx
-			? _('The first 1 MiB of the SPI-NAND flash (mtd0) holds U-Boot, the program that starts the module. This firmware never writes it: recovery over the serial cable depends on it, so it has no write test.')
-			: _('The first 256 KiB of the flash hold U-Boot, the program that starts the module. This firmware never writes it: recovery over the serial cable depends on it, so it has no write test. The check reads it and compares it with the boot loaders we know.');
-		const kids = [ E('p', {}, [ intro ]) ];
+		const kids = [ E('p', {}, [ _('The first 256 KiB of flash contain U-Boot, which starts the module. Recovery over the serial cable depends on U-Boot, so this firmware never writes it or runs a write test. The check compares it with known boot loaders.') ]) ];
 		const u = BL.doc && BL.doc.doc && BL.doc.doc.uboot_inspect;
 		if (BL.error)
 			kids.push(E('p', { 'class': 'ppf-bad' }, [ BL.error ]));
 		else if (u) {
-			const used = u.digest && u.digest.used, known = (!o.isPrx && used) ? gpon.ubootBuild(used.md5) : null, b = (u.banners || [])[0] || {};
-			if (o.isPrx)
-				kids.push(gpon.notice('info', E('p', {}, [ _('Read-only U-Boot partition %s (%d bytes).').format(u.dev || '/dev/mtd0', u.dev_bytes || 1048576) ])));
-			else
-				kids.push(known ? gpon.notice('ok', E('p', {}, [ _('Intact: identical, byte for byte, to %s.').format(known) ]))
-					: gpon.notice('warn', E('p', {}, [ _('Not a boot loader we know: its bytes match none of the known builds. It can be another maker\'s build, or damaged; the module starts as long as it does.') ])));
+			const used = u.digest && u.digest.used, known = gpon.ubootBuild(BL.sid), b = (u.banners || [])[0] || {};
+			kids.push(known ? gpon.notice('ok', E('p', {}, [ known === true ? _('Intact: it matches a known boot loader.') : _('Intact: it matches a known boot loader (%s).').format(known) ]))
+				: known === false ? gpon.notice('warn', E('p', {}, [ _('Unrecognised boot loader: its bytes match no known build. It may be another maker\'s build, or damaged; the module starts as long as the boot loader runs.') ]))
+				: E('p', {}, [ _('Could not check against known builds: module identification returned no boot loader reading.') ]));
 			kids.push(E('ul', { 'class': 'ppf-list' }, [
 				E('li', {}, [ _('Version:'), ' ', u.version || b.release || _('unknown') ]),
-				typeof u.used_bytes === 'number' ? E('li', {}, [ _('Bytes in use:'), ' ', String(u.used_bytes), ' / ', String(u.dev_bytes || (o.isPrx ? 1048576 : 262144)) ]) : '',
-				used && used.md5 ? E('li', {}, [ 'MD5:', ' ', E('code', {}, [ String(used.md5).replace(/^md5:/, '') ]) ]) : '',
-				used && used.sha256 ? E('li', {}, [ 'SHA-256:', ' ', E('code', {}, [ String(used.sha256).replace(/^sha256:/, '') ]) ]) : ''
+				typeof u.used_bytes === 'number' ? E('li', {}, [ _('Bytes in use:'), ' ', String(u.used_bytes), ' / ', String(u.dev_bytes || 262144) ]) : '',
+				used ? E('li', {}, [ 'MD5:', ' ', E('code', {}, [ String(used.md5).replace(/^md5:/, '') ]) ]) : ''
 			]));
 		}
 		const bar = [];
@@ -995,8 +923,10 @@ function tools(o) {
 		BL.busy = true;
 		BL.error = null;
 		blPaint();
-		return L.resolveDefault(callUbootInspect(), null).then(function(d) {
+		return Promise.all([ L.resolveDefault(callUbootInspect(), null), gpon.stickId() ]).then(function(r) {
+			const d = r[0];
 			BL.busy = false;
+			BL.sid = r[1];
 			if (!d || d.error || !(d.doc && d.doc.uboot_inspect))
 				BL.error = _('The boot loader could not be read (%s).').format((d && d.error) || _('no answer'));
 			else

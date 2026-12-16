@@ -2347,7 +2347,7 @@ const struct omcid_model_class omcid_model_a4[] = {
 const u32 omcid_model_a4_n = 1;
 
 /* stock2 me_def_class_array order (0x44f670): mib_destroy deletes in this order; 157 appears twice (DATA). */
-const u16 omcid_stock2_class_order[] = {
+const u16 omcid_vendor_class_order[] = {
 	138, 263, 5, 6, 298, 160, 171, 272, 266, 268, 134, 347,
 	157, 84, 78, 65531, 309, 310, 311, 46, 50, 47, 48, 79,
 	49, 45, 130, 281, 131, 2, 256, 133, 240, 241, 242, 243,
@@ -2358,4 +2358,4 @@ const u16 omcid_stock2_class_order[] = {
 	288, 287, 336, 65530, 65529, 290, 65528, 65282, 299, 300, 301, 302,
 	303, 304, 305, 306,
 };
-const u32 omcid_stock2_class_order_n = 100;
+const u32 omcid_vendor_class_order_n = 100;

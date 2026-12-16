@@ -1245,7 +1245,7 @@ function spoofNav(active, onSelect) {
 	return E('div', {
 		'class': 'gpon-spoof-nav',
 		'style': 'display:flex; flex-wrap:wrap; align-items:center; gap:.5em; margin:.4em 0 1em; padding:.55em .8em; ' +
-			'border:1px solid var(--border-color-medium,#d0d7de); border-radius:var(--pp-radius,8px); ' +
+			'border:1px solid var(--border-color-medium,#d0d7de); border-radius:calc(var(--fs-radius-base, 12px) * 8 / 12); ' +
 			'background:var(--background-color-low,rgba(127,127,127,.06))'
 	}, [
 		E('span', { 'style': 'font-size:88%; opacity:.78; margin-right:.35em' }, [ _('Device Spoofing:') ])
