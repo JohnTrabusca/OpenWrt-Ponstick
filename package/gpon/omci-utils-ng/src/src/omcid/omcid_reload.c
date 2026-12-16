@@ -12,6 +12,9 @@
 #include "str/str.h"
 #include <string.h>
 #include <stdio.h>
+#if defined(__mips__)
+#include "gpon/prx300.h"
+#endif
 
 /* ============================================================================================== the plan */
 void omcid_rl_add(struct omcid_rl_plan *p, const char *key)
@@ -417,8 +420,14 @@ void omcid_cred_plan(struct omci_ctx *ctx, const struct omcid_cfg_io *io, struct
 		bool cfg = !cut && co_pw_config(fmt, raw, words, sizeof words, b) == CO_ID_SET;   /* RAW: a space is a character */
 		if (cfg)
 			strlcpy(v, words, sizeof v);
-		else if (cenv(io, "nPassword", v, sizeof v) != 0 || !v[0])
-			strlcpy(v, CO_PW_VENDOR_DEFAULT_WORDS, sizeof v);
+		else if (cenv(io, "nPassword", v, sizeof v) != 0 || !v[0]) {
+#if defined(__mips__)
+			if (prx300_is_active())
+				strlcpy(v, "0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00", sizeof v);
+			else
+#endif
+				strlcpy(v, CO_PW_VENDOR_DEFAULT_WORDS, sizeof v);
+		}
 		explicit_bzero(raw, sizeof raw);
 		explicit_bzero(words, sizeof words);
 		explicit_bzero(b, sizeof b);

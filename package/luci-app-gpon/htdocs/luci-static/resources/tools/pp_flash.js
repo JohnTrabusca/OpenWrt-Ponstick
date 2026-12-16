@@ -305,9 +305,10 @@ function tools(o) {
 				: _('Checking… %s s').format(((Date.now() - st.t0) / 1000).toFixed(0))));
 		else {
 			bar.push(btn(st.doc ? _('Check again') : _('Check (read only)'), function() { svStart(s, null); }, st.doc ? 'cbi-button-neutral' : 'cbi-button-action'));
-			bar.push(btn(_('Compare with a firmware file…'), function() { svUpload(s); }));
+			if (!o.isPrx)
+				bar.push(btn(_('Compare with a firmware file…'), function() { svUpload(s); }));
 			if (!st.doc && !st.error)
-				bar.push(E('span', { 'class': 'ppf-st' }, [ _('Reads the whole image and checks it, about 25 s. Nothing is written.') ]));
+				bar.push(E('span', { 'class': 'ppf-st' }, [ o.isPrx ? _('Reads the whole image and checks it. Nothing is written.') : _('Reads the whole image and checks it, about 25 s. Nothing is written.') ]));
 		}
 		const kids = [ E('div', { 'class': 'ppf-bar' }, bar) ];
 		if (st.error)
@@ -805,7 +806,7 @@ function tools(o) {
 	}
 
 	function hlPaint() {
-		const node = HL.node, d = HL.doc;
+		const node = HL.node, d = (HL.doc && HL.doc.flash_health) || HL.doc;
 		if (!node)
 			return;
 		const kids = [];
@@ -813,6 +814,15 @@ function tools(o) {
 			kids.push(E('p', { 'class': 'ppf-bad' }, [ HL.error ]));
 		if (d && d.available === false)
 			kids.push(E('p', {}, [ hlReason(d) ]));
+		else if (d && d.nand) {
+			const name = HL.label || d.part || 'SPI-NAND';
+			const nd = d.nand, ub = nd.ubi || {};
+			kids.push(E('p', {}, [ _('Chip: %s (SPI-NAND with UBI wear-leveling).').format(name) ]));
+			if ((nd.bad_blocks || 0) === 0 && (nd.ecc_failures || 0) === 0)
+				kids.push(lbl('ppf-ok', _('No bad blocks and no uncorrectable ECC errors (%d corrected bit errors recorded).').format(nd.corrected_bits || 0)));
+			else
+				kids.push(lbl('ppf-warn', _('%d bad block(s), %d uncorrectable ECC failure(s), %d corrected bit error(s).').format(nd.bad_blocks || 0, nd.ecc_failures || 0, nd.corrected_bits || 0)));
+		}
 		else if (d) {
 			/* a part the kernel's health reader does not know: its door says "unknown" and reads none of its registers; spi-nor
 			   names it (sysfs_part) */
@@ -838,6 +848,10 @@ function tools(o) {
 		const bar = [];
 		if (HL.busy)
 			bar.push(spinner(HL.busy === 'all' ? _('Scanning the whole chip… (about 5 s)') : (HL.busy === 'linux' ? _('Scanning the running image… (about 1 s)') : _('Reading…'))));
+		else if (d && d.nand) {
+			bar.push(btn(_('Refresh'), function() { hlLoad('none'); }, 'cbi-button-neutral'));
+			bar.push(E('span', { 'class': 'ppf-st' }, [ _('Reads sysfs counters only; nothing is written.') ]));
+		}
 		else if (d && d.supported) {
 			bar.push(btn(_('Scan the running image'), function() { hlLoad('linux'); }, 'cbi-button-action'));
 			bar.push(btn(_('Scan the whole chip'), function() { hlLoad('all'); }));
@@ -847,7 +861,15 @@ function tools(o) {
 			bar.push(btn(_('Read the chip\'s health'), function() { hlLoad('none'); }, 'cbi-button-action'));
 		if (bar.length)
 			kids.push(E('div', { 'class': 'ppf-bar' }, bar));
-		if (d && d.available !== false) {
+		if (d && d.available !== false && d.nand) {
+			const nd = d.nand, ub = nd.ubi || {};
+			kids.push(gpon.details(_('Technical details'), [ E('ul', { 'class': 'ppf-list' }, [
+				E('li', {}, [ _('NAND geometry:'), ' ', E('code', {}, [ _('erase %d KiB · page %d B · OOB %d B · ECC %d-bit / %d B').format(Math.round((nd.erasesize || 0) / 1024), nd.writesize || 0, nd.oobsize || 0, nd.ecc_strength || 0, nd.ecc_step_size || 0) ]) ]),
+				E('li', {}, [ _('MTD counters:'), ' ', E('code', {}, [ _('bad blocks %d · BBT blocks %d · corrected bits %d · ECC failures %d').format(nd.bad_blocks || 0, nd.bbt_blocks || 0, nd.corrected_bits || 0, nd.ecc_failures || 0) ]) ]),
+				nd.ubi ? E('li', {}, [ _('UBI (ubi0):'), ' ', E('code', {}, [ _('%d eraseblocks (%d B LEB) · max erase count %d · bad PEBs %d · reserved %d · volumes %d').format(ub.total_eraseblocks || 0, ub.leb_size || 0, ub.max_ec || 0, ub.bad_peb_count || 0, ub.reserved_for_bad || 0, ub.volumes_count || 0) ]) ]) : ''
+			]) ]));
+		}
+		else if (d && d.available !== false) {
 			const rg = d.registers || {}, regs = [ 'sr1', 'sr2', 'sr3', 'cr1' ].filter(function(k) { return typeof rg[k] === 'number'; });
 			const errs = (d.errors || []);
 			kids.push(gpon.details(_('Technical details'), [ E('ul', { 'class': 'ppf-list' }, [
@@ -865,15 +887,17 @@ function tools(o) {
 		HL.busy = scan;
 		HL.error = null;
 		hlPaint();
-		return L.resolveDefault(callHealth(scan), null).then(function(d) {
+		return L.resolveDefault(callHealth(scan), null).then(function(r) {
 			HL.busy = null;
-			if (!d || d.error)
-				HL.error = (d && d.error === 'timeout') ? _('The chip did not answer in time; nothing was changed.') : _('The chip\'s health could not be read.');
+			const doc = (r && r.flash_health) || r;
+			if (!r || r.error || !doc)
+				HL.error = (r && r.error === 'timeout') ? _('The chip did not answer in time; nothing was changed.') : _('The chip\'s health could not be read.');
 			else {
-				const keep = HL.doc && HL.doc.scan;
-				HL.doc = d;
-				if (!d.scan && keep)
-					d.scan = keep;	/* a plain re-read keeps the last scan on screen */
+				const prev = (HL.doc && HL.doc.flash_health) || HL.doc;
+				const keep = prev && prev.scan;
+				HL.doc = doc;
+				if (!doc.scan && keep)
+					doc.scan = keep;	/* a plain re-read keeps the last scan on screen */
 			}
 			hlPaint();
 		});
@@ -895,19 +919,26 @@ function tools(o) {
 		const node = BL.node;
 		if (!node)
 			return;
-		const kids = [ E('p', {}, [ _('The first 256 KiB of flash contain U-Boot, which starts the module. Recovery over the serial cable depends on U-Boot, so this firmware never writes it or runs a write test. The check compares it with known boot loaders.') ]) ];
+		const intro = o.isPrx
+			? _('The first 1 MiB of the SPI-NAND flash (mtd0) holds U-Boot, the program that starts the module. This firmware never writes it: recovery over the serial cable depends on it, so it has no write test.')
+			: _('The first 256 KiB of flash contain U-Boot, which starts the module. Recovery over the serial cable depends on U-Boot, so this firmware never writes it or runs a write test. The check compares it with known boot loaders.');
+		const kids = [ E('p', {}, [ intro ]) ];
 		const u = BL.doc && BL.doc.doc && BL.doc.doc.uboot_inspect;
 		if (BL.error)
 			kids.push(E('p', { 'class': 'ppf-bad' }, [ BL.error ]));
 		else if (u) {
-			const used = u.digest && u.digest.used, known = gpon.ubootBuild(BL.sid), b = (u.banners || [])[0] || {};
-			kids.push(known ? gpon.notice('ok', E('p', {}, [ known === true ? _('Intact: it matches a known boot loader.') : _('Intact: it matches a known boot loader (%s).').format(known) ]))
-				: known === false ? gpon.notice('warn', E('p', {}, [ _('Unrecognised boot loader: its bytes match no known build. It may be another maker\'s build, or damaged; the module starts as long as the boot loader runs.') ]))
-				: E('p', {}, [ _('Could not check against known builds: module identification returned no boot loader reading.') ]));
+			const used = u.digest && u.digest.used, known = o.isPrx ? null : gpon.ubootBuild(BL.sid), b = (u.banners || [])[0] || {};
+			if (o.isPrx)
+				kids.push(gpon.notice('info', E('p', {}, [ _('Read-only U-Boot partition %s (%d bytes).').format(u.dev || '/dev/mtd0', u.dev_bytes || 1048576) ])));
+			else
+				kids.push(known ? gpon.notice('ok', E('p', {}, [ known === true ? _('Intact: it matches a known boot loader.') : _('Intact: it matches a known boot loader (%s).').format(known) ]))
+					: known === false ? gpon.notice('warn', E('p', {}, [ _('Unrecognised boot loader: its bytes match no known build. It may be another maker\'s build, or damaged; the module starts as long as the boot loader runs.') ]))
+					: E('p', {}, [ _('Could not check against known builds: module identification returned no boot loader reading.') ]));
 			kids.push(E('ul', { 'class': 'ppf-list' }, [
 				E('li', {}, [ _('Version:'), ' ', u.version || b.release || _('unknown') ]),
-				typeof u.used_bytes === 'number' ? E('li', {}, [ _('Bytes in use:'), ' ', String(u.used_bytes), ' / ', String(u.dev_bytes || 262144) ]) : '',
-				used ? E('li', {}, [ 'MD5:', ' ', E('code', {}, [ String(used.md5).replace(/^md5:/, '') ]) ]) : ''
+				typeof u.used_bytes === 'number' ? E('li', {}, [ _('Bytes in use:'), ' ', String(u.used_bytes), ' / ', String(u.dev_bytes || (o.isPrx ? 1048576 : 262144)) ]) : '',
+				used && used.md5 ? E('li', {}, [ 'MD5:', ' ', E('code', {}, [ String(used.md5).replace(/^md5:/, '') ]) ]) : '',
+				used && used.sha256 ? E('li', {}, [ 'SHA-256:', ' ', E('code', {}, [ String(used.sha256).replace(/^sha256:/, '') ]) ]) : ''
 			]));
 		}
 		const bar = [];

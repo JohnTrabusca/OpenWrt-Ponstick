@@ -1701,33 +1701,49 @@ function skModel(v, x) {
 	const rows = function(ids) { return ids.map(function(id) { return [ ppm.get(id).label, F(id) ]; }); };
 	const laserOn = n('optic.tx_on') !== null ? n('optic.tx_on') === 1 : (st !== null ? (st !== 0 && st !== 1 && st !== 7) : null);
 	const linkUp = n('uni.link') !== null ? n('uni.link') >= 2 : null;
+	const isPrx = (x && x.platform === 'prx300');
+	const pm = String((x && x.ponMode) || '').toLowerCase();
+	const isNgpon2 = (pm === 'ngpon2');
+	const isXpon = (pm === 'xgspon' || pm === 'xgpon' || isNgpon2);
+	const gtcSub = (pm === 'xgspon') ? _('XGS-PON MAC') : (pm === 'xgpon') ? _('XG-PON MAC') : (isNgpon2) ? _('NG-PON2 MAC') : _('PON MAC');
+	const fibreNote = isNgpon2
+		? _('Light arrives at 1596 nm and leaves at 1524 nm, on the same fibre.')
+		: (isXpon
+			? _('Light arrives at 1577 nm and leaves at 1270 nm, on the same fibre.')
+			: _('Light arrives at 1490 nm and leaves at 1310 nm, on the same fibre.'));
 	return {
 		fibre: { title: _('Fibre'), lines: [ n('optic.rx_nw') === 0 ? _('No light') : F('optic.rx_nw') ], health: H('optic.rx_nw'),
 			tip: [ [ _('Receive power'), n('optic.rx_nw') === 0 ? _('No light') : F('optic.rx_nw') ], [ ppm.get('pon.los').label, F('pon.los') ], [ ppm.get('pon.lol').label, F('pon.lol') ] ],
-			note: _('Light arrives at 1490 nm and leaves at 1310 nm, on the same fibre.') },
+			note: fibreNote },
 		bosa: { title: 'BOSA', sub: _('optics'), lines: [ laserOn === false ? _('Laser off') : _('Laser %s').format(F('optic.tx_nw')) ],
 			health: skWorst([ laserOn ? H('optic.tx_nw') : null, H('optic.laser_c100') ]),
 			tip: rows([ 'optic.tx_nw', 'optic.bias_ua', 'optic.mod_ua', 'optic.laser_c100' ]),
 			note: _('The laser and the photodiode share one small can at the end of the fibre.') },
-		gtc: { title: 'GTC', sub: _('PON MAC'), lines: [ ppm.stateShort(st) + ' · ' + ppm.stateWord(st) ], health: H('pon.state'),
+		gtc: { title: isPrx ? 'PON IP' : 'GTC', sub: gtcSub, lines: [ ppm.stateShort(st) + ' · ' + ppm.stateWord(st) ], health: H('pon.state'),
 			tip: [ [ ppm.get('pon.state').label, ppm.stateLabel(st) ], [ ppm.get('pon.prev_state').label, F('pon.prev_state') ],
 				[ ppm.get('gtc.fec_corr_ps').label, F('gtc.fec_corr_ps') ], [ ppm.get('gtc.bip_ps').label, F('gtc.bip_ps') ] ] },
-		gpe: { title: 'GPE', sub: _('packet engine'), lines: [ '↓ ' + F('uni.tx_kbps'), '↑ ' + F('uni.rx_kbps') ], health: H('gtc.drop_ps'),
+		gpe: { title: isPrx ? 'GSWIP' : 'GPE', sub: isPrx ? _('switch engine') : _('packet engine'), lines: [ '↓ ' + F('uni.tx_kbps'), '↑ ' + F('uni.rx_kbps') ], health: H('gtc.drop_ps'),
 			tip: rows([ 'uni.tx_pps', 'uni.rx_pps', 'gtc.drop_ps' ]) },
-		sgmii: { title: 'SGMII', sub: _('host lane'), lines: [ F('uni.link') ], health: H('uni.link'), tip: rows([ 'uni.link', 'uni.duplex' ]) },
+		sgmii: { title: isPrx ? '10GBASE-R' : 'SGMII', sub: _('host lane'), lines: [ F('uni.link') ], health: H('uni.link'), tip: rows([ 'uni.link', 'uni.duplex' ]) },
 		edge: { title: _('Edge connector'), lines: [ F('optic.vcc_mv') ], health: H('optic.vcc_mv'),
-			tip: [ [ ppm.get('optic.vcc_mv').label, F('optic.vcc_mv') ], [ _('Module EEPROM'), skEeprom(x && x.eeprom) ] ] },
+			tip: [ [ ppm.get('optic.vcc_mv').label, F('optic.vcc_mv') ], [ _('Module EEPROM'), isPrx ? _('Hardware PMD I2C EEPROM (0x50 / 0x51)') : skEeprom(x && x.eeprom) ] ] },
 		router: { title: _('The router'), lines: [ linkUp === null ? '—' : (linkUp ? _('connected') : _('no link')) ], health: null,
 			tip: rows([ 'uni.link', 'uni.tx_kbps', 'uni.rx_kbps' ]) },
-		cpu: { title: 'CPU', sub: 'MIPS 34Kc', lines: [ F('cpu.util_pm') ], health: skWorst([ H('cpu.util_pm'), H('soc.die_c100') ]),
-			tip: rows([ 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz', 'soc.die_c100' ]) },
-		ram: { title: 'RAM', sub: '64 MB', lines: [ _('%s available').format(F('mem.avail_kb')) ], narrow: [ F('mem.avail_kb'), _('available') ],
+		cpu: { title: 'CPU', sub: isPrx ? 'MIPS interAptiv' : 'MIPS 34Kc', lines: [ F('cpu.util_pm') ],
+			health: skWorst(isPrx ? [ H('cpu.util_pm'), H('soc.die_c100'), H('soc.die1_c100') ] : [ H('cpu.util_pm'), H('soc.die_c100') ]),
+			tip: isPrx
+				? rows([ 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz' ]).concat([
+					[ _('CPU0 temperature'), F('soc.die_c100') ],
+					[ _('CPU1 temperature'), F('soc.die1_c100') ]
+				])
+				: rows([ 'cpu.load1_x100', 'cpu.ctxt_hz', 'cpu.irq_hz', 'soc.die_c100' ]) },
+		ram: { title: 'RAM', sub: isPrx ? '1 GB' : '64 MB', lines: [ _('%s available').format(F('mem.avail_kb')) ], narrow: [ F('mem.avail_kb'), _('available') ],
 			health: H('mem.avail_kb'), tip: rows([ 'mem.avail_kb', 'mem.free_kb', 'mem.cached_kb', 'mem.shmem_kb' ]) },
-		flash: { title: _('Flash'), sub: '16 MB', lines: [ 'SPI NOR' ], health: null,
-			tip: [ [ _('Chip'), (x && x.flash) || '—' ], [ _('Holds'), _('U-Boot, its settings, one or two image slots') ] ] },
+		flash: { title: _('Flash'), sub: isPrx ? '128 MB' : '16 MB', lines: [ isPrx ? 'SPI-NAND' : 'SPI NOR' ], health: null,
+			tip: [ [ _('Chip'), (x && x.flash) || '—' ], [ _('Holds'), isPrx ? _('U-Boot, calibration, UBI dual-bank images') : _('U-Boot, its settings, one or two image slots') ] ] },
 		_laserOn: laserOn,
 		_light: !(n('pon.los') === 1 || n('optic.rx_nw') === 0),
-		_alarm: !!v.alarm || H('optic.laser_c100') === 'err' || H('soc.die_c100') === 'err'
+		_alarm: !!v.alarm || H('optic.laser_c100') === 'err' || H('soc.die_c100') === 'err' || H('soc.die1_c100') === 'err'
 	};
 }
 
@@ -1741,7 +1757,21 @@ function stick(o) {
 	let mdl = String(o.model || '');
 	let eepV = o.eeprom || null;               /* stick_id's EEPROM verdict (gpon.stickEeprom), null = unknown */
 	let flashLbl = String(o.flash || '');           /* the flash part the kernel probed (gpon.flashPart), never a name from memory */
-	const engrave = function() { return (mdl !== '' ? mdl.toUpperCase() + ' · ' : '') + 'GPON SFP'; };
+	let plat = String(o.platform || '');
+	let pmode = String(o.ponMode || '').toLowerCase();
+	const isPrx = function() { return plat === 'prx300'; };
+	const isNgpon2 = function() { return pmode === 'ngpon2'; };
+	const isXpon = function() { return pmode === 'xgspon' || pmode === 'xgpon' || isNgpon2(); };
+	const dsNm = function() { return isNgpon2() ? '1596 nm' : (isXpon() ? '1577 nm' : '1490 nm'); };
+	const usNm = function() { return isNgpon2() ? '1524 nm' : (isXpon() ? '1270 nm' : '1310 nm'); };
+	const engrave = function() {
+		const p = (mdl !== '' ? mdl.toUpperCase() + ' · ' : '');
+		if (isPrx()) {
+			const tag = (pmode === 'xgspon') ? 'XGS-PON SFP+' : (pmode === 'xgpon') ? 'XG-PON SFP+' : (isNgpon2()) ? 'NG-PON2 SFP+' : 'GPON SFP+';
+			return p + tag;
+		}
+		return p + 'GPON SFP';
+	};
 	const shortName = function() { const w = mdl.split(/\s+/); return w.length > 1 ? w.slice(1).join(' ') : mdl; };
 
 	/* ---- colours: every one from the theme tokens */
@@ -1935,15 +1965,15 @@ function stick(o) {
 		block(svg, 'flash', fl, { rx: 6, pad: 10, font: 12.5, tfont: 13.5, lh: 20 });
 		/* the SoC: CPU above the data path */
 		svg.appendChild(S('rect', { 'class': 'sk-soc', 'x': 380, 'y': 54, 'width': 528, 'height': 308, 'rx': 14 }));
-		svg.appendChild(S('text', { 'class': 'sk-lbl sk-halo', 'x': 394, 'y': 58 }, [ 'Lantiq FALC ON SoC' ]));
+		svg.appendChild(S('text', { 'class': 'sk-lbl sk-halo', 'x': 394, 'y': 58 }, [ isPrx() ? 'MaxLinear PRX300 SoC' : 'Lantiq FALC ON SoC' ]));
 		svg.appendChild(S('path', { 'class': 'sk-bus', 'd': 'M462,196V250M659,196V250M841,196V250M350,99H394M350,171H394' }));
 		const cpu = block(svg, 'cpu', { x: 394, y: 70, w: 500, h: 126 }, { big: true, lw: 300 });
 		svg.appendChild(S('rect', { 'class': 'sk-sub', 'x': 406, 'y': 128, 'width': 232, 'height': 56, 'rx': 7 }));
 		svg.appendChild(S('rect', { 'class': 'sk-sub', 'x': 650, 'y': 128, 'width': 232, 'height': 56, 'rx': 7 }));
 		[ S('text', { 'class': 'sk-t', 'x': 418, 'y': 150, 'style': 'font-size:13px' }, [ fit(_('VPE0 · Linux CPU0'), 208, 13, true) ]),
-			S('text', { 'class': 'sk-v', 'x': 418, 'y': 172, 'style': 'font-size:12.5px' }, [ fit(_('the GPON drivers'), 208, 12.5) ]),
+			S('text', { 'class': 'sk-v', 'x': 418, 'y': 172, 'style': 'font-size:12.5px' }, [ fit(isPrx() ? _('PON / GSWIP / Linux') : _('the GPON drivers'), 208, 12.5) ]),
 			S('text', { 'class': 'sk-t', 'x': 662, 'y': 150, 'style': 'font-size:13px' }, [ fit(_('VPE1 · Linux CPU1'), 208, 13, true) ]),
-			S('text', { 'class': 'sk-v', 'x': 662, 'y': 172, 'style': 'font-size:12.5px' }, [ fit(_('+ the SFP EEPROM engine'), 208, 12.5) ])
+			S('text', { 'class': 'sk-v', 'x': 662, 'y': 172, 'style': 'font-size:12.5px' }, [ fit(isPrx() ? _('Linux / omci_ngd') : _('+ the SFP EEPROM engine'), 208, 12.5) ])
 		].forEach(function(t) { cpu.g.appendChild(t); });
 		/* BOSA: the fibre ends at a WDM filter; downstream turns into the photodiode, the laser shines back up the fibre */
 		block(svg, 'bosa', { x: 172, y: 214, w: 180, h: 150 }, { font: 12.5, lh: 20 });
@@ -1955,8 +1985,8 @@ function stick(o) {
 		svg.appendChild(S('rect', { 'class': 'sk-can', 'x': 202, 'y': FY + 30, 'width': 28, 'height': 24, 'rx': 5 }));
 		svg.appendChild(S('circle', { 'class': 'sk-pd', 'cx': 216, 'cy': FY + 30, 'r': 5 }));
 		glow(svg, 'sk-pdglow', 216, FY + 30, 16);
-		label2(svg, 340, FY - 36, 'sk-nm-us', _('laser'), '1310 nm ↑', 11, 'end', 90);
-		label2(svg, 240, FY + 38, 'sk-nm-ds', _('photodiode'), '1490 nm ↓', 11, null, 104);
+		label2(svg, 340, FY - 36, 'sk-nm-us', _('laser'), usNm() + ' ↑', 11, 'end', 90);
+		label2(svg, 240, FY + 38, 'sk-nm-ds', _('photodiode'), dsNm() + ' ↓', 11, null, 104);
 		/* the light */
 		/* the two directions share the fibre; drawn 3 px apart so each stays readable */
 		laneDs(svg, [ -4, FY - 3 ], [ 216, FY - 3 ], [ 216, FY + 28 ], 8, 3.4);
@@ -2006,8 +2036,8 @@ function stick(o) {
 		svg.appendChild(S('rect', { 'class': 'sk-can', 'x': 104, 'y': 140, 'width': 26, 'height': 24, 'rx': 5 }));
 		svg.appendChild(S('circle', { 'class': 'sk-pd', 'cx': 130, 'cy': 152, 'r': 5 }));
 		glow(svg, 'sk-pdglow', 130, 152, 16);
-		label2(svg, 40, 186, 'sk-nm-ds', _('photodiode'), '1490 nm ↓', 10.5, null, 110);
-		label2(svg, FX - 20, 206, 'sk-nm-us', _('laser'), '1310 nm ↑', 10.5, 'end', 80);
+		label2(svg, 40, 186, 'sk-nm-ds', _('photodiode'), dsNm() + ' ↓', 10.5, null, 110);
+		label2(svg, FX - 20, 206, 'sk-nm-us', _('laser'), usNm() + ' ↑', 10.5, 'end', 80);
 		laneDs(svg, [ FX - 3, -4 ], [ FX - 3, 152 ], [ 132, 152 ], 7, 3.2);
 		pulses(svg, [ FX + 3, 184 ], [ FX + 3, -8 ], 4, false);
 		svg.appendChild(skArrow(FX - 12, 46, 0, 1, 'sk-sa ds'));
@@ -2021,7 +2051,7 @@ function stick(o) {
 		block(svg, 'flash', fl, cf);
 		/* the SoC */
 		svg.appendChild(S('rect', { 'class': 'sk-soc', 'x': 20, 'y': 252, 'width': 320, 'height': 268, 'rx': 12 }));
-		svg.appendChild(S('text', { 'class': 'sk-lbl sk-halo', 'x': 330, 'y': 256, 'text-anchor': 'end' }, [ 'Lantiq FALC ON SoC' ]));
+		svg.appendChild(S('text', { 'class': 'sk-lbl sk-halo', 'x': 330, 'y': 256, 'text-anchor': 'end' }, [ isPrx() ? 'MaxLinear PRX300 SoC' : 'Lantiq FALC ON SoC' ]));
 		dataSeg(svg, [ 120, 240 ], [ 120, 266 ], 8);
 		dataSeg(svg, [ 120, 328 ], [ 120, 356 ], 8);
 		dataSeg(svg, [ 120, 428 ], [ 120, 456 ], 8);
@@ -2036,8 +2066,8 @@ function stick(o) {
 		svg.appendChild(S('rect', { 'class': 'sk-sub', 'x': 234, 'y': 420, 'width': 90, 'height': 82, 'rx': 7 }));
 		const t = function(x, y, cls, text, fs) { return S('text', { 'class': cls, 'x': x, 'y': y, 'style': 'font-size:' + fs + 'px' }, text == null ? [] : [ text ]); };
 		[ t(242, 354, 'sk-t', 'VPE0', 12), t(242, 372, 'sk-v', fit(_('Linux CPU0'), 76, 11.5), 11.5),
-			t(242, 390, 'sk-v', fit(_('GPON drivers'), 76, 11.5), 11.5), t(242, 440, 'sk-t', 'VPE1', 12),
-			t(242, 458, 'sk-v', fit(_('Linux CPU1'), 76, 11.5), 11.5), t(242, 476, 'sk-v', fit(_('+ EEPROM'), 76, 11.5), 11.5)
+			t(242, 390, 'sk-v', fit(isPrx() ? 'PON / GSWIP' : _('GPON drivers'), 76, 11.5), 11.5), t(242, 440, 'sk-t', 'VPE1', 12),
+			t(242, 458, 'sk-v', fit(_('Linux CPU1'), 76, 11.5), 11.5), t(242, 476, 'sk-v', fit(isPrx() ? 'Linux SMP' : _('+ EEPROM'), 76, 11.5), 11.5)
 		].forEach(function(x) { cpu.g.appendChild(x); });
 		/* the edge connector at the bottom end */
 		for (let i = 0; i < 6; i++)
@@ -2066,8 +2096,8 @@ function stick(o) {
 		svg.appendChild(S('rect', { 'class': 'sk-can', 'x': 91, 'y': FY + 17, 'width': 22, 'height': 14, 'rx': 4 }));
 		svg.appendChild(S('circle', { 'class': 'sk-pd', 'cx': 102, 'cy': FY + 17, 'r': 4 }));
 		glow(svg, 'sk-pdglow', 102, FY + 17, 13);
-		svg.appendChild(S('text', { 'class': 'sk-lbl sk-nm-ds', 'x': 118, 'y': FY + 28, 'style': 'font-size:10px' }, [ '1490 nm ↓' ]));
-		svg.appendChild(S('text', { 'class': 'sk-lbl sk-nm-us', 'x': 182, 'y': FY - 16, 'text-anchor': 'end', 'style': 'font-size:10px' }, [ '1310 nm ↑' ]));
+		svg.appendChild(S('text', { 'class': 'sk-lbl sk-nm-ds', 'x': 118, 'y': FY + 28, 'style': 'font-size:10px' }, [ dsNm() + ' ↓' ]));
+		svg.appendChild(S('text', { 'class': 'sk-lbl sk-nm-us', 'x': 182, 'y': FY - 16, 'text-anchor': 'end', 'style': 'font-size:10px' }, [ usNm() + ' ↑' ]));
 		svg.appendChild(S('text', { 'class': 'sk-eng sk-model-short', 'x': 238, 'y': FY + 4, 'text-anchor': 'middle', 'style': 'font-size:10px' }, [ shortName() ]));
 		for (let i = 0; i < 4; i++)
 			svg.appendChild(S('rect', { 'class': 'sk-gold', 'x': 282, 'y': 38 + i * 12, 'width': 16, 'height': 7, 'rx': 1.5 }));
@@ -2083,7 +2113,7 @@ function stick(o) {
 		if (!refs || !refs.blocks[name])
 			return;
 		tipFor = name;
-		const m = skModel(values, { flash: flashLbl, eeprom: eepV })[name];
+		const m = skModel(values, { flash: flashLbl, eeprom: eepV, platform: plat, ponMode: pmode })[name];
 		while (tipEl.firstChild) tipEl.removeChild(tipEl.firstChild);
 		tipEl.appendChild(E('b', {}, [ m.title ]));
 		tipEl.appendChild(E('table', {}, m.tip.map(function(r) { return E('tr', {}, [ E('td', {}, [ r[0] ]), E('td', {}, [ r[1] ]) ]); })));
@@ -2120,9 +2150,11 @@ function stick(o) {
 		while (node.firstChild) node.removeChild(node.firstChild);
 		node.appendChild(b.svg);
 		if (!o.small) {
+			const dsLeg = isNgpon2() ? _('1596 nm · light down') : (isXpon() ? _('1577 nm · light down') : _('1490 nm · light down'));
+			const usLeg = isNgpon2() ? _('1524 nm · laser up') : (isXpon() ? _('1270 nm · laser up') : _('1310 nm · laser up'));
 			node.appendChild(E('div', { 'class': 'sk-leg' }, [
-				E('span', {}, [ E('span', { 'class': 'sk-sw', 'style': 'background:var(--sk-ds)' }), _('1490 nm · light down') ]),
-				E('span', {}, [ E('span', { 'class': 'sk-sw', 'style': 'background:var(--sk-us)' }), _('1310 nm · laser up') ])
+				E('span', {}, [ E('span', { 'class': 'sk-sw', 'style': 'background:var(--sk-ds)' }), dsLeg ]),
+				E('span', {}, [ E('span', { 'class': 'sk-sw', 'style': 'background:var(--sk-us)' }), usLeg ])
 			]));
 		}
 		node.appendChild(tipEl);
@@ -2149,7 +2181,7 @@ function stick(o) {
 	function paint() {
 		if (!refs)
 			return;
-		const m = skModel(values, { flash: flashLbl, eeprom: eepV });
+		const m = skModel(values, { flash: flashLbl, eeprom: eepV, platform: plat, ponMode: pmode });
 		for (const name in refs.blocks) {
 			const r = refs.blocks[name], b = m[name];
 			if (!b) continue;
@@ -2227,6 +2259,30 @@ function stick(o) {
 			mdl = String(name || '');
 			node.querySelectorAll('.sk-model').forEach(function(t) { t.textContent = engrave(); });
 			node.querySelectorAll('.sk-model-short').forEach(function(t) { t.textContent = shortName(); });
+		},
+		platform: function(p) {
+			const np = String(p || '');
+			if (np === plat)
+				return;
+			plat = np;
+			if (kind) {
+				build(kind);
+				rateKey = null;
+				applyTokens();
+				paint();
+			}
+		},
+		ponMode: function(m) {
+			const nm = String(m || '').toLowerCase();
+			if (nm === pmode)
+				return;
+			pmode = nm;
+			if (kind) {
+				build(kind);
+				rateKey = null;
+				applyTokens();
+				paint();
+			}
 		},
 		layout: function() { return { kind: kind, W: refs ? refs.W : 0, H: refs ? refs.H : 0 }; },
 		/* for tests and pages: the classes and the CSS variables update() set */

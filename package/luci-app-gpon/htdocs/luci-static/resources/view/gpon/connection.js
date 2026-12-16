@@ -567,9 +567,9 @@ function findingWords(fd) {
 			: _('None of the OLT\'s services carries the management VLAN, so the module cannot receive it. Check it on the ONU Configuration page.');
 		break;
 	case 'mgmt.vlan_local':
-		/* information only — a management VLAN terminates on the stick */
-		w.title = _('The management VLAN stays on the module');
-		w.meaning = _('A management VLAN is configured. By default, the module requests an address on this VLAN. Its traffic stays on the module and does not reach the LAN.');
+		/* information only — local management VLAN interface on the stick */
+		w.title = _('Management VLAN active on the module');
+		w.meaning = _('You set a management VLAN, so the module creates a local interface and tries to obtain an IP address on that VLAN by default. Depending on the OLT and bridge configuration, this VLAN may still pass through to the backend router.');
 		break;
 	case 'omcid.not_answering':
 		/* the model build got no answer from omcid; the monitor restarts it by itself */
@@ -710,7 +710,7 @@ function evidenceWords(e) {
 	case 'ev.omcid_no_answer': return _('The GPON service gave no answer within 1.5 seconds.');
 	case 'ev.veip_pointer': return (n('slot') != null) ? _('The module refused VLAN settings for a virtual port in slot %d (no such port here).').format(n('slot'))
 		: null;
-	case 'ev.mgmt_local': return _('A management VLAN is set, so the module keeps it and does not pass it to the LAN.');
+	case 'ev.mgmt_local': return _('A management VLAN is set, so the module handles it locally with its own management interface.');
 	/* the default policy's stored requests, read as the set-up's refusals */
 	case 'ev.veip_pointer_stored': return (n('slot') != null) ? _('The module stored the VLAN settings for a virtual port in slot %d. It cannot apply them because that port is absent.').format(n('slot')) : null;
 	case 'ev.unknown_instance_stored': return (n('slot') != null) ? _('The module stored the settings for a port in slot %d. It cannot apply them because that port is absent.').format(n('slot')) : null;
@@ -1411,7 +1411,8 @@ return view.extend({
 			mode, L.resolveDefault(callOltReq(), null), gpon.loadKeyForms(), gpon.profileGet(null),
 			L.resolveDefault(uci.load('gpon').then(function() { return true; }), false), L.resolveDefault(callTv(), null),
 			mode.then(function(expert) { return (expert === true) ? L.resolveDefault(gpon.callOltAsked(), null) : null; }),
-			diag.then(function(d) { return d[1]; }) ]);
+			diag.then(function(d) { return d[1]; }),
+			L.resolveDefault(gpon.callStatus(), null) ]);
 	},
 
 	/* ---------------------------------------------------------------- state */
@@ -1517,7 +1518,7 @@ return view.extend({
 			kids.push.apply(kids, this.trafficRows(s));
 		/* the reading on the ITU window, with the levels this unit and your router act on */
 		if (s.id === 'light')
-			kids.push(gpon.lightBar({ dbm: s.code === 'light.none' ? null : (s.facts || {}).rx_dbm }));
+			kids.push(gpon.lightBar({ dbm: s.code === 'light.none' ? null : (s.facts || {}).rx_dbm, ponMode: this.ponMode }));
 		if (fs.length) {
 			const f = own || fs[0];
 			kids.push(E('div', { 'class': 'gpa-card-actions' }, [
@@ -1698,9 +1699,15 @@ return view.extend({
 		const by = {};
 		this.stages().forEach(function(st) { by[st.id] = st.state; });
 		const olt = this.ctx().olt;
+		const pm = String(this.ponMode || '').toLowerCase();
+		const onuSub = (pm === 'xgspon') ? _('XGS-PON module')
+			: (pm === 'xgpon') ? _('XG-PON module')
+			: (pm === 'ngpon2') ? _('NG-PON2 module')
+			: _('GPON module');
 		const spec = gsvg.serviceLanes(m, { flaps: flaps,
 			olt: { title: olt || _('The operator'), subtitle: olt ? _('the operator') : _('OLT'),
 				status: by.registered === 'ok' ? 'ok' : (by.registered === 'err' ? 'err' : null) },
+			onu: { subtitle: onuSub },
 			fibre: { label: _('fibre'), style: 'fibre', status: by.light === 'err' ? 'err' : (by.light === 'warn' ? 'warn' : null) }
 		});
 		/* the TV lane opens the TV section — only where the OLT set up multicast */
@@ -3233,6 +3240,7 @@ return view.extend({
 		this.tv = data[7];
 		this.asked = data[8];
 		this.rescue = data[9];
+		this.ponMode = (data[10] && data[10].pon_mode) || '';
 		this.uciOk = data[6] === true;   /* the delivery choices read and stage gpon.onu uvlan / tvlan */
 		this.key = JSON.stringify([ assistKey(data[0]), data[1], data[3], this.persona, tvKey(data[7]), askKey(data[8]), rescueKey(data[9]) ]);
 		this.open = {};

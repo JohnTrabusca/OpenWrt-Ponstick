@@ -6,6 +6,50 @@
 
 const REG = {};
 const ORDER = [];
+let currentPonMode = 'gpon';
+
+const PON_OPTIC_PROFILES = {
+	gpon: {
+		rxDesc: _('Optical power arriving from the fibre (1490 nm, downstream).'),
+		txDesc: _('Optical power the laser sends up the fibre (1310 nm, upstream).'),
+		txMax: 8,
+		txBands: { window: true, loErr: -1, loWarn: 0.5, hiWarn: 5, hiErr: 7 }
+	},
+	xgpon: {
+		rxDesc: _('Optical power arriving from the fibre (1577 nm, downstream).'),
+		txDesc: _('Optical power the laser sends up the fibre (1270 nm, upstream).'),
+		txMax: 10,
+		txBands: { window: true, loErr: 0, loWarn: 2, hiWarn: 7, hiErr: 9 }
+	},
+	xgspon: {
+		rxDesc: _('Optical power arriving from the fibre (1577 nm, downstream).'),
+		txDesc: _('Optical power the laser sends up the fibre (1270 nm, upstream).'),
+		txMax: 10,
+		txBands: { window: true, loErr: 2, loWarn: 3, hiWarn: 9, hiErr: 10 }
+	},
+	ngpon2: {
+		rxDesc: _('Optical power arriving from the fibre (1596 nm, downstream).'),
+		txDesc: _('Optical power the laser sends up the fibre (1524 nm, upstream).'),
+		txMax: 10,
+		txBands: { window: true, loErr: 2, loWarn: 3, hiWarn: 9, hiErr: 10 }
+	}
+};
+
+function setPonMode(mode) {
+	const raw = String(mode || '').toLowerCase();
+	const key = Object.prototype.hasOwnProperty.call(PON_OPTIC_PROFILES, raw) ? raw : 'gpon';
+	if (key === currentPonMode)
+		return;
+	currentPonMode = key;
+	const prof = PON_OPTIC_PROFILES[key];
+	if (REG['optic.rx_nw'])
+		REG['optic.rx_nw'].desc = prof.rxDesc;
+	if (REG['optic.tx_nw']) {
+		REG['optic.tx_nw'].desc = prof.txDesc;
+		REG['optic.tx_nw'].max = prof.txMax;
+		REG['optic.tx_nw'].bands = prof.txBands;
+	}
+}
 
 function def(id, o) {
 	o.id = id;
@@ -146,12 +190,14 @@ def('optic.laser_c100', { label: _('Laser temperature'), desc: _('Temperature of
 	unit: '°C', scale: 100, dec: 1, kind: 'gauge', colour: 3, axis: 'degc', bands: { up: true, warn: 7000, err: 8500 } });
 def('soc.die_c100', { label: _('Chip temperature'), desc: _('Temperature inside the FALC ON chip.'),
 	unit: '°C', scale: 100, dec: 1, kind: 'gauge', colour: 7, axis: 'degc', bands: { up: true, warn: 9000, err: 10500 } });
+def('soc.die1_c100', { label: _('CPU1 temperature'), desc: _('Temperature of the second SoC thermal zone (PRX300 CPU1).'),
+	unit: '°C', scale: 100, dec: 1, kind: 'gauge', colour: 6, axis: 'degc', bands: { up: true, warn: 9000, err: 10500 } });
 /* supply, mV. Bands INFERENCE: SFF-8472 3.3 V ± 5 % (warn), ± 9 % (err). */
 def('optic.vcc_mv', { label: _('Supply voltage'), desc: _('The 3.3 V supply the router gives the module.'),
 	unit: 'V', scale: 1000, dec: 2, kind: 'gauge', colour: 5, axis: 'volt',
 	bands: { window: true, loErr: 3.0, loWarn: 3.135, hiWarn: 3.465, hiErr: 3.6 } });
 def('uni.link', { label: _('Link to the router'), desc: _('The state of the module\'s electrical link to the router.'),
-	fmt: 'enum', enums: { 0: _('Off'), 1: _('Link Down'), 2: '10M', 3: '100M', 4: '1000M', 5: '2500M' }, kind: 'state', colour: 5,
+	fmt: 'enum', enums: { 0: _('Off'), 1: _('Link Down'), 2: '10M', 3: '100M', 4: '1000M', 5: '2500M', 6: '10G', 7: '5G' }, kind: 'state', colour: 5,
 	axis: 'link', min: 0, max: 5, bands: { states: { 0: 'warn', 1: 'err' }, other: 'ok' } });
 /* lanpsg link_status decoded (2/3/4/5 = 10/100/1000/2500; off / down = 0) — the speed the lane really runs at */
 def('uni.speed_mbps', { label: _('Router link speed'), desc: _('The speed the link to the router runs at.'),
@@ -504,6 +550,7 @@ function stateShort(v) {
 
 return baseclass.extend({
 	GEM_IDX_N: GEM_IDX_N,
+	setPonMode: setPonMode,
 	ids: function() { return ORDER.slice(); },
 	get: function(id) { return REG[id] || null; },
 	unitOf: function(id) { return REG[id] ? REG[id].unit : ''; },
