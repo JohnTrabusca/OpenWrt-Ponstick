@@ -21,7 +21,7 @@ had read when the read fails, so they cannot be resumed exactly.
 
 --- a/lib/fs.c
 +++ b/lib/fs.c
-@@ -147,6 +147,30 @@
+@@ -187,6 +187,30 @@ uc_fs_error(uc_vm_t *vm, size_t nargs)
  	return ucv_string_new(strerror(last_error));
  }
  
@@ -50,9 +50,9 @@ had read when the read fails, so they cannot be resumed exactly.
 +}
 +
  static uc_value_t *
- uc_fs_read_common(uc_vm_t *vm, size_t nargs, const char *type)
+ uc_fs_read_common(uc_vm_t *vm, size_t nargs, FILE **fp)
  {
-@@ -179,7 +203,7 @@
+@@ -227,7 +251,7 @@ uc_fs_read_common(uc_vm_t *vm, size_t na
  		}
  		else if (llen == 3 && !strcmp(lstr, "all")) {
  			while (true) {
@@ -61,12 +61,12 @@ had read when the read fails, so they cannot be resumed exactly.
  
  				tmp = realloc(p, len + rlen);
  
-@@ -222,7 +246,7 @@
+@@ -275,7 +299,7 @@ uc_fs_read_common(uc_vm_t *vm, size_t na
  		if (!p)
  			err_return(ENOMEM);
  
 -		len = fread(p, 1, lsize, *fp);
 +		len = fread_retry(p, lsize, *fp);
  
- 		if (ferror(*fp)) {
- 			free(p);
+ 		if (len == 0 && ferror(*fp)) {
+ 			clearerr(*fp);
