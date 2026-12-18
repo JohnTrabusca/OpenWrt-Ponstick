@@ -2217,6 +2217,12 @@ int main(int argc, char **argv)
 	omcid_notify_hook_set(notify_tx);         /* alarms / AVCs / TCAs */
 	omcid_pm_set_notify(pm_notify_tx, NULL, false);
 	omcid_pm_set_iphost_source(omcid_pm_iphost_proc, &pm_iphost_files);   /* ME 135 (/proc/net/snmp, /proc/net/netstat) */
+	if (prx300_is_active()) {   /* PRX300: the PM rules of the module's own stack, MaxLinear's omcid (omcid_pm.h OMCID_PM_*) */
+		omcid_pm_set_rules(OMCID_PM_CLAMP | OMCID_PM_SYNC_CLEARS | OMCID_PM_EXT_UNI);
+		/* and SysUpTime and the MIB upload's optical levels as the operator's ONT shows them (omcid_equip.h) */
+		omcid_equip_uptime_from_boot_set(true);
+		omcid_equip_upload_levels_set(true);
+	}
 	{
 		/* the mode first (the startup's test-mode row and the boot snapshot's pretence read it), then the
 		 * seams: the daemon's own (proc_mtd, test_mode, reregister) and omcid_sys_swdl.c's file seams + the record's hooks */ /*@ TASKS #622 */
@@ -2336,7 +2342,16 @@ int main(int argc, char **argv)
 			omcid_alarm_tick(&g_ctx, now);
 			(void)omcid_core_drain(&g_ctx, &g_mib, core_tx, core_log);   /* frames queued while `pe 0` held them */
 			if (now - pm_last >= 1000u) {
+				u8 iet = omcid_pm_interval_end_time();
+				prx300_pm_tick();   /* PRX300: sample the counters the PM ioctls answer (prx300.c "PM counters") */
 				omcid_pm_tick(&g_ctx, &g_mib, (u32)(now - pm_last));
+				if (prx300_is_active() && omcid_pm_interval_end_time() != iet) {
+					/* PRX300: no driver raises ONU_EVENT_15MIN_INTERVAL_END (OMCID_EV_INTERVAL_END, below), so the tick's
+					 * own interval end is it — the module's counters (prx300.c) and the daemon's own (334/425: their
+					 * history taken, the current interval cleared) end their interval on this tick */
+					prx300_pm_interval_end();
+					(void)omcid_pm_interval_end(&g_ctx, &g_mib, omcid_pm_interval_end_time());
+				}
 				pm_last = now;
 				deadline = pm_last + 1000u;
 			}
