@@ -136,6 +136,24 @@ void prx300_gem_enc_hint(u16 gem_port_id, u8 enc_ring);
  * (e.g. after fiber unplug/replug or booting dark), re-run PON SerDes/FW bringup. */
 void prx300_link_recovery_tick(u64 now_ms);
 
+/* The LAN speed of the 10GBASE-R host link in the Falcon driver's enum lan_mode_speed numbering (the speed_mode of
+ * OMCID_IOC_LAN_PORT_CFG_GET and the speed of a LAN link-state event). The driver's own values end at 2500 (5) and
+ * UNKNOWN (6): 7 is this backend's 10G. = src/omcid/omcid_uni.h OMCID_LAN_SPEED_10000 (asserted there). */
+#define PRX300_LAN_SPEED_10000	7u
+
+/* eth0_0's link (up, Mb/s) as enum lan_mode_speed: 10 -> 1, 100 -> 2, 1000 -> 4, 2500 -> 5; any other rate, a link
+ * that is down or a speed sysfs does not give -> PRX300_LAN_SPEED_10000 (the port's 10GBASE-R configuration). */
+u32 prx300_lan_speed_mode(bool up, u32 mbps);
+
+/* A LAN link-state event as the Falcon driver posts it (OMCID_ONU_EV_LINK_STATE_CHANGE: {port, old, new, speed,
+ * duplex}, 5 x BE32, port 0, new != 0 = up, duplex 1 = FULL) for eth0_0, which posts none on PRX300:
+ *   prx300_lan_link_step   the pure part: given the link read at now_ms, fills out and returns true on the first call,
+ *                          when the state or speed changed, and otherwise every 5 s (omcid re-applies an unchanged state
+ *                          as a no-op; the repeat restores ME 11's Configuration ind after an OLT MIB reset)
+ *   prx300_lan_link_event  on PRX300 only: reads eth0_0 at most once a second and runs the step */
+bool prx300_lan_link_step(u64 now_ms, bool up, u32 mbps, u8 out[20]);
+bool prx300_lan_link_event(u64 now_ms, u8 out[20]);
+
 #define PRX300_SVC_VID_UNTAGGED	(-1)
 #define PRX300_SVC_VID_ANY	(-3)
 

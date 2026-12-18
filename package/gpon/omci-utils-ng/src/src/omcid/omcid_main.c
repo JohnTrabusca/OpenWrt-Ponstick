@@ -2487,6 +2487,12 @@ int main(int argc, char **argv)
 			omcid_tv_tick(&g_ctx, (u32)mono_ms());    /* W1150: tv.json (after the map this pass compiled) */
 			omcid_asked_tick(mono_ms());              /* W1158: olt_asked.json when the ledger moved (at most every 5 s) */
 			prx300_link_recovery_tick(mono_ms());     /* PRX300: re-init SerDes/FW if stuck in O1 after fiber replug */
+			{   /* PRX300: eth0_0's link as the Falcon driver's LAN link-state event (none on PRX300 otherwise) — ME 11's
+			     * Configuration ind (10G: 0x04) and LAN-LOS, through the same arm as a driver event. Falcon: never. */
+				u8 lev[20];
+				if (prx300_lan_link_event(mono_ms(), lev))
+					(void)omcid_alarm_onu_event(&g_ctx, OMCID_ONU_EV_LINK_STATE_CHANGE, lev, sizeof lev);
+			}
 		}
 	}
 

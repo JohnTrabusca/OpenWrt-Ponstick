@@ -3496,6 +3496,61 @@ static void prx300_pon_bringup(u8 want_mode, bool already_reset)
 	}
 }
 
+u32 prx300_lan_speed_mode(bool up, u32 mbps)
+{
+	if (up) {
+		switch (mbps) {
+		case 10u: return 1u;     /* LAN_MODE_SPEED_10 */
+		case 100u: return 2u;    /* LAN_MODE_SPEED_100 */
+		case 1000u: return 4u;   /* LAN_MODE_SPEED_1000 */
+		case 2500u: return 5u;   /* LAN_MODE_SPEED_2500 */
+		default: break;
+		}
+	}
+	return PRX300_LAN_SPEED_10000;
+}
+
+bool prx300_lan_link_step(u64 now_ms, bool up, u32 mbps, u8 out[20])
+{
+	static bool have;
+	static u32 last_state, last_speed;
+	static u64 last_sent;
+	u32 state = up ? 1u : 0u, speed = prx300_lan_speed_mode(up, mbps);
+
+	if (!out)
+		return false;
+	if (have && state == last_state && speed == last_speed && now_ms - last_sent < 5000u)
+		return false;
+	memset(out, 0, 20u);
+	set_be32(out + 0, 0u);                       /* port: the one LAN port (port map 0 -> 0) */
+	set_be32(out + 4, have ? last_state : 0u);   /* old */
+	set_be32(out + 8, state);                    /* new: != 0 = up */
+	set_be32(out + 12, speed);                   /* enum lan_mode_speed (+ PRX300_LAN_SPEED_10000) */
+	set_be32(out + 16, 1u);                      /* duplex: FULL (10GBASE-R, 2500BASE-X, 1000BASE-X) */
+	have = true;
+	last_state = state;
+	last_speed = speed;
+	last_sent = now_ms;
+	return true;
+}
+
+bool prx300_lan_link_event(u64 now_ms, u8 out[20])
+{
+	static u64 last_poll;
+	static bool polled;
+	bool up = false;
+	u32 mbps = 0u;
+
+	if (!prx300_is_active())
+		return false;
+	if (polled && now_ms - last_poll < 1000u)
+		return false;
+	polled = true;
+	last_poll = now_ms;
+	(void)prx300_lan_status(&up, &mbps);
+	return prx300_lan_link_step(now_ms, up, mbps, out);
+}
+
 void prx300_link_recovery_tick(u64 now_ms)
 {
 	static u64 last_poll_ms = 0;
@@ -3978,7 +4033,30 @@ int prx300_omcid_ioctl(bool is_optic, u32 cmd, void *data, u32 size)
 		}
 		return 0;
 	}
-	case 0xc0340704u: /* OMCID_IOC_LAN_PORT_CFG_GET (52 B) */
+	case 0xc0340704u: { /* OMCID_IOC_LAN_PORT_CFG_GET (52 B): struct lan_port_cfg_751 (src/omcid/omcid_uni.h) */
+		/* The single LAN port (eth0_0, 10GBASE-R to the host) is always configured. Answer the config read in
+		 * lan_port_cfg_751's own layout, as Falcon's driver reports the SFP host lane (src/common/omng_host_lane.h).
+		 * omcid treats mode == OFF (0) as "LAN not available": it then hides ME 11 from the MIB upload, reports
+		 * its operational state disabled and skips its configuration. The caller's index is kept. */
+		if (b && size >= 52u) {
+			u32 index = get_be32(b + 0);
+			bool up = false;
+			u32 sp = 0u;
+			(void)prx300_lan_status(&up, &sp);
+			memset(b, 0, size);
+			set_be32(b + 0, index);
+			set_be32(b + 4, 1u);           /* uni_port_en */
+			set_be32(b + 8, 0xffffffffu);  /* mdio_dev_addr:     -1, no PHY (a SerDes host lane) */
+			set_be32(b + 12, 4u);          /* gmux_mode:         OMNG_HOST_LANE_GMUX */
+			set_be32(b + 16, 15u);         /* mode:              OMNG_HOST_LANE_MODE (TBI_PHY, not OFF) */
+			set_be32(b + 20, 1u);          /* duplex_mode:       OMNG_HOST_LANE_DUPLEX (FULL) */
+			set_be32(b + 24, 4u);          /* flow_control_mode: OMNG_HOST_LANE_FLOW */
+			/* speed_mode: the host link's rate (10G = PRX300_LAN_SPEED_10000: ME 11 sensed type 49) */
+			set_be32(b + 28, prx300_lan_speed_mode(up, sp));
+			set_be32(b + 40, 3u);          /* autoneg_mode:      OMNG_HOST_LANE_ANEG */
+		}
+		return 0;
+	}
 	case 0xc010070au: { /* FIO_LAN_PORT_STATUS_GET (16 B) */
 		bool up = false;
 		u32 sp = 0u;
